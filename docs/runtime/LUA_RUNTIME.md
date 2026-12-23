@@ -179,7 +179,8 @@ Key implementation boundaries:
   compositing over Stage content); see
   `docs/runtime/CINEMATIC_PLAYBACK.md`.
 - Stage playback handles (`noveltea.presentation.stage_playback`) resolve live direct video or
-  raster Animation occurrences; see
+  raster Animation occurrences with owner-scoped waits and synchronous `:on`/`:off` callbacks
+  (not persisted across Hydration); see
   [Stage playback controls](../engine/ANIMATION.md#stage-playback-controls).
 - Gameplay cursor calls (`noveltea.presentation.cursor.*`) are transient host presentation state
   scoped to the Runtime Session (gameplay Lua) or exact live Layout Mount occurrence (Layout Lua).

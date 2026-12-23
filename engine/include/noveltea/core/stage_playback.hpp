@@ -36,6 +36,74 @@ enum class PlaybackWaitOutcomeKind : std::uint8_t {
     Cancelled,
     Failed,
 };
+enum class PlaybackEventKind : std::uint8_t {
+    Start,
+    Pause,
+    Resume,
+    Marker,
+    Loop,
+    Complete,
+    Stop,
+    Fail,
+};
+[[nodiscard]] constexpr std::string_view playback_event_name(PlaybackEventKind kind) noexcept
+{
+    switch (kind) {
+    case PlaybackEventKind::Start:
+        return "start";
+    case PlaybackEventKind::Pause:
+        return "pause";
+    case PlaybackEventKind::Resume:
+        return "resume";
+    case PlaybackEventKind::Marker:
+        return "marker";
+    case PlaybackEventKind::Loop:
+        return "loop";
+    case PlaybackEventKind::Complete:
+        return "complete";
+    case PlaybackEventKind::Stop:
+        return "stop";
+    case PlaybackEventKind::Fail:
+        return "fail";
+    }
+    return "fail";
+}
+[[nodiscard]] constexpr std::optional<PlaybackEventKind>
+parse_playback_event_kind(std::string_view name) noexcept
+{
+    if (name == "start")
+        return PlaybackEventKind::Start;
+    if (name == "pause")
+        return PlaybackEventKind::Pause;
+    if (name == "resume")
+        return PlaybackEventKind::Resume;
+    if (name == "marker")
+        return PlaybackEventKind::Marker;
+    if (name == "loop")
+        return PlaybackEventKind::Loop;
+    if (name == "complete")
+        return PlaybackEventKind::Complete;
+    if (name == "stop")
+        return PlaybackEventKind::Stop;
+    if (name == "fail")
+        return PlaybackEventKind::Fail;
+    return std::nullopt;
+}
+struct PlaybackEventPayload {
+    std::uint64_t subscription_id = 0;
+    PlaybackEventKind kind = PlaybackEventKind::Start;
+    double position_ms = 0.0;
+    double duration_ms = 0.0;
+    double speed = 1.0;
+    bool loop = false;
+    std::uint64_t loop_count = 0;
+    std::string state;
+    std::optional<std::string> marker = std::nullopt;
+    std::optional<std::string> error = std::nullopt;
+    std::optional<std::size_t> frame = std::nullopt;
+    std::optional<std::size_t> frame_count = std::nullopt;
+    std::string owner;
+};
 [[nodiscard]] constexpr std::string_view
 playback_wait_outcome_name(PlaybackWaitOutcomeKind kind) noexcept
 {
@@ -120,6 +188,8 @@ struct StageMotionPosition {
     std::optional<StageMotionRange> range = {};
     std::uint64_t loop_count = 0;
     std::vector<StagePlaybackMarker> markers = {};
+    double loop_start_ms = 0.0;
+    std::optional<double> loop_end_ms = std::nullopt;
 
     [[nodiscard]] std::optional<double> marker_time(std::string_view name) const noexcept
     {

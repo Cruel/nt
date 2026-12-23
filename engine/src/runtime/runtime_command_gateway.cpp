@@ -2128,6 +2128,43 @@ std::optional<PlayVideoOutcome> RuntimeCommandGateway::take_last_playback_wait_o
 {
     return m_services ? m_services->take_last_playback_wait_outcome() : std::nullopt;
 }
+core::Result<std::uint64_t, core::Diagnostics> RuntimeCommandGateway::subscribe_stage_playback(
+    core::PresentationOwner target_owner,
+    const core::compiled::StageMotionInstructionTarget& target, const PlaybackIdentity* expected,
+    core::PresentationOwner subscription_owner, PlaybackEventKind event,
+    std::optional<std::string> marker_filter)
+{
+    using Result = core::Result<std::uint64_t, core::Diagnostics>;
+    auto valid_target = require_gameplay_owner(m_project, m_state, target_owner);
+    if (!valid_target)
+        return Result::failure(valid_target.error());
+    auto valid_sub = require_gameplay_owner(m_project, m_state, subscription_owner);
+    if (!valid_sub)
+        return Result::failure(valid_sub.error());
+    const auto mount = resolve_model_playback_mount(m_project, m_state, target_owner, target.slot);
+    if (!mount || !m_services)
+        return Result::failure(gateway_error("playback.unavailable", "Stage mount unavailable."));
+    if (std::holds_alternative<core::ContinuousStagePresentationOwner>(mount->key.owner))
+        for (const auto& flow : m_state.flow_stack()) {
+            const auto* scene = std::get_if<core::SceneFrame>(&flow);
+            const auto* definition = scene ? m_project.find_scene(scene->scene) : nullptr;
+            if (definition &&
+                !std::holds_alternative<core::compiled::InheritedSceneStage>(definition->stage))
+                return Result::failure(
+                    gateway_error("playback.isolated",
+                                  "An isolated Scene cannot control a continuous Room Stage."));
+        }
+    core::StageNodeKey key{mount->key, target.address};
+    const auto* node = core::mounted_stage_node(m_services->controller_stage_snapshot(), key);
+    if (!node)
+        return Result::failure(gateway_error("playback.unpublished", "Stage node is unavailable."));
+    return m_services->subscribe_stage_playback(key, node->occurrence, expected, subscription_owner,
+                                                event, std::move(marker_filter));
+}
+bool RuntimeCommandGateway::unsubscribe_stage_playback(std::uint64_t subscription_id)
+{
+    return m_services && m_services->unsubscribe_stage_playback(subscription_id);
+}
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::apply_model_playback(core::PresentationOwner owner,
                                             core::compiled::ModelPlaybackCommand command)

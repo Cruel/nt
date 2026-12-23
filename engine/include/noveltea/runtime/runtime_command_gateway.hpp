@@ -53,6 +53,15 @@ public:
     {
         return std::nullopt;
     }
+    [[nodiscard]] virtual core::Result<std::uint64_t, core::Diagnostics>
+    subscribe_stage_playback(const core::StageNodeKey&, core::StageOccurrenceId,
+                             const PlaybackIdentity*, const core::PresentationOwner&,
+                             PlaybackEventKind, std::optional<std::string>)
+    {
+        return core::Result<std::uint64_t, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Stage playback callbacks are unavailable."}});
+    }
+    [[nodiscard]] virtual bool unsubscribe_stage_playback(std::uint64_t) { return false; }
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     request_motion(MotionRequest request) = 0;
@@ -388,6 +397,13 @@ public:
                                  const PlaybackIdentity* expected, const PlaybackWaitSpec& wait,
                                  std::optional<core::PresentationFlowCompletion> completion);
     [[nodiscard]] std::optional<PlayVideoOutcome> take_last_playback_wait_outcome();
+    [[nodiscard]] core::Result<std::uint64_t, core::Diagnostics>
+    subscribe_stage_playback(core::PresentationOwner target_owner,
+                             const core::compiled::StageMotionInstructionTarget& target,
+                             const PlaybackIdentity* expected,
+                             core::PresentationOwner subscription_owner, PlaybackEventKind event,
+                             std::optional<std::string> marker_filter = std::nullopt);
+    [[nodiscard]] bool unsubscribe_stage_playback(std::uint64_t subscription_id);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_model_playback(core::PresentationOwner owner,
                          core::compiled::ModelPlaybackCommand command);

@@ -990,6 +990,33 @@ RuntimeCapabilitySet::take_last_playback_wait_outcome() const
                 gateway->take_last_playback_wait_outcome());
         });
 }
+core::Result<std::uint64_t, core::Diagnostics> RuntimeCapabilitySet::subscribe_stage_playback(
+    core::PresentationOwner target_owner,
+    const core::compiled::StageMotionInstructionTarget& target, const PlaybackIdentity* expected,
+    core::PresentationOwner subscription_owner, PlaybackEventKind event,
+    std::optional<std::string> marker_filter) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<std::uint64_t, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Stage playback callbacks require gameplay authority."}});
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Presentation, "Stage playback callback"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->subscribe_stage_playback(std::move(target_owner), target, expected,
+                                                     std::move(subscription_owner), event,
+                                                     std::move(marker_filter));
+        });
+}
+core::Result<bool, core::Diagnostics>
+RuntimeCapabilitySet::unsubscribe_stage_playback(std::uint64_t subscription_id) const
+{
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Presentation, "Stage playback unsubscribe"),
+        [&](RuntimeCommandGateway* gateway) {
+            return core::Result<bool, core::Diagnostics>::success(
+                gateway->unsubscribe_stage_playback(subscription_id));
+        });
+}
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::apply_model_playback(core::PresentationOwner owner,
                                            core::compiled::ModelPlaybackCommand command) const

@@ -6,6 +6,7 @@
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/runtime/runtime_executor.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <type_traits>
@@ -461,6 +462,402 @@ bool RuntimeSession::flow_owner_alive(const core::FlowFrameId& owner) const noex
     return false;
 }
 
+namespace {
+
+constexpr std::uint64_t kMaxReplayedLoopIterations = 64;
+constexpr std::size_t kMaxPlaybackCallbackDepth = 16;
+
+std::string_view presentation_owner_label(const core::PresentationOwner& owner) noexcept
+{
+    return std::visit(
+        [](const auto& value) -> std::string_view {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, core::ScenePresentationOwner>)
+                return "scene";
+            else if constexpr (std::is_same_v<T, core::DialoguePresentationOwner>)
+                return "dialogue";
+            else if constexpr (std::is_same_v<T, core::CurrentRoomPresentationOwner>)
+                return "current-room";
+            else if constexpr (std::is_same_v<T, core::RoomPresentationOwner>)
+                return "room";
+            else if constexpr (std::is_same_v<T, core::SessionPresentationOwner>)
+                return "session";
+            else if constexpr (std::is_same_v<T, core::ContinuousStagePresentationOwner>)
+                return "continuous-stage";
+            else
+                return "shell";
+        },
+        owner);
+}
+
+std::string playback_state_label(const StageMotionPosition& pos)
+{
+    if (pos.stopped)
+        return "stopped";
+    if (pos.paused)
+        return "paused";
+    if (pos.completed)
+        return "completed";
+    return "playing";
+}
+
+PlaybackEventPayload make_playback_event(const StageMotionPosition& pos, PlaybackEventKind kind,
+                                         double position_ms, std::uint64_t loop_count,
+                                         std::string state,
+                                         std::optional<std::string> marker = std::nullopt,
+                                         std::optional<std::string> error = std::nullopt)
+{
+    PlaybackEventPayload payload;
+    payload.kind = kind;
+    payload.position_ms = position_ms;
+    payload.duration_ms = pos.duration_ms;
+    payload.speed = pos.speed;
+    payload.loop = pos.loop;
+    payload.loop_count = loop_count;
+    payload.state = std::move(state);
+    payload.marker = std::move(marker);
+    payload.error = std::move(error);
+    if (pos.frame_count > 0) {
+        payload.frame = pos.frame_index;
+        payload.frame_count = pos.frame_count;
+    }
+    return payload;
+}
+
+std::vector<StagePlaybackMarker> sorted_markers(const StageMotionPosition& pos)
+{
+    std::vector<StagePlaybackMarker> result = pos.markers;
+    std::ranges::sort(result, [](const StagePlaybackMarker& a, const StagePlaybackMarker& b) {
+        if (a.time_ms != b.time_ms)
+            return a.time_ms < b.time_ms;
+        return a.id < b.id;
+    });
+    return result;
+}
+
+void emit_markers_in_interval(std::vector<PlaybackEventPayload>& out,
+                              const StageMotionPosition& pos,
+                              const std::vector<StagePlaybackMarker>& markers, double start_ms,
+                              double end_ms, bool include_start, std::uint64_t loop_count)
+{
+    for (const auto& marker : markers) {
+        const bool after_start =
+            include_start ? (marker.time_ms >= start_ms) : (marker.time_ms > start_ms);
+        if (after_start && marker.time_ms <= end_ms) {
+            out.push_back(make_playback_event(pos, PlaybackEventKind::Marker, marker.time_ms,
+                                              loop_count, "playing", marker.id));
+        }
+    }
+}
+
+std::vector<PlaybackEventPayload> collect_progression_events(const StageMotionPosition& prev,
+                                                             const StageMotionPosition& curr)
+{
+    std::vector<PlaybackEventPayload> events;
+    const auto markers = sorted_markers(curr);
+    const bool was_playing = !prev.paused && !prev.stopped && !prev.completed;
+
+    if (curr.loop && curr.loop_count > prev.loop_count) {
+        double loop_start = curr.loop_start_ms;
+        double loop_end = curr.loop_end_ms.value_or(curr.duration_ms);
+        if (loop_end <= loop_start) {
+            loop_start = 0.0;
+            loop_end = curr.duration_ms;
+        }
+        if (prev.time_ms < loop_end) {
+            emit_markers_in_interval(events, curr, markers, prev.time_ms, loop_end, false,
+                                     prev.loop_count);
+        }
+        events.push_back(make_playback_event(curr, PlaybackEventKind::Loop, loop_end,
+                                             prev.loop_count + 1, "playing"));
+
+        const std::uint64_t wraps = curr.loop_count - prev.loop_count;
+        if (wraps > 1) {
+            const std::uint64_t first_iter = wraps > kMaxReplayedLoopIterations
+                                                 ? (curr.loop_count - kMaxReplayedLoopIterations)
+                                                 : (prev.loop_count + 1);
+            for (std::uint64_t iter = first_iter; iter < curr.loop_count; ++iter) {
+                emit_markers_in_interval(events, curr, markers, loop_start, loop_end, true, iter);
+                events.push_back(make_playback_event(curr, PlaybackEventKind::Loop, loop_end,
+                                                     iter + 1, "playing"));
+            }
+        }
+
+        if (curr.time_ms >= loop_start) {
+            emit_markers_in_interval(events, curr, markers, loop_start, curr.time_ms, true,
+                                     curr.loop_count);
+        }
+    } else if (was_playing && curr.time_ms > prev.time_ms) {
+        emit_markers_in_interval(events, curr, markers, prev.time_ms, curr.time_ms, false,
+                                 curr.loop_count);
+    }
+
+    if (!prev.completed && curr.completed && !curr.loop) {
+        events.push_back(make_playback_event(curr, PlaybackEventKind::Complete, curr.duration_ms,
+                                             curr.loop_count, "completed"));
+    } else if (!prev.stopped && curr.stopped) {
+        events.push_back(
+            make_playback_event(curr, PlaybackEventKind::Stop, 0.0, curr.loop_count, "stopped"));
+    } else if (!prev.paused && curr.paused && !curr.stopped && !curr.completed) {
+        events.push_back(make_playback_event(curr, PlaybackEventKind::Pause, curr.time_ms,
+                                             curr.loop_count, "paused"));
+    } else if (prev.paused && !curr.paused && !curr.stopped && !curr.completed) {
+        events.push_back(make_playback_event(curr, PlaybackEventKind::Resume, curr.time_ms,
+                                             curr.loop_count, "playing"));
+    }
+
+    return events;
+}
+
+} // namespace
+
+bool RuntimeSession::presentation_owner_alive(const core::PresentationOwner& owner) const noexcept
+{
+    if (!m_kernel)
+        return false;
+    if (const auto* scene = std::get_if<core::ScenePresentationOwner>(&owner))
+        return flow_owner_alive(scene->invocation);
+    if (const auto* dialogue = std::get_if<core::DialoguePresentationOwner>(&owner))
+        return flow_owner_alive(dialogue->invocation);
+    return m_kernel->state().presentation_owner_is_active(owner);
+}
+
+void RuntimeSession::clear_playback_subscriptions() noexcept
+{
+    for (const auto& sub : m_playback_subscriptions)
+        m_scripts.disconnect_playback_callback(sub.id);
+    m_playback_subscriptions.clear();
+    m_playback_trackers.clear();
+}
+
+void RuntimeSession::prune_playback_subscriptions() noexcept
+{
+    if (m_playback_subscriptions.empty() && m_playback_trackers.empty())
+        return;
+    std::erase_if(m_playback_subscriptions, [&](const PlaybackSubscription& sub) {
+        if (!presentation_owner_alive(sub.owner) || sub.identity.expired()) {
+            m_scripts.disconnect_playback_callback(sub.id);
+            return true;
+        }
+        return false;
+    });
+    std::erase_if(m_playback_trackers, [&](const PlaybackInstanceTracker& tracker) {
+        if (tracker.identity.expired())
+            return true;
+        return std::ranges::none_of(m_playback_subscriptions, [&](const PlaybackSubscription& sub) {
+            return sub.identity_ptr == tracker.identity_ptr;
+        });
+    });
+}
+
+void RuntimeSession::dispatch_playback_events(const PlaybackIdentity* identity,
+                                              std::vector<PlaybackEventPayload> events,
+                                              core::Diagnostics& diagnostics)
+{
+    if (!identity || events.empty() || m_playback_subscriptions.empty() || !m_kernel)
+        return;
+    if (m_playback_callback_depth >= kMaxPlaybackCallbackDepth) {
+        auto diag = diagnostic("playback.callback_recursion_limit",
+                               "Playback callback recursion depth limit exceeded.");
+        diag.severity = core::ErrorSeverity::Warning;
+        diagnostics.push_back(std::move(diag));
+        return;
+    }
+
+    struct Delivery {
+        std::uint64_t subscription_id = 0;
+        PlaybackEventPayload payload;
+    };
+    std::vector<Delivery> deliveries;
+    for (const auto& event : events) {
+        for (const auto& sub : m_playback_subscriptions) {
+            if (sub.identity_ptr != identity || sub.event != event.kind)
+                continue;
+            if (event.kind == PlaybackEventKind::Marker && sub.marker_filter &&
+                (!event.marker || *event.marker != *sub.marker_filter))
+                continue;
+            if (!presentation_owner_alive(sub.owner))
+                continue;
+            auto payload = event;
+            payload.subscription_id = sub.id;
+            payload.owner = sub.owner_label;
+            deliveries.push_back({sub.id, std::move(payload)});
+        }
+    }
+    if (deliveries.empty())
+        return;
+
+    ++m_playback_callback_depth;
+    struct DepthGuard {
+        std::size_t& depth;
+        ~DepthGuard() { --depth; }
+    } depth_guard{m_playback_callback_depth};
+
+    RuntimeCapabilityIssuer issuer(m_kernel->gateway(), m_kernel->gateway().generation());
+    auto capabilities = issuer.issue(RuntimeCapabilityProfile::GameplayScript);
+    if (!capabilities)
+        return;
+
+    for (auto& delivery : deliveries) {
+        const auto still_live =
+            std::ranges::find_if(m_playback_subscriptions, [&](const PlaybackSubscription& sub) {
+                return sub.id == delivery.subscription_id;
+            });
+        if (still_live == m_playback_subscriptions.end() || still_live->identity.expired() ||
+            !presentation_owner_alive(still_live->owner)) {
+            continue;
+        }
+        auto invoked = m_scripts.invoke_playback_callback(delivery.payload, *capabilities);
+        if (!invoked) {
+            auto diag = diagnostic("playback.callback_failed",
+                                   "Playback callback failed: " + invoked.error().message);
+            diag.severity = core::ErrorSeverity::Warning;
+            diagnostics.push_back(std::move(diag));
+        }
+    }
+}
+
+void RuntimeSession::poll_playback_subscriptions(core::Diagnostics& diagnostics)
+{
+    prune_playback_subscriptions();
+    if (m_playback_trackers.empty())
+        return;
+
+    // Copy keys because callbacks may subscribe, unsubscribe, or mutate playback state.
+    std::vector<const PlaybackIdentity*> identities;
+    identities.reserve(m_playback_trackers.size());
+    for (const auto& tracker : m_playback_trackers)
+        identities.push_back(tracker.identity_ptr);
+
+    for (const PlaybackIdentity* identity_ptr : identities) {
+        const auto found =
+            std::ranges::find_if(m_playback_trackers, [&](const PlaybackInstanceTracker& t) {
+                return t.identity_ptr == identity_ptr;
+            });
+        if (found == m_playback_trackers.end())
+            continue;
+        if (found->identity.expired()) {
+            std::erase_if(m_playback_subscriptions, [&](const PlaybackSubscription& sub) {
+                if (sub.identity_ptr == identity_ptr) {
+                    m_scripts.disconnect_playback_callback(sub.id);
+                    return true;
+                }
+                return false;
+            });
+            m_playback_trackers.erase(found);
+            continue;
+        }
+
+        const auto key = found->key;
+        const auto occurrence = found->occurrence;
+        auto queried = m_presentation.stage_playback(key, occurrence, identity_ptr, nullptr);
+        if (!queried) {
+            const auto code =
+                queried.error().empty() ? std::string{} : queried.error().front().code;
+            if (code == "playback.stale" || code == "playback.unavailable" ||
+                code == "playback.unpublished") {
+                std::erase_if(m_playback_subscriptions, [&](const PlaybackSubscription& sub) {
+                    if (sub.identity_ptr == identity_ptr) {
+                        m_scripts.disconnect_playback_callback(sub.id);
+                        return true;
+                    }
+                    return false;
+                });
+                m_playback_trackers.erase(found);
+                continue;
+            }
+            if (!found->failed) {
+                found->failed = true;
+                const std::string message = queried.error().empty()
+                                                ? std::string("Stage playback failed.")
+                                                : queried.error().front().message;
+                auto payload = make_playback_event(
+                    found->last_pos, PlaybackEventKind::Fail, found->last_pos.time_ms,
+                    found->last_pos.loop_count, "failed", std::nullopt, message);
+                dispatch_playback_events(identity_ptr, {std::move(payload)}, diagnostics);
+            }
+            continue;
+        }
+
+        const auto& pos = queried.value();
+        const auto prev = found->last_pos;
+        found->last_pos = pos;
+        found->failed = false;
+        auto events = collect_progression_events(prev, pos);
+        if (!events.empty())
+            dispatch_playback_events(identity_ptr, std::move(events), diagnostics);
+    }
+
+    prune_playback_subscriptions();
+}
+
+core::Result<std::uint64_t, core::Diagnostics> RuntimeSession::subscribe_stage_playback(
+    const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+    const PlaybackIdentity* expected, const core::PresentationOwner& subscription_owner,
+    PlaybackEventKind event, std::optional<std::string> marker_filter)
+{
+    using Result = core::Result<std::uint64_t, core::Diagnostics>;
+    if (!presentation_owner_alive(subscription_owner)) {
+        return Result::failure({diagnostic("runtime.invalid_presentation_owner",
+                                           "Playback subscription owner is inactive.")});
+    }
+    if (marker_filter) {
+        if (event != PlaybackEventKind::Marker || marker_filter->empty()) {
+            return Result::failure({diagnostic(
+                "playback.invalid_subscription",
+                "A non-empty marker filter is only valid for 'marker' subscriptions.")});
+        }
+    }
+    auto queried = m_presentation.stage_playback(key, occurrence, expected, nullptr);
+    if (!queried)
+        return Result::failure(std::move(queried).error());
+    const auto& pos = queried.value();
+    if (!pos.identity) {
+        return Result::failure(
+            {diagnostic("playback.stale", "Stage playback identity is unavailable.")});
+    }
+    const auto* id_ptr = pos.identity.get();
+    const auto existing =
+        std::ranges::find_if(m_playback_trackers, [&](const PlaybackInstanceTracker& t) {
+            return t.identity_ptr == id_ptr;
+        });
+    if (existing == m_playback_trackers.end()) {
+        m_playback_trackers.push_back(PlaybackInstanceTracker{
+            .key = key,
+            .occurrence = occurrence,
+            .identity = pos.identity,
+            .identity_ptr = id_ptr,
+            .last_pos = pos,
+            .failed = false,
+        });
+    }
+    const std::uint64_t id = m_next_playback_subscription_id++;
+    m_playback_subscriptions.push_back(PlaybackSubscription{
+        .id = id,
+        .key = key,
+        .occurrence = occurrence,
+        .identity = pos.identity,
+        .identity_ptr = id_ptr,
+        .event = event,
+        .marker_filter = std::move(marker_filter),
+        .owner = subscription_owner,
+        .owner_label = std::string(presentation_owner_label(subscription_owner)),
+    });
+    return Result::success(id);
+}
+
+bool RuntimeSession::unsubscribe_stage_playback(std::uint64_t subscription_id)
+{
+    const auto removed =
+        std::erase_if(m_playback_subscriptions,
+                      [&](const PlaybackSubscription& sub) { return sub.id == subscription_id; });
+    if (removed == 0)
+        return false;
+    m_scripts.disconnect_playback_callback(subscription_id);
+    prune_playback_subscriptions();
+    return true;
+}
+
 void RuntimeSession::resolve_playback_wait(ActivePlaybackWait wait, PlaybackWaitOutcomeKind outcome,
                                            std::optional<core::Diagnostic> failure,
                                            core::Diagnostics& diagnostics)
@@ -555,6 +952,8 @@ bool RuntimeSession::skip_active_playback_wait(core::Diagnostics& diagnostics)
 
 void RuntimeSession::poll_playback_waits(core::Diagnostics& diagnostics)
 {
+    if (!m_playback_subscriptions.empty() || !m_playback_trackers.empty())
+        poll_playback_subscriptions(diagnostics);
     if (m_active_playback_waits.empty())
         return;
     struct PendingResolution {
@@ -675,6 +1074,51 @@ RuntimeSession::stage_playback(const core::StageNodeKey& key, core::StageOccurre
     const auto& pos = result.value();
     const auto* id = pos.identity.get();
     core::Diagnostics wait_diags;
+
+    std::vector<PlaybackEventPayload> lifecycle_events;
+    if (const auto tracker = std::ranges::find_if(
+            m_playback_trackers,
+            [&](const PlaybackInstanceTracker& t) { return t.identity_ptr == id; });
+        tracker != m_playback_trackers.end()) {
+        const auto prev = tracker->last_pos;
+        tracker->last_pos = pos;
+        tracker->failed = false;
+
+        if (std::holds_alternative<StageMotionPause>(*control)) {
+            if (!prev.paused && pos.paused && !pos.stopped)
+                lifecycle_events.push_back(make_playback_event(pos, PlaybackEventKind::Pause,
+                                                               pos.time_ms, pos.loop_count,
+                                                               playback_state_label(pos)));
+        } else if (std::holds_alternative<StageMotionResume>(*control)) {
+            if (prev.paused && !pos.paused && !pos.stopped)
+                lifecycle_events.push_back(make_playback_event(pos, PlaybackEventKind::Resume,
+                                                               pos.time_ms, pos.loop_count,
+                                                               playback_state_label(pos)));
+        } else if (std::holds_alternative<StageMotionPlay>(*control)) {
+            if (prev.stopped || prev.completed)
+                lifecycle_events.push_back(make_playback_event(pos, PlaybackEventKind::Start,
+                                                               pos.time_ms, pos.loop_count,
+                                                               playback_state_label(pos)));
+            else if (prev.paused && !pos.paused && !pos.stopped)
+                lifecycle_events.push_back(make_playback_event(pos, PlaybackEventKind::Resume,
+                                                               pos.time_ms, pos.loop_count,
+                                                               playback_state_label(pos)));
+        } else if (std::holds_alternative<StageMotionRestart>(*control)) {
+            lifecycle_events.push_back(make_playback_event(pos, PlaybackEventKind::Start,
+                                                           pos.time_ms, pos.loop_count,
+                                                           playback_state_label(pos)));
+        } else if (std::holds_alternative<StageMotionStop>(*control)) {
+            if (!prev.stopped)
+                lifecycle_events.push_back(make_playback_event(pos, PlaybackEventKind::Stop, 0.0,
+                                                               pos.loop_count, "stopped"));
+        }
+        // SeekTime, SeekFrame, SeekMarker, and Range intentionally suppress crossed
+        // marker and loop callbacks while updating the tracker baseline above.
+    }
+
+    if (!lifecycle_events.empty())
+        dispatch_playback_events(id, std::move(lifecycle_events), wait_diags);
+
     if (std::holds_alternative<StageMotionStop>(*control)) {
         resolve_playback_waits_for_identity(id, PlaybackWaitOutcomeKind::Stopped, std::nullopt,
                                             wait_diags);
@@ -877,8 +1321,7 @@ core::Diagnostics RuntimeSession::complete_presentation(
                                             : diagnostic("presentation.cinematic_playback_failed",
                                                          "Cinematic video playback failed");
             surfaced.severity = core::ErrorSeverity::Warning;
-            m_last_play_video_outcome =
-                PlayVideoOutcome{PlaybackWaitOutcomeKind::Failed, surfaced};
+            m_last_play_video_outcome = PlayVideoOutcome{PlaybackWaitOutcomeKind::Failed, surfaced};
             return {std::move(surfaced)};
         }
         return {};

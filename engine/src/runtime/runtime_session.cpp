@@ -334,17 +334,11 @@ std::optional<core::PresentationOperation> materialize_operation(
                 } else if constexpr (std::is_same_v<T, PendingPlayVideoOperation>) {
                     auto video_common = common;
                     video_common.skippable = value.skippable;
-                    return core::PlayVideoOperation{
-                        video_common,
-                        value.owner,
-                        value.video,
-                        value.audio_source,
-                        value.audio_asset,
-                        value.volume,
-                        value.muted,
-                        value.background_audio_mix,
-                        value.presentation,
-                        value.completion};
+                    return core::PlayVideoOperation{video_common,       value.owner,
+                                                    value.video,        value.audio_source,
+                                                    value.audio_asset,  value.volume,
+                                                    value.muted,        value.background_audio_mix,
+                                                    value.presentation, value.completion};
                 } else {
                     auto material_common = common;
                     material_common.clock = value.clock == core::MaterialClockPolicy::Gameplay
@@ -821,6 +815,7 @@ void RuntimeSession::invalidate_kernel(ScriptCancellationReason reason) noexcept
     if (!m_kernel)
         return;
     m_kernel->flow().discard_all_detached();
+    clear_playback_subscriptions();
     if (const auto* blocker = active_blocker<core::ScriptFlowBlocker>(*m_kernel))
         m_scripts.cancel(blocker->handle, reason);
     const auto generation = m_kernel->gateway().generation();
@@ -2066,7 +2061,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         return;
     }
 
-    if (!m_active_playback_waits.empty())
+    if (!m_active_playback_waits.empty() || !m_playback_subscriptions.empty())
         poll_playback_waits(result.diagnostics);
 
     bool continue_cut_navigation = false;
@@ -3325,6 +3320,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_presentation.terminate(core::PresentationCancellationReason::OwnerEnded);
                     m_pending_presentation.reset();
                     m_active_playback_waits.clear();
+                    clear_playback_subscriptions();
                     m_last_playback_wait_outcome.reset();
                     m_pending_audio.reset();
                     m_audio_replay_lineage.clear();

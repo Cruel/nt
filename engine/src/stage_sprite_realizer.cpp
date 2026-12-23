@@ -1111,13 +1111,17 @@ sprite_motion_position(const StageSpriteResource& sprite, const core::RuntimeClo
     const auto end = sprite.playback.range ? sprite.playback.range->end_ms : full_duration;
     const bool loop = policy.repeat == core::MotionRepeat::Loop;
     std::uint64_t loop_count = sprite.playback.loop_count;
-    if (loop && !sprite.motion_paused && !sprite.playback.stopped) {
+    double loop_start_rel_ms = 0.0;
+    std::optional<double> loop_end_rel_ms = std::nullopt;
+    if (loop) {
         auto loop_bounds = sprite.resource.motion_loop_ms;
         if (sprite.playback.range)
             loop_bounds = std::pair<std::uint64_t, std::uint64_t>{start, end};
         const std::uint64_t loop_start = loop_bounds ? loop_bounds->first : 0;
         const std::uint64_t loop_end = loop_bounds ? loop_bounds->second : full_duration;
-        if (loop_end > loop_start) {
+        loop_start_rel_ms = loop_start >= start ? static_cast<double>(loop_start - start) : 0.0;
+        loop_end_rel_ms = loop_end >= start ? static_cast<double>(loop_end - start) : 0.0;
+        if (!sprite.motion_paused && !sprite.playback.stopped && loop_end > loop_start) {
             const long double loop_len = static_cast<long double>(loop_end - loop_start);
             const long double elapsed_ms =
                 static_cast<long double>(
@@ -1154,7 +1158,7 @@ sprite_motion_position(const StageSpriteResource& sprite, const core::RuntimeClo
                             static_cast<double>(end - start), policy.rate, loop,
                             sprite.playback.stopped, !loop && phase >= end,
                             sprite.playback.identity, sprite.playback.range, loop_count,
-                            std::move(markers)});
+                            std::move(markers), loop_start_rel_ms, loop_end_rel_ms});
 }
 
 core::Result<SpriteMotionAnchor, StageMotionControlError>

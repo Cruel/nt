@@ -7,6 +7,7 @@
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
+#include "noveltea/core/stage_playback.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/core/wait.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
@@ -192,6 +193,12 @@ public:
     }
     [[nodiscard]] virtual core::Result<void, ScriptInvocationError>
     run_project_on_game_ready(const RuntimeCapabilitySet& capabilities) = 0;
+    [[nodiscard]] virtual core::Result<void, ScriptInvocationError>
+    invoke_playback_callback(const PlaybackEventPayload&, const RuntimeCapabilitySet&)
+    {
+        return core::Result<void, ScriptInvocationError>::success();
+    }
+    virtual void disconnect_playback_callback(std::uint64_t) noexcept {}
     virtual void cancel(const core::ScriptInvocationHandle& invocation,
                         ScriptCancellationReason reason) = 0;
     virtual void invalidate_capabilities(CapabilityGeneration generation) noexcept = 0;

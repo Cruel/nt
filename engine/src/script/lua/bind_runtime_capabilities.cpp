@@ -3186,6 +3186,113 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                     }
                     return {sol::make_object(vm, res.value() ? "yield" : "immediate"), nil(vm)};
                 });
+            handle.set_function(
+                "on",
+                [binding, target = target_copy, handle_scope = owner.value().scope,
+                 handle_room = owner.value().room, identity](
+                    sol::table, std::string event_name, sol::object callback_obj,
+                    sol::optional<sol::table> sub_options, sol::this_state caller) -> ObjectResult {
+                    sol::state_view vm(caller);
+                    const auto kind = parse_playback_event_kind(event_name);
+                    if (!kind) {
+                        return failure(vm,
+                                       invalid("playback.invalid_subscription",
+                                               "Playback event must be one of 'start', 'pause', "
+                                               "'resume', 'marker', 'loop', 'complete', 'stop', or "
+                                               "'fail'."));
+                    }
+                    if (callback_obj.get_type() != sol::type::function) {
+                        return failure(vm, invalid("playback.invalid_subscription",
+                                                   "Playback callback must be a function."));
+                    }
+                    if (!binding || !binding->register_playback_callback) {
+                        return failure(vm, invalid("playback.unavailable",
+                                                   "Playback callbacks are unavailable."));
+                    }
+                    auto sub_owner_opts =
+                        parse_presentation_owner_options(sub_options, handle_scope, true);
+                    if (!sub_owner_opts)
+                        return failure(vm, sub_owner_opts.error());
+                    auto sub_scope = sub_owner_opts.value().scope;
+                    auto sub_room = sub_owner_opts.value().room;
+                    if (!sub_room && sub_scope == handle_scope)
+                        sub_room = handle_room;
+                    std::optional<std::string> marker_filter;
+                    if (sub_options) {
+                        const auto marker_obj = sub_options->raw_get<sol::object>("marker");
+                        if (!filter_nil(marker_obj)) {
+                            if (marker_obj.get_type() != sol::type::string ||
+                                *kind != PlaybackEventKind::Marker) {
+                                return failure(
+                                    vm, invalid("playback.invalid_subscription",
+                                                "The 'marker' option requires a non-empty string "
+                                                "on a 'marker' subscription."));
+                            }
+                            marker_filter = marker_obj.as<std::string>();
+                            if (marker_filter->empty()) {
+                                return failure(vm, invalid("playback.invalid_subscription",
+                                                           "Playback marker filter must be "
+                                                           "non-empty."));
+                            }
+                        }
+                    }
+                    auto subscribed =
+                        with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                            auto target_owner = caps.command_presentation_owner(
+                                runtime::RuntimeCapabilityGroup::Presentation, handle_scope,
+                                handle_room);
+                            if (!target_owner)
+                                return core::Result<std::uint64_t, core::Diagnostics>::failure(
+                                    std::move(target_owner).error());
+                            auto subscription_owner = caps.command_presentation_owner(
+                                runtime::RuntimeCapabilityGroup::Presentation, sub_scope, sub_room);
+                            if (!subscription_owner)
+                                return core::Result<std::uint64_t, core::Diagnostics>::failure(
+                                    std::move(subscription_owner).error());
+                            return caps.subscribe_stage_playback(
+                                std::move(*target_owner.value_if()), target, identity.get(),
+                                std::move(*subscription_owner.value_if()), *kind,
+                                std::move(marker_filter));
+                        });
+                    if (!subscribed)
+                        return failure(vm, subscribed.error());
+                    callback_obj.push(vm.lua_state());
+                    const int ref = luaL_ref(vm.lua_state(), LUA_REGISTRYINDEX);
+                    binding->register_playback_callback(subscribed.value(), ref);
+                    return ObjectResult{sol::make_object(vm, subscribed.value()), nil(vm)};
+                });
+            handle.set_function(
+                "off",
+                [binding](sol::table, sol::object id_obj,
+                          sol::this_state caller) -> MutationResult {
+                    sol::state_view vm(caller);
+                    if (id_obj.get_type() != sol::type::number) {
+                        return mutation(
+                            vm, core::Result<void, core::Diagnostics>::failure(invalid(
+                                    "playback.arguments",
+                                    "Playback unsubscribe requires a numeric subscription id.")));
+                    }
+                    const double raw = id_obj.as<double>();
+                    if (!std::isfinite(raw) || raw < 1.0 || std::trunc(raw) != raw ||
+                        raw > static_cast<double>(std::numeric_limits<std::uint64_t>::max())) {
+                        return mutation(
+                            vm, core::Result<void, core::Diagnostics>::failure(invalid(
+                                    "playback.arguments",
+                                    "Playback unsubscribe requires a positive integer id.")));
+                    }
+                    const auto sub_id = static_cast<std::uint64_t>(raw);
+                    auto removed =
+                        with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                            return caps.unsubscribe_stage_playback(sub_id);
+                        });
+                    if (!removed)
+                        return MutationResult{
+                            false,
+                            sol::make_object(vm, removed.error().empty()
+                                                     ? std::string("Playback unsubscribe failed.")
+                                                     : removed.error().front().message)};
+                    return MutationResult{removed.value(), nil(vm)};
+                });
             sol::function attach_wrappers =
                 view["noveltea"]["presentation"]["_attach_stage_playback_wrappers"];
             if (attach_wrappers.valid())

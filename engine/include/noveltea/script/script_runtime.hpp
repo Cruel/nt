@@ -205,6 +205,10 @@ public:
            const runtime::RuntimeCapabilitySet& capabilities) override;
     [[nodiscard]] core::Result<void, runtime::ScriptInvocationError>
     run_project_on_game_ready(const runtime::RuntimeCapabilitySet& capabilities) override;
+    [[nodiscard]] core::Result<void, runtime::ScriptInvocationError>
+    invoke_playback_callback(const PlaybackEventPayload& payload,
+                             const runtime::RuntimeCapabilitySet& capabilities) override;
+    void disconnect_playback_callback(std::uint64_t subscription_id) noexcept override;
     void cancel(const core::ScriptInvocationHandle& invocation,
                 runtime::ScriptCancellationReason reason) override;
     void invalidate_capabilities(runtime::CapabilityGeneration generation) noexcept override;

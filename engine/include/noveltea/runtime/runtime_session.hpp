@@ -325,6 +325,25 @@ private:
         std::optional<core::PresentationFlowBlockerHandle> scene_blocker = std::nullopt;
         std::optional<core::ScriptInvocationHandle> script_handle = std::nullopt;
     };
+    struct PlaybackSubscription {
+        std::uint64_t id = 0;
+        core::StageNodeKey key;
+        core::StageOccurrenceId occurrence;
+        std::weak_ptr<const PlaybackIdentity> identity;
+        const PlaybackIdentity* identity_ptr = nullptr;
+        PlaybackEventKind event = PlaybackEventKind::Start;
+        std::optional<std::string> marker_filter = std::nullopt;
+        core::PresentationOwner owner;
+        std::string owner_label;
+    };
+    struct PlaybackInstanceTracker {
+        core::StageNodeKey key;
+        core::StageOccurrenceId occurrence;
+        std::weak_ptr<const PlaybackIdentity> identity;
+        const PlaybackIdentity* identity_ptr = nullptr;
+        StageMotionPosition last_pos;
+        bool failed = false;
+    };
 
     struct DialogueCueWait {
         core::FlowFrameId frame;
@@ -409,6 +428,14 @@ private:
     void resolve_playback_wait(ActivePlaybackWait wait, PlaybackWaitOutcomeKind outcome,
                                std::optional<core::Diagnostic> failure,
                                core::Diagnostics& diagnostics);
+    void clear_playback_subscriptions() noexcept;
+    void prune_playback_subscriptions() noexcept;
+    void dispatch_playback_events(const PlaybackIdentity* identity,
+                                  std::vector<PlaybackEventPayload> events,
+                                  core::Diagnostics& diagnostics);
+    void poll_playback_subscriptions(core::Diagnostics& diagnostics);
+    [[nodiscard]] bool
+    presentation_owner_alive(const core::PresentationOwner& owner) const noexcept;
     [[nodiscard]] bool flow_owner_alive(const core::FlowFrameId& owner) const noexcept;
     [[nodiscard]] core::Diagnostics complete_audio(core::AudioOperationId operation,
                                                    const core::FlowFrameId& owner,
@@ -469,6 +496,11 @@ private:
         const PlaybackIdentity* expected, const PlaybackWaitSpec& wait,
         std::optional<core::PresentationFlowCompletion> completion) override;
     std::optional<PlayVideoOutcome> take_last_playback_wait_outcome() override;
+    [[nodiscard]] core::Result<std::uint64_t, core::Diagnostics> subscribe_stage_playback(
+        const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+        const PlaybackIdentity* expected, const core::PresentationOwner& subscription_owner,
+        PlaybackEventKind event, std::optional<std::string> marker_filter) override;
+    [[nodiscard]] bool unsubscribe_stage_playback(std::uint64_t subscription_id) override;
     [[nodiscard]] const core::StageSnapshot& controller_stage_snapshot() const noexcept override
     {
         return m_stage_occurrences.snapshot();
@@ -501,6 +533,10 @@ private:
     std::optional<PlayVideoOutcome> m_last_play_video_outcome;
     std::optional<PlayVideoOutcome> m_last_playback_wait_outcome;
     std::vector<ActivePlaybackWait> m_active_playback_waits;
+    std::vector<PlaybackSubscription> m_playback_subscriptions;
+    std::vector<PlaybackInstanceTracker> m_playback_trackers;
+    std::uint64_t m_next_playback_subscription_id = 1;
+    std::size_t m_playback_callback_depth = 0;
     std::vector<CinematicControlCommand> m_pending_cinematic_controls;
     ScriptInvocationPort& m_scripts;
     PresentationModelPort& m_presentation_model;

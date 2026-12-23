@@ -434,7 +434,8 @@ The returned handle supports `:play(options?)`, `:pause()`, `:resume()`, `:stop(
 `:cancel_waits()`, `:seek(ms)`, `:seek_frame(index)`, `:seek_marker(marker)`,
 `:set_speed(rate)`, `:set_loop(boolean)`, `:set_range(start_ms, end_ms)`,
 `:wait_for_completion(options?)`, `:wait_for_loop(options?)`,
-`:wait_for_position(ms, options?)`, and `:wait_for_marker(marker, options?)`.
+`:wait_for_position(ms, options?)`, `:wait_for_marker(marker, options?)`,
+`:on(event, callback, options?)`, and `:off(subscription_id)`.
 Mutations return true. `:status()` returns `position_ms`, `duration_ms`, `speed`, `loop`,
 `state` (playing, paused, stopped or completed) and, when indexed, `frame` and `frame_count`.
 Wait calls yield when not already satisfied and return `(ok, err, outcome)` where `outcome`
@@ -442,6 +443,23 @@ is one of `"completed"`, `"skipped"`, `"stopped"`, `"replaced"`, `"cancelled"`, 
 Failures return false/nil and a diagnostic. Replacement or disposal invalidates the handle
 and resolves outstanding waits with `"replaced"` without transferring them to the replacement.
 A finite operation excludes direct control.
+
+`:on(event, callback, options?)` subscribes a synchronous, non-yielding callback to `"start"`,
+`"pause"`, `"resume"`, `"marker"`, `"loop"`, `"complete"`, `"stop"`, or `"fail"` and returns
+`(subscription_id, err)`. `options` accepts `owner` (`"scene"`, `"dialogue"`, `"current-room"`,
+`"room"`, or `"session"`, defaulting to the handle's owner), optional `room`, and optional
+`marker` (non-empty string filter, valid only for `"marker"`). Each callback receives
+`{ subscription_id, event, position_ms, duration_ms, speed, loop, loop_count, state, owner,
+marker?, error?, frame?, frame_count? }`. During normal forward progression, crossed authored
+markers (shared Video Asset markers and motion-local markers) fire in ascending `(time_ms, id)`
+order across loops and large dropped-frame steps (intermediate full loop replay capped at 64 wraps);
+explicit seeks (`seek`, `seek_frame`, `seek_marker`) and `set_range` update the tracking baseline
+without firing skipped marker or loop callbacks while still resolving reached waits. `:off(id)`
+disconnects immediately and returns `(removed, err)`. Callbacks are independent from waits,
+disconnect automatically when their owner expires or the Playback Instance is replaced or
+reconstructed, surface callback errors as `Warning` diagnostics (`playback.callback_failed`), and
+are not persisted across Save, Load, Rollback, or Hydration — re-register them in `on_ready` or
+subsequent Scene/Lua execution if needed.
 
 Wait for Completion requires non-looping playback; Wait for Loop requires looping playback
 and keeps playback running after resuming; Wait for Position and Wait for Marker resolve

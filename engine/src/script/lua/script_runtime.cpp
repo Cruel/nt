@@ -592,6 +592,7 @@ struct ScriptRuntime::Impl {
     bool initialized = false;
     sol::protected_function traceback;
     std::unordered_map<std::uint64_t, InvocationRecord> invocations;
+    std::unordered_map<std::uint64_t, int> playback_callbacks;
     LuaRuntimeBindingState runtime_binding;
     std::unordered_map<std::uint64_t, int> environments;
     std::unordered_set<std::uint64_t> controller_environments;
@@ -759,6 +760,16 @@ core::Result<void, ScriptError> ScriptRuntime::initialize(ScriptRuntimeConfig co
     lua_setfield(state, -2, "null");
     lua_setglobal(state, "Data");
     m_impl->runtime_binding = {};
+    m_impl->runtime_binding.register_playback_callback = [impl = m_impl.get()](std::uint64_t id,
+                                                                               int reference) {
+        if (const auto existing = impl->playback_callbacks.find(id);
+            existing != impl->playback_callbacks.end()) {
+            impl->release(existing->second);
+            existing->second = reference;
+            return;
+        }
+        impl->playback_callbacks.emplace(id, reference);
+    };
     bind_typed_script_host(m_impl->lua.lua_state(), &m_impl->runtime_binding);
     m_impl->initialized = true;
     return Result::success();
@@ -773,6 +784,10 @@ void ScriptRuntime::shutdown()
 {
     if (m_impl) {
         m_impl->runtime_binding.capabilities.reset();
+        m_impl->runtime_binding.register_playback_callback = {};
+        for (const auto& [_, reference] : m_impl->playback_callbacks)
+            m_impl->release(reference);
+        m_impl->playback_callbacks.clear();
         clear_project_modules();
         m_impl->initialized = false;
         m_impl->invocations.clear();
@@ -2370,8 +2385,98 @@ void ScriptRuntime::cancel(const core::ScriptInvocationHandle& invocation,
     cancel_invocation(invocation);
 }
 
+core::Result<void, runtime::ScriptInvocationError>
+ScriptRuntime::invoke_playback_callback(const PlaybackEventPayload& payload,
+                                        const runtime::RuntimeCapabilitySet& capabilities)
+{
+    using Result = core::Result<void, runtime::ScriptInvocationError>;
+    if (!is_initialized())
+        return Result::failure(make_error(ScriptErrorCode::NotInitialized,
+                                          "ScriptRuntime is not initialized", "playback-callback"));
+    const auto found = m_impl->playback_callbacks.find(payload.subscription_id);
+    if (found == m_impl->playback_callbacks.end())
+        return Result::success();
+
+    const auto previous_capabilities = m_impl->runtime_binding.capabilities;
+    m_impl->runtime_binding.capabilities = capabilities;
+    struct CapabilityScope final {
+        LuaRuntimeBindingState& binding;
+        std::optional<runtime::RuntimeCapabilitySet> previous;
+        ~CapabilityScope() { binding.capabilities = std::move(previous); }
+    } capability_scope{m_impl->runtime_binding, previous_capabilities};
+
+    lua_State* state = m_impl->lua.lua_state();
+    const int stack_base = lua_gettop(state);
+    lua_rawgeti(state, LUA_REGISTRYINDEX, found->second);
+    if (!lua_isfunction(state, -1)) {
+        lua_settop(state, stack_base);
+        return Result::failure(make_error(ScriptErrorCode::InvalidResult,
+                                          "Playback callback is not callable",
+                                          "playback-callback"));
+    }
+
+    sol::state_view view(state);
+    sol::table event = view.create_table();
+    event["subscription_id"] = payload.subscription_id;
+    event["event"] = std::string(playback_event_name(payload.kind));
+    event["position_ms"] = payload.position_ms;
+    event["duration_ms"] = payload.duration_ms;
+    event["speed"] = payload.speed;
+    event["loop"] = payload.loop;
+    event["loop_count"] = payload.loop_count;
+    event["state"] = payload.state;
+    event["owner"] = payload.owner;
+    if (payload.marker)
+        event["marker"] = *payload.marker;
+    if (payload.error)
+        event["error"] = *payload.error;
+    if (payload.frame)
+        event["frame"] = *payload.frame;
+    if (payload.frame_count)
+        event["frame_count"] = *payload.frame_count;
+    event.push();
+
+    const int status = lua_pcall(state, 1, 0, 0);
+    if (status != LUA_OK) {
+        const std::string raw = lua_value_message(state, -1);
+        luaL_traceback(state, state, raw.c_str(), 1);
+        const std::string traceback = lua_value_message(state, -1);
+        lua_settop(state, stack_base);
+        if (m_debug_sink) {
+            m_debug_sink(ScriptDebugMessage{
+                .severity = ScriptDebugSeverity::Warning,
+                .message = "Playback callback failed: " + raw,
+                .source = "playback-callback",
+                .line = std::nullopt,
+            });
+        }
+        const auto code = status == LUA_YIELD || raw.find("yield") != std::string::npos
+                              ? ScriptErrorCode::YieldForbidden
+                              : ScriptErrorCode::RuntimeFailed;
+        return Result::failure(make_error(code, raw, "playback-callback", traceback));
+    }
+    lua_settop(state, stack_base);
+    return Result::success();
+}
+
+void ScriptRuntime::disconnect_playback_callback(std::uint64_t subscription_id) noexcept
+{
+    if (!m_impl)
+        return;
+    const auto found = m_impl->playback_callbacks.find(subscription_id);
+    if (found == m_impl->playback_callbacks.end())
+        return;
+    m_impl->release(found->second);
+    m_impl->playback_callbacks.erase(found);
+}
+
 void ScriptRuntime::invalidate_capabilities(runtime::CapabilityGeneration) noexcept
 {
+    if (m_impl) {
+        for (const auto& [_, reference] : m_impl->playback_callbacks)
+            m_impl->release(reference);
+        m_impl->playback_callbacks.clear();
+    }
     clear_runtime_capabilities();
 }
 

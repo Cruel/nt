@@ -421,6 +421,14 @@ public:
         const PlaybackIdentity* expected, const PlaybackWaitSpec& wait) const;
     [[nodiscard]] core::Result<std::optional<PlayVideoOutcome>, core::Diagnostics>
     take_last_playback_wait_outcome() const;
+    [[nodiscard]] core::Result<std::uint64_t, core::Diagnostics>
+    subscribe_stage_playback(core::PresentationOwner target_owner,
+                             const core::compiled::StageMotionInstructionTarget& target,
+                             const PlaybackIdentity* expected,
+                             core::PresentationOwner subscription_owner, PlaybackEventKind event,
+                             std::optional<std::string> marker_filter = std::nullopt) const;
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    unsubscribe_stage_playback(std::uint64_t subscription_id) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_model_playback(core::PresentationOwner owner,
                          core::compiled::ModelPlaybackCommand command) const;

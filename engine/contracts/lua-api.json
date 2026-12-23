@@ -467,6 +467,37 @@
           ],
           "returnConvention": "video_play",
           "description": "Yields until playback reaches or passes the named marker; returns (ok, err, outcome)."
+        },
+        {
+          "name": "on",
+          "params": [
+            {
+              "name": "event",
+              "type": "'start'|'pause'|'resume'|'marker'|'loop'|'complete'|'stop'|'fail'"
+            },
+            {
+              "name": "callback",
+              "type": "fun(payload: table)"
+            },
+            {
+              "name": "options",
+              "type": "{owner?: 'scene'|'dialogue'|'current-room'|'room'|'session', room?: string, marker?: string}",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "description": "Subscribes a synchronous, owner-scoped callback to playback lifecycle or marker events; returns (subscription_id, err). Callbacks are not persisted across Hydration."
+        },
+        {
+          "name": "off",
+          "params": [
+            {
+              "name": "subscription_id",
+              "type": "integer"
+            }
+          ],
+          "returnConvention": "mutation",
+          "description": "Disconnects a previously registered playback callback by subscription_id; returns (removed, err)."
         }
       ]
     },

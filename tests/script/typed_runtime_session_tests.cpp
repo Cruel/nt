@@ -780,12 +780,16 @@ template<class T> core::StrongId<T> make_id(std::string value)
 class FakePresentationRuntime final : public runtime::PresentationRuntimePort {
 public:
     std::map<std::string, StageMotionPosition> playback;
+    std::map<std::string, core::Diagnostic> playback_failures;
     core::Result<StageMotionPosition, core::Diagnostics>
     stage_playback(const core::StageNodeKey& key, core::StageOccurrenceId,
                    const PlaybackIdentity* expected, const StageMotionControl* control) override
     {
         using Result = core::Result<StageMotionPosition, core::Diagnostics>;
-        auto& position = playback[key.mount.slot.text()];
+        const auto slot = key.mount.slot.text();
+        if (const auto failed = playback_failures.find(slot); failed != playback_failures.end())
+            return Result::failure({failed->second});
+        auto& position = playback[slot];
         if (!position.identity)
             position.identity = std::make_shared<PlaybackIdentity>();
         if (expected && expected != position.identity.get())
@@ -1129,6 +1133,18 @@ public:
                  .traceback = "module:test#on_ready: failure"});
         }
         return m_delegate.run_project_on_game_ready(capabilities);
+    }
+
+    [[nodiscard]] core::Result<void, runtime::ScriptInvocationError>
+    invoke_playback_callback(const PlaybackEventPayload& payload,
+                             const runtime::RuntimeCapabilitySet& capabilities) override
+    {
+        return m_delegate.invoke_playback_callback(payload, capabilities);
+    }
+
+    void disconnect_playback_callback(std::uint64_t subscription_id) noexcept override
+    {
+        m_delegate.disconnect_playback_callback(subscription_id);
     }
 
     void cancel(const core::ScriptInvocationHandle& invocation,
@@ -12709,10 +12725,10 @@ TEST_CASE("cinematic skip policies respect Player Profile viewing history, isola
         REQUIRE(op->presentation.target_rect.has_value());
         CHECK_FALSE(op->presentation.background.has_value());
 
-        auto done = fixture->session->dispatch(core::RuntimeInputMessage{
-            core::CompletePresentationInput{op->common.id, op->completion->owner,
-                                            op->completion->blocker,
-                                            PlaybackWaitOutcomeKind::Completed}});
+        auto done =
+            fixture->session->dispatch(core::RuntimeInputMessage{core::CompletePresentationInput{
+                op->common.id, op->completion->owner, op->completion->blocker,
+                PlaybackWaitOutcomeKind::Completed}});
         REQUIRE(done.diagnostics.empty());
         CHECK(fixture->session->gateway().global_property(count).value() ==
               core::RuntimeValue{std::int64_t{42}});
@@ -12731,10 +12747,10 @@ TEST_CASE("cinematic skip policies respect Player Profile viewing history, isola
         REQUIRE(op != nullptr);
         CHECK(op->common.skippable);
 
-        auto skipped = fixture->session->dispatch(core::RuntimeInputMessage{
-            core::CompletePresentationInput{op->common.id, op->completion->owner,
-                                            op->completion->blocker,
-                                            PlaybackWaitOutcomeKind::Skipped}});
+        auto skipped =
+            fixture->session->dispatch(core::RuntimeInputMessage{core::CompletePresentationInput{
+                op->common.id, op->completion->owner, op->completion->blocker,
+                PlaybackWaitOutcomeKind::Skipped}});
         REQUIRE(skipped.diagnostics.empty());
         CHECK(fixture->session->gateway().global_property(count).value() ==
               core::RuntimeValue{std::int64_t{42}});
@@ -12765,10 +12781,10 @@ TEST_CASE("cinematic skip policies respect Player Profile viewing history, isola
         REQUIRE(op != nullptr);
         CHECK(op->common.skippable);
 
-        auto skipped = fixture->session->dispatch(core::RuntimeInputMessage{
-            core::CompletePresentationInput{op->common.id, op->completion->owner,
-                                            op->completion->blocker,
-                                            PlaybackWaitOutcomeKind::Skipped}});
+        auto skipped =
+            fixture->session->dispatch(core::RuntimeInputMessage{core::CompletePresentationInput{
+                op->common.id, op->completion->owner, op->completion->blocker,
+                PlaybackWaitOutcomeKind::Skipped}});
         REQUIRE(skipped.diagnostics.empty());
         CHECK_FALSE(fixture->session->profile_state().seen().contains(seen_intro));
     }
@@ -12834,14 +12850,410 @@ TEST_CASE("cinematic skip policies respect Player Profile viewing history, isola
         CHECK_FALSE(op->presentation.background.has_value());
         REQUIRE(op->presentation.target_rect.has_value());
         CHECK(op->common.skippable);
-        auto skipped = fixture.session->dispatch(core::RuntimeInputMessage{
-            core::CompletePresentationInput{op->common.id, op->completion->owner,
-                                            op->completion->blocker,
-                                            PlaybackWaitOutcomeKind::Skipped}});
+        auto skipped =
+            fixture.session->dispatch(core::RuntimeInputMessage{core::CompletePresentationInput{
+                op->common.id, op->completion->owner, op->completion->blocker,
+                PlaybackWaitOutcomeKind::Skipped}});
         REQUIRE(skipped.diagnostics.empty());
         CHECK(fixture.session->gateway().global_property(count).value() ==
               core::RuntimeValue{std::int64_t{77}});
         CHECK_FALSE(fixture.session->profile_state().seen().contains(seen_intro));
+    }
+}
+
+TEST_CASE("Stage playback Lua callbacks cover lifecycle, dropped-frame markers, seek suppression, "
+          "independence, owner expiry, replacement, errors, and non-persistence",
+          "[playback][lua][callbacks]")
+{
+    const auto make_fixture = [](jsoncons::json events) {
+        return std::make_unique<Fixture>(
+            "scene-program.json", runtime::RuntimeBudgetConfiguration{},
+            [&](jsoncons::json& document) {
+                document["resources"]["animations"] =
+                    core::json_access::parse(
+                        R"([{"id":"clip","canvas":{"width":64,"height":32},"defaultMotionId":"idle","motions":[{"id":"idle","kind":"sprite-sequence","markers":[{"id":"m1","timeMs":200},{"id":"m2","timeMs":500},{"id":"m3","timeMs":800}],"frames":[{"image":{"kind":"asset","id":"image-main"},"durationMs":1000}]}]}])")
+                        .value();
+                document["stages"].push_back(core::json_access::parse(R"({
+ "id":"clip-stage","space":"canvas-2d","nodes":[{"id":"camera","camera":{"projection":"canvas-2d"}},
+ {"id":"screen","bounds":{"x":0,"y":0,"width":64,"height":32},"visual":{"kind":"animation","animation":{"kind":"animation","id":"clip"},"motionId":null,"playback":null}}],
+ "outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},"target":{"kind":"viewport"}}]})")
+                                                 .value());
+                document["sessionStages"] =
+                    core::json_access::parse(
+                        R"([{"slotId":"main","stage":{"kind":"stage","id":"clip-stage"}}])")
+                        .value();
+                auto& opening = document["definitions"]["scenes"][1];
+                opening["program"]["events"] = scene_events(std::move(events));
+                opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
+                document["flowPrediction"] = nullptr;
+            });
+    };
+    const auto stage_cmd = [](std::string_view id, std::string_view slot, std::string_view action) {
+        return jsoncons::json::object(
+            {{"id", id},
+             {"kind", "stage-playback"},
+             {"owner", "runtime-session"},
+             {"target", jsoncons::json::object(
+                            {{"slotId", slot},
+                             {"address", jsoncons::json::object(
+                                             {{"compositionInstances", jsoncons::json::array()},
+                                              {"terminal", jsoncons::json::array({"screen"})}})}})},
+             {"command", jsoncons::json::object({{"action", action}})}});
+    };
+    const auto lua_event = [](std::string_view id, std::string_view source, bool may_yield) {
+        return jsoncons::json::object({{"id", id},
+                                       {"kind", "run-lua"},
+                                       {"autosaveSafePoint", false},
+                                       {"mayYield", may_yield},
+                                       {"source", source}});
+    };
+    const auto hold_event = []() {
+        return jsoncons::json::object(
+            {{"id", "hold"}, {"kind", "wait-input"}, {"skippable", false}});
+    };
+
+    SECTION("All 8 event kinds, payload shape, marker filter, and manual unsubscribe")
+    {
+        auto fixture = make_fixture(jsoncons::json::array({stage_cmd("pub", "main", "stop"),
+                                                           lua_event("lua-sub", R"lua(
+_G.pb_log = {}
+_G.pb_m2_only = 0
+_G.pb_unsub_hits = 0
+local h = assert(noveltea.presentation.stage_playback('main',{terminal={'screen'}},{owner='session'}))
+assert(not h:on('unknown', function() end))
+assert(not h:on('pause', 'not-a-fn'))
+assert(not h:on('pause', function() end, {marker='m1'}))
+local function rec(ev)
+  assert(type(ev.subscription_id) == 'number')
+  assert(type(ev.event) == 'string')
+  assert(type(ev.position_ms) == 'number')
+  assert(type(ev.duration_ms) == 'number')
+  assert(type(ev.speed) == 'number')
+  assert(type(ev.loop) == 'boolean')
+  assert(type(ev.loop_count) == 'number')
+  assert(type(ev.state) == 'string')
+  assert(ev.owner == 'session')
+  _G.pb_log[#_G.pb_log + 1] = ev.event .. (ev.marker and (':' .. ev.marker) or '')
+end
+for _, name in ipairs({'start','pause','resume','marker','loop','complete','stop','fail'}) do
+  assert(h:on(name, rec))
+end
+assert(h:on('marker', function(ev)
+  assert(ev.marker == 'm2' and ev.position_ms == 500)
+  _G.pb_m2_only = _G.pb_m2_only + 1
+end, {marker = 'm2'}))
+local drop_id = assert(h:on('pause', function() _G.pb_unsub_hits = _G.pb_unsub_hits + 1 end))
+local removed, rem_err = h:off(drop_id)
+assert(removed == true and rem_err == nil)
+local removed2, rem_err2 = h:off(drop_id)
+assert(removed2 == false and rem_err2 == nil)
+assert(h:play())
+assert(h:pause())
+assert(h:resume())
+)lua",
+                                                                     false),
+                                                           hold_event()}));
+        auto& pos = fixture->presentation.playback["main"];
+        pos.duration_ms = 1000.0;
+        pos.loop = false;
+        pos.frame_index = 0;
+        pos.frame_count = 30;
+        pos.markers = {{.id = "m1", .time_ms = 200.0},
+                       {.id = "m2", .time_ms = 500.0},
+                       {.id = "m3", .time_ms = 800.0}};
+
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        // Pump once so lua-sub executes after the initial stage-playback command commits.
+        REQUIRE(dispatch_settled(*fixture->session, core::AdvanceTimeInput{}).diagnostics.empty());
+
+        // Advance forward across all markers to completion.
+        pos.time_ms = 1000.0;
+        pos.completed = true;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{1000}})
+                    .diagnostics.empty());
+
+        // Restart -> loop wrap -> stop -> fail.
+        const core::StageNodeKey key{
+            core::StageMountKey{
+                core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)},
+                core::StageMountSlotId::create("main").value()},
+            core::StageNodeAddress{{}, {core::StageNodeId::create("screen").value()}}};
+        StageMotionControl set_loop = StageMotionLoop{true};
+        StageMotionControl restart = StageMotionRestart{};
+        REQUIRE(fixture->session
+                    ->control_stage_playback(key, core::StageOccurrenceId::from_number(1),
+                                             pos.identity.get(), &set_loop)
+                    .has_value());
+        REQUIRE(fixture->session
+                    ->control_stage_playback(key, core::StageOccurrenceId::from_number(1),
+                                             pos.identity.get(), &restart)
+                    .has_value());
+        pos.loop_count = 1;
+        pos.time_ms = 250.0;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{1250}})
+                    .diagnostics.empty());
+        StageMotionControl stop_cmd = StageMotionStop{};
+        REQUIRE(fixture->session
+                    ->control_stage_playback(key, core::StageOccurrenceId::from_number(1),
+                                             pos.identity.get(), &stop_cmd)
+                    .has_value());
+
+        // Inject a failure and confirm fail fires exactly once (not spammed on repeat polls).
+        fixture->presentation.playback_failures["main"] =
+            core::Diagnostic{.code = "video.decode_failed", .message = "Decoder error"};
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{16}})
+                    .diagnostics.empty());
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{16}})
+                    .diagnostics.empty());
+
+        const auto log = fixture->runtime.evaluate_string("table.concat(_G.pb_log, ',')");
+        REQUIRE(log.has_value());
+        CHECK(log.value() == "start,pause,resume,marker:m1,marker:m2,marker:m3,complete,start,"
+                             "marker:m1,marker:m2,marker:m3,loop,marker:m1,stop,fail");
+        CHECK(fixture->runtime.evaluate_bool("_G.pb_m2_only == 2").value());
+        CHECK(fixture->runtime.evaluate_bool("_G.pb_unsub_hits == 0").value());
+    }
+
+    SECTION("Dropped frames across multiple loop wraps deliver crossed markers and loops in exact "
+            "order")
+    {
+        auto fixture = make_fixture(jsoncons::json::array({stage_cmd("pub", "main", "resume"),
+                                                           lua_event("lua-drop", R"lua(
+_G.drop_log = {}
+local h = assert(noveltea.presentation.stage_playback('main',{terminal={'screen'}},{owner='session'}))
+assert(h:on('marker', function(ev)
+  _G.drop_log[#_G.drop_log + 1] = ev.loop_count .. ':' .. ev.marker
+end))
+assert(h:on('loop', function(ev)
+  _G.drop_log[#_G.drop_log + 1] = 'loop:' .. ev.loop_count
+end))
+)lua",
+                                                                     false),
+                                                           hold_event()}));
+        auto& pos = fixture->presentation.playback["main"];
+        pos.duration_ms = 1000.0;
+        pos.loop = true;
+        pos.time_ms = 300.0;
+        pos.loop_count = 0;
+        pos.markers = {{.id = "m1", .time_ms = 100.0},
+                       {.id = "m2", .time_ms = 500.0},
+                       {.id = "m3", .time_ms = 800.0}};
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        REQUIRE(dispatch_settled(*fixture->session, core::AdvanceTimeInput{}).diagnostics.empty());
+
+        // Single huge dropped frame: 300 (loop 0) -> 600 (loop 2).
+        pos.loop_count = 2;
+        pos.time_ms = 600.0;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{2300}})
+                    .diagnostics.empty());
+
+        const auto log = fixture->runtime.evaluate_string("table.concat(_G.drop_log, ',')");
+        REQUIRE(log.has_value());
+        CHECK(log.value() == "0:m2,0:m3,loop:1,1:m1,1:m2,1:m3,loop:2,2:m1,2:m2");
+    }
+
+    SECTION("Seeking bypasses crossed marker callbacks while still satisfying reached waits")
+    {
+        auto fixture = make_fixture(jsoncons::json::array({stage_cmd("pub", "main", "resume"),
+                                                           lua_event("lua-seek", R"lua(
+_G.seek_markers = {}
+_G.wait_ok = false
+local h = assert(noveltea.presentation.stage_playback('main',{terminal={'screen'}},{owner='session'}))
+assert(h:on('marker', function(ev)
+  _G.seek_markers[#_G.seek_markers + 1] = ev.marker
+end))
+local ok, err, outcome = h:wait_for_marker('m2')
+assert(ok and err == nil and outcome == 'completed')
+_G.wait_ok = true
+)lua",
+                                                                     true),
+                                                           hold_event()}));
+        auto& pos = fixture->presentation.playback["main"];
+        pos.duration_ms = 1000.0;
+        pos.loop = false;
+        pos.time_ms = 0.0;
+        pos.markers = {{.id = "m1", .time_ms = 200.0},
+                       {.id = "m2", .time_ms = 500.0},
+                       {.id = "m3", .time_ms = 800.0}};
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        // Pump once so lua-seek registers its callback and yields on wait_for_marker('m2').
+        REQUIRE(dispatch_settled(*fixture->session, core::AdvanceTimeInput{}).diagnostics.empty());
+        REQUIRE(fixture->runtime.evaluate_bool("_G.wait_ok == false").value());
+
+        const core::StageNodeKey key{
+            core::StageMountKey{
+                core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)},
+                core::StageMountSlotId::create("main").value()},
+            core::StageNodeAddress{{}, {core::StageNodeId::create("screen").value()}}};
+        // Seek from 0 to 600: skips m1 and m2 callbacks while resolving wait_for_marker('m2').
+        StageMotionControl seek = StageMotionSeekTime{600.0};
+        REQUIRE(fixture->session
+                    ->control_stage_playback(key, core::StageOccurrenceId::from_number(1),
+                                             pos.identity.get(), &seek)
+                    .has_value());
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{1}})
+                    .diagnostics.empty());
+
+        CHECK(fixture->runtime.evaluate_bool("_G.wait_ok == true").value());
+        CHECK(fixture->runtime.evaluate_bool("#_G.seek_markers == 0").value());
+
+        // Normal forward progress from 600 to 900 still fires m3.
+        pos.time_ms = 900.0;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{300}})
+                    .diagnostics.empty());
+        const auto log = fixture->runtime.evaluate_string("table.concat(_G.seek_markers, ',')");
+        REQUIRE(log.has_value());
+        CHECK(log.value() == "m3");
+    }
+
+    SECTION("Callbacks disconnect on owner expiry and ignore stale replacement; independent "
+            "occurrences")
+    {
+        auto fixture = std::make_unique<Fixture>(
+            "scene-program.json", runtime::RuntimeBudgetConfiguration{},
+            [&](jsoncons::json& document) {
+                document["resources"]["animations"] =
+                    core::json_access::parse(
+                        R"([{"id":"clip","canvas":{"width":64,"height":32},"defaultMotionId":"idle","motions":[{"id":"idle","kind":"sprite-sequence","markers":[{"id":"m1","timeMs":200},{"id":"m2","timeMs":500},{"id":"m3","timeMs":800}],"frames":[{"image":{"kind":"asset","id":"image-main"},"durationMs":1000}]}]}])")
+                        .value();
+                document["stages"].push_back(core::json_access::parse(R"({
+ "id":"clip-stage","space":"canvas-2d","nodes":[{"id":"camera","camera":{"projection":"canvas-2d"}},
+ {"id":"screen","bounds":{"x":0,"y":0,"width":64,"height":32},"visual":{"kind":"animation","animation":{"kind":"animation","id":"clip"},"motionId":null,"playback":null}}],
+ "outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},"target":{"kind":"viewport"}}]})")
+                                                 .value());
+                document["sessionStages"] =
+                    core::json_access::parse(
+                        R"([{"slotId":"main","stage":{"kind":"stage","id":"clip-stage"}},{"slotId":"alt","stage":{"kind":"stage","id":"clip-stage"}}])")
+                        .value();
+                auto child = document["definitions"]["scenes"][1];
+                child["id"] = "sub-scene";
+                child["stage"] = core::json_access::parse(R"({"kind":"inherited"})").value();
+                child["program"]["events"] =
+                    scene_events(jsoncons::json::array({lua_event("lua-own", R"lua(
+_G.scene_hits = 0
+_G.alt_hits = 0
+local h_main = assert(noveltea.presentation.stage_playback('main',{terminal={'screen'}},{owner='session'}))
+local h_alt = assert(noveltea.presentation.stage_playback('alt',{terminal={'screen'}},{owner='session'}))
+assert(h_main:on('marker', function() _G.scene_hits = _G.scene_hits + 1 end, {owner='scene'}))
+assert(h_alt:on('marker', function(ev) _G.alt_hits = _G.alt_hits + 1; _G.alt_last = ev.marker end, {owner='session'}))
+)lua",
+                                                                  false)}));
+                child["terminal"] =
+                    jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
+                document["definitions"]["scenes"].push_back(std::move(child));
+                auto& opening = document["definitions"]["scenes"][1];
+                opening["program"]["events"] = scene_events(jsoncons::json::array(
+                    {stage_cmd("pub-a", "main", "resume"), stage_cmd("pub-b", "alt", "resume"),
+                     jsoncons::json::object(
+                         {{"id", "call-sub"},
+                          {"kind", "call-scene"},
+                          {"autosaveSafePoint", false},
+                          {"scene",
+                           jsoncons::json::object({{"kind", "scene"}, {"id", "sub-scene"}})},
+                          {"inputs", jsoncons::json::array()}}),
+                     hold_event()}));
+                opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
+                document["flowPrediction"] = nullptr;
+            });
+        auto& main_pos = fixture->presentation.playback["main"];
+        auto& alt_pos = fixture->presentation.playback["alt"];
+        main_pos.duration_ms = alt_pos.duration_ms = 1000.0;
+        main_pos.markers = alt_pos.markers = {{.id = "m1", .time_ms = 200.0}};
+
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        REQUIRE(dispatch_settled(*fixture->session, core::AdvanceTimeInput{}).diagnostics.empty());
+        REQUIRE(dispatch_settled(*fixture->session, core::AdvanceTimeInput{}).diagnostics.empty());
+        // Confirm sub-scene actually ran and returned before advancing playback.
+        REQUIRE(fixture->runtime.evaluate_bool("_G.scene_hits == 0").value());
+        // sub-scene returned while opening is at hold_event; the scene-owned subscription on
+        // 'main' is expired while the session-owned subscription on 'alt' stays live.
+        main_pos.time_ms = 400.0;
+        alt_pos.time_ms = 400.0;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{400}})
+                    .diagnostics.empty());
+
+        CHECK(fixture->runtime.evaluate_bool("_G.scene_hits == 0").value());
+        CHECK(fixture->runtime.evaluate_bool("_G.alt_hits == 1").value());
+        CHECK(fixture->runtime.evaluate_string("_G.alt_last").value() == "m1");
+
+        // Replace 'alt' identity; stale subscription must NOT fire on the replacement instance.
+        alt_pos.identity = std::make_shared<PlaybackIdentity>();
+        alt_pos.time_ms = 0.0;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{16}})
+                    .diagnostics.empty());
+        alt_pos.time_ms = 500.0;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{500}})
+                    .diagnostics.empty());
+        CHECK(fixture->runtime.evaluate_bool("_G.alt_hits == 1").value());
+    }
+
+    SECTION("Callback errors surface Warning diagnostic without blocking remaining callbacks")
+    {
+        auto fixture = make_fixture(jsoncons::json::array({stage_cmd("pub", "main", "resume"),
+                                                           lua_event("lua-err", R"lua(
+_G.after_err = 0
+local h = assert(noveltea.presentation.stage_playback('main',{terminal={'screen'}},{owner='session'}))
+assert(h:on('marker', function() error('boom-cb') end))
+assert(h:on('marker', function() _G.after_err = _G.after_err + 1 end))
+)lua",
+                                                                     false),
+                                                           hold_event()}));
+        auto& pos = fixture->presentation.playback["main"];
+        pos.duration_ms = 1000.0;
+        pos.markers = {{.id = "m1", .time_ms = 200.0}};
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        REQUIRE(dispatch_settled(*fixture->session, core::AdvanceTimeInput{}).diagnostics.empty());
+        REQUIRE(fixture->runtime.evaluate_bool("_G.after_err == 0").value());
+
+        pos.time_ms = 300.0;
+        auto ticked = dispatch_settled(*fixture->session,
+                                       core::AdvanceTimeInput{std::chrono::milliseconds{300}});
+        REQUIRE_FALSE(ticked.diagnostics.empty());
+        CHECK(ticked.diagnostics.front().code == "playback.callback_failed");
+        CHECK(ticked.diagnostics.front().severity == core::ErrorSeverity::Warning);
+        CHECK(fixture->runtime.evaluate_bool("_G.after_err == 1").value());
+    }
+
+    SECTION("Re-entrant unsubscribe and Game mutation inside a callback")
+    {
+        auto count = core::PropertyId::create("count").value();
+        auto fixture = make_fixture(jsoncons::json::array({stage_cmd("pub", "main", "resume"),
+                                                           lua_event("lua-re", R"lua(
+_G.re_hits = 0
+local h = assert(noveltea.presentation.stage_playback('main',{terminal={'screen'}},{owner='session'}))
+local id
+id = assert(h:on('marker', function(ev)
+  _G.re_hits = _G.re_hits + 1
+  assert(Game.set_prop('count', 88))
+  assert(h:off(id))
+end))
+)lua",
+                                                                     false),
+                                                           hold_event()}));
+        auto& pos = fixture->presentation.playback["main"];
+        pos.duration_ms = 1000.0;
+        pos.markers = {{.id = "m1", .time_ms = 200.0}, {.id = "m2", .time_ms = 400.0}};
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        REQUIRE(dispatch_settled(*fixture->session, core::AdvanceTimeInput{}).diagnostics.empty());
+        REQUIRE(fixture->runtime.evaluate_bool("_G.re_hits == 0").value());
+
+        pos.time_ms = 500.0;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{500}})
+                    .diagnostics.empty());
+        CHECK(fixture->runtime.evaluate_bool("_G.re_hits == 1").value());
+        CHECK(fixture->session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{88}});
     }
 }
 
