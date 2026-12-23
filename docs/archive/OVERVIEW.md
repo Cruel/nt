@@ -32,6 +32,12 @@
   - `docs/archive/reports/spatial-phase5a-certification.md` (Player Profiles and rollback, #767) and
     `docs/archive/reports/spatial-phase5b-certification.md` (audio, #776). Current rules are in
     `docs/runtime/STATE_AND_PLAYBACK.md` and `docs/runtime/AUDIO_PLAYBACK.md`.
+- `docs/archive/reports/spatial-2d-baseline.md` and `docs/archive/reports/spatial-reference-fixtures.md` are the
+  former 2D performance gate and fixture procedure, with their measurements. Current rules are in
+  `docs/build/SPATIAL_QUALIFICATION.md`.
+- `docs/archive/reports/EDITOR_AGENT_GUIDE.md`, `docs/archive/reports/ITEM.md` and
+  `docs/archive/reports/MIGRATION_OVERVIEW.md` were merged into `docs/editor/OVERVIEW.md` and
+  `docs/editor/workbench/WORKBENCH.md`, `docs/engine/INTERACTABLE.md`, and `AGENTS.md`.
 - `docs/archive/reports/TWINK_MIGRATION_BASELINE.md` (#700) and
   `docs/archive/reports/TWINK_MIGRATION_CERTIFICATION.md` (#704) record the switch to the current Twink library.
   Current rules are in `docs/rendering/ANIMATION_AND_TWEENING.md` and `docs/engine/MOTION_TRACK.md`. Release

@@ -109,6 +109,6 @@ V1 covers focused contract, math, lifecycle and failure invariants per slice. Th
 
 Use #911 and #916 for focused compositing and shader checkpoints. #923 supplies content independently of #922. #924 owns their joint inspection checks and compares the [matched-host 2D baseline](../../build/SPATIAL_QUALIFICATION.md) and [Lighting Reference](../../../tests/projects/lighting-reference/README.md) parity criteria.
 
-Use ≥99.5% matching pixels per fixed region within 3/255 per channel alongside independent semantic checks. Retain provisional median trial p50 and p95 regression limits of 5% and 10% on matched hosts. Keep software and hardware evidence separate. Publish the V2 ledger at `docs/architecture/certifications/compositing-deformation.md`.
+Use ≥99.5% matching pixels per fixed region within 3/255 per channel alongside independent semantic checks. Retain provisional median trial p50 and p95 regression limits of 5% and 10% on matched hosts. Keep software and hardware evidence separate. Post the V2 results on [#924](https://github.com/Cruel/nt/issues/924).
 
-<!-- not-in-repo: tests/projects/compositing-deformation-reference docs/architecture/certifications/compositing-deformation.md -->
+<!-- not-in-repo: tests/projects/compositing-deformation-reference -->

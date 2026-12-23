@@ -47,7 +47,8 @@ output. The CLI and the editor do not share a session. They meet only through fi
 1. The broker returns a complete earlier result (`prove_exact_validation_result()` in `tooling_daemon_broker.cpp`). Not on Windows.
 2. The owner checks only changed records and whatever depends on them, and reuses font, shader, Material
    and portable-source checks (`tooling_native_project_downstream_validation.cpp`,
-   `tooling_native_project_shader_validation.cpp`).
+   `tooling_native_project_shader_validation.cpp`). On Linux it compiles several Shaders at once;
+   `NOVELTEA_DISABLE_PARALLEL_SHADER_COMPILE=1` makes it compile one at a time.
 3. A new process reads the clean validation cache in `.noveltea/cache/authoring/`
    (`tools/project_authoring/clean_validation_cache.cpp`).
 

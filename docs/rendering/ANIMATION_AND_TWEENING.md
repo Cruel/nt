@@ -99,7 +99,7 @@ finite motion owns that occurrence.
 ## Raster Animation realization
 
 The [Animation resource](../engine/ANIMATION.md) selects static image or sprite-sequence Visuals on
-Room Environments, Interactables, and Character layers. Realization reuses mandatory Asset publication, `AssetWorldPresentationResourceResolver`,
+Stage Nodes, Interactables, and Character layers. Realization reuses mandatory Asset publication, `AssetWorldPresentationResourceResolver`,
 retained texture/Material leases, and the raster quad/Engine2D Material path.
 
 `StagePresentationBackend` owns occurrence-local epochs. A Visual's explicit playback policy selects
