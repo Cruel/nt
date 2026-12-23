@@ -63,8 +63,8 @@ owns its iframe.
 - Derived previews have no audio, because many audio devices in one process fail together. Only Play has sound.
 - One preview server session serves all hosts. Reloading one iframe does not change the session.
 
-[Engine preview communication](../preview/ENGINE_PREVIEW_COMMUNICATION.md) covers the messages, leases and focused
-updates.
+[Focused previews](../preview/FOCUSED_PREVIEWS.md) covers leases and updates, and
+[engine preview communication](../preview/ENGINE_PREVIEW_COMMUNICATION.md) covers the messages.
 
 ## Testing
 

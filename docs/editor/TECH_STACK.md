@@ -73,4 +73,4 @@ Add one only if a current task needs it and nothing above covers it. It must:
 - run in Electron with Vite and React
 
 Do not use a general canvas or WebGL library to preview game content. Previews come from the engine's Web build
-or the shared authoring renderer; see [preview](preview/PREVIEW_AND_TEST_PLAYBACK.md).
+or the shared authoring renderer; see [preview](preview/OVERVIEW.md).

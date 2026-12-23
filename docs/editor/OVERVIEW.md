@@ -13,7 +13,7 @@ Does not own:
 
 - **Opening, saving, undo, recovery, IPC and Project files** (`editor/src/main/`,
   `editor/src/renderer/{project,commands,workspace}/`): [Project documents](#read-more).
-- **Preview, Play and debugging:** [preview](preview/PREVIEW_AND_TEST_PLAYBACK.md).
+- **Preview, Play and debugging:** [preview](preview/OVERVIEW.md).
 - **Export:** [export and packaging](export/EXPORT_AND_PACKAGING.md).
 - **What records mean, and their schemas:** [Project content](../engine/OVERVIEW.md).
 - **The `noveltea` command:** [CLI](CLI.md).
@@ -133,6 +133,5 @@ Project: [session](project/ACTIVE_PROJECT_SESSION.md), [saving and recovery](pro
 [source copies for AI agents](project/PROJECT_WORKING_SOURCE_PROJECTION.md),
 [references](project/AUTHORING_DEPENDENCY_GRAPH.md)
 
-Preview and export: [preview and Test playback](preview/PREVIEW_AND_TEST_PLAYBACK.md),
-[preview messages](preview/ENGINE_PREVIEW_COMMUNICATION.md), [Material preview](preview/MATERIAL_PREVIEW_RENDERER.md),
+Preview and export: [preview guide](preview/OVERVIEW.md), [editing in a Stage viewport](preview/STAGE_VIEWPORT.md),
 [export](export/EXPORT_AND_PACKAGING.md), [video plan (#866)](plans/VIDEO_AUTHORING.md)

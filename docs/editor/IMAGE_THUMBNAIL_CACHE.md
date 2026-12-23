@@ -4,7 +4,7 @@ How the editor shows images from the Project. Use a cached thumbnail in cards, l
 the original file only when full resolution matters.
 
 Thumbnails here are made from image Assets. Pictures of rendered records, such as Materials or Rooms, are
-[previews](preview/PREVIEW_AND_TEST_PLAYBACK.md), not thumbnails.
+[previews](preview/OVERVIEW.md), not thumbnails.
 
 ## Main files
 
