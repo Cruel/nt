@@ -614,7 +614,7 @@ their typed `{ok,payload|error}` JSON envelope, verifies the current full/delta 
 posts the owning payload. The shared renderer protocol performs the exact recursive
 validation before data can reach editor profiler state. All `uint64_t` values remain decimal strings
 through this boundary, including values larger than JavaScript's safe-integer range. The complete
-wire DTO and retained-event rules are documented in `ASSET_PROFILER_HANDOFF.md`.
+wire DTO and retained-event rules are documented in `ASSET_PROFILER.md`.
 
 Prefetch-generation changes include the runtime planner's exact normalized `predictionPlan` for that
 generation. The renderer displays this live plan as received; it does not recompute prediction from

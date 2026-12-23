@@ -98,5 +98,5 @@ Everything a new picture needs must be ready before it replaces the old one.
 ## Watching it work
 
 `EngineTooling::asset_profiler_snapshot()` gives the editor a read-only copy of requests, memory and jobs. See
-[the profiler handoff](../editor/preview/ASSET_PROFILER_HANDOFF.md). Editor builds keep recent events. Players
+[the asset profiler](../editor/preview/ASSET_PROFILER.md). Editor builds keep recent events. Players
 keep only totals.
