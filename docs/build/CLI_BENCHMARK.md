@@ -38,3 +38,5 @@ To compare two CLI builds against a limit, use
 [the comparison on one host](../architecture/certifications/cli-focused-rendering.md#performance-on-one-host).
 Do not use `certify-native-cli-performance.mjs` without `--matched-host` or `--matched-cli` for that, because
 it then runs the same CLI against itself.
+
+<!-- not-in-repo: build/ -->

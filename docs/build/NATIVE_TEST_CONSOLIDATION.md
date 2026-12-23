@@ -101,3 +101,5 @@ a path is given.
 - Keep independent expected values, diagnostics with source positions, real process and relocation tests,
   concurrency failures and tests that must fail. Comparing two calls into the same code proves little.
 - Post timings and the list of removed tests on the owning issue, not here.
+
+<!-- not-in-repo: build/ -->

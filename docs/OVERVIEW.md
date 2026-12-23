@@ -27,6 +27,7 @@ Do not treat `docs/archive/` as current implementation direction. Archive files 
 
 - `docs/architecture/OVERVIEW.md` — framework architecture, subsystem ownership, initialization, runtime loop, and project/asset loading boundaries.
 - `docs/build/OVERVIEW.md` — CMake options, platform builds, shader/toolchain notes, and verification command routing.
+- `docs/build/TESTING.md` — test programs, fixtures, tiers, Feature Lab, coverage and benchmarks. Start here to add a test, a Feature Lab station or a benchmark workload.
 - `docs/engine/OVERVIEW.md` — what authors write: Project records, their schemas and validation, public contracts and the Agent Kit. Start here to add a record field, Condition, Gameplay Command or collection, or to change `engine/contracts/`.
 - `docs/editor/OVERVIEW.md` — the desktop editor. Start here for any work in `editor/`. It covers tabs, panels, record editors, shared controls, shortcuts and UI text, and links to Project saving, preview and export.
 - `docs/editor/project/OVERVIEW.md` — the open Project in the editor: opening, edits and Undo, saving, recovery, changes made on disk, Project files and IPC. Start here to add a command, Save unit or IPC channel, or to change what is restored after a crash.

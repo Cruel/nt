@@ -11,7 +11,7 @@ Folders: `cmake/`, `.github/`, `scripts/`, `third_party/`, `editor/scripts/`, `e
 Does not own:
 
 - **Android and Web builds and player export:** [platforms](PLATFORM_EXPORT_SUPPORT.md).
-- **What tests check, and test tiers:** [native tests](NATIVE_TEST_CONSOLIDATION.md).
+- **Tests, coverage and benchmarks:** [testing guide](TESTING.md).
 - **Shader source and Materials:** [Shader](../engine/SHADER.md).
 - **What the CLI and compiler do:** [CLI](../editor/CLI.md). This area only builds them.
 - **Editor behavior:** [editor](../editor/OVERVIEW.md).
@@ -135,7 +135,6 @@ Commands and setup are in [Build and Verify](BUILD_AND_VERIFY.md).
 - [Extended Qualification](EXTENDED_QUALIFICATION.md): nightly checks, sanitizers, fuzzing
 - [Development snapshots](DEVELOPMENT_SNAPSHOTS.md): public `master` toolchain builds
 - [Editor build and distribution](../editor/BUILD_AND_DISTRIBUTION.md): launcher, staging, installers
-- [Coverage](COVERAGE.md), [graphics benchmark](GRAPHICS_BENCHMARK.md),
-  [public examples](DEVELOPMENT_EXAMPLES.md): their build and CI parts
+- [Coverage](COVERAGE.md) and [public examples](DEVELOPMENT_EXAMPLES.md): their CI jobs
 - [Schema version policy](../architecture/SCHEMA_VERSION_POLICY.md): manifests and caches with a version
 - [Module dependency audit](../architecture/HOST_MODULE_DEPENDENCY_AUDIT.md): the library graph

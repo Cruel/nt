@@ -138,3 +138,5 @@ that seeking through motion gives the same result as playing it.
 To add a case, add a variant and its expected regions to the script, and write the content in the matching
 Project. Keep the existing tolerances. `scripts/certify-spatial-phase2.sh` runs the A to C fixtures and the
 performance gate together with the native, Web and editor suites. It needs a clean checkout.
+
+<!-- not-in-repo: build/ -->

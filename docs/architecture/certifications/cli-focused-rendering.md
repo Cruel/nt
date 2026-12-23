@@ -59,3 +59,5 @@ node editor/scripts/certify-native-cli-performance.mjs --matched-host \
 - `--matched-cli BASE_CLI_SHA CANDIDATE_SHA BASE_CLI CANDIDATE_CLI REPORT` compares only the CLI. It does not
   cover the editor part.
 - Do not compare times from different hosts, and do not skip a missing build.
+
+<!-- not-in-repo: build/ -->

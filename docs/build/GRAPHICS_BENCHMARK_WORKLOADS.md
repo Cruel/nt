@@ -118,3 +118,5 @@ Uses the engine's `Renderer`, fonts and shaders, without the engine tick or RmlU
 - `--asset-cache cold` clears only NovelTea's asset memory. The operating system, browser and GPU driver may
   still have the data.
 - They do not support fixed step, capacity search or graphics options.
+
+<!-- not-in-repo: build/ -->

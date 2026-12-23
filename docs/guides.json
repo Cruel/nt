@@ -309,7 +309,7 @@
     {
       "name": "Tests, Feature Lab and benchmarks",
       "guide": "docs/build/TESTING.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "tests",
         "apps/benchmark",
