@@ -204,7 +204,8 @@ private:
     [[nodiscard]] RuntimePresentationDispatchResult drain_backend_facts();
     [[nodiscard]] std::optional<core::RuntimeInputMessage>
     terminal_input(const core::PresentationOperationLifecycle& lifecycle, bool completed,
-                   std::optional<core::Diagnostic> failure = std::nullopt) const;
+                   std::optional<core::Diagnostic> failure = std::nullopt,
+                   std::optional<PlaybackWaitOutcomeKind> outcome = std::nullopt) const;
     void queue_composition_marker(const RuntimeStageMotionMarker& marker,
                                   std::vector<core::RuntimeInputMessage>& inputs);
 

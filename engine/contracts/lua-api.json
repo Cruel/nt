@@ -302,9 +302,15 @@
         },
         {
           "name": "play",
-          "params": [],
+          "params": [
+            {
+              "name": "options",
+              "type": "{wait?: boolean|'completion'|'loop'|{position_ms?: number, marker?: string}, skippable?: boolean}",
+              "optional": true
+            }
+          ],
           "returnConvention": "query",
-          "description": "Starts playback."
+          "description": "Starts playback. Pass options.wait to yield until completion, loop, position, or marker and return (ok, err, outcome)."
         },
         {
           "name": "pause",
@@ -388,6 +394,79 @@
           ],
           "returnConvention": "query",
           "description": "Sets the playback range."
+        },
+        {
+          "name": "seek_marker",
+          "params": [
+            {
+              "name": "marker",
+              "type": "string"
+            }
+          ],
+          "returnConvention": "query",
+          "description": "Seeks to a named playback marker within the active clip range."
+        },
+        {
+          "name": "cancel_waits",
+          "params": [],
+          "returnConvention": "query",
+          "description": "Cancels all active waits on this Playback Instance without rewinding or altering playback."
+        },
+        {
+          "name": "wait_for_completion",
+          "params": [
+            {
+              "name": "options",
+              "type": "{skippable?: boolean}",
+              "optional": true
+            }
+          ],
+          "returnConvention": "video_play",
+          "description": "Yields until non-looping playback completes or terminates; returns (ok, err, outcome)."
+        },
+        {
+          "name": "wait_for_loop",
+          "params": [
+            {
+              "name": "options",
+              "type": "{skippable?: boolean}",
+              "optional": true
+            }
+          ],
+          "returnConvention": "video_play",
+          "description": "Yields until the next loop iteration boundary while playback keeps running; returns (ok, err, outcome)."
+        },
+        {
+          "name": "wait_for_position",
+          "params": [
+            {
+              "name": "milliseconds",
+              "type": "number"
+            },
+            {
+              "name": "options",
+              "type": "{skippable?: boolean}",
+              "optional": true
+            }
+          ],
+          "returnConvention": "video_play",
+          "description": "Yields until playback reaches or passes the clip-relative position in milliseconds; returns (ok, err, outcome)."
+        },
+        {
+          "name": "wait_for_marker",
+          "params": [
+            {
+              "name": "marker",
+              "type": "string"
+            },
+            {
+              "name": "options",
+              "type": "{skippable?: boolean}",
+              "optional": true
+            }
+          ],
+          "returnConvention": "video_play",
+          "description": "Yields until playback reaches or passes the named marker; returns (ok, err, outcome)."
         }
       ]
     },
@@ -6373,7 +6452,7 @@
             },
             {
               "name": "outcome",
-              "type": "\"completed\"|\"failed\"|\"started\""
+              "type": "\"completed\"|\"skipped\"|\"stopped\"|\"replaced\"|\"cancelled\"|\"failed\"|\"started\""
             }
           ],
           "profiles": [
@@ -6413,7 +6492,7 @@
             },
             {
               "name": "outcome",
-              "type": "\"completed\"|\"failed\"|\"started\""
+              "type": "\"completed\"|\"skipped\"|\"stopped\"|\"replaced\"|\"cancelled\"|\"failed\"|\"started\""
             }
           ],
           "profiles": [
@@ -9374,6 +9453,18 @@
       "kind": "function",
       "vm": "runtime",
       "reason": "Internal outcome-take helper called after play_video yields."
+    },
+    {
+      "name": "noveltea.presentation._last_playback_wait_outcome",
+      "kind": "function",
+      "vm": "runtime",
+      "reason": "Internal outcome-take helper called after StagePlaybackHandle waits yield."
+    },
+    {
+      "name": "noveltea.presentation._attach_stage_playback_wrappers",
+      "kind": "function",
+      "vm": "runtime",
+      "reason": "Internal helper attaching Lua wait wrappers onto StagePlaybackHandle instances."
     },
     {
       "name": "Text.__message",

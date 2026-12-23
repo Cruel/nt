@@ -744,4 +744,142 @@ describe('authoring scenes', () => {
       ]),
     );
   });
+
+  it('validates Stage playback waits, marker seeking, cancel-waits, and invalid wait combinations', () => {
+    const project = createAuthoringProject();
+    project.assets['intro-video'] = {
+      id: 'intro-video',
+      label: 'Intro Video',
+      data: {
+        ...assetDataFromImportMetadata({
+          kind: 'video',
+          projectRelativePath: 'assets/video/intro.webm',
+          extension: '.webm',
+          byteSize: 100,
+          contentHash: 'video-hash',
+          importedAt: '2026-01-01T00:00:00.000Z',
+          originalName: 'intro.webm',
+          originalPath: '/tmp/intro.webm',
+          imageMetadata: null,
+        }),
+        videoMarkers: [{ id: 'cue-1', timeMs: 1200 }],
+      },
+    };
+    const stageStep = defaultSceneStep('stage-playback');
+    expect(stageStep.type).toBe('stage-playback');
+    if (stageStep.type !== 'stage-playback') return;
+
+    // Valid seek-marker, cancel-waits, and waits on play/set-loop/set-range
+    expect(
+      sceneStepDataSchema.safeParse({
+        ...stageStep,
+        command: { action: 'seek-marker', marker: 'cue-1' },
+      }).success,
+    ).toBe(true);
+    expect(
+      sceneStepDataSchema.safeParse({
+        ...stageStep,
+        command: { action: 'cancel-waits' },
+      }).success,
+    ).toBe(true);
+    expect(
+      sceneStepDataSchema.safeParse({
+        ...stageStep,
+        command: { action: 'play' },
+        wait: { kind: 'marker', marker: 'cue-1', skippable: true },
+      }).success,
+    ).toBe(true);
+
+    // Invalid combinations flagged by validateSceneData
+    const invalidScene = defaultSceneData('InvalidWaits');
+    const playVideo = defaultSceneStep('play-video');
+    if (playVideo.type !== 'play-video') return;
+    invalidScene.events = [
+      {
+        ...stageStep,
+        id: 'stop-wait',
+        command: { action: 'stop' },
+        wait: { kind: 'completion', skippable: true },
+      },
+      {
+        ...stageStep,
+        id: 'loop-completion',
+        command: { action: 'set-loop', loop: true },
+        wait: { kind: 'completion', skippable: true },
+      },
+      {
+        ...stageStep,
+        id: 'nonloop-loop',
+        command: { action: 'set-loop', loop: false },
+        wait: { kind: 'loop', skippable: true },
+      },
+      {
+        ...stageStep,
+        id: 'range-oob',
+        command: { action: 'set-range', startMs: 1000, endMs: 2000 },
+        wait: { kind: 'position', timeMs: 1500, skippable: true },
+      },
+      {
+        ...playVideo,
+        id: 'cinematic-1',
+        video: sceneAssetRef('intro-video'),
+        waitForCompletion: false,
+      },
+      {
+        id: 'wait-cinematic-loop',
+        label: 'Wait Cinematic Loop',
+        type: 'wait',
+        enabled: true,
+        timeline: { trackId: 'main', startMs: 0, durationMs: 0 },
+        completionDependencies: [],
+        waitKind: 'playback',
+        target: { kind: 'video-event', eventId: 'cinematic-1' },
+        wait: { kind: 'loop', skippable: true },
+        skippable: true,
+      },
+      {
+        id: 'wait-cinematic-missing-marker',
+        label: 'Wait Missing Marker',
+        type: 'wait',
+        enabled: true,
+        timeline: { trackId: 'main', startMs: 0, durationMs: 0 },
+        completionDependencies: [],
+        waitKind: 'playback',
+        target: { kind: 'video-event', eventId: 'cinematic-1' },
+        wait: { kind: 'marker', marker: 'does-not-exist', skippable: true },
+        skippable: true,
+      },
+      {
+        id: 'wait-cinematic-valid-marker',
+        label: 'Wait Valid Marker',
+        type: 'wait',
+        enabled: true,
+        timeline: { trackId: 'main', startMs: 0, durationMs: 0 },
+        completionDependencies: [],
+        waitKind: 'playback',
+        target: { kind: 'video-event', eventId: 'cinematic-1' },
+        wait: { kind: 'marker', marker: 'cue-1', skippable: true },
+        skippable: true,
+      },
+    ];
+    project.scenes.invalidWaits = {
+      id: 'invalidWaits',
+      label: 'Invalid Waits',
+      data: invalidScene,
+    };
+    const diagnostics = validateSceneData(project, 'invalidWaits', project.scenes.invalidWaits);
+    expect(diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/scenes/invalidWaits/data/events/0/wait' }),
+        expect.objectContaining({ path: '/scenes/invalidWaits/data/events/1/wait' }),
+        expect.objectContaining({ path: '/scenes/invalidWaits/data/events/2/wait' }),
+        expect.objectContaining({ path: '/scenes/invalidWaits/data/events/3/wait/timeMs' }),
+        expect.objectContaining({ path: '/scenes/invalidWaits/data/events/5/wait' }),
+        expect.objectContaining({ path: '/scenes/invalidWaits/data/events/6/wait/marker' }),
+      ]),
+    );
+    expect(
+      diagnostics.some((d) => d.path.startsWith('/scenes/invalidWaits/data/events/7')),
+    ).toBe(false);
+  });
 });

@@ -526,6 +526,13 @@ decode_stage_control(Decoder& decoder, const jsoncons::json& value, std::string_
             return std::nullopt;
         if (auto time = number("timeMs"); time && *time >= 0)
             return StageMotionSeekTime{*time};
+    } else if (*action == "seek-marker") {
+        if (!decoder.object(value, path, {"action", "marker"}))
+            return std::nullopt;
+        if (const auto* field = decoder.member(value, "marker", path))
+            if (auto marker = decoder.string(*field, pointer_child(path, "marker"));
+                marker && !marker->empty())
+                return StageMotionSeekMarker{std::move(*marker)};
     } else if (decoder.object(value, path, {"action"})) {
         if (*action == "play")
             return StageMotionPlay{};
@@ -537,8 +544,69 @@ decode_stage_control(Decoder& decoder, const jsoncons::json& value, std::string_
             return StageMotionStop{};
         if (*action == "restart")
             return StageMotionRestart{};
+        if (*action == "cancel-waits")
+            return StageMotionCancelWaits{};
     }
     decoder.error(k_code_type, "Invalid Stage playback command.", std::string(path));
+    return std::nullopt;
+}
+
+static std::optional<PlaybackWaitSpec>
+decode_playback_wait(Decoder& decoder, const jsoncons::json& value, std::string_view path,
+                     std::optional<bool> default_skippable = std::nullopt)
+{
+    const auto* raw_kind = decoder.member(value, "kind", path);
+    if (!raw_kind)
+        return std::nullopt;
+    auto kind = decoder.string(*raw_kind, pointer_child(path, "kind"));
+    if (!kind)
+        return std::nullopt;
+    bool skippable = default_skippable.value_or(true);
+    if (value.contains("skippable")) {
+        const auto* skip_field = decoder.member(value, "skippable", path);
+        auto parsed = skip_field ? decoder.boolean(*skip_field, pointer_child(path, "skippable"))
+                                 : std::nullopt;
+        if (!parsed)
+            return std::nullopt;
+        skippable = *parsed;
+    }
+    if (*kind == "completion") {
+        if (!decoder.object(value, path, {"kind", "skippable"}))
+            return std::nullopt;
+        return PlaybackWaitSpec{PlaybackWaitKind::Completion, 0.0, {}, skippable};
+    }
+    if (*kind == "loop") {
+        if (!decoder.object(value, path, {"kind", "skippable"}))
+            return std::nullopt;
+        return PlaybackWaitSpec{PlaybackWaitKind::Loop, 0.0, {}, skippable};
+    }
+    if (*kind == "position") {
+        if (!decoder.object(value, path, {"kind", "timeMs", "skippable"}))
+            return std::nullopt;
+        const auto* time_field = decoder.member(value, "timeMs", path);
+        auto time = time_field ? decoder.finite_number(*time_field, pointer_child(path, "timeMs"))
+                               : std::nullopt;
+        if (!time || *time < 0.0) {
+            decoder.error(k_code_type, "Playback position wait requires a non-negative time.",
+                          std::string(path));
+            return std::nullopt;
+        }
+        return PlaybackWaitSpec{PlaybackWaitKind::Position, *time, {}, skippable};
+    }
+    if (*kind == "marker") {
+        if (!decoder.object(value, path, {"kind", "marker", "skippable"}))
+            return std::nullopt;
+        const auto* marker_field = decoder.member(value, "marker", path);
+        auto marker = marker_field ? decoder.string(*marker_field, pointer_child(path, "marker"))
+                                   : std::nullopt;
+        if (!marker || marker->empty()) {
+            decoder.error(k_code_type, "Playback marker wait requires a non-empty marker ID.",
+                          std::string(path));
+            return std::nullopt;
+        }
+        return PlaybackWaitSpec{PlaybackWaitKind::Marker, 0.0, std::move(*marker), skippable};
+    }
+    decoder.error(k_code_type, "Invalid playback wait kind.", std::string(path));
     return std::nullopt;
 }
 
@@ -1858,6 +1926,66 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         return WaitAudioInstruction{std::move(*id), std::move(condition), std::move(*event),
                                     *skippable};
     }
+    if (*kind == "wait-playback") {
+        if (!SCENE_FIELDS("target", "wait", "skippable"))
+            return std::nullopt;
+        const auto* target_value = decoder.member(value, "target", pointer);
+        const auto* wait_value = decoder.member(value, "wait", pointer);
+        if (!target_value || !wait_value)
+            return std::nullopt;
+        std::optional<bool> default_skippable;
+        if (value.contains("skippable")) {
+            const auto* skippable_field = decoder.member(value, "skippable", pointer);
+            default_skippable =
+                skippable_field
+                    ? decoder.boolean(*skippable_field, pointer_child(pointer, "skippable"))
+                    : std::nullopt;
+            if (!default_skippable)
+                return std::nullopt;
+        }
+        auto wait = decode_playback_wait(decoder, *wait_value, pointer_child(pointer, "wait"),
+                                         default_skippable);
+        if (!wait)
+            return std::nullopt;
+        const auto target_path = pointer_child(pointer, "target");
+        const auto* target_kind_value = decoder.member(*target_value, "kind", target_path);
+        auto target_kind = target_kind_value ? decoder.string(*target_kind_value,
+                                                              pointer_child(target_path, "kind"))
+                                             : std::nullopt;
+        if (!target_kind)
+            return std::nullopt;
+        if (*target_kind == "stage") {
+            if (!decoder.object(*target_value, target_path, {"kind", "owner", "target"}))
+                return std::nullopt;
+            const auto* owner_value = decoder.member(*target_value, "owner", target_path);
+            auto owner = owner_value
+                             ? decode_scene_presentation_owner(decoder, *owner_value,
+                                                               pointer_child(target_path, "owner"))
+                             : std::nullopt;
+            auto stage_target = decode_playback_target(decoder, *target_value, target_path);
+            if (!owner || !stage_target)
+                return std::nullopt;
+            return WaitPlaybackInstruction{
+                std::move(*id), std::move(condition),
+                StagePlaybackWaitTarget{*owner, std::move(*stage_target)}, std::move(*wait)};
+        }
+        if (*target_kind == "video-event") {
+            if (!decoder.object(*target_value, target_path, {"kind", "eventId"}))
+                return std::nullopt;
+            const auto* event_value = decoder.member(*target_value, "eventId", target_path);
+            auto event =
+                event_value
+                    ? decoder.id<SceneStepId>(*event_value, pointer_child(target_path, "eventId"))
+                    : std::nullopt;
+            if (!event)
+                return std::nullopt;
+            return WaitPlaybackInstruction{std::move(*id), std::move(condition),
+                                           VideoEventPlaybackWaitTarget{std::move(*event)},
+                                           std::move(*wait)};
+        }
+        decoder.error(k_code_type, "Invalid playback wait target kind.", target_path);
+        return std::nullopt;
+    }
     if (*kind == "wait-composition-signal") {
         SCENE_FIELDS("owner", "target", "signalId", "skippable");
         const auto* owner_value = decoder.member(value, "owner", pointer);
@@ -2422,7 +2550,7 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                    : std::nullopt;
     }
     if (*kind == "stage-playback") {
-        if (!SCENE_FIELDS("owner", "target", "command"))
+        if (!SCENE_FIELDS("owner", "target", "command", "wait"))
             return std::nullopt;
         const auto* owner_value = decoder.member(value, "owner", pointer);
         const auto* cmd = decoder.member(value, "command", pointer);
@@ -2432,10 +2560,19 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
             decode_scene_presentation_owner(decoder, *owner_value, pointer_child(pointer, "owner"));
         auto target = decode_playback_target(decoder, value, pointer);
         auto control = decode_stage_control(decoder, *cmd, pointer_child(pointer, "command"));
+        std::optional<PlaybackWaitSpec> wait;
+        if (value.contains("wait")) {
+            const auto* wait_field = decoder.member(value, "wait", pointer);
+            if (wait_field && !wait_field->is_null()) {
+                wait = decode_playback_wait(decoder, *wait_field, pointer_child(pointer, "wait"));
+                if (!wait)
+                    return std::nullopt;
+            }
+        }
         if (!owner || !target || !control)
             return std::nullopt;
-        return StagePlaybackInstruction{std::move(*id), std::move(condition), *owner,
-                                        std::move(*target), *control};
+        return StagePlaybackInstruction{std::move(*id),     std::move(condition), *owner,
+                                        std::move(*target), std::move(*control),  std::move(wait)};
     }
     if (*kind == "model-playback") {
         SCENE_FIELDS("owner", "target", "action", "clip", "loopMode", "clock", "rate", "paused",

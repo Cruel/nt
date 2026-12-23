@@ -113,6 +113,7 @@ struct PreparedSpriteVisual {
     std::optional<core::MotionPlaybackPolicy> motion_policy;
     std::uint64_t motion_initial_ms = 0;
     std::optional<std::pair<std::uint64_t, std::uint64_t>> motion_loop_ms;
+    std::vector<core::compiled::AnimationMarker> motion_markers = {};
     // All sprite images selectable by finite motion operations on this
     // Animation. Highlight masks can be admitted before any such operation.
     std::vector<core::AssetId> animation_images = {};

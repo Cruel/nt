@@ -5684,7 +5684,8 @@ private:
                                                        std::is_same_v<
                                                            Target, MaterialParameterInstruction> ||
                                                        std::is_same_v<Target,
-                                                                      TransitionGroupInstruction>;
+                                                                      TransitionGroupInstruction> ||
+                                                       std::is_same_v<Target, PlayVideoInstruction>;
                                         } else if constexpr (std::is_same_v<Target,
                                                                             AudioCueInstruction>)
                                             return typed.lifetime == AudioLifetime::OneShot;
@@ -5703,6 +5704,70 @@ private:
                                             : "Scene Audio wait must reference a one-shot Audio "
                                               "Cue Event.",
                                         instruction_path + "/eventId");
+                            }
+                        } else if constexpr (std::is_same_v<T, StagePlaybackInstruction>) {
+                            if (instruction.wait) {
+                                const auto& w = *instruction.wait;
+                                if (std::holds_alternative<StageMotionStop>(instruction.command) ||
+                                    std::holds_alternative<StageMotionPause>(instruction.command) ||
+                                    std::holds_alternative<StageMotionCancelWaits>(
+                                        instruction.command)) {
+                                    error("compiled_project.stage_playback_wait_invalid",
+                                          "Stage playback wait cannot be combined with stop, "
+                                          "pause, or cancel-waits.",
+                                          instruction_path + "/wait");
+                                } else if (const auto* loop =
+                                               std::get_if<StageMotionLoop>(&instruction.command)) {
+                                    if (loop->loop && w.kind == PlaybackWaitKind::Completion)
+                                        error("compiled_project.stage_playback_wait_invalid",
+                                              "Wait for Completion is invalid when enabling loop.",
+                                              instruction_path + "/wait");
+                                    else if (!loop->loop && w.kind == PlaybackWaitKind::Loop)
+                                        error("compiled_project.stage_playback_wait_invalid",
+                                              "Wait for Loop is invalid when disabling loop.",
+                                              instruction_path + "/wait");
+                                } else if (const auto* range = std::get_if<StageMotionRange>(
+                                               &instruction.command)) {
+                                    if (w.kind == PlaybackWaitKind::Position &&
+                                        w.time_ms >
+                                            static_cast<double>(range->end_ms - range->start_ms))
+                                        error("compiled_project.stage_playback_wait_invalid",
+                                              "Wait for Position exceeds the selected clip range.",
+                                              instruction_path + "/wait");
+                                }
+                            }
+                        } else if constexpr (std::is_same_v<T, WaitPlaybackInstruction>) {
+                            if (const auto* video_target =
+                                    std::get_if<VideoEventPlaybackWaitTarget>(
+                                        &instruction.target)) {
+                                const auto target = std::ranges::find_if(
+                                    scene.program.instructions,
+                                    [&](const SceneInstruction& candidate) {
+                                        return std::visit(
+                                            [&](const auto& typed) {
+                                                return typed.id == video_target->event;
+                                            },
+                                            candidate);
+                                    });
+                                if (target == scene.program.instructions.end() ||
+                                    static_cast<std::size_t>(std::distance(
+                                        scene.program.instructions.begin(), target)) >=
+                                        instruction_index) {
+                                    error("compiled_project.scene_wait_target_order",
+                                          "Scene playback wait must reference an earlier "
+                                          "Play Video Event.",
+                                          instruction_path + "/target/eventId");
+                                } else if (!std::holds_alternative<PlayVideoInstruction>(*target)) {
+                                    error("compiled_project.scene_wait_playback_target_invalid",
+                                          "Scene video-event playback wait must reference a "
+                                          "Play Video Event.",
+                                          instruction_path + "/target/eventId");
+                                } else if (instruction.wait.kind == PlaybackWaitKind::Loop) {
+                                    error("compiled_project.scene_wait_playback_invalid",
+                                          "Wait for Loop is invalid on non-looping cinematic "
+                                          "playback.",
+                                          instruction_path + "/wait");
+                                }
                             }
                         } else if constexpr (std::is_same_v<T, ConditionalBranchInstruction>) {
                             for (std::size_t branch = 0; branch < instruction.branches.size();

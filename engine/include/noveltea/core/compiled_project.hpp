@@ -2309,12 +2309,27 @@ struct ModelPlaybackCommand {
     std::optional<double> expression_weight = std::nullopt;
     bool operator==(const ModelPlaybackCommand&) const = default;
 };
+struct StagePlaybackWaitTarget {
+    ScenePresentationOwner owner = ScenePresentationOwner::Invocation;
+    StageMotionInstructionTarget target;
+};
+struct VideoEventPlaybackWaitTarget {
+    SceneStepId event;
+};
+using PlaybackWaitTarget = std::variant<StagePlaybackWaitTarget, VideoEventPlaybackWaitTarget>;
+struct WaitPlaybackInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    PlaybackWaitTarget target;
+    PlaybackWaitSpec wait;
+};
 struct StagePlaybackInstruction {
     SceneStepId id;
     std::optional<Condition> condition;
     ScenePresentationOwner owner;
     StageMotionInstructionTarget target;
     StageMotionControl command;
+    std::optional<PlaybackWaitSpec> wait = std::nullopt;
 };
 struct ModelPlaybackInstruction {
     SceneStepId id;
@@ -2431,8 +2446,8 @@ using SceneInstruction =
                  PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction,
                  SetCompositionInputsInstruction, WaitCompositionSignalInstruction,
                  MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
-                 AudioFilterInstruction, StagePlaybackInstruction, ModelPlaybackInstruction,
-                 SetStageLightInstruction, PlayVideoInstruction>;
+                 AudioFilterInstruction, StagePlaybackInstruction, WaitPlaybackInstruction,
+                 ModelPlaybackInstruction, SetStageLightInstruction, PlayVideoInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

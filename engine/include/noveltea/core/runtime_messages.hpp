@@ -521,6 +521,7 @@ struct CompletePresentationInput {
     PresentationOperationId operation;
     FlowFrameId owner;
     PresentationFlowBlockerHandle completion;
+    PlaybackWaitOutcomeKind outcome = PlaybackWaitOutcomeKind::Completed;
     auto operator<=>(const CompletePresentationInput&) const = default;
 };
 struct CancelPresentationInput {
@@ -528,6 +529,7 @@ struct CancelPresentationInput {
     FlowFrameId owner;
     PresentationFlowBlockerHandle completion;
     std::optional<Diagnostic> failure = std::nullopt;
+    std::optional<PlaybackWaitOutcomeKind> outcome = std::nullopt;
     bool operator==(const CancelPresentationInput&) const = default;
 };
 struct CompleteAudioInput {

@@ -3208,11 +3208,25 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
                     if (!owner)
                         return fault(owner.error());
+                    const auto cursor = std::pair{frame->frame_id, step};
+                    if (value.wait) {
+                        auto valid_wait = m_gateway.validate_stage_playback_wait(
+                            *owner.value_if(), value.target, nullptr, &value.command, *value.wait);
+                        if (!valid_wait && !valid_wait.error().empty() &&
+                            valid_wait.error().front().code == "playback.unpublished" &&
+                            m_playback_publication_retry != cursor) {
+                            m_playback_publication_retry = cursor;
+                            return core::FlowPresentationBoundaryOutcome{};
+                        }
+                        if (!valid_wait) {
+                            m_playback_publication_retry.reset();
+                            return fault(valid_wait.error());
+                        }
+                    }
                     auto applied = m_gateway.stage_playback(*owner.value_if(), value.target,
                                                             nullptr, &value.command);
                     // A Scene can reach its first command before its Stage has been published.
                     // Yield once at this cursor so a genuinely missing target still faults.
-                    const auto cursor = std::pair{frame->frame_id, step};
                     if (!applied && !applied.error().empty() &&
                         applied.error().front().code == "playback.unpublished" &&
                         m_playback_publication_retry != cursor) {
@@ -3222,7 +3236,102 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     m_playback_publication_retry.reset();
                     if (!applied)
                         return fault(applied.error());
+                    if (value.wait && !(fast_forward && value.wait->skippable)) {
+                        auto completion = advance_scene_for_presentation(
+                            frame->scene, step, sequential, core::PresentationCompletionWait{});
+                        if (!completion)
+                            return fault(completion.error());
+                        if (!completion.value_if() || !completion.value_if()->has_value())
+                            return std::nullopt;
+                        const auto flow_completion = completion.value_if()->value();
+                        auto registered = m_gateway.register_stage_playback_wait(
+                            *owner.value_if(), value.target, applied.value().identity.get(),
+                            *value.wait, flow_completion);
+                        if (!registered) {
+                            (void)m_flow.cancel_blocker(flow_completion.owner,
+                                                        flow_completion.blocker);
+                            return fault(registered.error());
+                        }
+                        if (!registered.value()) {
+                            auto completed =
+                                complete(flow_completion.owner,
+                                         core::AnyFlowBlockerHandle{flow_completion.blocker});
+                            if (!completed)
+                                return fault(completed.error());
+                            return std::nullopt;
+                        }
+                        return core::FlowRunOutcome{core::FlowBlockedOutcome{*m_state.blocker()}};
+                    }
                     return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                } else if constexpr (std::is_same_v<T, core::compiled::WaitPlaybackInstruction>) {
+                    if (fast_forward && value.wait.skippable)
+                        return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                    if (const auto* stage =
+                            std::get_if<core::compiled::StagePlaybackWaitTarget>(&value.target)) {
+                        auto owner =
+                            resolve_scene_presentation_owner(m_state, *frame, stage->owner);
+                        if (!owner)
+                            return fault(owner.error());
+                        const auto cursor = std::pair{frame->frame_id, step};
+                        auto valid_wait = m_gateway.validate_stage_playback_wait(
+                            *owner.value_if(), stage->target, nullptr, nullptr, value.wait);
+                        if (!valid_wait && !valid_wait.error().empty() &&
+                            valid_wait.error().front().code == "playback.unpublished" &&
+                            m_playback_publication_retry != cursor) {
+                            m_playback_publication_retry = cursor;
+                            return core::FlowPresentationBoundaryOutcome{};
+                        }
+                        m_playback_publication_retry.reset();
+                        if (!valid_wait)
+                            return fault(valid_wait.error());
+                        auto completion = advance_scene_for_presentation(
+                            frame->scene, step, sequential, core::PresentationCompletionWait{});
+                        if (!completion)
+                            return fault(completion.error());
+                        if (!completion.value_if() || !completion.value_if()->has_value())
+                            return std::nullopt;
+                        const auto flow_completion = completion.value_if()->value();
+                        auto registered = m_gateway.register_stage_playback_wait(
+                            *owner.value_if(), stage->target, nullptr, value.wait, flow_completion);
+                        if (!registered) {
+                            (void)m_flow.cancel_blocker(flow_completion.owner,
+                                                        flow_completion.blocker);
+                            return fault(registered.error());
+                        }
+                        if (!registered.value()) {
+                            auto completed =
+                                complete(flow_completion.owner,
+                                         core::AnyFlowBlockerHandle{flow_completion.blocker});
+                            if (!completed)
+                                return fault(completed.error());
+                            return std::nullopt;
+                        }
+                        return core::FlowRunOutcome{core::FlowBlockedOutcome{*m_state.blocker()}};
+                    }
+                    const auto& video =
+                        std::get<core::compiled::VideoEventPlaybackWaitTarget>(value.target);
+                    if (value.wait.kind == PlaybackWaitKind::Loop) {
+                        return fault(execution_error(
+                            "playback.wait_invalid_non_looping",
+                            "Wait for Loop is invalid on non-looping cinematic playback."));
+                    }
+                    const bool active = m_scene_event_presentation_operation_checker &&
+                                        m_scene_event_presentation_operation_checker(
+                                            frame->frame_id, frame->scene, video.event);
+                    if (!active)
+                        return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                    auto waiting = begin(core::WaitSpec{core::InputWait{}});
+                    if (!waiting)
+                        return fault(waiting.error());
+                    auto marked = m_flow.mark_scene_wait(
+                        frame->scene, step,
+                        core::SceneInstructionCompletionPosition{
+                            sequential, false,
+                            core::SceneSemanticWaitTarget{
+                                core::ScenePresentationOperationWaitTarget{video.event}}});
+                    if (!marked)
+                        return fault(marked.error());
+                    return core::FlowRunOutcome{core::FlowBlockedOutcome{*m_state.blocker()}};
                 } else if constexpr (std::is_same_v<T, core::compiled::ModelPlaybackInstruction>) {
                     const auto& command = value.command;
                     auto resolved_owner =

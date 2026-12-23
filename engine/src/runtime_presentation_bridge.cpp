@@ -559,21 +559,22 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::drain_backend_facts
 
 std::optional<core::RuntimeInputMessage>
 RuntimePresentationBridge::terminal_input(const core::PresentationOperationLifecycle& lifecycle,
-                                          bool completed,
-                                          std::optional<core::Diagnostic> failure) const
+                                          bool completed, std::optional<core::Diagnostic> failure,
+                                          std::optional<PlaybackWaitOutcomeKind> outcome) const
 {
     return std::visit(
         [&](const auto& target) -> std::optional<core::RuntimeInputMessage> {
             using T = std::decay_t<decltype(target)>;
             if constexpr (std::is_same_v<T, core::PresentationFlowCompletion>) {
-                return completed ? core::RuntimeInputMessage{core::CompletePresentationInput{
-                                       std::get<core::PresentationOperationId>(
-                                           lifecycle.metadata.operation),
-                                       target.owner, target.blocker}}
-                                 : core::RuntimeInputMessage{core::CancelPresentationInput{
-                                       std::get<core::PresentationOperationId>(
-                                           lifecycle.metadata.operation),
-                                       target.owner, target.blocker, std::move(failure)}};
+                if (completed) {
+                    return core::RuntimeInputMessage{core::CompletePresentationInput{
+                        std::get<core::PresentationOperationId>(lifecycle.metadata.operation),
+                        target.owner, target.blocker,
+                        outcome.value_or(PlaybackWaitOutcomeKind::Completed)}};
+                }
+                return core::RuntimeInputMessage{core::CancelPresentationInput{
+                    std::get<core::PresentationOperationId>(lifecycle.metadata.operation),
+                    target.owner, target.blocker, std::move(failure), outcome}};
             } else if constexpr (std::is_same_v<T, core::AudioFlowCompletion>) {
                 const auto operation =
                     std::get<core::AudioOperationId>(lifecycle.metadata.operation);
@@ -756,7 +757,8 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
         m_held_audio_replay_facts.push_back({operation, lifecycle->metadata.sequence,
                                              lifecycle->metadata.owner,
                                              core::BackendOperationCompleted{}});
-    } else if (auto input = terminal_input(*lifecycle, true)) {
+    } else if (auto input = terminal_input(*lifecycle, true, std::nullopt,
+                                           PlaybackWaitOutcomeKind::Skipped)) {
         result.inputs.push_back(std::move(*input));
     }
     return result;

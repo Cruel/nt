@@ -28,6 +28,7 @@ struct StagePlaybackOverrides {
     std::optional<double> speed = {};
     std::optional<bool> loop = {};
     bool stopped = false;
+    std::uint64_t loop_count = 0;
     std::shared_ptr<const PlaybackIdentity> identity = {};
 };
 

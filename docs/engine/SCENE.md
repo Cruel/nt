@@ -42,8 +42,11 @@ gameplay policies. The normalized model retains the expanded labels and timeline
 
 Choose **Stage playback**, select the presentation owner, then pick a mount slot and node.
 The picker includes nested Composition instances. Each command applies immediately to the
-selected visual. [Stage playback controls](ANIMATION.md#stage-playback-controls) describes
-the actions shared with Lua. For example, this Event seeks five seconds into the clip
+selected visual unless an optional `wait` (`completion`, `loop`, `position`, or `marker`)
+is attached. A later `wait` Event with `waitKind: playback` can also wait on a Stage
+occurrence or an earlier `play-video` Event. [Stage playback controls](ANIMATION.md#stage-playback-controls)
+describes the actions, marker seeking, wait-conflict rejection, and `cancel-waits` semantics
+shared with Lua. For example, this Event seeks five seconds into the clip
 on the left screen.
 
 ```yaml

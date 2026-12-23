@@ -102,9 +102,10 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
 - **Lua API:** `noveltea.presentation.play_video(asset, options)` (defaults `wait = true`,
   `owner = "scene"`, `audio_source = "embedded"`, `volume = 1.0`, `muted = false`,
   `background_audio_mix = "pause"`) and `noveltea.presentation.play_video_and_wait(asset, options)`
-  return `(ok, err, outcome)` where `outcome` is `"completed"`, `"failed"`, or `"started"` (when
-  `wait = false`). Runtime adjustments use `noveltea.presentation.set_video_volume(volume, video?)`
-  and `noveltea.presentation.set_video_muted(muted, video?)`.
+  return `(ok, err, outcome)` where `outcome` is `"completed"`, `"skipped"`, `"stopped"`,
+  `"replaced"`, `"cancelled"`, `"failed"`, or `"started"` (when `wait = false`). Runtime
+  adjustments use `noveltea.presentation.set_video_volume(volume, video?)` and
+  `noveltea.presentation.set_video_muted(muted, video?)`.
 - **Owner lifetime & audio restoration:** Ending the owning Scene Invocation cancels active
   cinematic playback immediately and restores underlying Stage presentation and prior Music and
   Ambience playback/levels. Completion and playback failure restore them identically.

@@ -221,6 +221,10 @@ bool active_scene_wait_skippable(const core::CompiledProject& project,
                                std::is_same_v<T, core::compiled::WaitLayoutSignalInstruction> ||
                                std::is_same_v<T, core::compiled::WaitCompositionSignalInstruction>)
                 return value.skippable;
+            else if constexpr (std::is_same_v<T, core::compiled::WaitPlaybackInstruction>)
+                return value.wait.skippable;
+            else if constexpr (std::is_same_v<T, core::compiled::StagePlaybackInstruction>)
+                return value.wait && value.wait->skippable;
             else
                 return false;
         },
@@ -2055,6 +2059,9 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         return;
     }
 
+    if (!m_active_playback_waits.empty())
+        poll_playback_waits(result.diagnostics);
+
     bool continue_cut_navigation = false;
     m_kernel->state().clear_audio_filter_transitions();
     if (pending) {
@@ -3307,6 +3314,8 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                     m_kernel->gateway().clear_transient_state();
                     m_presentation.terminate(core::PresentationCancellationReason::OwnerEnded);
                     m_pending_presentation.reset();
+                    m_active_playback_waits.clear();
+                    m_last_playback_wait_outcome.reset();
                     m_pending_audio.reset();
                     m_audio_replay_lineage.clear();
                     m_dialogue_presentation_wait.reset();
@@ -3364,6 +3373,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                             m_transaction_impacts.record(MutationImpact::ObservationInvalidated);
                         if (elapsed.count() > 0)
                             record_time_mutation(elapsed);
+                        poll_playback_waits(result.diagnostics);
                         if (const auto* blocker =
                                 active_blocker<core::DurationFlowBlocker>(*m_kernel)) {
                             auto completed =
@@ -3372,10 +3382,13 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                 result.diagnostics = std::move(completed).error();
                             else if (*completed.value_if()) {
                                 record_structural_mutation();
-                                result.diagnostics = run_kernel(result.events, result.observations);
+                                auto continued = run_kernel(result.events, result.observations);
+                                core::append_diagnostics(result.diagnostics, std::move(continued));
                             }
-                        } else
-                            result.diagnostics = run_kernel(result.events, result.observations);
+                        } else if (!has_blocking_diagnostic(result.diagnostics)) {
+                            auto continued = run_kernel(result.events, result.observations);
+                            core::append_diagnostics(result.diagnostics, std::move(continued));
+                        }
                         if (!has_blocking_diagnostic(result.diagnostics))
                             run_detached_flows(result.events, result.observations,
                                                result.diagnostics, elapsed);
@@ -3468,6 +3481,13 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                          std::holds_alternative<core::SceneAudioOperationWaitTarget>(
                              *scene_completion->semantic_wait));
 
+                    if (skip_active_playback_wait(result.diagnostics)) {
+                        if (!has_blocking_diagnostic(result.diagnostics)) {
+                            auto continued = run_kernel(result.events, result.observations, true);
+                            core::append_diagnostics(result.diagnostics, std::move(continued));
+                        }
+                        return;
+                    }
                     if (blocker &&
                         (std::holds_alternative<core::PresentationFlowBlocker>(*blocker) ||
                          std::holds_alternative<core::AudioFlowBlocker>(*blocker) ||
@@ -4756,11 +4776,17 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                 } else if constexpr (std::is_same_v<T, core::CompletePresentationInput> ||
                                      std::is_same_v<T, core::CancelPresentationInput>) {
                     std::optional<core::Diagnostic> failure;
-                    if constexpr (std::is_same_v<T, core::CancelPresentationInput>)
+                    std::optional<PlaybackWaitOutcomeKind> outcome;
+                    if constexpr (std::is_same_v<T, core::CancelPresentationInput>) {
                         failure = value.failure;
-                    result.diagnostics = complete_presentation(
-                        value.operation, value.owner, value.completion,
-                        std::is_same_v<T, core::CancelPresentationInput>, std::move(failure));
+                        outcome = value.outcome;
+                    } else {
+                        outcome = value.outcome;
+                    }
+                    result.diagnostics =
+                        complete_presentation(value.operation, value.owner, value.completion,
+                                              std::is_same_v<T, core::CancelPresentationInput>,
+                                              std::move(failure), outcome);
                     if (!has_blocking_diagnostic(result.diagnostics)) {
                         auto continued = run_kernel(result.events, result.observations);
                         core::append_diagnostics(result.diagnostics, std::move(continued));

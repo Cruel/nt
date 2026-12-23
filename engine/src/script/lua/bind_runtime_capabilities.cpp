@@ -2980,12 +2980,11 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             if (!parsed || !path || !owner)
                 return failure(
                     view, invalid("playback.target", "Invalid Stage playback target or owner."));
-            auto invoke = [binding,
-                           target =
-                               core::compiled::StageMotionInstructionTarget{
-                                   std::move(parsed).value(), std::move(*path)},
-                           scope = owner.value().scope, room = owner.value().room](
-                              const PlaybackIdentity* expected, const StageMotionControl* control) {
+            auto target_copy = core::compiled::StageMotionInstructionTarget{
+                std::move(parsed).value(), std::move(*path)};
+            auto invoke = [binding, target = target_copy, scope = owner.value().scope,
+                           room = owner.value().room](const PlaybackIdentity* expected,
+                                                      const StageMotionControl* control) {
                 return with_presentation_command(
                     binding, runtime::RuntimeCapabilityGroup::Presentation, scope, room,
                     [&](const runtime::RuntimeCapabilitySet& caps,
@@ -2993,18 +2992,29 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                         return caps.stage_playback(std::move(resolved), target, expected, control);
                     });
             };
+            auto register_wait = [binding, target = target_copy, scope = owner.value().scope,
+                                  room = owner.value().room](const PlaybackIdentity* expected,
+                                                             const PlaybackWaitSpec& wait) {
+                return with_presentation_command(
+                    binding, runtime::RuntimeCapabilityGroup::Presentation, scope, room,
+                    [&](const runtime::RuntimeCapabilitySet& caps,
+                        core::PresentationOwner resolved) {
+                        return caps.register_stage_playback_wait(std::move(resolved), target,
+                                                                 expected, wait);
+                    });
+            };
             auto current = invoke(nullptr, nullptr);
             if (!current)
                 return failure(view, current.error());
             auto handle = view.create_table();
+            const auto identity = current.value().identity;
             for (std::string method :
-                 {"status", "play", "pause", "resume", "restart", "stop", "seek", "seek_frame",
-                  "set_speed", "set_loop", "set_range"}) {
+                 {"status", "_play_raw", "pause", "resume", "restart", "stop", "seek", "seek_frame",
+                  "seek_marker", "cancel_waits", "set_speed", "set_loop", "set_range"}) {
                 handle.set_function(
                     method,
-                    [invoke, identity = current.value().identity,
-                     method](sol::table, sol::variadic_args args,
-                             sol::this_state caller) -> ObjectResult {
+                    [invoke, identity, method](sol::table, sol::variadic_args args,
+                                               sol::this_state caller) -> ObjectResult {
                         sol::state_view vm(caller);
                         auto bad = [&] {
                             return failure(vm, invalid("playback.arguments",
@@ -3036,6 +3046,12 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                             if (!frame)
                                 return bad();
                             control = StageMotionSeekFrame{*frame};
+                        } else if (method == "seek_marker" && args.size() == 1 &&
+                                   args[0].get_type() == sol::type::string) {
+                            std::string marker = args[0];
+                            if (marker.empty())
+                                return bad();
+                            control = StageMotionSeekMarker{std::move(marker)};
                         } else if ((method == "seek" || method == "set_speed") &&
                                    args.size() == 1) {
                             auto value = number(0);
@@ -3047,7 +3063,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                 control = StageMotionSpeed{*value};
                         } else if (args.size() != 0)
                             return bad();
-                        else if (method == "play")
+                        else if (method == "_play_raw")
                             control = StageMotionPlay{};
                         else if (method == "pause")
                             control = StageMotionPause{};
@@ -3057,6 +3073,8 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                             control = StageMotionStop{};
                         else if (method == "restart")
                             control = StageMotionRestart{};
+                        else if (method == "cancel_waits")
+                            control = StageMotionCancelWaits{};
                         else if (method != "status")
                             return bad();
                         auto result = invoke(identity.get(), control ? &*control : nullptr);
@@ -3081,6 +3099,97 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                         return ObjectResult{sol::make_object(vm, status), nil(vm)};
                     });
             }
+            handle.set_function(
+                "_wait",
+                [invoke, register_wait, identity](
+                    sol::table, std::string kind, sol::object arg, sol::optional<bool> skippable,
+                    sol::optional<bool> play_first, sol::this_state caller) -> ObjectResult {
+                    sol::state_view vm(caller);
+                    PlaybackWaitSpec spec;
+                    spec.skippable = skippable.value_or(true);
+                    if (kind == "completion") {
+                        spec.kind = PlaybackWaitKind::Completion;
+                    } else if (kind == "loop") {
+                        spec.kind = PlaybackWaitKind::Loop;
+                    } else if (kind == "position") {
+                        if (arg.get_type() != sol::type::number)
+                            return {sol::make_object(vm, "error"),
+                                    sol::make_object(vm, "Wait for Position requires a number.")};
+                        const double ms = arg.as<double>();
+                        if (!std::isfinite(ms) || ms < 0.0)
+                            return {sol::make_object(vm, "error"),
+                                    sol::make_object(vm, "Wait for Position requires a finite "
+                                                         "non-negative millisecond value.")};
+                        spec.kind = PlaybackWaitKind::Position;
+                        spec.time_ms = ms;
+                    } else if (kind == "marker") {
+                        if (arg.get_type() != sol::type::string)
+                            return {
+                                sol::make_object(vm, "error"),
+                                sol::make_object(vm, "Wait for Marker requires a marker name.")};
+                        spec.kind = PlaybackWaitKind::Marker;
+                        spec.marker = arg.as<std::string>();
+                        if (spec.marker.empty())
+                            return {sol::make_object(vm, "error"),
+                                    sol::make_object(vm, "Wait for Marker requires a non-empty "
+                                                         "marker name.")};
+                    } else {
+                        return {sol::make_object(vm, "error"),
+                                sol::make_object(vm, "Invalid playback wait kind.")};
+                    }
+                    if (play_first.value_or(false)) {
+                        // Validate compatibility before mutating playback state.
+                        auto cur = invoke(identity.get(), nullptr);
+                        if (!cur) {
+                            const std::string msg = cur.error().empty()
+                                                        ? std::string("Stage playback unavailable.")
+                                                        : cur.error().front().message;
+                            return {sol::make_object(vm, "error"), sol::make_object(vm, msg)};
+                        }
+                        if (spec.kind == PlaybackWaitKind::Completion && cur.value().loop) {
+                            return {sol::make_object(vm, "error"),
+                                    sol::make_object(vm, "Wait for Completion requires "
+                                                         "non-looping playback.")};
+                        }
+                        if (spec.kind == PlaybackWaitKind::Loop && !cur.value().loop) {
+                            return {sol::make_object(vm, "error"),
+                                    sol::make_object(vm, "Wait for Loop requires looping "
+                                                         "playback.")};
+                        }
+                        if (spec.kind == PlaybackWaitKind::Position &&
+                            spec.time_ms > cur.value().duration_ms) {
+                            return {sol::make_object(vm, "error"),
+                                    sol::make_object(vm, "Wait for Position is outside the "
+                                                         "active clip duration.")};
+                        }
+                        if (spec.kind == PlaybackWaitKind::Marker &&
+                            !cur.value().marker_time(spec.marker)) {
+                            return {sol::make_object(vm, "error"),
+                                    sol::make_object(vm, "Playback marker is missing or outside "
+                                                         "the clip range.")};
+                        }
+                        StageMotionControl play_cmd = StageMotionPlay{};
+                        auto played = invoke(identity.get(), &play_cmd);
+                        if (!played) {
+                            const std::string msg = played.error().empty()
+                                                        ? std::string("Stage playback failed.")
+                                                        : played.error().front().message;
+                            return {sol::make_object(vm, "error"), sol::make_object(vm, msg)};
+                        }
+                    }
+                    auto res = register_wait(identity.get(), spec);
+                    if (!res) {
+                        const std::string msg = res.error().empty()
+                                                    ? std::string("Invalid playback wait.")
+                                                    : res.error().front().message;
+                        return {sol::make_object(vm, "error"), sol::make_object(vm, msg)};
+                    }
+                    return {sol::make_object(vm, res.value() ? "yield" : "immediate"), nil(vm)};
+                });
+            sol::function attach_wrappers =
+                view["noveltea"]["presentation"]["_attach_stage_playback_wrappers"];
+            if (attach_wrappers.valid())
+                attach_wrappers(handle);
             return ObjectResult{sol::make_object(view, handle), nil(view)};
         });
     sol::table cursor = lua.create_table();
@@ -4438,16 +4547,83 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             if (!result || !result.value())
                 return {sol::make_object(view, "completed"), nil(view)};
             const auto& outcome = *result.value();
-            if (outcome.kind == runtime::PlayVideoOutcomeKind::Failed) {
+            const std::string name(playback_wait_outcome_name(outcome.kind));
+            if (outcome.kind == PlaybackWaitOutcomeKind::Failed) {
                 const auto message = outcome.failure
                                          ? outcome.failure->message
                                          : std::string("Cinematic video playback failed");
-                return {sol::make_object(view, "failed"), sol::make_object(view, message)};
+                return {sol::make_object(view, name), sol::make_object(view, message)};
             }
-            return {sol::make_object(view, "completed"), nil(view)};
+            return {sol::make_object(view, name), nil(view)};
+        });
+    presentation.set_function(
+        "_last_playback_wait_outcome",
+        [binding](sol::this_state state) -> std::tuple<sol::object, sol::object> {
+            sol::state_view view(state);
+            auto result = with_capabilities(binding, [](const runtime::RuntimeCapabilitySet& caps) {
+                return caps.take_last_playback_wait_outcome();
+            });
+            if (!result || !result.value())
+                return {sol::make_object(view, "completed"), nil(view)};
+            const auto& outcome = *result.value();
+            const std::string name(playback_wait_outcome_name(outcome.kind));
+            if (outcome.kind == PlaybackWaitOutcomeKind::Failed) {
+                const auto message = outcome.failure ? outcome.failure->message
+                                                     : std::string("Stage playback wait failed");
+                return {sol::make_object(view, name), sol::make_object(view, message)};
+            }
+            return {sol::make_object(view, name), nil(view)};
         });
     noveltea["presentation"] = presentation;
     const auto presentation_wrappers = lua.safe_script(
+        "local function _run_stage_wait(self, kind, arg, options, play_first)\n"
+        "  local skippable = true\n"
+        "  if type(options) == 'table' and options.skippable ~= nil then skippable = "
+        "options.skippable end\n"
+        "  local status, err = self:_wait(kind, arg, skippable, play_first)\n"
+        "  if status == 'error' then return false, err, 'failed' end\n"
+        "  if status == 'immediate' then return true, nil, 'completed' end\n"
+        "  coroutine.yield()\n"
+        "  local outcome, failure = noveltea.presentation._last_playback_wait_outcome()\n"
+        "  if outcome == 'failed' then return false, failure, 'failed' end\n"
+        "  return true, nil, outcome or 'completed'\n"
+        "end\n"
+        "noveltea.presentation._attach_stage_playback_wrappers = function(h)\n"
+        "  h.play = function(self, options)\n"
+        "    if options == nil then return self:_play_raw() end\n"
+        "    if type(options) ~= 'table' then return nil, 'Invalid Stage playback arguments.' end\n"
+        "    if options.wait == nil or options.wait == false then\n"
+        "      local ok, err = self:_play_raw()\n"
+        "      if not ok then return false, err, 'failed' end\n"
+        "      return true, nil, 'started'\n"
+        "    end\n"
+        "    if options.wait == true or options.wait == 'completion' then\n"
+        "      return _run_stage_wait(self, 'completion', nil, options, true)\n"
+        "    elseif options.wait == 'loop' then\n"
+        "      return _run_stage_wait(self, 'loop', nil, options, true)\n"
+        "    elseif type(options.wait) == 'table' then\n"
+        "      if options.wait.position_ms ~= nil then\n"
+        "        return _run_stage_wait(self, 'position', options.wait.position_ms, options, "
+        "true)\n"
+        "      elseif options.wait.marker ~= nil then\n"
+        "        return _run_stage_wait(self, 'marker', options.wait.marker, options, true)\n"
+        "      end\n"
+        "    end\n"
+        "    return false, 'Invalid playback wait option.', 'failed'\n"
+        "  end\n"
+        "  h.wait_for_completion = function(self, options)\n"
+        "    return _run_stage_wait(self, 'completion', nil, options)\n"
+        "  end\n"
+        "  h.wait_for_loop = function(self, options)\n"
+        "    return _run_stage_wait(self, 'loop', nil, options)\n"
+        "  end\n"
+        "  h.wait_for_position = function(self, time_ms, options)\n"
+        "    return _run_stage_wait(self, 'position', time_ms, options)\n"
+        "  end\n"
+        "  h.wait_for_marker = function(self, marker, options)\n"
+        "    return _run_stage_wait(self, 'marker', marker, options)\n"
+        "  end\n"
+        "end\n"
         "noveltea.presentation.play_motion = function(interactable, motion, policy, options) "
         "return noveltea.presentation._play_motion(interactable, motion, policy, false, options) "
         "end\n"

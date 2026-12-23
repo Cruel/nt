@@ -1,4 +1,4 @@
-import { stagePlaybackCommandSchema } from './stage-playback';
+import { playbackWaitSchema, stagePlaybackCommandSchema } from './stage-playback';
 import { z } from 'zod';
 import { compositionSchemas } from './authoring-composition-contract';
 import { narrativeRefsField } from './authoring-narrative-references';
@@ -458,6 +458,30 @@ const waitStepSchema = z.discriminatedUnion('waitKind', [
       .regex(/^[^./~]+$/u),
     skippable: z.boolean(),
   }),
+  strict({
+    ...commonRuntimeStep,
+    type: z.literal('wait'),
+    waitKind: z.literal('playback'),
+    target: z.discriminatedUnion('kind', [
+      strict({
+        kind: z.literal('stage'),
+        owner: z.enum(scenePresentationOwnerValues),
+        target: strict({
+          slotId: entityIdSchema,
+          address: strict({
+            compositionInstances: z.array(z.array(entityIdSchema).min(1).max(128)).max(16),
+            terminal: z.array(entityIdSchema).min(1).max(128),
+          }),
+        }),
+      }),
+      strict({
+        kind: z.literal('video-event'),
+        eventId: entityIdSchema,
+      }),
+    ]),
+    wait: playbackWaitSchema,
+    skippable: z.boolean().default(true),
+  }),
 ]);
 const branchArmSchema = strict({
   id: entityIdSchema,
@@ -802,6 +826,7 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
     owner: z.enum(scenePresentationOwnerValues),
     target: stageMotionTargetSchema,
     command: stagePlaybackCommandSchema,
+    wait: playbackWaitSchema.nullable().optional(),
   }),
   modelPlaybackStepSchema,
   playVideoStepSchema,
@@ -1552,6 +1577,8 @@ export function validateSceneData(
         return true;
       if (candidate.type === 'stage-motion' && candidate.mode === 'once' && candidate.await)
         return true;
+      if (candidate.type === 'stage-playback' && candidate.wait) return true;
+      if (candidate.type === 'wait' && candidate.waitKind === 'playback') return true;
       if (candidate.type === 'call-scene' || candidate.type === 'start-detached-scene')
         return !detachedSceneSafe(candidate.scene.$ref.id, visiting);
       return false;
@@ -1625,6 +1652,93 @@ export function validateSceneData(
               diagnostic(`${path}/eventId`, 'Audio wait must name an Audio Cue Event.'),
             );
         }
+      }
+      if (step.waitKind === 'playback' && step.target.kind === 'video-event') {
+        const videoEventId = step.target.eventId;
+        const targetIndex = data.events.findIndex(
+          (candidate) =>
+            candidate.id === videoEventId && candidate.type !== 'comment' && candidate.enabled,
+        );
+        if (targetIndex < 0 || targetIndex >= index) {
+          diagnostics.push(
+            diagnostic(
+              `${path}/target/eventId`,
+              'Playback wait must name an earlier enabled Play Video Event.',
+            ),
+          );
+        } else {
+          const target = data.events[targetIndex]!;
+          if (target.type !== 'play-video') {
+            diagnostics.push(
+              diagnostic(
+                `${path}/target/eventId`,
+                'Video-event playback wait must name a Play Video Event.',
+              ),
+            );
+          } else {
+            if (step.wait.kind === 'loop') {
+              diagnostics.push(
+                diagnostic(
+                  `${path}/wait`,
+                  'Wait for Loop is invalid on non-looping cinematic playback.',
+                ),
+              );
+            }
+            if (
+              step.wait.kind === 'marker' &&
+              step.wait.marker !== 'start' &&
+              step.wait.marker !== 'end'
+            ) {
+              const markerName = step.wait.marker;
+              const videoAsset = project.assets[target.video.$ref.id];
+              const markers = videoAsset?.data.videoMarkers ?? [];
+              if (videoAsset && !markers.some((m) => m.id === markerName)) {
+                diagnostics.push(
+                  diagnostic(
+                    `${path}/wait/marker`,
+                    `Playback marker '${markerName}' is not defined on Video Asset '${target.video.$ref.id}'.`,
+                  ),
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+    if (step.type === 'stage-playback' && step.wait) {
+      const { command, wait } = step;
+      if (
+        command.action === 'stop' ||
+        command.action === 'pause' ||
+        command.action === 'cancel-waits'
+      ) {
+        diagnostics.push(
+          diagnostic(
+            `${path}/wait`,
+            'Stage playback wait cannot be combined with stop, pause, or cancel-waits.',
+          ),
+        );
+      } else if (command.action === 'set-loop') {
+        if (command.loop && wait.kind === 'completion') {
+          diagnostics.push(
+            diagnostic(`${path}/wait`, 'Wait for Completion is invalid when enabling loop.'),
+          );
+        } else if (!command.loop && wait.kind === 'loop') {
+          diagnostics.push(
+            diagnostic(`${path}/wait`, 'Wait for Loop is invalid when disabling loop.'),
+          );
+        }
+      } else if (
+        command.action === 'set-range' &&
+        wait.kind === 'position' &&
+        wait.timeMs > command.endMs - command.startMs
+      ) {
+        diagnostics.push(
+          diagnostic(
+            `${path}/wait/timeMs`,
+            'Wait for Position exceeds the selected clip range duration.',
+          ),
+        );
       }
     }
     if (step.type === 'set-background') {

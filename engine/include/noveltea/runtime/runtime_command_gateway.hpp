@@ -33,6 +33,26 @@ public:
         return core::Result<StageMotionPosition, core::Diagnostics>::failure(
             {{"playback.unavailable", "Stage playback is unavailable."}});
     }
+    [[nodiscard]] virtual core::Result<bool, core::Diagnostics>
+    validate_stage_playback_wait(const core::StageNodeKey&, core::StageOccurrenceId,
+                                 const PlaybackIdentity*, const StageMotionControl*,
+                                 const PlaybackWaitSpec&)
+    {
+        return core::Result<bool, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Stage playback wait is unavailable."}});
+    }
+    [[nodiscard]] virtual core::Result<bool, core::Diagnostics>
+    register_stage_playback_wait(const core::StageNodeKey&, core::StageOccurrenceId,
+                                 const PlaybackIdentity*, const PlaybackWaitSpec&,
+                                 std::optional<core::PresentationFlowCompletion>)
+    {
+        return core::Result<bool, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Stage playback wait is unavailable."}});
+    }
+    [[nodiscard]] virtual std::optional<PlayVideoOutcome> take_last_playback_wait_outcome()
+    {
+        return std::nullopt;
+    }
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     request_motion(MotionRequest request) = 0;
@@ -357,6 +377,17 @@ public:
     stage_playback(core::PresentationOwner owner,
                    const core::compiled::StageMotionInstructionTarget& target,
                    const PlaybackIdentity* expected, const StageMotionControl* control);
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    validate_stage_playback_wait(core::PresentationOwner owner,
+                                 const core::compiled::StageMotionInstructionTarget& target,
+                                 const PlaybackIdentity* expected,
+                                 const StageMotionControl* control, const PlaybackWaitSpec& wait);
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    register_stage_playback_wait(core::PresentationOwner owner,
+                                 const core::compiled::StageMotionInstructionTarget& target,
+                                 const PlaybackIdentity* expected, const PlaybackWaitSpec& wait,
+                                 std::optional<core::PresentationFlowCompletion> completion);
+    [[nodiscard]] std::optional<PlayVideoOutcome> take_last_playback_wait_outcome();
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_model_playback(core::PresentationOwner owner,
                          core::compiled::ModelPlaybackCommand command);

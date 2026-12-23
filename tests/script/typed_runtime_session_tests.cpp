@@ -791,15 +791,51 @@ public:
         if (expected && expected != position.identity.get())
             return Result::failure({{"playback.stale", "Replaced playback."}});
         if (control) {
-            if (const auto* seek = std::get_if<StageMotionSeekTime>(control))
+            if (const auto* seek = std::get_if<StageMotionSeekTime>(control)) {
                 position.time_ms = seek->time_ms;
-            else if (std::holds_alternative<StageMotionPause>(*control))
+                position.stopped = false;
+                if (!position.loop && position.duration_ms > 0 &&
+                    position.time_ms >= position.duration_ms)
+                    position.completed = true;
+            } else if (const auto* seek_marker = std::get_if<StageMotionSeekMarker>(control)) {
+                auto target = position.marker_time(seek_marker->marker);
+                if (!target)
+                    return Result::failure({{"playback.invalid", "Unknown playback marker."}});
+                position.time_ms = *target;
+                position.stopped = false;
+                if (!position.loop && position.duration_ms > 0 &&
+                    position.time_ms >= position.duration_ms)
+                    position.completed = true;
+            } else if (std::holds_alternative<StageMotionPlay>(*control)) {
+                position.paused = false;
+                position.stopped = false;
+                if (position.completed) {
+                    position.time_ms = 0;
+                    position.completed = false;
+                }
+            } else if (std::holds_alternative<StageMotionResume>(*control)) {
+                position.paused = false;
+                position.stopped = false;
+            } else if (std::holds_alternative<StageMotionRestart>(*control)) {
+                position.time_ms = 0;
+                position.paused = false;
+                position.stopped = false;
+                position.completed = false;
+            } else if (std::holds_alternative<StageMotionStop>(*control)) {
+                position.time_ms = 0;
                 position.paused = true;
-            else if (const auto* speed = std::get_if<StageMotionSpeed>(control);
-                     speed && speed->speed > 0)
+                position.stopped = true;
+                position.completed = false;
+            } else if (std::holds_alternative<StageMotionPause>(*control))
+                position.paused = true;
+            else if (std::holds_alternative<StageMotionCancelWaits>(*control)) {
+                // Non-destructive no-op.
+            } else if (const auto* speed = std::get_if<StageMotionSpeed>(control);
+                       speed && speed->speed > 0)
                 position.speed = speed->speed;
             else if (const auto* range = std::get_if<StageMotionRange>(control)) {
                 position.range = *range;
+                position.duration_ms = static_cast<double>(range->end_ms - range->start_ms);
                 position.time_ms = 0;
             } else if (const auto* loop = std::get_if<StageMotionLoop>(control))
                 position.loop = loop->loop;
@@ -12350,6 +12386,244 @@ TEST_CASE("Lua play_video passes external audio, mix policy, volume, mute and qu
     CHECK(controls[0].video == core::AssetId::create("intro-video").value());
     CHECK(controls[1].kind == runtime::CinematicControlKind::SetMuted);
     CHECK(controls[1].muted == false);
+}
+
+TEST_CASE(
+    "Stage playback waits handle completion, loop, position, marker, conflicts, cancellation, "
+    "stop, replacement, skip, and failure")
+{
+    const auto count = core::PropertyId::create("count").value();
+    auto make_stage_wait_fixture = [](const std::string& events_json) {
+        return std::make_unique<Fixture>(
+            "scene-program.json", runtime::RuntimeBudgetConfiguration{},
+            [&](jsoncons::json& document) {
+                document["resources"]["animations"] =
+                    core::json_access::parse(
+                        R"([{"id":"clip","canvas":{"width":64,"height":32},"defaultMotionId":"idle","motions":[{"id":"idle","kind":"sprite-sequence","markers":[{"id":"cue","timeMs":400}],"frames":[{"image":{"kind":"asset","id":"image-main"},"durationMs":1000}]}]}])")
+                        .value();
+                document["stages"].push_back(core::json_access::parse(R"({
+ "id":"clip-stage","space":"canvas-2d","nodes":[{"id":"camera","camera":{"projection":"canvas-2d"}},
+ {"id":"screen","bounds":{"x":0,"y":0,"width":64,"height":32},"visual":{"kind":"animation","animation":{"kind":"animation","id":"clip"},"motionId":null,"playback":null}}],
+ "outputs":[{"camera":{"compositionInstances":[],"terminal":["camera"]},"target":{"kind":"viewport"}}]})")
+                                                 .value());
+                document["sessionStages"] =
+                    core::json_access::parse(
+                        R"([{"slotId":"main","stage":{"kind":"stage","id":"clip-stage"}}])")
+                        .value();
+                auto& opening = document["definitions"]["scenes"][1];
+                opening["program"]["events"] =
+                    scene_events(core::json_access::parse(events_json).value());
+                opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
+                document["flowPrediction"] = nullptr;
+            });
+    };
+
+    SECTION(
+        "Scene Wait for Completion, Wait for Loop, Wait for Position/Marker, and seek resolution")
+    {
+        auto fixture = make_stage_wait_fixture(R"json([
+ {"id":"play-wait-marker","kind":"stage-playback","owner":"runtime-session","target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["screen"]}},"command":{"action":"play"},"wait":{"kind":"marker","marker":"cue","skippable":true}},
+ {"id":"wait-complete","kind":"wait-playback","target":{"kind":"stage","owner":"runtime-session","target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["screen"]}}},"wait":{"kind":"completion","skippable":true}},
+ {"id":"enable-loop","kind":"stage-playback","owner":"runtime-session","target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["screen"]}},"command":{"action":"set-loop","loop":true},"wait":{"kind":"loop","skippable":true}},
+ {"id":"done","kind":"run-lua","autosaveSafePoint":false,"mayYield":false,"source":"assert(Game.set_prop('count', 42))"},
+ {"id":"hold","kind":"wait-input","skippable":false}])json");
+        auto& pos = fixture->presentation.playback["main"];
+        pos.duration_ms = 1000.0;
+        pos.loop = false;
+        pos.markers = {{.id = "cue", .time_ms = 400.0}};
+
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        // Blocked on play-wait-marker (position = 0 < 400).
+        CHECK(fixture->session->gateway().global_property(count).value() !=
+              core::RuntimeValue{std::int64_t{42}});
+
+        // Seeking across marker resolves the position/marker wait immediately.
+        pos.time_ms = 500.0;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{16}})
+                    .diagnostics.empty());
+        // Now blocked on wait-complete (position = 500 < 1000).
+        CHECK(fixture->session->gateway().global_property(count).value() !=
+              core::RuntimeValue{std::int64_t{42}});
+
+        // Reach completion -> advances to enable-loop and blocks on Wait for Loop.
+        pos.time_ms = 1000.0;
+        pos.completed = true;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{16}})
+                    .diagnostics.empty());
+        CHECK(pos.loop == true);
+        CHECK(fixture->session->gateway().global_property(count).value() !=
+              core::RuntimeValue{std::int64_t{42}});
+
+        // Next loop iteration boundary resolves Wait for Loop while keeping playback running.
+        pos.loop_count = 1;
+        pos.time_ms = 20.0;
+        pos.completed = false;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{16}})
+                    .diagnostics.empty());
+        CHECK_FALSE(pos.paused);
+        CHECK_FALSE(pos.stopped);
+        CHECK(fixture->session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{42}});
+    }
+
+    SECTION("Conflict rejection without mutating state, cancel_waits without rewind, stop, "
+            "replacement, and skip outcomes in Lua")
+    {
+        auto fixture = make_stage_wait_fixture(
+            R"json([{"id":"pub","kind":"stage-playback","owner":"runtime-session","target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["screen"]}},"command":{"action":"resume"}},{"id":"lua-wait","kind":"run-lua","autosaveSafePoint":false,"mayYield":true,"source":"local h = assert(noveltea.presentation.stage_playback('main',{terminal={'screen'}},{owner='session'}))\nlocal ok_bad, err_bad, out_bad = h:wait_for_loop()\nassert(not ok_bad and err_bad ~= nil and out_bad == 'failed')\nlocal ok1, err1, out1 = h:wait_for_completion()\nassert(ok1 and err1 == nil and out1 == 'cancelled')\nassert(h:set_loop(true))\nlocal ok2, err2, out2 = h:wait_for_loop()\nassert(ok2 and err2 == nil and out2 == 'stopped')\nassert(h:play())\nlocal ok3, err3, out3 = h:wait_for_position(500)\nassert(ok3 and err3 == nil and out3 == 'replaced')\nassert(Game.set_prop('count', 77))\n"},{"id":"hold","kind":"wait-input","skippable":false}])json");
+        auto& pos = fixture->presentation.playback["main"];
+        pos.duration_ms = 1000.0;
+        pos.time_ms = 250.0;
+        pos.loop = false;
+        pos.markers = {{.id = "cue", .time_ms = 400.0}};
+
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        REQUIRE(dispatch_settled(*fixture->session, core::AdvanceTimeInput{}).diagnostics.empty());
+        // Lua is yielded on wait_for_completion().
+        // Attempting set_loop(true) must be rejected without mutating playback!
+        StageMotionControl enable_loop = StageMotionLoop{true};
+        const core::StageNodeKey key{
+            core::StageMountKey{
+                core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)},
+                core::StageMountSlotId::create("main").value()},
+            core::StageNodeAddress{{}, {core::StageNodeId::create("screen").value()}}};
+        auto conflict = fixture->session->control_stage_playback(
+            key, core::StageOccurrenceId::from_number(1), pos.identity.get(), &enable_loop);
+        CHECK_FALSE(conflict.has_value());
+        CHECK(pos.loop == false);
+        CHECK(pos.time_ms == 250.0);
+
+        // Explicit cancel_waits resolves wait_for_completion with 'cancelled' WITHOUT rewinding!
+        StageMotionControl cancel_waits = StageMotionCancelWaits{};
+        auto cancelled = fixture->session->control_stage_playback(
+            key, core::StageOccurrenceId::from_number(1), pos.identity.get(), &cancel_waits);
+        REQUIRE(cancelled.has_value());
+        CHECK(pos.time_ms == 250.0);
+        // Pump one step so Lua resumes, sets loop=true, and yields on wait_for_loop().
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{1}})
+                    .diagnostics.empty());
+        CHECK(pos.loop == true);
+
+        // Attempting set_loop(false) during active wait_for_loop must be rejected without mutating!
+        StageMotionControl disable_loop = StageMotionLoop{false};
+        CHECK_FALSE(fixture->session
+                        ->control_stage_playback(key, core::StageOccurrenceId::from_number(1),
+                                                 pos.identity.get(), &disable_loop)
+                        .has_value());
+        CHECK(pos.loop == true);
+
+        // Stop resolves wait_for_loop with 'stopped' in the same step!
+        StageMotionControl stop_cmd = StageMotionStop{};
+        REQUIRE(fixture->session
+                    ->control_stage_playback(key, core::StageOccurrenceId::from_number(1),
+                                             pos.identity.get(), &stop_cmd)
+                    .has_value());
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{1}})
+                    .diagnostics.empty());
+        // Now Lua called play() and yielded on wait_for_position(500).
+        // Replacing the PlaybackIdentity must resolve the wait with 'replaced' and the new
+        // instance must never acquire the old wait!
+        pos.identity = std::make_shared<PlaybackIdentity>();
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{1}})
+                    .diagnostics.empty());
+        CHECK(fixture->session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{77}});
+    }
+
+    SECTION("Skip resolves skippable Stage playback wait with 'skipped'")
+    {
+        auto fixture = make_stage_wait_fixture(
+            R"json([{"id":"pub","kind":"stage-playback","owner":"runtime-session","target":{"slotId":"main","address":{"compositionInstances":[],"terminal":["screen"]}},"command":{"action":"resume"}},{"id":"lua-skip","kind":"run-lua","autosaveSafePoint":false,"mayYield":true,"source":"local h = assert(noveltea.presentation.stage_playback('main',{terminal={'screen'}},{owner='session'}))\nlocal ok, err, outcome = h:wait_for_completion({skippable = true})\nassert(ok and err == nil and outcome == 'skipped')\nassert(Game.set_prop('count', 99))\n"},{"id":"hold","kind":"wait-input","skippable":false}])json");
+        auto& pos = fixture->presentation.playback["main"];
+        pos.duration_ms = 1000.0;
+        pos.loop = false;
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        REQUIRE(dispatch_settled(*fixture->session, core::AdvanceTimeInput{}).diagnostics.empty());
+        CHECK(fixture->session->gateway().global_property(count).value() !=
+              core::RuntimeValue{std::int64_t{99}});
+        REQUIRE(dispatch_settled(*fixture->session, core::FastForwardInput{}).diagnostics.empty());
+        CHECK(fixture->session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{99}});
+    }
+}
+
+TEST_CASE("Cinematic play_video distinguishes skipped, stopped, replaced, cancelled, and failed "
+          "outcomes in Lua")
+{
+    const auto count = core::PropertyId::create("count").value();
+    const auto cases = std::array{
+        std::pair{PlaybackWaitOutcomeKind::Skipped, std::string("skipped")},
+        std::pair{PlaybackWaitOutcomeKind::Stopped, std::string("stopped")},
+        std::pair{PlaybackWaitOutcomeKind::Replaced, std::string("replaced")},
+        std::pair{PlaybackWaitOutcomeKind::Cancelled, std::string("cancelled")},
+        std::pair{PlaybackWaitOutcomeKind::Failed, std::string("failed")},
+    };
+    for (const auto& [kind, expected_name] : cases) {
+        DYNAMIC_SECTION("outcome=" << expected_name)
+        {
+            const bool is_fail = (kind == PlaybackWaitOutcomeKind::Failed);
+            const std::string lua_source =
+                "local ok, err, outcome = noveltea.presentation.play_video('intro-video')\n"
+                "assert(outcome == '" +
+                expected_name + "')\n" +
+                (is_fail ? "assert(not ok and err ~= nil)\n" : "assert(ok and err == nil)\n") +
+                "assert(Game.set_prop('count', 55))\n";
+            Fixture fixture(
+                "scene-program.json", {},
+                [&](jsoncons::json& document) {
+                    document["resources"]["assets"].push_back(
+                        core::json_access::parse(
+                            R"({"id":"intro-video","kind":"video","path":"assets/video/intro.webm","aliases":[]})")
+                            .value());
+                    auto& opening = document["definitions"]["scenes"][1];
+                    opening["program"]["events"] = scene_events(jsoncons::json::array(
+                        {jsoncons::json::object({{"id", "lua-play"},
+                                                 {"kind", "run-lua"},
+                                                 {"autosaveSafePoint", false},
+                                                 {"mayYield", true},
+                                                 {"source", lua_source}}),
+                         jsoncons::json::object(
+                             {{"id", "hold"}, {"kind", "wait-input"}, {"skippable", false}})}));
+                    document["flowPrediction"] = nullptr;
+                },
+                {},
+                [](const core::AssetId& id, std::string_view) -> std::optional<std::uint64_t> {
+                    return id.text() == "intro-video" ? std::optional<std::uint64_t>{600}
+                                                      : std::nullopt;
+                });
+            REQUIRE(fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
+                        .diagnostics.empty());
+            REQUIRE(fixture.presentation.presentation_operations.size() == 1);
+            const auto& op = std::get<core::PlayVideoOperation>(
+                fixture.presentation.presentation_operations.back());
+            REQUIRE(op.completion.has_value());
+            core::RuntimeInputMessage msg =
+                kind == PlaybackWaitOutcomeKind::Skipped
+                    ? core::RuntimeInputMessage{core::CompletePresentationInput{
+                          op.common.id, op.completion->owner, op.completion->blocker, kind}}
+                    : core::RuntimeInputMessage{core::CancelPresentationInput{
+                          op.common.id, op.completion->owner, op.completion->blocker,
+                          is_fail ? std::optional{core::Diagnostic{.code = "video.decode_failed",
+                                                                   .message = "Decode failed"}}
+                                  : std::nullopt,
+                          kind}};
+            auto settled = fixture.session->dispatch(msg);
+            if (is_fail) {
+                REQUIRE_FALSE(settled.diagnostics.empty());
+                CHECK(settled.diagnostics.front().severity == core::ErrorSeverity::Warning);
+            } else {
+                CHECK(settled.diagnostics.empty());
+            }
+            CHECK(fixture.session->gateway().global_property(count).value() ==
+                  core::RuntimeValue{std::int64_t{55}});
+        }
+    }
 }
 
 } // namespace noveltea::script::test

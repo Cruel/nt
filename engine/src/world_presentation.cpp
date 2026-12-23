@@ -405,6 +405,8 @@ void AssetWorldPresentationResourceResolver::bind_project(const core::CompiledPr
             const auto* resolved = project.resolve_asset(asset.id, active_locale);
             catalog.resolved_video_assets.emplace(asset.id.text(),
                                                   resolved ? resolved->id : asset.id);
+            catalog.resolved_video_markers.emplace(
+                asset.id.text(), project.resolve_video_markers(asset.id, active_locale));
             continue;
         }
         if (asset.kind != core::compiled::AssetKind::Image)
@@ -468,6 +470,7 @@ void AssetWorldPresentationResourceResolver::bind_catalog(WorldPresentationResou
     for (auto& prepared : catalog.prepared_videos)
         m_prepared_videos.emplace(prepared.asset.text(), std::move(prepared));
     m_resolved_video_assets = std::move(catalog.resolved_video_assets);
+    m_resolved_video_markers = std::move(catalog.resolved_video_markers);
 }
 
 void AssetWorldPresentationResourceResolver::clear()
@@ -482,6 +485,7 @@ void AssetWorldPresentationResourceResolver::clear()
     m_animations.clear();
     m_prepared_videos.clear();
     m_resolved_video_assets.clear();
+    m_resolved_video_markers.clear();
 }
 
 core::Result<PreparedStageText, core::Diagnostics>
@@ -1074,6 +1078,16 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
                                    static_cast<float>(resolved->browser_video.height)};
         result.animation_key = "video:" + id;
         result.motion_policy = video->policy();
+        if (const auto markers = m_resolved_video_markers.find(video->video.text());
+            markers != m_resolved_video_markers.end()) {
+            const std::uint64_t end_ms = video->end_ms.value_or(video->start_ms + *duration);
+            for (const auto& marker : markers->second) {
+                if (marker.time_ms >= video->start_ms && marker.time_ms <= end_ms) {
+                    result.motion_markers.push_back(
+                        {.id = marker.id, .time_ms = marker.time_ms - video->start_ms});
+                }
+            }
+        }
         return realize_video(std::move(result), &*resolved, *duration, video->policy(),
                              video->autoplay, id, Rect{0, 0, 1, 1});
     }
@@ -1156,6 +1170,7 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
     result.motion_initial_ms = *initial;
     result.motion_loop_ms =
         core::compiled::motion_loop_times(*motion, policy, prepared_video_duration);
+    result.motion_markers = motion->markers;
     if (prepared_video) {
         const auto fit = core::prepared_video_content_rect(
             resource->second.canvas.width, resource->second.canvas.height,

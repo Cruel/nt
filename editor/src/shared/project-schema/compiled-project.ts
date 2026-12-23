@@ -1,4 +1,4 @@
-import { stagePlaybackCommandSchema } from './stage-playback';
+import { playbackWaitSchema, stagePlaybackCommandSchema } from './stage-playback';
 import { z } from 'zod';
 import { projectInputActionsSchema } from './input-actions';
 import { nativeOperation } from './native-schema-operations';
@@ -2054,6 +2054,29 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
   }),
   strict({
     ...sceneInstructionCommon,
+    kind: z.literal('wait-playback'),
+    target: z.discriminatedUnion('kind', [
+      strict({
+        kind: z.literal('stage'),
+        owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+        target: strict({
+          slotId: id,
+          address: strict({
+            compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+            terminal: z.array(id).min(1).max(128),
+          }),
+        }),
+      }),
+      strict({
+        kind: z.literal('video-event'),
+        eventId: id,
+      }),
+    ]),
+    wait: playbackWaitSchema,
+    skippable: z.boolean().optional(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
     branches: z.array(strict({ condition: compiledConditionSchema, id, targetInstructionId: id })),
     fallbackInstructionId: id,
     kind: z.literal('conditional-branch'),
@@ -2165,6 +2188,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       }),
     }),
     command: stagePlaybackCommandSchema,
+    wait: playbackWaitSchema.nullable().optional(),
   }),
   strict({
     ...sceneInstructionCommon,

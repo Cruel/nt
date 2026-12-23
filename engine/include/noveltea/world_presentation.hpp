@@ -62,6 +62,8 @@ struct WorldPresentationResourceCatalog {
     std::vector<core::compiled::AnimationResource> animations;
     std::vector<core::PreparedVideo> prepared_videos;
     std::unordered_map<std::string, core::AssetId> resolved_video_assets;
+    std::unordered_map<std::string, std::vector<core::compiled::AnimationMarker>>
+        resolved_video_markers;
     std::shared_ptr<const core::compiled::Localization> localization;
     std::shared_ptr<const ShaderMaterialProject> text_materials;
     std::shared_ptr<const FocusedStageTextFonts> text_fonts;
@@ -129,6 +131,8 @@ private:
     std::unordered_map<std::string, core::compiled::AnimationResource> m_animations;
     std::unordered_map<std::string, core::PreparedVideo> m_prepared_videos;
     std::unordered_map<std::string, core::AssetId> m_resolved_video_assets;
+    std::unordered_map<std::string, std::vector<core::compiled::AnimationMarker>>
+        m_resolved_video_markers;
     std::optional<std::uint64_t> m_preview_sample_time_ms;
     ActiveTextStyledShaper m_text_shaper;
     std::shared_ptr<const core::compiled::Localization> m_localization;

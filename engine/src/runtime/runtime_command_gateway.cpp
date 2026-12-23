@@ -2061,11 +2061,72 @@ core::Result<StageMotionPosition, core::Diagnostics> RuntimeCommandGateway::stag
     if (!node)
         return Result::failure(gateway_error("playback.unpublished", "Stage node is unavailable."));
     auto result = m_services->stage_playback(key, node->occurrence, expected, control);
-    if (result && control) {
+    if (result && control && !std::holds_alternative<StageMotionCancelWaits>(*control)) {
         m_state.control_stage_playback(key, result.value());
         record_structural_mutation();
     }
     return result;
+}
+core::Result<bool, core::Diagnostics> RuntimeCommandGateway::validate_stage_playback_wait(
+    core::PresentationOwner owner, const core::compiled::StageMotionInstructionTarget& target,
+    const PlaybackIdentity* expected, const StageMotionControl* control,
+    const PlaybackWaitSpec& wait)
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    auto valid = require_gameplay_owner(m_project, m_state, owner);
+    if (!valid)
+        return Result::failure(valid.error());
+    const auto mount = resolve_model_playback_mount(m_project, m_state, owner, target.slot);
+    if (!mount || !m_services)
+        return Result::failure(gateway_error("playback.unavailable", "Stage mount unavailable."));
+    if (std::holds_alternative<core::ContinuousStagePresentationOwner>(mount->key.owner))
+        for (const auto& flow : m_state.flow_stack()) {
+            const auto* scene = std::get_if<core::SceneFrame>(&flow);
+            const auto* definition = scene ? m_project.find_scene(scene->scene) : nullptr;
+            if (definition &&
+                !std::holds_alternative<core::compiled::InheritedSceneStage>(definition->stage))
+                return Result::failure(
+                    gateway_error("playback.isolated",
+                                  "An isolated Scene cannot control a continuous Room Stage."));
+        }
+    core::StageNodeKey key{mount->key, target.address};
+    const auto* node = core::mounted_stage_node(m_services->controller_stage_snapshot(), key);
+    if (!node)
+        return Result::failure(gateway_error("playback.unpublished", "Stage node is unavailable."));
+    return m_services->validate_stage_playback_wait(key, node->occurrence, expected, control, wait);
+}
+core::Result<bool, core::Diagnostics> RuntimeCommandGateway::register_stage_playback_wait(
+    core::PresentationOwner owner, const core::compiled::StageMotionInstructionTarget& target,
+    const PlaybackIdentity* expected, const PlaybackWaitSpec& wait,
+    std::optional<core::PresentationFlowCompletion> completion)
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    auto valid = require_gameplay_owner(m_project, m_state, owner);
+    if (!valid)
+        return Result::failure(valid.error());
+    const auto mount = resolve_model_playback_mount(m_project, m_state, owner, target.slot);
+    if (!mount || !m_services)
+        return Result::failure(gateway_error("playback.unavailable", "Stage mount unavailable."));
+    if (std::holds_alternative<core::ContinuousStagePresentationOwner>(mount->key.owner))
+        for (const auto& flow : m_state.flow_stack()) {
+            const auto* scene = std::get_if<core::SceneFrame>(&flow);
+            const auto* definition = scene ? m_project.find_scene(scene->scene) : nullptr;
+            if (definition &&
+                !std::holds_alternative<core::compiled::InheritedSceneStage>(definition->stage))
+                return Result::failure(
+                    gateway_error("playback.isolated",
+                                  "An isolated Scene cannot control a continuous Room Stage."));
+        }
+    core::StageNodeKey key{mount->key, target.address};
+    const auto* node = core::mounted_stage_node(m_services->controller_stage_snapshot(), key);
+    if (!node)
+        return Result::failure(gateway_error("playback.unpublished", "Stage node is unavailable."));
+    return m_services->register_stage_playback_wait(key, node->occurrence, expected, wait,
+                                                    std::move(completion));
+}
+std::optional<PlayVideoOutcome> RuntimeCommandGateway::take_last_playback_wait_outcome()
+{
+    return m_services ? m_services->take_last_playback_wait_outcome() : std::nullopt;
 }
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::apply_model_playback(core::PresentationOwner owner,

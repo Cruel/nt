@@ -112,6 +112,12 @@ public:
     [[nodiscard]] RuntimeDispatchResult commit_locale(std::string locale);
     [[nodiscard]] RuntimeDispatchResult reconcile_committed_locale_cues();
     [[nodiscard]] std::string_view runtime_locale() const noexcept { return m_runtime_locale; }
+    [[nodiscard]] core::Result<StageMotionPosition, core::Diagnostics>
+    control_stage_playback(const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+                           const PlaybackIdentity* expected, const StageMotionControl* control)
+    {
+        return stage_playback(key, occurrence, expected, control);
+    }
     [[nodiscard]] core::PresentationOperationId allocate_presentation_operation_id() noexcept
     {
         assert_owner_thread();
@@ -306,6 +312,19 @@ private:
         core::SceneStepId event;
         core::AudioOperationId operation;
     };
+    struct ActivePlaybackWait {
+        core::StageNodeKey key;
+        core::StageOccurrenceId occurrence;
+        std::weak_ptr<const PlaybackIdentity> identity;
+        const PlaybackIdentity* identity_ptr = nullptr;
+        PlaybackWaitSpec spec;
+        double target_time_ms = 0.0;
+        double base_marker_ms = 0.0;
+        std::uint64_t start_loop_count = 0;
+        core::FlowFrameId owner;
+        std::optional<core::PresentationFlowBlockerHandle> scene_blocker = std::nullopt;
+        std::optional<core::ScriptInvocationHandle> script_handle = std::nullopt;
+    };
 
     struct DialogueCueWait {
         core::FlowFrameId frame;
@@ -378,7 +397,19 @@ private:
     [[nodiscard]] core::Diagnostics
     complete_presentation(core::PresentationOperationId operation, const core::FlowFrameId& owner,
                           const core::PresentationFlowBlockerHandle& completion, bool cancel,
-                          std::optional<core::Diagnostic> failure = std::nullopt);
+                          std::optional<core::Diagnostic> failure = std::nullopt,
+                          std::optional<PlaybackWaitOutcomeKind> outcome = std::nullopt);
+    void poll_playback_waits(core::Diagnostics& diagnostics);
+    bool skip_active_playback_wait(core::Diagnostics& diagnostics);
+    void cancel_all_playback_waits(PlaybackWaitOutcomeKind outcome, core::Diagnostics& diagnostics);
+    void resolve_playback_waits_for_identity(const PlaybackIdentity* identity,
+                                             PlaybackWaitOutcomeKind outcome,
+                                             std::optional<core::Diagnostic> failure,
+                                             core::Diagnostics& diagnostics);
+    void resolve_playback_wait(ActivePlaybackWait wait, PlaybackWaitOutcomeKind outcome,
+                               std::optional<core::Diagnostic> failure,
+                               core::Diagnostics& diagnostics);
+    [[nodiscard]] bool flow_owner_alive(const core::FlowFrameId& owner) const noexcept;
     [[nodiscard]] core::Diagnostics complete_audio(core::AudioOperationId operation,
                                                    const core::FlowFrameId& owner,
                                                    const core::AudioCompletionHandle& completion,
@@ -427,10 +458,17 @@ private:
     seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms) override;
     core::Result<StageMotionPosition, core::Diagnostics>
     stage_playback(const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
-                   const PlaybackIdentity* expected, const StageMotionControl* control) override
-    {
-        return m_presentation.stage_playback(key, occurrence, expected, control);
-    }
+                   const PlaybackIdentity* expected, const StageMotionControl* control) override;
+    core::Result<bool, core::Diagnostics>
+    validate_stage_playback_wait(const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+                                 const PlaybackIdentity* expected,
+                                 const StageMotionControl* control,
+                                 const PlaybackWaitSpec& wait) override;
+    core::Result<bool, core::Diagnostics> register_stage_playback_wait(
+        const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+        const PlaybackIdentity* expected, const PlaybackWaitSpec& wait,
+        std::optional<core::PresentationFlowCompletion> completion) override;
+    std::optional<PlayVideoOutcome> take_last_playback_wait_outcome() override;
     [[nodiscard]] const core::StageSnapshot& controller_stage_snapshot() const noexcept override
     {
         return m_stage_occurrences.snapshot();
@@ -461,6 +499,8 @@ private:
     MotionDurationLookup m_motion_duration_lookup;
     VideoDurationLookup m_video_duration_lookup;
     std::optional<PlayVideoOutcome> m_last_play_video_outcome;
+    std::optional<PlayVideoOutcome> m_last_playback_wait_outcome;
+    std::vector<ActivePlaybackWait> m_active_playback_waits;
     std::vector<CinematicControlCommand> m_pending_cinematic_controls;
     ScriptInvocationPort& m_scripts;
     PresentationModelPort& m_presentation_model;

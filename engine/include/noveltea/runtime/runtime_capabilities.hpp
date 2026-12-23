@@ -416,6 +416,11 @@ public:
     stage_playback(core::PresentationOwner owner,
                    const core::compiled::StageMotionInstructionTarget& target,
                    const PlaybackIdentity* expected, const StageMotionControl* control) const;
+    [[nodiscard]] core::Result<bool, core::Diagnostics> register_stage_playback_wait(
+        core::PresentationOwner owner, const core::compiled::StageMotionInstructionTarget& target,
+        const PlaybackIdentity* expected, const PlaybackWaitSpec& wait) const;
+    [[nodiscard]] core::Result<std::optional<PlayVideoOutcome>, core::Diagnostics>
+    take_last_playback_wait_outcome() const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_model_playback(core::PresentationOwner owner,
                          core::compiled::ModelPlaybackCommand command) const;

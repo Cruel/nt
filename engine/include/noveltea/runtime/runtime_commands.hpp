@@ -158,10 +158,7 @@ struct MotionRequest {
     bool skippable = true;
 };
 
-enum class PlayVideoOutcomeKind : std::uint8_t {
-    Completed,
-    Failed,
-};
+using PlayVideoOutcomeKind = PlaybackWaitOutcomeKind;
 
 struct PlayVideoOutcome {
     PlayVideoOutcomeKind kind = PlayVideoOutcomeKind::Completed;

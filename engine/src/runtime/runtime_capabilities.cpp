@@ -965,6 +965,31 @@ core::Result<StageMotionPosition, core::Diagnostics> RuntimeCapabilitySet::stage
                                                              control);
                           });
 }
+core::Result<bool, core::Diagnostics> RuntimeCapabilitySet::register_stage_playback_wait(
+    core::PresentationOwner owner, const core::compiled::StageMotionInstructionTarget& target,
+    const PlaybackIdentity* expected, const PlaybackWaitSpec& wait) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<bool, core::Diagnostics>::failure(
+            {{"playback.wait_unavailable",
+              "Stage playback waits require a yield-capable gameplay Lua invocation."}});
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Presentation, "Stage playback wait"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->register_stage_playback_wait(std::move(owner), target, expected, wait,
+                                                         std::nullopt);
+        });
+}
+core::Result<std::optional<PlayVideoOutcome>, core::Diagnostics>
+RuntimeCapabilitySet::take_last_playback_wait_outcome() const
+{
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Presentation, "Stage playback wait outcome"),
+        [](RuntimeCommandGateway* gateway) {
+            return core::Result<std::optional<PlayVideoOutcome>, core::Diagnostics>::success(
+                gateway->take_last_playback_wait_outcome());
+        });
+}
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::apply_model_playback(core::PresentationOwner owner,
                                            core::compiled::ModelPlaybackCommand command) const

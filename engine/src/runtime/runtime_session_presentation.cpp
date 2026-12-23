@@ -323,6 +323,458 @@ std::optional<PlayVideoOutcome> RuntimeSession::take_last_play_video_outcome()
 {
     return std::exchange(m_last_play_video_outcome, std::nullopt);
 }
+
+std::optional<PlayVideoOutcome> RuntimeSession::take_last_playback_wait_outcome()
+{
+    return std::exchange(m_last_playback_wait_outcome, std::nullopt);
+}
+
+namespace {
+
+bool playback_wait_satisfied(const StageMotionPosition& pos, const PlaybackWaitSpec& spec,
+                             double target_time_ms, std::uint64_t start_loop_count) noexcept
+{
+    switch (spec.kind) {
+    case PlaybackWaitKind::Completion:
+        return pos.completed || (!pos.loop && pos.time_ms >= pos.duration_ms);
+    case PlaybackWaitKind::Loop:
+        return pos.loop_count > start_loop_count;
+    case PlaybackWaitKind::Position:
+    case PlaybackWaitKind::Marker:
+        return pos.time_ms >= target_time_ms || (pos.loop && pos.loop_count > start_loop_count);
+    }
+    return false;
+}
+
+core::Result<std::pair<double, double>, core::Diagnostics>
+validate_wait_against_position(const StageMotionPosition& pos, const PlaybackWaitSpec& wait,
+                               const StageMotionControl* pending_control = nullptr)
+{
+    using Result = core::Result<std::pair<double, double>, core::Diagnostics>;
+    auto fail = [](std::string code, std::string message) {
+        return Result::failure(
+            {core::Diagnostic{.code = std::move(code), .message = std::move(message)}});
+    };
+    bool effective_loop = pos.loop;
+    bool effective_stopped = pos.stopped;
+    double effective_duration = pos.duration_ms;
+    std::uint32_t base_start = pos.range ? pos.range->start_ms : 0;
+    std::uint32_t new_start = base_start;
+    std::optional<StageMotionRange> new_range;
+
+    if (pending_control) {
+        if (std::holds_alternative<StageMotionStop>(*pending_control) ||
+            std::holds_alternative<StageMotionPause>(*pending_control) ||
+            std::holds_alternative<StageMotionCancelWaits>(*pending_control)) {
+            return fail("playback.wait_invalid_combination",
+                        "Playback wait cannot be combined with stop, pause, or cancel-waits.");
+        }
+        if (std::holds_alternative<StageMotionPlay>(*pending_control) ||
+            std::holds_alternative<StageMotionResume>(*pending_control) ||
+            std::holds_alternative<StageMotionRestart>(*pending_control) ||
+            std::holds_alternative<StageMotionSeekTime>(*pending_control) ||
+            std::holds_alternative<StageMotionSeekFrame>(*pending_control) ||
+            std::holds_alternative<StageMotionSeekMarker>(*pending_control)) {
+            effective_stopped = false;
+        }
+        if (const auto* loop = std::get_if<StageMotionLoop>(pending_control))
+            effective_loop = loop->loop;
+        if (const auto* range = std::get_if<StageMotionRange>(pending_control)) {
+            if (range->start_ms >= range->end_ms)
+                return fail("playback.invalid", "Invalid playback range.");
+            effective_duration = static_cast<double>(range->end_ms - range->start_ms);
+            new_start = range->start_ms;
+            new_range = *range;
+        }
+    }
+
+    if (effective_stopped) {
+        return fail("playback.wait_unreachable",
+                    "Cannot wait on stopped playback; play or restart it first.");
+    }
+    switch (wait.kind) {
+    case PlaybackWaitKind::Completion:
+        if (effective_loop)
+            return fail("playback.wait_invalid_looping",
+                        "Wait for Completion requires non-looping playback.");
+        return Result::success(
+            {effective_duration, static_cast<double>(new_start) + effective_duration});
+    case PlaybackWaitKind::Loop:
+        if (!effective_loop)
+            return fail("playback.wait_invalid_non_looping",
+                        "Wait for Loop requires looping playback.");
+        return Result::success({0.0, 0.0});
+    case PlaybackWaitKind::Position:
+        if (!std::isfinite(wait.time_ms) || wait.time_ms < 0.0 ||
+            wait.time_ms > effective_duration) {
+            return fail("playback.wait_unreachable",
+                        "Wait for Position is outside the active clip duration.");
+        }
+        return Result::success({wait.time_ms, static_cast<double>(new_start) + wait.time_ms});
+    case PlaybackWaitKind::Marker: {
+        const auto marker_ms = pos.marker_time(wait.marker);
+        if (!marker_ms) {
+            return fail("playback.wait_unreachable", "Playback marker '" + wait.marker +
+                                                         "' is missing or outside the clip range.");
+        }
+        const double base_marker = static_cast<double>(base_start) + *marker_ms;
+        if (new_range) {
+            if (base_marker < static_cast<double>(new_range->start_ms) ||
+                base_marker > static_cast<double>(new_range->end_ms)) {
+                return fail("playback.wait_unreachable",
+                            "Playback marker '" + wait.marker +
+                                "' is outside the selected clip range.");
+            }
+            return Result::success(
+                {base_marker - static_cast<double>(new_range->start_ms), base_marker});
+        }
+        if (*marker_ms < 0.0 || *marker_ms > effective_duration) {
+            return fail("playback.wait_unreachable",
+                        "Playback marker '" + wait.marker + "' is outside the active clip range.");
+        }
+        return Result::success({*marker_ms, base_marker});
+    }
+    }
+    return fail("playback.wait_invalid", "Invalid playback wait.");
+}
+
+} // namespace
+
+bool RuntimeSession::flow_owner_alive(const core::FlowFrameId& owner) const noexcept
+{
+    if (!m_kernel)
+        return false;
+    const auto matches = [&](const core::FlowFrame& frame) {
+        return core::flow_frame_id(frame) == owner;
+    };
+    if (std::ranges::any_of(m_kernel->state().flow_stack(), matches))
+        return true;
+    for (const auto& detached : m_kernel->state().detached_flow_executions()) {
+        if (std::ranges::any_of(detached.context.flow_stack, matches))
+            return true;
+    }
+    return false;
+}
+
+void RuntimeSession::resolve_playback_wait(ActivePlaybackWait wait, PlaybackWaitOutcomeKind outcome,
+                                           std::optional<core::Diagnostic> failure,
+                                           core::Diagnostics& diagnostics)
+{
+    if (wait.script_handle) {
+        if (outcome == PlaybackWaitOutcomeKind::Failed) {
+            core::Diagnostic surfaced =
+                failure ? std::move(*failure)
+                        : diagnostic("playback.failed", "Stage playback wait failed");
+            surfaced.severity = core::ErrorSeverity::Warning;
+            m_last_playback_wait_outcome = PlayVideoOutcome{outcome, surfaced};
+            diagnostics.push_back(std::move(surfaced));
+        } else {
+            m_last_playback_wait_outcome = PlayVideoOutcome{outcome, std::nullopt};
+        }
+        auto resumed = m_kernel->resume_script(wait.owner, *wait.script_handle);
+        if (!resumed)
+            core::append_diagnostics(diagnostics, as_diagnostics(resumed.error()));
+        record_structural_mutation();
+        return;
+    }
+    if (wait.scene_blocker) {
+        if (outcome == PlaybackWaitOutcomeKind::Failed) {
+            core::Diagnostic surfaced =
+                failure ? std::move(*failure)
+                        : diagnostic("playback.failed", "Stage playback wait failed");
+            surfaced.severity = core::ErrorSeverity::Warning;
+            diagnostics.push_back(std::move(surfaced));
+        }
+        auto completed =
+            m_kernel->complete(wait.owner, core::AnyFlowBlockerHandle{*wait.scene_blocker});
+        if (!completed)
+            core::append_diagnostics(diagnostics, std::move(completed).error());
+        else
+            record_structural_mutation();
+    }
+}
+
+void RuntimeSession::resolve_playback_waits_for_identity(const PlaybackIdentity* identity,
+                                                         PlaybackWaitOutcomeKind outcome,
+                                                         std::optional<core::Diagnostic> failure,
+                                                         core::Diagnostics& diagnostics)
+{
+    if (!identity)
+        return;
+    std::vector<ActivePlaybackWait> matched;
+    std::erase_if(m_active_playback_waits, [&](ActivePlaybackWait& wait) {
+        if (wait.identity_ptr == identity) {
+            matched.push_back(std::move(wait));
+            return true;
+        }
+        return false;
+    });
+    for (auto& wait : matched)
+        resolve_playback_wait(std::move(wait), outcome, failure, diagnostics);
+}
+
+void RuntimeSession::cancel_all_playback_waits(PlaybackWaitOutcomeKind outcome,
+                                               core::Diagnostics& diagnostics)
+{
+    auto waits = std::exchange(m_active_playback_waits, {});
+    for (auto& wait : waits)
+        resolve_playback_wait(std::move(wait), outcome, std::nullopt, diagnostics);
+}
+
+bool RuntimeSession::skip_active_playback_wait(core::Diagnostics& diagnostics)
+{
+    const auto* blocker =
+        m_kernel && m_kernel->state().blocker() ? &*m_kernel->state().blocker() : nullptr;
+    if (!blocker)
+        return false;
+    for (auto it = m_active_playback_waits.begin(); it != m_active_playback_waits.end(); ++it) {
+        bool matches = false;
+        if (const auto* pres = std::get_if<core::PresentationFlowBlocker>(blocker))
+            matches =
+                it->scene_blocker && it->owner == pres->owner && *it->scene_blocker == pres->handle;
+        else if (const auto* script = std::get_if<core::ScriptFlowBlocker>(blocker))
+            matches = it->script_handle && it->owner == script->owner &&
+                      *it->script_handle == script->handle;
+        if (!matches)
+            continue;
+        if (!it->spec.skippable)
+            return false;
+        auto wait = std::move(*it);
+        m_active_playback_waits.erase(it);
+        resolve_playback_wait(std::move(wait), PlaybackWaitOutcomeKind::Skipped, std::nullopt,
+                              diagnostics);
+        return true;
+    }
+    return false;
+}
+
+void RuntimeSession::poll_playback_waits(core::Diagnostics& diagnostics)
+{
+    if (m_active_playback_waits.empty())
+        return;
+    struct PendingResolution {
+        ActivePlaybackWait wait;
+        PlaybackWaitOutcomeKind outcome;
+        std::optional<core::Diagnostic> failure;
+    };
+    std::vector<PendingResolution> resolved;
+    std::vector<ActivePlaybackWait> remaining;
+    remaining.reserve(m_active_playback_waits.size());
+    for (auto& wait : m_active_playback_waits) {
+        if (!flow_owner_alive(wait.owner)) {
+            // Owning Flow expired; drop the wait without trying to resume a dead frame.
+            continue;
+        }
+        if (wait.identity.expired()) {
+            resolved.push_back({std::move(wait), PlaybackWaitOutcomeKind::Replaced, std::nullopt});
+            continue;
+        }
+        auto queried =
+            m_presentation.stage_playback(wait.key, wait.occurrence, wait.identity_ptr, nullptr);
+        if (!queried) {
+            const auto code =
+                queried.error().empty() ? std::string{} : queried.error().front().code;
+            if (code == "playback.stale" || code == "playback.unavailable" ||
+                code == "playback.unpublished") {
+                resolved.push_back(
+                    {std::move(wait), PlaybackWaitOutcomeKind::Replaced, std::nullopt});
+            } else {
+                std::optional<core::Diagnostic> diag =
+                    queried.error().empty() ? std::nullopt : std::optional{queried.error().front()};
+                resolved.push_back(
+                    {std::move(wait), PlaybackWaitOutcomeKind::Failed, std::move(diag)});
+            }
+            continue;
+        }
+        const auto& pos = queried.value();
+        if (pos.stopped) {
+            resolved.push_back({std::move(wait), PlaybackWaitOutcomeKind::Stopped, std::nullopt});
+            continue;
+        }
+        if (playback_wait_satisfied(pos, wait.spec, wait.target_time_ms, wait.start_loop_count)) {
+            resolved.push_back({std::move(wait), PlaybackWaitOutcomeKind::Completed, std::nullopt});
+            continue;
+        }
+        remaining.push_back(std::move(wait));
+    }
+    m_active_playback_waits = std::move(remaining);
+    for (auto& item : resolved) {
+        resolve_playback_wait(std::move(item.wait), item.outcome, std::move(item.failure),
+                              diagnostics);
+    }
+}
+
+core::Result<StageMotionPosition, core::Diagnostics>
+RuntimeSession::stage_playback(const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+                               const PlaybackIdentity* expected, const StageMotionControl* control)
+{
+    using Result = core::Result<StageMotionPosition, core::Diagnostics>;
+    if (control && std::holds_alternative<StageMotionCancelWaits>(*control)) {
+        auto queried = m_presentation.stage_playback(key, occurrence, expected, nullptr);
+        if (!queried)
+            return queried;
+        core::Diagnostics wait_diags;
+        resolve_playback_waits_for_identity(queried.value().identity.get(),
+                                            PlaybackWaitOutcomeKind::Cancelled, std::nullopt,
+                                            wait_diags);
+        return queried;
+    }
+
+    if (control && (std::holds_alternative<StageMotionLoop>(*control) ||
+                    std::holds_alternative<StageMotionRange>(*control))) {
+        auto current = m_presentation.stage_playback(key, occurrence, expected, nullptr);
+        if (!current)
+            return current;
+        const auto* id = current.value().identity.get();
+        for (const auto& wait : m_active_playback_waits) {
+            if (wait.identity_ptr != id)
+                continue;
+            if (const auto* loop = std::get_if<StageMotionLoop>(control)) {
+                if (loop->loop && wait.spec.kind == PlaybackWaitKind::Completion) {
+                    return Result::failure({diagnostic(
+                        "playback.wait_conflict",
+                        "Cannot enable looping while a Wait for Completion is active on this "
+                        "Playback Instance. Cancel waits or stop playback first.")});
+                }
+                if (!loop->loop && wait.spec.kind == PlaybackWaitKind::Loop) {
+                    return Result::failure({diagnostic(
+                        "playback.wait_conflict",
+                        "Cannot disable looping while a Wait for Loop is active on this "
+                        "Playback Instance. Cancel waits or stop playback first.")});
+                }
+            } else if (const auto* range = std::get_if<StageMotionRange>(control)) {
+                const double new_duration = static_cast<double>(range->end_ms - range->start_ms);
+                if (wait.spec.kind == PlaybackWaitKind::Position &&
+                    wait.target_time_ms > new_duration) {
+                    return Result::failure({diagnostic(
+                        "playback.wait_conflict",
+                        "Cannot set range that excludes an active Wait for Position. Cancel waits "
+                        "or stop playback first.")});
+                }
+                if (wait.spec.kind == PlaybackWaitKind::Marker &&
+                    (wait.base_marker_ms < static_cast<double>(range->start_ms) ||
+                     wait.base_marker_ms > static_cast<double>(range->end_ms))) {
+                    return Result::failure({diagnostic(
+                        "playback.wait_conflict",
+                        "Cannot set range that excludes an active Wait for Marker. Cancel waits "
+                        "or stop playback first.")});
+                }
+            }
+        }
+    }
+
+    auto result = m_presentation.stage_playback(key, occurrence, expected, control);
+    if (!result || !control)
+        return result;
+
+    const auto& pos = result.value();
+    const auto* id = pos.identity.get();
+    core::Diagnostics wait_diags;
+    if (std::holds_alternative<StageMotionStop>(*control)) {
+        resolve_playback_waits_for_identity(id, PlaybackWaitOutcomeKind::Stopped, std::nullopt,
+                                            wait_diags);
+    } else {
+        if (const auto* range = std::get_if<StageMotionRange>(control)) {
+            for (auto& wait : m_active_playback_waits) {
+                if (wait.identity_ptr == id && wait.spec.kind == PlaybackWaitKind::Marker)
+                    wait.target_time_ms =
+                        wait.base_marker_ms - static_cast<double>(range->start_ms);
+            }
+        }
+        std::vector<ActivePlaybackWait> satisfied;
+        std::erase_if(m_active_playback_waits, [&](ActivePlaybackWait& wait) {
+            if (wait.identity_ptr == id &&
+                playback_wait_satisfied(pos, wait.spec, wait.target_time_ms,
+                                        wait.start_loop_count)) {
+                satisfied.push_back(std::move(wait));
+                return true;
+            }
+            return false;
+        });
+        for (auto& wait : satisfied) {
+            resolve_playback_wait(std::move(wait), PlaybackWaitOutcomeKind::Completed, std::nullopt,
+                                  wait_diags);
+        }
+    }
+    return result;
+}
+
+core::Result<bool, core::Diagnostics> RuntimeSession::validate_stage_playback_wait(
+    const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+    const PlaybackIdentity* expected, const StageMotionControl* control,
+    const PlaybackWaitSpec& wait)
+{
+    auto queried = m_presentation.stage_playback(key, occurrence, expected, nullptr);
+    if (!queried)
+        return core::Result<bool, core::Diagnostics>::failure(std::move(queried).error());
+    auto validated = validate_wait_against_position(queried.value(), wait, control);
+    if (!validated)
+        return core::Result<bool, core::Diagnostics>::failure(std::move(validated).error());
+    return core::Result<bool, core::Diagnostics>::success(true);
+}
+
+core::Result<bool, core::Diagnostics> RuntimeSession::register_stage_playback_wait(
+    const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+    const PlaybackIdentity* expected, const PlaybackWaitSpec& wait,
+    std::optional<core::PresentationFlowCompletion> completion)
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    auto queried = m_presentation.stage_playback(key, occurrence, expected, nullptr);
+    if (!queried)
+        return Result::failure(std::move(queried).error());
+    const auto& pos = queried.value();
+    auto validated = validate_wait_against_position(pos, wait, nullptr);
+    if (!validated)
+        return Result::failure(std::move(validated).error());
+    const auto [target_ms, base_marker_ms] = validated.value();
+
+    if (playback_wait_satisfied(pos, wait, target_ms, pos.loop_count)) {
+        m_last_playback_wait_outcome =
+            PlayVideoOutcome{PlaybackWaitOutcomeKind::Completed, std::nullopt};
+        return Result::success(false);
+    }
+
+    if (completion) {
+        m_active_playback_waits.push_back(ActivePlaybackWait{
+            .key = key,
+            .occurrence = occurrence,
+            .identity = pos.identity,
+            .identity_ptr = pos.identity.get(),
+            .spec = wait,
+            .target_time_ms = target_ms,
+            .base_marker_ms = base_marker_ms,
+            .start_loop_count = pos.loop_count,
+            .owner = completion->owner,
+            .scene_blocker = completion->blocker,
+            .script_handle = std::nullopt,
+        });
+        record_structural_mutation();
+        return Result::success(true);
+    }
+
+    const auto* script = active_blocker<core::ScriptFlowBlocker>(*m_kernel);
+    if (!script) {
+        return Result::failure(
+            {diagnostic("playback.wait_unavailable",
+                        "Stage playback waits require an active yield-capable Lua invocation.")});
+    }
+    m_last_playback_wait_outcome.reset();
+    m_active_playback_waits.push_back(ActivePlaybackWait{
+        .key = key,
+        .occurrence = occurrence,
+        .identity = pos.identity,
+        .identity_ptr = pos.identity.get(),
+        .spec = wait,
+        .target_time_ms = target_ms,
+        .base_marker_ms = base_marker_ms,
+        .start_loop_count = pos.loop_count,
+        .owner = script->owner,
+        .scene_blocker = std::nullopt,
+        .script_handle = script->handle,
+    });
+    record_structural_mutation();
+    return Result::success(true);
+}
 core::Result<runtime::PresentationAcceptance, core::Diagnostics>
 RuntimeSession::accept_presentation(const core::PresentationOperation& operation)
 {
@@ -336,34 +788,36 @@ RuntimeSession::accept_presentation(const core::PresentationOperation& operation
     }
     return accepted;
 }
-core::Diagnostics
-RuntimeSession::complete_presentation(core::PresentationOperationId operation,
-                                      const core::FlowFrameId& owner,
-                                      const core::PresentationFlowBlockerHandle& completion,
-                                      bool cancel, std::optional<core::Diagnostic> failure)
+core::Diagnostics RuntimeSession::complete_presentation(
+    core::PresentationOperationId operation, const core::FlowFrameId& owner,
+    const core::PresentationFlowBlockerHandle& completion, bool cancel,
+    std::optional<core::Diagnostic> failure, std::optional<PlaybackWaitOutcomeKind> outcome)
 {
     if (!m_pending_presentation || m_pending_presentation->operation != operation ||
         m_pending_presentation->owner != owner || m_pending_presentation->completion != completion)
         return {diagnostic("runtime.stale_presentation_completion",
                            "Presentation completion does not match the pending operation")};
     const bool cinematic = m_pending_presentation->cinematic;
+    const auto resolved_outcome = outcome.value_or(
+        cancel ? (failure ? PlaybackWaitOutcomeKind::Failed : PlaybackWaitOutcomeKind::Cancelled)
+               : PlaybackWaitOutcomeKind::Completed);
     if (m_pending_presentation->script) {
         const auto script = *m_pending_presentation->script;
         m_pending_presentation.reset();
         core::Diagnostics diagnostics;
         if (cinematic) {
-            if (cancel) {
+            if (resolved_outcome == PlaybackWaitOutcomeKind::Failed ||
+                (cancel && !outcome && failure)) {
                 core::Diagnostic surfaced =
                     failure ? std::move(*failure)
                             : diagnostic("presentation.cinematic_playback_failed",
                                          "Cinematic video playback failed");
                 surfaced.severity = core::ErrorSeverity::Warning;
                 m_last_play_video_outcome =
-                    PlayVideoOutcome{PlayVideoOutcomeKind::Failed, surfaced};
+                    PlayVideoOutcome{PlaybackWaitOutcomeKind::Failed, surfaced};
                 diagnostics.push_back(std::move(surfaced));
             } else {
-                m_last_play_video_outcome =
-                    PlayVideoOutcome{PlayVideoOutcomeKind::Completed, std::nullopt};
+                m_last_play_video_outcome = PlayVideoOutcome{resolved_outcome, std::nullopt};
             }
             auto result = m_kernel->resume_script(owner, script);
             if (!result)
@@ -400,17 +854,21 @@ RuntimeSession::complete_presentation(core::PresentationOperationId operation,
     const bool room_navigation = m_pending_presentation->room_navigation;
     m_pending_presentation.reset();
     if (cinematic && cancel) {
-        // Resolve the awaiting Scene caller safely and surface the failure
-        // without stranding the Scene or faulting the entire RuntimeSession.
+        // Resolve the awaiting Scene caller safely; intentional interruption continues
+        // cleanly while failures surface a warning without stranding Flow.
         auto resumed = m_kernel->complete(owner, core::AnyFlowBlockerHandle{completion});
         if (!resumed)
             return std::move(resumed).error();
         record_structural_mutation();
-        core::Diagnostic surfaced = failure ? std::move(*failure)
+        if (resolved_outcome == PlaybackWaitOutcomeKind::Failed || failure) {
+            core::Diagnostic surfaced = failure
+                                            ? std::move(*failure)
                                             : diagnostic("presentation.cinematic_playback_failed",
                                                          "Cinematic video playback failed");
-        surfaced.severity = core::ErrorSeverity::Warning;
-        return {std::move(surfaced)};
+            surfaced.severity = core::ErrorSeverity::Warning;
+            return {std::move(surfaced)};
+        }
+        return {};
     }
     auto result = cancel ? m_kernel->cancel(owner, core::AnyFlowBlockerHandle{completion})
                          : m_kernel->complete(owner, core::AnyFlowBlockerHandle{completion});

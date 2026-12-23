@@ -7,6 +7,7 @@ import {
   roomStageSlotId,
   type StageNodeData,
 } from '../../../shared/project-schema/authoring-spatial';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectItem } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
@@ -20,8 +21,10 @@ const commands: Step['command'][] = [
   { action: 'resume' },
   { action: 'stop' },
   { action: 'restart' },
+  { action: 'cancel-waits' },
   { action: 'seek', timeMs: 0 },
   { action: 'seek-frame', frame: 0 },
+  { action: 'seek-marker', marker: '' },
   { action: 'set-speed', speed: 1 },
   { action: 'set-loop', loop: true },
   { action: 'set-range', startMs: 0, endMs: 1000 },
@@ -146,13 +149,29 @@ export function StagePlaybackFields({
                 ? 'Seek by Time'
                 : c.action === 'seek-frame'
                   ? 'Seek by Frame'
-                  : c.action
-                      .replaceAll('-', ' ')
-                      .replace(/\b[a-z]/g, (letter) => letter.toUpperCase())}
+                  : c.action === 'seek-marker'
+                    ? 'Seek to Marker'
+                    : c.action === 'cancel-waits'
+                      ? 'Cancel Waits'
+                      : c.action
+                          .replaceAll('-', ' ')
+                          .replace(/\b[a-z]/g, (letter) => letter.toUpperCase())}
             </SelectItem>
           ))}
         </Select>
       </Label>
+      {command.action === 'seek-marker' && (
+        <Label>
+          Marker
+          <Input
+            value={command.marker}
+            placeholder="Marker ID"
+            onChange={(event) =>
+              replace({ ...step, command: { action: 'seek-marker', marker: event.target.value } })
+            }
+          />
+        </Label>
+      )}
       {command.action === 'set-loop' && (
         <Label>
           Loop
@@ -188,6 +207,77 @@ export function StagePlaybackFields({
               />
             </Label>
           ),
+      )}
+      <Label>
+        Wait
+        <Select
+          value={step.wait?.kind ?? 'none'}
+          onValueChange={(value) => {
+            if (value === 'none') {
+              const { wait: _removed, ...rest } = step;
+              replace(rest);
+            } else if (value === 'completion') {
+              replace({ ...step, wait: { kind: 'completion', skippable: true } });
+            } else if (value === 'loop') {
+              replace({ ...step, wait: { kind: 'loop', skippable: true } });
+            } else if (value === 'position') {
+              replace({ ...step, wait: { kind: 'position', timeMs: 0, skippable: true } });
+            } else if (value === 'marker') {
+              replace({ ...step, wait: { kind: 'marker', marker: '', skippable: true } });
+            }
+          }}
+        >
+          <SelectItem value="none">Do Not Wait</SelectItem>
+          <SelectItem value="completion">Wait for Completion</SelectItem>
+          <SelectItem value="loop">Wait for Loop</SelectItem>
+          <SelectItem value="position">Wait for Position</SelectItem>
+          <SelectItem value="marker">Wait for Marker</SelectItem>
+        </Select>
+      </Label>
+      {step.wait?.kind === 'position' && (
+        <Label>
+          Wait Position (ms)
+          <SemanticNumberInput
+            collection="scenes"
+            recordId={sceneId}
+            pathParts={['events', '@' + step.id, 'wait', 'timeMs']}
+            value={step.wait.timeMs}
+            min={0}
+            mode="decimal"
+            onChange={(event) =>
+              replace({
+                ...step,
+                wait: { ...step.wait!, kind: 'position', timeMs: Number(event.target.value) },
+              })
+            }
+          />
+        </Label>
+      )}
+      {step.wait?.kind === 'marker' && (
+        <Label>
+          Wait Marker
+          <Input
+            value={step.wait.marker}
+            placeholder="Marker ID"
+            onChange={(event) =>
+              replace({
+                ...step,
+                wait: { ...step.wait!, kind: 'marker', marker: event.target.value },
+              })
+            }
+          />
+        </Label>
+      )}
+      {step.wait && (
+        <Label>
+          Skippable
+          <Switch
+            checked={step.wait.skippable}
+            onCheckedChange={(skippable) =>
+              replace({ ...step, wait: { ...step.wait!, skippable } })
+            }
+          />
+        </Label>
       )}
     </>
   );

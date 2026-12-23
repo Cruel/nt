@@ -446,9 +446,9 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             static_cast<const Json&>(fields(step, {"source", "mayYield", "autosaveSafePoint"})));
     } else if (type == "wait") {
         const auto kind = str(step, "waitKind");
-        const std::set<std::string> kinds = {"duration",          "input", "condition",
-                                             "operation",         "audio", "layout-signal",
-                                             "composition-signal"};
+        const std::set<std::string> kinds = {"duration",           "input",   "condition",
+                                             "operation",          "audio",   "layout-signal",
+                                             "composition-signal", "playback"};
         if (!kinds.contains(kind))
             throw std::runtime_error("Unsupported Scene wait '" + kind + "'.");
         result["kind"] = "wait-" + kind;
@@ -462,6 +462,10 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             result.erase("eventId");
         if (kind == "composition-signal")
             result["target"] = references(step.at("target"));
+        if (kind == "playback") {
+            result["target"] = step.at("target");
+            result["wait"] = step.at("wait");
+        }
         if (kind != "layout-signal" && kind != "composition-signal")
             for (const auto field : {"owner", "slot", "signalId"})
                 result.erase(field);
@@ -526,7 +530,7 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             static_cast<const Json&>(material_application(optional(step, "materialApplication"))));
     } else if (type == "stage-playback") {
         result.merge_or_update(
-            static_cast<const Json&>(fields(step, {"owner", "target", "command"})));
+            static_cast<const Json&>(fields(step, {"owner", "target", "command", "wait"})));
     } else if (type == "model-playback") {
         result.merge_or_update(static_cast<const Json&>(fields(
             step, {"owner",  "target",    "action",      "clip",        "loopMode",

@@ -127,10 +127,12 @@ public:
              std::nullopt}};
         result.texture = result.animation_frames.front().texture;
         result.motion_policy = video ? video->policy() : animation->playback;
+        result.motion_markers = markers;
         if (motion == id<AnimationMotionId>("inspect"))
             result.video_stream = inspection_video;
         return Result<WorldPreparedVisual, Diagnostics>::success(std::move(result));
     }
+    std::vector<compiled::AnimationMarker> markers;
 
     Result<WorldPreparedHotspotResources, Diagnostics>
     resolve_hotspot(const PresentationHotspot&, std::span<const PresentationHotspot>,
@@ -2060,6 +2062,57 @@ TEST_CASE("Stage playback clips address variable duration samples and reject sta
     StageMotionControl pause = StageMotionPause{};
     CHECK_FALSE(transitions.stage_playback(address, key.node, identity.get(), &pause, clock));
     CHECK_FALSE(status().paused);
+}
+
+TEST_CASE(
+    "Stage playback supports marker seeking, loop counts, and non-rewinding wait cancellation")
+{
+    MotionWorldResources resources;
+    resources.markers = {{.id = "beat", .time_ms = 55}, {.id = "late", .time_ms = 90}};
+    auto video = std::make_shared<DeferredVideoStream>();
+    video->final_ready = true;
+    resources.inspection_video = video;
+    StagePresentationBackend world(resources);
+    StageOccurrences occurrences;
+    StageTransitionBackend transitions(world);
+    REQUIRE(publish_stage(world, occurrences, motion_snapshot(1, "inspect"), {640, 360}));
+    const auto key = world.frame()->sprites.begin()->first;
+    RuntimeClockUpdate clock;
+    world.realize(clock);
+    auto status = [&] { return world.motion_position(key, clock).value(); };
+
+    // Marker seeking on full timeline and implicit start/end markers.
+    REQUIRE(transitions.control_motion(key, StageMotionSeekMarker{"beat"}, clock));
+    CHECK(status().time_ms == 55);
+    CHECK(video->requested_time_ms == 55);
+    CHECK_FALSE(transitions.control_motion(key, StageMotionSeekMarker{"missing"}, clock));
+    CHECK(status().time_ms == 55);
+
+    // Trimmed range projects markers to clip-relative time and rejects out-of-range markers.
+    REQUIRE(transitions.control_motion(key, StageMotionRange{30, 80}, clock));
+    REQUIRE(transitions.control_motion(key, StageMotionSeekMarker{"beat"}, clock));
+    CHECK(status().time_ms == 25);
+    CHECK(video->requested_time_ms == 55);
+    CHECK_FALSE(transitions.control_motion(key, StageMotionSeekMarker{"late"}, clock));
+    CHECK(status().time_ms == 25);
+
+    // Explicit cancel-waits never rewinds or alters playback state.
+    REQUIRE(transitions.control_motion(key, StageMotionCancelWaits{}, clock));
+    CHECK(status().time_ms == 25);
+    CHECK_FALSE(status().paused);
+    CHECK_FALSE(status().stopped);
+
+    // Loop count increments monotonically across wraps and survives speed/pause updates.
+    REQUIRE(transitions.control_motion(key, StageMotionLoop{true}, clock));
+    REQUIRE(transitions.control_motion(key, StageMotionRestart{}, clock));
+    const auto base_loops = status().loop_count;
+    clock.gameplay_time += std::chrono::milliseconds{49};
+    CHECK(status().loop_count == base_loops);
+    clock.gameplay_time += std::chrono::milliseconds{2};
+    CHECK(status().loop_count == base_loops + 1);
+    REQUIRE(transitions.control_motion(key, StageMotionSpeed{2.0}, clock));
+    clock.gameplay_time += std::chrono::milliseconds{25};
+    CHECK(status().loop_count == base_loops + 2);
 }
 
 TEST_CASE("video motion time controls remain available without frame-addressing capability")

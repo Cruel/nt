@@ -419,18 +419,40 @@ tracer does not establish those newer guarantees.
 
 A Scene `stage-playback` Event uses the same `owner` and `target` as Model playback
 (`slotId` plus `address.compositionInstances` and `address.terminal`). Its `command`
-has an `action` of `play`, `pause`, `resume`, `stop`, `restart`, `seek` (with `timeMs`),
-`seek-frame` (with `frame`), `set-speed` (with `speed`), `set-loop` (with `loop`) or
-`set-range` (with `startMs` and `endMs`). Commands return immediately.
+has an `action` of `play`, `pause`, `resume`, `stop`, `restart`, `cancel-waits`,
+`seek` (with `timeMs`), `seek-frame` (with `frame`), `seek-marker` (with `marker`),
+`set-speed` (with `speed`), `set-loop` (with `loop`) or `set-range` (with `startMs`
+and `endMs`). An optional `wait` field (`completion`, `loop`, `position` with `timeMs`,
+or `marker` with `marker`, plus `skippable`) waits on that exact Playback Instance
+immediately after applying the command; omitting `wait` returns immediately. A separate
+Scene `wait` Event with `waitKind: "playback"` can also wait later against a Stage
+occurrence or an earlier `play-video` Event in the same invocation.
 
 Lua uses `noveltea.presentation.stage_playback(slot, address, options?)` with the usual
 Stage address (`composition_instances`, `terminal`) and presentation owner (default Current Room).
-The returned handle supports `:play()`, `:pause()`, `:resume()`, `:stop()`, `:restart()`,
-`:seek(ms)`, `:seek_frame(index)`, `:set_speed(rate)`, `:set_loop(boolean)` and
-`:set_range(start_ms, end_ms)`. Mutations return true. `:status()` returns
-`position_ms`, `duration_ms`, `speed`, `loop`, `state` (playing, paused, stopped or completed)
-and, when indexed, `frame` and `frame_count`. Failures return nil and a diagnostic.
-Replacement or disposal invalidates the handle. A finite operation excludes direct control.
+The returned handle supports `:play(options?)`, `:pause()`, `:resume()`, `:stop()`, `:restart()`,
+`:cancel_waits()`, `:seek(ms)`, `:seek_frame(index)`, `:seek_marker(marker)`,
+`:set_speed(rate)`, `:set_loop(boolean)`, `:set_range(start_ms, end_ms)`,
+`:wait_for_completion(options?)`, `:wait_for_loop(options?)`,
+`:wait_for_position(ms, options?)`, and `:wait_for_marker(marker, options?)`.
+Mutations return true. `:status()` returns `position_ms`, `duration_ms`, `speed`, `loop`,
+`state` (playing, paused, stopped or completed) and, when indexed, `frame` and `frame_count`.
+Wait calls yield when not already satisfied and return `(ok, err, outcome)` where `outcome`
+is one of `"completed"`, `"skipped"`, `"stopped"`, `"replaced"`, `"cancelled"`, or `"failed"`.
+Failures return false/nil and a diagnostic. Replacement or disposal invalidates the handle
+and resolves outstanding waits with `"replaced"` without transferring them to the replacement.
+A finite operation excludes direct control.
+
+Wait for Completion requires non-looping playback; Wait for Loop requires looping playback
+and keeps playback running after resuming; Wait for Position and Wait for Marker resolve
+when the playhead reaches or passes the target (including on seek). Mutations that would
+invalidate an outstanding wait (enabling loop during a completion wait, disabling loop during
+a loop wait, or setting a range that excludes a waited position or marker) are rejected
+without altering playback state. Call `:cancel_waits()` (or `cancel-waits`) to release waits
+with `"cancelled"` without rewinding, or `:stop()` to stop playback and release waits with
+`"stopped"`. Scenes continue cleanly on intentional interruption (`completed`, `skipped`,
+`stopped`, `replaced`, `cancelled`) and report a warning diagnostic on `"failed"` without
+stranding Flow.
 
 A range selects a nonempty half-open interval in whole milliseconds within the authored
 motion or placement trim and resets position to zero. Seek time starts at that selected
