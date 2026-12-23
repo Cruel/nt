@@ -2,7 +2,7 @@
 
 ## Contract
 
-A `CharacterDefinition` is immutable runtime content describing authored identity, dialogue presentation, Presentation Profiles, profile-specific Poses, semantic Expressions, optional Appearances, profile-local animation clips, semantic Gestures, reconstructible idle/automatic-animation definitions, default visual selections, owner-local Inventory declarations, and an initial world declaration. The declaration is `Unplaced` or a validated `RoomLocation { RoomId }`, plus enabled and visible defaults. It never contains current on-screen state, Room-local presentation placement, renderer resources, or backend animation phase.
+A `CharacterDefinition` is immutable runtime content describing authored identity, dialogue presentation, Presentation Profiles, profile-specific Poses, semantic Expressions, optional Appearances, profile-local animation clips, semantic Gestures, reconstructible idle/automatic-animation definitions, default visual selections, owner-local Inventory declarations, and an initial world declaration. The declaration is `Unplaced` or a validated `RoomLocation { RoomId }`, plus enabled and visible defaults. It never contains current on-screen state, presentation placement, renderer resources, or backend animation phase.
 
 Character is a Property-bearing definition kind and may declare an ordered set of owner-local typed Properties directly on the Character authoring record. Those Properties belong to the exact Character identity, carry their own type/nullability/enum contract plus concrete authored Value, and do not require a project-wide identity Property declaration. The same Property key may therefore use an unrelated schema on another Character. Characters may also attach compatible Traits; Trait-backed schema comes directly from the self-contained Trait Property contract and compiles as an exact-owner Character Property declaration. Poses, expressions, dialogue style, and other structural fields never merge through Traits. Editor categories and tags are unrelated to Trait attachment.
 
@@ -10,12 +10,12 @@ A declared Character authoring record may attach one same-kind Archetype. Archet
 
 ## Identity and references
 
-`CharacterId`, Presentation Profile IDs, profile-local Pose and animation-clip IDs, layer IDs, Expression IDs, Appearance IDs, Gesture/cue/event IDs, and idle IDs are stable lowercase kebab-case IDs. Character references are typed by their field. Scene actor cues address scene-local `ActorSlotId` values; each slot references one `CharacterId`, allowing the same semantic Character to have multiple simultaneous visual occurrences with independent Profile/Pose/Expression/Appearance/placement state. Room cast entries and scoped presentation actors likewise have occurrence identity separate from semantic Character identity. Dialogue speaker fields reference `CharacterId` directly and do not duplicate gameplay state.
+`CharacterId`, Presentation Profile IDs, profile-local Pose and animation-clip IDs, layer IDs, Expression IDs, Appearance IDs, Gesture/cue/event IDs, and idle IDs are stable lowercase kebab-case IDs. Character references are typed by their field. Scene actor cues address scene-local `ActorSlotId` values; each slot references one `CharacterId`, allowing the same semantic Character to have multiple simultaneous visual occurrences with independent Profile/Pose/Expression/Appearance/placement state. Stage cast entries and scoped presentation actors likewise have occurrence identity separate from semantic Character identity. Dialogue speaker fields reference `CharacterId` directly and do not duplicate gameplay state.
 
 ## Authoring, compiled, and state disposition
 
 - **Authoring:** a collection-specific Character record with label/notes as editor metadata, explicit runtime-visible identity/dialogue fields, one or more Presentation Profiles, profile layer declarations, profile-local Poses and animation clips, semantic Expressions, optional Appearances, semantic Gestures and restricted cue events, idle/automatic-animation definitions, Trait attachments, and ordered owner-local typed Properties with concrete Values.
-- **Compiled:** `CharacterDefinition`, retained Trait attachments, owner-local Inventory declarations, validated Profile/Pose/layer/Expression/Appearance/animation/Gesture/idle/resource and initial Room references, authored Property assignments, and exact-owner Property declarations keyed by Character identity plus Property ID. The compiled format retains the already-selected schema version; this owner-local Property extension does not increment it.
+- **Compiled:** `CharacterDefinition`, retained Trait attachments, owner-local Inventory declarations, validated Profile/Pose/layer/Expression/Appearance/animation/Gesture/idle/resource and initial Room references, authored Property assignments, and exact-owner Property declarations keyed by Character identity plus Property ID.
 - **Mutable:** each desired actor occurrence stores its stable presentation key, semantic Character ID, selected Profile, Pose, Expression, optional Appearance and idle ID, logical placement, visibility, completed-presentation state, and whether that occurrence is currently speaking. Character property overrides remain semantic gameplay state in `SessionState` by `(PropertyOwnerRef, PropertyId)` and are not copied per visual occurrence. Animation frame/loop phase and an in-flight Gesture are not durable Character state.
 - **Tooling only:** preview Profile/Pose/Expression/Appearance selection, preview background, graph/selection state, categories, tags, colors, and sort keys.
 
@@ -105,7 +105,7 @@ native compiler remains authoritative for retargeting and occurrence binding val
 
 The compiled validator checks selectors against the prepared Model catalog, and Model Profiles
 require a World3D Stage. The feature graph includes their Model and Material dependencies.
-Room and Stage cast and direct desired actor lowering resolve the selected Model Profile into a
+Stage cast and direct desired actor lowering resolve the selected Model Profile into a
 single Model-bearing occurrence with the Profile's local alignment, shadow flags and composed
 slot applications. The semantic compositor reserves clip layers 1–4 for Pose, Idle, Expression
 and Gesture, interleaving the sparse static Pose, Expression and Appearance overrides before
@@ -116,7 +116,7 @@ layered Character cue-crossing path. Static Expression morphs fade against the p
 Expression or the underlying Pose/Idle channels; procedural World idle motion uses local space.
 Model blink and speech use the shared occurrence-local
 evaluators after picking; their sparse TRS and morph writes are visual-only, after Motion Tracks,
-with speech taking precedence over blink. The Model Character editor workbench is #814.
+with speech taking precedence over blink.
 
 For isolated static rendering, `noveltea render character <id> --output character.png`
 accepts `--profile`, `--pose`, `--expression`, `--appearance`, and `--time-ms`.
@@ -139,83 +139,36 @@ Gesture cues are deliberately restricted. A cue may be a typed presentation even
 
 Dialogue integration should therefore address semantic intent, not frames: Dialogue selects the speaking occurrence and/or requests a Gesture through the Character/Profile resolver. It never chooses a raw renderer frame or installs a callback in the world renderer.
 
-## Current implementation scaffold
-
-The editor currently has typed Character authoring, validation, editing, and preview in:
+## Implementation
 
 ```text
 editor/src/shared/project-schema/authoring-characters.ts
 editor/src/shared/project-schema/character-project.ts
 editor/src/renderer/editors/characters/CharacterEditor.tsx
 editor/src/renderer/project/character-operations.ts
+editor/src/renderer/commands/builtin-commands.ts
+tools/project_authoring/character_archetype_semantics.cpp
+tools/project_authoring/native_authoring_shared.cpp
 ```
 
-The certification-only native Project session (`tools/project_authoring/`) now exercises Character
-and Archetype sparse YAML normalization through the generated TypeScript schema contracts,
-local Profile/Pose/layer/Expression/Gesture invariants, scoped cross-record references, and
-same-kind Archetype inheritance resolution. It preserves Character-local `initialWorldState`,
-reports invalid working records without persisting them, and verifies nested transactional
-Save/reopen against the Feature Lab fixtures. This is a parallel validation seam, not an
-editor/daemon cutover or a new authoring format; the TypeScript implementation remains the
-production authority until the explicit cutover.
-Asset and Animation operations that are not yet implemented natively remain invalid for their
-own resource certification; Character reference checks can inspect their explicit source
-identity and kind without overriding that validation outcome.
+`character_archetype_semantics.cpp` checks Profile, Pose, layer, Expression and Gesture rules,
+references to other records, and Archetype inheritance. It reports invalid working records without
+saving them. `character-project.ts` builds focused preview data.
 
-The current editor schema keeps immutable Character identity, dialogue presentation, Presentation
+The authoring record keeps immutable Character identity, dialogue presentation, Presentation
 Profiles, ordered layer declarations, profile-local Poses, semantic Expressions, optional Appearances,
-idle definitions, defaults, owner-local Inventories, and the initial Room/Unplaced world Location in
-the authoring record. Preview selection belongs to editor tab state, not authored runtime content.
+idle definitions, defaults, owner-local Inventories, and the initial Room/Unplaced world Location. Preview selection belongs to editor tab state, not authored runtime content.
 `CompiledProject` provides the immutable `CharacterDefinition`; `SessionState` owns persistent
-`CharacterWorldState` plus Scene `ActorState`. Room cast occurrences supply visual placement separately
+`CharacterWorldState` plus desired Scene actors. Stage cast occurrences supply visual placement separately
 from world Location, while Scene actor slots remain presentation-only. Scene execution produces the
 typed Scene view.
 
-### Current presentation authoring shape
+### Presentation data
 
-Character records live under `/characters/{characterId}` and use the shared authoring wrapper.
-Character-specific presentation data in `record.data` has this conceptual layered-2D shape
-(the `model-3d` alternative is described above):
-
-```ts
-interface CharacterData {
-  kind: 'character';
-  displayName: string;
-  dialogue: {
-    name: string;
-    nameColor: string | null;
-    textColor: string | null;
-    styleClass: string;
-  };
-  defaults: {
-    profileId: string;
-    expressionId: string;
-    appearanceId: string | null;
-    idleId: string | null;
-  };
-  profiles: Array<{
-    id: string;
-    label: string;
-    layers: Array<{ id: string; label: string; role: string | null }>;
-    defaultPoseId: string;
-    poses: CharacterPoseData[];
-    animationClips: CharacterAnimationClipData[];
-    automaticAnimations: {
-      blink: { clipId: string; role: string; intervalMs: number } | null;
-      speaking: {
-        clipId: string;
-        role: string;
-        syncMode?: 'auto' | 'voice' | 'text' | 'always';
-        voiceThreshold?: number;
-      } | null;
-    };
-  }>;
-  expressions: CharacterExpressionData[];
-  appearances: CharacterAppearanceData[];
-  gestures: CharacterGestureData[];
-  idles: CharacterIdleData[];
-}
-```
+Character records live in `records/characters/<id>.yaml`. `characterDataSchema` in
+`authoring-characters.ts` defines `record.data`. Its presentation parts are `displayName`, `dialogue`
+styling, `defaults`, `profiles` (`layered-2d` or `model-3d`), `expressions`, `appearances`, `gestures`
+and `idles`.
 
 A Profile owns its ordered layer vocabulary, Poses, animation clips, and automatic blink/speaking
 configuration. Each Pose has one composition record per layer. Expressions and Appearances contain sparse Profile-specific layer overrides. Expression
@@ -228,9 +181,9 @@ projection, prefetch, transitions, and rendering.
 Gesture, or idle. This makes the simplest sprite
 Character use exactly the same model as a multi-layer Character.
 
-### Current V1 validation and editor behavior
+### Validation and editor behavior
 
-Current validation checks:
+Validation checks:
 
 - schema shape and Trait attachment/property compatibility;
 - at least one Presentation Profile, at least one Pose per Profile, and at least one Expression;
@@ -251,44 +204,31 @@ references, idle kind/amplitude/period/clock, per-layer transform data, preview
 background, and validation diagnostics. Destructive edits repair affected defaults and strip stale
 Profile/layer overrides rather than leaving dangling presentation references.
 
-Edits use `character.replaceData`, which validates a complete replacement value before patching
-`/characters/{characterId}/data`. Creation, rename, duplicate, delete, and metadata operations preserve
+Edits use `character.replaceData`, which checks the shape of a complete replacement value before
+patching `/characters/{characterId}/data`. Native validation checks its meaning. Creation, rename, duplicate, delete, and metadata operations preserve
 typed references, undo/redo, and validation before publication. Trait attachments are ordinary typed
 record data validated through the shared Trait/Property contract.
 
-### Current preview, export, and runtime status
+### Preview, export and runtime
 
 `buildCharacterPreviewDocumentData()` emits the current `noveltea.character-preview` document with the
 selected Profile/Pose/Expression/Appearance, Profile animation/automatic configuration, Gestures, and
 its ordered resolved layer array, dialogue style, preview settings, and diagnostics. Its revision
 includes every referenced Pose/Expression/Appearance/animation/Gesture-cue asset hash/path and
 Material value plus referenced Animation content and frame Asset revisions so dependency changes invalidate preview output. Focused Room
-preview transports the same resolved layered composition instead of rebuilding a legacy two-layer
-pose/expression approximation on the native side.
+preview transports the same resolved layered composition.
 
 Characters are emitted in the compiled definition table and decoded into the native immutable model.
-Room-local cast declarations can select a Character, placement, optional Profile/Pose/Expression/
-Appearance/idle overrides, condition, visibility, and order. Scene actor cues support the same visual
-axes. Room, Scene, persistent Character, and scoped actor occurrences all resolve through the same
+A Stage `cast` entry selects a Character, a Stage Node, optional Profile/Pose/Expression/Appearance/idle
+overrides, a condition and visibility. Scene actor cues support the same visual
+axes. Stage cast, Scene, persistent Character, and scoped actor occurrences all resolve through the same
 typed actor target while retaining independent stable presentation identity and sharing the semantic
 Character's gameplay state.
 
-Conditional Room cast appearances are independent of the Character's tracked Location. Moving a
+Conditional Stage cast appearances are independent of the Character's tracked Location. Moving a
 Character to another Room or to Unplaced does not remove an otherwise admitted cast appearance;
 the declaration's condition and visibility and the Character's enabled/visible state govern it.
 
-### Current files and retained gaps
-
-```text
-editor/src/shared/project-schema/authoring-characters.ts
-editor/src/shared/project-schema/character-project.ts
-editor/src/renderer/editors/characters/CharacterEditor.tsx
-editor/src/renderer/project/character-operations.ts
-editor/src/renderer/commands/builtin-commands.ts
-```
-
-Voice profiles, Live2D, skeletal deformation, and lip sync remain intentionally outside this contract.
-
 ## Non-goals
 
-Legacy dialogue/cutscene speaker fields are workflow references only. They are not compatibility requirements. This contract does not define Live2D, skeletal rigs, lip sync, or a mutable generic character entity.
+Live2D and authored viseme lip sync are not supported.

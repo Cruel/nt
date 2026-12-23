@@ -27,8 +27,8 @@ the semantic slot identity and occupants. Different Rooms cannot claim the same 
 mounted occurrence persists when navigation changes the Current Room; visible Interactables
 from sibling Rooms with claimed placements remain present. A Stage may also declare `cast`
 entries with `id`, `node`, `character`, `condition`, and optional `visible`. These use the
-Character's default appearance unless a Stage cast selector overrides it. Normalized Room
-cast declarations are retired; Character Location does not control these appearances.
+Character's default appearance unless a Stage cast selector overrides it. Rooms have no cast field;
+Character Location does not control these appearances.
 
 The Current Room's optional `reachability` rules have exactly one match (`subject`,
 `slotGroup`, or `room`) and a `mode`: `full`, `visual-only`, or `distant`. A distant rule must
@@ -84,13 +84,15 @@ owner-local Features, exact admitted subjects or Exits. An inert `none` target i
 from runtime semantic dispatch, and reported informationally. See
 [Spatial Stage Contracts](../architecture/SPATIAL_STAGE_CONTRACTS.md) for spatial realization.
 
-The final animated request contract is `RoomNavigationTransitionOperation`. It is deliberately
+Animated navigation uses `RoomNavigationTransitionOperation`. It is deliberately
 distinct from `SceneTransitionGroupOperation`, but both embed the same
 `FinitePresentationOperationCommon`: operation ID, positive duration, skippability, gameplay clock,
 easing, and exact source/target `PresentationSnapshotRevision` binding. The navigation target carries the
 source Room when present and the target Room, and the request always carries an exact
-`PresentationFlowCompletion`; animated Room navigation is therefore a `CausalBarrier`. `Fade` and
-`Dissolve` are finite kinds, while `Cut` is immediate and allocates no lifecycle.
+`PresentationFlowCompletion`; animated Room navigation is therefore a `CausalBarrier`. The kinds are
+`cut`, `fade`, `dissolve`, `material` (with a Transition Material), `camera-blend` and `camera-track`
+(on one continuous Stage; the latter names a Motion Track). `cut` is immediate and allocates no
+lifecycle; the others need a positive duration.
 
 The live navigation executor prepares and publishes the complete destination presentation snapshot,
 submits the exact operation through the engine-owned presentation bridge/coordinator, and suspends
@@ -111,7 +113,7 @@ Interactable Instance Location, enabled and visible state remain in `SessionStat
 Runtime-created or dynamically moved Interactables may own at most one current dynamic occurrence in
 addition to authored occurrences. Placement resolution uses the current dynamic slot or the authored
 exact occurrence, then an ordered Drop Surface claim if a new placement is required. Explicit Stage
-slot relocation is also supported. The retired generic fallback placement is not a placement source.
+slot relocation is also supported. There is no generic fallback placement.
 Ordinary Room moves sample a claimed surface when neither dynamic nor authored placement resolves. A missing
 presentation path or rejected Drop rejects the move atomically. An explicit
 advanced no-presentation policy is the only way to leave an Instance semantically in a Room without a
@@ -166,18 +168,17 @@ The Room record owns typed descriptions, conditions/effects, owner-local Feature
 optional transition overrides, lifecycle hooks, and an explicit stack of mounted Stages. Its spatial
 claims refer to Stage-owned geometry, including slots, Drop Surfaces, and input regions. Room-owned
 presentation is authored through Inline Stages; shared Stages retain their own record identity.
-The retired generic fallback placement is not accepted by the Room schema. Validation
-rejects retired or mixed Room spatial shapes, stale references, duplicate identities, incompatible
+Validation
+rejects stale references, duplicate identities, incompatible
 Feature Trait/Property assignments, invalid slot and region binding ownership, invalid cast
 selectors, transitions, and Script Hook module references/exports. The compiled
 transition precedence contract is explicit request, selected exit override, then project default.
-Live realization uses the final revision-bound Room-navigation operation contract described above.
 
 The Room editor uses the shared categorized-editor shell also used by Settings and Project Settings.
 For invalid native working records, it projects valid Room fields independently rather than
 substituting a default Room when one field fails schema validation. In particular, a localized
-Description key may be empty or incomplete during editing without resetting the Room name,
-background, or other fields. This leniency is presentation-only: canonical Room validation and
+Description key may be empty or incomplete during editing without resetting the Room name
+or other fields. This leniency is presentation-only: canonical Room validation and
 runtime compilation still reject invalid keys and other malformed data.
 Room categories expose general settings, Features, navigation, properties, and behavior. Spatial
 editing uses the Stage editor and the shared native viewport authority, with Inline Stage ownership
@@ -209,7 +210,7 @@ to the destination Room as an undoable manual-save edit. If a return exit alread
 but uses a different direction, the warning identifies the mismatch and can correct the existing
 exit instead of adding a duplicate.
 
-## Implementation evidence
+## Implementation and tests
 
 - `CompiledProject`, `SessionState`, `FlowExecutor`, and `runtime::RuntimeSession` own final runtime
   loading, state, execution, and input/output behavior.
@@ -227,6 +228,3 @@ exit instead of adding a duplicate.
   temporary Focus/Flash realization over unchanged desired framing.
 - `tests/render/world_presentation_tests.cpp` covers typed environment realization and phase-zero
   backend restart.
-
-Legacy Room/Object/Map records, raw hook scripts, controller bridges, and runtime exporters are not
-supported paths.
