@@ -48,6 +48,8 @@ Typing must appear at once, before the native session has accepted it. `projectE
 - Text that is not a legal value yet, such as `-` in a number field, is kept as pending input. It blocks Save, Undo and
   dependent commands of its unit, and is never changed to a legal value.
 - Save, structural commands, Undo, Redo and Project switch send the drafts first. A rejected draft stays visible.
+- A number field keeps the exact text typed, such as `1.0`, only until that field is edited elsewhere. The old text must
+  not come back later, even if the value does.
 - Edits from one stay in a field become one Undo step.
 
 ## What each kind of Save does
@@ -112,6 +114,8 @@ Rules for changing this code:
 - On Windows folders cannot be synced, so files are replaced with write-through. Behavior after a power cut there
   depends on the file system and is not proven.
 - The lock stops only NovelTea writers, so keep every revision check.
+- A crash can leave a `.single-file-*.tmp` file in the journal folder. Recovery only deletes it. Never install one: it was
+  not saved.
 
 ## Recovery
 

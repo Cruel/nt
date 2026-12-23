@@ -133,7 +133,7 @@ another build by absolute path. See [Video preparation and FFmpeg](MEDIA_TOOLS.m
 ## ComfyUI
 
 Selection, inputs, outputs and publication are in [ComfyUI workflows](comfyui/WORKFLOW_IMPORT.md). The editor
-uses the same implementation. In short:
+has its own runner in `editor/src/main/services/comfyui-run-service.ts`, so a change here may be needed there too. In short:
 
 - A workflow comes from an explicit ID or from `--type` and the configured default. The CLI never guesses.
 - Local images are uploaded only to an `http://` server given as a literal loopback address. `localhost` is
