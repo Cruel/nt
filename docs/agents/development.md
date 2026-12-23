@@ -5,6 +5,19 @@ Apply this policy to NovelTea planning, ticket decomposition and implementation,
 NovelTea-specific rules take precedence over generic skill guidance. Keep the policy here rather
 than duplicating it across skills.
 
+## Area guides
+
+[`docs/guides.json`](../guides.json) lists the area guides and the source folders each one covers.
+A file belongs to the guide with the longest matching folder.
+
+- Before planning or changing an area, find its guide through [`docs/OVERVIEW.md`](../OVERVIEW.md)
+  and read it first. Open other documents only when the guide points to them.
+- A change to behavior, ownership, main files or common steps updates the affected guide, or the
+  reference it links to, in the same change.
+- Completion reports, audits, certification results, performance logs and other findings go in a
+  comment on the owning GitHub issue, never in new files under `docs/`. Move any lasting rule into
+  the guide or reference that owns it. `docs/archive/` holds existing history, not new reports.
+
 ## Verification boundaries
 
 Test continuously, certify at integration boundaries, and qualify at release boundaries.
@@ -13,7 +26,7 @@ These levels describe scope, not a fixed command list.
 
 | Level | Boundary | Required scope |
 | --- | --- | --- |
-| V1 — Implementation | Individual implementation ticket (default) | Compile affected targets, exercise focused behavioral and regression tests, run relevant typechecking and contract/policy checks (including live contract parity tests, codegen `--check`, and affected `tests/doc-examples/` checks), and review the change. |
+| V1 — Implementation | Individual implementation ticket (default) | Compile affected targets, exercise focused behavioral and regression tests, run relevant typechecking and contract/policy checks (including the documentation check, live contract parity tests, codegen `--check`, and affected `tests/doc-examples/` checks), and review the change. |
 | V2 — Integration certification | Assembled specification or integration ticket | Full relevant regression suites, cross-feature interactions, applicable Feature Lab, Web/WASM and platform integration, Agent Kit drift review (`node scripts/contracts/check-docs-drift.mjs --target agent-kit`), performance and specification acceptance gates. |
 | V3 — Release qualification | Production or release boundary | Required platform matrix, packaged artifacts, Website release-checkout drift gate (`node scripts/contracts/check-docs-drift.mjs --target site --root <release-checkout>`), deployment/distribution checks, Extended Qualification and human acceptance where applicable. |
 
@@ -101,6 +114,17 @@ never watches `.cpp` implementation files.
 
 ## Documentation
 
+Run `node scripts/check-docs.mjs` after changing `docs/` or adding, moving or removing files and
+source folders. It also runs in CI. In [`docs/guides.json`](../guides.json), each guide is marked
+`converted` or not:
+
+- For all areas, every main source folder and every active document must belong to one guide.
+- For converted areas, documents may only name files that exist, must be reachable from the map, and
+  the guide needs the seven headings listed in `scripts/check-docs.mjs`, in order, within 1,000 words.
+- Name generated or external files in a marker inside the document that mentions them:
+  `<!-- not-in-repo: build/ bgfx.h -->`. A trailing slash covers the whole folder.
+- `docs/archive/` is exempt.
+
 Document architecture, ownership boundaries, non-obvious rationale, and working procedures. Keep
 code, schemas, manifests, validators, and generated references authoritative for facts they can
 express clearly; link to them instead of duplicating their contents. Prefer executable validation
@@ -112,7 +136,8 @@ agent guidance and overviews as pointers.
 
 ## Completion report
 
-Briefly state:
+Give the report in the final response and, for ticket work, in a comment on the issue when
+publishing is authorized. Do not save it in the repository. Briefly state:
 
 - **Tests:** the layer and checks run, coverage added/updated/already sufficient, or why no test was
   warranted; identify the verification level, results, known failures, and deferred or unavailable
@@ -120,4 +145,4 @@ Briefly state:
   [verification guidance](../build/BUILD_AND_VERIFY.md) for commands.
 - **Feature Lab:** added/updated, already covered, or not applicable with a reason; disclose any
   applicable coverage gap and follow-up.
-- **Documentation:** what changed, or why no update was needed.
+- **Documentation:** which area guide or reference changed, or why no update was needed.

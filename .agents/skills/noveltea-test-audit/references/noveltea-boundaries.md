@@ -42,8 +42,8 @@ Hunt for these concrete sprawl patterns already observed in `nt`:
 - **Hand-copied "all/complete" lists:** Policy or schema gates that check a duplicated manual list
   instead of deriving their universe from the owning schema, registry, or CTest inventory—or gates
   with no negative fixture proving they actually fail when violated.
-- **Historical certification ledgers treated as permanent CI mandates:** Reports in
-  `docs/architecture/certifications/*.md` and `docs/runtime/certifications/*.md` are historical
+- **Historical certification ledgers treated as permanent CI mandates:** Finished
+  certification reports, in `docs/` or in GitHub issues, are historical
   evidence; they do not require keeping superseded tests running once an equivalent surviving
   witness passes.
 - **Silent `SKIP 77` or pre-warmed checkout assumptions:** Tests that silently skip on a clean
@@ -117,6 +117,6 @@ same batch:
 - Editor config & scripts: `editor/vite.config.ts`, `editor/package.json`.
 - Workflows: `.github/workflows/*.yml` only where a removed/renamed target or script was invoked
   directly (do not weaken unrelated CI gates).
-- Consolidation & retirement ledgers: update `docs/build/NATIVE_TEST_CONSOLIDATION.md` or record a
-  replacement-evidence ledger (like `docs/architecture/certifications/NATIVE_AUTHORING_RETIRED_TESTS.md`)
-  when retiring a major suite or permanent reference fixture.
+- Consolidation & retirement ledgers: when retiring a major suite or permanent reference fixture,
+  update the test tiers and ownership rules in `docs/build/NATIVE_TEST_CONSOLIDATION.md` if they
+  change, and post the replacement-evidence ledger on the owning GitHub issue.

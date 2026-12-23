@@ -94,6 +94,20 @@ jobs:
           -DMODE=check
           -P "$GITHUB_WORKSPACE/cmake/RunClangFormat.cmake"
 
+  documentation:
+    name: Documentation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - name: Test the documentation check
+        run: node --test scripts/check-docs.test.mjs
+      - name: Check internal documentation
+        run: node scripts/check-docs.mjs
+
   cxx-runtime-policy:
     name: C++ runtime policy
     runs-on: ubuntu-24.04

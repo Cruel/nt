@@ -127,9 +127,9 @@ regression/Editor runs), `format-check`, affected policy targets (`cxx-policy`,
 `public-header-probes`), and `git diff --check`. Measure matched-host after-timings on the same
 suites baselined in Step 1.
 
-Record durable anti-regrowth guidance where warranted (e.g., updating
-`docs/build/NATIVE_TEST_CONSOLIDATION.md`, retirement evidence under
-`docs/architecture/certifications/`, or subsystem test-ownership notes).
+Record durable anti-regrowth rules where warranted, in the guide or reference that owns them (e.g.,
+`docs/build/NATIVE_TEST_CONSOLIDATION.md`). Post retirement evidence and results on the owning
+GitHub issue, not in files under `docs/`.
 
 Hand off with the [`../SKILL.md`](../SKILL.md) report plus:
 

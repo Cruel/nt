@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Use this entrypoint before planning migration work, checking old NovelTea parity, updating current migration status, or deciding whether old behavior is still relevant.
+Use this entrypoint before planning migration work, checking old NovelTea parity, or deciding whether old behavior is still relevant.
 
 ## Current Documents
 
@@ -22,7 +22,7 @@ Use this entrypoint before planning migration work, checking old NovelTea parity
 
 ## Agent Rules
 
-Update `docs/migration/STATUS.md` after non-trivial migration work so future sessions can resume without chat history.
+Record progress and results of migration work in the owning GitHub issue, not in `docs/migration/STATUS.md`.
 
 If an archive or legacy-reference finding becomes an active requirement, copy it into a current plan/status/component doc instead of relying on the archive file.
 

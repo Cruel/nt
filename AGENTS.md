@@ -22,9 +22,9 @@ This is a new engine/editor, not a compatibility fork of the old `Cruel/NovelTea
 
 ## Documentation Routing
 
-Use `docs/OVERVIEW.md` as the top-level documentation map. `AGENTS.md` should stay focused on root repository rules and route agents to top-level documentation entrypoints; detailed subsystem references belong in the area overview files.
+Use `docs/OVERVIEW.md` as the top-level documentation map. `AGENTS.md` should stay focused on root repository rules and route agents to top-level documentation entrypoints; subsystem detail belongs in the area guides and the references they link to.
 
-Read the relevant area overview before planning or changing code in that area:
+Read the relevant area guide first, and open other documents only when it points to them. `docs/guides.json` maps source folders to guides; until an area is marked `converted` there, its overview below is the starting point:
 
 - Build, CMake, CI, toolchains, shaders, platform build wiring: `docs/build/OVERVIEW.md`
 - Public authoring contracts (`engine/contracts/`), Agent Kit (`editor/agent-kit/`), and Website docs (`site/`): `docs/adr/0022-public-contracts-agent-kit-and-site-docs.md`
@@ -35,10 +35,10 @@ Read the relevant area overview before planning or changing code in that area:
 - Rendering, text, shaders/materials, bgfx, render perf: `docs/rendering/OVERVIEW.md`
 - RmlUi runtime UI and custom UI components: `docs/ui/OVERVIEW.md`
 - Asset loading/import/export and typed asset manager work: `docs/assets/OVERVIEW.md`
-- Migration planning/status and legacy-reference decisions: `docs/migration/OVERVIEW.md`
+- Legacy-reference decisions and the completed migration's status: `docs/migration/OVERVIEW.md`
 - Historical reports only: `docs/archive/OVERVIEW.md`
 
-When a task materially changes behavior, update the narrowest relevant document or explicitly report why no documentation change was needed.
+When a task materially changes behavior, update the affected area guide or the reference it links to, or explicitly report why no documentation change was needed. Run `node scripts/check-docs.mjs` after changing `docs/` or adding, moving or removing files and source folders.
 
 ## Repository Layout
 
@@ -96,7 +96,7 @@ representative failure-path tests, and binary-size impact. “It builds with `-f
 sufficient evidence. Build-host tools may be exempt only when they are kept on the host graph and are
 not linked, copied, or packaged into players.
 
-Do not paste large logs or file dumps into the parent conversation. Save durable findings under the relevant docs area when needed and return concise summaries.
+Do not paste large logs or file dumps into the parent conversation. Return concise summaries, and put reports, audits and certification results in the owning GitHub issue, not in new files under `docs/`.
 
 ## Current Migration Direction
 
@@ -185,10 +185,10 @@ When delegating, require each subagent to return:
 - whether it changed files
 - verification performed or skipped
 
-Keep subagent outputs concise. Detailed historical reports belong under `docs/archive/`; current planning/status belongs under the relevant active docs area.
+Keep subagent outputs concise. Detailed reports and status belong in the owning GitHub issue; only lasting behavior and rules belong in the area guides.
 
 ## Durable Project Memory
 
-Future sessions should be able to resume from repository files without needing prior chat history.
+Future sessions should be able to resume from the area guides and GitHub issues without needing prior chat history.
 
-Use `docs/OVERVIEW.md` for the current documentation hierarchy. Use `docs/migration/OVERVIEW.md` and `docs/migration/STATUS.md` for migration resumption. Use the relevant area overview for active implementation details.
+Use `docs/OVERVIEW.md` for the current documentation hierarchy, the relevant area guide for current behavior, and the owning GitHub issue for plans, progress and results.

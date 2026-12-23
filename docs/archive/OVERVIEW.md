@@ -9,7 +9,7 @@
 - Do not start implementation work from an archive document alone.
 - Prefer current docs under `docs/OVERVIEW.md` and the relevant area overview.
 - If an archive report contains still-relevant information, copy or summarize the current requirement into an active doc instead of linking agents directly to stale history.
-- Keep new historical deep-dive reports under `docs/archive/reports/` when they are not intended to guide active implementation.
+- Do not add new reports here. Reports, audits and certification results go in the owning GitHub issue; only finished documents that already exist under `docs/` move to the archive.
 
 ## Current Contents
 

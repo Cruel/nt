@@ -8,6 +8,8 @@ Implement the work described by the user in the spec or tickets.
 
 Follow `docs/agents/development.md`, including the ticket's verification level and completion reporting.
 
+Read the area guide first: follow `docs/OVERVIEW.md` to the guide for the area you are changing, and open other documents only when it points to them.
+
 Keep context small:
 
 - Work in slices: read what one slice needs, edit, compile, then start the next. Do not read the whole feature before the first edit.
@@ -18,6 +20,8 @@ Keep context small:
 Use /tdd where possible, at pre-agreed seams.
 
 Compile affected targets and run relevant typechecking and focused tests regularly. Reuse the worktree's standard CMake preset build directories per `docs/build/BUILD_AND_VERIFY.md`; do not create per-ticket `-B` build directories. Default to V1; reserve broader verification for the owning V2/V3 boundary unless the policy requires it earlier.
+
+When behavior changes, update the affected area guide or its reference in the same change, and run `node scripts/check-docs.mjs`. Put completion reports, audits and results in the GitHub issue, never in new files under `docs/`.
 
 Before committing, review the change against the originating spec and repository standards as two distinct axes. Perform both reviews in the root task by default; use independent `nt_reviewer` delegation only when permitted by the user and justified by the risk or size of the change. Do not invoke a workflow that mandates subagents when the user prohibits delegation. Address actionable findings and reverify affected behavior.
 

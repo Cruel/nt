@@ -152,8 +152,10 @@ Report in handoff:
 - Retained false positives and why each stays.
 - Production and test-support simplifications separately from test line counts (`git diff --numstat`).
 - Focused verification run, results, and matched-host before/after timings when applicable.
-- Durable anti-regrowth updates or follow-ups (e.g., `docs/build/NATIVE_TEST_CONSOLIDATION.md`,
-  retirement ledgers, or scoped subsystem rules).
+- Durable anti-regrowth rules added to the owning guide or reference (e.g.,
+  `docs/build/NATIVE_TEST_CONSOLIDATION.md`), and follow-ups.
+
+Put the report and any retirement ledger in the owning GitHub issue, not in files under `docs/`.
 
 ## Provenance
 

@@ -8,10 +8,10 @@ Use these layers for different jobs:
 
 - **`CONTEXT.md`** — canonical cross-cutting NovelTea vocabulary. It is a glossary, not an architecture document.
 - **`docs/adr/`** — rare rationale for architectural decisions that are hard to reverse, surprising without context, and the result of a real trade-off.
-- **`docs/OVERVIEW.md` → area overview → subsystem/component document** — authoritative current architecture and behavior.
+- **`docs/OVERVIEW.md` → area guide → linked reference** — authoritative current architecture and behavior.
 - **Wayfinder maps, specs, tickets, and implementation plans** — planning/delivery artifacts. They may describe proposed changes but do not become current architecture authority merely by being decided or published.
 
-Before planning, specifying, ticketing, or changing an area, read `CONTEXT.md` and follow `docs/OVERVIEW.md` to the narrowest relevant current documents. Read relevant ADRs when `docs/adr/` exists. Inspect code when a claimed current behavior or boundary needs verification.
+Before planning, specifying, ticketing, or changing an area, read `CONTEXT.md` and follow `docs/OVERVIEW.md` to the area guide, then only the documents it points to. Read relevant ADRs when `docs/adr/` exists. Inspect code when a claimed current behavior or boundary needs verification.
 
 If `docs/adr/` does not exist, proceed silently. Create it only when a decision actually meets the ADR threshold.
 
@@ -34,7 +34,7 @@ When `/domain-modeling` adds or changes a term, first check the relevant current
 
 Use the stock `/domain-modeling` ADR threshold. An ADR records **why** a consequential choice was made; it does not replace the current document that describes **what** the implemented system does.
 
-Do not create ADRs retroactively just because an existing architecture document contains rationale. Create new ADRs prospectively when a planning decision meets the threshold. If later implementation changes current architecture or behavior, update the narrowest affected current document under the existing documentation hierarchy.
+Do not create ADRs retroactively just because an existing architecture document contains rationale. Create new ADRs prospectively when a planning decision meets the threshold. If later implementation changes current architecture or behavior, update the affected area guide or its linked reference.
 
 ## Planning versus current truth
 

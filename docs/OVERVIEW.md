@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This is the top-level map for current NovelTea documentation. Agents should start here when they need project context, then follow the area overview for the code they are changing.
+This is the top-level map for current NovelTea documentation. Agents should start here when they need project context, then read the area guide for the code they are changing. `docs/guides.json` lists every guide with the source folders it covers.
 
 Do not treat `docs/archive/` as current implementation direction. Archive files are historical references only.
 
@@ -20,7 +20,8 @@ Do not treat `docs/archive/` as current implementation direction. Archive files 
 - `docs/adr/0022-public-contracts-agent-kit-and-site-docs.md` defines the separation between
   machine-checked contracts (`engine/contracts/`), coding-agent prose (`editor/agent-kit/`), and
   human Website docs (`site/src/content/docs/docs/dev/guides/`).
-- The area overview below should be read before changing code in that area.
+- The area guide below should be read before changing code in that area. Open other documents only
+  when it points to them.
 
 ## Area Entry Points
 
@@ -37,9 +38,10 @@ Do not treat `docs/archive/` as current implementation direction. Archive files 
 
 ## Documentation Maintenance Rules
 
-When a task materially changes behavior, update the narrowest relevant document or explicitly state why no documentation update was needed.
+The [development policy](agents/development.md) owns the working rules: when to update a guide, where
+reports go, and the documentation check (`node scripts/check-docs.mjs`).
 
-Prefer adding or updating an area overview before adding scattered root-level references. `AGENTS.md` should route agents to top-level documentation entry points; area overviews should route agents to detailed documents.
+`AGENTS.md` routes agents to this map and the area guides; area guides route agents to detailed references.
 
 Public authoring contracts live under `engine/contracts/`, coding-agent prose lives under
 `editor/agent-kit/`, and human creator documentation lives under
@@ -48,14 +50,14 @@ Public authoring contracts live under `engine/contracts/`, coding-agent prose li
 `docs/adr/0022-public-contracts-agent-kit-and-site-docs.md`. Keep `docs/` strictly for internal
 engineering, architecture, policy, and ADR documentation.
 
-Stable/current behavior docs live at subsystem roots or in named subsystem directories. Implementation plans live under `plans/`. Historical reports live under `archive/`.
+Stable/current behavior docs live at subsystem roots or in named subsystem directories. Active implementation plans live under `plans/`. Existing history lives under `archive/`; new reports go in the owning GitHub issue.
 
 Stable subsystem documentation and production/test identifiers describe durable behavior, ownership,
 or policy rather than implementation-plan stage numbers. Keep numbered stages inside active plans or
 archived historical records. When a plan completes, archive its implementation history and reconcile
 current documents to semantic names and current ownership.
 
-When adding a substantial new editor, runtime, rendering, engine component, build/platform workflow, or integration surface, either add a dedicated document for it or add a clearly named section to the relevant area overview. If the section grows beyond routing/summary information, split it into its own document and link it from the overview.
+When adding a substantial new editor, runtime, rendering, engine component, build/platform workflow, or integration surface, describe it in the guide of the area that owns it. When the detail does not fit, put it in a reference and link that from the guide.
 
 ## Current Audit Notes
 

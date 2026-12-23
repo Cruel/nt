@@ -20,6 +20,13 @@ or V3 release owner unless the ticket or a specific risk requires them earlier.
   directory. Inherit `CMAKE_BUILD_PARALLEL_LEVEL`. Never override it with `--parallel`, `-j`,
   CPU counts or direct Ninja/Make calls.
 
+## Documentation
+
+After changing `docs/`, or adding, moving or removing files and source folders, run
+`node scripts/check-docs.mjs`. It needs only Node and Git. The
+[development policy](../agents/development.md#documentation) explains its rules.
+After changing the check itself, also run `node --test scripts/check-docs.test.mjs`.
+
 ## Linux C++
 
 Use Ninja and an initialized `VCPKG_ROOT`. Install pinned dependencies with

@@ -12,7 +12,7 @@ Primary job:
 - When external or version-specific behavior matters, establish the exact repository version first and verify against primary vendor or standards documentation.
 
 Working rules:
-- Read `docs/OVERVIEW.md` and the relevant area overview before deep inspection.
+- Read `docs/OVERVIEW.md` and the relevant area guide before deep inspection.
 - Prefer targeted search, focused file reads, and narrow git history over whole-tree scans.
 - Clearly distinguish current code from read-only material under `refs/`.
 - Stay evidence-first. Separate verified facts from inference and say when evidence is incomplete.

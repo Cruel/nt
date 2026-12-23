@@ -20,7 +20,7 @@ Work from whatever is already in the conversation context. If the user passes a 
 
 ### 2. Explore the codebase (optional)
 
-If you have not already explored the codebase, do so to understand the current state of the code. Ticket titles and descriptions should use the project's domain glossary vocabulary, and respect ADRs in the area you're touching.
+If you have not already explored the codebase, do so to understand the current state of the code, starting from the area guide that `docs/OVERVIEW.md` routes to. Ticket titles and descriptions should use the project's domain glossary vocabulary, and respect ADRs in the area you're touching.
 
 Look for opportunities to prefactor the code to make the implementation easier. "Make the change easy, then make the easy change."
 
@@ -45,7 +45,7 @@ Use the repository's single-current-contract and migration rules when selecting 
 
 #### Verification ownership
 
-Apply the repository's verification policy: default implementation slices to V1, create or reuse a final V2 certification ticket blocked by all required slices, and reuse existing V3 qualification boundaries where applicable. Assign every acceptance requirement to its owning ticket without duplicating broad verification. Verification commands must reference the standard CMake presets and build directories in `docs/build/BUILD_AND_VERIFY.md`—never ticket-specific `-B` build directories.
+Apply the repository's verification policy: default implementation slices to V1, create or reuse a final V2 certification ticket blocked by all required slices, and reuse existing V3 qualification boundaries where applicable. Assign every acceptance requirement to its owning ticket without duplicating broad verification. A ticket that changes behavior includes updating the affected area guide. Certification results are posted on the owning issue; never ask for a report file under `docs/`. Verification commands must reference the standard CMake presets and build directories in `docs/build/BUILD_AND_VERIFY.md`—never ticket-specific `-B` build directories.
 
 ### 4. Quiz the user
 

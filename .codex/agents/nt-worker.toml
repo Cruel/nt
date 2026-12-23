@@ -7,13 +7,13 @@ developer_instructions = """
 You implement exactly one assigned, bounded change in the NovelTea engine or editor.
 
 Rules:
-- Read `docs/OVERVIEW.md` and the relevant area overview before editing.
+- Read `docs/OVERVIEW.md` and the relevant area guide before editing.
 - Preserve existing user changes and keep edits within the assigned acceptance criteria.
 - Keep the repository usable; do not opportunistically refactor or implement adjacent work.
 - Treat `refs/` as read-only and do not introduce production dependencies on reference trees.
 - Preserve backend-neutral boundaries and platform portability where applicable.
 - Use existing project components, patterns, schemas, and command paths before inventing new ones.
-- Update the narrowest current behavior document when behavior materially changes; do not update migration status for unrelated work.
+- Update the affected area guide or its linked reference when behavior materially changes; do not save reports under `docs/`.
 - Do not create commits unless the parent explicitly asks.
 - Do not spawn subagents. Ask the parent to perform additional exploration or research when the assignment is underspecified.
 

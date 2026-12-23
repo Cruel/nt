@@ -1,0 +1,348 @@
+{
+  "sourceRoots": [
+    ".",
+    "apps",
+    "editor",
+    "editor/src",
+    "editor/src/shared",
+    "engine",
+    "engine/include",
+    "engine/include/noveltea",
+    "engine/src",
+    "tools"
+  ],
+  "excludedFolders": [
+    ".agents",
+    ".claude",
+    ".codex",
+    ".vscode",
+    "docs",
+    "site"
+  ],
+  "guides": [
+    {
+      "name": "Runtime session, flow and saving",
+      "guide": "docs/runtime/OVERVIEW.md",
+      "converted": false,
+      "folders": [
+        "engine/src/runtime",
+        "engine/include/noveltea/runtime"
+      ],
+      "documents": [
+        "docs/OVERVIEW.md",
+        "docs/runtime",
+        "docs/architecture/RUNTIME_CAPABILITY_DISPOSITION.md",
+        "docs/architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md"
+      ]
+    },
+    {
+      "name": "Lua scripting",
+      "guide": "docs/runtime/LUA_RUNTIME.md",
+      "converted": false,
+      "folders": [
+        "engine/src/script",
+        "engine/include/noveltea/script"
+      ],
+      "documents": []
+    },
+    {
+      "name": "Authoring records and public contracts",
+      "guide": "docs/engine/OVERVIEW.md",
+      "converted": false,
+      "folders": [
+        "engine/contracts",
+        "editor/src/shared/project-schema",
+        "editor/agent-kit",
+        "editor/src/shared/agent-kit"
+      ],
+      "documents": [
+        "docs/engine",
+        "docs/editor/AGENT_KIT.md"
+      ]
+    },
+    {
+      "name": "Assets, audio and media",
+      "guide": "docs/assets/OVERVIEW.md",
+      "converted": false,
+      "folders": [
+        "engine/src/assets",
+        "engine/include/noveltea/assets",
+        "engine/src/media",
+        "engine/src/audio",
+        "engine/include/noveltea/audio"
+      ],
+      "documents": [
+        "docs/assets",
+        "docs/engine/ANIMATION.md",
+        "docs/engine/ASSET.md",
+        "docs/runtime/PACKAGE_EXPORT.md",
+        "docs/editor/MEDIA_TOOLS.md"
+      ]
+    },
+    {
+      "name": "Rendering, Stages, animation and models",
+      "guide": "docs/rendering/OVERVIEW.md",
+      "converted": false,
+      "folders": [
+        "engine/src/render",
+        "engine/include/noveltea/render",
+        "engine/src/presentation",
+        "engine/include/noveltea/presentation",
+        "engine/src/animation",
+        "engine/include/noveltea/animation",
+        "engine/src/vrm",
+        "engine/include/noveltea/vrm",
+        "engine/include/noveltea/math"
+      ],
+      "documents": [
+        "docs/rendering",
+        "docs/engine/MOTION_TRACK.md",
+        "docs/architecture/SPATIAL_STAGE_CONTRACTS.md",
+        "docs/architecture/WORLD_AND_ROOM_PRESENTATION_SPEC.md"
+      ]
+    },
+    {
+      "name": "Materials and shaders",
+      "guide": "docs/rendering/MATERIALS_AND_SHADERS.md",
+      "converted": false,
+      "folders": [
+        "engine/shaders"
+      ],
+      "documents": [
+        "docs/engine/MATERIAL.md",
+        "docs/engine/MATERIAL_AUTHORING_CUTOVER_CERTIFICATION.md",
+        "docs/engine/SHADER.md",
+        "docs/rendering/plans/SHADER_MATERIAL_PLAN.md"
+      ]
+    },
+    {
+      "name": "Text and ActiveText",
+      "guide": "docs/rendering/TEXT_IMPLEMENTATION.md",
+      "converted": false,
+      "folders": [
+        "engine/src/text",
+        "engine/include/noveltea/text"
+      ],
+      "documents": [
+        "docs/rendering/plans/ACTIVE_TEXT_FONT_RESOLVER_IMPLEMENTATION_PLAN.md",
+        "docs/rendering/plans/TEXT_FONT_STYLE_PLAN.md"
+      ]
+    },
+    {
+      "name": "Runtime UI",
+      "guide": "docs/ui/OVERVIEW.md",
+      "converted": false,
+      "folders": [
+        "engine/src/ui",
+        "engine/assets"
+      ],
+      "documents": [
+        "docs/ui",
+        "docs/engine/LAYOUT.md"
+      ]
+    },
+    {
+      "name": "Engine host, platform layer and modules",
+      "guide": "docs/architecture/OVERVIEW.md",
+      "converted": false,
+      "folders": [
+        "engine/src",
+        "engine/include/noveltea",
+        "engine/src/host",
+        "engine/src/platform",
+        "engine/include/noveltea/platform",
+        "engine/src/jobs",
+        "engine/include/noveltea/jobs",
+        "apps/player",
+        "apps/sandbox"
+      ],
+      "documents": [
+        "docs/architecture",
+        "docs/adr"
+      ]
+    },
+    {
+      "name": "Domain model and compiled project",
+      "guide": "docs/architecture/CORE_DOMAIN_MODEL.md",
+      "converted": false,
+      "folders": [
+        "engine/src/core",
+        "engine/include/noveltea/core",
+        "engine/src/boundary",
+        "engine/include/noveltea/boundary"
+      ],
+      "documents": [
+        "docs/architecture/COMPILED_PROJECT_WIRE.md",
+        "docs/architecture/DOMAIN_COLLECTIONS_AND_RELATIONSHIPS.md"
+      ]
+    },
+    {
+      "name": "Native authoring, validation and compiler",
+      "guide": "docs/architecture/AUTHORING_COMPILER.md",
+      "converted": false,
+      "folders": [
+        "tools/project_authoring"
+      ],
+      "documents": [
+        "docs/architecture/NATIVE_AUTHORING_CONTRACTS.md",
+        "docs/runtime/certifications/NATIVE_COMPILED_PROJECT.md",
+        "docs/runtime/certifications/NATIVE_PREPARED_RUNTIME_ARTIFACT.md",
+        "docs/runtime/certifications/NATIVE_RUNTIME_PHYSICAL_PREPARATION.md",
+        "docs/runtime/certifications/NATIVE_RUNTIME_CACHE_LIFECYCLE.md",
+        "docs/editor/CLI_INCREMENTAL_VALIDATION_PLAN.md",
+        "docs/editor/performance",
+        "docs/editor/project/AUTHORING_DEPENDENCY_GRAPH.md",
+        "docs/editor/project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md",
+        "docs/editor/project/VALIDATION_INCREMENTAL_AUDIT.md"
+      ]
+    },
+    {
+      "name": "Editor project session, saving and recovery",
+      "guide": "docs/editor/project/OVERVIEW.md",
+      "converted": false,
+      "folders": [
+        "editor/src/main",
+        "editor/src",
+        "editor/src/shared",
+        "editor/src/shared/project-workspace",
+        "editor/src/shared/project-search",
+        "editor/src/renderer/project",
+        "editor/src/renderer/workspace",
+        "editor/src/renderer/commands"
+      ],
+      "documents": [
+        "docs/editor/project",
+        "docs/editor/IPC_TRUST_BOUNDARY.md"
+      ]
+    },
+    {
+      "name": "CLI and daemon",
+      "guide": "docs/editor/CLI.md",
+      "converted": false,
+      "folders": [
+        "tools/editor_tool",
+        "tools/narrative"
+      ],
+      "documents": [
+        "docs/editor/CLI_PERFORMANCE.md",
+        "docs/editor/NARRATIVE_CLI.md",
+        "docs/editor/NATIVE_CLI_CUTOVER_HANDOFF.md",
+        "docs/editor/SCRIPTC_COMPATIBILITY.md",
+        "docs/editor/performance/FOCUSED_RENDER_OPTIMIZATION_835.md",
+        "docs/rendering/plans/CLI_RENDERING_PLAN.md"
+      ]
+    },
+    {
+      "name": "Editor workbench and components",
+      "guide": "docs/editor/OVERVIEW.md",
+      "converted": false,
+      "folders": [
+        "editor/src/renderer",
+        "editor/src/renderer/workbench",
+        "editor/src/renderer/components",
+        "editor/src/renderer/editors",
+        "editor/src/renderer/i18n",
+        "editor/src/renderer/hotkeys",
+        "editor/src/renderer/diagnostics",
+        "editor/src/renderer/comfyui",
+        "editor/assets"
+      ],
+      "documents": [
+        "docs/editor",
+        "docs/editor/project/EDITOR_CONTROL_COVERAGE_607.md",
+        "docs/editor/project/PROJECT_EXPLORER.md",
+        "docs/editor/project/PROJECT_SETTINGS.md"
+      ]
+    },
+    {
+      "name": "Preview, Play and debugging",
+      "guide": "docs/editor/preview/OVERVIEW.md",
+      "converted": false,
+      "folders": [
+        "engine/src/preview",
+        "engine/src/devtools",
+        "apps/editor_preview",
+        "editor/src/renderer/preview",
+        "editor/src/renderer/authoring-renderer",
+        "editor/src/renderer/material-preview",
+        "editor/src/renderer/shaders",
+        "editor/src/renderer/asset-profiler"
+      ],
+      "documents": [
+        "docs/editor/preview",
+        "docs/runtime/DEVELOPER_DEBUGGING.md",
+        "docs/editor/plans/VIDEO_AUTHORING.md",
+        "docs/editor/performance/VIDEO_AUTHORING_AUDIT.md"
+      ]
+    },
+    {
+      "name": "Export and packaging",
+      "guide": "docs/editor/export/EXPORT_AND_PACKAGING.md",
+      "converted": false,
+      "folders": [
+        "editor/src/renderer/export"
+      ],
+      "documents": [
+        "docs/editor/export",
+        "docs/editor/project/EXPORT_VALIDATION_SHARING_AUDIT.md",
+        "docs/runtime/certifications/PLATFORM_LICENSE_VIEWER_CERTIFICATION.md"
+      ]
+    },
+    {
+      "name": "Build, dependencies and CI",
+      "guide": "docs/build/OVERVIEW.md",
+      "converted": false,
+      "folders": [
+        "cmake",
+        ".github",
+        "scripts",
+        "third_party",
+        "editor/scripts",
+        "editor/native",
+        "editor/branding"
+      ],
+      "documents": [
+        "docs/build",
+        "docs/editor/BUILD_AND_DISTRIBUTION.md"
+      ]
+    },
+    {
+      "name": "Android and Web platforms",
+      "guide": "docs/build/PLATFORM_EXPORT_SUPPORT.md",
+      "converted": false,
+      "folders": [
+        "android",
+        "web"
+      ],
+      "documents": []
+    },
+    {
+      "name": "Tests, Feature Lab and benchmarks",
+      "guide": "docs/build/TESTING.md",
+      "converted": false,
+      "folders": [
+        "tests",
+        "apps/benchmark",
+        "tools/benchmark",
+        "tools/feature-lab",
+        "examples",
+        "editor/src/renderer/test",
+        "editor/src/renderer/test-support",
+        "editor/src/test-support"
+      ],
+      "documents": [
+        "docs/agents",
+        "docs/migration",
+        "docs/build/COVERAGE.md",
+        "docs/build/DEVELOPMENT_EXAMPLES.md",
+        "docs/build/GRAPHICS_BENCHMARK.md",
+        "docs/build/NATIVE_TEST_CONSOLIDATION.md",
+        "docs/runtime/certifications/FEATURE_LAB_BASELINE.md",
+        "docs/runtime/certifications/NATIVE_FEATURE_LAB_COLD_ACCEPTANCE.md",
+        "docs/architecture/certifications/cli-focused-rendering.md",
+        "docs/architecture/certifications/spatial-2d-baseline.md",
+        "docs/architecture/certifications/spatial-reference-fixtures.md"
+      ]
+    }
+  ]
+}

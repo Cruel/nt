@@ -12,7 +12,7 @@ Read the repository's development and verification policy in `docs/agents/develo
 
 ## Process
 
-1. Explore the repo to understand the current state of the codebase, if you haven't already. Use the project's domain glossary vocabulary throughout the spec, and respect any ADRs in the area you're touching.
+1. Explore the repo to understand the current state of the codebase, if you haven't already. Start from the area guide that `docs/OVERVIEW.md` routes to. Use the project's domain glossary vocabulary throughout the spec, and respect any ADRs in the area you're touching.
 
 2. Sketch out the seams at which you're going to test the feature. Existing seams should be preferred to new ones. Use the highest seam possible. If new seams are needed, propose them at the highest point you can. The fewer seams across the codebase, the better - the ideal number is one.
 
@@ -65,7 +65,7 @@ A list of testing decisions that were made. Include:
 - A description of what makes a good test (only test external behavior, not implementation details)
 - Which modules will be tested
 - Prior art for the tests (i.e. similar types of tests in the codebase)
-- Verification strategy: assign acceptance requirements to V1, V2 or V3 according to the repository policy. Identify reusable certification evidence and avoid repeating broad verification per slice.
+- Verification strategy: assign acceptance requirements to V1, V2 or V3 according to the repository policy. Identify reusable certification evidence and avoid repeating broad verification per slice. Results are reported in the GitHub issue, not in new files under `docs/`.
 
 ## Out of Scope
 

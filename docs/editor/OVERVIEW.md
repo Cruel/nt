@@ -58,7 +58,7 @@ Workbench navigation, deep links, diagnostics, tab state, and preview ownership 
   visibility, group-service bridging, teardown, and verification for editors
   that remain mounted while open.
 
-Deep links and diagnostic navigation are currently described by `AGENT_GUIDE.md`. If the system grows enough to need a dedicated document, create one under `docs/editor/workbench/` and link it here instead of adding one-off navigation rules to individual editor docs.
+Deep links and diagnostic navigation are currently described by `AGENT_GUIDE.md`. If the system grows enough to need a dedicated document, create a reference under `docs/editor/workbench/` and link it here instead of adding one-off navigation rules to individual editor docs.
 
 ## Preview and Test Playback
 
