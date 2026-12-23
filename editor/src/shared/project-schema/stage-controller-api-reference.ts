@@ -160,7 +160,7 @@ export function renderStageControllerApiMarkdown(
     '| Budget | Value | Description |',
     '| --- | --- | --- |',
     ...Object.entries(contract.budgets)
-      .filter(([key]) => key !== 'descriptions')
+      .filter((entry): entry is [string, number] => typeof entry[1] === 'number')
       .map(([key, value]) => {
         const description = contract.budgets.descriptions[key] ?? '';
         return markdownRow(code(key), code(String(value)), description);
