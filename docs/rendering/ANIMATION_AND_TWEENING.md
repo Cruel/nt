@@ -75,7 +75,10 @@ for their clock, constraint and state contract. [Motion Tracks](../engine/MOTION
 evaluation component the same way.
 
 Use this boundary for all new interpolation. Do not bypass Twink with private timing math, and do not
-bring back a second easing or solver implementation.
+bring back a second easing or solver implementation, even to make a benchmark faster.
+
+`tests/support/twink_legacy_easing_reference.hpp` holds easing samples captured from the old implementation.
+Never regenerate them from the current one, because then the comparison proves nothing.
 
 ## Current use
 

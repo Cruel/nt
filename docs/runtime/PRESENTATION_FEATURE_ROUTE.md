@@ -120,3 +120,7 @@ a script never resumes, check these steps in order.
 - Scene instructions: `tests/script/typed_execution_kernel_tests.cpp`
 - Asset requirements: `tests/assets/structured_prefetch_tests.cpp`
 - Compiled format: `editor/src/renderer/test/compiled-project-wire.test.ts`
+
+Test an animated effect in all six situations: save and load, rollback, scrubbing in the editor, skip, replay
+and pause. The `c-*` cases of the [reference fixtures](../build/SPATIAL_QUALIFICATION.md#reference-fixtures)
+show one of each.

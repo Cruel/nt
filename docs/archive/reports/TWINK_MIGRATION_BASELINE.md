@@ -11,7 +11,7 @@ unchanged Twink pin `6ea7d7a6816fd80c4d25d8c2d20711595201fc2b`. The tests are in
 independent of the future Twink implementation. No new component is linked in #700, and no
 runtime evaluation, public domain interface, authored record or save format is changed.
 
-ADR 0005 and [module boundary policy](../MODULE_BOUNDARY_POLICY.md) distinguish pure private domain
+ADR 0005 and [module boundary policy](../../architecture/MODULE_BOUNDARY_POLICY.md) distinguish pure private domain
 math/evaluation from full playback and backend dependencies. The upstream certification and exact
 v0.2.0 release pin are separate gates for #701 (Twink #1, #14, and corrective #15).
 

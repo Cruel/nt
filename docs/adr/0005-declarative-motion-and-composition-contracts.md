@@ -2,7 +2,7 @@
 
 Status: accepted (2026-12-06, Phase 2 spatial presentation; #687).
 
-Qualification: [Phase 2 certification ledger](../architecture/certifications/spatial-phase2-certification.md).
+Qualification: [Phase 2 certification ledger](../archive/reports/spatial-phase2-certification.md).
 
 ## Decision
 
@@ -42,7 +42,7 @@ foundation (ADR `0003`):
      `TweenService` continues backing finite operations under `PresentationCoordinator` authority.
      Prepared definitions do not own clocks, dispatch gameplay signals or mutate state.
      See [module boundary policy](../architecture/MODULE_BOUNDARY_POLICY.md) and
-     [migration parity contracts](../architecture/certifications/TWINK_MIGRATION_BASELINE.md).
+     [migration parity contracts](../archive/reports/TWINK_MIGRATION_BASELINE.md).
    - **`Reactive Driver`s** (`pointer-parallax`, `spring`, `smooth-damp`, `noise-drift`) are
      strictly non-seekable `Disposable` realization filters evaluated after `Motion Track`s. They
      never serialize into saves, reset cleanly on Load/Rollback/unmount, clamp `dt <= 100 ms` per

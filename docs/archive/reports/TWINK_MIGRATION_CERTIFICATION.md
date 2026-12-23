@@ -31,7 +31,7 @@ admission. Shared definitions can be sampled concurrently with independent
 evaluator instances, not through the same scratch owner. No clock, gameplay
 event delivery, authored field or save state moves into Twink. See
 [Motion Track](../../engine/MOTION_TRACK.md), the
-[runtime dependency policy](../CXX_RUNTIME_DEPENDENCY_POLICY.md), and the
+[runtime dependency policy](../../architecture/CXX_RUNTIME_DEPENDENCY_POLICY.md), and the
 [baseline and owning-slice evidence](TWINK_MIGRATION_BASELINE.md) for the
 exact parity witnesses, canonical nanosecond conversion and tolerances.
 The existing authored integer-millisecond bounds, typed interpolation,

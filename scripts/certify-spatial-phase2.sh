@@ -38,7 +38,7 @@ if [[ -n "${NOVELTEA_PHASE2_WEB_FIX_BASE_REPORT:-}" ]]; then
     [[ "$native_revision" != "$revision" ]] && git merge-base --is-ancestor "$native_revision" "$revision"
     git diff --quiet "$native_revision" "$revision" -- . \
         ':!apps/sandbox/CMakeLists.txt' ':!scripts/certify-spatial-phase2.sh' \
-        ':!docs/architecture/certifications/spatial-phase2-certification.md' || {
+        ':!docs/archive/reports/spatial-phase2-certification.md' || {
         echo "Web-only resume rejected: other source changes" >&2; exit 1;
     }
     python3 - "$native_revision" <<'PY'

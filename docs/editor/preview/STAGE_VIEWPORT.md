@@ -94,7 +94,7 @@ document.
 - A handle that would behave badly at the current angle is disabled.
 - `Renderer::set_editor_world_overlays()` draws outlines and the ground grid, and `draw_editor_gizmos()` draws
   the 3D handles. Handles must not need the outline masks, and a view showing only the grid must not allocate
-  them.
+  them. If a mask cannot be made, wireframes are drawn instead. That never holds back the game picture.
 - Both callbacks are registered with `EngineTooling::set_focused_stage_overlay()`. Leaving Edit clears them.
 - Hover requests carry a number (`hoverEpoch`). Ignore replies for an older one.
 

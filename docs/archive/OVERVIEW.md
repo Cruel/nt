@@ -14,6 +14,19 @@
 ## Current Contents
 
 - `docs/archive/plans/SPATIAL_PRESENTATION_ROADMAP.md` is the completed Phases 1–5C and 3DA–3DD spatial presentation roadmap. Active follow-on presentation and VFX specs live in `docs/rendering/plans/PRESENTATION_ROADMAP.md`.
+- Finished spatial certifications:
+  - `docs/archive/reports/spatial-final-certification.md` (Phase 1, #664) and
+    `docs/archive/reports/spatial-phase2-certification.md` (motion, #687). Current checks are in
+    `docs/build/SPATIAL_QUALIFICATION.md`.
+  - `docs/archive/reports/spatial-bgfx-module-cleanup.md` (#665) and
+    `docs/archive/reports/spatial-stage-module-cleanup.md` (#666). Current rules are in
+    `docs/rendering/RENDERER.md`.
+  - `docs/archive/reports/editor-viewport-world-overlays.md`: outlines and handles (#691, #695). Current rules
+    are in `docs/editor/preview/STAGE_VIEWPORT.md`.
+- `docs/archive/reports/TWINK_MIGRATION_BASELINE.md` (#700) and
+  `docs/archive/reports/TWINK_MIGRATION_CERTIFICATION.md` (#704) record the switch to the current Twink library.
+  Current rules are in `docs/rendering/ANIMATION_AND_TWEENING.md` and `docs/engine/MOTION_TRACK.md`. Release
+  checks on other platforms are on #706.
 - `docs/archive/plans/MODEL_FOUNDATION_SPEC.md` and `docs/archive/plans/MODEL_FORMAT_RESEARCH.md` are the
   finished 3D model specification (#777) and its research. Current rules are in
   `docs/rendering/MODELS.md`.
