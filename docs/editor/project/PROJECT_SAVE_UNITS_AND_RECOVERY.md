@@ -121,8 +121,8 @@ Rules for changing this code:
 | `state.json` | View state, drafts, pending input, and which unit each edit belongs to | `project-editor-metadata-service.ts` |
 | `working/` | [Files for external agents](PROJECT_WORKING_SOURCE_PROJECTION.md). Not a recovery source | `NativeWorkingSourcePublisher` |
 
-- Only the checkpoint restores content. It is flushed **before** an edit is reported as accepted. Never weaken that
-  order to save time. `state.json` holds no second copy of the edits.
+- Only the checkpoint restores content. It is replaced atomically and flushed **before** an edit is reported as
+  accepted. Never weaken that order to save time. `state.json` holds no second copy of the edits.
 - On Open, edits are replayed only if the Project root and ID match. Files that changed are
   [merged or marked as conflicts](PROJECT_EXTERNAL_CHANGES_AND_CONFLICTS.md#changes-made-while-the-editor-was-closed).
   Opening never writes to tracked files.
@@ -130,6 +130,9 @@ Rules for changing this code:
   exact bytes. The saved Project opens with a warning that names the file.
 - From a partly damaged checkpoint, patches are used up to the first bad batch, because later ones may depend on it.
   Valid text and pending fields are kept. Missing values are never invented.
+- A checkpoint cut off in the middle is not valid JSON, so it is moved aside whole.
+- The warning text is written in `native-dirty-checkpoint-store.ts`. The controller returns it with the Open result, and
+  `routes/workspace.tsx` shows it.
 - If a valid checkpoint cannot be replayed, the saved Project must open first. Only then is the checkpoint moved aside.
 - `state.json` is moved aside in the same way when it is damaged, or when it holds edits that the checkpoint does not
   confirm.

@@ -64,8 +64,9 @@ Commands run one at a time. Another command, Undo or Redo is refused while one i
    unsaved.
 2. Send the command with `persistencePolicy: 'auto-commit'` and the registered origin. Origin names are in
    `editor/src/renderer/project/save-unit-registry.ts`.
-3. If it moves files, return one filesystem operation from `buildAutoCommitPlan()`. The native Save accepts only one
-   Asset transition per command.
+3. If it moves files, return one filesystem operation from `buildAutoCommitPlan()`. `nativeAssetTransition()` in
+   `command-store.ts` turns it into the native move, and into its reverse for Undo. Only one is allowed per command, and
+   only Asset files are supported. Moving other files needs a new transition in `ProjectSession::save_owners()`.
 4. If it changes an ID, provide the identity remap.
 5. Update the table above and add tests for success, overlap, rejection, Undo and Redo.
 
