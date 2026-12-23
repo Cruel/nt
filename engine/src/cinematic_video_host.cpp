@@ -477,13 +477,17 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         context.package->project().resolve_asset(effect->video, context.locale);
     const core::AssetId physical_video = resolved_asset ? resolved_asset->id : effect->video;
     const auto* prepared = context.package->prepared_media().find_video(physical_video);
-    if (!prepared) {
+    const auto* placeholder = !prepared && context.package->allow_deferred_videos()
+                                  ? context.package->find_placeholder_video(physical_video)
+                                  : nullptr;
+    if (!prepared && !placeholder) {
         return fail_operation(
             cinematic_error("presentation.cinematic_playback_failed",
                             "Prepared cinematic media is missing for Video Asset '" +
                                 physical_video.text() + "'."));
     }
-    const auto resolved_motion = core::resolve_prepared_video_motion(*prepared);
+    const auto resolved_motion = prepared ? core::resolve_prepared_video_motion(*prepared)
+                                          : core::resolve_placeholder_video_motion(*placeholder);
     const auto duration_ms =
         resolved_motion ? core::prepared_video_duration_ms(*resolved_motion) : std::nullopt;
     if (!resolved_motion || !duration_ms || *duration_ms == 0) {
@@ -493,7 +497,10 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
                                 physical_video.text() + "'."));
     }
 
-    const auto initial_request = assets::prepared_video_texture_request(*resolved_motion, 0);
+    const assets::TextureAssetRequest initial_request =
+        placeholder ? assets::TextureAssetRequest{.path = "",
+                                                  .sampler = MaterialTextureSampler::ClampLinear}
+                    : assets::prepared_video_texture_request(*resolved_motion, 0);
     const auto* texture_lease =
         m_assets.leased_texture_on_owner(initial_request, assets::AssetLeaseLookupScope::Runtime);
     if (!texture_lease) {
@@ -533,7 +540,7 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
                                     resolved_audio->id.text() + "'."));
         }
         audio_lease = *leased_audio;
-    } else if (prepared->cinematic_audio) {
+    } else if (prepared && prepared->cinematic_audio) {
         const assets::AudioAssetRequest audio_request{.path = "project:/" +
                                                               prepared->cinematic_audio->path,
                                                       .mode = AudioLoadMode::Stream,
@@ -550,8 +557,10 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
     }
 
     const Rect full_unit{0.0f, 0.0f, 1.0f, 1.0f};
-    auto stream = make_prepared_video_stream(m_assets, *resolved_motion, physical_video.text(),
-                                             full_unit, 0, *texture_lease);
+    auto stream =
+        placeholder ? make_placeholder_video_stream(*texture_lease)
+                    : make_prepared_video_stream(m_assets, *resolved_motion, physical_video.text(),
+                                                 full_unit, 0, *texture_lease);
     if (!stream) {
         return fail_operation(cinematic_error("presentation.cinematic_playback_failed",
                                               "Unable to create cinematic video stream."));
@@ -584,7 +593,7 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
 
     std::optional<std::string> subtitle_locale;
     std::optional<core::SubtitleTrack> subtitle_track;
-    {
+    if (prepared) {
         const auto* base_prepared = context.package->prepared_media().find_video(effect->video);
         const auto& localization = context.package->project().localization();
         const auto find_localized_sub =
@@ -679,10 +688,11 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         .stream = std::move(stream),
         .frame_durations_ms = std::move(frame_durations_ms),
         .frame_addressable = frame_addressable,
+        .is_placeholder = placeholder != nullptr,
         .current_texture = *texture_lease,
         .alpha_mask = std::nullopt,
-        .video_width = prepared->browser_video.width,
-        .video_height = prepared->browser_video.height,
+        .video_width = prepared ? prepared->browser_video.width : placeholder->width,
+        .video_height = prepared ? prepared->browser_video.height : placeholder->height,
         .audio_lease = std::move(audio_lease),
         .audio_track = std::move(track_id),
         .audio_voice = std::nullopt,
@@ -1060,6 +1070,75 @@ CinematicVideoPlaybackHost::master_clock(core::PresentationOperationId operation
     if (const auto* instance = find_instance(operation))
         return instance->controller.master_clock();
     return std::nullopt;
+}
+
+bool CinematicVideoPlaybackHost::is_placeholder(
+    core::PresentationOperationId operation) const noexcept
+{
+    if (const auto* instance = find_instance(operation))
+        return instance->is_placeholder;
+    return false;
+}
+
+core::Result<void, core::Diagnostics> CinematicVideoPlaybackHost::upgrade_placeholder_video(
+    const core::AssetId& physical_video, const core::PreparedVideo& prepared,
+    const assets::AssetLease<assets::TextureAsset>& initial_texture_lease,
+    std::optional<assets::AssetLease<assets::AudioAsset>> audio_lease)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto resolved_motion = core::resolve_prepared_video_motion(prepared);
+    const auto duration_ms =
+        resolved_motion ? core::prepared_video_duration_ms(*resolved_motion) : std::nullopt;
+    if (!resolved_motion || !duration_ms || *duration_ms == 0) {
+        return Result::failure(
+            {cinematic_error("presentation.cinematic_playback_failed",
+                             "Prepared cinematic media has invalid samples for Video Asset '" +
+                                 physical_video.text() + "'.")});
+    }
+    const Rect full_unit{0.0f, 0.0f, 1.0f, 1.0f};
+    for (auto& instance : m_instances) {
+        if (!instance.is_placeholder || instance.resolved_video != physical_video)
+            continue;
+        if (instance.controller.duration_ms() != *duration_ms) {
+            return Result::failure({cinematic_error(
+                "presentation.placeholder_upgrade_duration_mismatch",
+                "Prepared cinematic video duration (" + std::to_string(*duration_ms) +
+                    " ms) does not match simulated timing (" +
+                    std::to_string(instance.controller.duration_ms()) + " ms) for '" +
+                    physical_video.text() + "'.")});
+        }
+        auto stream = make_prepared_video_stream(m_assets, *resolved_motion, physical_video.text(),
+                                                 full_unit, 0, initial_texture_lease);
+        if (!stream) {
+            return Result::failure(
+                {cinematic_error("presentation.cinematic_playback_failed",
+                                 "Unable to create upgraded cinematic stream.")});
+        }
+        std::vector<std::uint64_t> frame_durations_ms;
+        frame_durations_ms.reserve(resolved_motion->frames.size());
+        for (const auto& frame : resolved_motion->frames)
+            frame_durations_ms.push_back(frame.logical_duration_ms);
+        instance.stream = std::move(stream);
+        instance.frame_durations_ms = std::move(frame_durations_ms);
+        instance.frame_addressable = instance.stream->frame_addressable();
+        instance.current_texture = initial_texture_lease;
+        instance.video_width = prepared.browser_video.width;
+        instance.video_height = prepared.browser_video.height;
+        instance.is_placeholder = false;
+        resample_instance_frame(instance);
+        // Preserve controller position, pause, loop, range, speed, and emitted markers.
+        if (!instance.audio_lease && audio_lease) {
+            instance.audio_lease = std::move(audio_lease);
+            instance.audio_track = cinematic_track_id(instance.operation);
+            instance.audio_stopped = true;
+            instance.controller.attach_audio(
+                prepared.cinematic_audio
+                    ? std::optional<std::uint64_t>{prepared.cinematic_audio->duration_ms}
+                    : std::nullopt);
+            sync_instance_audio_after_control(instance, /*seek_audio=*/true);
+        }
+    }
+    return Result::success();
 }
 
 } // namespace noveltea

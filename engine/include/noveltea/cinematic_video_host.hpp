@@ -74,6 +74,11 @@ public:
 
     [[nodiscard]] bool active() const noexcept { return !m_instances.empty(); }
     [[nodiscard]] bool has_autoplay_blocked() const noexcept;
+    [[nodiscard]] bool is_placeholder(core::PresentationOperationId operation) const noexcept;
+    [[nodiscard]] core::Result<void, core::Diagnostics> upgrade_placeholder_video(
+        const core::AssetId& physical_video, const core::PreparedVideo& prepared,
+        const assets::AssetLease<assets::TextureAsset>& initial_texture_lease,
+        std::optional<assets::AssetLease<assets::AudioAsset>> audio_lease = std::nullopt);
     [[nodiscard]] std::optional<CinematicRenderFrame> active_render_frame() const noexcept;
     [[nodiscard]] std::vector<core::BackendOperationAcknowledgement> take_acknowledgements();
     [[nodiscard]] std::vector<core::CinematicPlaybackTerminal> take_terminals();
@@ -122,6 +127,7 @@ private:
         std::shared_ptr<WorldVideoStream> stream;
         std::vector<std::uint64_t> frame_durations_ms;
         bool frame_addressable = false;
+        bool is_placeholder = false;
         std::optional<assets::AssetLease<assets::TextureAsset>> current_texture;
         std::optional<Texture> alpha_mask;
         std::uint16_t video_width = 0;

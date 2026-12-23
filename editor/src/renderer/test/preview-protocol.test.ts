@@ -2488,4 +2488,84 @@ it('validates runtime-install-prepared-video commands and deferredVideoWait snap
       },
     }),
   ).toBe(false);
+  expect(
+    isPreviewToEditorMessage({
+      version: 1,
+      type: 'runtime-debug-snapshot',
+      snapshot: {
+        ...baseSnapshot,
+        simulatedVideos: ['late-clip'],
+      },
+    }),
+  ).toBe(true);
+  expect(
+    isPreviewToEditorMessage({
+      version: 1,
+      type: 'runtime-debug-snapshot',
+      snapshot: {
+        ...baseSnapshot,
+        simulatedVideos: [''],
+      },
+    }),
+  ).toBe(false);
+});
+
+it('validates placeholder video timing conversion and runtime-install-placeholder-video commands', async () => {
+  const { buildPlaceholderVideoTiming } = await import('../../shared/preview-protocol');
+  const built = buildPlaceholderVideoTiming({
+    assetId: 'late-clip',
+    timing: { sampleTimesMs: [0, 100, 250], endpointMs: 400, width: 640, height: 360 },
+    markers: [{ id: 'cue', timeMs: 250 }],
+  });
+  expect(built.ok).toBe(true);
+  if (!built.ok) return;
+  expect(built.placeholderVideo.samples).toEqual([
+    { durationMs: 100 },
+    { durationMs: 150 },
+    { durationMs: 150 },
+  ]);
+  expect(
+    isEditorToPreviewMessage({
+      version: 1,
+      type: 'runtime-install-placeholder-video',
+      requestId: 'sim-1',
+      sessionGeneration: '2',
+      waitGeneration: '5',
+      placeholderVideo: built.placeholderVideo,
+    }),
+  ).toBe(true);
+  expect(
+    isEditorToPreviewMessage({
+      version: 1,
+      type: 'runtime-install-placeholder-video',
+      requestId: 'sim-2',
+      sessionGeneration: '2',
+      waitGeneration: '5',
+      placeholderVideo: { ...built.placeholderVideo, durationMs: 999 },
+    }),
+  ).toBe(false);
+
+  expect(buildPlaceholderVideoTiming({ assetId: 'late-clip', timing: null })).toMatchObject({
+    ok: false,
+    code: 'missing-timing',
+  });
+  expect(
+    buildPlaceholderVideoTiming({
+      assetId: 'late-clip',
+      timing: { sampleTimesMs: [0, 200, 100], endpointMs: 400 },
+    }),
+  ).toMatchObject({
+    ok: false,
+    code: 'invalid-timing',
+  });
+  expect(
+    buildPlaceholderVideoTiming({
+      assetId: 'late-clip',
+      timing: { sampleTimesMs: [0, 100], endpointMs: 200 },
+      markers: [{ id: 'late-cue', timeMs: 300 }],
+    }),
+  ).toMatchObject({
+    ok: false,
+    code: 'invalid-markers',
+  });
 });

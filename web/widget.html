@@ -2448,6 +2448,31 @@ thead, tbody, tfoot {
       send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
     }
 
+    function installPlaceholderVideo(message) {
+      if (!nativeExportAvailable('noveltea_runtime_install_placeholder_video')) {
+        failCommand(message, 'Preview widget build does not export noveltea_runtime_install_placeholder_video. Rebuild the editor preview.', { category: 'preview-export' });
+        return;
+      }
+      if (!canonicalUnsignedDecimal(message.sessionGeneration) ||
+          !canonicalUnsignedDecimal(message.waitGeneration) ||
+          !message.placeholderVideo || typeof message.placeholderVideo !== 'object') {
+        failCommand(message, 'Invalid placeholder video simulation payload.', { category: 'compiled-project' });
+        return;
+      }
+      const payload = JSON.stringify({
+        sessionGeneration: message.sessionGeneration,
+        waitGeneration: message.waitGeneration,
+        placeholderVideo: message.placeholderVideo,
+      });
+      const ok = Module.ccall('noveltea_runtime_install_placeholder_video', 'number', ['string'], [payload]);
+      if (!ok) {
+        failCommand(message, 'Placeholder video simulation could not be installed for the active Play session.', { category: 'runtime-command' });
+        return;
+      }
+      emitRuntimeDebugSnapshot(message);
+      send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+    }
+
     function invokeNativeCommand(message, exportName, returnType, argTypes, args, failureMessage) {
       if (!nativeExportAvailable(exportName)) {
         failCommand(message, `Preview widget build does not export ${exportName}. Rebuild the editor preview.`, { category: 'preview-export' });
@@ -2688,6 +2713,7 @@ thead, tbody, tfoot {
         dialoguePresentation: snapshot.dialoguePresentation,
         saveSnapshot: runtimeDebugSaveSnapshotFingerprint(snapshot.saveSnapshot),
         deferredVideoWait: snapshot.deferredVideoWait ?? null,
+        simulatedVideos: snapshot.simulatedVideos ?? null,
       });
     }
 
@@ -2869,6 +2895,9 @@ thead, tbody, tfoot {
           return true;
         case 'runtime-install-prepared-video':
           await installPreparedVideo(message);
+          return true;
+        case 'runtime-install-placeholder-video':
+          installPlaceholderVideo(message);
           return true;
         case 'runtime-reset':
           activeStageTransientPatch = null;

@@ -295,6 +295,7 @@ LoadedCompiledPackage::LoadedCompiledPackage(LoadedCompiledPackage&& other) noex
       m_shader_materials(std::move(other.m_shader_materials)),
       m_resources(std::move(other.m_resources)),
       m_prepared_media(std::move(other.m_prepared_media)),
+      m_placeholder_videos(std::move(other.m_placeholder_videos)),
       m_allow_deferred_videos(other.m_allow_deferred_videos)
 {
     rebind_registries();
@@ -308,10 +309,113 @@ LoadedCompiledPackage& LoadedCompiledPackage::operator=(LoadedCompiledPackage&& 
         m_shader_materials = std::move(other.m_shader_materials);
         m_resources = std::move(other.m_resources);
         m_prepared_media = std::move(other.m_prepared_media);
+        m_placeholder_videos = std::move(other.m_placeholder_videos);
         m_allow_deferred_videos = other.m_allow_deferred_videos;
         rebind_registries();
     }
     return *this;
+}
+
+const PlaceholderVideo*
+LoadedCompiledPackage::find_placeholder_video(const AssetId& id) const noexcept
+{
+    for (const auto& placeholder : m_placeholder_videos)
+        if (placeholder.asset == id)
+            return &placeholder;
+    return nullptr;
+}
+
+Result<void, Diagnostics>
+LoadedCompiledPackage::install_placeholder_video(PlaceholderVideo placeholder)
+{
+    Diagnostics diagnostics;
+    if (!m_allow_deferred_videos) {
+        add_assembly_error(diagnostics, "runtime_package.placeholder_video_disallowed",
+                           "Placeholder video simulation is only permitted in editor Play.",
+                           "/placeholder_videos");
+        return Result<void, Diagnostics>::failure(std::move(diagnostics));
+    }
+    const auto* asset = m_project.find_asset(placeholder.asset);
+    if (!asset || asset->kind != compiled::AssetKind::Video) {
+        add_assembly_error(diagnostics, "runtime_package.invalid_placeholder_video",
+                           "Placeholder simulation must match a declared Video Asset.",
+                           "/placeholder_videos");
+        return Result<void, Diagnostics>::failure(std::move(diagnostics));
+    }
+    if (m_prepared_media.find_video(placeholder.asset) != nullptr) {
+        add_assembly_error(diagnostics, "runtime_package.placeholder_video_already_ready",
+                           "Cannot simulate Video Asset '" + placeholder.asset.text() +
+                               "' because prepared media is already available.",
+                           "/placeholder_videos");
+        return Result<void, Diagnostics>::failure(std::move(diagnostics));
+    }
+    if (placeholder.width == 0 || placeholder.height == 0 || placeholder.width > 8192 ||
+        placeholder.height > 8192 || placeholder.samples.empty() ||
+        placeholder.samples.size() > 65536) {
+        add_assembly_error(diagnostics, "runtime_package.invalid_placeholder_video",
+                           "Placeholder video requires verified dimensions and non-empty samples.",
+                           "/placeholder_videos");
+        return Result<void, Diagnostics>::failure(std::move(diagnostics));
+    }
+    const auto computed_duration = placeholder_video_duration_ms(placeholder);
+    if (!computed_duration || *computed_duration != placeholder.duration_ms) {
+        add_assembly_error(diagnostics, "runtime_package.invalid_placeholder_timing",
+                           "Placeholder video duration must match the sum of verified sample "
+                           "durations.",
+                           "/placeholder_videos");
+        return Result<void, Diagnostics>::failure(std::move(diagnostics));
+    }
+    for (const auto& marker : asset->markers) {
+        if (marker.time_ms > placeholder.duration_ms) {
+            add_assembly_error(diagnostics, "runtime_package.invalid_placeholder_markers",
+                               "Playback Marker '" + marker.id + "' (" +
+                                   std::to_string(marker.time_ms) +
+                                   " ms) exceeds verified duration (" +
+                                   std::to_string(placeholder.duration_ms) + " ms).",
+                               "/placeholder_videos");
+            return Result<void, Diagnostics>::failure(std::move(diagnostics));
+        }
+    }
+    for (const auto& override_entry : asset->marker_overrides) {
+        for (const auto& marker : override_entry.markers) {
+            if (marker.time_ms > placeholder.duration_ms) {
+                add_assembly_error(diagnostics, "runtime_package.invalid_placeholder_markers",
+                                   "Localized Playback Marker '" + marker.id + "' for '" +
+                                       override_entry.locale + "' exceeds verified duration (" +
+                                       std::to_string(placeholder.duration_ms) + " ms).",
+                                   "/placeholder_videos");
+                return Result<void, Diagnostics>::failure(std::move(diagnostics));
+            }
+        }
+    }
+    for (const auto& animation : m_project.animations()) {
+        for (const auto& motion : animation.motions) {
+            if (motion.kind != compiled::AnimationMotionKind::Video || !motion.video)
+                continue;
+            const auto* resolved =
+                m_project.resolve_asset(*motion.video, m_project.localization().default_locale);
+            const AssetId physical = resolved ? resolved->id : *motion.video;
+            if (physical != placeholder.asset && *motion.video != placeholder.asset)
+                continue;
+            if (motion.source_range && motion.source_range->end_ms > placeholder.duration_ms) {
+                add_assembly_error(diagnostics, "runtime_package.invalid_placeholder_trim",
+                                   "Animation motion '" + animation.id.text() + "/" +
+                                       motion.id.text() + "' trim end (" +
+                                       std::to_string(motion.source_range->end_ms) +
+                                       " ms) exceeds verified duration (" +
+                                       std::to_string(placeholder.duration_ms) + " ms).",
+                                   "/placeholder_videos");
+                return Result<void, Diagnostics>::failure(std::move(diagnostics));
+            }
+        }
+    }
+    const auto existing = std::ranges::find_if(
+        m_placeholder_videos, [&](const auto& entry) { return entry.asset == placeholder.asset; });
+    if (existing != m_placeholder_videos.end())
+        *existing = std::move(placeholder);
+    else
+        m_placeholder_videos.push_back(std::move(placeholder));
+    return Result<void, Diagnostics>::success();
 }
 
 Result<void, Diagnostics> LoadedCompiledPackage::install_prepared_video(PreparedVideo video)
@@ -403,6 +507,8 @@ Result<void, Diagnostics> LoadedCompiledPackage::install_prepared_video(Prepared
         ensure_entry(video.cinematic_audio->path);
     for (const auto& subtitle : video.cinematic_subtitles)
         ensure_entry(subtitle.path);
+    std::erase_if(m_placeholder_videos,
+                  [&](const auto& entry) { return entry.asset == video.asset; });
     const auto existing = std::ranges::find_if(
         m_prepared_media.videos, [&](const auto& entry) { return entry.asset == video.asset; });
     if (existing != m_prepared_media.videos.end())

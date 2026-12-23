@@ -47,11 +47,19 @@ motion_frame(const PreparedSpriteVisual& resource, long double phase)
     return resource.animation_frames.back();
 }
 
+static bool placeholder_upgrade_compatible(const StageSpriteResource& previous,
+                                           const StageSpriteResource& candidate)
+{
+    return previous.resource.is_placeholder_video && !candidate.resource.is_placeholder_video &&
+           motion_duration(previous.resource) == motion_duration(candidate.resource);
+}
+
 static bool motion_compatible(const StageSpriteResource& previous,
                               const StageSpriteResource& candidate)
 {
     return previous.visual.source == candidate.visual.source &&
-           previous.resource.animation_key == candidate.resource.animation_key &&
+           (previous.resource.animation_key == candidate.resource.animation_key ||
+            placeholder_upgrade_compatible(previous, candidate)) &&
            previous.resource.motion_policy == candidate.resource.motion_policy &&
            (candidate.resource.motion_policy || previous.visual.clock == candidate.visual.clock) &&
            previous.resource.motion_initial_ms == candidate.resource.motion_initial_ms &&
@@ -512,11 +520,21 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
         sprite.playback = old->playback;
         // Keep the displayed frame and decoder only when the resource generation
         // was not invalidated. Candidate preparation must never advance that stream.
-        if (!refresh_resources && old->resource.video_stream) {
+        const bool upgrading_placeholder = placeholder_upgrade_compatible(*old, sprite);
+        if (!refresh_resources && old->resource.video_stream && !upgrading_placeholder) {
             sprite.resource.video_stream = old->resource.video_stream;
             sprite.displayed_lease = old->displayed_lease;
             sprite.displayed_texture = old->displayed_texture;
             sprite.motion_phase_ms = old->motion_phase_ms;
+        } else if (upgrading_placeholder) {
+            sprite.motion_phase_ms = old->motion_phase_ms;
+            if (sprite.resource.video_stream) {
+                if (auto sampled = sprite.resource.video_stream->sample(
+                        static_cast<std::uint64_t>(sprite.motion_phase_ms));
+                    sampled && sampled.value()) {
+                    set_displayed(sprite, sampled.value()->asset(), *sampled.value());
+                }
+            }
         } else if (!sprite.resource.video_stream && clock && sprite.started_at &&
                    !sprite.resource.animation_frames.empty()) {
             const auto phase = desired_motion_phase(sprite, *clock);

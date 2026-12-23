@@ -382,6 +382,34 @@ private:
     assets::AssetRequestState m_state = assets::AssetRequestState::Ready;
 };
 
+class PlaceholderVideoStream final : public WorldVideoStream {
+public:
+    explicit PlaceholderVideoStream(assets::AssetLease<assets::TextureAsset> texture)
+        : m_texture(std::move(texture))
+    {
+    }
+
+    core::Result<std::optional<assets::AssetLease<assets::TextureAsset>>, core::Diagnostics>
+    sample(std::uint64_t) override
+    {
+        m_texture.mark_used_on_owner();
+        return core::Result<std::optional<assets::AssetLease<assets::TextureAsset>>,
+                            core::Diagnostics>::success(m_texture);
+    }
+
+    void suspend() noexcept override {}
+    assets::AssetRequestState state() const noexcept override
+    {
+        return assets::AssetRequestState::Ready;
+    }
+    const char* backend() const noexcept override { return "placeholder"; }
+    bool frame_addressable() const noexcept override { return true; }
+    bool sample_ready(std::uint64_t) const noexcept override { return true; }
+
+private:
+    assets::AssetLease<assets::TextureAsset> m_texture;
+};
+
 } // namespace
 
 std::shared_ptr<WorldVideoStream> make_prepared_video_stream(
@@ -392,6 +420,12 @@ std::shared_ptr<WorldVideoStream> make_prepared_video_stream(
     return std::make_shared<PreparedVideoStream>(assets, std::move(representation),
                                                  std::move(diagnostic_context), content_rect,
                                                  initial_index, std::move(initial));
+}
+
+std::shared_ptr<WorldVideoStream>
+make_placeholder_video_stream(assets::AssetLease<assets::TextureAsset> texture)
+{
+    return std::make_shared<PlaceholderVideoStream>(std::move(texture));
 }
 
 void AssetWorldPresentationResourceResolver::bind_project(const core::CompiledProject& project,
@@ -445,12 +479,26 @@ void AssetWorldPresentationResourceResolver::bind_package(
             std::make_shared<const ShaderMaterialProject>(*package.shader_materials());
     for (const auto& prepared : package.prepared_media().videos)
         m_prepared_videos.emplace(prepared.asset.text(), prepared);
+    if (package.allow_deferred_videos()) {
+        for (const auto& placeholder : package.placeholder_videos())
+            m_placeholder_videos.emplace(placeholder.asset.text(), placeholder);
+    }
 }
 
 void AssetWorldPresentationResourceResolver::install_prepared_video(core::PreparedVideo prepared)
 {
     const auto key = prepared.asset.text();
+    m_placeholder_videos.erase(key);
     m_prepared_videos.insert_or_assign(key, std::move(prepared));
+}
+
+void AssetWorldPresentationResourceResolver::install_placeholder_video(
+    core::PlaceholderVideo placeholder)
+{
+    const auto key = placeholder.asset.text();
+    if (m_prepared_videos.contains(key))
+        return;
+    m_placeholder_videos.insert_or_assign(key, std::move(placeholder));
 }
 
 void AssetWorldPresentationResourceResolver::bind_catalog(WorldPresentationResourceCatalog catalog)
@@ -467,6 +515,7 @@ void AssetWorldPresentationResourceResolver::bind_catalog(WorldPresentationResou
     for (auto& animation : catalog.animations)
         m_animations.emplace(animation.id.text(), std::move(animation));
     m_prepared_videos.clear();
+    m_placeholder_videos.clear();
     for (auto& prepared : catalog.prepared_videos)
         m_prepared_videos.emplace(prepared.asset.text(), std::move(prepared));
     m_resolved_video_assets = std::move(catalog.resolved_video_assets);
@@ -484,6 +533,7 @@ void AssetWorldPresentationResourceResolver::clear()
     m_images.clear();
     m_animations.clear();
     m_prepared_videos.clear();
+    m_placeholder_videos.clear();
     m_resolved_video_assets.clear();
     m_resolved_video_markers.clear();
 }
@@ -978,6 +1028,7 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
                                    std::uint64_t duration, const core::MotionPlaybackPolicy& policy,
                                    bool autoplay, const std::string& source, Rect content_rect) {
         result.video_content_rect = content_rect;
+        result.is_placeholder_video = prepared_video->is_placeholder;
         result.animation_key += ":video:" + prepared_video->content_hash;
         if (prepared_video->filtering == core::compiled::VideoFiltering::Nearest)
             result.animation_key += ":filter:nearest";
@@ -996,7 +1047,9 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
         const auto initial_index =
             core::prepared_video_frame_at(*prepared_video, static_cast<std::uint64_t>(seed_phase));
         result.animation_frames.reserve(prepared_video->frames.size());
-        const auto logical_path = "project:/" + prepared_video->browser_video.path;
+        const auto logical_path = prepared_video->is_placeholder
+                                      ? ("placeholder://" + source)
+                                      : ("project:/" + prepared_video->browser_video.path);
         for (std::size_t index = 0; index < prepared_video->frames.size(); ++index) {
             const auto& frame = prepared_video->frames[index];
             result.animation_key += ":" + std::to_string(frame.source_time_ms) + ":" +
@@ -1005,7 +1058,11 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
                 result.animation_frames.push_back({frame.logical_duration_ms, {}, std::nullopt});
                 continue;
             }
-            const auto request = assets::prepared_video_texture_request(*prepared_video, index);
+            const assets::TextureAssetRequest request =
+                prepared_video->is_placeholder
+                    ? assets::TextureAssetRequest{.path = "",
+                                                  .sampler = MaterialTextureSampler::ClampLinear}
+                    : assets::prepared_video_texture_request(*prepared_video, index);
             const auto* lease = m_assets.leased_texture_on_owner(request, m_lookup_scope);
             if (lease == nullptr)
                 return core::Result<WorldPreparedVisual, core::Diagnostics>::failure({diagnostic(
@@ -1018,8 +1075,11 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
             result.animation_frames.push_back({frame.logical_duration_ms, lease->asset(), *lease});
             result.texture = lease->asset();
             result.texture_lease = *lease;
-            result.video_stream = std::make_shared<PreparedVideoStream>(
-                m_assets, *prepared_video, source, content_rect, initial_index, *lease);
+            result.video_stream =
+                prepared_video->is_placeholder
+                    ? make_placeholder_video_stream(*lease)
+                    : std::make_shared<PreparedVideoStream>(m_assets, *prepared_video, source,
+                                                            content_rect, initial_index, *lease);
         }
         return core::Result<WorldPreparedVisual, core::Diagnostics>::success(std::move(result));
     };
@@ -1029,10 +1089,15 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
             mapped != m_resolved_video_assets.end())
             id = mapped->second.text();
         const auto found = m_prepared_videos.find(id);
-        auto resolved = found == m_prepared_videos.end()
-                            ? std::nullopt
-                            : core::resolve_direct_video_motion(found->second, *video);
-        if (resolved &&
+        const auto placeholder = found == m_prepared_videos.end() ? m_placeholder_videos.find(id)
+                                                                  : m_placeholder_videos.end();
+        auto resolved =
+            found != m_prepared_videos.end()
+                ? core::resolve_direct_video_motion(found->second, *video)
+                : (placeholder != m_placeholder_videos.end()
+                       ? core::resolve_direct_placeholder_video_motion(placeholder->second, *video)
+                       : std::nullopt);
+        if (resolved && !resolved->is_placeholder &&
             video->transparency.mode == core::compiled::VideoTransparencyMode::ExternalMask &&
             video->transparency.mask) {
             auto mask_id = video->transparency.mask->text();
@@ -1125,14 +1190,21 @@ AssetWorldPresentationResourceResolver::resolve_visual(const core::compiled::Vis
             mapped != m_resolved_video_assets.end())
             physical_id = mapped->second.text();
         const auto prepared = m_prepared_videos.find(physical_id);
-        if (prepared == m_prepared_videos.end())
+        const auto placeholder = prepared == m_prepared_videos.end()
+                                     ? m_placeholder_videos.find(physical_id)
+                                     : m_placeholder_videos.end();
+        if (prepared == m_prepared_videos.end() && placeholder == m_placeholder_videos.end())
             return core::Result<WorldPreparedVisual, core::Diagnostics>::failure(
                 {diagnostic("presentation.world_video_representation_unresolved",
                             "World presentation video Animation has no prepared representation: " +
                                 selection.animation.text() + "/" + motion_id.text(),
                             context)});
-        prepared_video = core::resolve_prepared_video_motion(prepared->second, motion->source_range,
-                                                             motion->frame_sampling);
+        prepared_video =
+            prepared != m_prepared_videos.end()
+                ? core::resolve_prepared_video_motion(prepared->second, motion->source_range,
+                                                      motion->frame_sampling)
+                : core::resolve_placeholder_video_motion(placeholder->second, motion->source_range,
+                                                         motion->frame_sampling);
         if (!prepared_video)
             return core::Result<WorldPreparedVisual, core::Diagnostics>::failure(
                 {diagnostic("presentation.world_video_duration_invalid",

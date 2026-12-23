@@ -347,8 +347,14 @@ RuntimeSession::MotionDurationLookup RunningGame::motion_duration_lookup() const
         const core::AssetId& video_asset = resolved_asset ? resolved_asset->id : *motion->video;
         const auto* prepared = m_package.prepared_media().find_video(video_asset);
         if (!prepared) {
-            if (m_package.allow_deferred_videos())
+            if (m_package.allow_deferred_videos()) {
+                if (const auto* placeholder = m_package.find_placeholder_video(video_asset)) {
+                    const auto resolved = core::resolve_placeholder_video_motion(
+                        *placeholder, motion->source_range, motion->frame_sampling);
+                    return resolved ? core::prepared_video_duration_ms(*resolved) : std::nullopt;
+                }
                 return core::deferred_video_duration_ms;
+            }
             return std::nullopt;
         }
         const auto resolved = core::resolve_prepared_video_motion(*prepared, motion->source_range,
@@ -365,8 +371,11 @@ RuntimeSession::VideoDurationLookup RunningGame::video_duration_lookup() const
         const core::AssetId& video_asset = resolved_asset ? resolved_asset->id : asset_id;
         const auto* prepared = m_package.prepared_media().find_video(video_asset);
         if (!prepared) {
-            if (m_package.allow_deferred_videos())
+            if (m_package.allow_deferred_videos()) {
+                if (const auto* placeholder = m_package.find_placeholder_video(video_asset))
+                    return core::placeholder_video_duration_ms(*placeholder);
                 return core::deferred_video_duration_ms;
+            }
             return std::nullopt;
         }
         return core::prepared_video_duration_ms(*prepared);
@@ -376,6 +385,17 @@ RuntimeSession::VideoDurationLookup RunningGame::video_duration_lookup() const
 core::Result<void, core::Diagnostics> RunningGame::install_prepared_video(core::PreparedVideo video)
 {
     return m_package.install_prepared_video(std::move(video));
+}
+
+core::Result<void, core::Diagnostics>
+RunningGame::install_placeholder_video(core::PlaceholderVideo placeholder)
+{
+    return m_package.install_placeholder_video(std::move(placeholder));
+}
+
+const std::vector<core::PlaceholderVideo>& RunningGame::placeholder_videos() const noexcept
+{
+    return m_package.placeholder_videos();
 }
 
 core::Result<std::unique_ptr<RunningGame>, core::Diagnostics>

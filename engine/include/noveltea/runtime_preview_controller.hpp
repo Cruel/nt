@@ -33,6 +33,7 @@ public:
 
     bool load_project(const std::string& logical_path);
     bool install_prepared_video(std::string_view payload_json);
+    bool install_placeholder_video(std::string_view payload_json);
     bool reset();
     bool reload();
     bool start();

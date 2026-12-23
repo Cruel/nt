@@ -32,6 +32,9 @@ using WorldPreparedVisual = PreparedSpriteVisual;
     std::string diagnostic_context, Rect content_rect, std::size_t initial_index,
     assets::AssetLease<assets::TextureAsset> initial);
 
+[[nodiscard]] std::shared_ptr<WorldVideoStream>
+make_placeholder_video_stream(assets::AssetLease<assets::TextureAsset> texture);
+
 using WorldPreparedHotspotResources = PreparedHotspotResources;
 
 class WorldPresentationResourceResolver : public SpriteResourceResolver {
@@ -86,6 +89,7 @@ public:
     void bind_package(const core::LoadedCompiledPackage& package,
                       std::string_view active_locale = {});
     void install_prepared_video(core::PreparedVideo prepared);
+    void install_placeholder_video(core::PlaceholderVideo placeholder);
     void bind_catalog(WorldPresentationResourceCatalog catalog);
     void set_stage_text_shaper(ActiveTextStyledShaper shaper) { m_text_shaper = std::move(shaper); }
     const ActiveTextStyledShaper& stage_text_shaper() const noexcept { return m_text_shaper; }
@@ -130,6 +134,7 @@ private:
     std::unordered_map<std::string, WorldPresentationImageResource> m_images;
     std::unordered_map<std::string, core::compiled::AnimationResource> m_animations;
     std::unordered_map<std::string, core::PreparedVideo> m_prepared_videos;
+    std::unordered_map<std::string, core::PlaceholderVideo> m_placeholder_videos;
     std::unordered_map<std::string, core::AssetId> m_resolved_video_assets;
     std::unordered_map<std::string, std::vector<core::compiled::AnimationMarker>>
         m_resolved_video_markers;

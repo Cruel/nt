@@ -77,9 +77,12 @@ import {
 } from '../../../shared/interaction-resolver-analysis';
 import type { DevtoolsSnapshot } from '../../../shared/preview-protocol';
 import {
+  DEFAULT_PLAY_VIDEO_READINESS_MODE,
+  buildPlaceholderVideoTiming,
   isRuntimeDebugCheckpointSnapshot,
   RuntimeDebugCheckpointReadinessReason,
   type EnginePreviewAssetMemoryTarget,
+  type PlayVideoReadinessMode,
   type PreviewInteractionSubject,
   type PreviewToEditorMessage,
   type RuntimeDebugCheckpointSnapshot,
@@ -2626,6 +2629,8 @@ function FullGamePreviewTransportBar({
   onAssetMemoryChange,
   videoQuality,
   onVideoQualityChange,
+  videoReadiness,
+  onVideoReadinessChange,
 }: {
   context: EnginePreviewControlsContext;
   playerSupported: boolean;
@@ -2645,7 +2650,10 @@ function FullGamePreviewTransportBar({
   onAssetMemoryChange: (selection: AssetMemoryProfile) => void;
   videoQuality: 'editor' | 'export';
   onVideoQualityChange: (quality: 'editor' | 'export') => void;
+  videoReadiness: PlayVideoReadinessMode;
+  onVideoReadinessChange: (mode: PlayVideoReadinessMode) => void;
 }) {
+  const { t } = useTranslation('workspace');
   const snapshot = useStore(snapshotStore, (state) => state.snapshot);
   const runtimeDisabled = context.connectionState !== 'ready';
   const currentRuntimeBlocked = runtimeBlockers.length > 0;
@@ -2734,6 +2742,20 @@ function FullGamePreviewTransportBar({
         </select>
       </label>
       <label className="flex items-center gap-1 text-xs text-muted-foreground">
+        {t('preview.videoDemandWait.simulatingReadinessModeLabel')}
+        <select
+          aria-label="Play pending videos"
+          className="h-7 rounded border bg-background px-1.5 text-xs text-foreground"
+          value={videoReadiness}
+          onChange={(event) =>
+            onVideoReadinessChange(event.currentTarget.value as PlayVideoReadinessMode)
+          }
+        >
+          <option value="wait">{t('preview.videoDemandWait.readinessWait')}</option>
+          <option value="placeholder">{t('preview.videoDemandWait.readinessPlaceholder')}</option>
+        </select>
+      </label>
+      <label className="flex items-center gap-1 text-xs text-muted-foreground">
         Target
         <select
           className="h-7 rounded border bg-background px-1.5 text-xs text-foreground"
@@ -2806,22 +2828,40 @@ function PlayDeferredVideoWaitOverlay({
   projectSessionId,
   project,
   previewControls,
+  videoReadiness,
   onResetPlay,
 }: {
   snapshotStore: RuntimeSnapshotStore;
   projectSessionId: string | null;
   project: AuthoringProject | null;
   previewControls: EnginePreviewControlsContext | null;
+  videoReadiness: PlayVideoReadinessMode;
   onResetPlay: () => void;
 }) {
   const { t } = useTranslation('workspace');
   const wait = useStore(snapshotStore, (state) => state.snapshot?.deferredVideoWait ?? null);
+  const simulatedVideos = useStore(
+    snapshotStore,
+    (state) => state.snapshot?.simulatedVideos ?? null,
+  );
   const [statuses, setStatuses] = useState<
-    Record<string, { status: 'pending' | 'cancelled' | 'failed'; message?: string }>
+    Record<
+      string,
+      {
+        status: 'pending' | 'cancelled' | 'failed' | 'simulation-unavailable';
+        message?: string;
+      }
+    >
   >({});
   const [recoveryNonce, setRecoveryNonce] = useState(0);
+  const lastSessionGenerationRef = useRef<string | null>(null);
 
   const waitKey = JSON.stringify(wait);
+  const simulatedKey = JSON.stringify(simulatedVideos ?? []);
+
+  useEffect(() => {
+    if (wait?.sessionGeneration) lastSessionGenerationRef.current = wait.sessionGeneration;
+  }, [wait?.sessionGeneration]);
 
   useEffect(() => {
     // Debug snapshots can be republished during a long stage request.
@@ -2846,7 +2886,10 @@ function PlayDeferredVideoWaitOverlay({
       try {
         const nextStatuses: Record<
           string,
-          { status: 'pending' | 'cancelled' | 'failed'; message?: string }
+          {
+            status: 'pending' | 'cancelled' | 'failed' | 'simulation-unavailable';
+            message?: string;
+          }
         > = {};
         for (const assetId of assetIds) {
           if (!active || installed.has(assetId)) continue;
@@ -2873,12 +2916,73 @@ function PlayDeferredVideoWaitOverlay({
                 };
                 installed.delete(assetId);
               });
-          } else {
-            nextStatuses[assetId] = {
-              status: result.status,
-              message: result.message,
-            };
+            continue;
           }
+          if (videoReadiness === 'placeholder') {
+            const asset = project?.assets[assetId];
+            const assetData = asset?.data as
+              | {
+                  source?: { path?: string };
+                  videoMarkers?: { id: string; timeMs: number }[];
+                  videoMarkerOverrides?: {
+                    locale: string;
+                    markers: { id: string; timeMs: number }[];
+                  }[];
+                  contentHash?: string;
+                }
+              | undefined;
+            const sourcePath = assetData?.source?.path;
+            if (!sourcePath) {
+              nextStatuses[assetId] = {
+                status: 'simulation-unavailable',
+                message: `Verified source metadata is unavailable for '${assetId}'.`,
+              };
+              continue;
+            }
+            const timing = await window.noveltea
+              .probeVideoTimeline(projectSessionId, { assetId, sourcePath })
+              .catch(() => null);
+            if (!active) return;
+            const built = buildPlaceholderVideoTiming({
+              assetId,
+              timing,
+              defaultDimensions: project
+                ? {
+                    width: project.settings.display.referenceResolution.width,
+                    height: project.settings.display.referenceResolution.height,
+                  }
+                : undefined,
+              markers: assetData?.videoMarkers,
+              markerOverrides: assetData?.videoMarkerOverrides,
+              sourceRevision:
+                assetData?.contentHash && /^sha256:[0-9a-f]{64}$/u.test(assetData.contentHash)
+                  ? assetData.contentHash
+                  : undefined,
+            });
+            if (!built.ok) {
+              nextStatuses[assetId] = {
+                status: 'simulation-unavailable',
+                message: built.message,
+              };
+              continue;
+            }
+            installed.add(assetId);
+            await previewControls.controller
+              .installPlaceholderVideo(built.placeholderVideo, sessionGeneration, waitGeneration)
+              .catch((error: unknown) => {
+                if (!active) return;
+                nextStatuses[assetId] = {
+                  status: 'simulation-unavailable',
+                  message: error instanceof Error ? error.message : String(error),
+                };
+                installed.delete(assetId);
+              });
+            continue;
+          }
+          nextStatuses[assetId] = {
+            status: result.status,
+            message: result.message,
+          };
         }
         if (active) setStatuses(nextStatuses);
       } finally {
@@ -2899,11 +3003,100 @@ function PlayDeferredVideoWaitOverlay({
       window.clearInterval(timer);
       unsubscribe?.();
     };
-  }, [waitKey, projectSessionId, previewControls, project, recoveryNonce, snapshotStore]);
+  }, [
+    waitKey,
+    videoReadiness,
+    projectSessionId,
+    previewControls,
+    project,
+    recoveryNonce,
+    snapshotStore,
+  ]);
 
-  if (!wait || wait.assetIds.length === 0) return null;
+  useEffect(() => {
+    const activeSimulated = snapshotStore.getState().snapshot?.simulatedVideos;
+    if (
+      !activeSimulated ||
+      activeSimulated.length === 0 ||
+      !projectSessionId ||
+      !previewControls ||
+      previewControls.connectionState !== 'ready'
+    ) {
+      return undefined;
+    }
+    let active = true;
+    let inFlight = false;
+    const promoted = new Set<string>();
+    const promoteReady = async () => {
+      if (!active || inFlight) return;
+      inFlight = true;
+      try {
+        for (const assetId of activeSimulated) {
+          if (!active || promoted.has(assetId)) continue;
+          const result = await window.noveltea
+            .nativeProjectStageRuntimeVideo(
+              projectSessionId,
+              assetId,
+              isCinematicVideoAsset(project, assetId),
+            )
+            .catch(() => null);
+          if (!active || !result || result.status !== 'ready') continue;
+          let sessionGeneration = lastSessionGenerationRef.current;
+          if (!sessionGeneration) {
+            const handle = await previewControls.controller
+              .requestPreviewPlayerHandle()
+              .catch(() => null);
+            if (handle) sessionGeneration = String(handle.sessionGeneration);
+          }
+          if (!active || !sessionGeneration) continue;
+          promoted.add(assetId);
+          await previewControls.controller
+            .installPreparedVideo(result.videoHandle, sessionGeneration, '0')
+            .catch(() => {
+              promoted.delete(assetId);
+            });
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+    void promoteReady();
+    const timer = window.setInterval(() => {
+      void promoteReady();
+    }, 500);
+    const unsubscribe = window.noveltea.onVideoPreparationEvent?.(() => {
+      void promoteReady();
+    });
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      unsubscribe?.();
+    };
+  }, [simulatedKey, projectSessionId, previewControls, project, snapshotStore]);
+
+  const simulatedLabels =
+    simulatedVideos && simulatedVideos.length > 0
+      ? simulatedVideos.map((id) => project?.assets[id]?.label || id).join(', ')
+      : '';
+  const placeholderIndicator =
+    simulatedVideos && simulatedVideos.length > 0 ? (
+      <div className="pointer-events-none absolute top-14 left-4 z-10 flex items-center">
+        <div
+          role="status"
+          data-testid="play-video-placeholder-indicator"
+          className="rounded-md border border-amber-500/50 bg-background/95 px-2.5 py-1 text-xs font-medium text-amber-700 shadow-sm dark:text-amber-300"
+        >
+          {t('preview.videoDemandWait.simulatingBadge', { clips: simulatedLabels })}
+        </div>
+      </div>
+    ) : null;
+
+  if (!wait || wait.assetIds.length === 0) return placeholderIndicator;
 
   const clipLabels = wait.assetIds.map((id) => project?.assets[id]?.label || id).join(', ');
+  const simulationUnavailableEntries = wait.assetIds
+    .map((id) => ({ id, state: statuses[id] }))
+    .filter((entry) => entry.state?.status === 'simulation-unavailable');
   const failedEntries = wait.assetIds
     .map((id) => ({ id, state: statuses[id] }))
     .filter((entry) => entry.state?.status === 'failed');
@@ -2912,8 +3105,15 @@ function PlayDeferredVideoWaitOverlay({
     .filter((entry) => entry.state?.status === 'cancelled');
 
   const overlayState =
-    failedEntries.length > 0 ? 'failed' : cancelledEntries.length > 0 ? 'cancelled' : 'waiting';
-  const failureReason = failedEntries[0]?.state?.message ?? '';
+    simulationUnavailableEntries.length > 0
+      ? 'simulation-unavailable'
+      : failedEntries.length > 0
+        ? 'failed'
+        : cancelledEntries.length > 0
+          ? 'cancelled'
+          : 'waiting';
+  const failureReason =
+    simulationUnavailableEntries[0]?.state?.message ?? failedEntries[0]?.state?.message ?? '';
 
   const openBackgroundTasks = () => {
     const store = useBottomPanelStore.getState();
@@ -2940,64 +3140,74 @@ function PlayDeferredVideoWaitOverlay({
   };
 
   return (
-    <div className="pointer-events-none absolute inset-x-4 top-14 bottom-4 z-10 flex items-center justify-center">
-      <div
-        role={overlayState === 'waiting' ? 'status' : 'alert'}
-        data-testid="play-video-demand-wait"
-        data-state={overlayState}
-        className={`pointer-events-auto w-full max-w-md rounded-md border bg-background/95 p-4 text-center text-xs shadow-md ${
-          overlayState === 'failed'
-            ? 'border-destructive/50'
-            : overlayState === 'cancelled'
-              ? 'border-amber-500/50'
-              : ''
-        }`}
-      >
-        <p
-          className={`font-medium ${
-            overlayState === 'failed'
-              ? 'text-destructive'
+    <>
+      {placeholderIndicator}
+      <div className="pointer-events-none absolute inset-x-4 top-14 bottom-4 z-10 flex items-center justify-center">
+        <div
+          role={overlayState === 'waiting' ? 'status' : 'alert'}
+          data-testid="play-video-demand-wait"
+          data-state={overlayState}
+          className={`pointer-events-auto w-full max-w-md rounded-md border bg-background/95 p-4 text-center text-xs shadow-md ${
+            overlayState === 'failed' || overlayState === 'simulation-unavailable'
+              ? 'border-destructive/50'
               : overlayState === 'cancelled'
-                ? 'text-amber-600 dark:text-amber-400'
-                : 'text-foreground'
+                ? 'border-amber-500/50'
+                : ''
           }`}
         >
-          {overlayState === 'failed'
-            ? t('preview.videoDemandWait.failedTitle')
-            : overlayState === 'cancelled'
-              ? t('preview.videoDemandWait.cancelledTitle')
-              : t('preview.videoDemandWait.waitingTitle')}
-        </p>
-        <p className="mt-1 break-words text-muted-foreground">
-          {overlayState === 'failed'
-            ? t('preview.videoDemandWait.failedDescription', {
-                clips: clipLabels,
-                reason: failureReason,
-              })
-            : overlayState === 'cancelled'
-              ? t('preview.videoDemandWait.cancelledDescription', { clips: clipLabels })
-              : t('preview.videoDemandWait.waitingDescription', { clips: clipLabels })}
-        </p>
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-          {overlayState === 'cancelled' ? (
-            <Button size="sm" variant="default" onClick={handleResume}>
-              {t('preview.videoDemandWait.resumeAction')}
+          <p
+            className={`font-medium ${
+              overlayState === 'failed' || overlayState === 'simulation-unavailable'
+                ? 'text-destructive'
+                : overlayState === 'cancelled'
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-foreground'
+            }`}
+          >
+            {overlayState === 'simulation-unavailable'
+              ? t('preview.videoDemandWait.simulationUnavailableTitle')
+              : overlayState === 'failed'
+                ? t('preview.videoDemandWait.failedTitle')
+                : overlayState === 'cancelled'
+                  ? t('preview.videoDemandWait.cancelledTitle')
+                  : t('preview.videoDemandWait.waitingTitle')}
+          </p>
+          <p className="mt-1 break-words text-muted-foreground">
+            {overlayState === 'simulation-unavailable'
+              ? t('preview.videoDemandWait.simulationUnavailableDescription', {
+                  clips: clipLabels,
+                  reason: failureReason,
+                })
+              : overlayState === 'failed'
+                ? t('preview.videoDemandWait.failedDescription', {
+                    clips: clipLabels,
+                    reason: failureReason,
+                  })
+                : overlayState === 'cancelled'
+                  ? t('preview.videoDemandWait.cancelledDescription', { clips: clipLabels })
+                  : t('preview.videoDemandWait.waitingDescription', { clips: clipLabels })}
+          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+            {overlayState === 'cancelled' ? (
+              <Button size="sm" variant="default" onClick={handleResume}>
+                {t('preview.videoDemandWait.resumeAction')}
+              </Button>
+            ) : null}
+            {overlayState === 'failed' ? (
+              <Button size="sm" variant="default" onClick={handleRetry}>
+                {t('preview.videoDemandWait.retryAction')}
+              </Button>
+            ) : null}
+            <Button size="sm" variant="outline" onClick={openBackgroundTasks}>
+              {t('preview.videoDemandWait.openBackgroundTasks')}
             </Button>
-          ) : null}
-          {overlayState === 'failed' ? (
-            <Button size="sm" variant="default" onClick={handleRetry}>
-              {t('preview.videoDemandWait.retryAction')}
+            <Button size="sm" variant="ghost" onClick={onResetPlay}>
+              {t('preview.videoDemandWait.resetPlay')}
             </Button>
-          ) : null}
-          <Button size="sm" variant="outline" onClick={openBackgroundTasks}>
-            {t('preview.videoDemandWait.openBackgroundTasks')}
-          </Button>
-          <Button size="sm" variant="ghost" onClick={onResetPlay}>
-            {t('preview.videoDemandWait.resetPlay')}
-          </Button>
+          </div>
         </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -3037,6 +3247,9 @@ export function FullGamePreviewEditor({
     });
   const [mode, setMode] = useState<FullGamePreviewMode>('debug');
   const [playVideoQuality, setPlayVideoQuality] = useState<'editor' | 'export'>('editor');
+  const [playVideoReadiness, setPlayVideoReadiness] = useState<PlayVideoReadinessMode>(
+    DEFAULT_PLAY_VIDEO_READINESS_MODE,
+  );
   const [previewCapabilities, setPreviewCapabilities] = useState<string[]>([]);
   const [devtoolsSnapshot, setDevtoolsSnapshot] = useState<DevtoolsSnapshot | null>(null);
   const [previewControls, setPreviewControls] = useState<EnginePreviewControlsContext | null>(null);
@@ -3850,6 +4063,8 @@ export function FullGamePreviewEditor({
                   onAssetMemoryChange={setAssetMemory}
                   videoQuality={playVideoQuality}
                   onVideoQualityChange={setPlayVideoQuality}
+                  videoReadiness={playVideoReadiness}
+                  onVideoReadinessChange={setPlayVideoReadiness}
                 />
               );
             }}
@@ -3872,6 +4087,7 @@ export function FullGamePreviewEditor({
               projectSessionId={projectSessionId}
               project={project}
               previewControls={previewControls}
+              videoReadiness={playVideoReadiness}
               onResetPlay={() => {
                 if (previewControls) {
                   handleRuntimeCommand(

@@ -285,6 +285,9 @@ public:
     notify_prepared_video_installed_on_owner(const core::AssetId& asset_id,
                                              MandatoryAssetRequestGroup::Clock::time_point now =
                                                  MandatoryAssetRequestGroup::Clock::now()) noexcept;
+    [[nodiscard]] core::DiagnosticResult<void> notify_placeholder_video_installed_on_owner(
+        const core::AssetId& asset_id, MandatoryAssetRequestGroup::Clock::time_point now =
+                                           MandatoryAssetRequestGroup::Clock::now()) noexcept;
 
 private:
     friend class RuntimeMandatoryPublicationTransaction;

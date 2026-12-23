@@ -651,6 +651,23 @@ export function usePreviewTransport({
               'Engine preview is not connected while installing a prepared video.',
           },
         ),
+      installPlaceholderVideo: (
+        placeholderVideo: import('../../shared/preview-protocol').PlaceholderVideoTiming,
+        sessionGeneration: string,
+        waitGeneration: string,
+      ) =>
+        send(
+          {
+            type: 'runtime-install-placeholder-video',
+            placeholderVideo,
+            sessionGeneration,
+            waitGeneration,
+          },
+          {
+            disconnectedMessage:
+              'Engine preview is not connected while installing a placeholder video.',
+          },
+        ),
       startRuntime: () => send({ type: 'runtime-start' }),
       stopRuntime: () => send({ type: 'runtime-stop' }),
       stepRuntime: (deltaSeconds?: number) =>

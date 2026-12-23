@@ -118,6 +118,7 @@ struct PreparedSpriteVisual {
     // Animation. Highlight masks can be admitted before any such operation.
     std::vector<core::AssetId> animation_images = {};
     std::map<float, std::shared_ptr<const SpriteVideoAlphaHighlight>> video_highlights = {};
+    bool is_placeholder_video = false;
 };
 
 struct PreparedHotspotResources {

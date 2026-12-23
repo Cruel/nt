@@ -853,3 +853,181 @@ export interface PreviewDocumentDiagnosticScope extends PreviewDiagnosticScope {
 export interface FocusedPreviewHostCapabilities {
   activeShaderVariant: ShaderVariant;
 }
+
+export const playVideoReadinessModeValues = ['wait', 'placeholder'] as const;
+export type PlayVideoReadinessMode = (typeof playVideoReadinessModeValues)[number];
+export const DEFAULT_PLAY_VIDEO_READINESS_MODE: PlayVideoReadinessMode = 'wait';
+export const playVideoReadinessModeSchema = z.enum(playVideoReadinessModeValues);
+
+export const PLACEHOLDER_VIDEO_MAX_SAMPLES = 65_536;
+export const PLACEHOLDER_VIDEO_MAX_DIMENSION = 8192;
+
+export const placeholderVideoTimingSchema = strict({
+  assetId: entityIdSchema,
+  durationMs: z.number().int().positive().safe(),
+  width: z.number().int().min(1).max(PLACEHOLDER_VIDEO_MAX_DIMENSION),
+  height: z.number().int().min(1).max(PLACEHOLDER_VIDEO_MAX_DIMENSION),
+  samples: z
+    .array(strict({ durationMs: z.number().int().positive().safe() }))
+    .min(1)
+    .max(PLACEHOLDER_VIDEO_MAX_SAMPLES),
+  sourceRevision: z
+    .string()
+    .regex(/^sha256:[0-9a-f]{64}$/u)
+    .optional(),
+}).refine(
+  (video) => video.samples.reduce((sum, sample) => sum + sample.durationMs, 0) === video.durationMs,
+  'Placeholder video durationMs must equal the sum of verified sample durations.',
+);
+export type PlaceholderVideoTiming = z.infer<typeof placeholderVideoTimingSchema>;
+
+export type PlaceholderVideoBuildResult =
+  | { ok: true; placeholderVideo: PlaceholderVideoTiming }
+  | {
+      ok: false;
+      code: 'missing-timing' | 'invalid-timing' | 'invalid-markers';
+      message: string;
+    };
+
+/** Convert verified source timestamps into editor-only placeholder sample durations.
+ * Returns an explicit diagnostic instead of inventing fallback durations when metadata
+ * is missing, non-monotonic, empty, or inconsistent with authored markers. */
+export function buildPlaceholderVideoTiming(options: {
+  assetId: string;
+  timing:
+    | {
+        sampleTimesMs?: readonly number[];
+        endpointMs?: number;
+        width?: number;
+        height?: number;
+        contentHash?: string;
+      }
+    | null
+    | undefined;
+  defaultDimensions?: { width: number; height: number };
+  markers?: readonly { id: string; timeMs: number }[];
+  markerOverrides?: readonly {
+    locale: string;
+    markers: readonly { id: string; timeMs: number }[];
+  }[];
+  sourceRevision?: string;
+}): PlaceholderVideoBuildResult {
+  const { timing } = options;
+  if (
+    !timing ||
+    !Array.isArray(timing.sampleTimesMs) ||
+    timing.sampleTimesMs.length === 0 ||
+    typeof timing.endpointMs !== 'number' ||
+    !Number.isFinite(timing.endpointMs) ||
+    timing.endpointMs <= 0
+  ) {
+    return {
+      ok: false,
+      code: 'missing-timing',
+      message: `Verified timing metadata is unavailable for '${options.assetId}'.`,
+    };
+  }
+  const endpointMs = Math.round(timing.endpointMs);
+  if (!Number.isSafeInteger(endpointMs) || endpointMs <= 0) {
+    return {
+      ok: false,
+      code: 'invalid-timing',
+      message: `Verified duration is invalid for '${options.assetId}'.`,
+    };
+  }
+  const starts = timing.sampleTimesMs;
+  if (starts.length > PLACEHOLDER_VIDEO_MAX_SAMPLES) {
+    return {
+      ok: false,
+      code: 'invalid-timing',
+      message: `Sample count (${starts.length}) exceeds limit for '${options.assetId}'.`,
+    };
+  }
+  const samples: { durationMs: number }[] = [];
+  let cursor = 0;
+  for (let index = 0; index < starts.length; index += 1) {
+    const start = starts[index]!;
+    if (typeof start !== 'number' || !Number.isFinite(start) || start < 0) {
+      return {
+        ok: false,
+        code: 'invalid-timing',
+        message: `Invalid sample timestamp at index ${index} for '${options.assetId}'.`,
+      };
+    }
+    const nextRaw = index + 1 < starts.length ? starts[index + 1]! : endpointMs;
+    if (typeof nextRaw !== 'number' || !Number.isFinite(nextRaw) || nextRaw <= start) {
+      return {
+        ok: false,
+        code: 'invalid-timing',
+        message: `Non-monotonic sample timestamps at index ${index} for '${options.assetId}'.`,
+      };
+    }
+    const next = Math.min(endpointMs, Math.round(nextRaw));
+    const remaining = endpointMs - cursor;
+    const minRemaining = starts.length - 1 - index;
+    const target =
+      index + 1 === starts.length
+        ? remaining
+        : Math.max(1, Math.min(next - cursor, remaining - minRemaining));
+    if (target <= 0 || !Number.isSafeInteger(target)) {
+      return {
+        ok: false,
+        code: 'invalid-timing',
+        message: `Could not compute positive sample duration at index ${index} for '${options.assetId}'.`,
+      };
+    }
+    samples.push({ durationMs: target });
+    cursor += target;
+  }
+  if (cursor !== endpointMs) {
+    return {
+      ok: false,
+      code: 'invalid-timing',
+      message: `Sample durations (${cursor} ms) do not match verified endpoint (${endpointMs} ms) for '${options.assetId}'.`,
+    };
+  }
+  for (const marker of options.markers ?? []) {
+    if (!Number.isFinite(marker.timeMs) || marker.timeMs < 0 || marker.timeMs > endpointMs) {
+      return {
+        ok: false,
+        code: 'invalid-markers',
+        message: `Playback Marker '${marker.id}' (${marker.timeMs} ms) exceeds verified duration (${endpointMs} ms).`,
+      };
+    }
+  }
+  for (const override of options.markerOverrides ?? []) {
+    for (const marker of override.markers) {
+      if (!Number.isFinite(marker.timeMs) || marker.timeMs < 0 || marker.timeMs > endpointMs) {
+        return {
+          ok: false,
+          code: 'invalid-markers',
+          message: `Playback Marker '${marker.id}' (${override.locale}) exceeds verified duration (${endpointMs} ms).`,
+        };
+      }
+    }
+  }
+  const width = timing.width ?? options.defaultDimensions?.width ?? 1;
+  const height = timing.height ?? options.defaultDimensions?.height ?? 1;
+  const sourceRevision =
+    options.sourceRevision ??
+    (timing.contentHash && /^[0-9a-f]{64}$/u.test(timing.contentHash)
+      ? `sha256:${timing.contentHash}`
+      : undefined);
+  const parsed = placeholderVideoTimingSchema.safeParse({
+    assetId: options.assetId,
+    durationMs: endpointMs,
+    width,
+    height,
+    samples,
+    ...(sourceRevision ? { sourceRevision } : {}),
+  });
+  if (!parsed.success) {
+    return {
+      ok: false,
+      code: 'invalid-timing',
+      message:
+        parsed.error.issues[0]?.message ?? `Invalid placeholder timing for '${options.assetId}'.`,
+    };
+  }
+  return { ok: true, placeholderVideo: parsed.data };
+}

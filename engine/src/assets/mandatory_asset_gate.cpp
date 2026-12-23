@@ -1938,7 +1938,10 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
             m_impl->package->project().resolve_asset(play_video->video, m_impl->active_locale);
         const core::AssetId physical = resolved_asset ? resolved_asset->id : play_video->video;
         const auto* prepared = m_impl->package->prepared_media().find_video(physical);
-        if (!prepared) {
+        const auto* placeholder = !prepared && m_impl->package->allow_deferred_videos()
+                                      ? m_impl->package->find_placeholder_video(physical)
+                                      : nullptr;
+        if (!prepared && !placeholder) {
             if (m_impl->package->allow_deferred_videos()) {
                 m_impl->pending_deferred_operation = operation;
                 m_impl->snapshot_revision = m_impl->latest_snapshot->revision;
@@ -1954,7 +1957,9 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
                 "presentation.cinematic_playback_failed",
                 "Prepared cinematic media is missing for Video Asset '" + physical.text() + "'.")});
         }
-        const auto resolved_motion = core::resolve_prepared_video_motion(*prepared);
+        const auto resolved_motion = prepared
+                                         ? core::resolve_prepared_video_motion(*prepared)
+                                         : core::resolve_placeholder_video_motion(*placeholder);
         if (!resolved_motion || resolved_motion->frames.empty()) {
             return core::Result<void, core::Diagnostics>::failure({group_diagnostic(
                 "presentation.cinematic_playback_failed",
@@ -1978,7 +1983,10 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
             if (duplicate == m_impl->dependencies.requests.end())
                 m_impl->dependencies.requests.push_back(std::move(descriptor));
         };
-        const auto video_request = prepared_video_texture_request(*resolved_motion, 0);
+        const TextureAssetRequest video_request =
+            placeholder
+                ? TextureAssetRequest{.path = "", .sampler = MaterialTextureSampler::ClampLinear}
+                : prepared_video_texture_request(*resolved_motion, 0);
         append_unique(StructuredAssetRequestDescriptor{
             .request = video_request,
             .cache_key = make_texture_cache_key(video_request, generation)});
@@ -2004,7 +2012,7 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
             append_unique(StructuredAssetRequestDescriptor{
                 .request = audio_request,
                 .cache_key = make_audio_cache_key(audio_request, generation)});
-        } else if (prepared->cinematic_audio) {
+        } else if (prepared && prepared->cinematic_audio) {
             const AudioAssetRequest audio_request{
                 .path = logical_project_path(prepared->cinematic_audio->path),
                 .mode = AudioLoadMode::Stream,
@@ -2469,6 +2477,12 @@ core::DiagnosticResult<void> MandatoryAssetGate::notify_prepared_video_installed
         }
     }
     return core::DiagnosticResult<void>::success();
+}
+
+core::DiagnosticResult<void> MandatoryAssetGate::notify_placeholder_video_installed_on_owner(
+    const core::AssetId& asset_id, MandatoryAssetRequestGroup::Clock::time_point now) noexcept
+{
+    return notify_prepared_video_installed_on_owner(asset_id, now);
 }
 
 } // namespace noveltea::assets

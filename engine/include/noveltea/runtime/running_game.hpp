@@ -71,6 +71,9 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     install_prepared_video(core::PreparedVideo video);
     [[nodiscard]] core::Result<void, core::Diagnostics>
+    install_placeholder_video(core::PlaceholderVideo placeholder);
+    [[nodiscard]] const std::vector<core::PlaceholderVideo>& placeholder_videos() const noexcept;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
     install_locale_catalog(core::compiled::LocalizationCatalog catalog);
     void retain_locale_catalogs(std::string_view active_locale);
     [[nodiscard]] RuntimeDispatchResult commit_locale(std::string locale);

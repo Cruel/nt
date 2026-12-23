@@ -161,6 +161,16 @@ struct PreparedVideoMotionFrame {
     bool operator==(const PreparedVideoMotionFrame&) const = default;
 };
 
+struct PlaceholderVideo {
+    AssetId asset;
+    std::uint16_t width = 0;
+    std::uint16_t height = 0;
+    std::uint64_t duration_ms = 0;
+    std::vector<PreparedVideoSample> samples;
+    std::optional<std::string> source_revision = std::nullopt;
+    bool operator==(const PlaceholderVideo&) const = default;
+};
+
 struct ResolvedPreparedVideoMotion {
     std::string content_hash;
     PreparedBrowserVideo browser_video;
@@ -170,6 +180,7 @@ struct ResolvedPreparedVideoMotion {
     std::optional<std::string> static_image_mask_path = std::nullopt;
     std::vector<PreparedVideoMotionFrame> frames;
     compiled::VideoFiltering filtering = compiled::VideoFiltering::Linear;
+    bool is_placeholder = false;
     bool operator==(const ResolvedPreparedVideoMotion&) const = default;
 };
 
@@ -367,6 +378,55 @@ validate_video_mask_timeline(const PreparedVideo& picture, const PreparedVideo& 
     return std::nullopt;
 }
 
+[[nodiscard]] inline std::optional<std::uint64_t>
+placeholder_video_duration_ms(const PlaceholderVideo& placeholder) noexcept
+{
+    std::uint64_t duration = 0;
+    for (const auto& sample : placeholder.samples) {
+        if (sample.duration_ms == 0 ||
+            sample.duration_ms > std::numeric_limits<std::uint64_t>::max() - duration)
+            return std::nullopt;
+        duration += sample.duration_ms;
+    }
+    return duration > 0 ? std::optional{duration} : std::nullopt;
+}
+
+[[nodiscard]] inline std::optional<ResolvedPreparedVideoMotion> resolve_placeholder_video_motion(
+    const PlaceholderVideo& placeholder,
+    const std::optional<compiled::VideoAnimationSourceRange>& source_range = std::nullopt,
+    const std::optional<compiled::VideoFrameSampling>& frame_sampling = std::nullopt)
+{
+    const auto duration = placeholder_video_duration_ms(placeholder);
+    if (!duration || (source_range && source_range->end_ms > *duration))
+        return std::nullopt;
+    PreparedVideo view{
+        .asset = placeholder.asset,
+        .content_hash = "placeholder:" + placeholder.asset.text(),
+        .browser_video = {.path = {}, .width = placeholder.width, .height = placeholder.height},
+        .samples = placeholder.samples,
+    };
+    auto resolved = resolve_prepared_video_motion(view, source_range, frame_sampling);
+    if (resolved)
+        resolved->is_placeholder = true;
+    return resolved;
+}
+
+[[nodiscard]] inline std::optional<ResolvedPreparedVideoMotion>
+resolve_direct_placeholder_video_motion(const PlaceholderVideo& placeholder,
+                                        const compiled::VideoVisual& video)
+{
+    const auto duration = placeholder_video_duration_ms(placeholder);
+    if (!duration || !valid_motion_policy(video.policy()))
+        return std::nullopt;
+    auto resolved = resolve_placeholder_video_motion(
+        placeholder,
+        compiled::VideoAnimationSourceRange{video.start_ms, video.end_ms.value_or(*duration)});
+    if (!resolved)
+        return std::nullopt;
+    resolved->filtering = video.filtering;
+    return resolved;
+}
+
 [[nodiscard]] inline std::optional<ResolvedPreparedVideoMotion>
 resolve_direct_video_motion(const PreparedVideo& prepared, const compiled::VideoVisual& video)
 {
@@ -482,6 +542,12 @@ public:
         return m_prepared_media;
     }
     [[nodiscard]] bool allow_deferred_videos() const noexcept { return m_allow_deferred_videos; }
+    [[nodiscard]] const std::vector<PlaceholderVideo>& placeholder_videos() const noexcept
+    {
+        return m_placeholder_videos;
+    }
+    [[nodiscard]] const PlaceholderVideo* find_placeholder_video(const AssetId& id) const noexcept;
+    [[nodiscard]] Result<void, Diagnostics> install_placeholder_video(PlaceholderVideo placeholder);
     [[nodiscard]] Result<void, Diagnostics> install_prepared_video(PreparedVideo video);
     [[nodiscard]] Result<void, Diagnostics>
     install_runtime_localization_catalog(compiled::LocalizationCatalog catalog)
@@ -508,6 +574,7 @@ private:
     std::optional<ShaderMaterialProject> m_shader_materials;
     PreparedResourceRegistries m_resources;
     PreparedMediaCatalog m_prepared_media;
+    std::vector<PlaceholderVideo> m_placeholder_videos;
     bool m_allow_deferred_videos = false;
 };
 

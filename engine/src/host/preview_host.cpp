@@ -507,9 +507,59 @@ std::vector<core::AssetId> PreviewHost::deferred_videos() const
     return m_dependencies.game_host.runtime_presentation().deferred_videos();
 }
 
+std::vector<core::AssetId> PreviewHost::simulated_videos() const
+{
+    const auto* running_game = m_dependencies.game_host.running_game();
+    if (!running_game)
+        return {};
+    std::vector<core::AssetId> ids;
+    const auto& placeholders = running_game->placeholder_videos();
+    ids.reserve(placeholders.size());
+    for (const auto& entry : placeholders)
+        ids.push_back(entry.asset);
+    return ids;
+}
+
 std::uint64_t PreviewHost::deferred_video_wait_generation() const noexcept
 {
     return m_dependencies.game_host.runtime_presentation().deferred_video_wait_generation();
+}
+
+bool PreviewHost::install_placeholder_video(core::PlaceholderVideo placeholder,
+                                            std::uint64_t expected_session_generation,
+                                            std::uint64_t expected_wait_generation)
+{
+    auto* running_game = m_dependencies.game_host.running_game();
+    if (!running_game) {
+        report_diagnostic(preview_error("preview.runtime.unloaded",
+                                        "Cannot simulate video without a loaded runtime."));
+        return false;
+    }
+    const auto demanded = deferred_videos();
+    if (std::ranges::find(demanded, placeholder.asset) == demanded.end() ||
+        m_dependencies.game_host.session_generation().number() != expected_session_generation ||
+        deferred_video_wait_generation() != expected_wait_generation) {
+        report_diagnostic(preview_error(
+            "preview.deferred_video_stale",
+            "Rejected stale placeholder video result after Play stopped, reset, or moved on."));
+        return false;
+    }
+    const core::AssetId asset_id = placeholder.asset;
+    auto installed = running_game->install_placeholder_video(placeholder);
+    if (!installed) {
+        report_diagnostics(std::move(installed).error());
+        return false;
+    }
+    if (m_dependencies.world_resources)
+        m_dependencies.world_resources->install_placeholder_video(std::move(placeholder));
+    auto notified =
+        m_dependencies.game_host.runtime_presentation().notify_placeholder_video_installed(
+            asset_id);
+    if (!notified) {
+        report_diagnostic(std::move(notified).error());
+        return false;
+    }
+    return true;
 }
 
 bool PreviewHost::install_prepared_video(core::PreparedVideo video,
@@ -523,9 +573,14 @@ bool PreviewHost::install_prepared_video(core::PreparedVideo video,
         return false;
     }
     const auto demanded = deferred_videos();
-    if (std::ranges::find(demanded, video.asset) == demanded.end() ||
-        m_dependencies.game_host.session_generation().number() != expected_session_generation ||
-        deferred_video_wait_generation() != expected_wait_generation) {
+    const auto simulated = simulated_videos();
+    const bool is_demanded = std::ranges::find(demanded, video.asset) != demanded.end();
+    const bool is_simulated = std::ranges::find(simulated, video.asset) != simulated.end();
+    const bool session_ok =
+        m_dependencies.game_host.session_generation().number() == expected_session_generation;
+    const bool wait_ok =
+        !is_demanded || deferred_video_wait_generation() == expected_wait_generation;
+    if (!session_ok || (!is_demanded && !is_simulated) || !wait_ok) {
         report_diagnostic(preview_error(
             "preview.deferred_video_stale",
             "Rejected stale prepared video result after Play stopped, reset, or moved on."));

@@ -12,17 +12,34 @@ import {
 } from './camera-preview-preferences';
 import type { PreviewWheelPolicy } from './preview-wheel-routing';
 import {
+  DEFAULT_PLAY_VIDEO_READINESS_MODE,
   appliedPreviewDocumentResultSchema,
+  buildPlaceholderVideoTiming,
   focusedRecordPreviewDocumentSchema,
+  placeholderVideoTimingSchema,
+  playVideoReadinessModeSchema,
   stageTransformDeltaSchema,
   stageTransientClearSchema,
   stageTransientPatchSchema,
   type AppliedPreviewDocumentResult,
   type FocusedRecordPreviewDocument,
+  type PlaceholderVideoBuildResult,
+  type PlaceholderVideoTiming,
+  type PlayVideoReadinessMode,
   type StageTransformDelta,
   type StageTransientClear,
   type StageTransientPatch,
 } from './focused-preview-contracts';
+
+export {
+  DEFAULT_PLAY_VIDEO_READINESS_MODE,
+  buildPlaceholderVideoTiming,
+  placeholderVideoTimingSchema,
+  playVideoReadinessModeSchema,
+  type PlaceholderVideoBuildResult,
+  type PlaceholderVideoTiming,
+  type PlayVideoReadinessMode,
+};
 import { shaderVariantSchema, type ShaderVariant } from './shader-variants';
 import { compiledCompositionSchemas } from './project-schema/authoring-composition-contract';
 import type { StageNodeWire } from './project-schema/compiled-project';
@@ -1124,6 +1141,7 @@ export interface RuntimeDebugSnapshot {
   saveSnapshot: RuntimeDebugSaveSnapshot;
   publication: RuntimeDebugPublicationSnapshot;
   deferredVideoWait?: RuntimeDeferredVideoWaitSnapshot;
+  simulatedVideos?: string[];
 }
 
 export interface DevtoolsHostSurfaceSnapshot {
@@ -1531,6 +1549,14 @@ export type EditorToPreviewMessage =
       videoHandle: string;
       sessionGeneration: string;
       waitGeneration: string;
+    }
+  | {
+      version: 1;
+      type: 'runtime-install-placeholder-video';
+      requestId: string;
+      sessionGeneration: string;
+      waitGeneration: string;
+      placeholderVideo: PlaceholderVideoTiming;
     }
   | { version: 1; type: 'runtime-start'; requestId: string }
   | { version: 1; type: 'runtime-stop'; requestId: string }
@@ -2455,6 +2481,7 @@ export function isRuntimeDebugSnapshot(value: unknown): value is RuntimeDebugSna
     'saveSnapshot',
     'publication',
     'deferredVideoWait',
+    'simulatedVideos',
   ]);
   return (
     Object.keys(value).every((key) => allowedKeys.has(key)) &&
@@ -2491,7 +2518,10 @@ export function isRuntimeDebugSnapshot(value: unknown): value is RuntimeDebugSna
         isCanonicalUnsignedDecimal(value.deferredVideoWait.waitGeneration) &&
         Array.isArray(value.deferredVideoWait.assetIds) &&
         value.deferredVideoWait.assetIds.length > 0 &&
-        value.deferredVideoWait.assetIds.every((id) => typeof id === 'string' && id.length > 0)))
+        value.deferredVideoWait.assetIds.every((id) => typeof id === 'string' && id.length > 0))) &&
+    (value.simulatedVideos === undefined ||
+      (Array.isArray(value.simulatedVideos) &&
+        value.simulatedVideos.every((id) => typeof id === 'string' && id.length > 0)))
   );
 }
 
@@ -3342,6 +3372,22 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
             'videoHandle',
             'sessionGeneration',
             'waitGeneration',
+          ].includes(key),
+        )
+      );
+    case 'runtime-install-placeholder-video':
+      return (
+        isCanonicalUnsignedDecimal(value.sessionGeneration) &&
+        isCanonicalUnsignedDecimal(value.waitGeneration) &&
+        placeholderVideoTimingSchema.safeParse(value.placeholderVideo).success &&
+        Object.keys(value).every((key) =>
+          [
+            'version',
+            'type',
+            'requestId',
+            'sessionGeneration',
+            'waitGeneration',
+            'placeholderVideo',
           ].includes(key),
         )
       );

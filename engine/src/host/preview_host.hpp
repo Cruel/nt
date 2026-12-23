@@ -122,10 +122,14 @@ public:
     [[nodiscard]] bool stop();
     [[nodiscard]] bool step(double delta_seconds);
     [[nodiscard]] std::vector<core::AssetId> deferred_videos() const;
+    [[nodiscard]] std::vector<core::AssetId> simulated_videos() const;
     [[nodiscard]] std::uint64_t deferred_video_wait_generation() const noexcept;
     [[nodiscard]] bool install_prepared_video(core::PreparedVideo video,
                                               std::uint64_t expected_session_generation,
                                               std::uint64_t expected_wait_generation);
+    [[nodiscard]] bool install_placeholder_video(core::PlaceholderVideo placeholder,
+                                                 std::uint64_t expected_session_generation,
+                                                 std::uint64_t expected_wait_generation);
 
     [[nodiscard]] PreviewRuntimeHandle runtime_handle() const noexcept;
     [[nodiscard]] bool accepts(PreviewRuntimeHandle handle) const noexcept;

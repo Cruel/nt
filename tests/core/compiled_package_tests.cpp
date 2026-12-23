@@ -1443,6 +1443,208 @@ TEST_CASE("prepared media validates separate cinematic audio and keeps silent us
     }
 }
 
+TEST_CASE("placeholder video simulation is editor-only, validates metadata, and never satisfies "
+          "prepared media")
+{
+    const std::string ready_hash(64, 'a');
+    const std::string pending_hash(64, 'b');
+    const std::string ready_path = "assets/.prepared-media/" + ready_hash + "/opaque.webm";
+    const std::string pending_path = "assets/.prepared-media/" + pending_hash + "/opaque.webm";
+
+    auto document = read_json("minimal");
+    document["resources"]["assets"].push_back(jsoncons::json::object({
+        {"id", "ready-video"},
+        {"kind", "video"},
+        {"path", "assets/video/ready.mp4"},
+        {"aliases", jsoncons::json::array()},
+    }));
+    document["resources"]["assets"].push_back(jsoncons::json::object({
+        {"id", "pending-video"},
+        {"kind", "video"},
+        {"path", "assets/video/pending.mp4"},
+        {"aliases", jsoncons::json::array()},
+        {"markers",
+         jsoncons::json::array({jsoncons::json::object({{"id", "cue"}, {"timeMs", 500}})})},
+    }));
+    document["resources"]["animations"] = jsoncons::json::array({
+        jsoncons::json::object({
+            {"id", "ready-anim"},
+            {"canvas", jsoncons::json::object({{"width", 640}, {"height", 360}})},
+            {"defaultMotionId", "idle"},
+            {"motions",
+             jsoncons::json::array({jsoncons::json::object({
+                 {"id", "idle"},
+                 {"kind", "video"},
+                 {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "ready-video"}})},
+                 {"markers", jsoncons::json::array()},
+             })})},
+        }),
+        jsoncons::json::object({
+            {"id", "pending-anim"},
+            {"canvas", jsoncons::json::object({{"width", 640}, {"height", 360}})},
+            {"defaultMotionId", "idle"},
+            {"motions",
+             jsoncons::json::array({jsoncons::json::object({
+                 {"id", "idle"},
+                 {"kind", "video"},
+                 {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "pending-video"}})},
+                 {"sourceRange", jsoncons::json::object({{"startMs", 0}, {"endMs", 700}})},
+                 {"markers", jsoncons::json::array()},
+             })})},
+        }),
+    });
+    document["flowPrediction"] = nullptr;
+    auto project = decode_compiled_project(document, "compiled.json");
+    INFO((project ? std::string{} : project.error().front().message));
+    REQUIRE(project.has_value());
+
+    auto full_manifest_json = package_manifest_for(project.value(), false);
+    full_manifest_json["entries"].push_back(
+        jsoncons::json::object({{"path", ready_path}, {"size", 20}}));
+    full_manifest_json["entries"].push_back(
+        jsoncons::json::object({{"path", pending_path}, {"size", 20}}));
+    auto full_manifest = decode_runtime_package_manifest(full_manifest_json);
+    REQUIRE(full_manifest.has_value());
+
+    const auto full_catalog_json = jsoncons::json::object({
+        {"schema", "noveltea.private.prepared-media"},
+        {"version", 1},
+        {"videos",
+         jsoncons::json::array({
+             jsoncons::json::object({
+                 {"assetId", "ready-video"},
+                 {"representation", "opaque-vp9-webm"},
+                 {"contentHash", ready_hash},
+                 {"browserVideo",
+                  jsoncons::json::object({{"path", ready_path}, {"width", 640}, {"height", 360}})},
+                 {"samples",
+                  jsoncons::json::array({jsoncons::json::object({{"durationMs", 500}})})},
+             }),
+             jsoncons::json::object({
+                 {"assetId", "pending-video"},
+                 {"representation", "opaque-vp9-webm"},
+                 {"contentHash", pending_hash},
+                 {"browserVideo", jsoncons::json::object(
+                                      {{"path", pending_path}, {"width", 640}, {"height", 360}})},
+                 {"samples",
+                  jsoncons::json::array({jsoncons::json::object({{"durationMs", 750}})})},
+             }),
+         })},
+    });
+    auto full_catalog = decode_prepared_media_catalog_json(
+        noveltea::core::json_access::dump(full_catalog_json), "prepared-media.json");
+    REQUIRE(full_catalog.has_value());
+
+    const auto ready_id = noveltea::core::AssetId::create("ready-video").value();
+    const auto pending_id = noveltea::core::AssetId::create("pending-video").value();
+
+    // Non-deferred (export/package) mode unconditionally rejects placeholder simulation.
+    auto strict =
+        assemble_compiled_package(project.value(), full_manifest.value(), std::nullopt,
+                                  inventory_for(full_manifest.value()), full_catalog.value());
+    REQUIRE(strict.has_value());
+    auto strict_placeholder =
+        strict.value().install_placeholder_video({.asset = pending_id,
+                                                  .width = 640,
+                                                  .height = 360,
+                                                  .duration_ms = 750,
+                                                  .samples = {{.duration_ms = 750}}});
+    REQUIRE_FALSE(strict_placeholder.has_value());
+    CHECK(strict_placeholder.error().front().code ==
+          "runtime_package.placeholder_video_disallowed");
+
+    // Editor Play mode accepts only unavailable videos with valid timing, markers, and trims.
+    const auto partial_catalog_json = jsoncons::json::object({
+        {"schema", "noveltea.private.prepared-media"},
+        {"version", 1},
+        {"videos",
+         jsoncons::json::array({jsoncons::json::object({
+             {"assetId", "ready-video"},
+             {"representation", "opaque-vp9-webm"},
+             {"contentHash", ready_hash},
+             {"browserVideo",
+              jsoncons::json::object({{"path", ready_path}, {"width", 640}, {"height", 360}})},
+             {"samples", jsoncons::json::array({jsoncons::json::object({{"durationMs", 500}})})},
+         })})},
+    });
+    auto partial_catalog = decode_prepared_media_catalog_json(
+        noveltea::core::json_access::dump(partial_catalog_json), "prepared-media.json");
+    REQUIRE(partial_catalog.has_value());
+
+    auto partial_manifest_json = package_manifest_for(project.value(), false);
+    partial_manifest_json["entries"].push_back(
+        jsoncons::json::object({{"path", ready_path}, {"size", 20}}));
+    auto partial_manifest = decode_runtime_package_manifest(partial_manifest_json);
+    REQUIRE(partial_manifest.has_value());
+
+    auto deferred = assemble_compiled_package(
+        project.value(), partial_manifest.value(), std::nullopt,
+        inventory_for(partial_manifest.value()), partial_catalog.value(),
+        noveltea::core::AssembleCompiledPackageOptions{.allow_deferred_videos = true});
+    REQUIRE(deferred.has_value());
+
+    // Ready videos cannot be simulated.
+    auto simulate_ready =
+        deferred.value().install_placeholder_video({.asset = ready_id,
+                                                    .width = 640,
+                                                    .height = 360,
+                                                    .duration_ms = 500,
+                                                    .samples = {{.duration_ms = 500}}});
+    REQUIRE_FALSE(simulate_ready.has_value());
+    CHECK(simulate_ready.error().front().code == "runtime_package.placeholder_video_already_ready");
+
+    // Mismatched duration/sample sum rejected.
+    auto bad_timing =
+        deferred.value().install_placeholder_video({.asset = pending_id,
+                                                    .width = 640,
+                                                    .height = 360,
+                                                    .duration_ms = 800,
+                                                    .samples = {{.duration_ms = 750}}});
+    REQUIRE_FALSE(bad_timing.has_value());
+    CHECK(bad_timing.error().front().code == "runtime_package.invalid_placeholder_timing");
+
+    // Marker past duration rejected.
+    auto bad_marker =
+        deferred.value().install_placeholder_video({.asset = pending_id,
+                                                    .width = 640,
+                                                    .height = 360,
+                                                    .duration_ms = 400,
+                                                    .samples = {{.duration_ms = 400}}});
+    REQUIRE_FALSE(bad_marker.has_value());
+    CHECK(bad_marker.error().front().code == "runtime_package.invalid_placeholder_markers");
+
+    // Trim past duration rejected.
+    auto bad_trim = deferred.value().install_placeholder_video({.asset = pending_id,
+                                                                .width = 640,
+                                                                .height = 360,
+                                                                .duration_ms = 600,
+                                                                .samples = {{.duration_ms = 600}}});
+    REQUIRE_FALSE(bad_trim.has_value());
+    CHECK(bad_trim.error().front().code == "runtime_package.invalid_placeholder_trim");
+
+    // Valid placeholder is stored separately from prepared_media.
+    auto valid = deferred.value().install_placeholder_video(
+        {.asset = pending_id,
+         .width = 640,
+         .height = 360,
+         .duration_ms = 750,
+         .samples = {{.duration_ms = 250}, {.duration_ms = 500}}});
+    REQUIRE(valid.has_value());
+    CHECK(deferred.value().find_placeholder_video(pending_id) != nullptr);
+    CHECK(deferred.value().prepared_media().find_video(pending_id) == nullptr);
+
+    // Installing real media clears the placeholder automatically.
+    noveltea::core::PreparedVideo real_pending{
+        .asset = pending_id,
+        .content_hash = pending_hash,
+        .browser_video = {.path = pending_path, .width = 640, .height = 360},
+        .samples = {{.duration_ms = 250}, {.duration_ms = 500}},
+    };
+    REQUIRE(deferred.value().install_prepared_video(real_pending).has_value());
+    CHECK(deferred.value().find_placeholder_video(pending_id) == nullptr);
+    CHECK(deferred.value().prepared_media().find_video(pending_id) != nullptr);
+}
+
 TEST_CASE("prepared cinematic subtitles validate, resolve independently, and preserve picture hash")
 {
     const std::string video_hash(64, 'a');

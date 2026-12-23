@@ -1232,6 +1232,14 @@ RuntimePresentationBridge::notify_prepared_video_installed(const core::AssetId& 
     return m_mandatory_asset_gate->notify_prepared_video_installed_on_owner(asset_id);
 }
 
+core::DiagnosticResult<void> RuntimePresentationBridge::notify_placeholder_video_installed(
+    const core::AssetId& asset_id) noexcept
+{
+    if (!m_mandatory_asset_gate)
+        return core::DiagnosticResult<void>::success();
+    return m_mandatory_asset_gate->notify_placeholder_video_installed_on_owner(asset_id);
+}
+
 void RuntimePresentationBridge::terminate(core::PresentationCancellationReason reason)
 {
     m_coordinator.cancel_all(reason);

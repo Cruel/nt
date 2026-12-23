@@ -2057,4 +2057,243 @@ describe('FullGamePreviewEditor', () => {
     await user.click(screen.getByRole('button', { name: 'Retry preparation' }));
     expect(retryMock).toHaveBeenCalledWith(expect.any(String), 'late-clip');
   });
+
+  it('defaults to Wait when needed and simulates only unavailable videos when Use placeholders is selected', async () => {
+    const user = userEvent.setup();
+    const project = projectWithEntrypoint();
+    project.assets['late-clip'] = {
+      id: 'late-clip',
+      label: 'Late Clip',
+      schemaVersion: 1,
+      data: {
+        kind: 'video',
+        source: { type: 'project-file', path: 'assets/video/late.mp4' },
+        aliases: [],
+        imageMetadata: null,
+      },
+    } as never;
+    admitNativeRendererCommandFixture(project);
+
+    const stageMock = vi.mocked(window.noveltea.nativeProjectStageRuntimeVideo);
+    const probeMock = vi.mocked(window.noveltea.probeVideoTimeline);
+    stageMock.mockResolvedValue({ status: 'pending' });
+    probeMock.mockResolvedValue({
+      sampleTimesMs: [0, 100, 250],
+      endpointMs: 400,
+      width: 640,
+      height: 360,
+    });
+
+    const { editorPort, previewPort } = await renderConnectedPreview();
+    await waitFor(() =>
+      expect(latestRequest(editorPort, 'runtime-load-compiled-project')).toBeDefined(),
+    );
+    await resolveLatest(editorPort, previewPort, 'runtime-load-compiled-project');
+
+    const readinessSelect = screen.getByLabelText('Play pending videos');
+    expect(readinessSelect).toHaveValue('wait');
+    expect(screen.getByLabelText('Play video quality')).toHaveValue('editor');
+
+    // Independence check: changing video quality does not change readiness mode.
+    await user.selectOptions(screen.getByLabelText('Play video quality'), 'export');
+    expect(readinessSelect).toHaveValue('wait');
+
+    // Switching to Use placeholders sends verified timing for pending media.
+    await user.selectOptions(readinessSelect, 'placeholder');
+    await act(async () => {
+      previewPort.postMessage({
+        version: 1,
+        type: 'runtime-debug-snapshot',
+        snapshot: {
+          loaded: true,
+          running: true,
+          waiting: { kind: 'none', canContinue: false },
+          availableInputs: {
+            continue: false,
+            choices: [],
+            navigation: [],
+            actions: [],
+            verbOffers: [],
+            verbMenuOpen: false,
+            selectedSubjects: [],
+            clickableTargets: [],
+          },
+          variables: [],
+          inventory: [],
+          selectedSubjects: [],
+          diagnostics: [],
+          dialoguePresentation: { stageSlots: [], mediaSlots: [] },
+          saveSnapshot: {},
+          publication: {
+            revision: 2,
+            presentationRevision: 2,
+            observationCount: 0,
+            actorCount: 0,
+            interactableCount: 0,
+            propCount: 0,
+            environmentCount: 0,
+            layoutCount: 0,
+            desiredAudioCount: 0,
+            gameplayInstances: [],
+          },
+          deferredVideoWait: {
+            sessionGeneration: '5',
+            waitGeneration: '2',
+            assetIds: ['late-clip'],
+          },
+        },
+      });
+    });
+
+    await waitFor(() =>
+      expect(latestRequest(editorPort, 'runtime-install-placeholder-video')).toMatchObject({
+        type: 'runtime-install-placeholder-video',
+        sessionGeneration: '5',
+        waitGeneration: '2',
+        placeholderVideo: {
+          assetId: 'late-clip',
+          durationMs: 400,
+          width: 640,
+          height: 360,
+          samples: [{ durationMs: 100 }, { durationMs: 150 }, { durationMs: 150 }],
+        },
+      }),
+    );
+    await resolveLatest(editorPort, previewPort, 'runtime-install-placeholder-video');
+
+    // Active simulation indicator is shown while real media finishes preparing.
+    await act(async () => {
+      previewPort.postMessage({
+        version: 1,
+        type: 'runtime-debug-snapshot',
+        snapshot: {
+          loaded: true,
+          running: true,
+          waiting: { kind: 'none', canContinue: false },
+          availableInputs: {
+            continue: false,
+            choices: [],
+            navigation: [],
+            actions: [],
+            verbOffers: [],
+            verbMenuOpen: false,
+            selectedSubjects: [],
+            clickableTargets: [],
+          },
+          variables: [],
+          inventory: [],
+          selectedSubjects: [],
+          diagnostics: [],
+          dialoguePresentation: { stageSlots: [], mediaSlots: [] },
+          saveSnapshot: {},
+          publication: {
+            revision: 3,
+            presentationRevision: 3,
+            observationCount: 0,
+            actorCount: 0,
+            interactableCount: 0,
+            propCount: 0,
+            environmentCount: 0,
+            layoutCount: 0,
+            desiredAudioCount: 0,
+            gameplayInstances: [],
+          },
+          simulatedVideos: ['late-clip'],
+        },
+      });
+    });
+    expect(await screen.findByTestId('play-video-placeholder-indicator')).toHaveTextContent(
+      'Late Clip',
+    );
+
+    // Mid-simulation readiness transition upgrades simulated clip to real media.
+    stageMock.mockResolvedValue({ status: 'ready', videoHandle: 'c'.repeat(32) });
+    await waitFor(
+      () =>
+        expect(latestRequest(editorPort, 'runtime-install-prepared-video')).toMatchObject({
+          type: 'runtime-install-prepared-video',
+          videoHandle: 'c'.repeat(32),
+          sessionGeneration: '5',
+        }),
+      { timeout: 2000 },
+    );
+  });
+
+  it('reports missing verified timing metadata instead of inventing a placeholder duration', async () => {
+    const user = userEvent.setup();
+    const project = projectWithEntrypoint();
+    project.assets['late-clip'] = {
+      id: 'late-clip',
+      label: 'Late Clip',
+      schemaVersion: 1,
+      data: {
+        kind: 'video',
+        source: { type: 'project-file', path: 'assets/video/late.mp4' },
+        aliases: [],
+        imageMetadata: null,
+      },
+    } as never;
+    admitNativeRendererCommandFixture(project);
+
+    vi.mocked(window.noveltea.nativeProjectStageRuntimeVideo).mockResolvedValue({
+      status: 'pending',
+    });
+    vi.mocked(window.noveltea.probeVideoTimeline).mockRejectedValue(new Error('No probe metadata'));
+
+    const { editorPort, previewPort } = await renderConnectedPreview();
+    await waitFor(() =>
+      expect(latestRequest(editorPort, 'runtime-load-compiled-project')).toBeDefined(),
+    );
+    await resolveLatest(editorPort, previewPort, 'runtime-load-compiled-project');
+
+    await user.selectOptions(screen.getByLabelText('Play pending videos'), 'placeholder');
+    await act(async () => {
+      previewPort.postMessage({
+        version: 1,
+        type: 'runtime-debug-snapshot',
+        snapshot: {
+          loaded: true,
+          running: true,
+          waiting: { kind: 'none', canContinue: false },
+          availableInputs: {
+            continue: false,
+            choices: [],
+            navigation: [],
+            actions: [],
+            verbOffers: [],
+            verbMenuOpen: false,
+            selectedSubjects: [],
+            clickableTargets: [],
+          },
+          variables: [],
+          inventory: [],
+          selectedSubjects: [],
+          diagnostics: [],
+          dialoguePresentation: { stageSlots: [], mediaSlots: [] },
+          saveSnapshot: {},
+          publication: {
+            revision: 2,
+            presentationRevision: 2,
+            observationCount: 0,
+            actorCount: 0,
+            interactableCount: 0,
+            propCount: 0,
+            environmentCount: 0,
+            layoutCount: 0,
+            desiredAudioCount: 0,
+            gameplayInstances: [],
+          },
+          deferredVideoWait: {
+            sessionGeneration: '6',
+            waitGeneration: '1',
+            assetIds: ['late-clip'],
+          },
+        },
+      });
+    });
+
+    const overlay = await screen.findByTestId('play-video-demand-wait');
+    await waitFor(() => expect(overlay).toHaveAttribute('data-state', 'simulation-unavailable'));
+    expect(latestRequest(editorPort, 'runtime-install-placeholder-video')).toBeUndefined();
+  });
 });

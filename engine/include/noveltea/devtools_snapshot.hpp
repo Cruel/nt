@@ -24,6 +24,7 @@ struct RuntimeDebugSnapshot {
     core::Diagnostics diagnostics;
     bool preview_running = false;
     std::optional<RuntimeDeferredVideoWait> deferred_video_wait;
+    std::vector<std::string> simulated_videos;
 };
 
 struct DevtoolsHostSnapshot {

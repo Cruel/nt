@@ -3878,3 +3878,192 @@ TEST_CASE("CinematicVideoPlaybackHost coordinates picture, audio, subtitles, fra
     executor.begin_shutdown();
     (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
 }
+
+TEST_CASE("placeholder cinematic matches authored timing and upgrades mid-playback without "
+          "duplicate markers",
+          "[cinematic][placeholder][runtime]")
+{
+    const std::string video_hash(64, 'a');
+    const std::string video_path = "assets/.prepared-media/" + video_hash + "/opaque.webm";
+    const auto fixture = std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json";
+    std::ifstream input(fixture);
+    REQUIRE(input.good());
+    auto document =
+        noveltea::core::json_access::parse(std::string(std::istreambuf_iterator<char>(input), {}))
+            .value();
+    document["resources"]["assets"].push_back(jsoncons::json::object(
+        {{"id", "movie-sim"},
+         {"kind", "video"},
+         {"path", "assets/video/sim.mp4"},
+         {"aliases", jsoncons::json::array()},
+         {"cinematic", true},
+         {"markers",
+          jsoncons::json::array({jsoncons::json::object({{"id", "intro"}, {"timeMs", 150}}),
+                                 jsoncons::json::object({{"id", "mid"}, {"timeMs", 300}})})}}));
+
+    auto decoded_project = core::decode_compiled_project(document, fixture.string());
+    REQUIRE(decoded_project.has_value());
+
+    jsoncons::json entries =
+        jsoncons::json::array({jsoncons::json::object({{"path", "game"}, {"size", 10}})});
+    for (const auto& asset : decoded_project.value().assets()) {
+        if (asset.kind == core::compiled::AssetKind::Video)
+            continue;
+        entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 8}}));
+    }
+    jsoncons::json manifest_json = jsoncons::json::object({
+        {"format", "noveltea.runtime-package"},
+        {"runtime_api_version", core::player_runtime_api_version},
+        {"kind", "runtime"},
+        {"created_by", "cinematic-placeholder-test"},
+        {"project",
+         jsoncons::json::object({{"name", decoded_project.value().identity().name},
+                                 {"version", decoded_project.value().identity().version}})},
+        {"display",
+         jsoncons::json::object(
+             {{"reference_resolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+              {"world_raster_policy", "capped"},
+              {"bar_color", "#000000"}})},
+        {"accessibility",
+         jsoncons::json::object(
+             {{"ui_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
+              {"text_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}})},
+        {"shader_variants", jsoncons::json::array()},
+        {"entries", std::move(entries)},
+    });
+    auto manifest = core::decode_runtime_package_manifest(manifest_json);
+    REQUIRE(manifest.has_value());
+    std::vector<core::RuntimePackageFile> inventory;
+    for (const auto& entry : manifest.value().entries)
+        inventory.push_back({entry.path, entry.size, std::nullopt});
+
+    auto package = core::assemble_compiled_package(
+        std::move(decoded_project).value(), std::move(manifest).value(), std::nullopt,
+        std::move(inventory), {},
+        core::AssembleCompiledPackageOptions{.allow_deferred_videos = true});
+    INFO((package ? std::string{}
+                  : package.error().front().code + ": " + package.error().front().message));
+    REQUIRE(package.has_value());
+
+    const auto movie_id = core::AssetId::create("movie-sim").value();
+    REQUIRE(package.value().install_placeholder_video({.asset = movie_id,
+                                                       .width = 160,
+                                                       .height = 90,
+                                                       .duration_ms = 500,
+                                                       .samples = {{.duration_ms = 100},
+                                                                   {.duration_ms = 100},
+                                                                   {.duration_ms = 100},
+                                                                   {.duration_ms = 100},
+                                                                   {.duration_ms = 100}}}));
+
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = std::make_unique<FakeAudioBackend>();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    FakeCinematicTextureLoader texture_loader;
+    assets.bind_texture_loader(&texture_loader);
+
+    jobs::InlineJobExecutor executor;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 64 * 1024 * 1024,
+        .prepared_cpu_bytes = 64 * 1024 * 1024,
+        .gpu_bytes = 64 * 1024 * 1024,
+        .audio_bytes = 64 * 1024 * 1024,
+        .temporary_bytes = 64 * 1024 * 1024,
+    });
+    REQUIRE(assets.configure_async_requests(executor, residency));
+
+    assets::MandatoryAssetGate gate(assets);
+    REQUIRE(gate.bind_package_on_owner(package.value(), "glsl-330",
+                                       assets.source_generation_on_owner(), "en"));
+    ProjectAudioAssetResolver resolver;
+    resolver.install(package.value().project());
+    RuntimeAudioAdapter runtime_audio(audio, resolver, assets);
+    CinematicVideoPlaybackHost host(assets, audio, runtime_audio, [&]() {
+        return CinematicVideoPlaybackHost::PackageContext{&package.value(), "en"};
+    });
+    RuntimePresentationBridge bridge(runtime_audio);
+    bridge.bind_mandatory_asset_gate(&gate);
+    bridge.bind_cinematic_video_host(&host);
+
+    auto state = core::SessionState::create(package.value().project());
+    REQUIRE(state.has_value());
+    const auto flow_owner = core::flow_frame_id(state.value().flow_stack().back());
+    const auto scene_owner = core::PresentationOwner{
+        core::ScenePresentationOwner{flow_owner, core::SceneId::create("opening").value()}};
+    core::RuntimePresentationSnapshot initial;
+    initial.revision = core::PresentationSnapshotRevision::from_number(1);
+    REQUIRE(bridge.reconcile_snapshot(initial));
+    REQUIRE(executor.run_until_idle(32));
+    REQUIRE(bridge.flush().diagnostics.empty());
+
+    const auto op = core::PresentationOperationId::from_number(77);
+    auto snap = initial;
+    snap.revision = core::PresentationSnapshotRevision::from_number(2);
+    REQUIRE(bridge.reconcile_operation_snapshot(snap, op));
+    REQUIRE(bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
+        .common = {.id = op,
+                   .duration = std::chrono::milliseconds{500},
+                   .skippable = true,
+                   .revisions = {initial.revision, snap.revision}},
+        .owner = scene_owner,
+        .video = movie_id,
+        .background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause}}));
+    REQUIRE(executor.run_until_idle(32));
+    CHECK(bridge.flush().diagnostics.empty());
+    CHECK(host.is_placeholder(op));
+
+    // Advance past first marker (150 ms) under placeholder simulation.
+    host.advance(200.0, false);
+    CHECK(host.position_ms(op).value() == Catch::Approx(200.0));
+    CHECK(host.master_clock(op) == core::CinematicMasterClock::Gameplay);
+
+    // Mismatched real video duration is rejected without corrupting simulation.
+    core::PreparedVideo mismatched_real{
+        .asset = movie_id,
+        .content_hash = video_hash,
+        .browser_video = {.path = video_path, .width = 160, .height = 90},
+        .samples = {{.duration_ms = 200}},
+    };
+    const assets::TextureAssetRequest fallback_req{.path = "",
+                                                   .sampler = MaterialTextureSampler::ClampLinear};
+    const auto* fallback_lease =
+        assets.leased_texture_on_owner(fallback_req, assets::AssetLeaseLookupScope::Runtime);
+    REQUIRE(fallback_lease != nullptr);
+    auto bad_upgrade = host.upgrade_placeholder_video(movie_id, mismatched_real, *fallback_lease);
+    REQUIRE_FALSE(bad_upgrade.has_value());
+    CHECK(bad_upgrade.error().front().code == "presentation.placeholder_upgrade_duration_mismatch");
+    CHECK(host.is_placeholder(op));
+    CHECK(host.position_ms(op).value() == Catch::Approx(200.0));
+
+    // Matching real video upgrades in place, preserving position and completing at 500 ms.
+    core::PreparedVideo matching_real{
+        .asset = movie_id,
+        .content_hash = video_hash,
+        .browser_video = {.path = video_path, .width = 160, .height = 90},
+        .samples = {{.duration_ms = 100},
+                    {.duration_ms = 100},
+                    {.duration_ms = 100},
+                    {.duration_ms = 100},
+                    {.duration_ms = 100}},
+    };
+    REQUIRE(host.upgrade_placeholder_video(movie_id, matching_real, *fallback_lease).has_value());
+    CHECK_FALSE(host.is_placeholder(op));
+    CHECK(host.position_ms(op).value() == Catch::Approx(200.0));
+
+    host.advance(300.0, false);
+    const auto terminals = host.take_terminals();
+    REQUIRE(terminals.size() == 1);
+    CHECK(terminals.front().operation == op);
+    CHECK(terminals.front().outcome == PlaybackWaitOutcomeKind::Completed);
+
+    host.reset();
+    executor.begin_shutdown();
+    (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
+}

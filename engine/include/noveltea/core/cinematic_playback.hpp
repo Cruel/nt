@@ -185,6 +185,7 @@ public:
     void seek(double target_ms) noexcept;
     [[nodiscard]] bool seek_clip(double clip_ms) noexcept;
     void mark_audio_seek_settled() noexcept;
+    void attach_audio(std::optional<std::uint64_t> audio_duration_ms) noexcept;
 
     [[nodiscard]] CinematicSyncDirective advance(double gameplay_dt_ms,
                                                  const CinematicAudioObservation& audio);

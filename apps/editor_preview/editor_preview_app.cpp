@@ -844,6 +844,12 @@ EMSCRIPTEN_KEEPALIVE int noveltea_runtime_install_prepared_video(const char* pay
     return preview && payload_json && preview->install_prepared_video(payload_json) ? 1 : 0;
 }
 
+EMSCRIPTEN_KEEPALIVE int noveltea_runtime_install_placeholder_video(const char* payload_json)
+{
+    auto* preview = preview_controller();
+    return preview && payload_json && preview->install_placeholder_video(payload_json) ? 1 : 0;
+}
+
 EMSCRIPTEN_KEEPALIVE int noveltea_runtime_reset()
 {
     auto* preview = preview_controller();

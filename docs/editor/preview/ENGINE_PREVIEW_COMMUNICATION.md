@@ -260,6 +260,7 @@ Editor to preview:
 - `runtime-reset`
 - `runtime-load-compiled-project`
 - `runtime-install-prepared-video`
+- `runtime-install-placeholder-video`
 - `runtime-start`
 - `runtime-stop`
 - `runtime-step`
@@ -724,6 +725,26 @@ If a demanded clip
 is cancelled or failed, Play offers inline recovery (**Resume preparation** /
 **Retry preparation**, **Open Background Tasks**, **Reset Play**) while keeping
 Stage editing independent.
+
+Testers can independently switch Play's pending-video mode from the default
+**Wait when needed** to **Use placeholders** without changing **Editor quality**
+or **Export quality**. In **Use placeholders** mode, only unavailable videos are
+simulated; ready cached clips always install real media via
+`runtime-install-prepared-video`. Before sending
+`runtime-install-placeholder-video` with the exact
+`(sessionGeneration, waitGeneration)` fence, the editor probes verified timing
+metadata (`sampleTimesMs`, `endpointMs`) and validates authored markers and
+trims. Missing timing or invalid markers/trims surface an explicit
+`simulation-unavailable` diagnostic with recovery actions rather than inventing
+a fallback duration. Active simulated clips are listed in `simulatedVideos` on
+`runtime-debug-snapshot` and indicated non-blockingly so the Stage remains
+usable. When real media finishes preparing mid-simulation, Play promotes it via
+`runtime-install-prepared-video`, clearing the placeholder entry while
+preserving Stage/cinematic position, controls, and emitted markers without
+duplicate cues. Placeholder simulation is strictly editor-only: non-deferred
+packages and exports unconditionally reject `install_placeholder_video`, and
+placeholders are never stored in `PreparedMediaCatalog` or delivered as runtime
+media.
 
 The renderer-side `PreviewManager` owns preview session records, bounded entity
 preview requests, manager diagnostics, replay state, and thumbnail request/cache

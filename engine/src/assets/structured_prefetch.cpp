@@ -252,6 +252,7 @@ struct StructuredAssetDependencyIndex::Impl {
     std::unordered_map<core::AssetId, const core::compiled::AssetResource*> assets;
     std::unordered_map<core::AnimationId, const core::compiled::AnimationResource*> animations;
     std::unordered_map<core::AssetId, const core::PreparedVideo*> prepared_videos;
+    std::unordered_map<core::AssetId, const core::PlaceholderVideo*> placeholder_videos;
     std::unordered_map<core::LayoutId, const core::compiled::LayoutResource*> layouts;
     std::unordered_map<core::CharacterId, const core::compiled::CharacterDefinition*> characters;
     std::unordered_map<core::RoomId, const core::compiled::RoomDefinition*> rooms;
@@ -438,20 +439,32 @@ struct StructuredAssetDependencyIndex::Impl {
         }
         if (const auto* video = std::get_if<core::compiled::VideoVisual>(&visual)) {
             const auto* asset = find_asset(video->video);
-            const auto found = prepared_videos.find(asset ? asset->id : video->video);
-            if (found == prepared_videos.end() && allow_deferred_videos) {
-                output.add_deferred_video(asset ? asset->id : video->video);
+            const core::AssetId physical_id = asset ? asset->id : video->video;
+            const auto found = prepared_videos.find(physical_id);
+            const auto placeholder = found == prepared_videos.end() && allow_deferred_videos
+                                         ? placeholder_videos.find(physical_id)
+                                         : placeholder_videos.end();
+            if (found == prepared_videos.end() && placeholder == placeholder_videos.end() &&
+                allow_deferred_videos) {
+                output.add_deferred_video(physical_id);
                 return;
             }
-            const auto resolved = found == prepared_videos.end()
-                                      ? std::nullopt
-                                      : core::resolve_direct_video_motion(*found->second, *video);
+            const auto resolved = found != prepared_videos.end()
+                                      ? core::resolve_direct_video_motion(*found->second, *video)
+                                      : (placeholder != placeholder_videos.end()
+                                             ? core::resolve_direct_placeholder_video_motion(
+                                                   *placeholder->second, *video)
+                                             : std::nullopt);
             if (!resolved || resolved->frames.empty()) {
                 add_diagnostic(collection_diagnostics, "assets.prefetch_invalid_video_policy",
                                std::string(context) + " requires a playable prepared video");
                 return;
             }
-            auto request = prepared_video_texture_request(*resolved, 0);
+            TextureAssetRequest request =
+                resolved->is_placeholder
+                    ? TextureAssetRequest{.path = "",
+                                          .sampler = MaterialTextureSampler::ClampLinear}
+                    : prepared_video_texture_request(*resolved, 0);
             const auto cache_key = make_texture_cache_key(request, source_generation);
             output.add({.request = std::move(request), .cache_key = cache_key});
             return;
@@ -485,7 +498,10 @@ struct StructuredAssetDependencyIndex::Impl {
             const auto* resolved_asset = find_asset(*motion->video);
             const core::AssetId& physical_id = resolved_asset ? resolved_asset->id : *motion->video;
             const auto prepared = prepared_videos.find(physical_id);
-            if (prepared == prepared_videos.end()) {
+            const auto placeholder = prepared == prepared_videos.end() && allow_deferred_videos
+                                         ? placeholder_videos.find(physical_id)
+                                         : placeholder_videos.end();
+            if (prepared == prepared_videos.end() && placeholder == placeholder_videos.end()) {
                 if (allow_deferred_videos) {
                     output.add_deferred_video(physical_id);
                     return;
@@ -495,8 +511,12 @@ struct StructuredAssetDependencyIndex::Impl {
                     std::string(context) + " references a video Animation without prepared media");
                 return;
             }
-            const auto resolved = core::resolve_prepared_video_motion(
-                *prepared->second, motion->source_range, motion->frame_sampling);
+            const auto resolved =
+                prepared != prepared_videos.end()
+                    ? core::resolve_prepared_video_motion(*prepared->second, motion->source_range,
+                                                          motion->frame_sampling)
+                    : core::resolve_placeholder_video_motion(
+                          *placeholder->second, motion->source_range, motion->frame_sampling);
             const auto duration =
                 resolved ? core::prepared_video_duration_ms(*resolved) : std::nullopt;
             const auto initial =
@@ -512,8 +532,12 @@ struct StructuredAssetDependencyIndex::Impl {
                 return;
             }
             // Publication needs one drawable seed; subsequent decoding follows requested time.
-            auto request = prepared_video_texture_request(
-                *resolved, core::prepared_video_frame_at(*resolved, *initial));
+            TextureAssetRequest request =
+                resolved->is_placeholder
+                    ? TextureAssetRequest{.path = "",
+                                          .sampler = MaterialTextureSampler::ClampLinear}
+                    : prepared_video_texture_request(
+                          *resolved, core::prepared_video_frame_at(*resolved, *initial));
             const auto cache_key = make_texture_cache_key(request, source_generation);
             output.add({.request = std::move(request), .cache_key = cache_key});
             return;
@@ -1092,6 +1116,10 @@ StructuredAssetDependencyIndex StructuredAssetDependencyIndex::build(
         impl->animations.emplace(animation.id, &animation);
     for (const auto& prepared : package.prepared_media().videos)
         impl->prepared_videos.emplace(prepared.asset, &prepared);
+    if (impl->allow_deferred_videos) {
+        for (const auto& placeholder : package.placeholder_videos())
+            impl->placeholder_videos.emplace(placeholder.asset, &placeholder);
+    }
     for (const auto& layout : project.layouts()) {
         const auto* registered = package.resources().find_layout(layout.id);
         if (registered != nullptr) {

@@ -283,6 +283,17 @@ void CinematicPlaybackController::mark_audio_seek_settled() noexcept
     m_waiting_audio_seek = false;
 }
 
+void CinematicPlaybackController::attach_audio(
+    std::optional<std::uint64_t> audio_duration_ms) noexcept
+{
+    m_has_audio = true;
+    m_audio_duration_ms = audio_duration_ms;
+    // Seek real audio to the current visual playhead without jumping playback
+    // or resetting already-emitted markers.
+    if (audio_audible_at_normal_speed() && !m_completed)
+        m_audio_needs_seek = true;
+}
+
 void CinematicPlaybackController::collect_crossed_markers(double previous_ms, double current_ms,
                                                           std::vector<std::size_t>& out)
 {

@@ -204,7 +204,8 @@ published_checkpoint(const runtime::RuntimePublication& publication)
 jsoncons::json encode_preview_debug_snapshot(
     const runtime::RuntimePublication& publication, const core::Diagnostics& diagnostics,
     bool preview_running,
-    const std::optional<devtools::RuntimeDeferredVideoWait>& deferred_video_wait = std::nullopt)
+    const std::optional<devtools::RuntimeDeferredVideoWait>& deferred_video_wait = std::nullopt,
+    const std::vector<std::string>& simulated_videos = {})
 {
     const auto& view = publication.gameplay_ui;
     const auto& presentation = publication.presentation;
@@ -495,6 +496,12 @@ jsoncons::json encode_preview_debug_snapshot(
              {"waitGeneration", std::to_string(deferred_video_wait->wait_generation)},
              {"assetIds", std::move(asset_ids)}});
     }
+    if (!simulated_videos.empty()) {
+        jsoncons::json simulated = jsoncons::json::array();
+        for (const auto& id : simulated_videos)
+            simulated.push_back(id);
+        snapshot["simulatedVideos"] = std::move(simulated);
+    }
 
     return snapshot;
 }
@@ -552,6 +559,83 @@ bool RuntimePreviewController::install_prepared_video(std::string_view payload_j
     }
     return m_preview_host->install_prepared_video(std::move(decoded.value_if()->videos.front()),
                                                   *session_gen, *wait_gen);
+}
+
+bool RuntimePreviewController::install_placeholder_video(std::string_view payload_json)
+{
+    const auto fail = [&](std::string code, std::string message) {
+        m_preview_host->report_diagnostics(
+            {{.code = std::move(code), .message = std::move(message)}});
+        return false;
+    };
+    const auto parsed = core::json_access::parse(payload_json);
+    if (!parsed || !parsed->is_object() || !parsed->contains("sessionGeneration") ||
+        !parsed->contains("waitGeneration") || !parsed->contains("placeholderVideo") ||
+        !parsed->at("sessionGeneration").is_string() || !parsed->at("waitGeneration").is_string() ||
+        !parsed->at("placeholderVideo").is_object()) {
+        return fail("preview.placeholder_video_invalid_payload",
+                    "Invalid placeholder video install payload.");
+    }
+    const auto parse_u64 = [](std::string_view text) -> std::optional<std::uint64_t> {
+        std::uint64_t value = 0;
+        const auto res = std::from_chars(text.data(), text.data() + text.size(), value);
+        if (res.ec != std::errc{} || res.ptr != text.data() + text.size())
+            return std::nullopt;
+        return value;
+    };
+    const auto session_gen = parse_u64(parsed->at("sessionGeneration").as_string_view());
+    const auto wait_gen = parse_u64(parsed->at("waitGeneration").as_string_view());
+    if (!session_gen || !wait_gen) {
+        return fail("preview.placeholder_video_invalid_generation",
+                    "Invalid placeholder video generation token.");
+    }
+    const auto& pv = parsed->at("placeholderVideo");
+    if (!pv.contains("assetId") || !pv.at("assetId").is_string() || !pv.contains("durationMs") ||
+        !pv.at("durationMs").is_uint64() || !pv.contains("width") || !pv.at("width").is_uint64() ||
+        !pv.contains("height") || !pv.at("height").is_uint64() || !pv.contains("samples") ||
+        !pv.at("samples").is_array()) {
+        return fail("preview.placeholder_video_invalid_payload",
+                    "Placeholder video requires verified assetId, durationMs, dimensions, and "
+                    "samples.");
+    }
+    const auto asset_id = core::AssetId::create(std::string(pv.at("assetId").as_string_view()));
+    if (!asset_id) {
+        return fail("preview.placeholder_video_invalid_payload",
+                    "Placeholder video assetId is invalid.");
+    }
+    const auto width = pv.at("width").as<std::uint64_t>();
+    const auto height = pv.at("height").as<std::uint64_t>();
+    if (width == 0 || height == 0 || width > 8192 || height > 8192) {
+        return fail("preview.placeholder_video_invalid_payload",
+                    "Placeholder video dimensions are out of bounds.");
+    }
+    std::vector<core::PreparedVideoSample> samples;
+    for (const auto& entry : pv.at("samples").array_range()) {
+        if (!entry.is_object() || !entry.contains("durationMs") ||
+            !entry.at("durationMs").is_uint64()) {
+            return fail("preview.placeholder_video_invalid_payload",
+                        "Placeholder video sample durations must be positive integers.");
+        }
+        const auto dur = entry.at("durationMs").as<std::uint64_t>();
+        if (dur == 0) {
+            return fail("preview.placeholder_video_invalid_payload",
+                        "Placeholder video sample duration must be positive.");
+        }
+        samples.push_back({.duration_ms = dur});
+    }
+    std::optional<std::string> source_revision;
+    if (pv.contains("sourceRevision") && pv.at("sourceRevision").is_string())
+        source_revision = std::string(pv.at("sourceRevision").as_string_view());
+    core::PlaceholderVideo placeholder{
+        .asset = std::move(*asset_id.value_if()),
+        .width = static_cast<std::uint16_t>(width),
+        .height = static_cast<std::uint16_t>(height),
+        .duration_ms = pv.at("durationMs").as<std::uint64_t>(),
+        .samples = std::move(samples),
+        .source_revision = std::move(source_revision),
+    };
+    return m_preview_host->install_placeholder_video(std::move(placeholder), *session_gen,
+                                                     *wait_gen);
 }
 
 bool RuntimePreviewController::reset() { return m_preview_host->reset(); }
@@ -883,18 +967,24 @@ std::optional<devtools::RuntimeDebugSnapshot> RuntimePreviewController::debug_sn
             wait.asset_ids.push_back(id.text());
         deferred_wait = std::move(wait);
     }
+    std::vector<std::string> simulated_ids;
+    const auto simulated = m_preview_host->simulated_videos();
+    simulated_ids.reserve(simulated.size());
+    for (const auto& id : simulated)
+        simulated_ids.push_back(id.text());
     return devtools::RuntimeDebugSnapshot{.publication = *publication,
                                           .diagnostics = std::move(diagnostics),
                                           .preview_running = m_preview_host->preview_running(),
-                                          .deferred_video_wait = std::move(deferred_wait)};
+                                          .deferred_video_wait = std::move(deferred_wait),
+                                          .simulated_videos = std::move(simulated_ids)};
 }
 
 std::string
 RuntimePreviewController::encode_debug_snapshot(const devtools::RuntimeDebugSnapshot& snapshot)
 {
-    return core::json_access::dump(
-        encode_preview_debug_snapshot(snapshot.publication, snapshot.diagnostics,
-                                      snapshot.preview_running, snapshot.deferred_video_wait));
+    return core::json_access::dump(encode_preview_debug_snapshot(
+        snapshot.publication, snapshot.diagnostics, snapshot.preview_running,
+        snapshot.deferred_video_wait, snapshot.simulated_videos));
 }
 
 std::string RuntimePreviewController::debug_snapshot() const

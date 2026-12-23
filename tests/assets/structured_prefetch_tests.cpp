@@ -1036,7 +1036,7 @@ public:
     {
         requests.push_back(request);
         m_recorder.calls.push_back("texture:" + request.path);
-        if (request.path == rejected_path ||
+        if ((!rejected_path.empty() && request.path == rejected_path) ||
             (rejected_video_time_ms && request.video_sample &&
              request.video_sample->time_ms == *rejected_video_time_ms))
             return {};
@@ -1655,6 +1655,58 @@ TEST_CASE("Play waits only for the demanded localized video and cancels stale wa
     REQUIRE(resumed);
     REQUIRE(resumed->commit_on_owner(false));
     CHECK_FALSE(gate.take_ready_transaction_on_owner());
+    gate.clear_package_on_owner();
+}
+
+TEST_CASE("placeholder video satisfies deferred gate with fallback texture and clears on real "
+          "media install",
+          "[assets][structured-prefetch][video][placeholder]")
+{
+    PlannerFixture fixture;
+    MaterialDefinition material;
+    material.role = ShaderRole::Engine2D;
+    fixture.materials.definition = &material;
+    auto package = video_animation_collector_package(true);
+    assets::MandatoryAssetGate gate(fixture.manager);
+    REQUIRE(gate.bind_package_on_owner(package, "glsl-330",
+                                       fixture.manager.source_generation_on_owner()));
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
+    mount_asset_stage(snapshot, {sprite_node(id<core::StageNodeId>("video"),
+                                             core::compiled::AnimationVisual{
+                                                 id<core::AnimationId>("video-loop"), std::nullopt},
+                                             id<core::MaterialId>("sprite-material"))});
+    const auto asset = id<core::AssetId>("video-en");
+    REQUIRE(gate.begin_on_owner(snapshot).disposition ==
+            assets::MandatoryAssetGateDisposition::Pending);
+    REQUIRE(gate.deferred_videos_on_owner() == std::vector{asset});
+
+    auto ready = video_animation_collector_package();
+    const auto* real_video = ready.prepared_media().find_video(asset);
+    REQUIRE(real_video != nullptr);
+    const auto real_duration = core::prepared_video_duration_ms(*real_video);
+    REQUIRE(real_duration.has_value());
+
+    REQUIRE(package.install_placeholder_video({.asset = asset,
+                                               .width = real_video->browser_video.width,
+                                               .height = real_video->browser_video.height,
+                                               .duration_ms = *real_duration,
+                                               .samples = real_video->samples}));
+    auto notified = gate.notify_placeholder_video_installed_on_owner(asset);
+    INFO((notified ? std::string{} : notified.error().code + ": " + notified.error().message));
+    REQUIRE(notified);
+    CHECK(gate.deferred_videos_on_owner().empty());
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+    auto tx = gate.take_ready_transaction_on_owner();
+    REQUIRE(tx);
+    REQUIRE(tx->commit_on_owner(false));
+
+    // Upgrading to real media clears placeholder simulation cleanly.
+    REQUIRE(package.install_prepared_video(*real_video));
+    CHECK(package.find_placeholder_video(asset) == nullptr);
+    REQUIRE(gate.notify_prepared_video_installed_on_owner(asset));
+    CHECK(gate.deferred_videos_on_owner().empty());
     gate.clear_package_on_owner();
 }
 

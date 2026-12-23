@@ -183,6 +183,8 @@ public:
     [[nodiscard]] std::uint64_t deferred_video_wait_generation() const noexcept;
     [[nodiscard]] core::DiagnosticResult<void>
     notify_prepared_video_installed(const core::AssetId& asset_id) noexcept;
+    [[nodiscard]] core::DiagnosticResult<void>
+    notify_placeholder_video_installed(const core::AssetId& asset_id) noexcept;
 
     [[nodiscard]] const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept override
