@@ -1964,7 +1964,9 @@ jobs:
   production-host-cli-macos:
     name: Production host CLI build (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    # Pull requests restore no compiler cache until a master push saves one, and a cold
+    # build on the three-core runner can take longer than 90 minutes.
+    timeout-minutes: 150
     outputs:
       cli-id: ${{ steps.cli-candidate.outputs.artifact-id }}
     env:
