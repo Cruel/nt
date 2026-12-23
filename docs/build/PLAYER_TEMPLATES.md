@@ -17,7 +17,8 @@ This document covers what a template targets, contains and must prove. Making an
 
 Any host can assemble the desktop and Web exports. These steps need a particular host:
 
-- macOS: signing, notarization and DMG
+- macOS: signing, notarization and DMG. `<Name>-export-manifest.json` sits beside the app, because changing a
+  file inside it after signing breaks the signature.
 - Linux: AppImage, using an installed `appimagetool` or `NOVELTEA_LINUX_APPIMAGE_TOOL`
 - Windows: running the exported player
 - Android APK and AAB: a JDK, the Android SDK and Gradle, on any host

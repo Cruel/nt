@@ -15,7 +15,7 @@ Does not own:
 - **The player app and SDL layer:** `apps/player/` and `engine/src/platform/`; see
   [architecture](../architecture/OVERVIEW.md).
 - **The page the editor uses for previews:**
-  [preview communication](../editor/preview/ENGINE_PREVIEW_COMMUNICATION.md).
+  [previews](../editor/preview/OVERVIEW.md).
 - **Presets, dependencies and CI:** [build](OVERVIEW.md).
 
 ## How it works
