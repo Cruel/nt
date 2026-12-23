@@ -18,7 +18,7 @@ positive/negative catalogs, diagnostics/locations, bounded typed state,
 deterministic Context Manifest selection, stage readiness and Milestone handoff
 selection, status-scoped evidence and read-only filesystem behavior. Its generated expectations need no
 Node or sibling checkout at test time. See
-[the contract refresh procedure](../../docs/editor/NARRATIVE_CLI.md#one-upstream-contract-reproducible-native-distribution).
+[the contract refresh procedure](../../docs/editor/NARRATIVE_CLI.md#updating-the-story-contract).
 Run it alone with `ctest --test-dir build/linux-debug -R '^native_cli_narrative$' --output-on-failure`.
 `narrative_metrics.py` covers optional typed planning metadata, canonical
 duration estimates, malformed values, simple route totals, missing-data

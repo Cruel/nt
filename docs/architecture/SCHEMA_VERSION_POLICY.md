@@ -56,7 +56,7 @@ version and exact pinned contract rather than receiving a parallel engine schema
 The narrative Story catalog is the explicitly approved #526 exception: experimental
 `schema: '0.1'`, owned by `Cruel/noveltea-skills`, consumed through generated native
 inputs. Its in-place/current-only policy remains upstream-owned; see
-[distribution and verification](../editor/NARRATIVE_CLI.md#one-upstream-contract-reproducible-native-distribution).
+[distribution and verification](../editor/NARRATIVE_CLI.md#updating-the-story-contract).
 The NovelTea-owned development/version-1 rule above does not rename or bump this
 external contract.
 

@@ -74,7 +74,7 @@ or a certificate of VN production feasibility. The read-only
 indexes the saved engine-owned references by Story ID and reports unverified
 claims, missing/duplicate links, and separate authored Test evidence without
 promoting mapping metadata into gameplay authority. See
-[the narrative CLI reference](../editor/NARRATIVE_CLI.md#native-story-to-project-implementation-coverage-530).
+[the narrative CLI reference](../editor/NARRATIVE_CLI.md#implementation-coverage).
 
 ## Startup and Settings
 
