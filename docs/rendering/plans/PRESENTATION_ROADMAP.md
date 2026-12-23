@@ -277,7 +277,7 @@ Tracked here so nothing from the archived roadmap or adjacent discussions is los
 - **Screen-reader integration & image alt text:** Backend-neutral announcement stream, image alt text metadata, Web ARIA live region, and native OS accessibility bridges (AT-SPI, UIA, NSAccessibility, Android TalkBack).
 - **Planar walkable-region / 2D-XZ collision slide helpers** (deferred from Phase 4).
 - **Diegetic in-world `Render Surface` interactive `Stage Activity` input forwarding** and bare `Composition` activity launches (deferred from Phase 4).
-- **Built-in system Layout visual shell redesign** (tracked in `docs/ui/BUILT_IN_LAYOUT_AUDIT.md`).
+- **Built-in system Layout visual shell redesign** (tracked in `docs/archive/reports/BUILT_IN_LAYOUT_AUDIT.md`).
 - **Tracked engineering follow-ups:** `#817` (compiler parity discrepancy), `#839` (procedural test consolidation), `#840` (60 FPS VRM spring headroom).
 
 <!-- not-in-repo: tests/projects/compositing-deformation-reference renderer_webgpu.cpp -->

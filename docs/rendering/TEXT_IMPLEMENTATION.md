@@ -32,8 +32,8 @@ Does not own:
 6. **Draw.** `BgfxTextRenderer` rasterizes missing glyphs into the atlas and draws one batch per atlas
    page, Material and style.
 
-`nt-active-text` in a Layout only reserves a box and receives clicks. `Engine::render()` draws the
-glyphs after RmlUi has finished, so ActiveText appears above Layouts.
+`nt-active-text` in a Layout only reserves a box and receives clicks. `Renderer::draw_active_text()` draws
+the glyphs in their own bgfx view, above Game UI Layouts and below menus and modals.
 
 Stage Text joins at step 4. `resolve_stage_text()` in `world_presentation.cpp` prepares it, and
 `stage_text_paint()` in `stage_canvas_realizer.cpp` samples its reveal and opacity.

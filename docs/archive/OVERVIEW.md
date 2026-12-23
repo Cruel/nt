@@ -26,6 +26,8 @@
 - `docs/archive/plans/ACTIVE_TEXT_FONT_RESOLVER_IMPLEMENTATION_PLAN.md` and
   `docs/archive/plans/TEXT_FONT_STYLE_PLAN.md` are the finished font family and synthetic style plans.
   Current rules are in `docs/rendering/FONTS_AND_GLYPHS.md`.
+- `docs/archive/reports/BUILT_IN_LAYOUT_AUDIT.md` is the audit of the built-in system Layouts and its
+  proposed menu redesigns. Current rules are in `docs/ui/RMLUI_RUNTIME_UI.md`.
 - `docs/archive/reports/NATIVE_CLI_CUTOVER_HISTORY.md` preserves the retired
   ScriptC/QuickJS host, partial native candidate, staged #474 cutover evidence
   and old cache/daemon contracts. The active command reference is

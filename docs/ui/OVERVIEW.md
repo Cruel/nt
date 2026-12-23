@@ -9,8 +9,6 @@ Use this entrypoint before changing RmlUi runtime UI behavior, authored layouts,
 - `docs/ui/RMLUI_DATA_MODEL_CONTRACT.md` is the authoritative authored-RML contract for the shared
   `noveltea` data model, exact projected fields and callbacks, and the remaining ActiveText/Map
   component exceptions.
-- `docs/ui/BUILT_IN_LAYOUT_AUDIT.md` records the built-in system Layout audit, the completed game-HUD
-  replacement, asset URL rules, and the remaining menu redesign units.
 - `docs/ui/RMLUI_RUNTIME_UI.md` describes RuntimeUI publication/action ownership, asset lookup,
   authored event handling, visual assets, encoded namespace paths, DPI/layout, template resolution,
   and document lifecycle.
