@@ -1,6 +1,6 @@
 # Model Foundation Specification
 
-**Status:** Implemented and accepted by maintainer (2026-12-13; `Cruel/nt#777`, tickets `#778`–`#786`). Dedicated local certification gates passed; closure does not attest a passing CI revision. See the [certification ledger](../../architecture/certifications/model-foundation-certification.md) for exact evidence and remaining CI-owned verification.
+**Status:** Implemented and accepted by maintainer (2026-12-13; `Cruel/nt#777`, tickets `#778`–`#786`). Dedicated local certification gates passed; closure does not attest a passing CI revision. See the [certification ledger](../reports/model-foundation-certification.md) for exact evidence and remaining CI-owned verification.
 **Roadmap track:** Parallel 3D & Rich-Media Track — first delivery boundary (`3DA` in [SPATIAL_PRESENTATION_ROADMAP.md](SPATIAL_PRESENTATION_ROADMAP.md#spec-3da--model-foundation)).
 **Related rationale & research:** [ADR 0013](../../adr/0013-prepared-models-and-animation-evaluators.md) · [MODEL_FORMAT_RESEARCH.md](MODEL_FORMAT_RESEARCH.md).
 

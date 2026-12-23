@@ -37,6 +37,8 @@ Decisions: [ADR 0013](../adr/0013-prepared-models-and-animation-evaluators.md) (
 - Every converted clip is compared with glTF interpolation, and preparation fails if it drifts too far.
 - Loaders reject malformed counts, offsets and versions, and truncated data, before allocating or
   calling Ozz. A matching hash is not proof that the data is valid.
+- Morph weights belong to a Node and a target, not to the mesh. Two Nodes that share a mesh keep their own
+  defaults, bindings and animation.
 - Preparation keeps the exact list of channels each clip writes. Without it, the rest values Ozz fills
   in would erase other motion.
 - Images read on the CPU, such as Input Region masks, keep their exact dimensions and readable pixels.

@@ -116,7 +116,8 @@ Stage Controllers follow [ADR 0010](../adr/0010-stage-controllers-and-activities
 - Kind and shadow settings are fixed at authoring time. `enabled`, colors, intensity, range and cone
   angles can change. `set-stage-light` patches merge into a saved override; an empty patch clears it.
   Controller patches are not saved unless committed.
-- Blended geometry never casts a shadow. Unlit model slots neither cast nor receive.
+- Blended geometry never casts a shadow. Asking for one is an error on a Mesh, and the warning
+  `spatial.blend_model_shadow_ignored` on a Model. Unlit model slots neither cast nor receive.
 
 Shading and material rules are in [ADR 0015](../adr/0015-world3d-lighting-materials-and-shadows.md) and
 [Shader](../engine/SHADER.md).

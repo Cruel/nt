@@ -126,8 +126,9 @@ every draw, so a texture from an earlier draw cannot leak in. See [Shader](../en
 ## Model deformation
 
 `RenderHost` prepares joint matrices and morphs once, before the World passes, and cameras and shadows
-share them. Morph buffers are separate for each Stage revision and geometry, so a reused GPU handle
-cannot show old data. Rigid models keep fixed buffers. The rest is in [Models](MODELS.md).
+share them. A morph buffer belongs to one occurrence, Node and geometry, and is reused when the Stage
+revision changes. Never overwrite a buffer that was already used in the same frame, because the other end of
+a transition or another camera may still draw from it. Rigid models keep fixed buffers. The rest is in [Models](MODELS.md).
 
 ## UI and text
 

@@ -56,5 +56,5 @@ samples, gameplay/unscaled clock values, package identities, and smoke logs.
 Its schedules must be verified on the built player before claiming six-axis
 certification.
 
-See the [certification ledger](../../../docs/architecture/certifications/lighting-materials-certification.md)
+See the [certification ledger](../../../docs/archive/reports/lighting-materials-certification.md)
 for the current gate status.

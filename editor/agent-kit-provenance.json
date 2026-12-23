@@ -266,19 +266,19 @@
         },
         {
           "input": "docs/adr/0013-prepared-models-and-animation-evaluators.md",
-          "sha256": "d4f0d36bd6b8837aef3b2b17d59d2f37b660c4c7b7960b910e8f3a27eb3371b7"
+          "sha256": "2480e747e6cc543a047f6612c2c3e11df6a8be7e19d741f6e446f42b887f89e6"
         },
         {
           "input": "docs/adr/0015-world3d-lighting-materials-and-shadows.md",
-          "sha256": "77ba7a95114e01585722f36beb87987fb1891ac329df3c0a08b1c0a50e36135e"
+          "sha256": "6a252c74b31d63c5cac19ed41f588958db3f9f7e3c77bee29b44206c2b4a5b7a"
         },
         {
           "input": "docs/adr/0016-skinned-morphed-models-and-3d-characters.md",
-          "sha256": "455d37d1cdbd4047943d870115dd2b866494390511646db3fb287176cbf0e5db"
+          "sha256": "f3f1035170bf99b702d0e8338a9bf85fb75356ef1deaba0c428a09ceb367fa27"
         },
         {
           "input": "docs/adr/0017-humanoid-characters-vrm-vrma-mtoon.md",
-          "sha256": "2ed37da5024719930dcbdb0239e1144ac503d4fe0cc40014c12b3ba8504ed89a"
+          "sha256": "52e79020df9f68dd63e0ab9cc75e178d027a52bbc73b0afa0724f456761c4df0"
         },
         {
           "input": "docs/adr/0019-stage-node-attachment-registry-and-exclusivity.md",

@@ -27,6 +27,10 @@
   `docs/archive/reports/TWINK_MIGRATION_CERTIFICATION.md` (#704) record the switch to the current Twink library.
   Current rules are in `docs/rendering/ANIMATION_AND_TWEENING.md` and `docs/engine/MOTION_TRACK.md`. Release
   checks on other platforms are on #706.
+- Finished model certifications, all under `docs/archive/reports/`: `model-foundation-certification.md` (#786),
+  `lighting-materials-certification.md` (#805), `animated-models-certification.md` (#815) and
+  `humanoid-characters-certification.md` (#827). Current rules are in `docs/rendering/MODELS.md` and
+  `docs/architecture/SPATIAL_STAGE_CONTRACTS.md`.
 - `docs/archive/plans/MODEL_FOUNDATION_SPEC.md` and `docs/archive/plans/MODEL_FORMAT_RESEARCH.md` are the
   finished 3D model specification (#777) and its research. Current rules are in
   `docs/rendering/MODELS.md`.

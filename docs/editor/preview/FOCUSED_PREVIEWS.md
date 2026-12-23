@@ -128,6 +128,8 @@ Stage, Composition and Room Preview can run Stage Controllers with `set-focused-
   it is saved.
 - Character previews show a Pose, Expression, Appearance, Idle and Gesture through the same code as Rooms, but run
   no project Lua and send no cues.
+- A Room document carries its 3D Characters in `modelCharacterCatalog`, for drawing only. It never holds Traits,
+  Properties or inventory.
 - `springBonePreview` is `neutral` by default. `live` simulates springs only during live play.
 
 ## Sound

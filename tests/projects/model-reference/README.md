@@ -84,5 +84,5 @@ xvfb-run -a python3 tests/native_cli/model_reference_wasm.py \
 The first command establishes only native semantic pixels, not cross-target
 parity. The second requires independently built WebGL2/WASM output and retains
 both captures and their per-region comparison. See the
-[Model Foundation ledger](../../../docs/architecture/certifications/model-foundation-certification.md)
+[Model Foundation ledger](../../../docs/archive/reports/model-foundation-certification.md)
 for the current certification status and outstanding legs.

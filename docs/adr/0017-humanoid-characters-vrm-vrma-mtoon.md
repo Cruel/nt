@@ -2,7 +2,7 @@
 
 Status: accepted (2026-12-15; specification: `Cruel/nt#818`; V2 certification: `Cruel/nt#827`; follows ADRs `0003`, `0004`, `0010`, `0012`, `0013`, `0015`, and `0016`).
 
-V2 verified candidate: `1587892aa` (production source `dd19332b1`); see the [certification ledger](../architecture/certifications/humanoid-characters-certification.md). Physical driver and packaged-distribution qualification remains V3. Additional 60 FPS aggregate spring optimization is tracked in `Cruel/nt#840` and procedural test consolidation in `Cruel/nt#839`.
+V2 verified candidate: `1587892aa` (production source `dd19332b1`); see the [certification ledger](../archive/reports/humanoid-characters-certification.md). Physical driver and packaged-distribution qualification remains V3. Additional 60 FPS aggregate spring optimization is tracked in `Cruel/nt#840` and procedural test consolidation in `Cruel/nt#839`.
 
 ## Decision
 
@@ -68,3 +68,7 @@ Extend NovelTea's common glTF / `PreparedModel` / `ShaderRole::Engine3D` / `Char
 - `noveltea_domain` gains headless, renderer- and gameplay-agnostic VRM 1.0 / VRMA 1.0 algorithms reusing `spatial_math.hpp` and `prepared_model.hpp` directly (`cmake/NovelTeaModuleFileClassification.cmake`), testable headlessly in Catch2 without duplicate math/struct adapters.
 - `noveltea_model_ozz` exposes a narrow `ModelIkEvaluator` over Ozz's already-admitted `IKTwoBoneJob` and `IKAimJob`; projects using reachable bounded Ozz IK derive `model-3d-ozz` alongside `model-3d-vrm`.
 - Real-world VRM 1.0 ecosystem conventions verified against `three-vrm`, `UniVRM`, and `godot-vrm` (`VRMC_materials_mtoon` precedence over `KHR_materials_unlit`, `VRMC_springBone_extended_collider`, world-scaled SpringBone colliders, 4-tier `transparentWithZWrite` queue sorting, `textureTransformBinds` multi-texture application, and visual constraint re-evaluation ahead of springs) are locked into `#818` and `#819`–`#827` and are to be certified with practical upstream models plus targeted analytical fixtures.
+
+<!-- not-in-repo: VRM.h -->
+<!-- not-in-repo: ik_aim_job.cc -->
+<!-- not-in-repo: ik_two_bone_job.cc -->

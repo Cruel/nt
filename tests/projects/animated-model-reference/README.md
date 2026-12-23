@@ -64,6 +64,6 @@ Character cues, text-driven mouth morphs, Gesture and Appearance changes,
 and interval/random double-blink timing and reconstruction. Voice,
 speech-clip and remaining acceptance gates are tracked in the ledger.
 
-See [the certification ledger](../../../docs/architecture/certifications/animated-models-certification.md)
+See [the certification ledger](../../../docs/archive/reports/animated-models-certification.md)
 for coverage and outstanding gates. The existence of a record is not proof
 that its entire semantic witness has been certified.
