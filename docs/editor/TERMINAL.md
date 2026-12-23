@@ -22,6 +22,7 @@ Main owns the processes and the renderer owns the display. Both last as long as 
 - Hidden xterm views keep receiving output, so they are reattached, not rebuilt.
 - The first shell starts when the panel first opens. Closing the last session starts a new one.
 - Terminal state is never saved in a Project, apart from `terminal` being its selected panel.
+- A session remembers the ID and name of the Project it started in, never the active Project session ID.
 
 xterm draws with WebGL when it can and falls back to its DOM renderer without restarting the shell.
 

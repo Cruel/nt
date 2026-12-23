@@ -179,7 +179,8 @@ projection, prefetch, transitions, and rendering.
 `defaultCharacterData()` creates a trivial `stage` Profile with one semantic `body` layer, one
 `default` Pose, no animation clips/automatic behaviors, one `neutral` Expression, no Appearance,
 Gesture, or idle. This makes the simplest sprite
-Character use exactly the same model as a multi-layer Character.
+Character use exactly the same model as a multi-layer Character. A Character written by hand must still name
+`defaults.profileId` and `defaults.expressionId`; validation does not fill in `stage` and `neutral`.
 
 ### Validation and editor behavior
 

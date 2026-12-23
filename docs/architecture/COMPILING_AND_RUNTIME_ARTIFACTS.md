@@ -97,6 +97,8 @@ continues with the one in memory.
   different file with the same name.
 - The manifest records the SHA-256 of every package file. Matching hashes are not enough: the game data must
   also decode.
+- `current`, the generation folder and its files must not be links. A cache with such a link is not used, and a
+  linked `current` is never replaced.
 - A cancelled or interrupted run may leave unused folders, but never changes `current`.
 - Editing only a Test does not compile the game again. A new generation is published with the new catalogue.
 - Packages made with unused Assets or Shader sources are never stored as the normal cache.
