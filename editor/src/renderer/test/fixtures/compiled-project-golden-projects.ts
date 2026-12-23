@@ -2825,7 +2825,6 @@ export function canonicalExplorationGoldenProject(): AuthoringProject {
     }));
   delete project.materials['hotspot-overlay'];
 
-
   const start = project.rooms.start!.data;
   const mount = start.stages?.[0];
   if (!mount || !('inline' in mount)) throw new Error('Expected the inline starting Stage.');

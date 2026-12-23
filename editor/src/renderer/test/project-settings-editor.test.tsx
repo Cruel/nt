@@ -85,7 +85,10 @@ function project() {
   next.scripts.boot = {
     id: 'boot',
     label: 'Boot Script',
-    data: { kind: 'script-module', source: { kind: 'project-file', path: 'scripts/bootstrap.lua' } },
+    data: {
+      kind: 'script-module',
+      source: { kind: 'project-file', path: 'scripts/bootstrap.lua' },
+    },
   };
   next.layouts.main = { id: 'main', label: 'Main Layout', data: defaultLayoutData('Main Layout') };
   next.interactables.coin = {

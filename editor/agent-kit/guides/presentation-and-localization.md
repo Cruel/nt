@@ -55,7 +55,7 @@ and localization rules. Exact schemas and contracts live in:
   when ambiguous); passive `validate` never mutates tracking.
 - Localized media (Images, Audio, Video) keeps the base Asset ID in gameplay/presentation and swaps
   physical realizations by locale. `AudioPurpose::Voice` resolves `voiceLocale → textLocale →
-  parentLocale → sourceLocale`; cinematic subtitles resolve independently along the Project locale
+parentLocale → sourceLocale`; cinematic subtitles resolve independently along the Project locale
   fallback chain.
 - Engine-owned player text lives in a reserved Message namespace; projects may override defined
   system Messages without creating unrelated IDs in that namespace.

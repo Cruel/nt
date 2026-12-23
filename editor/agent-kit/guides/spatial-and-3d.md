@@ -74,7 +74,7 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   (glTF `KHR_lights_punctual` attenuation/cone falloff).
 - Per-Stage caps: **8 direct lights** (`directional`, `point`, `spot`) and **1 `directional` + 2
   `spot` shadow casters** (max 3 total; overflow ranks deterministically by `(castShadows desc,
-  directional first, authored tree order)` and demotes excess casters rather than failing).
+directional first, authored tree order)` and demotes excess casters rather than failing).
 - Unlit surfaces (`engine-3d-unlit`, `Visual`, `Text`, `LayoutSurface`) bypass lights and tone
   mapping. Lit surfaces with zero active lights render emissive-only.
 - Stage `toneMapping` (`aces` default on `world-3d`, `reinhard`, or `none`) is rejected on
