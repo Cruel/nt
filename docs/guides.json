@@ -307,7 +307,7 @@
     {
       "name": "Android and Web platforms",
       "guide": "docs/build/PLATFORM_EXPORT_SUPPORT.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "android",
         "web"
