@@ -28,6 +28,8 @@ away or restarts.
 
 - Save and restore it with `useWorkbenchEditorTabState()` (`workbench-tab-state.ts`). Each owner declares its
   `schema`, and state with another schema is ignored.
+- A Project's tabs are restored only after it has been accepted, and a tab whose record is gone is dropped
+  (`restoreProjectWorkbenchState()` in `workbench-model.ts`).
 - A record tab's title follows the record's current label. The saved title is only a fallback.
 - Collapsing a preview affects only that tab, but the preview size is shared by all editors. The tab menu,
   View menu and Command Palette all use `preview-visibility-command.ts`. Room and Layout tabs support it;

@@ -23,9 +23,11 @@ the command works in the Terminal, and whether the user can rebind it. Labels an
 ### Add a command
 
 1. Add it to `EDITOR_HOTKEYS`, with a policy if it needs one, and add its label and description to every locale.
-2. Handle its ID in `dispatchEditorHotkey()` (`editor/src/renderer/hotkeys/editor-hotkey-dispatcher.ts`). For a
-   `window.*` command, use `editor/src/main.ts`. For a `viewport.*` command, use `StageViewportInputSurface.tsx`
-   and `web/widget.html`.
+2. Handle its ID in `dispatchEditorHotkey()` (`editor/src/renderer/hotkeys/editor-hotkey-dispatcher.ts`), or in
+   `editor/src/main.ts` for a `window.*` command.
+   - A `viewport.*` command also needs its action in `editors/stages/StageEditor.tsx`, and its ID in the lists of
+     `StageViewportInputSurface.tsx`, `editor/src/shared/preview-protocol.ts` (`StageViewportShortcutEvent` and its
+     check) and `web/widget.html`. Follow `viewport.toggleCameraPreview`.
 3. Show its key with `useCommandHotkeyLabel()`, never with a fixed label.
 4. Test it in `editor-hotkeys.test.ts` and `editor-hotkey-dispatcher.test.tsx`.
 
