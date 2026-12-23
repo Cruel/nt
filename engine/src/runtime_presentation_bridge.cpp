@@ -760,10 +760,10 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
         m_held_audio_replay_facts.push_back({operation, lifecycle->metadata.sequence,
                                              lifecycle->metadata.owner,
                                              core::BackendOperationCompleted{}});
-    } else if (auto input = terminal_input(
-                   *lifecycle, true, std::nullopt,
-                   cinematic_skipped ? PlaybackWaitOutcomeKind::Skipped
-                                     : PlaybackWaitOutcomeKind::Completed)) {
+    } else if (auto input =
+                   terminal_input(*lifecycle, true, std::nullopt,
+                                  cinematic_skipped ? PlaybackWaitOutcomeKind::Skipped
+                                                    : PlaybackWaitOutcomeKind::Completed)) {
         result.inputs.push_back(std::move(*input));
     }
     return result;
