@@ -110,7 +110,7 @@ logic** and therefore must not become shipped Node tools again.
 The legacy `dist-scriptc-island`/ordinary Node-root gate is **expected to
 fail** before #521. Do not suppress, omit or move that failure to allow
 an early production switch. See
-`docs/architecture/certifications/NATIVE_AUTHORING_CUTOVER_READINESS.md`
+`docs/archive/reports/NATIVE_AUTHORING_CUTOVER_READINESS.md`
 for #534's independent acceptance suite and remaining CI ownership.
 
 ## #541 Linux verification (pre-switch)

@@ -148,6 +148,9 @@
     `docs/editor/project/OVERVIEW.md` and `docs/build/TESTING.md`.
   - `docs/archive/reports/NATIVE_PLATFORM_EXPORT_FINAL_GATE.md` (#569). Current rules are in
     `docs/editor/export/EXPORT_AND_PACKAGING.md`.
+  - `docs/archive/reports/NATIVE_AUTHORING_CUTOVER_READINESS.md` (#520) and
+    `docs/archive/reports/NATIVE_AUTHORING_PRODUCTION_QUALIFICATION.md` (#522). What is still open is
+    listed on #522.
 - The completed authoring dependency graph, graph-backed repair, and unified focused Room/Layout/Shader
   preview implementation plan.
 - `docs/archive/plans/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME_IMPLEMENTATION_PLAN.md` is the

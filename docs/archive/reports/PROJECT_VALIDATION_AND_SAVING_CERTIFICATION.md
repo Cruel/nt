@@ -98,7 +98,7 @@ Project. It did **not** drive these eight interactions. The full editor suite
 (34 passed, 1 skipped), native CTests (43 passed), ten-stage installed native
 production certification and packaged editor launch smoke are separate
 passing *automated* evidence, recorded in
-[the #522 production ledger](../../architecture/certifications/NATIVE_AUTHORING_PRODUCTION_QUALIFICATION.md).
+[the #522 production ledger](NATIVE_AUTHORING_PRODUCTION_QUALIFICATION.md).
 In particular, the new `483ac07b` save/recovery ownership handoff has
 real-addon regression coverage, but no manual certification credit.
 

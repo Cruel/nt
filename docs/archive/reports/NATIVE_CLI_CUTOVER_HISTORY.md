@@ -1,6 +1,6 @@
 # Native CLI cutover and retired ScriptC host — implementation history
 
-This is a historical record of the pre-#551 C++ candidate and the retired ScriptC/QuickJS CLI runtime. Statements such as “not implemented”, “unshipped”, and “remaining cutover gate” describe their original dates, not the current production implementation. For current behavior use [NovelTea CLI](../../editor/CLI.md), [distribution](../../editor/BUILD_AND_DISTRIBUTION.md), and [native production qualification](../../architecture/certifications/NATIVE_AUTHORING_PRODUCTION_QUALIFICATION.md).
+This is a historical record of the pre-#551 C++ candidate and the retired ScriptC/QuickJS CLI runtime. Statements such as “not implemented”, “unshipped”, and “remaining cutover gate” describe their original dates, not the current production implementation. For current behavior use [NovelTea CLI](../../editor/CLI.md), [distribution](../../editor/BUILD_AND_DISTRIBUTION.md), and [native production qualification](NATIVE_AUTHORING_PRODUCTION_QUALIFICATION.md).
 
 ## Direct C++ executable candidate (#542, #543)
 
@@ -789,7 +789,7 @@ from a TypeScript application at runtime. Native production certification
 uses independently checked public command outputs, fake-server ComfyUI
 effects, exact source/artifact readback and real editor-addon disk witnesses;
 there is no longer a Node-versus-ScriptC oracle. See
-[production qualification](../../architecture/certifications/NATIVE_AUTHORING_PRODUCTION_QUALIFICATION.md)
+[production qualification](NATIVE_AUTHORING_PRODUCTION_QUALIFICATION.md)
 for the final host-matrix gate.
 
 The native Project lifecycle also handles Project-backed ComfyUI

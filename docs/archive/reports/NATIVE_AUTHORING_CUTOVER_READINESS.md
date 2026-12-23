@@ -2,7 +2,7 @@
 
 The main-process caller/authority matrix, native-session tripwire and
 remaining #521 deletion registrations are maintained in
-[Native editor main-process authority ledger](../../archive/reports/NATIVE_EDITOR_MAIN_AUTHORITY_BOUNDARY.md).
+[Native editor main-process authority ledger](NATIVE_EDITOR_MAIN_AUTHORITY_BOUNDARY.md).
 
 Status: **pre-cutover readiness accepted** (2026-10-23; production routing unchanged).
 

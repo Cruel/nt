@@ -109,7 +109,7 @@ explicit CLI-only subset). The test invokes the actual native executable:
 
 The completed candidate, retired ScriptC daemon/cache text and dated
 implementation status were moved from the current CLI reference to
-[`docs/archive/reports/NATIVE_CLI_CUTOVER_HISTORY.md`](../../archive/reports/NATIVE_CLI_CUTOVER_HISTORY.md).
+[`docs/archive/reports/NATIVE_CLI_CUTOVER_HISTORY.md`](NATIVE_CLI_CUTOVER_HISTORY.md).
 
 This is **regression remediation, not #522/#506 sign-off**. The local regressions
 were run against a development worktree. Comparable production performance,
