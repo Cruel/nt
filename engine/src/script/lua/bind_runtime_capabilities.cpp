@@ -5001,7 +5001,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                                    "fit must be 'fit', 'fill', or 'stretch'"));
                 }
                 if (const sol::object raw_rect = options->raw_get<sol::object>("target_rect");
-                    raw_rect.valid() && !raw_rect.is<sol::nil_t>()) {
+                    raw_rect.valid() && !raw_rect.is<sol::lua_nil_t>()) {
                     if (!raw_rect.is<sol::table>())
                         return fail_result(invalid("runtime.invalid_play_video_options",
                                                    "target_rect must be a table"));
@@ -5023,7 +5023,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                     presentation_options.target_rect = rect;
                 }
                 if (const sol::object raw_bg = options->raw_get<sol::object>("background");
-                    raw_bg.valid() && !raw_bg.is<sol::nil_t>()) {
+                    raw_bg.valid() && !raw_bg.is<sol::lua_nil_t>()) {
                     if (raw_bg.is<bool>() && !raw_bg.as<bool>()) {
                         presentation_options.background = std::nullopt;
                     } else if (raw_bg.is<std::string>()) {
