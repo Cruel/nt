@@ -164,11 +164,15 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
         StageNode sprite{.id = StageNodeId::create("sprite").value()};
         sprite.attachments.emplace_back(core::Visual{
             .source = std::nullopt, .material = std::nullopt, .color = color, .bounds = bounds});
-        if (duplicate)
-            sprite.attachments.push_back(sprite.attachments.front());
+        std::vector<StageNode> nodes{camera, sprite};
+        if (duplicate) {
+            // A node holds one drawable, so the mergeable second quad is a sibling.
+            sprite.id = StageNodeId::create("sprite-copy").value();
+            nodes.push_back(sprite);
+        }
         return Stage{StageId::create(name).value(),
                      StageSpace::Canvas2D,
-                     {camera, sprite},
+                     std::move(nodes),
                      {{{{}, {camera.id}}, ViewportOutput{.bounds = viewport}}}};
     };
     const auto lower = make_stage("lower", {1, 0, 0, 1}, {0, 0, 1, 1}, {0, 0, size, size}, true);
@@ -219,19 +223,27 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
         demand.add_frame(frame);
         return fixture.renderer.admit_direct_canvas(demand.batches, demand.quads);
     };
+    // Visit the drawable on every sprite node of a Stage.
+    const auto for_each_visual = [](auto& stage, const auto& apply) {
+        for (auto& node : stage.nodes)
+            for (auto& attachment : node.attachments)
+                if (auto* visual = std::get_if<core::Visual>(&attachment))
+                    apply(*visual);
+    };
     auto initial = occurrences.snapshot();
     if (!flattened) {
         auto& attachments = initial.stages.front().nodes.back().attachments;
-        for (auto& attachment : attachments)
-            std::get<core::Visual>(attachment).source = compiled::ImageVisual{previous_asset};
+        for_each_visual(initial.stages.front(), [&](core::Visual& visual) {
+            visual.source = compiled::ImageVisual{previous_asset};
+        });
         attachments.emplace_back(InputRegion{.id = InputRegionId::create("previous").value(),
                                              .shape = Rect{0, 0, size, size}});
         REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(initial),
                                   PresentationSnapshotRevision::from_number(1), {size, size},
                                   admit_direct));
-        for (auto& attachment : attachments)
-            if (auto* visual = std::get_if<core::Visual>(&attachment))
-                visual->source = compiled::ImageVisual{current_asset};
+        for_each_visual(initial.stages.front(), [&](core::Visual& visual) {
+            visual.source = compiled::ImageVisual{current_asset};
+        });
         std::get<InputRegion>(attachments.back()).id = InputRegionId::create("current").value();
     }
     const auto committed_revision = PresentationSnapshotRevision::from_number(flattened ? 1 : 2);
@@ -245,16 +257,22 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
         const auto* committed = backend.frame();
         REQUIRE(committed);
         auto candidate = initial;
-        auto& attachments = candidate.stages.front().nodes.back().attachments;
-        for (auto& attachment : attachments) {
-            if (auto* visual = std::get_if<core::Visual>(&attachment)) {
-                visual->color = Color{0, 1, 0, 1};
-                visual->source = compiled::ImageVisual{candidate_asset};
-            } else if (auto* region = std::get_if<InputRegion>(&attachment)) {
+        auto& nodes = candidate.stages.front().nodes;
+        for_each_visual(candidate.stages.front(), [&](core::Visual& visual) {
+            visual.color = Color{0, 1, 0, 1};
+            visual.source = compiled::ImageVisual{candidate_asset};
+        });
+        for (auto& attachment : nodes.back().attachments)
+            if (auto* region = std::get_if<InputRegion>(&attachment))
                 region->id = InputRegionId::create("candidate").value();
-            }
-        }
-        attachments.push_back(attachments.front());
+        // One more quad than the committed frame, so exhaustion refuses the candidate.
+        auto extra = nodes.back();
+        std::erase_if(extra.attachments, [](const auto& attachment) {
+            return std::holds_alternative<InputRegion>(attachment);
+        });
+        extra.occurrence = StageOccurrenceId::from_number(1000);
+        extra.key.address.terminal.back() = StageNodeId::create("sprite-extra").value();
+        nodes.push_back(std::move(extra));
         const auto hit = backend.pick({8, 8});
         REQUIRE(hit);
         CHECK(hit->region == InputRegionId::create("current").value());
@@ -311,8 +329,8 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
     }
     if (flattened) {
         auto candidate = occurrences.snapshot();
-        for (auto& attachment : candidate.stages.front().nodes.back().attachments)
-            std::get<core::Visual>(attachment).color = Color{0, 1, 0, 1};
+        for_each_visual(candidate.stages.front(),
+                        [](core::Visual& visual) { visual.color = Color{0, 1, 0, 1}; });
         const auto result = backend.reconcile(
             std::make_shared<const StageSnapshot>(std::move(candidate)),
             PresentationSnapshotRevision::from_number(2), {size, size},
