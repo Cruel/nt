@@ -18,6 +18,7 @@
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/rich_text.hpp>
 
+#include <fast_float/fast_float.h>
 #include <png.h>
 #include <algorithm>
 #include <chrono>
@@ -742,8 +743,9 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     const auto comma = point.find(',');
                     const auto part = point.substr(0, comma);
                     float coordinate = 0;
+                    // libc++ floating-point from_chars needs macOS 26.
                     const auto parsed =
-                        std::from_chars(part.data(), part.data() + part.size(), coordinate);
+                        fast_float::from_chars(part.data(), part.data() + part.size(), coordinate);
                     if (parsed.ec != std::errc{} || parsed.ptr != part.data() + part.size() ||
                         !std::isfinite(coordinate) || (i == 2) != (comma == point.npos))
                         throw Failure(
