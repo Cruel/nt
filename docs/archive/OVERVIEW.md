@@ -40,6 +40,12 @@
   measurements. Current rules are in `docs/assets/NATIVE_VIDEO.md`.
 - `docs/archive/reports/ASSET_MEMORY_MEASUREMENTS.md` explains how the built-in asset memory ceilings
   were chosen. Current rules are in `docs/assets/ASSET_MEMORY_PROFILES.md`.
+- `docs/archive/reports/VIDEO_AUTHORING_AUDIT.md` is the video authoring audit of 2026-12-19. The
+  resulting plan is `docs/editor/plans/VIDEO_AUTHORING.md` (#866).
+- `docs/archive/reports/AUTHORING_GRAPH_AND_FOCUSED_PREVIEW_VERIFICATION.md` is the verification report
+  for the dependency graph and focused previews. Current rules are in
+  `docs/editor/project/AUTHORING_DEPENDENCY_GRAPH.md` and
+  `docs/editor/preview/ENGINE_PREVIEW_COMMUNICATION.md`.
 - `docs/archive/reports/AGENT_AUTHORING_AUDIT_FOLLOWUP.md` is the completed agent-authoring audit
   follow-up.
 - `docs/archive/reports/NATIVE_INTEGRATION_608.md` is the completed native Save, recovery and conflict

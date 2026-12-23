@@ -1,7 +1,7 @@
 # Video authoring audit
 
 Audited 2026-12-19 at `25781d38a`. These are observations and proposed changes. The current
-contracts are in [Animation](../../engine/ANIMATION.md), [media tools](../MEDIA_TOOLS.md)
+contracts are in [Animation](../../engine/ANIMATION.md), [media tools](../../editor/MEDIA_TOOLS.md)
 and [native video](../../assets/NATIVE_VIDEO.md).
 
 **Make an imported clip immediately placeable and visible.** Keep the reusable Animation and

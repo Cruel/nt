@@ -271,8 +271,7 @@
       "documents": [
         "docs/editor/preview",
         "docs/runtime/DEVELOPER_DEBUGGING.md",
-        "docs/editor/plans/VIDEO_AUTHORING.md",
-        "docs/editor/performance/VIDEO_AUTHORING_AUDIT.md"
+        "docs/editor/plans/VIDEO_AUTHORING.md"
       ]
     },
     {

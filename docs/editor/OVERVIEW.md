@@ -63,8 +63,6 @@ Deep links and diagnostic navigation are currently described by `AGENT_GUIDE.md`
   snapshot/delta schema, retention, polling/store behavior, and Overview/Issues/Assets scope.
 - `docs/editor/preview/ASSET_PROFILER_VERIFICATION.md` — final matrix, optimized stress measurements,
   environment limitations, and acceptance evidence.
-- `docs/editor/preview/AUTHORING_GRAPH_AND_FOCUSED_PREVIEW_VERIFICATION.md` — final graph, repair,
-  focused preview, native presenter, cross-platform, package-smoke, and manual-smoke certification.
 - `docs/runtime/OVERVIEW.md` — runtime/package/test recorder context that editor preview work must align with.
 - `docs/engine/TEST.md` — authoring test editor and playback integration.
 
@@ -137,8 +135,6 @@ When changing ComfyUI workflows, update the user-facing import doc when behavior
 - `docs/editor/MEDIA_TOOLS.md` — pinned private FFmpeg staging, shared Editor/headless resolver,
   explicit external override, diagnosis, full source/license validation with trimmed installation, and
   relocation qualification.
-- [Video authoring audit](performance/VIDEO_AUTHORING_AUDIT.md) covers placement, preview latency,
-  cache reuse, localized package discrepancies and suggested acceptance checks.
 - [Video authoring plan](plans/VIDEO_AUTHORING.md) records agreed changes to import, editing,
   playback and export.
 

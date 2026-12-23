@@ -1,7 +1,7 @@
 # Video authoring plan
 
 These decisions are part of [video authoring specification #866](https://github.com/Cruel/nt/issues/866).
-See the [audit](../performance/VIDEO_AUTHORING_AUDIT.md)
+See the [audit](../../archive/reports/VIDEO_AUTHORING_AUDIT.md)
 for the measured baseline and [Animation](../../engine/ANIMATION.md) for current playback.
 
 ## Import and editing
