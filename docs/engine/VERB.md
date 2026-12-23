@@ -4,7 +4,7 @@
 
 A `VerbDefinition` describes immutable interaction vocabulary through stable required named subject slots. Each slot has a stable ID, localized label, localized prompt, and a finite union of `SubjectSelector` variants. The Verb also stores one locale-independent `bindingOrder`, action text, a completed-command text template, zero or more explicit `VerbOffer` declarations, availability, and one owned default `InteractionProgram`.
 
-Numeric arity and positional operand-role contracts are not part of the current authoring, compiled, runtime, preview, Lua, or test path. The number of required subjects is the number of declared slots, and binding identity is always the slot ID rather than an array position.
+The number of required subjects is the number of declared slots. A binding is always identified by its slot ID, never by array position.
 
 Completed-command templates use named placeholders such as `Show {object} to {recipient}`. Placeholder names must be stable Verb slot IDs. Inline templates are validated directly; Message-backed templates are validated against the source Message and every present target translation. Locale changes may reorder words freely without changing slot identity or `bindingOrder`.
 
@@ -44,7 +44,7 @@ Published Offers are ordered by authored rank and then stable Verb ID. Absence o
 
 `bindingOrder` contains every Verb slot exactly once. It is the locale-neutral order used by selection-oriented UIs and test/editor conveniences when progressively filling a command. Final command submission is not positional: it carries exact `{slotId, subject}` bindings.
 
-The same exact live subject may bind multiple slots in one command. #83 does not impose subject-distinctness. A later Guard contract may reject relationships such as `{first} == {second}`, but binding itself remains valid and exact.
+The same exact live subject may bind multiple slots in one command. Binding does not require distinct subjects. An Interaction Guard may reject relationships such as `{first} == {second}`, but binding itself remains valid and exact.
 
 ## Availability and default fallback
 
@@ -60,12 +60,12 @@ Runtime controls expose the stable `bindingOrder`, resolved action text, and loc
 
 ## Authoring, compiled, and state disposition
 
-- **Current authoring schema:** collection-specific Verb record with named slots, selector unions, `bindingOrder`, localized slot label/prompt text, completed-command template, explicit Offers, availability, and default program. #84 adds Offers without changing the already-selected authoring schema version.
+- **Authoring:** collection-specific Verb record with named slots, selector unions, `bindingOrder`, localized slot label/prompt text, completed-command template, explicit Offers, availability, and default program.
 - **Compiled project:** linked immutable `VerbDefinition` with the same named-slot/selector vocabulary, typed Offers and Offer Conditions, availability condition, and typed default program.
 - **Mutable:** only interaction execution frames/results in `SessionState`; the Verb definition itself has no Property/Trait state.
 - **Tooling only:** labels/notes not explicitly runtime-visible, categories, tags, colors, sort keys, and editor preview state.
 
-## Current authoring implementation
+## Implementation
 
 The editor authors slots, slot selector unions, stable binding order, action text, completed-command text, explicit Offers, availability, and the closed default Interaction Program. Validation rejects duplicate slot or Offer IDs, Offers that name missing slots, incomplete or duplicate binding-order entries, malformed selector contracts, invalid selector references, invalid named placeholders, duplicate instruction IDs, and invalid program references.
 

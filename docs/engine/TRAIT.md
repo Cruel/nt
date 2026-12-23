@@ -4,7 +4,7 @@ Traits are discoverable capability/configuration declarations that directly own 
 Property contracts. They do not introduce a second value namespace, a generic component bag,
 structural inheritance, or executable inheritance.
 
-Current authoring uses the stable `noveltea.authoring.project` identity and compiled gameplay uses `noveltea.compiled.project` Format V1. The current contracts contain only the Trait form; normal readers reject the retired universal same-type `extends` shape rather than maintaining a compatibility path.
+Records of one type cannot extend each other. Use a Trait to share Properties between them.
 
 ## Declaration
 
@@ -12,7 +12,8 @@ A Trait has:
 
 - a globally unique Trait ID and author-facing label;
 - an optional description;
-- one or more supported owner kinds (`Applies To` in the editor);
+- one or more supported owner kinds (`Applies To` in the editor): `room`, `character`,
+  `interactable` or `feature`;
 - zero or more ordered typed Property contracts.
 
 A Trait Property contract owns its own:
@@ -22,12 +23,13 @@ A Trait Property contract owns its own:
 - scalar type, nullability, and ordered enum domain where applicable;
 - optional Default.
 
-Trait Property contracts do not reference the retired project-wide identity Property registry.
+There is no project-wide registry of identity Properties; each Trait owns its own contracts.
 An absent Default means the Trait contributes schema/capability only; an attached concrete owner must
 eventually provide a more-specific value. Empty Traits are valid semantic markers and may be compiled,
 attached, and matched at runtime without declaring any Properties.
 
-Traits attach to stateful Gameplay Instances—Room, Character, and exact Interactable Instances.
+Traits attach to stateful Gameplay Instances: Rooms, Characters, exact Interactable Instances and
+their Features.
 Interactable Instance Traits resolve against their immutable Definition defaults plus live deltas. Scene,
 Dialogue, Verb, Interaction, and Map are immutable program/vocabulary definitions rather than
 stateful Property- or Trait-bearing identities. Assets, Layouts, Script Modules, Shaders, Materials,
@@ -58,11 +60,11 @@ incomplete.
 ## Discovery, Lua, tests, and saves
 
 The compiled project retains each Trait's complete typed Property contracts plus Trait attachments on
-the supported Gameplay Instance families. For migrated Room and Character owners, the compiler also
+the supported Gameplay Instance families. For Room and Character owners, the compiler also
 publishes the effective exact-owner Property schema needed by the existing Property runtime seam;
 that is a compiled projection of the Trait contract, not a project-wide authoring registry.
 
-Lua does not have a separate Trait-value API. Trait-backed values are read and mutated through the same typed Property APIs described in `docs/engine/VARIABLE.md`, including `noveltea.properties.get`, `set`, and `unset`. Conditions, focused previews, test playback, and runtime execution use the same Property resolution seam.
+Lua does not have a separate Trait-value API. Trait-backed values are read and mutated through the same typed Property APIs described in [Variable](VARIABLE.md), including `noveltea.properties.get`, `set`, and `unset`. Conditions, focused previews, test playback, and runtime execution use the same Property resolution seam.
 
 Saves serialize only sparse runtime Property overrides. Trait declarations, Trait Defaults, concrete
 authored values/defaults, and effective schemas remain immutable compiled data and are never
@@ -70,8 +72,8 @@ materialized as effective save values.
 
 ## Authoring workspace and diagnostics
 
-Workspace projects persist Trait declarations in `traits.json`. Collaborator-visible Trait colors are
-stored under tracked editor record metadata and have no compiled/runtime meaning. Migrated concrete
+Workspace projects persist Trait declarations in `traits.yaml`. Collaborator-visible Trait colors are
+stored under tracked editor record metadata and have no compiled/runtime meaning. Concrete
 owners store Trait attachments plus their own local Property state; they do not duplicate Trait-owned
 schema fields.
 
@@ -105,4 +107,4 @@ Validation/compiler diagnostics reject at least:
 
 The cross-language golden corpus includes `trait-properties-localization.json`, whose Trait contracts
 exercise typed Defaults and required concrete values through authoring, compiler, native decode, and
-runtime Property resolution without changing any selected format/version number.
+runtime Property resolution.

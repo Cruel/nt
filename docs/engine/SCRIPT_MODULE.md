@@ -1,14 +1,17 @@
 # Script Module Component
 
+<!-- not-in-repo: scripts/*.lua -->
+
 ## Contract
 
 A Script Module is a runtime resource containing Lua source. Its authoring record uses a
 `project-file` source with a normalized Project-relative `scripts/*.lua` path. The Lua bytes
-live in that file and are edited through the Project Files view.
+live in that file and are edited through the Project Files view. The optional
+`additionalDependencies` list names records the source uses in ways that analysis cannot see.
 
 Modules never autorun because they exist in a collection or package. Every Project names one Bootstrap Module by stable Script Module ID. A fresh Project VM imports that module synchronously before the Room/Scene/Dialogue entrypoint begins; other modules execute only when the Bootstrap Module, another explicit runtime reference, or a compiled hook mapping imports them. Bootstrap and module initialization cannot yield.
 
-Bootstrap may register engine-defined hooks through `hooks.register(semantic_kind, hook_kind, selector, module_id, export_name)`. The current registry admits only the closed Room hook family. Selectors are typed as exact identity, a trailing qualified-prefix wildcard such as `chapter.*`, or catchall `*`; resolution is exact, then longest matching qualified prefix, then catchall. Direct Room mappings from the compiled Project and Bootstrap registrations share one registry. Duplicate mappings for the same semantic kind, hook kind, and selector are errors. Before On Game Ready, NovelTea imports every referenced handler module, validates the named export as a function, and freezes the registry. On Game Ready and later runtime code cannot mutate it.
+Bootstrap may register engine-defined hooks through `hooks.register(semantic_kind, hook_kind, selector, module_id, export_name)`. The registry admits two closed families. Semantic kind `room` has the hooks `can-enter`, `can-leave`, `reject-enter`, `reject-leave`, `before-enter`, `after-enter`, `before-leave`, `after-leave` and `resolve`. Semantic kind `stage` has only `resolve`. See the [Lua guide](../runtime/LUA_RUNTIME.md) for how they run. Selectors are typed as exact identity, a trailing qualified-prefix wildcard such as `chapter.*`, or catchall `*`; resolution is exact, then longest matching qualified prefix, then catchall. Direct Room mappings from the compiled Project and Bootstrap registrations share one registry. Duplicate mappings for the same semantic kind, hook kind, and selector are errors. Before On Game Ready, NovelTea imports every referenced handler module, validates the named export as a function, and freezes the registry. On Game Ready and later runtime code cannot mutate it.
 
 A loaded module opts into **On Game Ready** by exporting `on_ready` as a function. After authoritative runtime state exists, NovelTea runs all loaded handlers synchronously: imported dependencies first, then stable Script Module ID order. This lifecycle runs for initial session creation, reset, and successful restoration. It may read authoritative gameplay state and rebuild module-local/transient Lua state, but its dedicated capability profile admits no gameplay mutation and no yielding. It also cannot initialize a module that was not already loaded during Bootstrap/module initialization. Invalid `on_ready` exports or handler failures reject the lifecycle operation. There is no separate effectful New Game Hook.
 
@@ -40,5 +43,4 @@ exports table, caches that table, records the import dependency for deterministi
 returns either the table or the requested named export. Repeated imports return the cached object. Missing
 modules, missing named exports, import cycles, yielded initialization, and failed initialization are hard errors;
 a failed module is not retried in the same VM. `package`, `require`,
-`dofile`, `loadfile`, and unrestricted filesystem loaders remain unavailable. There is no legacy
-Script/CustomScript entity path, implicit collection execution, or generic property API.
+`dofile`, `loadfile`, and unrestricted filesystem loaders are unavailable.

@@ -1,5 +1,7 @@
 # Gameplay Commands
 
+To add a command, follow [the route](RECORD_CHANGE_ROUTE.md#add-a-condition-or-gameplay-command).
+
 Gameplay Commands are the shared typed vocabulary for ordinary gameplay mutation, flow handoff,
 feedback, and the explicit Lua escape hatch. Interactions, Dialogue effect programs, Scene
 gameplay-mutation surfaces, and Room lifecycle/rejection programs use the same authoring definitions,
@@ -9,8 +11,8 @@ copies of the command language.
 
 ## Vocabulary
 
-The current command set covers Global Property and identity Property mutation, Add/Remove Trait, Set
-Enabled/Visible, Move Instance, Room/Character/Interactable creation, Instance destruction,
+The current command set covers Global Property and identity Property mutation, Add/Remove Trait,
+Unlock Profile Entry, Set/Clear Profile Property, Set Enabled/Visible, Move Instance, Room/Character/Interactable creation, Instance destruction,
 Split/Merge/Transfer/Add/Consume quantity operations, Present Inventory, Navigate Exit, Change Room,
 Call Scene, Call Dialogue, Notify, Run Lua, and recursive `If/Else`. `Present Inventory` presents an
 exact owner-qualified Inventory using an explicit Layout when supplied, otherwise the Project default
@@ -46,10 +48,11 @@ the Flow frame records the exact nested command cursor so execution resumes afte
 rather than restarting the branch. Dialogue persists that nested effect cursor in the existing
 current save shape so a valid checkpoint can resume deterministically.
 
-Scene `gameplay-effect-batch` Events admit immediate Gameplay Commands only and therefore remain one
-atomic mutation boundary. The legacy `set-variable` Scene authoring Event lowers to a one-command
-batch instead of producing a private compiled mutation instruction. Scene Choice effects also store
-Gameplay Commands; their admitted set preserves the former immediate-mutation plus Run Lua behavior.
+Scene `gameplay-effect-batch` Events admit immediate Gameplay Commands only, so each batch is one
+atomic change. They reject Present Inventory, Navigate Exit, Change Room, Notify, Call Scene, Call
+Dialogue and Run Lua. A Scene `set-variable` Event compiles to a one-command batch. Scene Choice
+effects also store Gameplay Commands. They admit immediate commands, plus Run Lua at the top level but
+not inside `If/Else`.
 Audiovisual/timeline Events, waits, transitions, Scene terminals, and advanced structural Runtime
 World transactions remain Scene-owned orchestration rather than being generalized into commands.
 
@@ -75,6 +78,3 @@ The primary implementation surfaces are:
 - `engine/src/runtime/runtime_executor_interaction.cpp`
 - `engine/src/runtime/runtime_executor_dialogue.cpp`
 - `engine/src/runtime/runtime_world.cpp`
-
-The current schema, compiled-project, protocol, and save version numbers are intentionally preserved;
-the repository still supports one canonical shape at each already-selected version.

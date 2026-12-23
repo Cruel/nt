@@ -8,7 +8,7 @@ Interaction is immutable gameplay behavior keyed by one `VerbId` plus named slot
 - Interactable, by exact live `InteractableInstanceId`;
 - Feature, always qualified by its owning Room or Interactable.
 
-A bare Feature ID is never a runtime subject. Final commands carry exact live subject references bound to stable Verb slot IDs. The same live subject may bind multiple slots; #83 deliberately does not impose subject-distinctness.
+A bare Feature ID is never a runtime subject. Final commands carry exact live subject references bound to stable Verb slot IDs. The same live subject may bind multiple slots.
 
 Each Interaction Rule binds every slot declared by its Verb exactly once. A rule slot contains a finite union of the same `SubjectSelector` vocabulary used by Verb slots: any-subject, subject family, Trait, Interactable definition, reusable Interactable Feature declaration, qualified-pattern identity, and exact identity. Rule slot ordering is not semantic; matching is by `slotId`.
 
@@ -90,7 +90,7 @@ Multiple Hotspots may map to the same Feature. That produces one Interaction sub
 
 ## Authoring, compiled, and state disposition
 
-- **Current authoring schema:** collection-specific Interaction records with named slot selector unions, nullable rule-derived Offers, pure Guards, explicit priority, and compact programs, plus an optional Project undefined-Interaction program. #85 preserves the already-selected authoring schema version.
+- **Authoring:** collection-specific Interaction records with named slot selector unions, nullable rule-derived Offers, pure Guards, explicit priority, and compact programs, plus an optional Project undefined-Interaction program.
 - **Compiled project:** linked immutable `InteractionRule`/`InteractionProgram` with named slot selectors, nullable typed Offers, pure Guards, explicit priority, owner-qualified Feature subjects, and an optional Project fallback.
 - **Mutable:** Interaction flow frames plus gameplay state changed by executed effects in `SessionState`; the Interaction definition itself has no mutable Property/Trait state.
 - **Tooling only:** categories, tags, colors, sort keys, notes, graph layout, selection, and previews.
@@ -103,7 +103,7 @@ Pointer Hotspots never call an Interaction directly. A pointer release resolves 
 
 Save state persists named bindings and the exact fallback program stage when an Interaction frame exists, including the Project undefined-Interaction stage. Interaction frame subjects use only Character, Interactable Instance, and owner-qualified Feature identities.
 
-## Current editor implementation
+## Editor implementation
 
 The Interaction editor authors one selector union per named Verb slot, all seven Subject Selector
 variants, optional rule-derived Offers, a pure Guard, explicit priority, and the reusable Gameplay
@@ -127,4 +127,4 @@ analysis rather than guessed blockers.
 
 The Play inspector provides subject-centric and complete-command resolver explanations against its current debug snapshot. Subject analysis lists explicit and rule-derived Offer candidates, specificity tier, rank, primary intent, structural winner, suppression/shadowing, and condition/availability certainty. The native snapshot's resolved `verbOffers` remains the authoritative result for the concrete running state. Complete-command analysis shows structural tiers, Guard status when it can be established from snapshot variables, priority, winner, ambiguity, shadowing, and fallback. Lua predicates and live facts not present in the tooling snapshot remain explicitly conditional even when the subject identity itself was runtime-created.
 
-The compiler lowers rule slot IDs, selector unions, Offers, Guards, priorities, and the optional Project fallback losslessly into the current compiled-project format. Native decoding rejects stale `context` and positional `operands` fields and unknown selector variants. Runtime, preview, Lua, authored-test playback, and recorded-test playback preserve direct complete-command submission while the preview/default UI additionally expose subject-first Offer discovery and semantic activation requests.
+The compiler lowers rule slot IDs, selector unions, Offers, Guards, priorities, and the optional Project fallback losslessly into the compiled Project. Native decoding rejects unknown fields and selector variants. Runtime, preview, Lua, authored-test playback, and recorded-test playback preserve direct complete-command submission while the preview/default UI additionally expose subject-first Offer discovery and semantic activation requests.

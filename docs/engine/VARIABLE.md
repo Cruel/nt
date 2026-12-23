@@ -53,7 +53,7 @@ id
 label
 description
 type
-nullable: false
+nullable
 defaultValue
 enumValues
 ```
@@ -85,8 +85,7 @@ There is no compiled Variable reference or separate Variable runtime store.
 ```
 
 `PropertyTargetRef` is either the explicit global target or an exact Room, Character, Interactable,
-or Feature identity target. The retired Item Stack owner kind is invalid rather than an alias for an
-Interactable Instance. Globals do not use a fake Game/entity owner ID.
+or Feature identity target. Globals do not use a fake Game/entity owner ID.
 
 `PropertyResolver` applies the same type, enum, finiteness, and nullability validation to global and
 identity-scoped writes. For an owner-qualified read it resolves the exact owner's authored contract
@@ -146,7 +145,7 @@ the key has no effective value, while `present == true` with `value == nil` is a
 schema-less dynamic Property. There is intentionally no separate API for dynamically declaring a typed
 or enum schema.
 
-Identity-scoped custom Properties currently use the owner-qualified API:
+Identity-scoped custom Properties use the owner-qualified API:
 
 ```lua
 local value, present, err = noveltea.properties.get(owner_kind, owner_id, property_id)
@@ -157,27 +156,25 @@ local ok, err = noveltea.properties.unset(owner_kind, owner_id, property_id)
 The `present` result is significant for all Property reads that may be schema-less: a present `nil`
 value is not the same as an absent/unset Property value.
 
-The retired `noveltea.variables` runtime table must not be used.
+There is no `noveltea.variables` table.
 
 ## Editor and preview behavior
 
 The authoring collection and UI continue to use the term Variables. Create, rename, type/Value editing, dependency tracking, and condition/scene/dialogue builders still reference `/variables` in authoring source. Variables are the visual/interaction baseline for the shared Property Manager: Variable, owner-local, reusable Default, Trait-contract, and exact Instance surfaces use the same compact Property table, create/edit dialog, type presentation, typed scalar/null controls, Use cell, and delete/reset action language. Semantic adapters supply the different persistence and inheritance behavior rather than constructing separate Property UIs.
 
-Owner Property lists expose best-effort Uses counts and rename repair where the owning semantic adapter has straightforward structured-reference evidence. This is intentionally shallow: explicit owner/key references are repaired, but general Lua/static analysis is outside this slice. Deleting a used Property warns and leaves unresolved references for validation to report.
+Owner Property lists expose best-effort Uses counts and rename repair where the owning semantic adapter has straightforward structured-reference evidence. This is intentionally shallow: explicit owner/key references are repaired, but uses inside Lua are not found. Deleting a used Property warns and leaves unresolved references for validation to report.
 
 Scene gameplay Property mutation uses the shared Gameplay Command owner operand plus `propertyId`, the
 same representation used by Interaction and Dialogue command programs. Typed owner/Property selectors
 enumerate the selected owner's statically known effective authored schema; validation rejects missing
-keys and incompatible set Values. The retired Scene-only `{ key }` operation shape and project-wide
-identity Property-definition `$ref` form are not second supported namespaces.
+keys and incompatible set Values.
 
 Preview/debug "set variable" operations are editor-facing commands only. They parse the Variable ID as a `PropertyId` and mutate the Global Property through the runtime Property gateway. Reset removes the runtime override rather than writing the default value.
 
-## Validation and strict-version policy
+## Verification
 
-Current authoring uses the stable `noveltea.authoring.project` identity and current compiled gameplay data uses `noveltea.compiled.project` Format V1. Normal readers reject unsupported boundary versions and retired shapes; there is no dual reader for the former compiled `variables[]` representation or Property persistence field.
-
-The cross-language golden corpus is the contract evidence: editor compiler output, canonical checked-in JSON, and the native decoder/linker must move together.
+The shared golden Projects check that native compiler output, checked-in JSON and the engine decoder
+agree. Change them together.
 
 ## Primary implementation files
 
@@ -215,4 +212,4 @@ engine/src/script/lua/bind_typed_script_host.cpp
 
 ## Traits
 
-Traits are now the supported capability/configuration layer over identity-scoped Properties; see `docs/engine/TRAIT.md`. They reuse these exact Property declarations, values, Lua APIs, mutation validation, checkpoint semantics, and save semantics. Universal same-type gameplay definition inheritance is retired.
+Traits declare reusable identity-scoped Properties; see [Trait](TRAIT.md). They use the same values, Lua APIs, validation, checkpoints and saves.

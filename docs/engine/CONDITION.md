@@ -1,5 +1,7 @@
 # Conditions
 
+To add a leaf, follow [the route](RECORD_CHANGE_ROUTE.md#add-a-condition-or-gameplay-command).
+
 Conditions are NovelTea's pure boolean gameplay expression contract. The same recursive Condition
 shape is used by Room lifecycle/eligibility, Verb availability and Offers, Interaction Guards,
 Dialogue and Scene condition sites, Maps, Hotspots, and other hosts that admit a Condition. Hosts
@@ -15,7 +17,9 @@ Typed leaf predicates additionally support:
 
 - identity Property comparison and Boolean truthiness;
 - Trait presence or absence;
-- Character or Interactable Location equality/inequality; and
+- Character or Interactable Location equality/inequality;
+- a player profile unlock (`profile-unlocked`) or a profile Property comparison
+  (`profile-property`); see [Player profiles](../runtime/PLAYER_PROFILES.md); and
 - direct Inventory quantity comparison through the reusable conjunctive `InteractableMatcher`.
 
 Inventory quantity observation is direct-membership only. It sums the quantity of every live

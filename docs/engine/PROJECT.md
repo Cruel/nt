@@ -6,23 +6,31 @@ The project root owns identity, runtime settings, feature flags, localization, t
 entrypoint, collection indexes, and editor metadata. It is not an entity, property owner, or generic
 mutation target.
 
-Tracked authoring uses workspace v1 (`noveltea.project.workspace` version 1) rooted at a project
-directory with `project.json` plus segmented record/source files. `ProjectWorkspaceService` strictly
-assembles that tree into the current internal `noveltea.authoring.project` model used by editor,
-compiler, graph, preview, and tests. That internal identity is not a persisted monolithic project
-format. Native runtime code never parses authoring workspace source. Compilation emits strict
-canonical `noveltea.compiled.project` format version 1.
+Tracked authoring uses workspace v1 (`noveltea.project.workspace` version 1): a Project folder with
+these files.
+
+- `project.yaml`: identity, settings, export, Bootstrap Module, entrypoint, undefined-Interaction
+  program, profiles, unlocks, profile Properties, input actions, session Stages, the Project
+  Inventory and Interactable Instances
+- `traits.yaml`, `typography.yaml`, `editor.yaml`: Traits, fonts and editor-only state
+- `records/<collection>/<id>.yaml`: one record each; a Layout is `records/layouts/<id>/layout.yaml`
+  beside its source files
+- `i18n/`, `assets/`, `scripts/`, `shaders/`: translation catalogs and source files
+
+The native workspace code strictly assembles that tree into the internal
+`noveltea.authoring.project` model used by validation, compilation, the graph, previews and the
+editor. That model is not a file format. Compilation emits `noveltea.compiled.project` version 1. The
+runtime never reads workspace YAML.
 
 ## Collections
 
-The current authoring model has collection-specific records for assets, variables, shaders,
-materials, layouts, characters, rooms, interactables, verbs, interactions, dialogues, scenes, maps,
-script modules, and tests, plus top-level Trait declarations backed by ordinary Properties.
-Workspace-v1 persistence stores each record at its canonical stable-ID path; Layouts use an owning
-directory for their companion source files and Traits are stored in `traits.json`.
+There are 19 record collections: assets, animations, variables, materials, layouts, archetypes,
+characters, rooms, stages, compositions, motion-tracks, interactables, verbs, interactions, dialogues,
+scenes, maps, scripts and tests. `authoring-collections.ts` holds the list. Traits are root
+declarations, not a collection. Shaders are source files used by Materials, not records.
 Stable record IDs are unique within a collection and nested IDs within their owner.
 
-The Project root additionally owns one canonical Project Inventory (`inventory`, displayed as
+The Project root additionally owns one canonical Project Inventory (ID `inventory`, label
 `Inventory`) and the `interactableInstances` registry. Interactable collection records are immutable reusable Definitions;
 registry entries are exact declared live Instances with their own Definition reference, Location,
 enabled/visible state, quantity, Trait deltas, and Property state. Room Interactable occurrences refer
@@ -30,8 +38,8 @@ to those exact registry identities rather than defining another live-object reco
 
 Room, Character, and Interactable Gameplay Instances may attach compatible Traits and carry declared
 typed Property assignments. Scene, Dialogue, Verb, Interaction, and Map are immutable program or
-vocabulary definitions and are not Property/Trait owners. Universal same-type gameplay `extends` is
-retired. Categories, tags, record colors/order, notes, graph positions, selections, preview state, and
+vocabulary definitions and are not Property/Trait owners. There is no general `extends` between
+records of one type. Categories, tags, record colors/order, notes, graph positions, selections, preview state, and
 workbench state remain editor-only.
 
 ## Optional narrative traceability (#529)
@@ -57,9 +65,9 @@ their existing gameplay authority; narrative locations and World Entities do
 not imply mandatory bespoke Rooms, backgrounds or production assets.
 
 Tracked YAML, standard editor save/reopen, `noveltea fmt`, and portable
-Project export/import retain these optional fields. Both the native and
-TypeScript compiler lowering explicitly construct gameplay wire data rather
-than copying authoring-only references into the compiled runtime contract.
+Project export/import retain these optional fields. The native compiler builds
+gameplay data explicitly and never copies these authoring-only references into
+the compiled Project.
 This is authoring implementation intent, not gameplay data, user authorization,
 or a certificate of VN production feasibility. The read-only
 `noveltea narrative coverage <story-root> --project <project-root>` command
@@ -88,17 +96,17 @@ keys in the reserved namespace.
 
 ## Compilation
 
-`compileAuthoringProject` is the sole semantic compiler. It validates schemas, Traits and Property
-requirements, references, programs, resources, settings, and startup; lowers specialized
-Room/Scene/Dialogue/Interaction content; removes tooling metadata; and emits deterministic canonical
-gameplay bytes. Interactable Definitions and declared Interactable Instances remain separate compiled
-records, with exact Instance Location/quantity/state preserved and no retired Item Definition/Item
-Stack lowering path.
+The native compiler, `compile_native_compiled_project()`, is the only compiler. The Project is
+validated first: schemas, Traits and Property requirements, references, programs, resources, settings
+and startup. The compiler then converts Room, Scene, Dialogue and Interaction content, removes
+editor-only data and writes deterministic gameplay bytes. Interactable Definitions and declared
+Interactable Instances stay separate, with exact Instance Location, quantity and state.
 
-`publishCompiledArtifact` is the shared gameplay publication module. The deep
-`prepareRuntimeArtifact` module is the sole preparation interface used by preview, playback,
-Runtime Package export, and platform/CLI export; it assembles file entries, shader/material metadata,
-diagnostics, source identity, and package options around those exact bytes.
+`prepare_native_runtime_artifact()` adds package files, shader and Material metadata, diagnostics and
+source identity around those exact bytes. Preview, playback, Runtime Package export and platform
+export all use it.
+
+See [Authoring compiler](../architecture/AUTHORING_COMPILER.md) for the service boundaries.
 
 ## Native Runtime
 
@@ -123,6 +131,8 @@ Key implementation areas:
 
 ```text
 editor/src/shared/project-schema/authoring-project.ts
+editor/src/shared/project-schema/authoring-project-settings.ts
+editor/src/shared/project-workspace/workspace-manifest-schema.ts
 tools/project_authoring/semantic_graph.cpp
 tools/project_authoring/native_compiled_project.cpp
 tools/project_authoring/native_runtime_artifact.cpp
