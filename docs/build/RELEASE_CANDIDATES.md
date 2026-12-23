@@ -10,8 +10,8 @@ The merge to `master` is done. The remaining acceptance evidence is tracked in
 ## The candidate catalog
 
 `scripts/ci/release-candidates.json` lists every candidate: target, variant, preset, compiler, ABI floor,
-artifact name and pinned inputs. It is the only place to add or change one.
-`tests/ci/production_candidate_tests.mjs` checks it against the workflows.
+artifact name and pinned inputs. Workflows read these values from it instead of repeating them, and
+`tests/ci/production_candidate_tests.mjs` checks that they agree.
 
 | Candidates | Compatibility floor |
 | --- | --- |
@@ -28,6 +28,16 @@ artifact name and pinned inputs. It is the only place to add or change one.
 | `linux-editor-x64`, `windows-editor-x64`, `macos-editor-arm64` | Installers, with a native addon at the host's floor |
 
 `*` stands for the `release` and `devtools` variants.
+
+To add a shipped binary:
+
+1. Add its preset, and a vcpkg triplet if it needs a new one.
+2. Add its catalog row, then a Build job or matrix entry that produces it, and one that launches it.
+3. Add it to the matching Release job, and to `.github/verify-release-inventory.mjs` and
+   `.github/generate-template-registry.mjs`.
+4. For a new player platform, also update the export code and certification contract in
+   [Platforms](PLATFORM_EXPORT_SUPPORT.md).
+5. Extend the tests in `tests/ci/`.
 
 ## Producing and checking a candidate
 
@@ -100,7 +110,8 @@ and the CMake and vcpkg inputs.
 
 - Pull requests restore only. Trusted pushes save, and only after misses: when nothing was restored, or
   with at least eight misses or a 5% miss rate.
-- The size limit is `CCACHE_MAXSIZE`, 256M unless a job sets its own. Raise it in measured steps, because
+- The size limit is `CCACHE_MAXSIZE` in the workflow, 256M unless a job sets its own. Each job's summary
+  shows its hits and misses. Raise it in measured steps, because
   old and new generations exist together for a while.
 - MSVC and the Android NDK are identified by content, not by timestamps, which change with runner images.
 - Coverage and Extended keep their compiler caches as seven-day workflow artifacts, outside the shared
