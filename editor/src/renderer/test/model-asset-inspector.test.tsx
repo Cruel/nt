@@ -380,7 +380,7 @@ describe('Model Asset Inspector', () => {
     expect(screen.getByDisplayValue('wood-image')).toBeDisabled();
     await user.click(screen.getByRole('combobox', { name: 'Image Asset' }));
     await user.click(
-      within(screen.getByRole('listbox')).getByRole('option', { name: 'Paint Image' }),
+      within(await screen.findByRole('listbox')).getByRole('option', { name: 'Paint Image' }),
     );
     await user.selectOptions(screen.getByLabelText('Normal'), 'grain');
     await user.click(screen.getByRole('button', { name: 'Apply / confirm' }));
