@@ -33,7 +33,8 @@ A profile's platform cannot change after it is created. The schemas are in `plat
 - `video` overrides the Project and Asset video settings for this platform. Platforms with the same result share
   the prepared files.
 - Unused Assets and Shader sources are left out. Only Developer Mode and the CLI options
-  `--include-unused-assets` and `--include-shader-sources` change that.
+  `--include-unused-assets` and `--include-shader-sources` change that. Audio Assets always stay in, because Lua
+  can name them at run time.
 - There is no setting for permissions. Every platform can open web links, and Android can also vibrate. Nothing
   else is requested, not even internet access on Android.
 
