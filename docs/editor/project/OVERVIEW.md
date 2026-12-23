@@ -14,7 +14,7 @@ Does not own:
 - **Validation rules and compiling:** `tools/project_authoring/`; see
   [the compiler](../../architecture/AUTHORING_COMPILER.md). The C++ session described here lives there too.
 - **Tabs, forms and components:** [workbench](../OVERVIEW.md).
-- **Previews and Play:** [preview communication](../preview/ENGINE_PREVIEW_COMMUNICATION.md).
+- **Previews and Play:** [preview guide](../preview/OVERVIEW.md).
 - **Building packages:** [export](../export/EXPORT_AND_PACKAGING.md).
 - **Commands outside the editor:** [CLI](../CLI.md).
 
@@ -70,10 +70,11 @@ In C++, `tools/project_authoring/`: `room_session.cpp` (`ProjectSession`, despit
 
 ### Add a command
 
-1. Write the handler and label in `commands/builtin-commands.ts`, returning patches and affected paths.
-2. Call it through `projectEdits` with its Save unit and `persistencePolicy`.
-3. If it must save at once, [register it](PROJECT_STRUCTURAL_COMMAND_PERSISTENCE.md#add-a-structural-command).
-4. Test the patches, Undo and Redo in `command-bus.test.ts`.
+1. For a single field, use [the shared field controls](../workbench/WORKBENCH.md#editing-project-data); no new command is needed.
+2. Write the handler and label in `commands/builtin-commands.ts`, returning patches and affected paths.
+3. Call it through `projectEdits` with its Save unit and `persistencePolicy`.
+4. If it must save at once, [register it](PROJECT_STRUCTURAL_COMMAND_PERSISTENCE.md#add-a-structural-command).
+5. Test the patches, Undo and Redo in `command-bus.test.ts`.
 
 For a new record field, follow [the record route](../../engine/RECORD_CHANGE_ROUTE.md#add-a-field) instead.
 
@@ -141,3 +142,4 @@ CTest cases starting with `native_authoring_`.
 - [Workspace format](PROJECT_WORKSPACE_FORMAT.md): files, YAML rules, Save As, `.ntproject`
 - [Working sources](PROJECT_WORKING_SOURCE_PROJECTION.md): files for agents, repairing a Project
 - [IPC trust boundary](../IPC_TRUST_BOUNDARY.md): sender checks and new channels
+- [Acceptance ledger](PROJECT_VALIDATION_AND_SAVING_CERTIFICATION.md): test evidence for the open issue #609, not rules

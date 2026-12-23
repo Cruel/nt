@@ -126,7 +126,8 @@ Interface:
 - [Project Explorer](project/PROJECT_EXPLORER.md), [Terminal and AI repair](TERMINAL.md),
   [ComfyUI](comfyui/WORKFLOW_IMPORT.md)
 
-Project: [session](project/ACTIVE_PROJECT_SESSION.md), [saving and recovery](project/PROJECT_SAVE_UNITS_AND_RECOVERY.md),
+Project: [project guide](project/OVERVIEW.md), [session](project/ACTIVE_PROJECT_SESSION.md),
+[saving and recovery](project/PROJECT_SAVE_UNITS_AND_RECOVERY.md),
 [structural commands](project/PROJECT_STRUCTURAL_COMMAND_PERSISTENCE.md),
 [outside changes](project/PROJECT_EXTERNAL_CHANGES_AND_CONFLICTS.md), [files](project/PROJECT_WORKSPACE_FORMAT.md),
 [native worker](project/NATIVE_AUTHORING_WORKER.md), [validation](project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md),

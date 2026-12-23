@@ -201,7 +201,7 @@
     {
       "name": "Editor project session, saving and recovery",
       "guide": "docs/editor/project/OVERVIEW.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "editor/src/main",
         "editor/src",
