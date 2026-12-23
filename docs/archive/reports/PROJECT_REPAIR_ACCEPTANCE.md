@@ -32,8 +32,8 @@ test is **not** a claim that a person observed the complete UI journey.
 The native Project and CLI contracts remain authoritative; consult
 [workspace format](PROJECT_WORKSPACE_FORMAT.md),
 [external changes/conflicts](PROJECT_EXTERNAL_CHANGES_AND_CONFLICTS.md),
-[CLI](../CLI.md), [Agent Kit](../AGENT_KIT.md), and
-[Terminal](../TERMINAL.md) for the current supported behavior.
+[CLI](../../editor/CLI.md), [Agent Kit](../../editor/AGENT_KIT.md), and
+[Terminal](../../editor/TERMINAL.md) for the current supported behavior.
 The accepted design is [ADR 0001](../../adr/0001-editor-admission-preserves-repairable-sources.md).
 The older [Project saving certification](PROJECT_VALIDATION_AND_SAVING_CERTIFICATION.md)
 has its own outstanding human acceptance; its automation must not be

@@ -142,4 +142,3 @@ CTest cases starting with `native_authoring_`.
 - [Workspace format](PROJECT_WORKSPACE_FORMAT.md): files, YAML rules, Save As, `.ntproject`
 - [Working sources](PROJECT_WORKING_SOURCE_PROJECTION.md): files for agents, repairing a Project
 - [IPC trust boundary](../IPC_TRUST_BOUNDARY.md): sender checks and new channels
-- [Acceptance ledger](PROJECT_VALIDATION_AND_SAVING_CERTIFICATION.md): test evidence for the open issue #609, not rules

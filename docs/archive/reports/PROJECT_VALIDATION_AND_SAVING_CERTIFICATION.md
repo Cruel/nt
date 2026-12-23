@@ -1,7 +1,7 @@
 # Project Validation and Saving Certification
 
 Test evidence for the open issues #609 and #602. It is not a description of current behavior: the rules are in
-[Save units and recovery](PROJECT_SAVE_UNITS_AND_RECOVERY.md). Archive this file when both issues close.
+[Save units and recovery](../../editor/project/PROJECT_SAVE_UNITS_AND_RECOVERY.md). What is still outstanding is listed on #609.
 
 <!-- not-in-repo: build/native-authoring-host -->
 <!-- not-in-repo: build/native-authoring-host/noveltea-authoring-node.node -->

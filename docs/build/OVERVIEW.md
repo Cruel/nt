@@ -139,4 +139,3 @@ Commands and setup are in [Build and Verify](BUILD_AND_VERIFY.md).
   [public examples](DEVELOPMENT_EXAMPLES.md): their build and CI parts
 - [Schema version policy](../architecture/SCHEMA_VERSION_POLICY.md): manifests and caches with a version
 - [Module dependency audit](../architecture/HOST_MODULE_DEPENDENCY_AUDIT.md): the library graph
-- [CI cutover ledger](ATOMIC_CUTOVER_ACCEPTANCE.md): evidence for #646, still open
