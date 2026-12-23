@@ -44,6 +44,7 @@ evaluator before playback so preview, picking and runtime cannot silently disagr
 can omit animation code. Future evaluators may add capabilities without imposing a skeletal pose
 representation on every character presentation backend.
 
-See the [Model Foundation Specification](../rendering/plans/MODEL_FOUNDATION_SPEC.md) for the
-settled contract and [model research](../rendering/plans/MODEL_FORMAT_RESEARCH.md) for conversion
+See [Models](../rendering/MODELS.md) for the current contract. The archived
+[specification](../archive/plans/MODEL_FOUNDATION_SPEC.md) and
+[model research](../archive/plans/MODEL_FORMAT_RESEARCH.md) hold the original decisions, conversion
 trade-offs and the limits of the isolated build checks.

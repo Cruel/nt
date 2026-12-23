@@ -14,6 +14,9 @@
 ## Current Contents
 
 - `docs/archive/plans/SPATIAL_PRESENTATION_ROADMAP.md` is the completed Phases 1–5C and 3DA–3DD spatial presentation roadmap. Active follow-on presentation and VFX specs live in `docs/rendering/plans/PRESENTATION_ROADMAP.md`.
+- `docs/archive/plans/MODEL_FOUNDATION_SPEC.md` and `docs/archive/plans/MODEL_FORMAT_RESEARCH.md` are the
+  finished 3D model specification (#777) and its research. Current rules are in
+  `docs/rendering/MODELS.md`.
 - `docs/archive/reports/NATIVE_CLI_CUTOVER_HISTORY.md` preserves the retired
   ScriptC/QuickJS host, partial native candidate, staged #474 cutover evidence
   and old cache/daemon contracts. The active command reference is
