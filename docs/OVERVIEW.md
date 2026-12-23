@@ -30,6 +30,7 @@ Do not treat `docs/archive/` as current implementation direction. Archive files 
 - `docs/engine/OVERVIEW.md` — authoring/project entity docs, current implementation files, validation behavior, commands, editor integration, runtime/export status, and known gaps.
 - `docs/editor/OVERVIEW.md` — Electron editor architecture, workbench conventions, UI components, previews, ComfyUI workflow import, localization, packaging, and editor verification.
 - `docs/runtime/OVERVIEW.md` — the running game: gameplay state, Scene/Dialogue/Room/Interaction execution, input, saves, rollback, player profiles and Flow prediction. Start here to change what is saved or to add a presentation feature.
+- `docs/runtime/LUA_RUNTIME.md` — the Lua VM, sandbox, bindings, hooks and script permissions. Start here to add or change a Lua function.
 - `docs/rendering/OVERVIEW.md` — bgfx rendering stack, text pipeline, shader/material policy, ActiveText styling, and render-related verification.
 - `docs/ui/OVERVIEW.md` — RmlUi runtime UI, custom components, authored event handling, template/document lifecycle, and UI verification.
 - `docs/assets/OVERVIEW.md` — asset manager direction and typed asset loading work.

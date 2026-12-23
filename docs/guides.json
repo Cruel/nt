@@ -38,12 +38,14 @@
     {
       "name": "Lua scripting",
       "guide": "docs/runtime/LUA_RUNTIME.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "engine/src/script",
         "engine/include/noveltea/script"
       ],
-      "documents": []
+      "documents": [
+        "docs/runtime/LUA_BINDING_REFERENCE.md"
+      ]
     },
     {
       "name": "Authoring records and public contracts",

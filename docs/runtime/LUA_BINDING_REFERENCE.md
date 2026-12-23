@@ -1,0 +1,110 @@
+# Lua Binding Behavior
+
+Rules behind the Lua API that `engine/contracts/lua-api.json` does not express. Open only the section
+you need. The [Lua guide](LUA_RUNTIME.md) shows where the code is.
+
+## Translated text
+
+`Text.tr`, `Text.msg`, `Text.plural` and `Text.select` are managed calls. The native compiler finds
+them in the source and replaces them with `Text.__message(id, args)`. Code:
+`tools/project_authoring/source_analysis.cpp`,
+`tools/project_authoring/native_authoring_messages.cpp`.
+
+- Only direct calls with literal text, keys, cases and metadata are recognized. Aliases and built-up
+  strings are not. Tools never run Lua to find messages.
+- `Text.plural` accepts CLDR categories, `Text.select` accepts exact strings, and both need `other`.
+- `Text.__message` is internal. Do not document it for authors.
+- Argument tables hold runtime values only. Literal argument names are checked against the Message.
+- `MessageRealizer` does all formatting. Lua has no locale logic.
+- The result is captured when the text is shown. It does not update when a value changes later.
+- `Text.msg_ref` accepts only a Message value read from a typed Property. A plain string is rejected,
+  even if it is a valid key.
+- Focused Room preview replaces the same calls with a small local version, because it has no Compiled
+  Project.
+
+## Hooks
+
+Room hooks come from the compiled Room and from `hooks.register()` in the Bootstrap Module. The
+registry is completed and frozen before On Game Ready. Nothing can be added later.
+
+- Freezing rejects duplicates, unknown kinds, bad wildcards, missing modules or exports, and exports
+  that are not functions.
+- The winner is the exact Room, then the longest matching prefix, then the catch-all.
+- On Game Ready is read-only. It also runs after reset and load. If it fails, the candidate is rejected
+  with `runtime.on_game_ready_failed`.
+
+## Environments
+
+A `ScriptRuntime` can hold isolated environments beside its global one.
+
+- **Stage Controllers** get their own import cache for each environment, including helper modules.
+  Replacing the project destroys them. They run only through the guarded controller path.
+- **Focused preview** candidates get their own globals and standard tables. A failed candidate leaves
+  nothing behind. Reads are limited to the data prepared for that preview; anything else fails.
+  Computed code and generated RML are not analyzed. Code:
+  `engine/src/host/focused_preview_presenter.cpp`.
+
+## Stage Controller batches
+
+Gameplay commands from an ambient callback run as one all-or-nothing batch.
+
+- Commands see the results of earlier commands in the batch. The results must be the same when the
+  batch is dispatched.
+- The state from before the batch is kept until required assets are ready. Failure restores it.
+- A Room change can be refused by its guard. That rejects the batch without running the ordinary
+  rejection program.
+- External services and Layout fades are not available during a Room change started by a controller.
+- Accepted batches are recorded while recording is on. A batch still waiting for assets is not
+  recorded yet, and a rejected one never is.
+- During replay, recorded batches are submitted in order, repeats and gaps are rejected, and commands
+  from live callbacks are discarded.
+
+## Moving an Interactable off-screen
+
+- `canonical_visibility()` uses the committed Camera at the Project's reference resolution. It ignores
+  objects in front, the real window shape and renderer-only motion. It returns a revision.
+- `move_offscreen()` needs that exact revision, a source that is out of view and an unused Stage Node in
+  the target Room. It fails if a mutation or transition is pending. Room and placement change together.
+  The destination does not have to be off-screen.
+
+## Handles that are not saved
+
+Playback handles, their callbacks and cursor requests do not survive save, load or rollback. After a
+load, find the playback again and register callbacks again. Mounted Stages, durable model commands and
+asynchronous cinematics are saved. Changes made in a resolve draft are computed again each time.
+
+## JSON data
+
+`Data.load(id)` reads a registered `data` Asset by ID. It accepts no paths and no other Asset kind.
+
+- Each call returns a new table, so changes never leak.
+- JSON null becomes `Data.null`.
+- Failures return `nil` and an error.
+- Layouts should list the data they load as a dependency, so preview and export include it.
+- There is no general JSON encoder or decoder.
+
+## Wall clock
+
+`os.time`, `os.date` and `os.difftime` use the `WallClock` in `ScriptRuntimeConfig`
+(`engine/include/noveltea/script/wall_clock.hpp`). Tests can provide a fixed clock. `os.clock` and all
+other `os` functions are absent.
+
+- The provider handles time zone and daylight saving. The process time zone is never changed.
+- Years are limited to 1–9999. Allowed formats are listed in `bind_wall_clock.cpp`; `%Z` and `%z` are
+  not among them. Bad input raises a Lua error.
+- Wall time is not game state. Pause, reset and load do not affect it. Tests that compare text should
+  use numeric formats.
+
+## Logging
+
+`Debug.info`, `Debug.warn` and `Debug.error` never change gameplay, throw or yield. `print` writes to
+the host log and, in developer builds, also to the Console. Tables are summarized, not walked. In
+player builds the functions exist and do nothing. New VMs inherit the same Console.
+
+## Return values
+
+- Commands return `ok, error`.
+- Queries return `value, error`. `nil, nil` means "nothing there".
+- `Game.prop` and `noveltea.properties.get*` return `value, present, error`.
+- `play_video*` returns `ok, error, outcome`, plus a handle when `wait=false`.
+- `Game.ui` and `Game.shell` functions return booleans, or a table for `Game.shell.state()`.
