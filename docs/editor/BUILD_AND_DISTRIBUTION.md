@@ -33,8 +33,9 @@ runtime product-version reporting and release-matched template downloads use the
 product version rather than Electron's staged package version.
 
 A manual `Release` workflow run uses GitHub's built-in **Use workflow from** selection as the source
-revision and derives `v<VERSION>` automatically. It builds and qualifies the complete release
-inventory but does not publish a GitHub Release. A pushed `v*` tag is authoritative external release
+revision and derives `v<VERSION>` automatically. It qualifies the complete release inventory from an
+existing `master` Build, without compiling or publishing. See
+[Release candidates](../build/RELEASE_CANDIDATES.md#how-release-decides). A pushed `v*` tag is authoritative external release
 identity: `.github/validate-release-version.mjs` requires the pushed tag to equal `v<VERSION>` before
 release work proceeds, and only a successful tag-triggered run reaches publication.
 
@@ -66,13 +67,11 @@ separately. The addon is distinct from the standalone `noveltea` CLI.
 
 ## Vite+ Toolchain
 
-Build-only compiled-Project/golden/platform-fixture entrypoints now emit to
-`editor/dist-build-tools` and are **not staged** inside `dist-electron`.
-The shipped `noveltea` CLI is the direct C++ executable from #551. ScriptC,
-QuickJS, the former Node reference CLI and candidate-only forwarding build are
-not production entrypoints. Editor main/preload/renderer and build-only schema
-generation still use JavaScript/TypeScript. See [CLI](CLI.md) and the
-[production qualification ledger](../architecture/certifications/NATIVE_AUTHORING_PRODUCTION_QUALIFICATION.md).
+Build-only tools, such as the compiled-Project golden generator, go to `editor/dist-build-tools` and are
+never staged. The shipped `noveltea` CLI is a C++ executable; see [CLI](CLI.md). The editor's main process,
+preload, renderer and schema generation use TypeScript.
+
+<!-- not-in-repo: editor/dist-build-tools -->
 
 Vite+ owns renderer development/build, Vitest, Oxlint, Oxfmt, the cacheable task graph, and the
 main/preload/Node-tool executable bundles. `tsc --noEmit` remains an explicit independent check.
@@ -149,13 +148,13 @@ The builder obtains checksum-checked headers and (on Windows) the import library
 lockfile Electron version through pinned node-gyp, and compiles pinned host-only libfyaml/jsoncons.
 Staging requires the addon, copies its exact bytes into the separate `resources/authoring` closure,
 and verifies its contents and resource hash on relocation. electron-builder includes that closure
-outside ASAR so the production editor worker can load it by absolute resource path. The editor
-does not fall back to the retired TypeScript Project authority.
+outside ASAR so the production editor worker can load it by absolute resource path. Without the addon,
+Projects cannot be opened; there is no TypeScript fallback.
 
 The `native-authoring-hosts` CI matrix builds and certifies the addon and real Project sessions on
 Linux x64, Windows x64, and macOS arm64. It runs the existing watcher, reconciliation, conflict,
 transaction, and revision tests against the host module, and launches the bundled worker under
-Electron's actual Node runtime to catch ABI/load failures. Release editor jobs build the matching
+Electron's actual Node runtime to catch ABI/load failures. Build's editor jobs compile the matching
 native addon on the packaging host and require it in the produced application. For Linux releases,
 the source is compiled inside the pinned manylinux 2.28 compatibility image and dynamically
 links libstdc++, avoiding a duplicate static C++ runtime inside Electron's process. CI checks this
@@ -293,10 +292,9 @@ Artifacts are native-host only:
 Linux packaging requires the ordinary Electron desktop libraries plus `rpm` and `fakeroot`.
 Windows NSIS validation must run on Windows, and DMG/ZIP validation must run on Apple Silicon macOS.
 CI owns the targets unavailable on the current development host. Desktop release certification keeps
-player and authoring ABI contracts separate. Linux and macOS canonical export fixtures use the
-host-native standalone `noveltea` CLI built under the authoring compatibility contract; the Windows
-fixture continues to use `noveltea-tooling-bridge` until the Windows standalone daemon path is fully
-qualified. None of those authoring binaries are linked into a player template. Native-player smoke
+player and authoring ABI contracts separate. The export and launch checks on all three hosts use the
+standalone `noveltea` CLI built under the authoring compatibility contract. It is never linked into a
+player template. Native-player smoke
 tests may set `NOVELTEA_PLAYER_HEADLESS_ERRORS=1` so startup failures are reported on stderr instead
 of blocking CI behind a modal error dialog; shipped players retain the normal dialog behavior when
 that variable is absent.
