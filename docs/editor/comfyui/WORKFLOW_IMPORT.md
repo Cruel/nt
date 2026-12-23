@@ -46,7 +46,7 @@ marked unavailable. Turning ComfyUI on and how often to check the server are edi
 1. Build and test the workflow in ComfyUI.
 2. Optionally give important nodes these titles, which make the guesses reliable: `noveltea.prompt`,
    `noveltea.negativePrompt`, `noveltea.model`, `noveltea.sourceImage`, `noveltea.width`, `noveltea.height`,
-   `noveltea.seed`, `noveltea.steps`, `noveltea.cfg` and `noveltea.output`. `noveltea.model` only names the model for
+   `noveltea.seed`, `noveltea.steps`, `noveltea.cfg`, `noveltea.filenamePrefix` and `noveltea.output`. `noveltea.model` only names the model for
    display. It is not an input.
 3. Export it with **File → Export Workflow (API)**. Ordinary ComfyUI save files are rejected and never converted.
 4. Import it from the ComfyUI Workflows tab. Check the guessed inputs, choose the output nodes, set defaults and save.
