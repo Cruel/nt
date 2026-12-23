@@ -159,7 +159,7 @@ occurrence-local presentation time to their time semantic.
 
 Shader source is not an Asset kind. `.sc`, `.glsl`, `.vert`, `.frag`, `.vs`, `.fs`, and varying/include files are source files under the shader source root rather than semantic Asset records.
 
-Lua follows the same source-code boundary: Lua source is not a script Asset. Script Modules reference `scripts/*.lua` project files, and canonically owned Layout Lua lives in its workspace source file. Asset records remain for imported/runtime content such as images, fonts, audio, video, text/data resources, and binary resources.
+Lua follows the same source-code boundary: Lua source is not a script Asset. Script Modules reference Lua files under the Project's `scripts/` folder, and canonically owned Layout Lua lives in its workspace source file. Asset records remain for imported/runtime content such as images, fonts, audio, video, text/data resources, and binary resources.
 
 ## Export and packages
 

@@ -15,7 +15,7 @@ Does not own:
   [architecture](../architecture/OVERVIEW.md).
 - **Layouts, menus and widgets:** [runtime UI](../ui/OVERVIEW.md).
 - **Text shaping and ActiveText:** [text](TEXT_IMPLEMENTATION.md).
-- **Shader and Material authoring:** [Shader](../engine/SHADER.md) and [Material](../engine/MATERIAL.md).
+- **Shader and Material contracts:** [materials and shaders](MATERIALS_AND_SHADERS.md).
 - **Loading and memory:** [assets](../assets/OVERVIEW.md).
 
 ## How it works

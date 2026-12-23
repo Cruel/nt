@@ -107,15 +107,14 @@
     {
       "name": "Materials and shaders",
       "guide": "docs/rendering/MATERIALS_AND_SHADERS.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "engine/shaders"
       ],
       "documents": [
         "docs/engine/MATERIAL.md",
-        "docs/engine/MATERIAL_AUTHORING_CUTOVER_CERTIFICATION.md",
         "docs/engine/SHADER.md",
-        "docs/rendering/plans/SHADER_MATERIAL_PLAN.md"
+        "docs/rendering/MATERIALS_AND_SHADERS.md"
       ]
     },
     {

@@ -18,8 +18,11 @@
   finished 3D model specification (#777) and its research. Current rules are in
   `docs/rendering/MODELS.md`.
 - `docs/archive/reports/RENDERING_STACK.md` is the former rendering ownership document. Current
-  ownership is in `docs/rendering/RENDERER.md`; its material, text and RmlUi details are kept here for
-  background.
+  ownership is in `docs/rendering/RENDERER.md`; current Material rules are in
+  `docs/rendering/MATERIALS_AND_SHADERS.md`. Its text and RmlUi details are kept here for background.
+- `docs/archive/plans/SHADER_MATERIAL_PLAN.md` and
+  `docs/archive/reports/MATERIAL_AUTHORING_CUTOVER_CERTIFICATION.md` are the first shader and Material
+  plan and the finished #292 cutover record.
 - `docs/archive/reports/NATIVE_CLI_CUTOVER_HISTORY.md` preserves the retired
   ScriptC/QuickJS host, partial native candidate, staged #474 cutover evidence
   and old cache/daemon contracts. The active command reference is

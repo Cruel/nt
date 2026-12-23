@@ -135,7 +135,6 @@ Read the record's page before changing it.
 - Story and actions: [Scene](SCENE.md), [Dialogue](DIALOGUE.md), [Verb](VERB.md),
   [Interaction](INTERACTION.md), [Condition](CONDITION.md), [Gameplay Command](GAMEPLAY_COMMAND.md)
 - Media and visuals: [Asset](ASSET.md), [Animation](ANIMATION.md), [Motion Track](MOTION_TRACK.md),
-  [Layout](LAYOUT.md), [Material](MATERIAL.md), [Shader](SHADER.md),
-  [Material certification](MATERIAL_AUTHORING_CUTOVER_CERTIFICATION.md)
+  [Layout](LAYOUT.md), [Material](MATERIAL.md), [Shader](SHADER.md)
 - Contracts across records: [Stages and Compositions](../architecture/SPATIAL_STAGE_CONTRACTS.md),
   [Features and Hotspots](../architecture/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME.md)
