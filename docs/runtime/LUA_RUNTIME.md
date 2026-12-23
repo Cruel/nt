@@ -70,7 +70,8 @@ Elsewhere:
    `engine/src/runtime/runtime_command_gateway.cpp`). If it cannot run immediately, add a
    [deferred command](../architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md#mutations).
 3. Expose it in `runtime_capabilities.hpp` and `.cpp` under a capability group, such as `Character`.
-   Every profile with that group gets the function.
+   Every profile with that group gets the function. Query groups and command
+   groups are separate, so a query does not grant commands.
 4. Bind it in one of the two binding files above. If you add a new table, also remove it in the
    matching `clear_` function there.
 5. Extend `tests/script/script_runtime_tests.cpp`, including a denied profile and a bad argument. Test
@@ -82,7 +83,7 @@ For a visual or audio request, also follow the
 
 ### Change what a kind of script may do
 
-Permissions are given per group, not per function. See
+Permissions are given per group, not per function, with separate query and command groups. See
 [the profiles](../architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md#profiles) for their purpose.
 
 1. Change the groups in `describe()`, `engine/include/noveltea/runtime/runtime_capabilities.hpp`.
@@ -102,12 +103,17 @@ Change `engine/contracts/stage-controller-api.json`, `bind_stage_controller.cpp`
 `engine/include/noveltea/script/stage_controller_context.hpp`. Test it in
 `tests/host/stage_controller_contract_tests.cpp`.
 
-### Add a hook kind
+### Add a Room hook kind
 
-Add it to `ProjectHookKind` in `engine/include/noveltea/runtime/runtime_ports.hpp`. In
-`script_runtime.cpp`, update `parse_project_hook_kind()`, `project_hook_kind()` and
-`hook_capability_profile()`. Then add the call in `engine/src/runtime/` and update
-`engine/contracts/lua-api.json`.
+1. Add it to `ProjectHookKind` in `engine/include/noveltea/runtime/runtime_ports.hpp`.
+2. In `script_runtime.cpp`, update `parse_project_hook_kind()`, `project_hook_kind()` and
+   `hook_capability_profile()`.
+3. Call it from `engine/src/runtime/runtime_executor_room.cpp`.
+4. If Rooms can declare it directly, add it to `RoomScriptHookKind` in
+   `engine/include/noveltea/core/compiled_project.hpp` and to
+   `editor/src/shared/project-schema/authoring-rooms.ts`, then follow compiler errors and the
+   [Room](../engine/ROOM.md) reference.
+5. Update `engine/contracts/lua-api.json` and `tests/script/typed_room_execution_tests.cpp`.
 
 ## Rules
 

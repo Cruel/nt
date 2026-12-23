@@ -101,8 +101,8 @@ files. Layouts are mounted by `engine/src/host/presentation_layout_reconciler.cp
 4. `RuntimeSession::complete_presentation()` or `complete_audio()` checks the operation, owner and
    handle, then resumes the Scene, Dialogue or Lua call.
 
-**Skip.** `PresentationCoordinator::fast_forward_one()` ends the active skippable operation and produces
-its normal completion. `RuntimeSession` then handles `FastForwardInput` for the rest. Carry the authored
+**Skip.** `PresentationCoordinator::fast_forward_one()` ends the active skippable operation, awaited or
+not, as completed. An awaited one resumes its owner in the normal way. `RuntimeSession` then handles `FastForwardInput` for the rest. Carry the authored
 setting in the operation's `skippable` field in step 2b.
 
 "Running" never completes anything. Skip, owner end, load and reset must each end the operation too.
