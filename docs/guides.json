@@ -50,7 +50,7 @@
     {
       "name": "Authoring records and public contracts",
       "guide": "docs/engine/OVERVIEW.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "engine/contracts",
         "editor/src/shared/project-schema",

@@ -1,9 +1,9 @@
 # Agent Kit
 
-The native CLI cutover does not delete generated schema references, curator
-provenance or the Agent Kit payload. Schema **generation** remains build/tooling
-work; it must not restore the old TypeScript Project validator to the shipped
-CLI. See [#541 handoff](NATIVE_CLI_CUTOVER_HANDOFF.md).
+<!-- not-in-repo: reference/ -->
+
+The Agent Kit is built and embedded by build tooling. The shipped CLI must not depend on the TypeScript
+schemas or validators at runtime.
 
 NovelTea embeds a derived Agent Kit in the standalone `noveltea` CLI. It provides generated compact project-format references, contract references, LuaLS stubs, runnable recipe excerpts, raw schemas, built-in system UI sources, and coding-agent guidance without making generated documentation part of tracked project source.
 
@@ -95,7 +95,7 @@ Compact Markdown inlines anonymous converter reuse, so JSON-Schema implementatio
 public authoring vocabulary. Raw fallback schemas retain standard local `$ref` reuse to avoid
 duplicating large recursive/shared structures.
 
-Release builds embed the checked-in `editor/agent-kit/` source, curator provenance, and exact built-in system UI source as a compressed C++ Agent Kit payload generated at build time by `editor/scripts/generate-native-agent-kit.mjs`. `noveltea agent sync` composes those exact source texts with compact references, LuaLS stubs, runnable recipe excerpts, and JSON Schemas generated from the shared Zod schemas and `engine/contracts/*.json`, plus the generated system-Layout/baseline manifest, then writes and validates deterministic hashes/provenance. Hand-authored Markdown and built-in RML/RCSS are copied byte-for-byte; generated reference Markdown is produced from the schema/contract pipeline and is never checked in as an editable Agent Kit source. This work is command-local: ordinary CLI operations do not generate the Agent Kit schemas or system-Layout reference tree. See `CLI.md` for the native CLI contract.
+Release builds embed the checked-in `editor/agent-kit/` source, curator provenance, and exact built-in system UI source as a compressed C++ Agent Kit payload generated at build time by `editor/scripts/generate-native-agent-kit.mjs`. `noveltea agent sync` composes those exact source texts with compact references, LuaLS stubs, runnable recipe excerpts, and JSON Schemas generated from the shared Zod schemas and `engine/contracts/*.json`, plus the generated system-Layout/baseline manifest, then writes and validates deterministic hashes/provenance. Hand-authored Markdown and built-in RML/RCSS are copied byte-for-byte; generated reference Markdown is produced from the schema/contract pipeline and is never checked in as an editable Agent Kit source. This work is command-local: ordinary CLI operations do not generate the Agent Kit schemas or system-Layout reference tree. See [CLI](CLI.md) for the native CLI contract.
 
 ## Project bootstrap and sync
 

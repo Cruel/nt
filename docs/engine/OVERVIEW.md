@@ -37,7 +37,8 @@ focused previews and tests, so a rule added only there does not protect a Projec
 
 In `editor/src/shared/project-schema/`:
 
-- `authoring-<record>.ts`: one record's schema, types and default data
+- `authoring-<record>.ts`: one record's schema, types and default data. Stages, Compositions and Motion
+  Tracks are in `authoring-spatial.ts`
 - `authoring-flow.ts`: shared references, text, Conditions, operands, Gameplay Commands
 - `authoring-{features,hotspots,properties,inventories,interaction-programs}.ts`: shared parts
 - `authoring-project.ts`, `authoring-records.ts`, `authoring-collections.ts`: whole Project, record
@@ -136,4 +137,5 @@ Read the record's page before changing it.
 - Media and visuals: [Asset](ASSET.md), [Animation](ANIMATION.md), [Motion Track](MOTION_TRACK.md),
   [Layout](LAYOUT.md), [Material](MATERIAL.md), [Shader](SHADER.md),
   [Material certification](MATERIAL_AUTHORING_CUTOVER_CERTIFICATION.md)
-- [Features and Hotspots](../architecture/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME.md)
+- Contracts across records: [Stages and Compositions](../architecture/SPATIAL_STAGE_CONTRACTS.md),
+  [Features and Hotspots](../architecture/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME.md)
