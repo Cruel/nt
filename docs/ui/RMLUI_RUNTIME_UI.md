@@ -125,7 +125,8 @@ These are player controls that are never saved.
 A locale change keeps documents, focus and playback. The host prepares the new fonts first, then commits the
 view and the Message locale together. If that fails, the old locale and fonts stay. Then every `nt-tr` is
 rendered again with its current arguments, and ActiveText continues at the same share of the line. Dialogue
-cues that were already passed do not run again.
+cues that were already passed do not run again. Cues and localized audio are updated only after the commit, so
+a failed change triggers neither.
 
 ## Licenses
 

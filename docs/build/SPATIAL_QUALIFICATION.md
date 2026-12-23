@@ -137,6 +137,29 @@ that seeking through motion gives the same result as playing it.
 
 To add a case, add a variant and its expected regions to the script, and write the content in the matching
 Project. Keep the existing tolerances. `scripts/certify-spatial-phase2.sh` runs the A to C fixtures and the
-performance gate together with the native, Web and editor suites. It needs a clean checkout.
+performance gate together with the native, Web and editor suites. It needs a clean checkout, and all five stages
+must pass on the same revision. Run the performance stage with nothing else running.
+
+## Manual viewport check
+
+Automated input does not show how the viewport feels. After changing viewport input, handles or picking, try this
+in the editor on a real display, and under WSLg if you can. Use copies of References A and B. The expected
+behavior is in [Stage viewport](../editor/preview/STAGE_VIEWPORT.md).
+
+1. **Canvas** (B, `foreground`): select `marker`, then move, rotate, resize and shift its pivot. Each release makes
+   one Undo step, and a saved change survives reopening.
+2. **World** (B, `world`): do the same with `box` on local and world axes. Put it behind `plane`: hidden edges
+   turn dashed and dim.
+3. **Cancel:** press Escape, or leave the window, during a drag. Nothing changes and no Undo step appears. Undo
+   during a drag cancels the drag first.
+4. **Outside edit:** change the Stage's YAML during a drag. The release must not overwrite it.
+5. **Camera:** pan, zoom, orbit, fly and reset. The Project and Undo history stay unchanged.
+6. **Nested nodes** (A, `layered`): `near` and `tile-left` can be inspected but not moved. The `layers` node can.
+7. **Several outputs:** add a second camera and output to a copy of `foreground`. `marker` can be selected in both.
+8. **Preview and Play:** handles disappear, the authored camera returns, and editing shortcuts do nothing.
+9. **Settings → Viewport**, with no Project open: change sizes and tolerance. Hover, clicking and the shown hit
+   regions agree.
+
+Report the revision, system and display scale, and every step that was not tried.
 
 <!-- not-in-repo: build/ -->

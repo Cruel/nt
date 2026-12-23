@@ -119,6 +119,11 @@ presentation path or rejected Drop rejects the move atomically. An explicit
 advanced no-presentation policy is the only way to leave an Instance semantically in a Room without a
 current occurrence. Dynamic occurrence identity and placement round-trip through SaveState.
 
+The editor keeps three operations apart (`editor/src/renderer/project/room-placement-operations.ts`).
+Removing an occurrence leaves the Instance's Location alone. Unplacing an Instance clears its Location
+and all its occurrences. Destroying an Instance also removes its record, and is blocked while it
+contains other Instances or another record uses it.
+
 ### Drop Surfaces
 
 A Room claims Drop Surfaces on its mounted Stages in authored order. For example, for a mount

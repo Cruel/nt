@@ -93,7 +93,7 @@ writes in [Save units and recovery](PROJECT_SAVE_UNITS_AND_RECOVERY.md).
 | --- | --- |
 | `project.yaml` | Source, default and supported locales, and `sourceLocaleLock` |
 | `messages.yaml` | Explicit Messages, guidance and `structuredMessageIds` |
-| `usage-notes.yaml` | Notes for single uses |
+| `usage-notes.yaml` | Translator notes for single uses. The places a Message is used are derived, never stored here |
 | `tracking.yaml` | Identity of text found in Lua and RML |
 | `orphans.yaml` | Messages that disappeared but still have translation work |
 | `locales/<locale>.yaml`, `assets/<locale>.yaml` | Translations and localized Assets; absent when empty |
@@ -113,6 +113,8 @@ All of them are saved together as the `project:localization` Save unit.
 - Splitting one use from a shared Message creates a new ID, unless it was the only use. Copied translations need
   review again.
 - Renaming a Message key updates every recognized use. No old-key alias remains.
+- An adapter for an outside translation format (`editor/src/shared/localization-exchange.ts`) only passes records
+  keyed by Message ID. It never owns IDs, storage, review state or matching.
 
 ## Local state
 

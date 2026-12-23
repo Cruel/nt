@@ -66,7 +66,9 @@ information. There is no migration, repair or partial load.
 
 **Saved:** Property overrides, world state, Flow frames and logical waits, detached Scenes, history,
 the Text Log, random position, desired presentation, Layout State Slots, execution provenance, and
-asynchronous cinematics with their playback position.
+asynchronous cinematics with their playback position. Saved references are stable IDs, never list
+positions or screen coordinates. Localized text is saved as its Message ID and arguments
+(`CapturedMessageOccurrence`) with the source-language text, so a load shows it in the current language.
 
 **Never saved:**
 

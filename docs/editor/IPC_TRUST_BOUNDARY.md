@@ -54,6 +54,7 @@ Rules that go beyond bounds:
 3. Register it with `guardedIpc.handle` in `editor/src/main.ts`, passing `<schema>.parse(arguments_)`.
 4. Expose it in `editor/src/preload.ts` with `invokeGuarded`, and add its type to
    `editor/src/electron-api.d.ts`.
+5. For a `NATIVE_PROJECT_*` channel, name its test in `editor/scripts/certify-native-cli-inventory.mjs`.
 
 Direct `ipcMain.handle(IPC_CHANNELS.*)` registrations are prohibited. `ipc-boundary-inventory.test.ts`
 requires one guarded registration for each channel that the preload invokes. The only exceptions are the

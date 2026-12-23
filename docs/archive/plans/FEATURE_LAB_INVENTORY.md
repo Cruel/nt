@@ -66,7 +66,7 @@ The source set is the current [engine overview](../../engine/OVERVIEW.md) and it
 [Layout contract](../../engine/LAYOUT.md), [assets](../../assets/OVERVIEW.md),
 [text implementation](../../rendering/TEXT_IMPLEMENTATION.md),
 [reference presentation](../../rendering/REFERENCE_RESOLUTION_AND_PRESENTATION_SPEC.md), and
-[localization certification](../../architecture/certifications/FIRST_CLASS_LOCALIZATION_ALIGNMENT_CERTIFICATION.md).
+[localization certification](../reports/FIRST_CLASS_LOCALIZATION_ALIGNMENT_CERTIFICATION.md).
 
 Code cross-checks, rather than old migration names, bound the inventory:
 

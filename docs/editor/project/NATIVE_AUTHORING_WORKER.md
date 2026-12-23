@@ -239,9 +239,13 @@ NOVELTEA_AUTHORING_NODE_ADDON="$PWD/build/native-authoring-host/noveltea-authori
 | Save, conflicts and reopening on real files | `native-save-integration-608.test.ts` |
 | C++ session and validation | CTest names starting with `native_authoring_` |
 | Validation process | `editor/scripts/certify-working-validation-worker.mjs`, `certify-working-validation-quit.mjs` |
+| Editor and CLI sharing one Project on disk | `editor/scripts/certify-native-authoring-cross-system.mjs <CLI> --production`, with the addon variable set |
 | Editor and CLI giving the same findings | `editor/scripts/certify-native-unified-validation-parity.mjs` |
 
 The test files are in `editor/src/renderer/test/`.
+
+Build the addon and the CLI from the same source before running the scripts. Otherwise their fingerprints
+differ, and the result says nothing about sharing.
 
 To measure edit cost, run `benchmark-native-addon-publication.mjs`, `benchmark-native-patch-diagnostics.mjs` or
 `benchmark-native-stage-patches.mjs` from `editor/scripts/` with `NOVELTEA_AUTHORING_PROFILE=1`, passing the

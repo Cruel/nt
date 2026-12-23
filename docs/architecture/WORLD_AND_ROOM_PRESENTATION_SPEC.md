@@ -115,6 +115,8 @@ structural change, or a time change. It is not resolved every frame.
   reported and ignored; on the Entrypoint it is an error.
 - A directed change to the current Room does nothing. An Exit that leads back to the same Room is a real
   entry.
+- When a Scene or Dialogue started from a Room ends, play continues in the Room that is current then, not in
+  the Room where it started.
 - The transition comes from the request, then the Exit, then the project default. The Entrypoint cuts
   unless the request says otherwise.
 - Leaving with `resetContinuous` also resets continuous Stages that would otherwise stay.

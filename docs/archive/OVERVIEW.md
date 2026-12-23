@@ -107,13 +107,28 @@
   `docs/architecture/MODULE_BOUNDARY_POLICY.md`.
 - `docs/archive/reports/CXX_RUNTIME_DEPENDENCY_EVIDENCE.md` holds the admission measurements for shipped C++
   libraries. The policy is `docs/architecture/CXX_RUNTIME_DEPENDENCY_POLICY.md`.
+- Finished certifications of the domain and authoring model:
+  - `docs/archive/reports/CANONICAL_MODEL_CERTIFICATION.md` (#135) and
+    `docs/archive/reports/UNIFIED_AUTHORING_INTEGRATION_CERTIFICATION.md` (#128): Interactable Definitions,
+    Instances and Properties. Current rules are in `docs/engine/INTERACTABLE.md` and
+    `docs/architecture/CORE_DOMAIN_MODEL.md`.
+  - `docs/archive/reports/FIRST_CLASS_LOCALIZATION_ALIGNMENT_CERTIFICATION.md`: game localization. Current rules
+    are in `docs/editor/project/PROJECT_WORKSPACE_FORMAT.md` and `docs/architecture/COMPILED_PROJECT_WIRE.md`.
+  - `docs/archive/reports/SCHEMA_VERSION_POLICY_CERTIFICATION.md`: the change to one current schema version.
+    Current rules are in `docs/architecture/SCHEMA_VERSION_POLICY.md`.
+- Finished records of the switch to native authoring:
+  - `docs/archive/reports/NATIVE_EDITOR_MAIN_AUTHORITY_BOUNDARY.md` (#539) and
+    `docs/archive/reports/NATIVE_AUTHORING_RETIRED_TESTS.md` (#521). Current rules are in
+    `docs/editor/project/OVERVIEW.md` and `docs/build/TESTING.md`.
+  - `docs/archive/reports/NATIVE_PLATFORM_EXPORT_FINAL_GATE.md` (#569). Current rules are in
+    `docs/editor/export/EXPORT_AND_PACKAGING.md`.
 - The completed authoring dependency graph, graph-backed repair, and unified focused Room/Layout/Shader
   preview implementation plan.
 - `docs/archive/plans/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME_IMPLEMENTATION_PLAN.md` is the
   completed hotspot authoring, exact Interaction activation, generated-mask, world rendering/input,
   and cross-platform verification plan. Its current contract and certification are
   `docs/architecture/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME.md` and
-  `docs/architecture/certifications/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME_CERTIFICATION.md`.
+  `docs/archive/reports/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME_CERTIFICATION.md`.
 - The runtime capability cutover baseline and pre-consolidation presentation/checkpoint history.
 - The no-exceptions/no-RTTI migration benchmark comparison.
 - Reports mapping old NovelTea systems and current framework state.

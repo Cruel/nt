@@ -6,7 +6,7 @@ Archived on 2026-07-28. Phases 1–7 and the Phase 8 implementation/audit work a
 8 certification remains explicitly limited because the original pass did not record the full Linux
 CTest suite, Web debug/editor-preview build and smoke, or manual smoke matrix required by its exit
 gate. Permanent automated-command evidence and those limitations are recorded at
-`docs/architecture/certifications/SCHEMA_VERSION_POLICY_CERTIFICATION.md`.
+`docs/archive/reports/SCHEMA_VERSION_POLICY_CERTIFICATION.md`.
 
 This archived document is the complete implementation specification for removing pre-release schema
 compatibility behavior from NovelTea. It is intentionally self-contained. An implementation agent
@@ -1378,7 +1378,7 @@ temporary debt mechanism, and archive this plan.
   debug/editor-preview build and focused smoke, or the manual smoke matrix. Because those requirements
   were part of the stated exit gate, Phase 8 is classified as implementation-complete with limited
   certification rather than as proof that every verification item ran. The exact limitation is
-  recorded in `docs/architecture/certifications/SCHEMA_VERSION_POLICY_CERTIFICATION.md`.
+  recorded in `docs/archive/reports/SCHEMA_VERSION_POLICY_CERTIFICATION.md`.
 
 #### Primary implementation surfaces
 

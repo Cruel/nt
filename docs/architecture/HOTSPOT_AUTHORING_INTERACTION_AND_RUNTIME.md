@@ -172,6 +172,10 @@ generated as binary runtime resources by the typed asset preparation pipeline. B
 normal request coalescing, cancellation, reservation, residency, eviction, telemetry, structured
 prefetch, and mandatory publication gates.
 
+Residency accounting must stay exact: one bit per pixel in rows of whole bytes for alpha occupancy
+(`ceil(width / 8) * height` CPU bytes), and `width * height` GPU bytes for a custom mask. The
+`[hotspot-mask]` tests in `tests/assets/visual_asset_preparation_tests.cpp` check both.
+
 World presentation resolves immutable Hotspot projections in authored reference coordinates. An
 Interactable projection retains the owner occurrence and Visual selection, not a changing frame Asset.
 Mandatory preparation retains CPU coverage for every selected frame; realization updates hit-target
@@ -256,6 +260,3 @@ than independent authoring assets.
 - `tests/core/runtime_presentation_tests.cpp`: which targets a Room publishes
 - `tests/host/game_host_tests.cpp`: selection through the host
 - `editor/src/renderer/test/hotspot-*.test.ts`: Hotspot Focus sessions, commands and transitions
-
-The finished certification of the first implementation is in
-`docs/architecture/certifications/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME_CERTIFICATION.md`.
