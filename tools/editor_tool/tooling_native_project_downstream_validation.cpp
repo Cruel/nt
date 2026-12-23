@@ -582,7 +582,10 @@ bool restore_stages(NativeDownstreamValidationCache& state,
                 spatial.at("layoutTextProofs").is_object()) {
                 const auto compiler_sources =
                     spatial.at("sources").as<std::map<std::string, std::string>>();
-                if (compiler_sources == compiled_semantic_source_revisions(revisions) &&
+                // The ledger records content digests. A fresh owner's observed revisions
+                // identify binary Assets only by size and mtime, so compare exact ones.
+                if (compiler_sources ==
+                        compiled_semantic_source_revisions(&source.exact_revisions) &&
                     std::ranges::all_of(
                         spatial.at("diagnostics").array_range(), [](const Json& item) {
                             return item.is_object() && item.contains("code") &&
