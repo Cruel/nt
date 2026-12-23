@@ -1,6 +1,6 @@
 # Owner-Scoped Audio DSP Filters, Intro-to-Loop Markers, Seeking, and Unified Speech Signals
 
-Status: accepted (2026-12-11, Phase 5B V2 certification #776; certified implementation `71cbab7f7`). See the [certification ledger](../architecture/certifications/spatial-phase5b-certification.md). Follows Phase 5A ADR `0011`; Phase 5C Fixture G remains a separate convergence gate.
+Status: accepted (2026-12-11, Phase 5B V2 certification #776; certified implementation `71cbab7f7`). See the [certification ledger](../archive/reports/spatial-phase5b-certification.md). Follows Phase 5A ADR `0011`; Phase 5C Fixture G remains a separate convergence gate.
 
 ## Decision
 

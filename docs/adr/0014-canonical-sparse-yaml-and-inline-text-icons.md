@@ -1,6 +1,6 @@
 # Canonical Sparse YAML Projection, Bare Single-Target References, and Inline Text Icons
 
-Status: accepted (2026-12-13; specification: `Cruel/nt#787`; V2 integration: `#794`; follows ADRs `0007`, `0011`, and `0012`). See [certification ledger](../architecture/certifications/canonical-yaml-and-vn-loop-certification.md).
+Status: accepted (2026-12-13; specification: `Cruel/nt#787`; V2 integration: `#794`; follows ADRs `0007`, `0011`, and `0012`). See [certification ledger](../archive/reports/canonical-yaml-and-vn-loop-certification.md).
 
 ## Decision
 
@@ -178,6 +178,8 @@ UI without violating `docs/architecture/MODULE_BOUNDARY_POLICY.md`,
   Track B (inline `[icon]` parsing, residency, layout, and rendering) have zero cross-track code
   dependencies and can integrate and pass focused verification independently, converging at the
   permanent **Reference Fixture G** (`tests/projects/spatial-reference-g`) V2 certification gate
-  (`docs/architecture/certifications/canonical-yaml-and-vn-loop-certification.md`).
+  (`docs/archive/reports/canonical-yaml-and-vn-loop-certification.md`).
 - Code symbols, CLI flags, test identifiers, fixtures, and documentation filenames introduced by
   this work use domain-descriptive names rather than temporary planning-stage labels.
+
+<!-- not-in-repo: tests/projects/spatial-reference-a..f -->

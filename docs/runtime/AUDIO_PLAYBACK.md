@@ -49,7 +49,8 @@ Ending an owner stops its transient sounds and removes its loops and filters.
 
 - Loop bounds are half-open PCM frame ranges. Changing only the range does not restart the track.
 - The mixer callback never opens, decodes, seeks, allocates or waits. The owner thread prepares pages.
-- `audio.seek()` moves an existing sound. It is disposable and is not saved.
+- `audio.seek()` moves an existing sound. It is disposable and is not saved. A loop must already be in the
+  saved state for its owner, or the call fails with `audio.seek_instance_missing`.
 - A loop seek past the end goes to the loop start (`audio.seek_out_of_range`). A one-shot seek past the
   end completes it (`audio.seek_clamped_eof`).
 - `audio.seek_failed` cancels an awaited one-shot, ends another one-shot, and leaves a loop where it

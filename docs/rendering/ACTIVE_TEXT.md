@@ -61,6 +61,9 @@ change.
 The TextLog is drawn by RmlUi. It keeps bold, italic, underline, strikethrough, colors, icons and the look of
 named styles. It drops links, font and size tags, Materials and pacing. The code is in `runtime_ui_data_model.cpp`.
 
+An icon in the TextLog reserves its space at once, but loads its image only while it is on screen. RmlUi has its
+own texture cache, so `reconcile_history_rml_paths()` must release each image that no text uses any more.
+
 ## Layout and drawing
 
 - `ActiveTextPresenter::refresh_layout()` shapes the whole page before any of it appears, so words do not

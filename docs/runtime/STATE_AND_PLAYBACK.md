@@ -114,6 +114,8 @@ The service also keeps a rollback timeline in memory, made of `SaveState` values
 - `noveltea.rollback.block()`, or `blockRollback` on a Line or Scene step, clears earlier history.
 - Text Log rows have occurrence IDs that are never reused. A row can be jumped to only while its
   checkpoint is retained.
+- Rollback is refused with `rollback.target_unavailable` while anything blocks a new checkpoint, such as a
+  line's Voice that is still playing.
 - Several rollback requests in one frame become one restore.
 - Rolling back to an Activity stays before it until the player continues. A normal load enters it.
 
@@ -123,7 +125,8 @@ New game, reset, load and rollback build a candidate `RunningGame` with a new Lu
 
 1. Certify Lua, load modules, run Bootstrap, freeze hooks.
 2. Create or restore the session, then run On Game Ready.
-3. New game and reset also run the entrypoint. Load does not: it never repeats the entrypoint, Room
+3. New game and reset also run the entrypoint. Opening or returning to Title does not: it only publishes the
+   first state, and Start runs the entrypoint once. Load does not either: it never repeats the entrypoint, Room
    lifecycle, crossed cues or completed steps.
 4. Load required assets and prepare the presentation, including the snapshot any restored transition
    started from.

@@ -36,6 +36,8 @@ context, so their Lua state and signals stay apart.
 - Escape closes the top dismissible Layout. A modal in front that cannot be dismissed protects those below.
 - Focus on the context root or on a document body is not keyboard capture. Only a focused element in a
   visible document takes keys from the game.
+- Menus block gameplay input. The exceptions are rollback and rollforward from the Pause and Text Log screens,
+  and jumps from the Text Log. `HostInputRouter` admits them, and the runtime still checks the target.
 - Reloading a document, or changing its policy, keeps its Mount identity, visibility, listeners and focus
   by element ID.
 

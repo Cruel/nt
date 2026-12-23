@@ -107,6 +107,9 @@ camera on each mount. Stage Nodes marked `anchor: true` expose stable Anchor ide
 or attachment. Captured Focus resolves an occurrence or Anchor once at operation acceptance.
 
 Slot claims associate a stable Room-local placement ID with a Stage Node path and optional occupants.
+On a Canvas Stage the claimed Node needs Canvas bounds. At its authored transform, their top left corner must be
+inside the Camera's reference area, and they may not be larger than that area (`spatial.invalid_slot_geometry`). To
+start a slot out of view, author it inside and move it with a track.
 Node bounds and transform own geometry, and Nodes own painter order and Layout attachments. Exact
 Interactable Instance Location, enabled and visible state remain in `SessionState`.
 

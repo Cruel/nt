@@ -24,7 +24,7 @@
       "watches": [
         {
           "input": "docs/adr/0011-player-profile-rollback-and-vn-player-loop.md",
-          "sha256": "b3ff67d3f45141130021c94d2d1651963e57243eeba136163e5b2c83c2d66199"
+          "sha256": "642c79a099d7f62347baaeb0195a05e85bd79a963beebd8038edafe250364f6e"
         },
         {
           "input": "editor/src/shared/project-schema/authoring-project.ts",
@@ -89,7 +89,7 @@
       "watches": [
         {
           "input": "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
-          "sha256": "21b476684132a03a1cefc760bd5938f8124f6059468f29b95edc50d7cace0835"
+          "sha256": "9c307de9f069ef265eea185b771a41bef3ac0145c8c17d5474d9f5b35f8e9d5b"
         },
         {
           "input": "docs/adr/0013-prepared-models-and-animation-evaluators.md",
@@ -140,7 +140,7 @@
       "watches": [
         {
           "input": "docs/adr/0010-stage-controllers-and-activities.md",
-          "sha256": "f65246ab76b98ced410641e8d9dec73168ef389712cede76b14daec8bb330fd4"
+          "sha256": "f3e0cd3bec0b15317f0d4d648285380628f1f2683f9a1a2966670a36dcf531a6"
         },
         {
           "input": "engine/contracts/stage-controller-api.json#authority",
@@ -168,7 +168,7 @@
       "watches": [
         {
           "input": "docs/adr/0008-room-stage-ownership-continuity-and-spatial-interaction.md",
-          "sha256": "21b476684132a03a1cefc760bd5938f8124f6059468f29b95edc50d7cace0835"
+          "sha256": "9c307de9f069ef265eea185b771a41bef3ac0145c8c17d5474d9f5b35f8e9d5b"
         },
         {
           "input": "editor/src/shared/project-schema/authoring-interactions.ts",
@@ -199,7 +199,7 @@
       "watches": [
         {
           "input": "docs/adr/0011-player-profile-rollback-and-vn-player-loop.md",
-          "sha256": "b3ff67d3f45141130021c94d2d1651963e57243eeba136163e5b2c83c2d66199"
+          "sha256": "642c79a099d7f62347baaeb0195a05e85bd79a963beebd8038edafe250364f6e"
         },
         {
           "input": "editor/src/shared/project-schema/authoring-characters.ts",
@@ -248,7 +248,7 @@
       "watches": [
         {
           "input": "docs/adr/0012-audio-dsp-looping-and-speech-reactivity.md",
-          "sha256": "b129fdde3c3a1d3d9ebd935db1bfb970a546ca50c8f083f6f6c4eebcb427d1ad"
+          "sha256": "3666ffc671be58420ffa8206d658fed6f098287ded917bcf4b1ab29267db7cc3"
         },
         {
           "input": "docs/adr/0020-video-assets-and-playback.md",
@@ -321,7 +321,7 @@
       "watches": [
         {
           "input": "docs/adr/0007-typography-sdf-and-text-shader-contract.md",
-          "sha256": "68fc888a3edb089e0b25b0759acd040eba02b63a7c7e30ecbf8508d47683c1b8"
+          "sha256": "50a782c794e9321c86758f968218fb96cb4e39f74d9cfbbf6c44447337b3e018"
         },
         {
           "input": "editor/src/shared/project-schema/authoring-layouts.ts",

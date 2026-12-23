@@ -23,6 +23,15 @@
     `docs/rendering/RENDERER.md`.
   - `docs/archive/reports/editor-viewport-world-overlays.md`: outlines and handles (#691, #695). Current rules
     are in `docs/editor/preview/STAGE_VIEWPORT.md`.
+  - `docs/archive/reports/spatial-phase3-certification.md` (typography, #725, #741) and
+    `docs/archive/reports/canonical-yaml-and-vn-loop-certification.md` (YAML and icons, #794). Current rules are
+    in `docs/rendering/ACTIVE_TEXT.md` and `docs/rendering/FONTS_AND_GLYPHS.md`.
+  - `docs/archive/reports/room-stage-certification.md` (#736) and
+    `docs/archive/reports/spatial-phase4-certification.md` (Stage Controllers, #756). Current rules are in
+    `docs/engine/ROOM.md` and `docs/ui/RMLUI_RUNTIME_UI.md`.
+  - `docs/archive/reports/spatial-phase5a-certification.md` (Player Profiles and rollback, #767) and
+    `docs/archive/reports/spatial-phase5b-certification.md` (audio, #776). Current rules are in
+    `docs/runtime/STATE_AND_PLAYBACK.md` and `docs/runtime/AUDIO_PLAYBACK.md`.
 - `docs/archive/reports/TWINK_MIGRATION_BASELINE.md` (#700) and
   `docs/archive/reports/TWINK_MIGRATION_CERTIFICATION.md` (#704) record the switch to the current Twink library.
   Current rules are in `docs/rendering/ANIMATION_AND_TWEENING.md` and `docs/engine/MOTION_TRACK.md`. Release

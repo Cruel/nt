@@ -113,6 +113,8 @@ owner of a change is unknown, it refreshes conservatively.
   [the worker reference](NATIVE_AUTHORING_WORKER.md#reference-graph).
 - A repair needs a role with a known way to write the value. Without one it is `blocked`. Never guess the
   format of a reference.
+- An `[icon=...]` in localized text is a reference to an Asset, in every locale and variant. Renaming the Asset
+  updates it, and deleting the Asset is blocked unless forced. Icons are not removed from the author's text.
 - A repair plan is one transaction and one Undo step. It is applied completely or not at all.
 - Removing a Room placement never changes the Location of a Character or Interactable.
 

@@ -85,6 +85,9 @@ The diagnostic run records these separately from bgfx's own statistics.
 | `unchanged_structure_rebuilds` | Times an unchanged snapshot was applied again, in total |
 | `unchanged_batch_rebuilds` | Batch rebuilds of an unchanged snapshot, in total. Motion causes these too |
 
+Stage Controller counters are totals since the engine started. They count attempted callbacks and nodes that were
+admitted, and never reset when a Controller or session is replaced. A missing counter fails the gate.
+
 Feature Lab merges no quads. The `motion` workload and the `noveltea_benchmark_native_quad_batching_*` CTests
 cover merging.
 

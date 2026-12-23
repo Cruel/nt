@@ -50,3 +50,7 @@ Separate machine-checked public authoring contracts from audience-specific docum
 - Adding, renaming, or removing a public RmlUi callback/nested field, Lua API function or capability permission, Stage Controller callback/handle member/budget, Material preset, Stage Node attachment, or system UI file fails V1 CI immediately until its declarative contract is updated, after which both Agent Kit references (including LuaLS stubs) and website reference pages update automatically.
 - Rollout proceeds in four independently shippable waves: (1) `engine/contracts/` consolidation + RmlUi/Material/Spatial/CLI pilot + Script Module authoring `inline-lua` removal + 19-collection repair & manifest parity fixes; (2) Lua & Stage Controller contracts + LuaLS stubs + two-seam `tests/doc-examples/`; (3) retire `docs/public/` from Agent Kit, refresh Agent Kit prose under `editor/agent-kit/guides/` + slim `technical/`, land section-fingerprinted `check-docs-drift.mjs` and `docs/agents/development.md` gates, and trim overlapping internal doc tables; (4) split website reference routes, write creator-first `site/` guides + `site/docs-provenance.json` checked on the exact release checkout, delete `docs/public/`, and run a fresh source-less consumer audit.
 - Generated Agent Kit manifests remain unversioned derived artifacts under `docs/architecture/SCHEMA_VERSION_POLICY.md`; `CONTEXT.md` remains strictly limited to NovelTea game/engine domain vocabulary.
+
+<!-- not-in-repo: docs/public -->
+<!-- not-in-repo: docs/public/concepts -->
+<!-- not-in-repo: scripts/*.lua -->
