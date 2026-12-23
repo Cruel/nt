@@ -1,0 +1,164 @@
+# Renderer
+
+How an accepted snapshot becomes pixels: the modules, the order of a frame, surfaces and views, and the
+rules for failure. For coordinates, raster sizes, scaling and capture, see
+[Reference resolution](REFERENCE_RESOLUTION_AND_PRESENTATION_SPEC.md).
+
+## Modules
+
+`Renderer` (`engine/include/noveltea/renderer.hpp`) is the only renderer type the engine uses. Behind it,
+in `engine/src/render/bgfx/`:
+
+| Owner | File | Job |
+| --- | --- | --- |
+| `Renderer` | `bgfx_renderer.cpp`, `bgfx_renderer_submission.cpp` | facade, shared state |
+| `RenderHost` | `render_host.cpp`, `render_surface_pool.hpp` | device, reset, frame submit, surface leases, capture, joint and morph buffers |
+| `GeometrySubmission` | `bgfx_geometry_submission.cpp` | quads, clipping, Canvas admission and replay |
+| `StageSurfaceExecutor` | `bgfx_stage_surface_executor.cpp` | surfaces drawn before the screen: World cameras, flattened groups, shadows, Layout panels |
+| `WorldComposition` | `bgfx_world_composition.cpp` | world raster, transitions, postprocess |
+| World mesh | `bgfx_world_mesh.cpp` | indexed World geometry |
+| Material binder | `bgfx_material_binder.cpp` | uniforms and samplers for every Material role |
+| Loading | `bgfx_typed_asset_loader.cpp`, `bgfx_shader_loader.cpp` | textures, masks, model buffers, programs |
+| Video | `native_video_texture.cpp`, `web_video_texture.cpp` | decoded frames to textures |
+
+Rules:
+
+- These are private parts of `noveltea_engine`. An extracted module gets the exact services it needs,
+  never a full `Renderer` or `Engine`.
+- No module reads Room, Scene or session state, or publishes a frame.
+- Shipped code loads compiled shaders. It never compiles source.
+- Production draws borrow leased assets. A missing required asset is an error, not a reason to load
+  it during the frame.
+
+## Stage realization
+
+`StagePresentationBackend` (`engine/src/stage_presentation.cpp`) turns Stage snapshots into drawable
+frames. It alone accepts, publishes and retires them, and chooses the sample used for input. Helpers in
+`engine/src/stage_realizers.hpp` build parts of a candidate frame:
+
+- **Canvas** (`stage_canvas_realizer.cpp`): painter order, flattened groups, output batches
+- **World** (`stage_world_realizer.cpp`): meshes, models, lights, shadows, camera passes
+- **Sprite** (`stage_sprite_realizer.cpp`): images, animation, video, Material binding; shared by the
+  other three
+- **Layout surface** (`stage_layout_surface_realizer.cpp`): a panel's image and its Material
+
+A helper may not commit a frame, keep a revision, or receive the `Engine` or `Renderer`. Retained frames
+own their asset leases, so a transition can still draw its old side.
+
+`StageTransitionBackend` (`engine/src/stage_transition.cpp`) samples running operations over retained
+frames. `engine/src/stage_input.cpp` turns pointer input into Stage hits.
+
+## Accepting a snapshot
+
+`RuntimePresentationBridge` calls the backend bound in `engine/src/engine.cpp`
+(`bind_snapshot_backend`). Everything that can fail happens before the commit:
+
+1. Build a candidate Stage frame and list its surfaces.
+2. Check surface and view capacity with `validate_stage_surface_passes()`.
+3. Prepare hidden Layout documents, panel images and the operation's start and end frames.
+4. Reserve Canvas geometry with `admit_direct_canvas()` and capture a replay.
+5. Draw the surfaces into scratch targets.
+6. Commit asset leases, then publish the Stage, Layouts and input together.
+
+If a step fails, the candidate is dropped and the old frame, documents, leases and pointer capture stay.
+Resizing (`resize_stage_presentation()`) and focused previews (`admit_focused_stage()`) follow the same
+pattern. An identical snapshot and viewport does no resource work.
+
+## Drawing a frame
+
+`Engine::render()`:
+
+1. Sample transitions, Reactive Drivers and automatic animation.
+2. Prepare World surfaces, shadows and panels. Shadows and panels come before the cameras that use
+   them.
+3. Draw the world at world raster size, then scale it into the game viewport.
+4. Draw `WorldOverlay` Layouts, then world postprocess.
+5. Draw `GameUi`, ActiveText, menus and modals at native size, then full-viewport postprocess.
+6. Draw debug UI over the whole host surface.
+
+During a whole-world transition, each side gets its own scene with its own overlays before they are
+blended. Fades need only one scene; camera transitions need none.
+
+If a live sample fails, the last complete image and its matching input sample are used again. Never show
+part of a surface.
+
+### World order
+
+Opaque, masked, transparent with depth write, then other transparent. Transparent draws sort far to
+near; MToon queue offsets are applied before distance. Outlines are drawn only by the camera pass, never
+into shadows. Models, meshes and panels share this order.
+
+### Canvas batching
+
+Up to 2,048 neighbouring quads merge into one draw when they use the default shader and the same
+texture, sampler, clip and view. Materials and alpha masks end a run. Never reorder quads to merge more.
+
+## Surfaces and views
+
+- A `RenderSurface` is a lease with a generation number. The pool holds 32. A released surface cannot be
+  used by accident, because its generation no longer matches.
+- Surfaces are RGBA8 with premultiplied alpha. World cameras add depth.
+- A surface must be produced in an earlier view than the one that samples it. Feedback, undeclared and
+  out-of-order reads are errors. Postprocess chains use a separate surface per step.
+- Stage producers draw to scratch, then copy the finished image to the public surface.
+- Reuse targets when the size is unchanged.
+
+bgfx views are fixed ranges, declared in `bgfx_renderer_internal.hpp`:
+
+| Views | Use |
+| --- | --- |
+| 0–215 | native video conversion |
+| 216–231 | shadows (16) |
+| 232–711 | Layout panels (24, with 20 views each) |
+| 712–759 | Stage producers (24, with 2 views each) |
+| 760 and up | world, transitions, UI planes, postprocess, debug |
+
+A new pass needs both a free surface and a view range. The build must allow 1,024 views; startup checks
+this. Each RmlUi plane needs one unbroken range.
+
+## Materials
+
+Every Material role outputs premultiplied RGBA. The renderer owns the reserved samplers and the pipeline
+state of each role; both come from `engine/contracts/materials.json`. The binder sets every sampler on
+every draw, so a texture from an earlier draw cannot leak in. See [Shader](../engine/SHADER.md) and
+[Material](../engine/MATERIAL.md).
+
+## Model deformation
+
+`RenderHost` prepares joint matrices and morphs once, before the World passes, and cameras and shadows
+share them. Morph buffers are separate for each Stage revision and geometry, so a reused GPU handle
+cannot show old data. Rigid models keep fixed buffers. The rest is in [Models](MODELS.md).
+
+## UI and text
+
+- RmlUi draws through the separate `rmlui-bgfx` package. Fix general renderer problems in that
+  repository; only the adapter, `engine/src/ui/rmlui/rmlui_bgfx_noveltea_adapter.cpp`, belongs here.
+- RmlUi draws over the world without clearing it (`preserve_backbuffer`).
+- `--rmlui-snap`, or `?rmluiSnap=` on Web, sets pixel snapping to `none`, `geometry`, `text` or `all`
+  for comparison. The default is `all`.
+- ActiveText is drawn by the engine after the UI. RmlUi only supplies its box. See
+  [Text](TEXT_IMPLEMENTATION.md).
+
+## Quality options
+
+Set the environment variable `NOVELTEA_WORLD_MSAA_SAMPLES` to `2` or `4` for multisampled World cameras
+in native players. Other or unsupported values use one sample. It does not affect Canvas, shadows or
+RmlUi, and is not saved in a project.
+
+Images use linear filtering with mipmaps, or nearest for pixel art. Scaling the finished world is always
+linear.
+
+## Checking a change
+
+Run `noveltea_render_backend_tests` first. For pixels, run the matching CTest:
+
+- `noveltea_world_presentation_readback_verify`
+- `noveltea_world_transition_readback_verify`
+- `noveltea_postprocess_scope_readback_verify`
+- `noveltea_texture_sampling_readback_verify`
+- `noveltea_presentation_readback_verify` (viewport fitting)
+
+Each one checks an image made by the test of the same name ending in `_capture`, so select both. To look at a change, use
+`noveltea render stage <id> --output stage.png` ([CLI](../editor/CLI.md)) or the sandbox with
+`--demo all`. For performance, see the
+[2D baseline](../architecture/certifications/spatial-2d-baseline.md).

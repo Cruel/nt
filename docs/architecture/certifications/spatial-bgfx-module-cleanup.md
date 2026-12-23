@@ -3,7 +3,7 @@
 The candidate was developed directly on `refactor/spatial-presentation` from
 Phase 1 acceptance ledger commit `abeaf009f00b261cfb329cbfaac6a49c70bb9201`,
 which records accepted implementation revision `4d2d4596fdcdd91fb9ba10404c8197052825a0bd`.
-The [rendering overview](../../rendering/OVERVIEW.md#spatial-presentation-foundation)
+The [rendering overview](../../rendering/RENDERER.md#modules)
 describes the private module ownership. No production library, view range,
 surface pool, schema, protocol, or authoring feature was added. The three
 stateful owners are created once with the Renderer, not per frame. The

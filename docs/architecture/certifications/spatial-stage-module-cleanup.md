@@ -2,7 +2,7 @@
 
 The implementation was developed on `refactor/spatial-presentation` from
 `bd6e30bce3507ffabd1e2dbba098cca80fee78b9` (the accepted #665 cleanup).
-See [Stage realization ownership](../../rendering/OVERVIEW.md#stage-realization-ownership)
+See [Stage realization ownership](../../rendering/RENDERER.md#stage-realization)
 for the private module boundaries and extension path. There is no new production
 library, authored feature, protocol, schema, evaluator or publication authority.
 The central backend still owns the candidate, committed and retained frames.

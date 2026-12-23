@@ -25,7 +25,7 @@ Before grilling any spec below, load:
    - `docs/adr/0015-world3d-lighting-materials-and-shadows.md` (`Engine3D`, `Stage.toneMapping`, shadow surfaces)
    - `docs/adr/0017-humanoid-characters-vrm-vrma-mtoon.md` (passive Save vs. Load/Rollback/scrub reset precedent for disposable simulations)
    - `docs/adr/0019-stage-node-attachment-registry-and-exclusivity.md` (single-source `engine/contracts/stage-node-attachments.json` registry)
-4. `docs/architecture/SPATIAL_STAGE_CONTRACTS.md` and `docs/rendering/OVERVIEW.md` (plus `docs/rendering/RENDERING_STACK.md`, `docs/engine/MATERIAL.md`, and `docs/engine/SHADER.md`).
+4. `docs/architecture/SPATIAL_STAGE_CONTRACTS.md` and `docs/rendering/OVERVIEW.md` (plus `docs/rendering/RENDERER.md`, `docs/engine/MATERIAL.md`, and `docs/engine/SHADER.md`).
 5. Subsystem-specific docs noted under each spec below.
 
 Standard loop: **`grill-with-docs` → `to-spec` → `to-tickets` → implement continuously green → update this roadmap with reality-driven adjustments → close parent spec**.

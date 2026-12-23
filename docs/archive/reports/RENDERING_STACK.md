@@ -36,7 +36,7 @@ overlay. Logical layout uses the fitted game dimensions and swapchain allocation
 host dimensions. Screenshots instead capture the composed fitted game presentation independently of
 presentation bars, debug UI, and retained backbuffer capacity; optional screenshot sizing is resolved
 on the GPU before readback. The detailed capture contract lives in
-[`REFERENCE_RESOLUTION_AND_PRESENTATION_SPEC.md`](REFERENCE_RESOLUTION_AND_PRESENTATION_SPEC.md).
+[`REFERENCE_RESOLUTION_AND_PRESENTATION_SPEC.md`](../../rendering/REFERENCE_RESOLUTION_AND_PRESENTATION_SPEC.md).
 
 ## External Renderer Package
 
@@ -69,7 +69,7 @@ RmlUi renderer internals, effects probes, renderer refactor plans, and optimizat
 
 ## Engine 2D Rendering
 
-NovelTea keeps a small engine-owned 2D draw layer for sprites, quads, room/object presentation, render layers, clipping, and material-backed engine geometry. The shader/material asset pipeline is documented in [`docs/rendering/plans/SHADER_MATERIAL_PLAN.md`](plans/SHADER_MATERIAL_PLAN.md).
+NovelTea keeps a small engine-owned 2D draw layer for sprites, quads, room/object presentation, render layers, clipping, and material-backed engine geometry. The shader/material asset pipeline is documented in [`docs/rendering/plans/SHADER_MATERIAL_PLAN.md`](../../rendering/plans/SHADER_MATERIAL_PLAN.md).
 
 Current view ownership:
 
@@ -161,7 +161,7 @@ Interpolation is supplied by backend-local `animation::TweenService` instances, 
 Twink. The world backend owns separate gameplay and unscaled-presentation services and stores only
 opaque handles in active realization records. The coordinator still owns operation identity,
 replacement, barriers, and completion; tween samples never enter snapshots, runtime state, or saves.
-See [`ANIMATION_AND_TWEENING.md`](ANIMATION_AND_TWEENING.md).
+See [`ANIMATION_AND_TWEENING.md`](../../rendering/ANIMATION_AND_TWEENING.md).
 
 Reconstructible long-lived visuals are ordinary snapshot state, not finite coordinator operations.
 Resolved actors may carry one compiled `bob`, `sway`, or `pulse` idle definition. Environment records
@@ -186,7 +186,7 @@ through the ordinary runtime diagnostic channel.
 
 Runtime code loads compiled bgfx shader binaries from staged assets. It does not compile shader source. User-authored shader/material metadata is project/game schema data; exported packages include the compiled variants needed by the runtime. The package boundary strictly decodes the separate shader/material document, verifies every selected material program against declared shader role bindings and packaged binary variants, and closes typed gameplay Material references before publishing prepared registries. Authoring material inheritance is validated and flattened by the existing editor manifest builder; runtime package definitions do not retain inheritance edges.
 
-Every Material role's fragment output contract is premultiplied RGBA, even when the role uses replacement rather than alpha blending. Project shaders that finish with a straight-alpha RGBA value should include the engine-provided `noveltea_shader.sc` and call `noveltea_premultiply_alpha(...)` at the output boundary. This conversion is explicit rather than automatic because some renderer inputs, most notably `engine.postprocess_source`, are already premultiplied and must not be multiplied by alpha a second time. The author-facing contract and examples live in [`docs/engine/SHADER.md`](../engine/SHADER.md).
+Every Material role's fragment output contract is premultiplied RGBA, even when the role uses replacement rather than alpha blending. Project shaders that finish with a straight-alpha RGBA value should include the engine-provided `noveltea_shader.sc` and call `noveltea_premultiply_alpha(...)` at the output boundary. This conversion is explicit rather than automatic because some renderer inputs, most notably `engine.postprocess_source`, are already premultiplied and must not be multiplied by alpha a second time. The author-facing contract and examples live in [`docs/engine/SHADER.md`](../../engine/SHADER.md).
 
 Material-backed engine 2D quads use `ShaderRole::Engine2D`. The generated Engine2D role contract owns `s_texColor` at stage 0 as `engine.draw_texture`; each draw binds that draw's current texture, or a neutral opaque-white texture for untextured geometry. Material sampling policy is independent from that source/stage ownership: address may be clamp or repeat, while filter may explicitly select nearest/linear or inherit the current draw image's nearest/linear policy. No authored texture source or `$draw.texture` source alias participates in this path, so a Material draw cannot inherit a stale sampler binding from an earlier draw. Pipeline blend/output-alpha state is also role-contract state rather than a Material override.
 

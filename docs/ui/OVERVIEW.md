@@ -16,7 +16,7 @@ Use this entrypoint before changing RmlUi runtime UI behavior, authored layouts,
   and document lifecycle.
 - `docs/ui/RMLUI_CUSTOM_COMPONENTS.md` describes initial C++-backed RmlUi custom component candidates and runtime contracts.
 - `docs/engine/LAYOUT.md` describes the authored layout entity and editor/runtime/export behavior.
-- `docs/rendering/RENDERING_STACK.md` documents how runtime UI uses rendering.
+- `docs/rendering/RENDERER.md` documents how runtime UI uses rendering.
 
 ## Code Areas
 

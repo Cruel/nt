@@ -257,6 +257,6 @@ engine/shaders/bgfx/
 docs/engine/ASSET.md
 docs/engine/SCRIPT_MODULE.md
 docs/rendering/plans/SHADER_MATERIAL_PLAN.md
-docs/rendering/RENDERING_STACK.md
+docs/rendering/RENDERER.md
 docs/editor/export/EXPORT_AND_PACKAGING.md
 ```
