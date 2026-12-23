@@ -90,6 +90,23 @@ Generate Image and Edit Image need an open Project, because the results become A
 - Cancelling removes only this run's prompt from the queue. Never call `/interrupt`, which stops other jobs.
 - Input sizes are limited by `COMFYUI_IPC_LIMITS`. The library also limits the size and number of packages it reads.
 
+## Running from the command line
+
+`noveltea comfyui run` follows the same rules for local images, checking results and cancelling. It runs in a
+[disposable worker](../CLI_DAEMON.md) when the daemon is used.
+
+- Choose the workflow by ID, or with `--type` and the default configured for that classification. One of them is required,
+  and a missing default is an error. The CLI never picks another workflow.
+- `--input name=value` is split at the first `=`. Unknown and repeated names are errors.
+- Each output goes to one place. Without a route it becomes an Asset in `assets/generated/`, one for each image.
+  `--output name=<path>` writes it to disk instead, and `--output <path>` works when there is only one output. Without a
+  Project, every output needs a route.
+- The path is a file for a `one` output and a folder for `many`. The folder must already exist. The file extension must
+  match the returned image, because nothing is converted.
+- The number of images must match the manifest: exactly one or at least one if required, and otherwise also none.
+- `--force` replaces existing files named with `--output`. It never replaces an Asset.
+- Files and Assets from one run are saved together. If saving one of them fails, the others are rolled back.
+
 ## Testing
 
 The `comfyui-*.test.ts` files and `native-comfyui-publication.test.ts` in `editor/src/renderer/test/`, and
