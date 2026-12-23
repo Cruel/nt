@@ -2135,9 +2135,15 @@ ModelPreparation prepare(const fs::path& source, const fs::path& boundary)
                 extension == ".vrma",
             "Model source must be .gltf, .glb, .vrm or .vrma.");
     const bool glb = extension != ".gltf";
-    const auto absolute = fs::absolute(source).lexically_normal();
+    auto absolute = fs::absolute(source).lexically_normal();
+    const auto canonical_boundary = fs::canonical(boundary);
+    // The boundary may itself be reached through a symlink (macOS /tmp), while links below it
+    // stay forbidden. Rebase the source so only the part below the boundary is inspected.
+    if (const auto below = absolute.lexically_relative(fs::absolute(boundary).lexically_normal());
+        !below.empty() && *below.begin() != "..")
+        absolute = canonical_boundary / below;
     SourceReader reader{
-        absolute.parent_path(), fs::canonical(boundary), glb, model_limits::source_bytes, {}};
+        absolute.parent_path(), canonical_boundary, glb, model_limits::source_bytes, {}};
     const auto root = read_file(absolute, reader.boundary, reader.remaining);
     ModelPreparation output;
     output.source_hash = hash(root);

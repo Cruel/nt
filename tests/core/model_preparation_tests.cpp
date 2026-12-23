@@ -373,6 +373,18 @@ TEST_CASE("Host static Model overrides retain authored signed TRS axes", "[model
     CHECK(lower().error().code == "model.node_override_matrix");
 }
 
+#ifndef _WIN32
+TEST_CASE("Model preparation accepts a source boundary reached through a symlink", "[model]")
+{
+    Fixture fixture;
+    fixture.write("fixture.gltf", json_access::dump(basic()));
+    Fixture links;
+    const auto alias = links.root / "alias";
+    fs::create_directory_symlink(fixture.root, alias);
+    CHECK(prepare_model_source(alias / "fixture.gltf", alias));
+}
+#endif
+
 TEST_CASE("Host model preparation hashes dependencies and normalizes triangle strips", "[model]")
 {
     Fixture fixture;
