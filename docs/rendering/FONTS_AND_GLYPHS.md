@@ -41,6 +41,9 @@ optional face only causes a diagnostic.
 characters no font can show. `noveltea validate` runs it. It uses `TextEngine`, so it agrees with the
 game. When a Composition input offers several `allowedStyles`, every one of them is checked.
 
+An export that drops unused Assets keeps the default family and style, the fallback list, and the fonts and
+icons used by the included languages. Unused styles, and fonts only they use, are left out.
+
 ## Shaping and lines
 
 1. SheenBidi finds the direction of each paragraph.

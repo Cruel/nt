@@ -101,7 +101,8 @@ draft. While it is open, clicking a subject fills a slot instead of starting an 
 
 `Game.ui.begin_command_builder`, `set_command_builder_watch` and `submit_command_builder` are the only path,
 for the built-in Layout and for replacements. The session accepts only subjects captured in this
-occurrence, and checks the command again when it is submitted.
+occurrence, and checks the command again when it is submitted. Leaving the Room or Flow that owns the
+builder closes it.
 
 ## Hide UI, Auto and Skip
 
@@ -113,7 +114,9 @@ These are player controls that are never saved.
 - **Auto and Skip** live in `engine/src/host/vn_playback_controller.hpp`. They advance through ActiveText's
   normal page and Continue path, not `FastForward`. Auto waits for the text, and for that line's voice if
   the setting asks for it. A voice from an earlier line never counts.
-- Skip never picks a choice, and stops at unseen lines unless the player allows them.
+- Skip never picks a choice, and stops at unseen lines unless the player allows them. After a choice,
+  toggled Skip goes on only if the player's setting allows it.
+- Opening a menu, or leaving Dialogue and Scene text, cancels both. Continuing by hand cancels Auto.
 - The buttons are in an element named `nt-vn-controls`. If the front Layout has no visible element with that
   ID, the host shows its own strip.
 
@@ -121,7 +124,8 @@ These are player controls that are never saved.
 
 A locale change keeps documents, focus and playback. The host prepares the new fonts first, then commits the
 view and the Message locale together. If that fails, the old locale and fonts stay. Then every `nt-tr` is
-rendered again with its current arguments, and ActiveText continues at the same share of the line.
+rendered again with its current arguments, and ActiveText continues at the same share of the line. Dialogue
+cues that were already passed do not run again.
 
 ## Licenses
 
