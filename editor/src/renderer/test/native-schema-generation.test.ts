@@ -41,7 +41,7 @@ describe('native Project schema generation', () => {
       const settingsSchema = JSON.parse(
         readFileSync(path.join(output, 'runtime-user-settings.schema.json'), 'utf8'),
       );
-      expect(settingsSchema.required).toHaveLength(14);
+      expect(settingsSchema.required).toHaveLength(15);
       expect(settingsSchema.properties.schemaVersion.const).toBe(1);
       expect(settingsSchema.additionalProperties).toBe(false);
       const devices = settingsSchema.properties.inputBindings.additionalProperties.properties;

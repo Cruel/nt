@@ -81,7 +81,7 @@ it('retains newer IK drafts across intermediate acknowledgments without remounti
   const second = onChange.mock.lastCall![0];
   rerender(<HumanoidModelFields {...props} value={first} />);
   expect(screen.getByLabelText('Weight')).toBe(weight);
-  expect(weight).toHaveValue(0.5);
+  expect(weight).toHaveValue('0.5');
   rerender(<HumanoidModelFields {...props} value={second} />);
-  expect(weight).toHaveValue(0.5);
+  expect(weight).toHaveValue('0.5');
 });

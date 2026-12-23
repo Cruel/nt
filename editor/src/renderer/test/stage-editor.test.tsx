@@ -1936,6 +1936,8 @@ describe('Stage editor viewport command boundary', () => {
         autoplay: true,
         speed: 1,
         loop: true,
+        transparency: { mode: 'auto' },
+        filtering: 'linear',
       },
     },
     {

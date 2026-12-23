@@ -14,6 +14,7 @@ const hash = (text: string): `xxh3-128:${string}` =>
   `xxh3-128:${createHash('sha256').update(text).digest('hex').slice(0, 32)}`;
 const generation = `xxh3-128:${'a'.repeat(32)}`;
 const text = 'schema: noveltea.project\nschemaVersion: 1\n';
+const bootstrap = 'return {}\n';
 const project = createAuthoringProject();
 const preparation: NativeResidentProjectPreparation = {
   project,
@@ -38,7 +39,10 @@ const portable = () =>
     diagnostics: [],
     physicalAuthority: [{ path: 'project.yaml', contentHash: hash(text) }],
     externalAssets: [],
-    projectTextSources: {},
+    // The default Project's Bootstrap module is file-backed, so a snapshot must carry its text.
+    projectTextSources: {
+      'scripts/bootstrap.lua': { text: bootstrap, contentHash: hash(bootstrap) },
+    },
     nativePreparation: preparation,
   });
 
