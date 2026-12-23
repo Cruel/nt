@@ -11,6 +11,8 @@ classifies the results, but must not add a second opinion or veto a change that 
 
 - A diagnostic is identified by its `code`, `path`, navigation target, `ownerPaths`, severity and boundaries.
   Never test the message or category: messages can be reworded or translated.
+- A diagnostic without a code gets one from its producer, category and path, with record IDs, list positions and
+  locales replaced by fixed words. The message is never used. New diagnostics should have their own code.
 - `path` is a JSON Pointer from the Project root. `ownerPaths` names the places responsible; by default that is
   `path`.
 - `sourcePath` is relative to the Project, with a line and column. It never names a temporary file. The CLI prints
