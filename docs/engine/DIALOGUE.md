@@ -1,12 +1,5 @@
 # Dialogue Component
 
-Native authoring certification (#485) admits sparse Dialogue YAML through the
-generated schema, validates local block/edge and cue invariants, and resolves
-Scene input bindings and Flow completion targets against tracked Project owners.
-Its nested diagnostics retain owner-relative paths. This remains a parallel
-certification path: TypeScript authoring and runtime Dialogue execution are
-unchanged until the coordinated native cutover.
-
 ## Contract
 
 Dialogue is a specialized conversation graph. A `DialogueDefinition` owns immutable settings and a
@@ -29,7 +22,8 @@ are not part of the runtime conversation graph. See [Project narrative traceabil
 The authoritative Dialogue authoring boundary lives in
 `editor/src/shared/project-schema/authoring-dialogues.ts`.
 
-- Sequence blocks contain ordered Line, RunLua, or Comment segments and at most one Next edge.
+- Sequence blocks contain ordered `line`, `run-lua`, `call-scene`, `handoff`, `clear-window` or
+  `comment` segments and at most one Next edge.
 - Choice blocks contain one or more ordered Choice edges and no transcript segments.
 - Redirect blocks contain exactly one target block ID and own no edges.
 - Comment blocks are editor-only and cannot be entry blocks or flow targets.
@@ -40,9 +34,8 @@ The authoritative Dialogue authoring boundary lives in
   decides physical placement and chrome.
 
 Every block, segment, edge, condition, effect, text value, settings object, and completion target is a
-strict schema. A variant stores only fields valid for that variant. The current parser rejects the
-old `linear`/`branch`/`link` shape, Link edges, `allowDisabledChoiceSelection`, embedded graph
-coordinates, and embedded preview state.
+strict schema. A variant stores only fields valid for that variant. Graph coordinates and preview state
+are editor state and are rejected here.
 
 Stable Dialogue, block, segment, and edge IDs support references, diagnostics, history, and resume.
 Segment IDs are unique throughout their Dialogue rather than only within one Sequence block.
@@ -51,8 +44,9 @@ Segment IDs are unique throughout their Dialogue rather than only within one Seq
 
 A Line contains typed text, an optional Character speaker override, ordered typed inline cues, an
 optional typed Condition, an ordered shared Gameplay Command effect program, show-once policy,
-logging policy, and an
-autosave-safe-point flag. Speaker resolution is line override, then Sequence-block default, then
+logging policy, an
+autosave-safe-point flag, `blockRollback`, and seen-text tracking (`seenTracking`, `seenKey`; see
+[Player profiles](../runtime/PLAYER_PROFILES.md)). Speaker resolution is line override, then Sequence-block default, then
 Dialogue default. Cue IDs and semantic ordering are stable within the Dialogue. The source Line stores
 Unicode code-point positions plus explicit same-position order. Localized Message realizations may
 replace those positions per locale while preserving the exact required Cue IDs and semantic order;
@@ -66,7 +60,7 @@ Media Slot labels default to their stable IDs. The Dialogue-level presentation d
 
 The cue stream has distinct typed classes for ActiveText presentation tokens and semantic Dialogue
 cues. Semantic cues cover speaker Expression changes, Stage mutations, Media mutations, Character
-Gestures, Voice, Sound Effects, Audio Filters, and modest Camera emphasis (`shake`, `punch`, and `flash`). Voice and
+Gestures, Voice, Sound Effects, Audio Filters, Model playback (`model-playback`), and modest Camera emphasis (`shake`, `punch`, and `flash`). Voice and
 Sound Effect cues carry semantic audio policy rather than mixer-channel state; Gesture and Camera
 cues carry explicit wait/skippable policy. Structured editor controls and markup source are two views
 over this same cue array; neither owns a parallel presentation blob.
@@ -108,7 +102,8 @@ speaker (including a block's default speaker). Set `speechSync: false` on a bark
 exclude it from Voice-based speaking and speech-reactive presentation; the cue's playback and
 completion policy are unchanged. Voice cues accept an optional nonnegative
 integer `startMs` initial playback offset; Sound Effect cues do not accept that field.
-The Voice cue inspector exposes this offset as an undoable Playback start field.
+A Voice cue's `duck` flag (default true) decides whether it triggers the Project's voice ducking.
+The Voice cue inspector exposes the start offset as an undoable Playback start field.
 Sound Effect cues choose causal or disposable
 one-shot behavior explicitly; awaited, synchronized, and play-on-skip Sound Effects must be causal.
 Both use the shared Audio Purpose/Pause Policy/gain/pan/skip contracts. Their semantic Owner is the
@@ -124,7 +119,7 @@ effect program, logging policy, an
 autosave-safe-point flag, and one target block ID. `showDisabledChoices` controls whether a false
 choice is hidden or displayed disabled. Disabled choices are never selectable.
 
-`logMode` is Everything, Nothing, OnlyChoices, or OnlyLines. A line or choice `logged` flag may
+`logMode` is `everything`, `nothing`, `only-choices` or `only-lines`. A line or choice `logged` flag may
 suppress that item, but it cannot force logging when the global mode excludes its category.
 
 RunLua segments are explicit yield-capable instructions with an optional Condition. Comment segments
@@ -180,9 +175,8 @@ compiler-marked safe point.
 
 ## Editor boundary
 
-Dialogue edits publish through `dialogue.replaceData`, which validates a complete strict payload
-before replacing `/dialogues/{id}/data`. Undo/redo and dirty tracking therefore operate on valid
-authoring records.
+Dialogue edits publish through `dialogue.replaceData`, which checks the shape of a complete payload
+before replacing `/dialogues/{id}/data`. Native validation checks graph rules and references.
 
 The Dialogue editor supports:
 
@@ -242,7 +236,7 @@ work remains subject to its declared causal/wait policy. This prevents skip from
 of effects while preserving explicit barriers.
 
 `DialogueView` publishes the retained Stage/Media Slot state. Stage Slots are additionally projected
-as ordinary Character presentation actors using the #91/#92 Profile/Pose/Expression/Appearance,
+as ordinary Character presentation actors using the same Profile/Pose/Expression/Appearance,
 automatic speaking/blink, layered composition, and renderer paths. Their occurrence identity remains
 Dialogue-local and does not mutate semantic Character state. Media Slot placement is not projected as
 world geometry; the runtime RmlUi model publishes the slot data to the Dialogue Layout as
@@ -288,6 +282,9 @@ editor/src/shared/project-schema/dialogue-project.ts
 editor/src/renderer/project/dialogue-operations.ts
 editor/src/renderer/editors/dialogues/DialogueEditor.tsx
 editor/src/renderer/editors/dialogues/DialogueGraph.tsx
+tools/project_authoring/dialogue_scene_semantics.cpp
+tools/project_authoring/native_authoring_dialogue_interaction.cpp
+engine/src/core/compiled_project_codec/dialogue_decoder.cpp
 engine/include/noveltea/core/compiled_project.hpp
 engine/include/noveltea/core/feature_state.hpp
 engine/include/noveltea/core/feature_view.hpp
@@ -314,7 +311,7 @@ tests/core/save_state_tests.cpp
 ## Authoring, compiled, and state disposition
 
 - **Authoring:** collection-specific graph record with strict blocks/segments/edges, Stage/Media Slot declarations, positioned typed Line cues, entry block, settings, and completion target. ActiveText/semantic source markup is a reversible view over the same cue array.
-- **Compiled:** linked immutable `DialogueDefinition`/`DialogueProgram` with Stage/Media Slot defaults, ordered semantic Line cues including Voice/SFX/Gesture/Camera policy, ActiveText-only runtime text, redirects, ordered choices, and safe points. The already-selected compiled-project schema version remains unchanged. The current-version wire shape requires the #93 Stage/Media Slot arrays and the positioned `cues` array; the replaced same-version Line `presentation` shape is rejected rather than treated as compatibility input.
+- **Compiled:** linked immutable `DialogueDefinition`/`DialogueProgram` with Stage/Media Slot defaults, ordered semantic Line cues including Voice/SFX/Gesture/Camera policy, ActiveText-only runtime text, redirects, ordered choices, and safe points.
 - **Mutable:** Dialogue frame cursor including semantic `nextCue` plus normalized `revealProgress`, retained Stage/Media Slot values, show-once/history/visit state, and waits in `SessionState`; the Dialogue definition itself has no Property/Trait state. Stage/Media Slot state and the locale-neutral cue cursor/progress are serialized with the Dialogue frame and semantically revalidated against immutable Character/Asset/Slot/cue content during save decode/restore. Locale-specific Cue offsets and external cue realization state are never saved.
 - **Tooling only:** graph coordinates, viewport, selection, collapsed state, preview settings,
   Comment blocks/segments, categories, tags, colors, and sort keys.
