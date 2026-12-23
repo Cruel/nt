@@ -270,13 +270,12 @@
     {
       "name": "Export and packaging",
       "guide": "docs/editor/export/EXPORT_AND_PACKAGING.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "editor/src/renderer/export"
       ],
       "documents": [
         "docs/editor/export",
-        "docs/editor/project/EXPORT_VALIDATION_SHARING_AUDIT.md",
         "docs/runtime/certifications/PLATFORM_LICENSE_VIEWER_CERTIFICATION.md"
       ]
     },

@@ -55,7 +55,7 @@ Message strings**, not arbitrary recombinations of previously seen characters.
 Font changes or prior glyph diagnostics require conservative checking. Cache
 publication failure never fails validation.
 
-See [export validation sharing](../../editor/project/EXPORT_VALIDATION_SHARING_AUDIT.md) for the
+See [export validation sharing](EXPORT_VALIDATION_SHARING_AUDIT.md) for the
 additional export-specific proofs that remain intentionally separate.
 
 ## Verification

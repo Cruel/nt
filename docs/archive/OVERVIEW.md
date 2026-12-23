@@ -72,6 +72,8 @@
   `docs/archive/reports/NATIVE_VALIDATION_COMPACTION_834.md` are the incremental validation design and its
   performance work. Current rules are in `docs/architecture/NATIVE_AUTHORING_CONTRACTS.md` and
   `docs/editor/CLI_DAEMON.md`.
+- `docs/archive/reports/EXPORT_VALIDATION_SHARING_AUDIT.md` describes how the former TypeScript exports reused
+  validation results. Current rules are in `docs/editor/export/EXPORT_PROFILES_AND_PUBLISHING.md`.
 - `docs/archive/reports/NATIVE_COMPILER_RETIREMENT_832.md` and
   `docs/archive/reports/JSONCONS_CONSOLIDATION_837.md` record the removal of the TypeScript compiler and the
   second JSON library. Current rules are in `docs/architecture/AUTHORING_COMPILER.md` and
