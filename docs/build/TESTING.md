@@ -86,7 +86,7 @@ Add `<name>.test.ts`, or `.test.tsx` when it renders components, to `editor/src/
 2. Add or extend a station, its catalog entry and its authored Test.
 3. Follow the [Feature Lab README](../../tests/projects/feature-lab/README.md), including the model download.
 4. Run `node tools/feature-lab/validate.mjs --project tests/projects/feature-lab`, then the authored Test.
-5. The Test does not judge the picture. Look at the station in the editor's preview too.
+5. The Test does not judge the picture. Look at it in the editor's preview.
 
 ### Other changes
 
@@ -108,7 +108,8 @@ Add `<name>.test.ts`, or `.test.tsx` when it renders components, to `editor/src/
 - Work on temporary copies. Tests must not change tracked Projects.
 - Read results from `feature-lab.json` only. `ready` means that a station exists, not that someone checked it.
 - Map stations are left out of Feature Lab until the maintainer asks for them.
-- Never compare speeds from different machines, or from Debug, Xvfb or software rendering.
+- Never compare speeds from different machines. Debug, Xvfb and software rendering count only in the
+  [matched 2D gate](SPATIAL_QUALIFICATION.md#2d-performance-gate).
 - Old fixtures are updated with the format. Tests must not keep a reader for an old shape.
 
 ## Testing
