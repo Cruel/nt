@@ -1,136 +1,84 @@
 # Material Preview Renderer
 
-## Engine3D swatches
+This covers the live Material previews in the Material editor, the Materials library, Material selectors and
+shader source tabs. They give quick feedback with sample content. Use a full engine preview when game state,
+real layout, text shaping or the postprocess chain matters.
 
-Engine3D Materials in the Material Editor use the native focused Stage preview,
-not the 2D WebGL preview renderer. Native preparation creates a private World3D
-Stage with a cube or plane, a perspective camera, ACES tone mapping, and a fixed
-hemisphere, key and rim light rig. `noveltea render material <id> --output
-<path.png> --shape cube|plane` uses the same preparation; the default is `cube`.
-Non-Engine3D Materials continue to use their existing editor preview and are
-not admitted by the CLI material renderer.
+Materials with the `engine-3d` role are the exception. The Material editor shows them through the engine's
+[focused preview](ENGINE_PREVIEW_COMMUNICATION.md), as a cube or plane in a small lit World3D Stage.
+`noveltea render material <id> --output <path.png> --shape cube|plane` uses the same preparation
+(`tools/project_authoring/native_focused_preview_preparation.cpp`). It accepts no other role.
 
-## Purpose
+## Layers
 
-Material libraries, selectors, source previews, and the Material editor for non-Engine3D roles use a lightweight renderer for live authoring previews. These previews are intentionally separate from the full engine preview: they provide fast, Web-backend-oriented Material feedback without creating an engine iframe or WebGL context per preview surface.
+| Scope | Class | Owns |
+| --- | --- | --- |
+| Project | `MaterialPreviewProjectResources` | Resolved Materials, compiled shaders and decoded images. No WebGL. |
+| Workbench group | `MaterialPreviewGroupRenderer` | The group's surfaces, fixtures, backgrounds and pointer input |
+| Workbench group | `AuthoringWebGlGroupRenderer` | GPU work; see [Authoring WebGL renderer](AUTHORING_WEBGL_RENDERER.md) |
+| Surface | `MaterialPreview` | One canvas, its size, visibility and pointer state |
 
-GPU ownership is shared with other browser-native authoring renderers through the workbench-group
-authority documented in `docs/editor/preview/AUTHORING_WEBGL_RENDERER.md`. Material preview code owns
-fixture semantics and surface lifecycle; it does not own the group's WebGL2 context or GPU caches.
+Project resources are built once for each state of the Project and shared by every group. Custom shaders are
+compiled for `essl-300` only. A change to the Project's meaning starts a new build; a change to editor
+metadata must not. Nothing derived is written back to the Project.
 
-The ownership model has three levels:
+A surface never creates a WebGL context. The group registers all its surfaces as one piece of scene work,
+draws each one, and copies the result to that surface's canvas.
 
-- one Project-scoped CPU resource authority shared by the whole workbench;
-- one authoring WebGL2 authority per workbench group, shared by Material previews and other authoring scene consumers;
-- one Material preview adapter per workbench group, registering all of that group's Material surfaces as one scene-work consumer.
+Small previews stop when scrolled out of view, and all previews stop when their editor is hidden.
 
-A full engine preview remains authoritative when gameplay state, exact scene composition, text layout, RmlUi layout, postprocess ordering, or another contextual runtime contract matters.
+## Sample content
 
-## Project-Scoped Resources
+The Material's `preview.geometry` and `preview.background` choose the fixture. Presets set defaults, and
+normal inheritance applies.
 
-`MaterialPreviewProjectResources` owns context-independent preview inputs. For one Project generation it:
+- **ActiveText:** a row of sample distance-field glyphs that reveal in turn, with the real text inputs and
+  compiled effect but no shaping or dialogue state.
+- **RmlUi decorator:** a rounded rectangle with the generated `rmlui-decorator` inputs, without a document.
+- **Hotspot:** a sprite with this surface's hover and press state.
+- **Transition:** two plain colors, with progress moving back and forth.
+- **Postprocess:** a plain quad, not the finished game picture.
+- **2D world:** the fixture image is bound as `engine.draw_texture`, as in the game. Do not invent an
+  authored texture or blend override for it.
 
-- resolves effective Material inheritance, preset metadata, preview geometry/background, parameters, textures, and provenance;
-- builds one derived shader/material Project snapshot for all Material previews;
-- requests the `essl-300` browser shader variant once for the generation when custom source programs are present;
-- exposes reflected Material interfaces and browser shader payloads without writing derived state into the Project;
-- resolves Material texture Asset references, aliases, and `project:/` URIs to registered image Assets;
-- decodes each referenced image once and shares that decoded CPU resource across groups;
-- invalidates the derived snapshot and decoded resource cache when semantic Project authority advances; renderer-local/editor metadata object replacement does not advance preview authority or cancel in-flight Material builds.
+Add a role's fixture in `material-preview-renderer.ts`. Do not move game state into this renderer to make a
+thumbnail more realistic.
 
-This layer owns no WebGL handles. Side-by-side workbench groups therefore reuse the same resolved/decoded Project inputs while keeping their GPU state independent.
+## Shader source tabs
 
-## Workbench-Group Material Adapter
+A shader source tab shows chosen Materials beside the code.
 
-Each rendered workbench group owns one `MaterialPreviewGroupRenderer` adapter over the group's
-`AuthoringWebGlGroupRenderer`. Persistent editors are physically hosted outside the group subtree, so
-the workbench group-service bridge publishes both the shared authoring authority and the owning
-Material adapter into those stable hosts. Material surfaces therefore retain their original group
-when hosted persistently without allocating another renderer.
+- The editor finds the Materials that use the file directly or through `#include`. Opening the file from a
+  Material selects that Material. Opening it any other way selects one only if exactly one is affected.
+- Compiling is for preview only and waits for a short pause in typing. All unsaved shader files are sent as
+  overlays. `native-shader-compiler-service.ts` applies them to a temporary copy of the shader folder, so
+  unsaved includes count too.
+- Overlay paths must stay inside the Project's `shaders/` folder. `editor-ipc-trust-boundary.ts` enforces
+  this.
+- After a failed compile the preview keeps the last good program, is marked stale and shows the errors.
+  Invalid shader text can still be saved.
 
-All registered Material surfaces in the group share the authority's:
+Code: `editor/src/renderer/shaders/` and `editor/src/renderer/editors/source/SourceFileEditor.tsx`.
 
-- one WebGL2 context and scratch render canvas;
-- program, texture, and geometry-buffer caches;
-- one requestAnimationFrame scheduler and animation clock;
-- one context-loss/recovery boundary.
+## Material selector
 
-A `MaterialPreview` surface owns only its visible canvas, measured size, visibility, Material ID, and pointer state. It registers and unregisters with the Material adapter; it never creates a WebGL context. The adapter submits preview-fixture draws through the shared authoring frame, then copies the scratch result into that surface's canvas. This keeps independent surface sizing and interaction without requiring an atlas or an editor-wide overlay canvas.
+`MaterialSelector` replaces a plain list of names. Editors use it through `MaterialApplicationEditor` and
+`MaterialApplicationSpecializationEditor`.
 
-Visible previews are live by default and receive the same group-frame timestamp. Compact thumbnail-style previews use intersection visibility to suspend offscreen surfaces. Full editor previews follow workbench visibility directly, and a preview inside a retained persistent editor is suspended whenever that editor host is not workbench-visible. When every registered surface is hidden, the group stops scheduling frames. Static-Material detection is intentionally not required.
+- The caller gives the required role and, if needed, an extra compatibility check. Incompatible Materials
+  can be shown with a reason but never selected.
+- The caller can pass the values and textures already set at this use. Each is applied to a candidate only
+  when a setting of the same name and compatible type exists. Renderer-owned textures are never replaced.
+  Values that do not apply still count in the total shown.
+- Only choosing a candidate changes the Project. Hovering and preview switches do not.
 
-Project invalidation is forwarded to the shared authoring authority before refreshed Project resources
-are consumed. Project-derived GPU textures are cleared while reusable programs and last-good shader
-state are retained, matching the previous Material-preview behavior.
+## Failures
 
-## Shader Source Workspaces
+The group's WebGL state is shown as `material-preview.webgl2-unavailable` or `material-preview.context-lost`.
+A failure in one surface is `material-preview.render-failed`. None of them starts an engine preview.
 
-Project shader source tabs reuse the normal editor preview split and the owning workbench group's shared WebGL renderer. Each tab owns only a local Material preview set and a CPU preview-resource authority; opening the same source normally reuses the canonical tab, while an explicit duplicate tab receives independent serialized preview-set state.
+## Tests
 
-The editor discovers both direct Material entrypoint consumers and Materials affected transitively through `#include` edges from the current source buffers. Opening a Project shader from a Material seeds that Material into the source tab. A direct Files/quick-open navigation auto-seeds only when exactly one Material is affected; otherwise the tab starts with no arbitrary context and exposes **Add Preview** grouped by direct versus include-affected consumers. The source toolbar always reports the full affected-Material count independently from the attached preview set.
-
-Source-tab compilation is preview-only. The renderer supplies every dirty shader buffer as a Project-scoped source overlay, and the main process materializes those buffers over a temporary copy of the Project shader tree before invoking the native compiler. Dirty included files therefore participate in the same compile generation as the edited entrypoint without being saved. Only programs required by the tab's attached Material previews are submitted, and only the `essl-300` browser variant is requested. Overlay paths remain constrained to Project `shaders/` paths at the IPC trust boundary, and compiler diagnostic source paths are remapped back to the real Project root.
-
-Rapid edits are debounced. If a browser compile fails after a successful generation, preview resources retain that program's last successful browser payload, mark the surface stale, and expose the current compiler diagnostics. Source saving remains independent from preview validity: invalid shader text may still be saved through the ordinary source-file authority.
-
-## Visual Material Selectors
-
-`MaterialSelector` is the reusable visual replacement for name-only Material selection. Its collapsed trigger renders the current effective Material through `MaterialPreview`; opening it anchors a scrollable popover to that preview rather than reflowing the owning editor. Candidate previews register with the same workbench-group renderer as every other lightweight Material surface, so opening a selector does not allocate per-candidate WebGL contexts.
-
-Consumers supply compatibility context instead of forking selector UI. A required Material role can be declared directly, and consumers may add a compatibility predicate for context-specific constraints. Compatible candidates are shown by default. **Show incompatible** reveals the remaining Materials with a mismatch explanation, but incompatible candidates remain non-selectable.
-
-Material Application occurrence context is preview-only selector state. Parameter entries keep their semantic name and logical type; literals use their value directly, resolvable Property bindings use the current/default Property value, and standard facets are evaluated against the live preview surface (including occurrence time and paint/viewport dimensions). Author-owned texture entries carry their Asset identity into the preview and replace the candidate's compatible sampled image. A candidate receives an entry only when its reflected author-settable uniform/sampler has the same name and compatible contract; renderer-owned texture inputs are never replaced. Missing, unresolved, or incompatible saved entries remain part of the total override count, so partial application metadata reflects the complete Material Application rather than only the subset that happened to render. Candidate override previews default on and may be toggled off to compare canonical Material values. The collapsed selected preview always applies compatible occurrence context.
-
-Selection remains ordinary authoring state: hover/focus and preview toggles do not mutate the Project, while clicking a compatible candidate invokes the consumer's one assignment callback and immediately closes the popover. Interactable authoring is the first production integration and constrains candidates to the `engine-2d` role.
-
-## Preview Harnesses
-
-The effective Material `preview.geometry` and `preview.background` metadata selects the representative harness. Preset defaults currently provide `quad`, `rounded-rect`, `sprite`, and `glyphs` geometries plus transparent, checker, dark, and light backgrounds. Material overrides flow through normal inheritance resolution.
-
-Custom source-backed Materials use the compiler's `essl-300` browser payload when available, so their shader source runs through the same Web shader compilation path used for browser-facing derived artifacts. Native browser payloads are normalized with the required `#version 300 es` directive before WebGL2 compilation when the compiler payload omits it. The lightweight harness supplies effective author-settable values plus common engine inputs such as time, preview bounds, and hotspot pointer state.
-
-Built-in/common 2D Materials use the lightweight WebGL harness with the canonical sampler, uniform, texture, effective-value, and role-owned pipeline semantics. Engine2D preview binds the fixture texture through the same renderer-owned `engine.draw_texture` contract used at runtime; it does not synthesize an authored `s_texColor` source or Material blend override. Its Material-selected clamp/repeat address and inherit/nearest/linear filter policy are applied independently, with `inherit` taking the fixture/source image's nearest/linear choice. Context-heavy roles deliberately use representative fixtures:
-
-- ActiveText uses a deterministic R8 distance-field glyph fixture, the five-attribute text ABI, and the actual compiled effect program. It animates representative cluster/reveal inputs but does not reproduce shaping, dialogue state, or the full text renderer.
-- RmlUi decorator Materials use a rounded-rectangle fixture rather than an RmlUi document/layout pass. The fixture still follows the generated `rmlui-decorator` contract: it supplies the contract-owned projection/transform/translation uniforms and renderer-owned decorator texture at the reserved stage with clamp/linear sampling, then composites with premultiplied-alpha blending.
-- hotspot Materials use the sprite fixture and per-surface pointer state for hover/press inputs.
-- postprocess Materials use a representative quad rather than the complete composed game viewport and postprocess chain.
-
-Add new role-specific fixtures by extending the harness selection from effective Material metadata. Do not move runtime/game state ownership into this preview subsystem merely to make a thumbnail more realistic.
-
-## Failure and Recovery
-
-WebGL2 initialization failure is stable for the owning authoring group. The Material adapter translates
-that authority state to `material-preview.webgl2-unavailable`; a Material-specific render failure
-surfaces `material-preview.render-failed`. Neither case automatically launches a full engine preview.
-
-WebGL context loss is handled once by the shared authoring authority. The surface canvases and
-editor/tab state remain mounted. On restoration, shared GPU state is rebuilt centrally and live
-Material surfaces resume on the existing group clock. The adapter translates the temporary authority
-state to `material-preview.context-lost`. Intentional authority disposal may release its WebGL context,
-but that teardown must not publish context-loss status to retained or transitioning editor surfaces.
-
-## Implementation
-
-Primary files:
-
-```text
-editor/src/renderer/material-preview/material-preview-resources.ts
-editor/src/renderer/material-preview/material-preview-renderer.ts
-editor/src/renderer/material-preview/material-preview-provider.tsx
-editor/src/renderer/authoring-renderer/authoring-webgl-renderer.ts
-editor/src/renderer/authoring-renderer/authoring-webgl-backend.ts
-editor/src/renderer/authoring-renderer/authoring-webgl-provider.tsx
-editor/src/renderer/material-preview/MaterialPreview.tsx
-editor/src/renderer/components/materials/MaterialSelector.tsx
-editor/src/renderer/workbench/Workbench.tsx
-editor/src/renderer/editors/materials/MaterialEditor.tsx
-editor/src/renderer/editors/interactables/InteractableEditor.tsx
-```
-
-The generalized authority is covered by `editor/src/renderer/test/authoring-webgl-renderer.test.ts`.
-Material provider-level coverage remains in `editor/src/renderer/test/material-preview-renderer.test.ts`;
-Material-editor surface integration and shared-authority coverage are in
-`shader-material-preview-pooling.test.tsx`. Reusable selector behavior is covered by
-`material-selector.test.tsx`, with the representative production seam covered by
-`interactable-editor.test.tsx`.
+In `editor/src/renderer/test/`: `material-preview-renderer.test.ts` (binding, fixtures, recovery),
+`shader-source-preview.test.ts` (source tabs), `shader-material-preview-pooling.test.tsx` (one shared
+renderer) and `material-selector.test.tsx`.

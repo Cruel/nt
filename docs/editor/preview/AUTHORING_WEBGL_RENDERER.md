@@ -1,109 +1,54 @@
 # Authoring WebGL Renderer
 
-## Purpose
+Small Material and Shader previews are drawn by the editor itself, in WebGL2, without starting the engine.
+All of them in one workbench group share a single renderer, `AuthoringWebGlGroupRenderer`, so that a panel
+full of thumbnails does not create a WebGL context for each one.
 
-Browser-native editor rendering that needs WebGL2 shares one GPU authority per workbench group. The
-authority is deliberately below any one editor feature: Material previews, `MaterialSelector`
-thumbnails, Shader Source previews, and future lightweight authoring surfaces register scene work
-against the same context, caches, and animation clock instead of allocating parallel WebGL
-renderers.
+It is only for lightweight previews. Rooms, Stages and Compositions are drawn by the engine; see
+[the guide](OVERVIEW.md). Do not add a browser renderer for them.
 
-The authority is for lightweight Material/Shader authoring previews only. Room, Stage, and
-Composition Edit/Preview run through the unified native engine preview host (`FocusedPreviewPresenter`
-and `ViewportEditOverlay`), which remains authoritative for gameplay state and complete player
-presentation.
+What the Material previews put on top of this is in
+[Material preview renderer](MATERIAL_PREVIEW_RENDERER.md).
 
-## Workbench-Group Ownership
+## What the group owns
 
-`AuthoringWebGlGroupRenderer` owns the group-level scheduling and lifecycle contract. Its backend owns:
+- one WebGL2 context and scratch canvas
+- shader programs, including failed ones and the last good program of each Material
+- textures, geometry buffers and Material binding
+- one `requestAnimationFrame` loop and clock
+- context loss and recovery
 
-- one WebGL2 context and scratch canvas;
-- shader-program and failed-program caches, including per-Material last-good programs;
-- decoded GPU texture objects and sampling variants;
-- shared geometry buffers;
-- Material binding and role-owned pipeline state;
-- one `requestAnimationFrame` scheduler and animation timestamp;
-- one WebGL context-loss and restoration boundary.
+`AuthoringWebGlGroupProvider` wraps each workbench group. It creates a new renderer when the Project session
+changes and disposes the old one with the group. The WebGL context is created only when the first consumer
+registers.
 
-The normal workbench creates one `AuthoringWebGlGroupProvider` around each rendered group. The
-authority is lazy: no WebGL context is requested until the first scene consumer registers. The
-authority is recreated when active Project-session authority changes and is disposed with the group.
+Persistent editors are mounted outside their group. `workbench-group-services.tsx` passes the group's
+renderer to them, so moving an editor never needs a second one.
 
-Persistent editors are physically hosted outside the group subtree. `workbench-group-services.tsx`
-therefore publishes the owning group's authoring renderer and bridges that exact renderer into the
-persistent host. Moving a persistent editor does not justify a second GPU authority.
+## Adding a consumer
 
-## Scene Work Interface
+Register an `AuthoringWebGlSceneWork` with an order, its visibility, a render callback and an error
+callback.
 
-Consumers register `AuthoringWebGlSceneWork` with:
+- Visible work runs in order; equal orders run in registration order. All of it gets the same `timeSeconds`.
+- When nothing is visible, the group stops requesting frames. Keep `visible` accurate.
+- The frame offers target setup, copying and Material drawing. Keep backgrounds, fixtures and pointer
+  behavior in the consumer, not in the shared renderer.
 
-- an explicit numeric order;
-- current visibility;
-- a render callback receiving the shared frame object;
-- a required consumer-local error callback.
+## Invalidation and recovery
 
-Visible work is sorted by order, with registration sequence as the deterministic tie-breaker. Every
-consumer in one animation frame receives the same `timeSeconds`. When no registered work is visible,
-the group stops scheduling frames.
+- Invalidating Project resources clears Project textures and keeps shader programs. Refresh your own inputs
+  before submitting new work.
+- Context loss is handled once, here. Work stops with `authoring-webgl.context-lost`, and on restoration the
+  caches are rebuilt and visible work continues.
+- Disposal marks the renderer as disposed before it releases WebGL, so that the browser's context-loss event
+  is not reported as a fault.
+- If WebGL2 is missing, the status is `authoring-webgl.webgl2-unavailable` and nothing is scheduled.
 
-The frame interface exposes target setup/copy plus shared Material drawing. Material drawing accepts
-an authoring Material resource, common geometry, an optional model-view-projection matrix, texture
-overrides, renderer-owned textures, and uniform/parameter overrides. It does not know about Material
-preview backgrounds, hotspot fixtures, thumbnail visibility, or other preview-harness semantics.
+## Files and tests
 
-## GPU Invalidation and Recovery
+In `editor/src/renderer/authoring-renderer/`: `authoring-webgl-renderer.ts` (scheduling and lifecycle),
+`authoring-webgl-backend.ts` (GPU work) and `authoring-webgl-provider.tsx` (React).
 
-Project-resource invalidation clears Project-derived GPU textures while retaining reusable shader
-programs and last-good-program state. Consumers are responsible for refreshing their CPU-side inputs
-for the new Project generation before they submit new work.
-
-WebGL context loss is owned once at the group authority. Pending animation work stops and the
-authority reports `authoring-webgl.context-lost`. On restoration, shared programs, textures, and
-geometry buffers are reset centrally, the existing authority becomes available again, and visible
-scene work resumes on the same group scheduler. Intentional disposal marks the authority disposed
-before releasing WebGL, so the resulting browser context-loss event cannot publish a false retained
-status.
-
-If WebGL2 cannot be created, the authority reports `authoring-webgl.webgl2-unavailable` and does not
-schedule scene work. Feature adapters translate that group-level state into their own user-facing
-diagnostics where necessary.
-
-## Material Preview Adapter
-
-Material previews are the first consumer of the generalized authority. `MaterialPreviewGroupRenderer`
-still owns Material-surface registration, Project-resource lookup, visibility suspension, preview
-fixtures, checker/light/dark backgrounds, hotspot pointer uniforms, standard-facet preview values,
-and per-surface shader diagnostics. It no longer owns a WebGL context, animation scheduler, or GPU
-caches.
-
-The Material adapter registers one group scene-work item regardless of how many Material surfaces are
-mounted. Within that item it renders each visible surface through the shared frame and copies the
-scratch result to the surface's ordinary canvas. This preserves the lightweight-preview lifecycle
-for Material Editor previews, `MaterialSelector` thumbnails, and Shader Source previews.
-
-## Retired Room Edit Browser Adapter
-
-The former browser WebGL2 Room Edit adapter (`RoomEditSurface` and its projection, navigation,
-selection, presentation, animation, and visibility modules) and the `roomResolution` preview
-acknowledgment payload have been retired. `RoomEditor` now uses the unified native
-`RoomNativeViewport` (`FocusedPreviewPresenter` + `ViewportEditOverlay`) across both Edit and
-Preview modes, eliminating the duplicate browser Room renderer while retaining the shared WebGL2
-authority strictly for Material and Shader previews.
-
-## Implementation
-
-Primary files:
-
-```text
-editor/src/renderer/authoring-renderer/authoring-webgl-renderer.ts
-editor/src/renderer/authoring-renderer/authoring-webgl-backend.ts
-editor/src/renderer/authoring-renderer/authoring-webgl-provider.tsx
-editor/src/renderer/material-preview/material-preview-renderer.ts
-editor/src/renderer/material-preview/material-preview-provider.tsx
-editor/src/renderer/workbench/workbench-group-services.tsx
-```
-
-The group authority contract is covered by `authoring-webgl-renderer.test.ts`. Material binding,
-preview lifecycle, invalidation, and recovery remain covered by `material-preview-renderer.test.ts`
-and `shader-source-preview.test.ts`. `shader-material-preview-pooling.test.tsx` proves that
-Material previews share one provider-owned GPU authority and suspend cleanly when hidden.
+Tests are `authoring-webgl-renderer.test.ts` and `persistent-editor-preview-bridge.test.tsx` in
+`editor/src/renderer/test/`.
