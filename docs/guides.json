@@ -322,6 +322,7 @@
       ],
       "documents": [
         "docs/agents",
+        "docs/build/CLI_BENCHMARK.md",
         "docs/build/COVERAGE.md",
         "docs/build/DEVELOPMENT_EXAMPLES.md",
         "docs/build/GRAPHICS_BENCHMARK.md",
