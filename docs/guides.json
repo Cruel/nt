@@ -326,6 +326,7 @@
         "docs/build/COVERAGE.md",
         "docs/build/DEVELOPMENT_EXAMPLES.md",
         "docs/build/GRAPHICS_BENCHMARK.md",
+        "docs/build/GRAPHICS_BENCHMARK_WORKLOADS.md",
         "docs/build/NATIVE_TEST_CONSOLIDATION.md",
         "docs/build/SPATIAL_QUALIFICATION.md",
         "docs/architecture/certifications/cli-focused-rendering.md"

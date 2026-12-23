@@ -85,7 +85,7 @@ The diagnostic run records these separately from bgfx's own statistics.
 | `unchanged_structure_rebuilds` | Times an unchanged snapshot was applied again, in total |
 | `unchanged_batch_rebuilds` | Batch rebuilds of an unchanged snapshot, in total. Motion causes these too |
 
-Feature Lab merges no quads. The `motion` workload and the `noveltea_benchmark_native_quad_batching` CTest
+Feature Lab merges no quads. The `motion` workload and the `noveltea_benchmark_native_quad_batching_*` CTests
 cover merging.
 
 ### Keep the workload fixed
