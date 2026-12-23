@@ -33,7 +33,8 @@ A gameplay call works like this:
    and generation.
 4. The result returns to Lua as values, or as `nil` or `false` with an error.
 5. If the script waits, the coroutine is kept under its handle. The runtime resumes or cancels it with
-   the same handle and profile.
+   the same handle and profile. The path back from a finished sound or effect is in
+   [Completion](PRESENTATION_FEATURE_ROUTE.md#4-completion).
 
 At startup, all project Lua is compiled without running it. Then modules load, the Bootstrap Module
 runs, and the hook registry is frozen.
@@ -100,7 +101,8 @@ Edit `bind_wall_clock.cpp` and, for time-zone data, `wall_clock.cpp`. Test with 
 ### Add a Stage Controller function
 
 Change `engine/contracts/stage-controller-api.json`, `bind_stage_controller.cpp`, and
-`engine/include/noveltea/script/stage_controller_context.hpp`. Test it in
+`engine/include/noveltea/script/stage_controller_context.hpp`. If it needs new data, pass that from
+`engine/src/host/stage_controller_host.cpp`, which creates the context and starts each callback. Test it in
 `tests/host/stage_controller_contract_tests.cpp`.
 
 ### Add a Room hook kind

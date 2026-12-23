@@ -77,6 +77,8 @@ asynchronous cinematics are saved. Changes made in a resolve draft are computed 
 
 `Data.load(id)` reads a registered `data` Asset by ID. It accepts no paths and no other Asset kind.
 
+- It works from the Bootstrap Module onward: data Assets are registered before Bootstrap runs, and the
+  file is read during the call. Test it in `tests/script/script_runtime_tests.cpp`.
 - Each call returns a new table, so changes never leak.
 - JSON null becomes `Data.null`.
 - Failures return `nil` and an error.

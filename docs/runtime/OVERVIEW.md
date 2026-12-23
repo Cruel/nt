@@ -99,10 +99,21 @@ First choose [state or operation](STATE_AND_PLAYBACK.md#presentation-hand-off). 
 
 ### Add a runtime input
 
-Add it to `RuntimeInputMessage`, handle it in `RuntimeSession::apply_input()`, and update
-`engine/src/core/editor_runtime_protocol.cpp` if tests or the editor send it. Then update
-[preview communication](../editor/preview/ENGINE_PREVIEW_COMMUNICATION.md) and [Test](../engine/TEST.md),
-and say there whether saved tests can record it.
+1. Add it to `RuntimeInputMessage` and handle it in `RuntimeSession::apply_input()`.
+2. For the editor or tests, add it to `engine/src/core/editor_runtime_protocol.cpp` and
+   `editor/src/shared/preview-protocol.ts`.
+3. For authored tests, add it to `editor/src/shared/project-schema/authoring-tests.ts` and
+   `tools/editor_tool/native_cli_test_catalog.cpp`.
+4. For player UI, send it from `engine/src/ui/rmlui/runtime_ui_action_gateway.cpp`.
+5. Test in `tests/script/typed_runtime_session_tests.cpp` and
+   `tests/core/editor_runtime_protocol_tests.cpp`.
+6. Update [preview communication](../editor/preview/ENGINE_PREVIEW_COMMUNICATION.md) and
+   [Test](../engine/TEST.md). Say there whether saved tests can record it.
+
+### Add a player setting
+
+Settings belong to the player profile, never to a save. Follow
+[these steps](PLAYER_PROFILES.md#add-a-setting).
 
 ## Rules
 

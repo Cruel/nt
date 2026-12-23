@@ -145,6 +145,23 @@ touch gestures, subtitles, text and voice language, and input bindings.
 - **Changes** are checked, saved, then applied. A failed save changes nothing.
 - A rejected Project replacement restores the earlier settings with the earlier game.
 
+### Add a setting
+
+1. Add the field, its default and a `RuntimePlayerPreferenceChange` type to
+   `engine/include/noveltea/core/runtime_user_settings.hpp`. Apply and check the change in
+   `engine/src/core/runtime_user_settings.cpp`.
+2. Read and write it in `engine/src/core/runtime_user_settings_codec.cpp` and
+   `editor/src/shared/project-schema/runtime-user-settings.ts`.
+3. Show it to Layouts: `engine/contracts/rmlui-data-model.json`,
+   `engine/src/ui/rmlui/runtime_ui_data_model.cpp`, and the built-in menu
+   `engine/assets/system/ui/menu/settings-menu.rml`. New menu labels go in
+   `engine/src/core/message_realization.cpp` and
+   `editor/src/shared/project-schema/system-messages.ts`.
+4. Use the value where it takes effect. `engine/src/engine.cpp` saves and applies changes.
+5. Test in `tests/core/runtime_user_settings_tests.cpp` (`noveltea_content_tests`) and
+   `tests/ui/runtime_ui_data_model_tests.cpp` (`noveltea_ui_backend_tests`), and run
+   `noveltea-schema-version-policy`.
+
 ### Input bindings
 
 Engine and Project defaults come from the Input Action catalog in

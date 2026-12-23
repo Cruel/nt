@@ -98,12 +98,16 @@ files. Layouts are mounted by `engine/src/host/presentation_layout_reconciler.cp
 2. `drain_backend_facts()` updates the coordinator. `terminal_input()` creates
    `CompletePresentationInput`, `CancelPresentationInput`, or the audio equivalents.
 3. `GameHost` queues that input for the runtime. Do not call the session directly.
-4. `RuntimeSession::complete_presentation()` or `complete_audio()` checks the operation, owner and
+4. `RuntimeSession::complete_presentation()` in `runtime_session_presentation.cpp`, or `complete_audio()`
+   in `runtime_session_audio.cpp`, checks the operation, owner and
    handle, then resumes the Scene, Dialogue or Lua call.
 
 **Skip.** `PresentationCoordinator::fast_forward_one()` ends the active skippable operation, awaited or
 not, as completed. An awaited one resumes its owner in the normal way. `RuntimeSession` then handles `FastForwardInput` for the rest. Carry the authored
 setting in the operation's `skippable` field in step 2b.
+
+A waiting Lua call resumes through `RuntimeExecutor::resume_script()`, then `ScriptRuntime::resume()`. If
+a script never resumes, check these steps in order.
 
 "Running" never completes anything. Skip, owner end, load and reset must each end the operation too.
 
