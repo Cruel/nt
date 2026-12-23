@@ -29,6 +29,7 @@ Do not treat `docs/archive/` as current implementation direction. Archive files 
 - `docs/build/OVERVIEW.md` — CMake options, platform builds, shader/toolchain notes, and verification command routing.
 - `docs/engine/OVERVIEW.md` — what authors write: Project records, their schemas and validation, public contracts and the Agent Kit. Start here to add a record field, Condition, Gameplay Command or collection, or to change `engine/contracts/`.
 - `docs/editor/OVERVIEW.md` — Electron editor architecture, workbench conventions, UI components, previews, ComfyUI workflow import, localization, packaging, and editor verification.
+- `docs/editor/CLI.md` — the `noveltea` command-line program, its daemon, `validate`, `render` and the narrative reports. Start here to add a command or change where it runs.
 - `docs/runtime/OVERVIEW.md` — the running game: gameplay state, Scene/Dialogue/Room/Interaction execution, input, saves, rollback, player profiles and Flow prediction. Start here to change what is saved or to add a presentation feature.
 - `docs/runtime/LUA_RUNTIME.md` — the Lua VM, sandbox, bindings, hooks and script permissions. Start here to add or change a Lua function.
 - `docs/rendering/OVERVIEW.md` — the game picture: Stages, Room and Scene presentation, cameras, transitions, motion, 3D models and the bgfx renderer. Start here to change what a Room shows or to add a visual effect.

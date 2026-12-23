@@ -27,6 +27,13 @@
   ScriptC/QuickJS host, partial native candidate, staged #474 cutover evidence
   and old cache/daemon contracts. The active command reference is
   `docs/editor/CLI.md`.
+- `docs/archive/plans/CLI_RENDERING_PLAN.md` and
+  `docs/archive/reports/FOCUSED_RENDER_OPTIMIZATION_835.md` are the finished `noveltea render` plan and
+  its performance work. Current rules are in `docs/editor/CLI_RENDERING.md`.
+- `docs/archive/plans/NATIVE_CLI_CUTOVER_HANDOFF.md` and `docs/archive/reports/SCRIPTC_COMPATIBILITY.md`
+  describe the switch from the retired ScriptC CLI to C++.
+- `docs/archive/reports/CLI_PERFORMANCE.md` is the validation performance log (#571 to #837), with raw data
+  in `docs/archive/reports/cli-performance-baselines/`. Current rules are in `docs/editor/CLI_DAEMON.md`.
 - `docs/archive/reports/FEATURE_LAB_PERFORMANCE_DIAGNOSIS.md` is the Feature Lab stutter
   diagnosis. Its lasting rule about prediction is in `docs/runtime/OVERVIEW.md`.
 - `docs/archive/reports/TRANSPARENT_VIDEO_TRACER.md` is the transparent video proof (#408) and its

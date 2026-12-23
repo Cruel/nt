@@ -1,6 +1,6 @@
 # CLI single-frame rendering — accepted delivery plan
 
-Status: revised design accepted, 2026-12-05; Linux delivery and #716 qualification accepted, 2026-12-07 (candidate `2026edfe2`, integrated at `282d48f51`). Remaining hosted CI alignment is maintainer-owned; acceptance does not assert that every hosted platform job passed. Supersedes the original single-binary and editor-cutover gate decisions. [ADR 0006](../../adr/0006-single-executable-cli-rendering.md), [domain glossary](../../../CONTEXT.md), [spatial roadmap](../../archive/plans/SPATIAL_PRESENTATION_ROADMAP.md).
+Status: revised design accepted, 2026-12-05; Linux delivery and #716 qualification accepted, 2026-12-07 (candidate `2026edfe2`, integrated at `282d48f51`). Remaining hosted CI alignment is maintainer-owned; acceptance does not assert that every hosted platform job passed. Supersedes the original single-binary and editor-cutover gate decisions. [ADR 0006](../../adr/0006-single-executable-cli-rendering.md), [domain glossary](../../../CONTEXT.md), [spatial roadmap](SPATIAL_PRESENTATION_ROADMAP.md).
 
 ## Scope and ownership
 

@@ -1,0 +1,122 @@
+# CLI Rendering
+
+`noveltea render` draws one saved record to a PNG without a window, a daemon or a player. It is a static
+sample, not a gameplay screenshot and not a Project validation. The design decision is
+[ADR 0006](../adr/0006-single-executable-cli-rendering.md).
+
+The option list is in `noveltea render --help` (source: `tools/editor_tool/native_cli_help.txt`).
+
+## Subjects
+
+| Subject | What is drawn |
+| --- | --- |
+| `stage` | The authored camera outputs. `--camera` selects one unique camera node |
+| `composition` | The Composition on a temporary Stage. `--space` is `canvas-2d` (default) or `world-3d`. `--inputs` names a JSON file with typed Contract inputs; omitted inputs keep their defaults |
+| `room` | The declared starting state, with pure Conditions and Room compose hooks. No Room entry, lifecycle programs or gameplay HUD |
+| `animation` | The authored canvas and default motion, or `--motion` |
+| `layout` | A document or fragment at the reference resolution, with Contract defaults |
+| `model`, `character` | See [Models](../rendering/MODELS.md) and [Character](../engine/CHARACTER.md) |
+| `text-style` | A sample of the style, or `--sample` text |
+| `material` | The Material on a `cube` or `plane` (`--shape`) |
+
+`--vrma` and `--gaze-target` work for `model`, `character` and `stage`. On a Stage, `--target-node` picks
+the Model.
+
+An input that names a resource uses the authored form:
+`{"image":{"$ref":{"collection":"assets","id":"green"}}}`. Duplicate, unknown and wrongly typed inputs are
+errors.
+
+## Size, time and locale
+
+- The default size is the Project reference resolution, or the authored canvas for an Animation.
+- `--width` and `--height` are maximum bounds that keep the aspect ratio. They do not stretch or
+  letterbox.
+- The result may be at most 8192 pixels per side and 16,777,216 pixels in total. A Project with a larger
+  reference resolution (up to 10,000 per side) needs an explicit smaller bound.
+- `--time-ms` (0 to 86400000, default 0) sets every visual clock, including shaders and Layouts. Loading
+  time never changes the picture.
+- `--locale` selects localized Assets, Messages and fonts. The default is the Project locale.
+
+## What may run
+
+Only static initialization runs: Layout Lua, embedded RML scripts, load events, pure Conditions and Room
+compose hooks. They share a budget of 1,000,000 Lua instructions
+(`static_instruction_budget` in `engine/src/script/lua/script_runtime.cpp`). Gameplay commands, saves,
+input and frame callbacks are not available.
+
+A dependency that cannot be resolved completely is an error. Errors in unrelated records do not block a
+render.
+
+## Backends
+
+`--backend` is `auto` (default), `hardware` or `software`. An explicit choice is never replaced, and an
+unknown device never satisfies it. `noveltea render status` draws and reads back a test frame without a
+Project.
+
+| Platform | Backend | Software |
+| --- | --- | --- |
+| Linux | OpenGL through surfaceless EGL; no display or Xvfb | Supported. `auto` retries once in software if graphics initialization fails or the worker crashes before answering |
+| Windows | OpenGL through a hidden window owned by bgfx, in a desktop session | Only with `NOVELTEA_RENDER_WINDOWS_SOFTWARE=1` and a trusted Mesa `opengl32.dll` and `libgallium_wgl.dll` beside the engine worker. Without the variable, those files make rendering fail |
+| macOS arm64 | Metal without a window | None. A software request exits with 6 |
+
+NovelTea does not ship Mesa. Windows services and Session 0 are not supported. A Metal device may be
+paravirtual, so a hardware result does not prove a physical GPU.
+
+Video-backed Animations need the pinned FFmpeg the first time. A verified cache entry does not.
+
+## Output and exit codes
+
+`--output` must be a `.png` path in an existing folder that is not a symbolic link, outside authored
+sources and caches. A failed render leaves an existing file unchanged. Do not write to the sources or the
+output folder at the same time: replacing a file is atomic, but it is not a conditional transaction.
+
+`--timeout-ms` (1 to 600000, default 120000) covers preparation, drawing and publishing. An operating
+system call that cannot be interrupted may last longer.
+
+With `--json`, `render` appears only after the PNG was published, and `render status` returns
+`renderStatus`. Both report the actual device; never infer it from the platform.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Published PNG, or graphics available |
+| 2 | Wrong usage |
+| 3 | The Project could not be opened |
+| 4 | Record, input, dependency, script or size rejected |
+| 5 | Sources changed during the render, or the PNG could not be published |
+| 6 | No usable graphics, worker or system Asset; preparation process failure; timeout |
+| 70 | Invalid worker response or internal error |
+| 130 | Interrupted |
+
+## How it is built
+
+1. `native_cli_render.cpp` checks the options and opens a private temporary folder.
+2. It starts the same executable again as a preparation process. That process pins the sources, compiles
+   only what the record needs, and prepares media and shaders.
+3. `noveltea-engine-worker --render` (`engine_worker_render.cpp`) draws the frame through the
+   [focused preview](../architecture/OVERVIEW.md) host and writes `frame.png` in the private folder.
+4. The parent checks the sources again, checks the PNG and its digest, and publishes it.
+
+`native_cli_render_protocol.hpp` holds the worker messages and the retry. `native_cli_render_transport.hpp`
+and `native_cli_render_transport_windows.hpp` hold processes and publishing. All are in
+`tools/editor_tool/`.
+
+Keep these rules when changing it:
+
+- The worker and the preparation process never learn the final path. Only the parent publishes the PNG.
+- Preparation, worker and media processes stay inside one process group on POSIX, or one Job Object that
+  is closed with the parent on Windows, so a timeout or interruption ends them all.
+- The recheck always compares the pinned sources byte for byte. It may skip a second full preparation only
+  when every directory listing and every other file in the Project is proven unchanged. Anything else,
+  and every Windows render, uses the full recheck.
+- The reused preparation in `.noveltea/cache/focused-render/` follows the same proof. A mismatch prepares
+  again; it is never an error.
+- Rendering never writes authored sources, localization tracking or saves.
+- Extend the shared focused preparation for new record kinds. Do not add a second compiler path.
+
+## Testing
+
+`ctest --test-dir build/linux-debug -R '^native_cli_.*render' --output-on-failure` lists and runs the
+registered cases. `tests/tooling/native_cli_render_transport_tests.cpp` covers processes and publishing.
+The installed gates without a display or GPU are in [the native CLI test guide](../../tests/native_cli/README.md).
+
+<!-- not-in-repo: build/linux-debug -->

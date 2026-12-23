@@ -4,7 +4,7 @@
 > ScriptC/QuickJS standalone CLI. It does not describe the shipped product,
 > its active build, support requirements, package dependencies or certification.
 > The current CLI executes direct C++ with native daemon owners and workers.
-> See [CLI.md](CLI.md) and [BUILD_AND_DISTRIBUTION.md](BUILD_AND_DISTRIBUTION.md)
+> See [CLI.md](../../editor/CLI.md) and [BUILD_AND_DISTRIBUTION.md](../../editor/BUILD_AND_DISTRIBUTION.md)
 > for current instructions. No ScriptC package, QuickJS runtime or ScriptC
 > compiler is used in the release.
 

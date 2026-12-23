@@ -33,8 +33,8 @@ publication proof. A skipped stage is absent; stage scopes are not additive to
 ## Matched Release measurement
 
 The raw, profiled, all-four-fixture measurements are retained as
-[`validation-2026-11-02-599-before.json`](baselines/validation-2026-11-02-599-before.json)
-and [`validation-2026-11-02-599-after.json`](baselines/validation-2026-11-02-599-after.json).
+[`validation-2026-11-02-599-before.json`](../../archive/reports/cli-performance-baselines/validation-2026-11-02-599-before.json)
+and [`validation-2026-11-02-599-after.json`](../../archive/reports/cli-performance-baselines/validation-2026-11-02-599-after.json).
 Both were captured on dev-lawdeep (AMD Ryzen 7 5700G) using the Release build
 with native validation counters enabled, the same Feature Lab source fixture,
 and `subprocess.run()` to wait for each completed public CLI request. The

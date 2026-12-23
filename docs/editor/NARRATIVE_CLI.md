@@ -172,3 +172,5 @@ ctest --test-dir build/linux-debug -R native_cli_narrative --output-on-failure
 
 `tests/native_cli/narrative*.py` test the public command. Add cases there, not tests of private parser
 functions. CTest runs them as `native_cli_narrative`, `_metrics`, `_routes`, `_coverage` and `_git`.
+
+<!-- not-in-repo: build/linux-debug docs/noveltea-skills -->

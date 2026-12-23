@@ -220,18 +220,16 @@
     {
       "name": "CLI and daemon",
       "guide": "docs/editor/CLI.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "tools/editor_tool",
         "tools/narrative"
       ],
       "documents": [
-        "docs/editor/CLI_PERFORMANCE.md",
-        "docs/editor/NARRATIVE_CLI.md",
-        "docs/editor/NATIVE_CLI_CUTOVER_HANDOFF.md",
-        "docs/editor/SCRIPTC_COMPATIBILITY.md",
-        "docs/editor/performance/FOCUSED_RENDER_OPTIMIZATION_835.md",
-        "docs/rendering/plans/CLI_RENDERING_PLAN.md"
+        "docs/editor/CLI_COMMANDS.md",
+        "docs/editor/CLI_DAEMON.md",
+        "docs/editor/CLI_RENDERING.md",
+        "docs/editor/NARRATIVE_CLI.md"
       ]
     },
     {

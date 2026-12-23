@@ -2,7 +2,7 @@
 
 ## #837: native JSON consolidation (in progress)
 
-See [JSONCONS_CONSOLIDATION_837.md](performance/JSONCONS_CONSOLIDATION_837.md)
+See [JSONCONS_CONSOLIDATION_837.md](../../editor/performance/JSONCONS_CONSOLIDATION_837.md)
 for the migration's interim verification, compatibility notes, and preserved
 baseline. Matched post-migration release measurements are still outstanding.
 
@@ -24,7 +24,7 @@ cold (`1,465 ms` warm repeat, with `llvmpipe` graphics worker at `~1,427 ms` /
 `~94%` of total), Debug wall time dropped from `25.5 s` to `9.0 s` cold
 (`2.66 s` warm repeat), and `native_cli_focused_feature_lab` dropped from
 `249.03 s` to `83.58 s` (`native_cli_focused_render`: `223.91 s` → `129.36 s`).
-See [FOCUSED_RENDER_OPTIMIZATION_835.md](performance/FOCUSED_RENDER_OPTIMIZATION_835.md)
+See [FOCUSED_RENDER_OPTIMIZATION_835.md](FOCUSED_RENDER_OPTIMIZATION_835.md)
 for full matched Release and Debug measurements and remaining bottlenecks.
 
 ## #834: compact dependency-keyed caches and cold admission (December 14, 2026)
@@ -37,7 +37,7 @@ for `native-clean-current.json`, enabled read-only cold Stage 1 hydration and
 equivalent scoped Save reuse in `ProjectSession`, and added bounded parallel
 cold shader compilation subprocesses on Linux. Feature Lab's
 `native-clean-current.json` dropped from 23.55 MB to 5.05 MB. See
-[NATIVE_VALIDATION_COMPACTION_834.md](performance/NATIVE_VALIDATION_COMPACTION_834.md)
+[NATIVE_VALIDATION_COMPACTION_834.md](../../editor/performance/NATIVE_VALIDATION_COMPACTION_834.md)
 for matched Debug and Release before/after measurements and V1 verification
 boundaries. Historical #576–#600 measurements below are preserved unchanged.
 
@@ -89,7 +89,7 @@ diagnostic parity for Lua, RML and RCSS edits.
 Matched manual Release measurements on the Debian Ryzen 7 5700G host used a
 disposable Feature Lab copy and 35 alternating saved edits per file type,
 single persistent daemon, and independent full diagnostics equality. See the
-tracked [paired summary](performance/baselines/validation-2026-11-02-594-project-input-reuse.json)
+tracked [paired summary](cli-performance-baselines/validation-2026-11-02-594-project-input-reuse.json)
 and local full sample reports in `build/reports/validation-594-current-598-599-600.json`,
 `validation-594-project-input-reuse.json` and
 `validation-594-unprofiled-current.json`. With profiling enabled, median
@@ -161,7 +161,7 @@ reuses the clean-validation snapshot during compiler-input preparation and elimi
 large response-buffer initialization. See [Slice 1](#slice-1-retained-validation-freshness-proof)
 and [Slice 2](#slice-2-reuse-validated-preparation-and-client-resources). The original investigation below
 records baseline evidence from `4e0dcdfc`, not performance guarantees. See
-[CLI contracts](CLI.md) before changing validation or source-authority behavior.
+[CLI contracts](../../editor/CLI.md) before changing validation or source-authority behavior.
 
 The problem is **repeated whole-Project work around an incremental validator**, not an
 unoptimized compiler build or failure to retain the primary validation session.
@@ -421,7 +421,7 @@ generation advances on any observed watcher epoch change, even when file size, m
 and inode are restored. Final publication and the broker's exact-diagnostics shortcut reject
 unstable observed generations instead of publishing an obsolete result.
 
-The [separate #583 Release profile](performance/baselines/validation-2026-11-01-583-watcher-fenced.json)
+The [separate #583 Release profile](cli-performance-baselines/validation-2026-11-01-583-watcher-fenced.json)
 uses the same 83-sample #577 harness, reference host, fixture/cache protocol and profiling mode,
 with Release CLI and Release Node-API addon. Against the immediately preceding instrumented
 `build/reports/validation-2026-11-01-577-broker-and-bytes.json` profile, the median Feature Lab
@@ -443,7 +443,7 @@ source recovery, and the watcher-fenced broker work counters. Neither timing is 
 ### #594: end-to-end parity and scale certification (November 1, 2026)
 
 The final certification uses the unchanged #577 83-sample Release workload and
-[separate #594 result](performance/baselines/validation-2026-11-01-certification.json).
+[separate #594 result](cli-performance-baselines/validation-2026-11-01-certification.json).
 Both runs were on the same 16-logical-CPU Ryzen 7 5700G Debian reference host,
 using GCC `-O3 -DNDEBUG` Release CLI **and** Release Node-API addon,
 three repetitions per applicable state, identical Feature Lab and synthetic
@@ -468,7 +468,7 @@ validation measure:
 The complete diagnostic fingerprints match #577 for **all comparable sampled
 states**, across all four Project sizes; the profile harness also checks
 unchanged/resident, saved edits and cold/direct equivalence within each run.
-The independent public [incremental certification](../../tests/native_cli/incremental_validation_certification.py)
+The independent public [incremental certification](../../../tests/native_cli/incremental_validation_certification.py)
 compares *entire* ordered diagnostics, exit codes and statuses against fresh
 cache-free direct validation, including deterministic invalid YAML and recovery,
 renamed/deleted/reintroduced records, escaping symlinks, negative record lookups,
@@ -539,7 +539,7 @@ CMake builds, then run:
 python3 tests/native_cli/validation_performance.py \
   build/linux-authoring-release/tools/editor_tool/native-cli/noveltea "$PWD" \
   --issue 594 --machine reference-linux \
-  --output docs/editor/performance/baselines/validation-2026-11-01-certification.json
+  --output docs/editor/cli-performance-baselines/validation-2026-11-01-certification.json
 python3 tests/native_cli/incremental_validation_certification.py \
   build/linux-authoring-release/tools/editor_tool/native-cli/noveltea "$PWD"
 python3 tests/native_cli/portable_validation_cache.py \
@@ -582,11 +582,11 @@ not a validator test failure.
 The original #594 measurements above describe the **initial** certification,
 before the reopened #583/#586/#587/#588/#589/#591/#593 changes. Do not cite its
 207.89 ms Feature Lab saved-file median as the latest result. The
-[post-reopening #594 Release profile](performance/baselines/validation-2026-11-01-594-reopened.json)
+[post-reopening #594 Release profile](cli-performance-baselines/validation-2026-11-01-594-reopened.json)
 reruns the same #577 workload on the same Ryzen 7 5700G reference host, with
 Release CLI and Release Node-API addon, profiling enabled and three samples
 per scenario. It includes the external-stage source-revision fix below and
-supersedes the [intermediate post-#589 profile](performance/baselines/validation-2026-11-01-589-recheck.json).
+supersedes the [intermediate post-#589 profile](cli-performance-baselines/validation-2026-11-01-589-recheck.json).
 The profile records build identity, host and the dirty working tree under test;
 it is a **cumulative** comparison, not an isolated #594 speedup:
 
@@ -709,10 +709,10 @@ before force termination, without making crash recovery depend on that path.
 CI runs the native process election test on Linux, Windows and macOS; release
 host certification runs real daemon/editor interop on those same platforms.
 
-The separate [#593 Release profile](performance/baselines/validation-2026-11-01-cache-writer.json)
+The separate [#593 Release profile](cli-performance-baselines/validation-2026-11-01-cache-writer.json)
 ran on the original Ryzen 7 5700G reference host using Release CLI and Release
 Node-API addon, with the same fixtures, cache states, profile counters and
-repetitions as [#577](performance/baselines/validation-2026-10-31-release.json).
+repetitions as [#577](cli-performance-baselines/validation-2026-10-31-release.json).
 The driver validated full diagnostic-fingerprint parity for all comparable
 states (and parity of the public, non-profiled CLI output). Medians in ms:
 
@@ -775,7 +775,7 @@ snapshot is checked for ordered diagnostic/source-coordinate parity against a
 separate uncached native validation. It exercises the existing public
 Project-session seam, rather than a separate cache validator.
 
-The matched [#592 Release profile](performance/baselines/validation-2026-11-01-offline-reconciliation.json)
+The matched [#592 Release profile](cli-performance-baselines/validation-2026-11-01-offline-reconciliation.json)
 uses the unchanged #577 scenario definitions plus eight explicit offline
 cached/uncached restart samples (91 samples total). Both the CLI and Node-API
 addon were rebuilt as Release, the tracked tree was clean, and the machine was
@@ -880,7 +880,7 @@ tests cover corrupted ledgers, deterministic invalid diagnostics, deferred
 publication fencing, and cold direct/daemon parity. Feature Lab is the input
 fixture rather than a newly authored runtime feature.
 
-The matched [#591 Release result](performance/baselines/validation-2026-11-01-ledger.json)
+The matched [#591 Release result](cli-performance-baselines/validation-2026-11-01-ledger.json)
 uses the unchanged #577 harness, reference Ryzen 7 5700G machine, GCC Release
 `-O3 -DNDEBUG` CLI and Node-API addon, four fixture sizes and all 83 sample
 states. All comparable CLI diagnostic fingerprints agree with the committed
@@ -905,10 +905,10 @@ The elapsed-time differences against the #577 reference include all intervening
 #591. Elapsed-time targets are informational, not CI thresholds.
 
 The reopened #591 deferred-stage-publication follow-up is measured in
-[the 2026-11-01 Release profile](performance/baselines/validation-2026-11-01-ledger-deferred.json)
+[the 2026-11-01 Release profile](cli-performance-baselines/validation-2026-11-01-ledger-deferred.json)
 on the same reference host with the Release CLI and Release Node-API addon.
 Its immediately preceding, matched
-[#583 watcher-fenced profile](performance/baselines/validation-2026-11-01-583-watcher-fenced.json)
+[#583 watcher-fenced profile](cli-performance-baselines/validation-2026-11-01-583-watcher-fenced.json)
 provides the more isolated comparison than the original #577 baseline:
 
 | Fixture | Warm saved Room-label median before → after | Foreground ledger construction median | Foreground ledger JSON median |
@@ -1013,7 +1013,7 @@ engine `varying.def.sc` dependency with restored timestamps and verifies that
 the original diagnostic output survives both recovery paths.
 
 The separate matched Release CLI/addon result is
-`performance/baselines/validation-2026-11-01-588-reopened.json`, run on the
+`cli-performance-baselines/validation-2026-11-01-588-reopened.json`, run on the
 same Ryzen 7 5700G reference host with the unchanged #577 harness and the
 same disposable fixture/cache protocol. Its **67/67 comparable public
 diagnostic fingerprints match** the immutable October 31 reference. For
@@ -1054,7 +1054,7 @@ work-count comparisons, not a new elapsed-time benchmark.
 
 The matched 83-sample Release CLI/Release addon run on the reference Ryzen
 7 5700G is retained as
-`docs/editor/performance/baselines/validation-2026-10-31-material-shader.json`.
+`docs/editor/cli-performance-baselines/validation-2026-10-31-material-shader.json`.
 All 67 comparable public diagnostic fingerprints match the committed #577
 baseline. Feature Lab's warm saved-label median changed from 323.31 ms in
 that baseline (and 212.17 ms after #587) to 185.60 ms; the matched warm work
@@ -1112,7 +1112,7 @@ copy. The runtime Feature Lab does not require a new authored gameplay case:
 this is physical-source admission and validation caching, not runtime behavior.
 
 The matching Release evidence is
-`docs/editor/performance/baselines/validation-2026-11-01-external-stages.json`
+`docs/editor/cli-performance-baselines/validation-2026-11-01-external-stages.json`
 (`tests/native_cli/validation_performance.py --issue 589`). It uses the same
 Ryzen 7 5700G Linux host, GCC Release `-O3 -DNDEBUG`, CLI and native addon
 configuration, profiler, fixture sizes and request sequences as the October 31
@@ -1126,7 +1126,7 @@ execution counter is **0** (previous reference: **1**), with
 public CLI diagnostic fingerprints are identical to the reference baseline.
 
 **Post-#586 recheck (November 1, 2026):**
-[separate Release result](performance/baselines/validation-2026-11-01-589-recheck.json)
+[separate Release result](cli-performance-baselines/validation-2026-11-01-589-recheck.json)
 reruns the same 83-sample #577 harness on the same Ryzen 7 5700G reference
 host with Release CLI and Release Node-API addon, their build identities and
 profiling configuration recorded in the artifact. The checked-out tests and
@@ -1214,7 +1214,7 @@ Patch application was separately measured at approximately **267–431 ms**;
 the ~1–2 ms provisional target is therefore not an end-to-end editing latency
 claim.
 
-The complete [#590 Release benchmark](performance/baselines/validation-2026-11-01-editor-working.json)
+The complete [#590 Release benchmark](cli-performance-baselines/validation-2026-11-01-editor-working.json)
 uses the unchanged #577 driver, same Ryzen 7 5700G host, GCC Release
 `-O3 -DNDEBUG` CLI and Node-API addon, four fixture sizes and all 83 matching
 sample states. Working Room-label validation medians (milliseconds, excluding
@@ -1295,7 +1295,7 @@ physical contributor projection, JSON serialization time, and bytes. All are
 zero for a proven retained-stage edit; `completeProjectProjected` alone does
 not prove that a complete JSON result was avoided.
 
-The separate [reopened #586 Release profile](performance/baselines/validation-2026-11-01-586-reopened.json)
+The separate [reopened #586 Release profile](cli-performance-baselines/validation-2026-11-01-586-reopened.json)
 uses the same reference host, 83-sample #577 workload, Release CLI and
 Release Node-API addon, cache protocol, and diagnostic fingerprints. Warm
 saved-label medians in milliseconds are **#577 baseline → #594 preceding
@@ -1316,7 +1316,7 @@ fence now use the platform-independent source authority, with full exact-scan
 fallback. Native host CI must still confirm work counters, source-race
 behavior, and unsupported-filesystem paths.
 
-The [#586 matched Release comparison](performance/baselines/validation-2026-10-31-retained-diagnostics.json)
+The [#586 matched Release comparison](cli-performance-baselines/validation-2026-10-31-retained-diagnostics.json)
 records 67/67 matching diagnostic fingerprints (from 83 total samples, 16
 editor work-only) against the untouched #577 baseline, Release CLI/addon
 identities, medians, and the new stage and source
@@ -1371,7 +1371,7 @@ locales), `fontCoverageReusedLocales`, and the existing
 still do **not** prove that physical font-byte verification was avoided; the
 font proof counters and `fontCoverageMicros` must confirm it.
 
-The [#587 matched Release comparison](performance/baselines/validation-2026-10-31-localization-font.json)
+The [#587 matched Release comparison](cli-performance-baselines/validation-2026-10-31-localization-font.json)
 retains the original #577 baseline, records the Release CLI/addon and harness
 identities, and matches all 67/67 public diagnostic fingerprints from 83
 samples. Feature Lab warm saved-label validation is 212.17 ms versus 323.31 ms
@@ -1395,9 +1395,9 @@ reused, zero locale shaping, and **16,340 µs** median cached
 request serialization, fingerprint selection, and cached-result assembly; it
 is not reported as zero latency or zero total Project Asset proof work.
 
-The independent [#587 correction comparison](performance/baselines/validation-2026-11-01-font-proof.json)
+The independent [#587 correction comparison](cli-performance-baselines/validation-2026-11-01-font-proof.json)
 uses the same Release CLI/Release Node-API benchmark harness and reference
-machine as the committed [#577 baseline](performance/baselines/validation-2026-10-31-release.json).
+machine as the committed [#577 baseline](cli-performance-baselines/validation-2026-10-31-release.json).
 All **67/67** comparable diagnostic fingerprints match; neither the baseline
 nor its cache fixtures were modified.
 
@@ -1492,13 +1492,13 @@ counters, not CLI diagnostics, source-generation identity, or cache schema.
 
 #### #583 reference-machine certification (2026-10-31)
 
-The separate [pinned-generation result](performance/baselines/validation-2026-10-31-pinned-generation.json)
+The separate [pinned-generation result](cli-performance-baselines/validation-2026-10-31-pinned-generation.json)
 records all **83 samples** against the unmodified #577 benchmark harness with
 the clean implementation commit `ed488efc`, Release native CLI and Release
 Node-API addon. The machine (Ryzen 7 5700G), tool versions, cache/fixture
 conditions, compiler flags, and harness SHA-256 match the pre-optimization
-[#577 baseline](performance/baselines/validation-2026-10-31-release.json) and
-[#582 result](performance/baselines/validation-2026-10-31-watcher-backed.json).
+[#577 baseline](cli-performance-baselines/validation-2026-10-31-release.json) and
+[#582 result](cli-performance-baselines/validation-2026-10-31-watcher-backed.json).
 All **83 diagnostic fingerprints match both**; semantic recheck counts,
 dependent font/shader preparation invocations, and final-generation-proof
 counts also agree. All times are milliseconds, median of the repeated cases.
@@ -1541,7 +1541,7 @@ conservatively reproven at observation and publication fences. Focused native
 regressions cover a flushed but still-open Lua writer, an altered target in an
 untracked directory, absent target creation, and lexical symlink deletion.
 
-The separate [watcher review result](performance/baselines/validation-2026-10-31-watcher-review-fix.json)
+The separate [watcher review result](cli-performance-baselines/validation-2026-10-31-watcher-review-fix.json)
 contains all **83 samples**, measured with Release CLI and Node-API addon on
 the same Ryzen 7 5700G reference host using the unchanged harness SHA-256,
 build flags and fixture/cache conditions as #583. **All 83 diagnostic digests
@@ -1559,11 +1559,11 @@ and their correctness is certified independently of the benchmark.
 
 #### #582 reference-machine certification (2026-10-31)
 
-The separate [watcher-backed result](performance/baselines/validation-2026-10-31-watcher-backed.json)
+The separate [watcher-backed result](cli-performance-baselines/validation-2026-10-31-watcher-backed.json)
 contains all **83 samples** from the unchanged #577 harness, with a clean source
 commit `04cfc4c9`, Release native CLI and Release Node-API addon. The reference
 Ryzen 7 5700G machine, OS/tool versions, fixture/cache conditions, build flags,
-and harness SHA-256 agree with the [#577 baseline](performance/baselines/validation-2026-10-31-release.json).
+and harness SHA-256 agree with the [#577 baseline](cli-performance-baselines/validation-2026-10-31-release.json).
 Every comparable sample's **diagnostic digest matches**; semantic recheck counts,
 source-capture counts, and font/shader/final-generation stage invocation counts
 also remain unchanged. All timings below are request milliseconds, using medians
@@ -1595,7 +1595,7 @@ and hash calls 4,766 → **2,916**, with the same 306 record rechecks and six
 source captures. The one-room cold-start latency increased from 86 to 102 ms;
 the optimization is not a universal cold-latency improvement. The #577-to-#582
 time differences also include the intervening #579 source-hash optimization:
-against the separate [post-#579 reference](performance/baselines/validation-2026-10-31-xxh3-128.json),
+against the separate [post-#579 reference](cli-performance-baselines/validation-2026-10-31-xxh3-128.json),
 Feature Lab unchanged-resident time is 247.2 → **220.1** ms and 501-Room
 unchanged-resident time is 157.7 → **117.7** ms. These measurements describe
 end-to-end work, not a new authorization or source-revision proof contract.
@@ -1759,7 +1759,7 @@ never asserts machine-specific speed thresholds. Feature Lab and the
 ### Authoritative pre-optimization baseline: Linux Release (#577)
 
 Future #576 optimization tickets should compare against the **complete, machine-readable**
-baseline at [validation-2026-10-31-release.json](performance/baselines/validation-2026-10-31-release.json).
+baseline at [validation-2026-10-31-release.json](cli-performance-baselines/validation-2026-10-31-release.json).
 This dataset was measured on the reference Linux machine planned for the follow-up work,
 with an AMD Ryzen 7 5700G (16 logical CPUs), **Release** CLI and **Release** native
 Node-API addon. The JSON preserves every operation's latency, complete work-counter payload,
@@ -1797,7 +1797,7 @@ cmake --build build/native-authoring-host --target noveltea-authoring-node
 python3 tests/native_cli/validation_performance.py \
   build/linux-authoring-release/tools/editor_tool/native-cli/noveltea . \
   --machine reference-linux \
-  --output docs/editor/performance/baselines/validation-2026-10-31-release.json
+  --output docs/editor/cli-performance-baselines/validation-2026-10-31-release.json
 ```
 
 For subsequent tickets, write a **new dated baseline file** instead of overwriting the original.
@@ -1810,7 +1810,7 @@ the fastest normal-public-CLI cache path.
 
 ### #579: XXH3-128 source-revision comparison (2026-10-31)
 
-The separate [post-cutover Release result](performance/baselines/validation-2026-10-31-xxh3-128.json)
+The separate [post-cutover Release result](cli-performance-baselines/validation-2026-10-31-xxh3-128.json)
 uses the **unchanged #577 harness**, the same Ryzen 7 5700G reference Linux machine,
 Release CLI and Release Node-API addon, equivalent temporary fixtures/cache conditions,
 and all **83 samples**. The original pre-optimization baseline remains untouched.
@@ -1840,7 +1840,7 @@ these measurements are **informational, never CI stopwatch thresholds**.
 
 ### #584: typed dependency contribution certification (2026-10-31)
 
-The [typed-dependency Release dataset](performance/baselines/validation-2026-10-31-typed-dependencies.json)
+The [typed-dependency Release dataset](cli-performance-baselines/validation-2026-10-31-typed-dependencies.json)
 was captured at implementation commit `d02a9b9e` on the same Ryzen 7 5700G
 reference Linux machine, with Release CLI and Release Node-API addon, the
 unchanged #577 benchmark harness, and **83 samples** under matching fixture,
@@ -3619,14 +3619,14 @@ timestamp-preserving-edit tradeoff, optimized (not removed) containment checks,
 XXH3 local revisions and a resident inventory. The four accepted decisions,
 their scope and the still-unimplemented end-to-end validation reuse proposal
 are tracked in
-[CLI_INCREMENTAL_VALIDATION_PLAN.md](CLI_INCREMENTAL_VALIDATION_PLAN.md).
+[CLI_INCREMENTAL_VALIDATION_PLAN.md](../../editor/CLI_INCREMENTAL_VALIDATION_PLAN.md).
 
 ### #585 source-relationship impact qualification (2026-10-31)
 
 The committed reference-machine baseline is
-[`performance/baselines/validation-2026-10-31-release.json`](performance/baselines/validation-2026-10-31-release.json)
+[`cli-performance-baselines/validation-2026-10-31-release.json`](cli-performance-baselines/validation-2026-10-31-release.json)
 at `0ac2e181`. The separately retained post-change evidence is
-[`performance/baselines/validation-2026-10-31-source-impacts.json`](performance/baselines/validation-2026-10-31-source-impacts.json)
+[`cli-performance-baselines/validation-2026-10-31-source-impacts.json`](cli-performance-baselines/validation-2026-10-31-source-impacts.json)
 at `345317e3`. Both were captured on `reference-linux` (Ryzen 7 5700G), with
 matching Release CLI and Release Node-API addon builds, the same profiler,
 disposable Project/cache conditions and three-repetition harness. The new run

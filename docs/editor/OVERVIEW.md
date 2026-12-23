@@ -27,16 +27,9 @@ their visible category and message must use plain, localizable product language 
 
 - `docs/editor/AGENT_GUIDE.md` — editor-wide agent practices, workbench navigation, diagnostics, tab state, preview ownership, localization, UI components, and verification.
 - `docs/editor/TECH_STACK.md` — editor dependency and component standards, shadcn/Base UI usage, forms, tables, source editing, preview, localization, and testing standards.
-- `docs/editor/CLI.md` — public standalone `noveltea` command, JSON, exit-code, discovery, and transaction contract.
-- `docs/editor/NARRATIVE_CLI.md` — read-only standalone Story validation, source diagnostics,
-  bounded structural coverage, and pinned upstream catalog contract distribution.
-- `docs/editor/CLI_PERFORMANCE.md` — native daemon validation profiling, reproducible size-scaling
-  measurements, repeated source-proof/preparation costs, and optimization follow-up constraints.
+- `docs/editor/CLI.md` — the guide to the `noveltea` command-line program and daemon. It links to the command,
+  daemon, rendering and narrative references.
 - `docs/editor/AGENT_KIT.md` — embedded/generated coding-agent guidance, schemas, versioning, and sync behavior.
-- `docs/editor/SCRIPTC_COMPATIBILITY.md` — archived ScriptC/QuickJS architecture and retirement
-  notes; the current direct-C++ CLI contract is documented in `docs/editor/CLI.md`.
-- `docs/editor/NATIVE_CLI_CUTOVER_HANDOFF.md` — classified shipped/candidate/build-only CLI roots,
-  emitted provenance and exact #521 atomic switching/deletion/CI checklist.
 - `docs/editor/IMAGE_THUMBNAIL_CACHE.md` — permanent direct-image thumbnail cache contract,
   request/lifecycle behavior, clearing, fallbacks, and retained original-image consumers.
 - `docs/editor/TERMINAL.md` — embedded local Terminal ownership, trusted PTY creation, IPC lifecycle,
