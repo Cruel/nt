@@ -111,6 +111,12 @@ placing a looping visual never unexpectedly starts an audio track:
     `backgroundAudioMix: "pause"`. Lua exposes `noveltea.presentation.play_video`,
     `play_video_and_wait` (returning `(ok, err, outcome)` where `outcome` is `"completed"`,
     `"failed"`, or `"started"`), `set_video_volume`, and `set_video_muted`.
+  - **Overlapping movies:** Several movies may play at once, including the same Video Asset. `order`
+    (default `0`) draws higher values in front; equal values put the later start in front. `owner`
+    decides when a movie stops: Scene `"invocation"` (default), `"active-room"` or
+    `"runtime-session"`; Lua `"scene"` (default), `"current-room"`, `"room"` or `"session"`. A skip
+    addresses only the foremost movie with `allowPlayerControls: true` (Lua
+    `allow_player_controls`), and its skip policy is final. Set it to `false` for a background movie.
   - **Background audio mixing:** Precedence across concurrent cinematics is
     **`Pause > Duck > Continue`**. Holds are released on completion, cancel, owner teardown, or
     failure; `reset()` restores gains immediately.

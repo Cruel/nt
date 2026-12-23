@@ -101,8 +101,8 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
 - **Scene Event (`play-video`):** Defaults to `owner: "invocation"`, `waitForCompletion: true`,
   `audioSource: "embedded"`, `audioAsset: null`, `volume: 1`, `muted: false`,
   `backgroundAudioMix: "pause"`, `fit: "fit"`, `targetRect: null`, `background: "#000000"`
-  (opaque black letterbox bars), `skipPolicy: "always"`, and `allowPlayerControls: true`. Plays
-  once over the Stage (below Shell/Pause UI). When `audioSource: "external"`, `audioAsset` is
+  (opaque black letterbox bars), `skipPolicy: "always"`, `allowPlayerControls: true`, and
+  `order: 0`. Plays once over the Stage (below Shell/Pause UI). When `audioSource: "external"`, `audioAsset` is
   required and must reference an `audio` Asset; when `audioSource: "embedded"`, `audioAsset` must
   be omitted/null.
 - **Framing & background (`#887`):**
@@ -125,7 +125,7 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
     playback (`PlaybackWaitOutcomeKind::Completed`). Skipped, failed, or owner-cancelled playbacks
     do **not** mark the clip as viewed.
   - **Deliberate skip input:** Fresh, non-repeat `Space`, `Enter`, or `Keypad Enter` while a
-    cinematic is active, or a fresh primary left mouse button / touch press routed through
+    cinematic [claims the skip](#skip-routing), or a fresh primary left mouse button / touch press routed through
     `HostInputRouter` (`FastForwardPresentationToolingAction`). Key repeats, passive mouse motion,
     wheel events, and releases never skip. `Escape` / `SystemBack` continues to route to the shell
     pause menu.
@@ -162,8 +162,8 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
   - `noveltea.presentation.play_video(asset, options)` (defaults `wait = true`, `owner = "scene"`,
     `audio_source = "embedded"`, `volume = 1.0`, `muted = false`, `background_audio_mix = "pause"`,
     `fit = "fit"`, `target_rect = nil`, `background = "#000000"`, `skip_policy = "always"`,
-    `allow_player_controls = true`) and `noveltea.presentation.play_video_and_wait(asset, options)`
-    return `(ok, err, outcome)` for blocking calls, or `(ok, err, "started", handle)` for
+    `allow_player_controls = true`, `order = 0`) and
+    `noveltea.presentation.play_video_and_wait(asset, options)` return `(ok, err, outcome)` for blocking calls, or `(ok, err, "started", handle)` for
     non-blocking `play_video(asset, { wait = false })`, where `outcome` is `"completed"`,
     `"skipped"`, `"stopped"`, `"replaced"`, `"cancelled"`, `"failed"`, or `"started"`. In Lua, pass
     `background = false` or `background = "transparent"` for transparent compositing over existing
@@ -189,13 +189,66 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
     settlement.
   - Convenience shims `noveltea.presentation.set_video_volume(volume, video?)` and
     `noveltea.presentation.set_video_muted(muted, video?)` remain available for quick audio updates.
-- **Owner lifetime & audio restoration:** Ending the owning Scene Invocation cancels active
-  cinematic playback immediately and restores underlying Stage presentation and prior Music and
-  Ambience playback/levels. Completion and playback failure restore them identically.
+- **Owners, stacking, skip routing and audio restoration:** See
+  [Concurrent cinematics](#concurrent-cinematics-892).
 - **Checkpoints:** See [Save, Load, and Rollback](#save-load-and-rollback-891).
 - **Failure recovery:** Missing prepared media, mandatory asset load failures, video decode errors,
   or audio start failures surface a `Warning` diagnostic and resolve the awaiting Scene or Lua
   caller safely without stranding Flow or faulting the `RuntimeSession`.
+
+## Concurrent cinematics (`#892`)
+
+Several cinematics can play at once, including the same Video Asset more than once. Each playback has
+its own operation ID, handle, playhead, soundtrack voice, volume, mute, subtitles and placement.
+Starting one never replaces another.
+
+### Owners
+
+A cinematic stops when its owner ends. Movies with other owners keep playing.
+
+| Scene `owner` | Lua `owner` | Ends when |
+| --- | --- | --- |
+| `invocation` (default) | `scene` (default) | The Scene Invocation that started it ends, including a detached one |
+| `active-room` | `current-room` | That visit to the Current Room ends |
+| Not available | `room` with an optional `room` ID | That Room stops being current |
+| `runtime-session` | `session` | The session ends or is replaced |
+
+Dialogue, Shell and Continuous Stage owners are rejected. A movie whose owner ended while its media was
+still being prepared is cancelled in the same flush that would have started it.
+
+### Stacking
+
+- `order` is a 32-bit integer, `0` by default. A higher value draws in front. Equal values draw the
+  later start in front, and Save, Load and Rollback keep that start order.
+- Each movie's `background` covers the movies behind it. Use `background: null` for an inset movie.
+- Subtitles draw above every movie picture. When several movies show a line, the foremost movie's line
+  is at the bottom and the others stack above it.
+- `noveltea.presentation.video_playback()` without an exact handle finds the most recently started
+  match, not the foremost one. Keep the handle, or filter by `event`, to address one of several movies.
+
+### Skip routing
+
+`PresentationCoordinator::cinematic_skip_target` picks one movie for each deliberate skip:
+
+1. The foremost live movie with `allowPlayerControls: true` is the target. Paused and stopped movies
+   are still live and count.
+2. Its `skipPolicy` is final. If it refuses, the press is used up and no other movie is skipped.
+3. Without such a movie, an opted-out movie that blocks Flow uses up the press.
+4. Otherwise the press reaches the finite presentation work or gameplay beneath the movies.
+
+Set `allowPlayerControls: false` on a movie that plays beside gameplay. An asynchronous movie that
+allows player controls takes every skip press while it is live, even with `skipPolicy: "never"`.
+
+### Audio restoration
+
+Each playback holds its own `Pause` or `Duck` request on Music and Ambience. Completion, stop, skip,
+failure, cancellation and owner expiry release only that playback's request, in any order. The tracks
+unpause when the last `Pause` request is released, staying ducked while a `Duck` request remains, and
+return to full level when the last `Duck` request is released.
+
+The audio backend reports seek results through one queue. `RuntimeAudioAdapter` is its only reader and
+passes on what it does not own through `take_unclaimed_seek_outcomes()`. The cinematic host matches
+those by voice and generation, so each movie sees only its own.
 
 ## Save, Load, and Rollback (`#891`)
 
@@ -212,8 +265,8 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
   quits before the blocking cinematic ends, nothing is written for it, and the slot keeps whatever
   it held before. The next Load restores that earlier checkpoint and the movie starts again.
 - **What is saved:** `save-file` v1 stores each live asynchronous cinematic in
-  `presentation.cinematics`, in stacking order: logical owner, Video Asset, audio source and external
-  Audio Asset, background mix, placement (`presentation`), volume, mute, transport (`timeMs` relative
+  `presentation.cinematics`, in start order: logical owner, Video Asset, audio source and external
+  Audio Asset, background mix, placement and `order` (`presentation`), volume, mute, transport (`timeMs` relative
   to the clip range, `speed`, `paused`, `stopped`, `loop`, `range`), `loopCount`, and the Play Video
   Event that started it (`sourceEvent`). Assets are logical IDs, so picture, dub and subtitles are
   resolved again for the active locales. The active cue is not stored; it follows from the position.

@@ -268,14 +268,15 @@ lifetimes.
 `play-video` plays a synchronized cinematic Video Asset once with
 `owner: "invocation"`, `audioSource: "embedded"`, `volume: 1`, `muted: false`,
 `backgroundAudioMix: "pause"`, `waitForCompletion: true`, `fit: "fit"`, `targetRect: null`,
-`background: "#000000"`, `skipPolicy: "always"`, and `allowPlayerControls: true` by default.
+`background: "#000000"`, `skipPolicy: "always"`, `allowPlayerControls: true`, and `order: 0` by default.
 Setting `audioSource: "external"` requires an `audioAsset` reference resolved independently via
 locale fallback so dubbed audio tracks share one prepared picture. Background audio mixing supports
 `pause`, `duck`, and `continue` (composed as `Pause > Duck > Continue` across concurrent
 cinematics) and restores prior playback and levels on completion, skip, failure, or owner teardown.
 Supports `fit`/`fill`/`stretch`, optional normalized `targetRect`, hex color or `null` transparent
 `background`, `skipPolicy` (`"always"` / `"after-viewed"` / `"never"` backed by `Player Profile`
-viewing history), and `allowPlayerControls`. Blocking playback defers save requests
+viewing history), and `allowPlayerControls`. Movies may overlap: a higher `order` draws in front, and
+`owner` accepts `active-room` or `runtime-session` for a movie that outlives its Scene. Blocking playback defers save requests
 until the next Checkpoint Boundary. With `waitForCompletion: false` the movie runs alongside later
 Events, permits otherwise valid checkpoints, and resumes at its saved position after Save, Load or
 Rollback. A later `video-playback` Event targets an
