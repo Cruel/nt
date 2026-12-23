@@ -1,5 +1,7 @@
 # Runtime packages
 
+<!-- not-in-repo: build/ -->
+
 What is in an `.ntpkg` file, how it is made, and how a player opens it. Export settings and platform builds
 are in [Export and packaging](../editor/export/EXPORT_AND_PACKAGING.md).
 

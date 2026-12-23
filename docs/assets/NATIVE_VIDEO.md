@@ -1,5 +1,7 @@
 # Prepared video playback
 
+<!-- not-in-repo: build/ -->
+
 How a prepared video becomes a texture on native and Web players, with or without transparency.
 Preparation and packaging are in [Animation](../engine/ANIMATION.md),
 [Media tools](../editor/MEDIA_TOOLS.md) and [Package export](../runtime/PACKAGE_EXPORT.md). Full-screen

@@ -65,7 +65,7 @@
     {
       "name": "Assets, audio and media",
       "guide": "docs/assets/OVERVIEW.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "engine/src/assets",
         "engine/include/noveltea/assets",
@@ -77,6 +77,7 @@
         "docs/assets",
         "docs/engine/ANIMATION.md",
         "docs/engine/ASSET.md",
+        "docs/runtime/AUDIO_PLAYBACK.md",
         "docs/runtime/PACKAGE_EXPORT.md",
         "docs/editor/MEDIA_TOOLS.md"
       ]
