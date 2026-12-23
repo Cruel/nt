@@ -95,7 +95,7 @@ Speaker Expression synchronization applies only to populated Stage Slots with `s
 whose Character matches the resolved speaker. An off-screen speaker is valid: Dialogue text may name a
 speaker even when no Stage Slot currently contains that Character. Stage occurrence speaking state is
 derived from the resolved line speaker and `speakerSync`; configured Character speaking animation then
-uses the ordinary Character presentation machinery from `CHARACTER.md`.
+uses the ordinary Character presentation machinery from [Character](CHARACTER.md).
 
 Voice is always a causal Dialogue-associated one-shot. Voice cues inherit the resolved line
 speaker (including a block's default speaker). Set `speechSync: false` on a bark or grunt to
@@ -141,19 +141,19 @@ Authoring validation enforces the block-specific graph contract before compilati
 ## Calls and completion
 
 Dialogue completion uses the shared closed FlowTarget variant: Scene, Dialogue, Room, Return, or End.
-Scene `CallDialogue` pushes a Dialogue frame and resumes the caller after Return. A direct Dialogue
+Scene `call-dialogue` pushes a Dialogue frame and resumes the caller after Return. A direct Dialogue
 entrypoint may not complete with Return because it has no caller.
 
-A Sequence may also contain `CallScene` and `Handoff` segments. `CallScene` pushes a child Scene and
+A Sequence may also contain `call-scene` and `handoff` segments. `call-scene` pushes a child Scene and
 records the exact Dialogue invocation as its caller. The child binds Scene inputs with the same typed
 rules as a Scene call. Its UI policy is explicit: `conceal` exposes only the child Scene while it runs;
 `preserve` keeps the exact caller Dialogue view available alongside the child Scene. Returning from
 the child resumes the exact saved Dialogue cursor.
 
-`Handoff` is cooperative control transfer rather than a named branch. When the active Dialogue has a
+`handoff` is cooperative control transfer rather than a named branch. When the active Dialogue has a
 direct awaiting Scene caller, Handoff advances the Dialogue cursor exactly once, records the
 engine-owned Dialogue frame identity plus an optional scalar payload, and reactivates that Scene at
-its already-authored next sequential Event. A later Scene `ResumeDialogue` Event swaps control back to
+its already-authored next sequential Event. A later Scene `resume-dialogue` Event swaps control back to
 that exact suspended Dialogue invocation; the same Dialogue/Scene pair may repeat this cycle. Authors
 never create routing names or invocation IDs for this mechanism. If no direct awaiting Scene exists,
 the runtime emits a warning diagnostic, leaves the Dialogue active at its advanced cursor, and
@@ -223,7 +223,7 @@ behind the preserved normalized reveal fraction, it becomes due immediately and 
 once under the new realization.
 
 Stage/Media mutations and speaker Expression changes commit through `FlowExecutor`. Gesture cues use
-the semantic Character Gesture presentation operation from `CHARACTER.md`; Voice/SFX use typed Audio
+the semantic Character Gesture presentation operation from [Character](CHARACTER.md); Voice/SFX use typed Audio
 operations; Camera cues use the finite camera operation vocabulary. Awaited cue work uses a distinct
 completion handle while the line's Input blocker remains authoritative. Completion resumes crossing
 toward the stored reveal target. Cancellation leaves the already-crossed cue consumed and later

@@ -1,15 +1,8 @@
 # Scene Component
 
-Native Scene source certification (#485) uses the generated sparse schema and
-validates Event/Outcome identities, dependencies, branches, wait references,
-recursive mutation programs, and typed Scene inputs. The tracked Scene YAML
-remains its physical owner, including after nested edits and scoped Save. The
-native authoring validator does not execute Scene programs or change runtime
-playback; this path stays parallel until the authoring cutover.
-
 ## Contract
 
-Scene is the canonical visual-novel orchestration component; new code never uses Cutscene. A
+Scene is the visual-novel orchestration component. Never call it a Cutscene in new code. A
 `SceneDefinition` owns immutable metadata, one invocation Stage policy, and a specialized flat
 `SceneProgram`. Scene is not a universal command stream, graph VM, keyframe VM, or polymorphic
 controller.
@@ -23,15 +16,26 @@ a narrative Story Event. See [Project narrative traceability](PROJECT.md#optiona
 
 ## Program
 
-Current Scene authoring is an ordered sequence of stable semantic Events. The Event operation union is
-SetBackground, ActorCue, CallScene, StartDetachedScene, CallDialogue, ResumeDialogue, ShowText, AudioCue, AudioFilter,
-SetVariable, GameplayEffectBatch, RuntimeWorldTransaction, DirectedRoomChange, NavigationAttempt,
-CallInteraction, RunLua, Wait, ConditionalBranch, Choice, SetLayout, MaterialParameter, PostprocessEffect, StagePlayback, PlayVideo, VideoPlayback,
-TransitionGroup, and Comment. Comment is editor-only and
-removed by compilation. Every runtime Event has a stable ID, an editor-visible timeline track,
-explicit start and duration values, and zero or more completion dependencies on earlier enabled
-runtime Events. Each operation contains only fields valid for its variant, including condition, wait,
-and safe-point data where meaningful.
+A Scene is an ordered sequence of stable semantic Events. `sceneStepTypeValues` in
+`authoring-scenes.ts` lists the operations:
+
+- Presentation: `set-background`, `actor-cue`, `set-layout`, `material-parameter`,
+  `postprocess-effect`, `transition-group`
+- Stages: `mount-stage`, `unmount-stage`, `run-stage-activity`, `stage-motion`, `stage-playback`,
+  `set-composition-inputs`, `set-stage-light`, `model-playback`
+- Text, audio and video: `show-text`, `audio-cue`, `audio-filter`, `play-video`, `video-playback`
+- Gameplay: `set-variable`, `gameplay-effect-batch`, `runtime-world-transaction`,
+  `directed-room-change`, `navigation-attempt`, `call-interaction`, `run-lua`
+- Flow: `call-scene`, `start-detached-scene`, `call-dialogue`, `resume-dialogue`, `wait`,
+  `conditional-branch`, `choice`
+- `comment`, which is editor-only and removed by compilation
+
+Every runtime Event has a stable ID, an editor-visible timeline track, explicit start and duration
+values, and zero or more completion dependencies on earlier enabled runtime Events. Each operation
+contains only fields valid for its variant, including condition, wait, and safe-point data where
+meaningful. Any runtime Event may set `blockRollback` to clear earlier rollback history. `show-text`
+and Choice options also have seen-text tracking (`seenTracking`, `seenKey`); see
+[Player profiles](../runtime/PLAYER_PROFILES.md).
 
 In physical Scene YAML, Event, Input and Outcome labels default to their own IDs. Event timelines
 default to `{ trackId: main, startMs: 0, durationMs: 0 }`; authors may omit the whole timeline or
@@ -138,34 +142,34 @@ later work that must wait for earlier operation completion. The editor may rende
 as tracks and overlapping clips without introducing author-visible handlers or edges.
 
 A Scene frame holds the mutable Event cursor, Stage-initialization state, bound typed inputs, the last
-returned child Outcome, and wait/correlation state. `CallScene` and `CallDialogue` push a child frame
+returned child Outcome, and wait/correlation state. `call-scene` and `call-dialogue` push a child frame
 and resume the caller at its explicit next position after Return. Scene calls are runtime-depth
 bounded so data-dependent recursion cannot exhaust the native stack or grow the Flow stack without
 limit.
 
-Gameplay mutation is deliberately split from orchestration. `GameplayEffectBatch` is an immediate,
+Gameplay mutation is deliberately split from orchestration. `gameplay-effect-batch` is an immediate,
 typed transaction over admitted semantic Property, Character/Interactable Location and state, Trait,
 and Interactable quantity operations. Runtime validates and applies the whole batch against staged Session state,
 then publishes that state only if every operation succeeds; a failed operation therefore cannot leak
-an earlier mutation from the same batch. `RuntimeWorldTransaction` uses the same copy-on-commit
+an earlier mutation from the same batch. `runtime-world-transaction` uses the same copy-on-commit
 boundary for creation, configuration replacement/clearing, exit retargeting, and instance destruction,
 while keeping those structural operations out of ordinary effect batches. Both paths use the canonical
 Runtime World / command-gateway semantics and capability groups used by gameplay Lua rather than a
 Scene-specific mutation implementation. A later Event failure never rolls back an already committed
 earlier Event.
 
-`DirectedRoomChange` and `NavigationAttempt` are orchestration Events, not transaction members.
+`directed-room-change` and `navigation-attempt` are orchestration Events, not transaction members.
 Directed change runs the canonical Room leave/enter lifecycle while treating guard false results as
 diagnostic-only, then returns to the same Scene invocation at its already-advanced Event cursor.
 Navigation Attempt remains guard-gated and names an eligible Current-Room exit; rejection likewise
 returns to the caller Scene without changing Current Room. Because the Scene frame stays alive across
 the child Room-transition frame, inherited Stage follows the newly committed Current Room while an
-explicit `staged-room` Stage remains bound to its authored Room. `CallInteraction` similarly invokes
+explicit `staged-room` Stage remains bound to its authored Room. `call-interaction` similarly invokes
 the ordinary typed Interaction matcher/program as a child and resumes the same Scene invocation.
 
-When a Dialogue called by a Scene executes `Handoff`, that exact Dialogue invocation becomes suspended
+When a Dialogue called by a Scene executes `handoff`, that exact Dialogue invocation becomes suspended
 immediately before the Scene in the Flow stack and the Scene resumes at the sequential Event already
-following `CallDialogue`. `ResumeDialogue` is the only Scene Event that cooperatively returns control to
+following `call-dialogue`. `resume-dialogue` is the only Scene Event that cooperatively returns control to
 that suspended invocation. It matches engine-owned frame identity rather than an authored routing ID,
 advances the Scene cursor before resuming, and may be used repeatedly with subsequent Handoffs. Scene
 termination or tail replacement discards its suspended handed-off Dialogue rather than leaving an
@@ -185,7 +189,7 @@ may declare defaults. Calls and Scene-to-Scene Continue bind inputs explicitly. 
 Scene entrypoint therefore requires every non-nullable input to have a default. Outcomes are named
 declarations local to the Scene and are valid only on Return.
 
-`StartDetachedScene` records an explicit `flow`, `active-room`, or `runtime-session` owner and enters
+`start-detached-scene` records an explicit `flow`, `active-room`, or `runtime-session` owner and enters
 the engine's deterministic deferred-command FIFO rather than recursively re-entering execution. The
 launch is non-awaited: the foreground Flow advances independently while each detached invocation owns
 its own Flow stack and blocker state over the same authoritative Runtime Session. Duration waits are
@@ -210,9 +214,8 @@ Every Scene invocation selects exactly one Stage before executing its first runt
   requiring any Current Room.
 
 Staged Room resolution intentionally exposes no exploration Hotspots or eligible Interaction
-subjects and does not execute the Room composition/lifecycle hook surface. Room cast,
-Interactable occurrences, props, environments, background, overlays, and presentation-space camera
-defaults may still be reused as visual composition.
+subjects and does not execute the Room composition/lifecycle hook surface. The Room's mounted Stages,
+with their cast, Interactable occurrences, Layouts and cameras, are reused as visual composition.
 
 Stage presentation belongs to the Scene invocation. Staged actors, props, environments, backgrounds,
 and Layouts are rewritten to stable owner-qualified occurrence identities derived from the Flow frame
@@ -229,19 +232,19 @@ typed terminal action.
 
 Current presentation-changing Scene actions include:
 
-- `SetBackground`, which selects a new background and carries a local `none`, `fade`, or `cut` visual
+- `set-background`, which selects a new background and carries a local `none`, `fade`, or `cut` visual
   policy plus duration, wait-for-completion, and skippable fields. A background color behind
   a fitted raster occupies a separate node so each node has one drawable.
 - [StagePlayback](#stage-playback), which controls the current visual on one mounted node.
-- `ActorCue`, which changes one actor slot and carries a local `none`, `fade`, or `slide` visual policy
+- `actor-cue`, which changes one actor slot and carries a local `none`, `fade`, or `slide` visual policy
   plus duration, wait-for-completion, and skippable fields;
-- `SetLayout`, which shows, hides, or swaps one logical Layout slot and carries `none` or `fade` plus
+- `set-layout`, which shows, hides, or swaps one logical Layout slot and carries `none` or `fade` plus
   duration, wait-for-completion, and skippable fields; the referenced Layout and mounted policy
   determine the runtime presentation plane;
-- `TransitionGroup`, which contains one or more closed presentation mutations and defines one exact
+- `transition-group`, which contains one or more closed presentation mutations and defines one exact
   atomic target.
 
-`AudioCue` uses the semantic audio contract rather than a mixer channel. Each cue declares Purpose,
+`audio-cue` uses the semantic audio contract rather than a mixer channel. Each cue declares Purpose,
 desired-loop versus one-shot lifetime, Pause Policy, gain and stereo pan, optional admitted Pan
 Source, causality/synchronization, and skip behavior. Desired Music/Ambience additionally declares a
 stable instance ID and optional replacement group; it becomes reconstructible Desired Presentation
@@ -250,8 +253,7 @@ State and cannot wait for decoder completion. The cue data contract accepts opti
 `full`, or explicit `{ startMs, endMs }`. Initial offset is not saved; the override is saved.
 One-shot Voice and Sound Effect cues may be causal,
 awaited/synchronized, disposable, or explicitly play-on-skip as admitted by validation. UI Sound is
-always disposable, unscaled, and cannot control gameplay. The retired `channel`, `loop`, and
-`volume` Scene audio representation is not accepted by the current authoring or compiled-project shape.
+always disposable, unscaled, and cannot control gameplay.
 
 Every presentation-capable Scene Event also selects its lifetime owner explicitly: `invocation`,
 `active-room`, or `runtime-session`. Invocation ownership is the default authoring choice and is the
@@ -263,7 +265,7 @@ the longer-lived owner when it is authored. Invocation cancellation removes invo
 state and realization while owner-qualified Room/Session intent remains governed by those subsystem
 lifetimes.
 
-`PlayVideo` (`play-video`) plays a synchronized cinematic Video Asset once with
+`play-video` plays a synchronized cinematic Video Asset once with
 `owner: "invocation"`, `audioSource: "embedded"`, `volume: 1`, `muted: false`,
 `backgroundAudioMix: "pause"`, `waitForCompletion: true`, `fit: "fit"`, `targetRect: null`,
 `background: "#000000"`, `skipPolicy: "always"`, and `allowPlayerControls: true` by default.
@@ -273,22 +275,22 @@ locale fallback so dubbed audio tracks share one prepared picture. Background au
 cinematics) and restores prior playback and levels on completion, skip, failure, or owner teardown.
 Supports `fit`/`fill`/`stretch`, optional normalized `targetRect`, hex color or `null` transparent
 `background`, `skipPolicy` (`"always"` / `"after-viewed"` / `"never"` backed by `Player Profile`
-viewing history), and `allowPlayerControls` exclusion. Blocking playback defers save requests
+viewing history), and `allowPlayerControls`. Blocking playback defers save requests
 until the next Checkpoint Boundary. With `waitForCompletion: false` the movie runs alongside later
 Events, permits otherwise valid checkpoints, and resumes at its saved position after Save, Load or
-Rollback. A later `VideoPlayback` (`video-playback`) Event targets an
+Rollback. A later `video-playback` Event targets an
 earlier enabled `play-video` Event by `eventId` to issue transport (`play`, `pause`, `resume`,
 `stop`, `restart`, `cancel-waits`), clip-relative time/frame/marker seeks, speed `(0, 64]`, loop,
 clip range, or audio volume/mute controls with an optional `wait` (`completion`, `loop`,
-`position`, or `marker`). See `docs/runtime/CINEMATIC_PLAYBACK.md`.
+`position`, or `marker`). See [Cinematic playback](../runtime/CINEMATIC_PLAYBACK.md).
 
 Scene `Wait` Events use typed, reconstructible semantic targets. Besides duration and semantic input,
 a Scene may wait on a pure condition, the exact finite presentation operation started by an earlier
-Event ID, the exact one-shot audio operation started by an earlier Audio Cue Event ID, or an exact
-Layout Signal. Layout Signal waits capture the mounted Layout owner, logical slot, concrete mount
+Event ID, the exact one-shot audio operation started by an earlier Audio Cue Event ID, a Stage or
+video `playback` point, a named `composition-signal`, or an exact Layout Signal. Layout Signal waits capture the mounted Layout owner, logical slot, concrete mount
 occurrence, and signal ID; a signal from a replacement mount or different owner cannot wake the wait.
 Reaching a Layout Signal wait connects that declared signal to the exact current Mount before the
-settled publication is exposed, so a Scene-authored `SetLayout` does not need a separate signal-
+settled publication is exposed, so a Scene-authored `set-layout` does not need a separate signal-
 connection field. The connection remains part of reconstructible Mount intent for checkpoints; restore
 allocates a fresh Mount occurrence and reconstructs the wait against that occurrence.
 Operation/audio waits correlate through the earlier Scene Event identity rather than exposing backend
@@ -296,9 +298,7 @@ handles to authoring. Pure-condition waits re-evaluate through the normal primit
 runtime state changes. These waits keep their semantic target on the Scene cursor while the ordinary
 Flow blocker remains serializable, so checkpoints reconstruct the wait without saving adapter state.
 
-The standalone targetless `Transition` action has been removed from authoring, compiler, compiled wire,
-and the native compiled program. It has no compatibility interpretation. A group never consumes
-earlier or later Scene Events implicitly.
+There is no standalone Transition Event. A group never consumes earlier or later Scene Events.
 
 The grouped authoring contract is conceptually:
 
@@ -392,9 +392,7 @@ Handoffs request deferred autosave only after their semantic state is committed.
 The authoritative Scene authoring boundary lives in
 `editor/src/shared/project-schema/authoring-scenes.ts`. A Scene record contains its display name, one
 Stage (`inherited`, `staged-room`, or `blank`), typed input and Outcome declarations, a non-empty
-ordered Event sequence, and one explicit typed terminal action. The former same-version generic
-Scene `continuation` field is not accepted. The earlier same-version `defaultBackground`, `defaultLayout`, and `steps`
-shape is not accepted. Preview selection and scrub/play state are not serialized into Scene data.
+ordered Event sequence, and one explicit typed terminal action. Preview selection and scrub/play state are not serialized into Scene data.
 
 Every Event operation is a strict discriminated-union member. An Event stores only fields valid for its type;
 unknown fields and payloads belonging to another variant are rejected at every nested boundary.
@@ -409,9 +407,9 @@ terminal editing, Scene-call input bindings, detached ownership, diagnostics, un
 and derived timeline data from editor state and emits `noveltea.scene-preview`; it does not mutate or
 annotate the authoring record with transient playback state.
 
-Scene edits publish through `scene.replaceData`. The command validates the complete proposed strict
-payload before replacing `/scenes/{sceneId}/data`, preserving deterministic command history and
-undo/redo semantics.
+Scene edits publish through `scene.replaceData`. The command checks the shape of the complete
+payload before replacing `/scenes/{sceneId}/data`. Native validation checks references, waits and
+branches.
 
 ## Implementation files
 
@@ -420,6 +418,10 @@ editor/src/shared/project-schema/authoring-scenes.ts
 editor/src/shared/project-schema/scene-project.ts
 editor/src/renderer/project/scene-operations.ts
 editor/src/renderer/editors/scenes/SceneEditor.tsx
+tools/project_authoring/dialogue_scene_semantics.cpp
+tools/project_authoring/native_authoring_programs.cpp
+engine/src/core/compiled_project_codec/scene_decoder.cpp
+engine/src/runtime/runtime_executor.cpp
 editor/src/renderer/test/authoring-scenes.test.ts
 editor/src/renderer/test/scene-operations.test.ts
 editor/src/renderer/test/scene-editor.test.tsx
@@ -427,6 +429,5 @@ editor/src/renderer/test/scene-editor.test.tsx
 
 ## Non-goals
 
-Do not restore legacy cutscene arrays, the superseded same-version Scene step shape, or compatibility
-APIs. Tracks are an editor/timeline view over one ordered Event sequence; they are not parallel
+Tracks are an editor/timeline view over one ordered Event sequence; they are not parallel
 program counters, keyframe handlers, or a general graph VM.
