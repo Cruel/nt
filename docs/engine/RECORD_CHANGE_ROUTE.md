@@ -33,7 +33,8 @@ Steps 1–4 define the field. Steps 5–8 take it to the engine. Skip 5–8 if o
    - `native_authoring_resources.cpp`: Variables and media resources
    - `native_flow_prediction.cpp` and `native_runtime_artifact.cpp`: only for new Asset use
 7. Decode it in `engine/src/core/compiled_project_codec/` and check it in
-   `engine/src/core/compiled_project_validation.cpp`. References are resolved in `linker.cpp`.
+   `engine/src/core/compiled_project_validation.cpp`, which also finds most broken
+   references. `linker.cpp` in the codec folder finds some others, such as missing Assets, messages and fonts.
 8. Use it in `engine/src/runtime/`; see the [runtime guide](../runtime/OVERVIEW.md). Live changes to
    it are runtime state, never edits to the definition.
 9. Add the control to `editor/src/renderer/editors/<record>/`.
