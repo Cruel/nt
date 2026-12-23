@@ -29,16 +29,21 @@ After changing the check itself, also run `node --test scripts/check-docs.test.m
 
 ## Linux C++
 
-Use Ninja and an initialized `VCPKG_ROOT`. Install pinned dependencies with
+Use Ninja, and set `VCPKG_ROOT` to a bootstrapped vcpkg checkout, usually `$HOME/dev/vcpkg`. Native
+presets and `noveltea:build` fail without it. Install pinned dependencies with
 `pnpm install --frozen-lockfile` from the repository root in a fresh checkout. Before configuring with shader
 compilation enabled, build or refresh the host CLI with `pnpm -C editor run noveltea:build` if
 `build/cli/linux/noveltea` is missing or CLI/shader-compiler sources changed.
 
-Replace the target and test pattern with the ones for the change. Build the test executable before
-running CTest. Prefix CTest with `xvfb-run -a` for display tests on a headless host. For Catch2
-targets (`noveltea_*_tests`), run `./build/linux-debug/tests/<target>` directly (with `xvfb-run -a`
-for UI/render tests), or pass a `TEST_CASE` regex to `ctest -R` (Catch2 discovery registers
-individual test cases rather than the binary name).
+Replace the target and test pattern with the ones for the change, and build the test executable before
+running CTest.
+
+- **Whole target:** run `./build/linux-debug/tests/<target>`. Exceptions are off, so the first failed
+  `REQUIRE` ends the program and hides every later test.
+- **Through CTest:** each Catch2 test case is its own CTest test and process, so one failure does not hide
+  the others. `ctest -R` matches test case names, not the name of the executable.
+- **Without a display:** prefix either one with `xvfb-run -a`. `noveltea_host_tests`,
+  `noveltea_ui_backend_tests` and `noveltea_render_backend_tests` open windows and abort without it.
 
 ```sh
 cmake --preset linux-debug
@@ -49,7 +54,7 @@ ctest --test-dir build/linux-debug --output-on-failure -R '<test-regex>' --no-te
 - **C/C++ edits** — Run `cmake --build --preset linux-debug --target format-check` before final
   verification. Use the pinned `format` target for corrections and keep unrelated files untouched. Requires `uv`.
 - **C++, CMake, dependencies, runtime templates or platform graphs** — Run
-  `cmake --build --preset linux-debug --target cxx-policy`. For public headers, also build `public-header-probes`.
+  `cmake --build --preset linux-debug --target cxx-policy`, which includes `public-header-probes`.
 - **Rendering, input, runtime loop or UI** — Build `noveltea-sandbox` and run
   `./build/linux-debug/apps/sandbox/noveltea-sandbox`.
 - **Asset requests, residency, streaming or package sources** — Build and run `noveltea_asset_tests`
