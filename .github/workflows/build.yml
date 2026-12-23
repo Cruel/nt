@@ -2511,10 +2511,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
       - uses: ./.github/actions/materialize-feature-lab
+      - name: Install pnpm for the Windows executable verifier
+        if: runner.os == 'Windows'
+        uses: pnpm/action-setup@v6
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
+      # The Windows export smoke reads the PE with the editor's pinned resedit package.
+      - name: Install editor dependencies for the Windows executable verifier
+        if: runner.os == 'Windows'
+        run: pnpm install --frozen-lockfile
       - name: Set up Linux display/graphics dependencies for actual player launch
         if: runner.os == 'Linux'
         uses: ./.github/actions/setup-linux-native
