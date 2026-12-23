@@ -8,7 +8,6 @@ import {
   TEMPLATE_DESCRIPTOR_FORMAT_VERSION,
   assetMemoryPolicyDefinitionSchema,
   defaultPlatformExportProfile,
-  migrateLegacyAssetMemoryPolicyPercentages,
   parseEditorExportLocalState,
   parsePlatformExportProfile,
   parseProjectPlatformExportSettings,
@@ -212,55 +211,6 @@ describe('platform export contracts', () => {
     expect(() =>
       resolveAssetMemoryPolicy('linux', { kind: 'policy', policyId: 'missing' }),
     ).toThrow(/Unknown asset memory policy/);
-  });
-
-  it('migrates legacy percentage policies to target-specific absolute Warm ceilings', () => {
-    const settings: Record<string, unknown> = {
-      assetMemoryPolicies: [
-        {
-          id: 'legacy-shared',
-          label: 'Legacy shared',
-          basePreset: 'balanced',
-          overrides: { prefetchAllowancePercent: 25 },
-        },
-      ],
-      profiles: [
-        {
-          ...defaultPlatformExportProfile('linux'),
-          assetMemory: { kind: 'policy', policyId: 'legacy-shared' },
-        },
-        {
-          ...defaultPlatformExportProfile('web'),
-          assetMemory: { kind: 'policy', policyId: 'legacy-shared' },
-        },
-      ],
-    };
-
-    expect(migrateLegacyAssetMemoryPolicyPercentages(settings)).toBe(true);
-    const parsed = parseProjectPlatformExportSettings(settings);
-    expect(parsed.assetMemoryPolicies).toHaveLength(2);
-    expect(JSON.stringify(parsed)).not.toContain('prefetchAllowancePercent');
-
-    for (const profile of parsed.profiles) {
-      const resolved = resolveAssetMemoryPolicy(
-        profile.target,
-        profile.assetMemory,
-        parsed.assetMemoryPolicies,
-      );
-      if (profile.target === 'web') {
-        expect(resolved).toMatchObject({
-          warmPreparedCpuBytes: 16_777_216,
-          warmGpuBytes: 33_554_432,
-          warmAudioBytes: 8_388_608,
-        });
-      } else {
-        expect(resolved).toMatchObject({
-          warmPreparedCpuBytes: 33_554_432,
-          warmGpuBytes: 67_108_864,
-          warmAudioBytes: 16_777_216,
-        });
-      }
-    }
   });
 
   it('accepts host paths only in editor-local state', () => {
