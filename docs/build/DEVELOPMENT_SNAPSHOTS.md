@@ -94,3 +94,5 @@ GITHUB_EVENT_PATH=/path/to/workflow-run-event.json node .github/publish-developm
 The event must describe a successful master push Build run. The command validates the CLI version,
 embedded ZIP descriptor, exact revision and current compatibility, and writes the reviewable manifest
 to `build/development-snapshot/snapshot.json`. CI runs this dry run before using storage credentials.
+
+<!-- not-in-repo: build/snapshot-input/ build/development-snapshot/ -->

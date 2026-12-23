@@ -806,3 +806,5 @@ prior successful runs are diagnostic evidence but cannot authorize a different
 source SHA. The Extended preview receipt remains nonpublishing, and Release
 preview must await a successful same-SHA Build and Extended receipt. No master
 merge or publication is authorized by this trigger.
+
+<!-- not-in-repo: CMakeCXXCompiler.cmake build/cli/ build/native-export-cli-linux/ -->

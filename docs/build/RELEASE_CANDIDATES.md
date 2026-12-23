@@ -142,3 +142,5 @@ node --test tests/ci/*.mjs
 
 This covers the catalog, trust rules, workflows and cache policy. Run `pnpm install --frozen-lockfile`
 first, and have `uv`, CMake and Python 3.12 available. These tests cannot show that hosted runners pass.
+
+<!-- not-in-repo: build/release-authority.json -->

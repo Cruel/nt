@@ -157,3 +157,5 @@ Options used only by CI and package scripts, such as `NOVELTEA_NATIVE_SCHEMA_PRE
 
 Exceptions and compiler RTTI are off for every shipped C++ target. There is no option to turn them on,
 and none should be added; see the [dependency policy](../architecture/CXX_RUNTIME_DEPENDENCY_POLICY.md).
+
+<!-- not-in-repo: build/cli/ -->

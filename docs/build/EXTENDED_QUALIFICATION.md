@@ -72,3 +72,5 @@ test. See [Release candidates and CI caches](RELEASE_CANDIDATES.md#caches).
 ```sh
 node --test tests/ci/extended_qualification_tests.mjs tests/ci/cache_budget_tests.mjs
 ```
+
+<!-- not-in-repo: build/linux-sanitize/ -->

@@ -96,3 +96,5 @@ dependent generated build directories, clear the unreferenced package, then rebu
 See [CMake options](CMAKE_OPTIONS.md) for cache settings and [Build and Verify](BUILD_AND_VERIFY.md)
 for routine build commands. For cache changes, run `node --test scripts/build-cache*.test.mjs`.
 Set `EMSDK` or `ANDROID_NDK_HOME` to include the corresponding compiler cache probe.
+
+<!-- not-in-repo: build/linux-debug/ build/linux-authoring-release/ -->

@@ -71,8 +71,6 @@ Build-only tools, such as the compiled-Project golden generator, go to `editor/d
 never staged. The shipped `noveltea` CLI is a C++ executable; see [CLI](CLI.md). The editor's main process,
 preload, renderer and schema generation use TypeScript.
 
-<!-- not-in-repo: editor/dist-build-tools -->
-
 Vite+ owns renderer development/build, Vitest, Oxlint, Oxfmt, the cacheable task graph, and the
 main/preload/Node-tool executable bundles. `tsc --noEmit` remains an explicit independent check.
 
@@ -332,3 +330,5 @@ Ordinary local and CI smoke builds require no signing credentials. Windows Authe
 signing, and notarization remain release-infrastructure inputs. Provide electron-builder's signing
 environment only in credentialed release jobs; do not place credentials in repository files or the
 stage.
+
+<!-- not-in-repo: editor/dist-build-tools tools/ffmpeg editor/out/ build/native-authoring-host/ build/web-editor-preview/ -->

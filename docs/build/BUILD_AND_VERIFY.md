@@ -100,3 +100,5 @@ See [distribution](../editor/BUILD_AND_DISTRIBUTION.md) for packaging.
 
 Use the [platform helpers](PLATFORM_EXPORT_SUPPORT.md#local-web-and-android-smoke) for Web and
 Android export smoke. The [build overview](OVERVIEW.md) points to coverage, benchmarks, and CI.
+
+<!-- not-in-repo: build/linux-debug/ build/cli/ -->
