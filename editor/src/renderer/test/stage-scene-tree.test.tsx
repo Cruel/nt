@@ -145,9 +145,7 @@ describe('StageSceneTree', () => {
     // Empty state when no Video Assets exist.
     fireEvent.click(screen.getByRole('button', { name: 'Add Stage node' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Video' }));
-    expect(
-      await screen.findByText('Import a Video Asset to place it here.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Import a Video Asset to place it here.')).toBeInTheDocument();
   });
 
   it('supports filtering, inline visibility toggle, F2 rename, Ctrl+D duplicate, Del delete, and protected camera guard', async () => {
