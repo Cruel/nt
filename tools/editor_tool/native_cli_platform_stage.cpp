@@ -70,6 +70,14 @@ std::string path_text(const fs::path& path)
     return {encoded.begin(), encoded.end()};
 }
 
+// Exported names carry the Project's title. MSVC's narrow path accessors convert through the
+// ANSI code page and throw for characters outside it.
+std::string generic_path_text(const fs::path& path)
+{
+    const auto encoded = path.generic_u8string();
+    return {encoded.begin(), encoded.end()};
+}
+
 std::string read_file(const fs::path& source)
 {
     std::ifstream stream(source, std::ios::binary);
@@ -644,7 +652,7 @@ void verify_distribution(const fs::path& directory, const fs::path& archive,
         if (fs::is_symlink(status) || (!fs::is_directory(status) && !fs::is_regular_file(status)))
             throw std::runtime_error("Published distribution contains an unsafe filesystem entry.");
         if (fs::is_regular_file(status))
-            found.insert(it->path().lexically_relative(directory).generic_string());
+            found.insert(generic_path_text(it->path().lexically_relative(directory)));
     }
     if (found != expected)
         throw std::runtime_error("Published distribution inventory does not match the manifest.");
@@ -1912,7 +1920,7 @@ PlatformCliResult stage_linux_export(const Json& admission, const Json& profile,
                     (!fs::is_regular_file(status) && !fs::is_directory(status)))
                     throw std::runtime_error("Unsafe Linux distribution member.");
                 if (fs::is_regular_file(status))
-                    found.insert(it->path().lexically_relative(destination).generic_string());
+                    found.insert(generic_path_text(it->path().lexically_relative(destination)));
             }
             std::set<std::string> expected;
             for (const auto& file : files) {
@@ -2481,8 +2489,8 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
                         zip_entries.push_back(Json::object(
                             {{"sourcePath", path_text(it->path())},
                              {"archivePath",
-                              destination.filename().string() + "/" +
-                                  it->path().lexically_relative(stage).generic_string()},
+                              path_text(destination.filename()) + "/" +
+                                  generic_path_text(it->path().lexically_relative(stage))},
                              {"size", fs::file_size(it->path())},
                              {"mode", 0644}}));
                 const auto preflight =
@@ -2524,7 +2532,7 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
                 return failure("platform-bundle-invalid", "Unsafe macOS bundle member.");
             if (!fs::is_regular_file(status))
                 continue;
-            const auto relative = it->path().lexically_relative(stage).generic_string();
+            const auto relative = generic_path_text(it->path().lexically_relative(stage));
             const auto mode = static_cast<std::uint32_t>(status.permissions()) & 0777u;
             const auto former = provenance.find(relative);
             files.push_back(track_file(
@@ -2554,7 +2562,7 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
             inventory.push_back(file.json());
             zip_entries.push_back(
                 Json::object({{"sourcePath", path_text(stage / file.path)},
-                              {"archivePath", destination.filename().string() + "/" + file.path},
+                              {"archivePath", path_text(destination.filename()) + "/" + file.path},
                               {"size", file.size},
                               {"mode", file.mode}}));
         }
@@ -2573,7 +2581,7 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
         check_cancellation(tools);
         if (!json_access::value_or(archive, "ok", false))
             return failure("platform-archive-failed", "macOS bundle ZIP failed.");
-        verify_archive(entries[1].stage, stage, files, destination.filename().string() + "/");
+        verify_archive(entries[1].stage, stage, files, path_text(destination.filename()) + "/");
         if (symbols_requested) {
             if (symbols.empty())
                 return failure("platform-template-symbols", "macOS template lacks debug symbols.");
@@ -2690,7 +2698,7 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
                     (!fs::is_regular_file(status) && !fs::is_directory(status)))
                     throw std::runtime_error("Unsafe published macOS bundle member.");
                 if (fs::is_regular_file(status))
-                    found.insert(it->path().lexically_relative(destination).generic_string());
+                    found.insert(generic_path_text(it->path().lexically_relative(destination)));
             }
             std::set<std::string> expected;
             for (const auto& file : files) {
@@ -2705,7 +2713,7 @@ PlatformCliResult stage_macos_export(const Json& admission, const Json& profile,
                 (report_sha && digest(read_file(entries[4].final)) != *report_sha))
                 throw std::runtime_error("Published macOS artifact inventory changed.");
             verify_archive(entries[1].final, destination, files,
-                           destination.filename().string() + "/");
+                           path_text(destination.filename()) + "/");
             if (!sources_fresh())
                 throw SourceChanged("macOS inputs changed during publication.");
         });
@@ -4149,8 +4157,8 @@ PlatformCliResult stage_native_platform_export(
                     signables.push_back(&file);
             }
             std::sort(signables.begin(), signables.end(), [](const auto* lhs, const auto* rhs) {
-                const bool a_exe = fs::path(lhs->path).extension() == ".exe";
-                const bool b_exe = fs::path(rhs->path).extension() == ".exe";
+                const bool a_exe = native_path_from_utf8(lhs->path).extension() == ".exe";
+                const bool b_exe = native_path_from_utf8(rhs->path).extension() == ".exe";
                 return a_exe != b_exe ? b_exe : lhs->path < rhs->path;
             });
             if (std::none_of(signables.begin(), signables.end(),
