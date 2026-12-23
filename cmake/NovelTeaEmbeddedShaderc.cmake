@@ -193,6 +193,20 @@ function(noveltea_configure_embedded_shaderc)
     else()
         target_compile_options(noveltea_bgfx_shaderc_embedded PRIVATE -fno-rtti)
     endif()
+    if(APPLE)
+        # A translation unit with exceptions but no RTTI emits private copies of std::exception's
+        # type info from libc++'s inline throws. They win over libc++'s for the whole image, so
+        # catch (const std::exception&) stops matching runtime_error. Only shaderc.cpp derives from
+        # a bx class, which has no type info to link against.
+        foreach(_source IN LISTS _shaderc_sources)
+            get_filename_component(_name "${_source}" NAME)
+            if(_name STREQUAL "shaderc.cpp")
+                set_property(SOURCE "${_source}" APPEND PROPERTY COMPILE_OPTIONS -fno-exceptions)
+            elseif(_name MATCHES "[.]cpp$")
+                set_property(SOURCE "${_source}" APPEND PROPERTY COMPILE_OPTIONS -frtti)
+            endif()
+        endforeach()
+    endif()
     # shaderc is a build-host/editor tool. Keep its exact upstream host dependency closure
     # (including exceptions where enabled) separate from the shipped game-runtime compiler policy.
     target_link_libraries(noveltea_bgfx_shaderc_embedded PRIVATE ${_shaderc_links})
