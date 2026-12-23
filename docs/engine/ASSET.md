@@ -19,6 +19,8 @@ The record shape is
   looser name. Renaming an alias also updates the uses the editor knows.
 - Deleting an Asset, or removing an alias, is refused while something uses it. Deleting can be forced.
 - `source.path` is always a safe path inside the Project.
+- `byteSize` and `contentHash` are optional cached values, not the truth. Code that needs the current revision
+  reads the file, and must work without them.
 
 ## Kinds
 
@@ -32,8 +34,8 @@ Folders are only a convention. A file in another folder still works.
 only the base level. A Material keeps its own repeat setting, but uses the image's filter.
 
 **Audio** can have an `audioLoop` range in whole milliseconds. Without it there is no custom loop. Validation
-compares it with the stored length and never decodes the file. Replacing the file keeps it. Use WAV, FLAC or MP3:
-import accepts more, but [players cannot decode it](../assets/LOADING_AND_RESIDENCY.md#audio).
+compares it with the stored length and never decodes the file. Replacing the file keeps it. Use WAV, FLAC or
+MP3: import accepts more, but [players cannot decode it](../assets/LOADING_AND_RESIDENCY.md#audio).
 
 **Data** files are read from Lua with [`Data.load`](../runtime/LUA_BINDING_REFERENCE.md#json-data).
 
@@ -45,7 +47,9 @@ import accepts more, but [players cannot decode it](../assets/LOADING_AND_RESIDE
 - `modelDependencies` lists every file the model uses. Import works it out, and validation checks it.
 - External images become ordinary Image Assets in the same step.
 - A material binding can link Image Assets with `textureOverrides`, and an Engine3D Material.
-- On a Stage Node, the roots chosen from a model must not overlap.
+- A file with only animations can be used as a clip library, but not placed as a Model.
+- On a Stage Node, the roots chosen from a model must not overlap. A Node inside the model can be moved only if
+  its transform splits cleanly into position, rotation and scale.
 - On a Stage Node, `materialOverrides` can hold textures too. If `textureOverrides` on the Node sets the same
   channel, it wins. Settings left out keep the file's value.
 - `noveltea asset import <path> --extract-textures` writes the textures out as Image Assets. An image used by
@@ -92,7 +96,7 @@ reference or another file. They are not Assets.
 - Save As and `.ntproject` bundles include every attachment. An `.ntpkg` includes only distribution notices,
   for the Assets it packages, as plain UTF-8 text.
 - Moving a file updates every record that names it in one transaction, and clears the undo history, because
-  undo could bring back a path that no longer exists.
+  undo could bring back a path that no longer exists. Attachment edits must be saved before a move.
 
 An authoring source also stores `sourceBaselineHash` and `assetBaselineHash`. If the source changes and the
 Asset does not, the editor warns that the Asset may be outdated. **Acknowledge revision** or replacing the

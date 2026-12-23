@@ -44,8 +44,8 @@ the request system, publication or prefetch. Memory ceilings are in
 ## Audio
 
 - Sound effects and UI sounds are fully decoded to 48 kHz stereo and charged at their real size.
-- Music, Ambience and Voice are streamed. Each source keeps two one-second pages and its own reader into the package,
-  never a copy of the whole file.
+- Music, Ambience and Voice are streamed. Each source keeps two seconds of decoded sound and its own reader
+  into the package, never a copy of the whole file.
 - Players decode WAV, FLAC and MP3, the formats built into miniaudio. Import also accepts `.ogg` and `.m4a`,
   but no decoder for them is built into the engine.
 - A playing sound holds its lease, so it cannot be evicted.

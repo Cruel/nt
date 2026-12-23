@@ -41,6 +41,7 @@ players too, despite its name. It is not a second contract.
   A finite motion completes when its real end sample is shown. If that sample fails, the operation fails.
 - Hiding an occurrence cancels its pending work without changing its playback position. Showing it again
   samples the current time.
+- A sample that fails for good is reported once. It is not retried every frame.
 - A stream cannot outlive its asset source. Using it after the source generation changes is a typed failure.
 
 ## Native decoding
