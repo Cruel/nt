@@ -927,34 +927,44 @@ bool CinematicVideoPlaybackHost::has_autoplay_blocked() const noexcept
     });
 }
 
-std::optional<CinematicRenderFrame> CinematicVideoPlaybackHost::active_render_frame() const noexcept
+std::vector<CinematicRenderFrame> CinematicVideoPlaybackHost::render_frames() const
 {
-    if (m_instances.empty())
-        return std::nullopt;
-    const auto& front = m_instances.back();
-    if (!front.current_texture)
-        return std::nullopt;
-    core::ActiveSubtitleText active_sub;
-    if (front.subtitle_track) {
-        const auto time_ms =
-            static_cast<std::uint64_t>(std::max(0.0, front.controller.position_ms()));
-        active_sub = core::active_subtitle_text_at(*front.subtitle_track, time_ms);
+    std::vector<CinematicRenderFrame> frames;
+    frames.reserve(m_instances.size());
+    for (const auto& instance : m_instances) {
+        if (!instance.current_texture)
+            continue;
+        core::ActiveSubtitleText active_sub;
+        if (instance.subtitle_track) {
+            const auto time_ms =
+                static_cast<std::uint64_t>(std::max(0.0, instance.controller.position_ms()));
+            active_sub = core::active_subtitle_text_at(*instance.subtitle_track, time_ms);
+        }
+        frames.push_back(CinematicRenderFrame{
+            .operation = instance.operation,
+            .texture = Texture{instance.current_texture->asset().handle},
+            .alpha_mask = instance.alpha_mask,
+            .video_width = instance.video_width,
+            .video_height = instance.video_height,
+            .position_ms = instance.controller.position_ms(),
+            .duration_ms = instance.controller.duration_ms(),
+            .autoplay_blocked = instance.controller.autoplay_blocked(),
+            .subtitle_locale = instance.subtitle_locale.value_or(std::string{}),
+            .subtitle_rich_text = std::move(active_sub.rich_text),
+            .subtitle_plain_text = std::move(active_sub.plain_text),
+            .presentation = instance.presentation,
+            .skippable = instance.skippable,
+        });
     }
-    return CinematicRenderFrame{
-        .operation = front.operation,
-        .texture = Texture{front.current_texture->asset().handle},
-        .alpha_mask = front.alpha_mask,
-        .video_width = front.video_width,
-        .video_height = front.video_height,
-        .position_ms = front.controller.position_ms(),
-        .duration_ms = front.controller.duration_ms(),
-        .autoplay_blocked = front.controller.autoplay_blocked(),
-        .subtitle_locale = front.subtitle_locale.value_or(std::string{}),
-        .subtitle_rich_text = std::move(active_sub.rich_text),
-        .subtitle_plain_text = std::move(active_sub.plain_text),
-        .presentation = front.presentation,
-        .skippable = front.skippable,
-    };
+    std::ranges::stable_sort(
+        frames, {}, [](const CinematicRenderFrame& frame) { return frame.presentation.order; });
+    return frames;
+}
+
+std::optional<CinematicRenderFrame> CinematicVideoPlaybackHost::active_render_frame() const
+{
+    auto frames = render_frames();
+    return frames.empty() ? std::nullopt : std::optional{std::move(frames.back())};
 }
 
 std::vector<core::BackendOperationAcknowledgement>

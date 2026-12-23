@@ -42,6 +42,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <type_traits>
@@ -5552,76 +5553,91 @@ void Engine::Impl::render()
             }
         }
     }
-    if (const auto cinematic = m_game_host.active_cinematic_frame()) {
-        if (cinematic->presentation.background) {
-            const auto& bg = *cinematic->presentation.background;
-            m_renderer.draw_fullscreen_color(Color{bg.r, bg.g, bg.b, bg.a});
-        }
-        const float ref_w = static_cast<float>(std::max(1, m_renderer.reference_width()));
-        const float ref_h = static_cast<float>(std::max(1, m_renderer.reference_height()));
-        const auto geom = core::compute_cinematic_quad(
-            ref_w, ref_h, cinematic->video_width, cinematic->video_height,
-            cinematic->presentation.fit, cinematic->presentation.target_rect);
+    const auto cinematics = m_game_host.cinematic_frames();
+    const Rect cinematic_canvas{0.0f, 0.0f,
+                                static_cast<float>(std::max(1, m_renderer.reference_width())),
+                                static_cast<float>(std::max(1, m_renderer.reference_height()))};
+    for (const auto& cinematic : cinematics) {
         QuadBatch batch;
+        // The background shares the picture's view, so it covers the movies behind this one.
+        if (cinematic.presentation.background) {
+            const auto& bg = *cinematic.presentation.background;
+            QuadCommand bars{};
+            bars.rect = cinematic_canvas;
+            bars.color = Color{bg.r, bg.g, bg.b, bg.a};
+            bars.layer = GameLayer::UIOverlay;
+            batch.draw(std::move(bars));
+        }
+        const auto geom = core::compute_cinematic_quad(
+            cinematic_canvas.width, cinematic_canvas.height, cinematic.video_width,
+            cinematic.video_height, cinematic.presentation.fit, cinematic.presentation.target_rect);
         QuadCommand quad{};
         quad.rect = {geom.rect.x, geom.rect.y, geom.rect.width, geom.rect.height};
         quad.uv = {geom.uv.x, geom.uv.y, geom.uv.width, geom.uv.height};
         quad.color = Color{1.0f, 1.0f, 1.0f, 1.0f};
-        quad.texture = cinematic->texture;
-        quad.video_alpha_mask = cinematic->alpha_mask;
+        quad.texture = cinematic.texture;
+        quad.video_alpha_mask = cinematic.alpha_mask;
         quad.layer = GameLayer::UIOverlay;
         batch.draw(std::move(quad));
-        m_renderer.draw_stage_canvas(batch, {0.0f, 0.0f, ref_w, ref_h},
-                                     WorldCompositionPass::GameUiUnderlay);
-        const auto& user_settings = m_game_host.runtime_user_settings();
-        const auto& sub_prefs = user_settings.preferences().subtitles;
-        if (sub_prefs.enabled && !cinematic->subtitle_rich_text.empty()) {
-            const auto doc =
-                core::parse_rich_text(cinematic->subtitle_rich_text, {.static_text = true});
-            const float box_w = ref_w * 0.80f;
-            const float box_h = std::max(48.0f, ref_h * 0.25f);
-            const float box_x = (ref_w - box_w) * 0.5f;
-            const float bottom_margin = std::max(24.0f, ref_h * 0.06f);
-            const float box_y = std::max(0.0f, ref_h - bottom_margin - box_h);
-            ActiveTextLayoutOptions sub_options;
-            sub_options.bounds = {box_x, box_y, box_w, box_h};
-            sub_options.default_text_size =
-                28.0f * static_cast<float>(user_settings.text_scale() * sub_prefs.scale);
-            sub_options.alignment = TextAlign::Center;
-            sub_options.wrap = TextWrap::Word;
-            sub_options.reveal_progress = 1.0f;
-            sub_options.default_color = Color::from_rgba8(255, 255, 255);
-            if (!cinematic->subtitle_locale.empty())
-                sub_options.language = cinematic->subtitle_locale;
-            if (sub_prefs.outline) {
-                sub_options.text_style.outline = Color{0.0f, 0.0f, 0.0f, 0.95f};
-                sub_options.text_style.outline_size = 2.0f;
-            }
-            const auto sub_layout =
-                build_active_text_layout(doc, sub_options, [this](const StyledText& text) {
-                    return m_renderer.layout_text(text, 1.0f);
-                });
-            if (sub_prefs.background_opacity > 0.0 && sub_layout.metrics.width > 0.0f &&
-                sub_layout.metrics.height > 0.0f) {
-                constexpr float pad_x = 16.0f;
-                constexpr float pad_y = 8.0f;
-                const float bg_w =
-                    std::min(box_w + pad_x * 2.0f, sub_layout.metrics.width + pad_x * 2.0f);
-                const float bg_h = sub_layout.metrics.height + pad_y * 2.0f;
-                const float bg_x = (ref_w - bg_w) * 0.5f;
-                const float bg_y = box_y - pad_y;
-                QuadBatch sub_bg;
-                QuadCommand bg_quad{};
-                bg_quad.rect = {bg_x, bg_y, bg_w, bg_h};
-                bg_quad.color =
-                    Color{0.0f, 0.0f, 0.0f, static_cast<float>(sub_prefs.background_opacity)};
-                bg_quad.layer = GameLayer::UIOverlay;
-                sub_bg.draw(std::move(bg_quad));
-                m_renderer.draw_stage_canvas(sub_bg, {0.0f, 0.0f, ref_w, ref_h},
-                                             WorldCompositionPass::GameUiUnderlay);
-            }
-            m_renderer.draw_active_text(sub_layout);
+        m_renderer.draw_stage_canvas(batch, cinematic_canvas, WorldCompositionPass::GameUiUnderlay);
+    }
+    const auto& user_settings = m_game_host.runtime_user_settings();
+    const auto& sub_prefs = user_settings.preferences().subtitles;
+    // Lines from several movies stack upward, with the foremost movie's line at the bottom.
+    std::optional<float> next_subtitle_bottom;
+    for (const auto& cinematic : std::views::reverse(cinematics)) {
+        if (!sub_prefs.enabled || cinematic.subtitle_rich_text.empty())
+            continue;
+        constexpr float pad_x = 16.0f;
+        constexpr float pad_y = 8.0f;
+        const auto doc = core::parse_rich_text(cinematic.subtitle_rich_text, {.static_text = true});
+        const float box_w = cinematic_canvas.width * 0.80f;
+        const float box_h = std::max(48.0f, cinematic_canvas.height * 0.25f);
+        const float box_x = (cinematic_canvas.width - box_w) * 0.5f;
+        const float bottom_margin = std::max(24.0f, cinematic_canvas.height * 0.06f);
+        float box_y = std::max(0.0f, cinematic_canvas.height - bottom_margin - box_h);
+        ActiveTextLayoutOptions sub_options;
+        sub_options.bounds = {box_x, box_y, box_w, box_h};
+        sub_options.default_text_size =
+            28.0f * static_cast<float>(user_settings.text_scale() * sub_prefs.scale);
+        sub_options.alignment = TextAlign::Center;
+        sub_options.wrap = TextWrap::Word;
+        sub_options.reveal_progress = 1.0f;
+        sub_options.default_color = Color::from_rgba8(255, 255, 255);
+        if (!cinematic.subtitle_locale.empty())
+            sub_options.language = cinematic.subtitle_locale;
+        if (sub_prefs.outline) {
+            sub_options.text_style.outline = Color{0.0f, 0.0f, 0.0f, 0.95f};
+            sub_options.text_style.outline_size = 2.0f;
         }
+        const auto layout_subtitle = [&] {
+            return build_active_text_layout(doc, sub_options, [this](const StyledText& text) {
+                return m_renderer.layout_text(text, 1.0f);
+            });
+        };
+        auto sub_layout = layout_subtitle();
+        if (next_subtitle_bottom) {
+            box_y = std::max(0.0f, *next_subtitle_bottom - sub_layout.metrics.height);
+            sub_options.bounds.y = box_y;
+            sub_layout = layout_subtitle();
+        }
+        next_subtitle_bottom = box_y - pad_y * 3.0f;
+        if (sub_prefs.background_opacity > 0.0 && sub_layout.metrics.width > 0.0f &&
+            sub_layout.metrics.height > 0.0f) {
+            const float bg_w =
+                std::min(box_w + pad_x * 2.0f, sub_layout.metrics.width + pad_x * 2.0f);
+            QuadBatch sub_bg;
+            QuadCommand bg_quad{};
+            bg_quad.rect = {(cinematic_canvas.width - bg_w) * 0.5f, box_y - pad_y, bg_w,
+                            sub_layout.metrics.height + pad_y * 2.0f};
+            bg_quad.color =
+                Color{0.0f, 0.0f, 0.0f, static_cast<float>(sub_prefs.background_opacity)};
+            bg_quad.layer = GameLayer::UIOverlay;
+            sub_bg.draw(std::move(bg_quad));
+            m_renderer.draw_stage_canvas(sub_bg, cinematic_canvas,
+                                         WorldCompositionPass::GameUiUnderlay);
+        }
+        m_renderer.draw_active_text(sub_layout);
     }
     const bool screenshot_capture_frame = m_renderer.screenshot_capture_frame_active();
     m_runtime_ui.end_frame(!screenshot_capture_frame);

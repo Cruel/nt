@@ -39,7 +39,7 @@ struct CinematicRenderFrame {
 // Host realizer for synchronized cinematic video playback.
 // Owns decoded video stream + synchronized extracted FLAC audio track, pauses
 // existing Music and Ambience via RuntimeAudioAdapter refcounted holds, and
-// publishes a fullscreen Fit frame for Renderer composition.
+// publishes one frame per live movie for Renderer composition.
 class CinematicVideoPlaybackHost final {
 public:
     struct PackageContext {
@@ -79,7 +79,10 @@ public:
         const core::AssetId& physical_video, const core::PreparedVideo& prepared,
         const assets::AssetLease<assets::TextureAsset>& initial_texture_lease,
         std::optional<assets::AssetLease<assets::AudioAsset>> audio_lease = std::nullopt);
-    [[nodiscard]] std::optional<CinematicRenderFrame> active_render_frame() const noexcept;
+    // Back to front; a movie without a picture is left out.
+    [[nodiscard]] std::vector<CinematicRenderFrame> render_frames() const;
+    // The foremost picture.
+    [[nodiscard]] std::optional<CinematicRenderFrame> active_render_frame() const;
     [[nodiscard]] std::vector<core::BackendOperationAcknowledgement> take_acknowledgements();
     [[nodiscard]] std::vector<core::CinematicPlaybackTerminal> take_terminals();
 
@@ -165,6 +168,7 @@ private:
     AudioSystem& m_audio;
     RuntimeAudioAdapter& m_runtime_audio;
     PackageLookup m_package_lookup;
+    // Start order; an equal presentation order draws the later movie in front.
     std::vector<Instance> m_instances;
     std::vector<core::BackendOperationAcknowledgement> m_acknowledgements;
     std::vector<core::CinematicPlaybackTerminal> m_terminals;

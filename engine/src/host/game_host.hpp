@@ -364,9 +364,10 @@ public:
         }
         m_cinematic_host.advance(gameplay_dt_ms, gameplay_paused);
     }
-    [[nodiscard]] std::optional<CinematicRenderFrame> active_cinematic_frame() const noexcept
+    // Back to front.
+    [[nodiscard]] std::vector<CinematicRenderFrame> cinematic_frames() const
     {
-        return m_cinematic_host.active_render_frame();
+        return m_cinematic_host.render_frames();
     }
     [[nodiscard]] presentation::RuntimeLayoutManager& runtime_layouts() noexcept
     {
