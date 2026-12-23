@@ -37,8 +37,8 @@ focused previews and tests, so a rule added only there does not protect a Projec
 
 In `editor/src/shared/project-schema/`:
 
-- `authoring-<record>.ts`: one record's schema, types and default data. Stages, Compositions and Motion
-  Tracks are in `authoring-spatial.ts`
+- `authoring-<record>.ts`: one record's schema, types and default data. Stages and Compositions are in
+  `authoring-spatial.ts`
 - `authoring-flow.ts`: shared references, text, Conditions, operands, Gameplay Commands
 - `authoring-{features,hotspots,properties,inventories,interaction-programs}.ts`: shared parts
 - `authoring-project.ts`, `authoring-records.ts`, `authoring-collections.ts`: whole Project, record
