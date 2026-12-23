@@ -63,6 +63,20 @@
 - `docs/archive/reports/PROJECT_REPAIR_ACCEPTANCE.md` is the finished Project repair and offline recovery
   acceptance record (#622). Current rules are in
   `docs/editor/project/PROJECT_WORKING_SOURCE_PROJECTION.md`.
+- `docs/archive/plans/CLI_INCREMENTAL_VALIDATION_PLAN.md`,
+  `docs/archive/reports/VALIDATION_INCREMENTAL_AUDIT.md`, `docs/archive/reports/VALIDATION_599.md` and
+  `docs/archive/reports/NATIVE_VALIDATION_COMPACTION_834.md` are the incremental validation design and its
+  performance work. Current rules are in `docs/architecture/NATIVE_AUTHORING_CONTRACTS.md` and
+  `docs/editor/CLI_DAEMON.md`.
+- `docs/archive/reports/NATIVE_COMPILER_RETIREMENT_832.md` and
+  `docs/archive/reports/JSONCONS_CONSOLIDATION_837.md` record the removal of the TypeScript compiler and the
+  second JSON library. Current rules are in `docs/architecture/AUTHORING_COMPILER.md` and
+  `docs/architecture/JSON_BOUNDARY_POLICY.md`.
+- `docs/archive/reports/WORKING_VALIDATION_TRANSPORT_BASELINE_828.md`,
+  `docs/archive/reports/WORKING_VALIDATION_TRANSPORT_CUTOVER_828.md`,
+  `docs/archive/reports/NATIVE_SEMANTIC_RETENTION_BUDGET_829.md` and
+  `docs/archive/reports/WORKING_RUNTIME_PLAY_830.md` are the editor validation and Play performance logs.
+  Current rules are in `docs/editor/project/NATIVE_AUTHORING_WORKER.md`.
 - Bootstrap and legacy-core plans from earlier migration work.
 - Completed typed-asset architecture implementation plans.
 - The completed threading, asset-streaming, residency, prefetch, and telemetry plan plus its final

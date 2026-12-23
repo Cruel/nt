@@ -474,7 +474,7 @@ fields.
 The generated classifier supports concrete wildcard matching and conservative structural fallback
 for known parent paths. Workspace edit batches share one semantic/localization/graph classification
 through `project-workspace/workspace-edit-effects.ts`; source authority and conservative graph closure
-remain workspace-owned. See [incremental validation contracts](VALIDATION_INCREMENTAL_AUDIT.md). `assertGraphInputRegistryComplete()` compares fresh full construction,
+remain workspace-owned. See [source revisions and proofs](../../architecture/NATIVE_AUTHORING_CONTRACTS.md#proofs). `assertGraphInputRegistryComplete()` compares fresh full construction,
 contribution-set assembly, and incremental contribution replacement for representative mutations.
 It also proves declared `none` fields leave graph output unchanged.
 

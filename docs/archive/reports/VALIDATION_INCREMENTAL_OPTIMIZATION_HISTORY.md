@@ -2,7 +2,7 @@
 
 Historical record of the original audit and successive optimization passes.
 Findings and timings below describe different stages, not the current contract.
-Use [Incremental Validation: Contracts and Verification](../../editor/project/VALIDATION_INCREMENTAL_AUDIT.md)
+Use [Incremental Validation: Contracts and Verification](VALIDATION_INCREMENTAL_AUDIT.md)
 for current ownership, correctness gates, and reproduction instructions.
 
 ## External-source verification evidence across warm generations

@@ -176,6 +176,9 @@ These use the same acknowledged generation, so unsaved work needs no Save or tem
 - **Play** gets a lease on an immutable prepared artifact. The renderer receives a capability to fetch the
   files, a fingerprint and diagnostics, never the compiled Project. Closing Play or the Project releases the
   lease. Cache cleanup never removes files that a lease still uses.
+- A reply carries only a limited preview of the artifact's diagnostics and their total number. The full list stays
+  in the artifact.
+- Repeating a compatible request must not compile again, hash the whole Project or restart a healthy worker.
 - **Tests** mount their own lease and release it before the report is returned. Editing only a Test does not
   recompile the game. Tests use the export locale, not the preview locale. Progress messages are not
   results.

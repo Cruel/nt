@@ -191,11 +191,8 @@
         "docs/runtime/certifications/NATIVE_PREPARED_RUNTIME_ARTIFACT.md",
         "docs/runtime/certifications/NATIVE_RUNTIME_PHYSICAL_PREPARATION.md",
         "docs/runtime/certifications/NATIVE_RUNTIME_CACHE_LIFECYCLE.md",
-        "docs/editor/CLI_INCREMENTAL_VALIDATION_PLAN.md",
-        "docs/editor/performance",
         "docs/editor/project/AUTHORING_DEPENDENCY_GRAPH.md",
-        "docs/editor/project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md",
-        "docs/editor/project/VALIDATION_INCREMENTAL_AUDIT.md"
+        "docs/editor/project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md"
       ]
     },
     {

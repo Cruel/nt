@@ -60,7 +60,7 @@ generated structural types. The policy continues to reject JSON markers elsewher
 JSON wrappers and ADL codecs within these native paths, and forbids PUBLIC/INTERFACE jsoncons
 linkage. Its positive/negative tests cover the native roots, unrelated tools, nested paths, and
 forbidden declarations. The checker covers jsoncons and jsoncons_ext includes (quoted or bracketed)
-and type names, and rejects retired nlohmann constructs. See [Native Project schema contracts](NATIVE_AUTHORING_CONTRACTS.md)
+and type names, and rejects retired nlohmann constructs. See [Native authoring contracts](NATIVE_AUTHORING_CONTRACTS.md)
 for the native schema adapter and its failure policy.
 
 Native **Project compilation and runtime-artifact construction** also belong to this host-only
@@ -106,6 +106,15 @@ privately. It uses the same pinned headers in a separate C++ namespace to preser
 authoring recovery without conflicting inline definitions in the native CLI. Only strings and
 typed results cross that authoring API; the private namespace must not reach runtime or shared
 codec consumers.
+
+## Parser behavior
+
+- Object keys must be unique in any JSON that both C++ and JavaScript read. The jsoncons DOM keeps the first of
+  two equal keys and `JSON.parse` keeps the last. Data Asset ingestion and authored YAML reject duplicates.
+- Checked native decoding rejects a number too small for a double, such as `1e-999`, as well as overflow and
+  nonfinite values. `tests/core/json_access_tests.cpp` covers this.
+- Pass a const reference to `merge_or_update`, even for a temporary object. In the pinned jsoncons version the
+  overload that takes an rvalue can lose a new member.
 
 ## Verification and exceptions
 

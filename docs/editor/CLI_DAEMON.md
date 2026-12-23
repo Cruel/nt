@@ -59,7 +59,7 @@ These rules apply to all of them:
 - **A healthy watcher is trusted between requests.** Any event discards the earlier result, even if size
   and time are unchanged. A file changed without an event, and with the same size and time, may go unnoticed
   until the next full check. That trade was accepted on purpose; see
-  [the accepted decisions](CLI_INCREMENTAL_VALIDATION_PLAN.md#accepted-source-tracking-decisions).
+  [the accepted decisions](../architecture/NATIVE_AUTHORING_CONTRACTS.md#source-revisions).
 - **When in doubt, check everything.** If a watcher is missing, overflows or cannot cover a file, such as
   a linked file outside the Project, scan or hash instead.
 - **No shortcuts for a kind of edit.** Do not skip work because an edit "only changes a label". Make the

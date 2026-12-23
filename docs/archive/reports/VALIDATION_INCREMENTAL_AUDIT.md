@@ -55,7 +55,7 @@ Message strings**, not arbitrary recombinations of previously seen characters.
 Font changes or prior glyph diagnostics require conservative checking. Cache
 publication failure never fails validation.
 
-See [export validation sharing](EXPORT_VALIDATION_SHARING_AUDIT.md) for the
+See [export validation sharing](../../editor/project/EXPORT_VALIDATION_SHARING_AUDIT.md) for the
 additional export-specific proofs that remain intentionally separate.
 
 ## Verification
@@ -113,5 +113,5 @@ speedup. Initial native shader build products remained available during the
 validation cache resets; these are not measurements of first-ever compilation.
 
 Earlier optimization stages, superseded findings, and individual-run timings are
-preserved as [historical evidence](../../archive/reports/VALIDATION_INCREMENTAL_OPTIMIZATION_HISTORY.md),
+preserved as [historical evidence](VALIDATION_INCREMENTAL_OPTIMIZATION_HISTORY.md),
 not current requirements.

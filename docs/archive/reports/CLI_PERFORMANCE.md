@@ -2,7 +2,7 @@
 
 ## #837: native JSON consolidation (in progress)
 
-See [JSONCONS_CONSOLIDATION_837.md](../../editor/performance/JSONCONS_CONSOLIDATION_837.md)
+See [JSONCONS_CONSOLIDATION_837.md](JSONCONS_CONSOLIDATION_837.md)
 for the migration's interim verification, compatibility notes, and preserved
 baseline. Matched post-migration release measurements are still outstanding.
 
@@ -37,7 +37,7 @@ for `native-clean-current.json`, enabled read-only cold Stage 1 hydration and
 equivalent scoped Save reuse in `ProjectSession`, and added bounded parallel
 cold shader compilation subprocesses on Linux. Feature Lab's
 `native-clean-current.json` dropped from 23.55 MB to 5.05 MB. See
-[NATIVE_VALIDATION_COMPACTION_834.md](../../editor/performance/NATIVE_VALIDATION_COMPACTION_834.md)
+[NATIVE_VALIDATION_COMPACTION_834.md](NATIVE_VALIDATION_COMPACTION_834.md)
 for matched Debug and Release before/after measurements and V1 verification
 boundaries. Historical #576–#600 measurements below are preserved unchanged.
 
@@ -3619,7 +3619,7 @@ timestamp-preserving-edit tradeoff, optimized (not removed) containment checks,
 XXH3 local revisions and a resident inventory. The four accepted decisions,
 their scope and the still-unimplemented end-to-end validation reuse proposal
 are tracked in
-[CLI_INCREMENTAL_VALIDATION_PLAN.md](../../editor/CLI_INCREMENTAL_VALIDATION_PLAN.md).
+[CLI_INCREMENTAL_VALIDATION_PLAN.md](../plans/CLI_INCREMENTAL_VALIDATION_PLAN.md).
 
 ### #585 source-relationship impact qualification (2026-10-31)
 

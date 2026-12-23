@@ -3,7 +3,7 @@
 Date: 2026-10-30
 
 Status: Four source-tracking decisions accepted; full validation-orchestration
-design proposed, not yet implemented. See [measured root causes](../archive/reports/CLI_PERFORMANCE.md).
+design proposed, not yet implemented. See [measured root causes](../reports/CLI_PERFORMANCE.md).
 
 ## Accepted source-tracking decisions
 
