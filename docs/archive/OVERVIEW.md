@@ -28,6 +28,8 @@
   diagnosis. Its lasting rule about prediction is in `docs/runtime/OVERVIEW.md`.
 - `docs/archive/reports/TRANSPARENT_VIDEO_TRACER.md` is the transparent video proof (#408) and its
   measurements. Current rules are in `docs/assets/NATIVE_VIDEO.md`.
+- `docs/archive/reports/ASSET_MEMORY_MEASUREMENTS.md` explains how the built-in asset memory ceilings
+  were chosen. Current rules are in `docs/assets/ASSET_MEMORY_PROFILES.md`.
 - `docs/archive/reports/AGENT_AUTHORING_AUDIT_FOLLOWUP.md` is the completed agent-authoring audit
   follow-up.
 - Bootstrap and legacy-core plans from earlier migration work.

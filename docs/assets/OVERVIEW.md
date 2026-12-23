@@ -13,8 +13,7 @@ Use this entrypoint before changing asset loading, asset metadata, project asset
 - `docs/runtime/PACKAGE_EXPORT.md` describes runtime package layout and manifest shape.
 - `docs/assets/NATIVE_VIDEO.md` describes prepared video playback, decoding, transparency and limits.
 - `docs/editor/export/EXPORT_AND_PACKAGING.md` describes the editor export workflow and asset packaging surface.
-- `docs/assets/ASSET_MEMORY_PROFILES.md` records measured residency units, target presets, Custom
-  validation, and runtime pressure semantics.
+- `docs/assets/ASSET_MEMORY_PROFILES.md` describes memory ceilings, presets and eviction.
 - `docs/editor/preview/ASSET_PROFILER_HANDOFF.md` defines the immutable job/asset profiler snapshot
   boundary that future editor transport and UI work may consume.
 - `docs/editor/plans/ASSET_MEMORY_AND_PREFETCH_PROFILER_IMPLEMENTATION_PLAN.md` defines the active,
