@@ -275,8 +275,7 @@
         "editor/src/renderer/export"
       ],
       "documents": [
-        "docs/editor/export",
-        "docs/runtime/certifications/PLATFORM_LICENSE_VIEWER_CERTIFICATION.md"
+        "docs/editor/export"
       ]
     },
     {

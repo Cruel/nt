@@ -62,6 +62,8 @@
 - `docs/archive/reports/SPATIAL_EDIT_PERFORMANCE_676.md` is the spatial edit performance log (#676, #669).
 - `docs/archive/reports/PROJECT_VALIDATION_AND_SAVING_CERTIFICATION.md` is the Project validation and Save test
   ledger. Its outstanding items are on #609.
+- `docs/archive/reports/PLATFORM_LICENSE_VIEWER_CERTIFICATION.md` is the license viewer test record. Its outstanding
+  items are on #418.
 - `docs/archive/reports/ATOMIC_CUTOVER_ACCEPTANCE.md` is the CI cutover log. Its outstanding items are on #646.
   Current rules are in `docs/build/RELEASE_CANDIDATES.md`.
 - `docs/archive/reports/PROJECT_REPAIR_ACCEPTANCE.md` is the finished Project repair and offline recovery

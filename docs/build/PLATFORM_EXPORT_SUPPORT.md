@@ -144,6 +144,3 @@ Nightly [Extended Qualification](EXTENDED_QUALIFICATION.md) runs the emulator te
 - [Release candidates](RELEASE_CANDIDATES.md): which templates ship and how
 - [CMake options](CMAKE_OPTIONS.md): threads, devtools and other build options
 - [Package export](../runtime/PACKAGE_EXPORT.md): the Runtime Package inside an export
-- [License viewer certification](../runtime/certifications/PLATFORM_LICENSE_VIEWER_CERTIFICATION.md)
-
-<!-- not-in-repo: index.html DEPLOYMENT.md player.js player.wasm player.data -->
