@@ -52,7 +52,8 @@ Code: `engine/src/presentation/room_presentation.cpp` (resolver),
 
 Usable subjects come from the same resolution that is drawn, so the two cannot disagree. A subject must
 be enabled and visible after `resolve` hooks have run, and allowed by
-[Reachability](../engine/ROOM.md). Enabled, visible cast Characters are subjects. Shell and Layout input
+[Reachability](../engine/ROOM.md). Enabled, visible cast Characters are subjects. The pointer reaches
+one only through a Stage Input Region that targets it; none is generated. Shell and Layout input
 rules can still block input.
 
 ## Resolving a Room

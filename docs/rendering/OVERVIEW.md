@@ -79,14 +79,20 @@ completion. In this area:
    `bgfx_world_composition.cpp`.
 4. Test in `presentation_coordinator_tests.cpp` and `world_transition_tests.cpp`.
 
-### Add a Room transition kind
+### Add a Room transition
+
+Try a [Transition Material](../engine/SHADER.md) first. The `material` kind plays any of them, including
+the built-in wipe and iris, without engine changes. For a new kind:
 
 1. Add it to `TransitionKind` in `engine/include/noveltea/core/compiled_project.hpp`, then decode and
    check it in `compiled_project_codec/definitions_decoder.cpp` and `compiled_project_validation.cpp`
    (`engine/src/core/`).
-2. Add it to `authoring-rooms.ts` and `compiled-project.ts` in `editor/src/shared/project-schema/`, and to
-   `editor/src/renderer/editors/rooms/RoomNavigationPolicyFields.tsx`.
-3. Draw it as in the steps above. No new operation is needed.
+2. Add it to `authoring-rooms.ts` and `compiled-project.ts` in `editor/src/shared/project-schema/`. Extra
+   fields also go in `navigation_transition()` (`tools/project_authoring/native_authoring_shared.cpp`).
+3. Offer it in `RoomEditor.tsx`, `RoomNavigationPolicyFields.tsx` and `ProjectSettingsEditor.tsx`
+   (`editor/src/renderer/editors/`).
+4. Reuse `RoomNavigationTransitionOperation`: accept the kind in `normalize()`, then draw and test it as
+   in steps 3 and 4 above.
 
 ### Change what a Room shows or allows
 
@@ -103,9 +109,12 @@ completion. In this area:
 
 ### Change picking
 
-1. Change evaluation in `spatial_stage.cpp`, or masks in `spatial_region_coverage.cpp` beside it.
-2. Keep Canvas and World consistent, and drawing and picking on the same geometry.
-3. Test in `spatial_stage_tests.cpp`.
+1. Check the Project first. Shape, mask, alpha threshold and tolerance are authored on
+   [Input Regions](../architecture/SPATIAL_STAGE_CONTRACTS.md#input-regions).
+2. Change hit rules in `spatial_stage.cpp`, masks in `spatial_region_coverage.cpp` beside it, or image
+   alpha sampling in `engine/src/stage_presentation.cpp`.
+3. Keep Canvas and World consistent, and drawing and picking on the same geometry.
+4. Test in `spatial_stage_tests.cpp`.
 
 ### Change model import, playback or limits
 

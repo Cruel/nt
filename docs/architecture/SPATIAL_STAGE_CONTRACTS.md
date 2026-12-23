@@ -139,6 +139,8 @@ A Node has one `inputRegion`, or up to 128 uniquely named `inputRegions`, not bo
 - `alphaMask` names an Image. `maskMode` is `alpha`, `alpha-or-luminance` or `indexed`. Indexed masks
   need Nearest sampling and a `maskIndex` from 1 to 255; zero is background. One Node cannot use the
   same key twice.
+- `sampleVisualAlpha` tests the Node's own frontmost image instead of a mask; the two are exclusive. A
+  point counts when its sampled alpha is at least `alphaThreshold`.
 - `highlight` is `none`, `default` or `material`. The highlight uses the same undilated mask as
   picking, on sampler stage 1; the owner's texture stays on stage 0.
 - A region may follow an animated Sprite or a [Model Node](../rendering/MODELS.md#picking).
