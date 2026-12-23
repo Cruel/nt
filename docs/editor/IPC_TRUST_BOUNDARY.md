@@ -29,63 +29,45 @@ message rather than Electron's transport-prefixed message; they must not depend 
 properties, which Electron does not preserve across the bridge. Authorization runs before request
 parsing and handler execution, and rejection detail must not include request values or local paths.
 
-## Runtime request admission
+## Request admission
 
-In native lifecycle certification, guarded IPC additionally rejects
-incompatible legacy content-Save, Project-validation, preparation and playback
-channels before invoking their main-process services. Native patch/Save,
-reconciliation, Test and runtime-preparation IPCs require an admitted active
-native session and its expected working revision. These checks preserve the
-normal sender/frame authentication and exact argument schemas; native failure
-never falls through to legacy writer handlers. The ordinary editor's
-production selection remains unchanged pending #521. The per-handler
-retirement ledger is in
-`docs/architecture/certifications/NATIVE_EDITOR_MAIN_AUTHORITY_BOUNDARY.md`.
+A guarded registration receives IPC arguments as `unknown[]` and declares one exact parser. A parsing
+failure rejects with the stable `invalid-request` code before the service runs. Strict objects reject unknown
+keys, tuples reject missing or extra arguments, and every string, list and number has a limit that suits the
+capability. The parsers are the `*ArgumentsSchema` exports in
+`editor/src/main/editor-ipc-trust-boundary.ts`.
 
-A guarded registration receives IPC arguments as `unknown[]` and declares one exact runtime parser.
-Parsing failure rejects with the stable `invalid-request` boundary code before its service runs.
-Strict objects reject unknown keys, tuples reject missing or additional positional arguments, and
-scalar fields must carry explicit bounds appropriate to the capability.
+Rules that go beyond bounds:
 
-Application, window, dialog, shell, and Terminal capabilities use the guarded registrar. App information,
-the default Project directory, zoom/window lifecycle state, Terminal creation/retry, and the
-Project/template selection dialogs use exact no-argument tuples. Terminal write/resize requests admit
-only a bounded opaque session identity plus terminal bytes or dimensions; the renderer cannot provide
-a shell executable or cwd for Terminal creation. Directory selection keeps its strict bounded options
-object; package
-output selection accepts exactly one bounded path-or-null value; item reveal accepts exactly one
-bounded path; native-frame changes accept exactly one boolean. External opening accepts exactly one
-bounded absolute HTTP(S) URL and rejects malformed values and other schemes before `shell.openExternal`
-runs. Window handlers operate on the main-owned editor window after sender authorization rather than
-selecting a window from renderer-supplied event identity.
+- **No renderer-selected authority.** Project requests carry `projectSessionId`, never a root or manifest
+  path; see [active Project session](project/ACTIVE_PROJECT_SESSION.md). Terminal requests cannot name a shell
+  executable or working directory.
+- **Windows.** Handlers act on the main-owned editor window, not on one chosen from the event.
+- **External links.** Only absolute HTTP(S) URLs reach `shell.openExternal`.
+- **Native Project operations.** Patch, Save, reconcile and Test requests also need the admitted worker for
+  that session and the expected working revision. A native failure never falls back to another writer.
 
-The active-Project close capability also uses the registrar with an exact no-argument tuple so only
-the trusted editor frame can revoke the main-owned Project session. Project text-source reads use a
-strict bounded request object through the same registrar before the active-session service can resolve
-a path. Project open and saved-Project creation likewise use strict bounded path/request tuples before
-a successful result may establish Project authority.
+### Adding a channel
 
-Project preview acquisition and reload still require an active Project session
-ID. The separate guarded built-in preview acquisition accepts exactly
-`'viewport-demo'` and no Project session, root, path or arbitrary resource
-argument. It shares the loopback listener but uses the `localhost` origin and
-independent token; Project previews retain the `127.0.0.1` origin. Main
-restricts built-in HTTP resources to the engine distribution files. Project
-asset requests require the current Project token and origin, including
-opaque runtime-prepared paths; changing Project root or admitted session
-rotates that token, and closing revokes access. Acquiring or reloading the
-built-in iframe does not rotate the Project token or restart the server.
-The widget admits only its resource-free focused Stage and viewport commands;
-the existing exact iframe source/origin/token handshake and top-level
-editor IPC sender authorization remain required.
+1. Add the name to `editor/src/shared/ipc-channels.ts`.
+2. Add a strict, bounded parser to `editor-ipc-trust-boundary.ts`.
+3. Register it with `guardedIpc.handle` in `editor/src/main.ts`, passing `<schema>.parse(arguments_)`.
+4. Expose it in `editor/src/preload.ts` with `invokeGuarded`, and add its type to
+   `editor/src/electron-api.d.ts`.
 
-Every channel invoked by `editor/src/preload.ts` now has exactly one registration through this guarded
-registrar and an explicit runtime argument parser. This includes Terminal lifecycle operations,
-Project content persistence,
-editor-metadata persistence, Save As, workspace watcher start/stop, thumbnail/cache operations,
-preview/playback/shader operations, export/template operations, Asset operations, and ComfyUI. Direct
-channel-specific `ipcMain.handle(IPC_CHANNELS.*)` registrations are prohibited; there is no alternate
-unguarded compatibility path.
+Direct `ipcMain.handle(IPC_CHANNELS.*)` registrations are prohibited. `ipc-boundary-inventory.test.ts`
+requires one guarded registration for each channel that the preload invokes. The only exceptions are the
+retired channels listed in `native-editor-ipc-routing.ts`; do not add to that list.
+
+## Preview server
+
+Project previews and the built-in demonstration share one loopback server but are separate capabilities:
+
+- A Project preview needs an active session. It uses the `127.0.0.1` origin and its own random token. Project
+  Asset requests must match both. Changing the root or session, or closing the Project, replaces the token
+  and releases prepared files. Reloading a preview does not, because all preview frames share the token.
+- The built-in preview accepts only `'viewport-demo'`, with no session or path. It uses the `localhost` origin
+  and its own token, and can load only the engine distribution files.
 
 ## Editor document navigation
 
@@ -121,19 +103,12 @@ editor document, parses against its declared current contract, presents the curr
 where required, names an admitted capability, and passes the operation's containment and resource
 limits.
 
-## Verification
+## Testing
 
-Focused tests in `editor/src/renderer/test/editor-ipc-trust-boundary.test.ts` use the guarded registrar
-and navigation policy as public seams. They cover valid packaged and configured-development calls,
-different or stale senders, child and remote frames, wrong origins, malformed requests, bounded app,
-window, dialog, path, Project, export, Asset, and ComfyUI contracts, extra arguments, blocked
-navigation and redirects, denied window creation, and absence of downstream service calls after
-rejection.
+In `editor/src/renderer/test/`:
 
-`editor/src/renderer/test/ipc-boundary-inventory.test.ts` mechanically inventories preload invoke
-channels against main registration source. It requires one guarded registration with a declared parser
-for every preload invoke and fails if a channel-specific direct `ipcMain.handle` is added. Real
-filesystem/session tests cover Project switching, lexical and symlink escape, non-regular/changed
-sources and limits; ComfyUI tests add pinned-loopback upload and redirect/rebinding defenses. The
-packaged smoke verifies the production editor origin plus the bounded original-Asset protocol through
-real Electron IPC.
+- `editor-ipc-trust-boundary.test.ts` tests sender checks, parsers and navigation, and that a rejected
+  request never reaches its service.
+- `ipc-boundary-inventory.test.ts` compares the preload channels with the main registrations.
+
+The packaged smoke test checks the production origin and the original-Asset protocol over real Electron IPC.
