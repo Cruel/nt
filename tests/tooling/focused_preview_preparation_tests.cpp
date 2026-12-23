@@ -2531,8 +2531,11 @@ int main(int argc, char** argv)
                     options.model_clip = request.at("clipIndex").as<std::uint32_t>();
                 options.model_source_revision = request.at("sourceRevision").as<std::string>();
                 for (const auto* key : {"morphWeights", "nodeVisibility", "layers"})
-                    if (request.contains(key))
+                    if (request.contains(key)) {
+                        if (options.model_preview_inputs.is_null())
+                            options.model_preview_inputs = jsoncons::json::object();
                         options.model_preview_inputs[key] = request.at(key);
+                    }
             } else if (options.subject == "character") {
                 options.character_profile = request.at("profileId").as<std::string>();
                 options.character_pose = request.at("poseId").as<std::string>();

@@ -3168,8 +3168,12 @@ jsoncons::json prepare_editor_focused_working(std::string_view request_text,
             if (options.vrma && (options.model_clip || inputs.contains("layers")))
                 throw Failure(4, "External VRMA audition conflicts with local Model clips.");
             for (const auto* key : {"morphWeights", "nodeVisibility", "layers"})
-                if (inputs.contains(key))
+                if (inputs.contains(key)) {
+                    // jsoncons terminates on a keyed write to null.
+                    if (options.model_preview_inputs.is_null())
+                        options.model_preview_inputs = jsoncons::json::object();
                     options.model_preview_inputs[key] = inputs.at(key);
+                }
         }
         if (inputs.contains("hotspotFocus")) {
             if (options.subject != "stage")
