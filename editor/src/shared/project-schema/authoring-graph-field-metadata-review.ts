@@ -712,7 +712,10 @@ const sortedSchemaLeafPaths = [...schemaLeafPaths].sort();
 // dependency-graph effect, but the reviewed code sequence predates that top-level reclassification.
 // Relocate the old export-config code block to the new schema position and normalize it to `none` so
 // unrelated field classifications retain their reviewed alignment.
-const exportLeafCount = sortedSchemaLeafPaths.filter((path) => path.startsWith('/export/')).length;
+// Explicitly classified leaves consume no positional code, so they must not size this block.
+const exportLeafCount = sortedSchemaLeafPaths.filter(
+  (path) => path.startsWith('/export/') && !explicitFieldEffect(path),
+).length;
 const retiredExportLeafCount = 3; // capabilityOverrides, signingProfileId, and formatVersion
 // Asset-memory policy reuse replaces the old six-leaf embedded Custom selection with a three-leaf
 // built-in/named-policy selector and adds a named policy definition. The canonical definition admits
