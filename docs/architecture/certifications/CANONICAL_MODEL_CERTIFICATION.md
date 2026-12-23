@@ -125,8 +125,7 @@ The certified current-model documentation is rooted in:
   strict compiler/wire boundary;
 - `docs/architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md` and
   `docs/runtime/STATE_AND_PLAYBACK.md` for execution, checkpoint, and save/restore ownership;
-- `docs/engine/INTERACTABLE.md`, `docs/engine/ITEM.md`, `docs/engine/TRAIT.md`, and
-  `docs/engine/VARIABLE.md` for exact Interactable Instance identity, the retired Item boundary,
+- `docs/engine/INTERACTABLE.md`, `docs/engine/TRAIT.md`, and `docs/engine/VARIABLE.md` for exact Interactable Instance identity, the retired Item boundary,
   self-contained Traits, and Property/Variable semantics;
 - `docs/engine/SCENE.md`, `docs/engine/INTERACTION.md`, and `docs/engine/TEST.md` for current Flow,
   resolver, and playback behavior;
@@ -135,7 +134,7 @@ The certified current-model documentation is rooted in:
 
 Issue #127 subsequently removed the unreachable legacy Item runtime scaffolding itself: native IDs,
 session/save records, mutation APIs, Lua bindings, Property-owner/Interaction-subject branches, and
-preview/debug projections are no longer present. `docs/engine/ITEM.md` is the normative retirement
+preview/debug projections are no longer present. `docs/engine/INTERACTABLE.md` records the retirement
 boundary; stackability and quantity now exist only on exact Interactable Instances.
 
 ## Verification evidence

@@ -25,7 +25,7 @@ specific than an inherited Archetype Default, which is more specific than a Trai
 Definitions also declare intrinsic quantity behavior. `stackable=false` fixes every live Instance at
 quantity `1`. `stackable=true` permits a positive safe-integer quantity and may declare an optional
 positive `stackLimit`; omitting the limit means the portable safe-integer ceiling. Stackable
-Definitions may still own presentation, Hotspots, Traits, and Properties, but they may not own
+Definitions may still own presentation, Input Regions, Traits, and Properties, but they may not own
 identity-bearing Features or Inventories. Changing stackability or reducing a Stack limit never
 silently rewrites authored Instances: incompatible quantities or identity-bearing children are kept
 in the Project and reported as blocking authoring diagnostics until explicitly repaired.
@@ -42,32 +42,40 @@ selection may name a motion or use its resource default. Nullable Visual `playba
 gameplay-clock loop; explicit policy supports once/loop, rate, clock, and semantic initial marker.
 Owner-scoped desired motion targets Definition or exact Instance, following Material-selection
 precedence without adding playback state to `InteractableState`. See [Animation](ANIMATION.md).
-Hotspot modes are `none`, `visual-alpha`, or `custom`; the replaced `sprite` field and `sprite-alpha`
-discriminator are rejected, not aliased. `none` performs no pointer hit testing and needs no Visual.
-`visual-alpha` provides one Hotspot whose hit area follows the currently realized frame's retained
-CPU alpha coverage. Every selected frame must support coverage; missing coverage fails publication
-explicitly, without GPU readback or rectangle fallback. `custom` contains analytic normalized
-rectangles relative to the complete Visual canvas and requires a Visual when non-empty. A custom
-rectangle may additionally own Animation-motion tracks keyed by absolute motion time. Tracks keep
-the same normalized owner-local coordinates, interpolate with `hold` or `linear`, may mark intervals
-inactive, and fall back to the rectangle's static bounds for motions without a track. Track motion IDs
-and key times are validated against the Interactable's Animation Visual; static-image Interactables
-cannot author motion tracks. Hit geometry
-and highlight-source capabilities are independent: analytic geometry does not depend on alpha
-coverage or on overlay support. Interactable presentation may define one Definition-level cursor
-fallback; its implicit `visual-alpha` Hotspot uses that cursor, while custom Hotspots may override it. Cursor
-targets accept system semantic cursors, Project named cursors, or `none`, but not direct cursor images.
-If neither the custom Hotspot nor presentation supplies a cursor, resolution falls through the Project
-Hotspot default and then its Pointer/native fallback. Each Hotspot has stable owner-local identity,
-condition, target, input priority, and highlight policy. It may select the owning
-Interactable, an owner-local Feature, another exact admitted semantic subject, or explicit `none`.
-`none` keeps the Hotspot geometry authored and editor-visible while excluding it from runtime hit
-testing and semantic dispatch; validation reports the inert state informationally. Newly created
-Interactable Hotspots continue to default to the owning Interactable. Hotspots own no Verb
-or Interaction program. Cursor presentation remains Definition-level and is inherited by every
-placement/Instance; there is no cursor-specific Instance override. An empty custom list remains
-structurally valid while authoring, but `none` is the canonical way to declare an intentionally
-non-clickable Interactable.
+
+### Input Regions
+
+`presentation.inputRegions` lists the clickable areas (Hotspots) of the Visual, up to 128. An empty
+list means the Interactable is not clickable. The former `presentation.hotspots` modes are rejected.
+
+Each region has a stable ID unique in the Interactable, a condition, a target, an input priority, a
+highlight policy and an optional cursor. Its geometry is:
+
+- a `rect` shape with normalized bounds on the whole Visual canvas, optionally with Animation-motion
+  tracks and a `polygon` inside it; or
+- a `box` shape in 3D space for an Interactable that uses `presentation.mesh`.
+
+A region may narrow its hit area with either `sampleVisualAlpha`, which follows the current frame's
+alpha, or an explicit `alphaMask` Image, never both. An `indexed` mask needs a `maskIndex` and an
+Image with Nearest sampling. `hitTolerance` widens the area in logical pixels. If alpha coverage is
+missing, publication fails; there is no fallback to the rectangle.
+
+Motion tracks are keyed by absolute motion time, interpolate with `hold` or `linear`, and may mark
+intervals inactive. Motions without a track use the static bounds. Track motion IDs and times are
+checked against the Interactable's Animation Visual; an image Visual cannot have tracks.
+
+The target is the owning Interactable (`owner`, the default for new regions), one of its Features
+(`owner-feature`), another exact subject (`subject`), or `none`. A `none` region stays visible in the
+editor but does nothing in the game, and validation reports it as information. Regions never own a
+Verb or Interaction program.
+
+A cursor can be a system cursor, a Project named cursor or `none`. The order is: region cursor,
+presentation cursor, Project Hotspot default, then the native pointer. Instances cannot override it.
+
+An Interactable with regions needs a Visual or a mesh. A `mesh` (`box` or `plane`) is for 3D Stages
+and cannot be combined with a Visual or Material Application. See
+[Features and Hotspots](../architecture/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME.md) for masks,
+highlights and pointer routing.
 
 ## Instance identity, Location, and state
 
@@ -134,26 +142,27 @@ may sum across compatibility classes.
 
 Runtime-created Interactable identities use the shared gameplay-instance allocator. Split and
 quantity creation therefore consume from the same monotonic allocator as other runtime Interactable
-creation; ended identities are never reused, and allocator position plus quantity round-trip through
-SaveState without changing the already-selected save/schema versions.
+creation; ended identities are never reused, and allocator position plus quantity are saved.
 
 An Interactable may declare owner-local Inventories. Inventory membership is derived solely from Interactable Location, and each Inventory reference includes both its owner and owner-local `InventoryId`. Inventory ownership may also belong to the Project/session convention, Characters, or Features. Containment is acyclic, and moving an Inventory owner changes descendants' derived effective Room without rewriting their direct Inventory Locations.
 
-Inventory presentation is generic and exact-identity based. The Project owns one canonical player Inventory (`inventory` / `Inventory` in authoring); Project Settings authors its starting contents by locating exact Interactable Instances there and may designate one reusable default Inventory Layout. `Present Inventory` accepts Player Inventory or any exact owner-qualified Inventory and resolves its Layout as explicit command Layout, then Project default, then the built-in compact fallback. Inventory membership remains direct and semantically unordered; RuntimeUI publishes direct exact Interactable members in stable Instance-ID order and does not flatten nested container contents. Each row carries the exact Instance and origin Definition identities, quantity/stackability, presentation, and enabled/visible state. Activating a row uses the same exact Interactable Primary Activate/Verb resolution used by Room objects; no aggregate Inventory subject or Item Stack presentation path is created.
+Inventory presentation is generic and exact-identity based. The Project owns one canonical player Inventory (`inventory` / `Inventory` in authoring); Project Settings authors its starting contents by locating exact Interactable Instances there and may designate one reusable default Inventory Layout. `Present Inventory` accepts Player Inventory or any exact owner-qualified Inventory and resolves its Layout as explicit command Layout, then Project default, then the built-in compact fallback. Inventory membership remains direct and semantically unordered; RuntimeUI publishes direct exact Interactable members in stable Instance-ID order and does not flatten nested container contents. Each row carries the exact Instance and origin Definition identities, quantity/stackability, presentation, and enabled/visible state. Activating a row uses the same exact Interactable Primary Activate/Verb resolution used by Room objects; there is no aggregate Inventory subject.
 
-The former Item Definition/Item Stack project/runtime model is retired. `docs/engine/ITEM.md` records
-that boundary; stackability and quantity are native exact-Interactable-Instance semantics and there
-is no parallel Item identity path.
+There is no separate Item model. The Project has no `itemDefinitions` or `itemStacks` collections, and
+the compiled Project decoder rejects those fields. Do not add Item Definition or Item Stack records,
+creation flows, Lua names or save variants. Countable objects are stackable Interactables, and every
+stack is an exact Interactable Instance.
 
 ## Authoring, compiled, and state disposition
 
 - **Authoring Definition:** collection-specific Interactable record, Trait attachments, ordered typed
   Property schemas with optional Defaults, intrinsic stackability/optional Stack limit, owner-local
   Features for non-stackable definitions, immutable presentation including its Definition Material
-  Application, and semantic Hotspot targets.
+  Application, and Input Regions with semantic targets.
 - **Authoring Instance:** infrastructure-level `interactableInstances` registry entry with exact ID,
-  Definition reference, optional editor label, Location/state/quantity, Trait deltas, sparse inherited
-  Value overrides, and ordered Instance-local typed Properties. The editor labels these entries
+  Definition reference, optional editor label, Location/state/quantity, Trait deltas, Material
+  specialization, `localProperties` (inherited Value overrides and Instance-only Properties) and
+  `featureOverrides`. The editor labels these entries
   `Initial Stacks` for stackable Definitions.
 - **Compiled:** immutable `InteractableDefinition` records plus separate
   `InteractableInstanceDeclaration` records. Room occurrences refer to exact Instance IDs.
@@ -162,23 +171,17 @@ is no parallel Item identity path.
   identity.
 - **Tooling only:** categories, tags, colors, sort keys, notes, selection, and preview state.
 
-Interactions use a closed Character/Interactable/Feature subject union. Operands are an exact typed
-subject, `AnyCharacter`, `AnyInteractable`, or `AnySubject`; Feature subjects retain their owner-qualified
-identity. Lua can access declared Interactable Properties through the ordinary typed Property API and
+Interactions use a closed Character/Interactable/Feature subject union, matched with the
+[Subject Selectors](VERB.md#subject-selectors). Feature subjects retain their owner-qualified identity. Lua can access declared Interactable Properties through the ordinary typed Property API and
 Feature Properties through the owner-qualified Feature helpers; neither API mutates arbitrary JSON.
 
 ## Implementation
 
-The parallel native Project authoring certification (#482) projects sparse
-Interactable Definition YAML through the generated schema and validates
-Definition stack rules, nested Inventory and Feature ownership, and local
-Hotspot target identities. Exact Instances continue to belong to `project.yaml`;
-their quantity, location, Inventory-owner, Feature-override and containment
-diagnostics use manifest-relative JSON Pointers. A dirty manifest or inspected
-Definition invalidates the affected Instance closure, and native scoped Save
-checks those dependent errors before writing either physical owner. The
-existing TypeScript authoring/runtime pipeline remains authoritative until the
-coordinated native cutover.
+Native validation in `tools/project_authoring/interactable_inventory_semantics.cpp` checks Definition
+stack rules, Inventory and Feature ownership, and region targets. Exact Instances live in
+`project.yaml`; their quantity, Location, Inventory owner, Feature override and containment errors
+point there. Changing the manifest or a Definition rechecks the affected Instances, and a native save
+checks those errors before it writes either file.
 
 The editor authoring schema uses the current `interactables` collection for Definitions and the
 project-level `interactableInstances` registry for exact Instances. The editor supports Definition
@@ -187,23 +190,20 @@ Interactable editor, and Room workflows that either create-and-place a new Insta
 existing Instance atomically. The Interactable editor and Room composition surface expose the same
 compact exact-Instance Property editor; both mutate the registry entry rather than a Room occurrence
 or placement. The creation wizard accepts Definition identity, an optional
-same-kind Archetype, and an optional image Visual. Without an Archetype, creation uses `none` when no
-image is selected and `visual-alpha` when an image is selected. With an Archetype, the image choice
-can inherit its Visual or author an explicit replacement/null while Hotspot behavior remains inherited.
+same-kind Archetype, and an optional image Visual. Choosing an image also creates one region covering
+the whole image with `sampleVisualAlpha` on; without an image there are no regions.
 The Definition editor's Visual picker admits images and Animations, with a default/named motion selector.
-Custom Interactable Hotspot geometry is edited through the same full-tab Hotspot Focus workflow used
+Input Region geometry is edited through the same full-tab Hotspot Focus workflow used
 by Rooms. The normal Interactable editor retains semantic fields, while Focus owns only source-image
 geometry, local undo/redo, Fit/native zoom, and transactional Done/Cancel behavior. For Animation
 Visuals, Focus also exposes the Animation's motion selector and canonical absolute-time playhead with
 play/pause, scrub, sprite-frame stepping, implicit/authored marker jumps, hold/linear key creation,
 and inactive keys. Dragging/resizing while a motion is selected keys geometry at the current playhead;
 motions without tracks display the static fallback bounds. Rectangle mode
-stays active for batch creation and new custom rectangles default to the owning Interactable.
-`visual-alpha` mode can open the same focused source-image surface for inspection but does not expose
-rectangle drawing. Animation geometry inspection samples the selected motion frame at the Focus
+stays active for batch creation and new rectangles default to the owning Interactable. Animation geometry inspection samples the selected motion frame at the Focus
 playhead against the Animation logical canvas; the
 focused Room preview stages and plays the full Animation through production resource realization.
-Alpha or non-empty custom Hotspots without a Visual are authoring errors. A visible Room occurrence
+A visible Room occurrence
 whose Interactable has no Visual is allowed but produces an authoring warning because it will not render. `CompiledProject` decodes immutable Definitions and separate declared
 Instances; `SessionState` initializes one live state per Instance, and typed mutations reject missing
 Rooms/Inventories and containment cycles atomically. Authored concrete Instances with unresolved
@@ -214,17 +214,13 @@ operations all use these same typed Location and semantic-subject APIs.
 
 Lua quantity operations live on `noveltea.interactables`, alongside exact Location operations. The
 surface queries exact quantity and exposes create-with-quantity, split, merge, exact transfer,
-Add Quantity, consume, and aggregate Definition quantity/consume helpers. These APIs return and accept
-`InteractableInstanceId` identities. The retired `noveltea.item_stacks` surface is absent rather than
-aliased or normalized onto Interactable quantity semantics.
+Add Quantity, consume, and aggregate Definition quantity/transfer/consume helpers. These APIs return and
+accept `InteractableInstanceId` identities.
 
 At runtime, occurrences share immutable source textures and alpha coverage, but retain independent
-Room-qualified authored/dynamic/fallback occurrence identities and playback epochs. Reconciliation
+Room-qualified authored/dynamic occurrence identities and playback epochs. Reconciliation
 preserves compatible occurrences rather than collapsing all placements of an Instance into one draw.
 Capture, highlight routing, and Trigger source bounds retain the selected occurrence while semantic
 dispatch still carries only the exact Instance/Feature subject. Snapshots keep Visual selection and
 logical canvas metadata unchanged as frames advance; hit testing and overlays consume the same
-selected texture lease. Custom mode derives an owner-union binary `R8` mask through the ordinary
-prefetch/jobs/residency pipeline; Animation masks use logical canvas dimensions. Masks are neither
-authoring Assets nor package entries. Inventory rows currently expose image Visuals as static icons;
-animated Inventory icon realization is not part of this world-presentation cutover.
+selected texture lease. Inventory rows show image Visuals as static icons and do not animate them.
