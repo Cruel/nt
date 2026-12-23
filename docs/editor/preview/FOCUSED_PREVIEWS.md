@@ -71,8 +71,8 @@ Change both together.
 
 A Layout preview carries its display settings with it: resolution, scale policy, bar color and accessibility
 limits. They are applied together or not at all. Changing the display profile in the editor sends the Layout
-again; there is no separate command. No other kind of record carries this. The standalone route follows the same rule and restores the previous
-settings before showing another kind of record.
+again; there is no separate command. No other kind of record carries this. The standalone route follows the same
+rule and restores the previous settings before showing another kind of record.
 
 Buttons in a focused Layout run in its own Lua environment with the `GameplayLayoutEvent` permissions. Layout
 State works. Other game changes and shell commands are blocked.

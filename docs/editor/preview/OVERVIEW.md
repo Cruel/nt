@@ -89,8 +89,8 @@ in `apps/editor_preview/CMakeLists.txt` and the final `command-result`.
 2. Extend the shape in `focused-preview-contracts.ts`, the checks in `web/widget.html` and the decoder in
    `editor_runtime_protocol.cpp`.
 3. Use it in `focused_preview_presenter.cpp`. Prepare first, then publish.
-4. If other records can change it, add the link to the
-   [dependency graph](../project/AUTHORING_DEPENDENCY_GRAPH.md), or the preview goes stale.
+4. If other records can change it, add the link in `tools/project_authoring/semantic_graph.cpp`, or the preview
+   goes stale. See [dependency graph](../project/AUTHORING_DEPENDENCY_GRAPH.md).
 
 ### Add a preview to an editor
 
@@ -136,6 +136,7 @@ Follow [Material preview renderer](MATERIAL_PREVIEW_RENDERER.md).
   reference. Protocol changes always need `preview-protocol.test.ts`.
 - `noveltea_host_tests`: Play, focused presentation and `editor_runtime_protocol_tests.cpp`
 - `noveltea_presentation_tests`: viewport tools
+- CTest `native_authoring_semantic_graph`: which records a preview depends on
 - Changes to C++ or `web/widget.html` reach the editor only after
   `pnpm -C editor run engine:preview:build`.
 
