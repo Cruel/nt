@@ -2,76 +2,25 @@
 
 ## Purpose
 
-Materials are NovelTea's sole semantic rendering records. A Material describes authored rendering values, inheritance, texture assignments, optional project-owned shader-stage overrides, and preview metadata. Shader programs themselves are derived from built-in Material Presets plus source files; there is no authored Shader-record collection.
+Materials are NovelTea's only authored rendering records. A Material holds rendering values, inheritance, texture assignments, optional shader-stage overrides and preview settings. Shader programs are derived from built-in Material Presets and source files; there is no authored Shader record.
 
-## Current Status
-
-Materials are a typed authoring collection under `/materials/{materialId}`. Every Material resolves through exactly one built-in Material Preset, either directly or through a single chain of base Materials. Presets are engine-provided contracts rather than Project records.
-
-The runtime continues to use internal shader/program metadata under `noveltea.shader-materials`. Those shader objects and compiled binaries are derived build/runtime artifacts and are not canonical authoring state.
-
-Runtime Material Parameters support typed mutation and query without mutating compiled Material definitions. Interactable applications can layer runtime state at Material-wide, Interactable Definition, or concrete Interactable occurrence scope; direct values and Property or standard engine-facet bindings use the same specificity model. Interactable Definitions and concrete Instances also support independent runtime Material-selection overrides. Existing presentation occurrences continue to support their occurrence-local runtime parameter state, including Scene assignment/tweening and Lua presentation APIs.
+Read this page when changing the authored record, inheritance, overrides or the editor. [Shader](SHADER.md) covers shader source and the renderer contract. [Materials and shaders](../rendering/MATERIALS_AND_SHADERS.md) is the area guide.
 
 ## Authoring Data Model
 
-The canonical Material shape is:
+Materials are stored under `/materials/{materialId}`. The canonical shape is `materialDataSchema` in `editor/src/shared/project-schema/authoring-materials.ts`:
 
-```ts
-interface MaterialData {
-  kind: 'material';
-  base:
-    | { kind: 'preset'; preset: MaterialPresetId }
-    | { kind: 'material'; material: { $ref: { collection: 'materials'; id: string } } };
-  displayName?: string;
-  shader?: {
-    vertex?: MaterialShaderSource;
-    fragment?: MaterialShaderSource;
-    varying?: MaterialShaderSource;
-  };
-  blend?: 'premultiplied-alpha';
-  alphaMode?: 'opaque' | 'mask' | 'blend'; // Engine3D only
-  alphaCutoff?: number; // Engine3D only, [0, 1]
-  doubleSided?: boolean; // Engine3D only
-  parameters: Record<string, MaterialParameterOverride>;
-  textures: Record<string, MaterialTextureOverride>;
-  preview?: {
-    geometry?: 'quad' | 'rounded-rect' | 'sprite' | 'glyphs' | 'cube' | 'plane';
-    background?: 'transparent' | 'checker' | 'dark' | 'light';
-  };
-}
-```
+- `base`: one built-in preset or one other Material
+- `shader`: optional `vertex`, `fragment` and `varying` sources, at least one if present
+- `alphaMode`, `alphaCutoff`, `doubleSided`: `engine-3d` only
+- `parameters`, `textures`: sparse overrides keyed by name
+- `preview`: geometry and background for the editor
 
-Shader sources are source identities, not Asset or Shader references:
-
-```ts
-type MaterialShaderSource =
-  | { kind: 'project'; path: 'shaders/...' }
-  | { kind: 'engine'; path: 'engine:/...' };
-```
-
-Project shader files live beneath `shaders/`. Engine shader sources and varying definitions use the explicit read-only `engine:/` namespace. Canonical Material data never stores compiled binary paths, compiler fingerprints, or authored Shader IDs.
+A shader source is `{ kind: 'project', path: 'shaders/...' }` or `{ kind: 'engine', path: 'engine:/...' }`. Project files live beneath `shaders/`; `engine:/` is read-only. A Material never stores compiled paths, compiler fingerprints or Shader IDs. There is no blend field: blending belongs to the role.
 
 ## Material Presets
 
-The parallel native Project authoring certification (#489) validates Material source
-metadata against the generated Zod contract and resolves single-parent inheritance
-using the same checked-in engine Material-contract registry as the TypeScript and
-shader tooling. It preserves sparse source YAML while checking missing/cyclic bases,
-inherited parameter types/bindings, renderer-owned sampler policies, and referenced
-texture Assets. Source-file checks verify canonical contained Project shader paths;
-they do not treat source files as authored Shader records.
-
-The native Project session exposes a revision-checked, unsaved `shaders/*.sc` overlay
-for certification. The shader compiler remains the existing native
-`compile-shaders` tool: the session publishes a canonical
-`noveltea.shader-source-programs` request with the generated contract fingerprint
-and consumes the compiler's real diagnostics/reflected inputs. The compiler's
-physical source path is retained in diagnostic provenance; late results are rejected
-and shader text edits invalidate earlier compiler results. The overlay is not a
-second YAML Save path; physical shader-source persistence and production routing
-remain with the existing editor source-file service until final migration cutover.
-
-Built-in Material Presets are stable engine contracts. Current preset IDs include `engine-2d`, `active-text`, `rmlui-decorator`, `postprocess-tint`, `hotspot-overlay-alpha`, and `hotspot-overlay-custom`.
+Built-in Material Presets are stable engine contracts, defined in `engine/contracts/materials.json`. Every Material resolves to exactly one of them. They cover 2D drawing, ActiveText and its effects, RmlUi decorators, postprocess, hotspot overlays, Room transitions, and unlit, PBR, toon and MToon 3D shading.
 
 The `engine-3d-mtoon` preset is also available to ordinary World Meshes and Model slot
 Material applications. Imported VRM MToon slots automatically use its built-in shading
@@ -89,7 +38,7 @@ in the same authoring command, preserving the native signed offset range.
 A preset defines:
 
 - rendering role;
-- default engine vertex/fragment implementation;
+- default engine vertex and fragment shaders;
 - varying/interface definition;
 - engine-owned versus author-settable parameter/sampler metadata;
 - default pipeline behavior;
@@ -135,11 +84,29 @@ If authored parameter or texture configuration no longer exists in the reflected
 
 Presentation hosts specialize a Material through the shared `MaterialApplication` authoring contract. A Material Application stores one Material selection plus sparse named parameter sources and sparse author-owned texture sources. It never copies inherited Material defaults: resetting an occurrence override deletes only that sparse delta and reveals the Material value below it.
 
-Interactable Definitions and concrete Interactable Instances are complete Engine2D hosts for this contract. A Definition owns the inherited application. Each Instance stores only a specialization delta: an optional Material-selection replacement plus sparse named parameter and author-owned texture overrides. Instance entries win over matching Definition entries; absent entries fall through unchanged to the Definition and then to Material/preset defaults. Clearing an Instance entry therefore reveals the Definition value without rewriting either lower layer. Ordinary parameter overrides may be typed literals, bindings to compatible Interactable Properties, or supported standard facets such as occurrence time and paint/viewport dimensions. Standard facets are scalar float sources. The compiled/runtime presentation path resolves the effective parameter independently for each concrete Interactable occurrence and passes only that coherent value through the ordinary occurrence-uniform binder.
+Layouts, Scenes, Characters, Stage meshes and sprites, Input Region highlights and Interactables all use this contract. Interactables have an extra layer: a Definition owns the application, and each Instance stores only an optional Material replacement and sparse overrides. An Instance entry wins over the matching Definition entry; an absent entry falls through to the Definition and then to the Material. Clearing an entry never rewrites a lower layer.
 
-Runtime state adds two independent sparse layers over that authored application: Material selection and Material Parameters. Effective Interactable Material selection precedence is concrete Instance runtime selection, authored Instance Material override, Interactable Definition runtime selection, then the authored/effective Definition selection. Clearing a runtime selection removes only that desired-state record and immediately exposes the next lower selection; it never rewrites compiled Definition or Instance data.
+A parameter override is a literal, a binding to a compatible Property, or a standard facet: `occurrence-time`, `paint-width`, `paint-height`, `viewport-width`, `viewport-height` or `camera-zoom`. Facets are scalar floats. The runtime resolves the value for each occurrence and passes only that value to the renderer.
 
-For the selected Interactable Material, effective parameter precedence is: concrete occurrence runtime state, authored Instance specialization, Interactable Definition runtime state, authored Definition specialization, Material-wide runtime state, then the authored Material/preset/default value. Runtime parameter records remain keyed by scope, Material identity, and parameter name even while another Material is selected. Switching Materials therefore makes incompatible parameter values or bindings dormant rather than deleting them, and switching back reactivates the stored state. A runtime parameter layer may hold either a direct typed value or a binding. Clearing one layer deletes only that state and immediately reveals the next applicable layer. Renderer-owned inputs are excluded at every runtime scope by the same certified Material-interface validation used by authored applications. Material-wide and Definition runtime state is projected to concrete occurrence overrides before rendering, so the renderer receives at most one effective override for a given Interactable parameter. Selection and parameter desired-state records participate in the normal checkpoint/save/restore path.
+`engine/src/presentation/runtime_presentation.cpp` combines authored overrides with runtime state. For an Interactable, the Material selection is, highest first:
+
+1. Instance runtime selection
+2. Instance authored override
+3. Definition runtime selection
+4. Definition authored Material
+
+Each parameter of an Interactable's selected Material is, highest first:
+
+1. Instance runtime value
+2. Instance authored override
+3. Definition runtime value
+4. Definition authored override
+5. Material-wide runtime value
+6. The Material's own value or its preset default
+
+A runtime layer holds a value or a binding. Runtime parameters are keyed by scope, Material and name, so they stay dormant while another Material is selected and return with it. Clearing a layer reveals the next one and never changes compiled data. Renderer-owned inputs are rejected at every layer. Selections and parameters are saved in checkpoints.
+
+Other hosts have no runtime selection and no Definition layer. Their parameters use the occurrence's runtime value, then its authored override, then the Material-wide runtime value, then the Material. Scenes and Lua can set or tween the occurrence value. Input Region highlights use authored overrides only.
 
 Texture specialization is permitted only for author-owned sampled images. Renderer-owned inputs such as Engine2D `s_texColor` remain contract supplied and cannot be replaced by a Material Application. Application texture Assets participate in dependency collection/prefetch and are supplied to the renderer as occurrence texture overrides for compatible author-owned sampler names.
 
@@ -147,14 +114,7 @@ Named application entries are non-destructive across Material changes at both De
 
 ## Shader Compilation and Derived Identity
 
-`buildShaderMaterialProject()` produces two derived contracts:
-
-- `noveltea.shader-source-programs`: source-program compilation requests keyed by deterministic internal program identity;
-- `noveltea.shader-materials`: runtime shader/material metadata using compiled program outputs.
-
-Program identity derives from effective source inputs, interface/preset contract, target variant, compiler identity, and transitive source content. Compile outputs include exact dependency revisions. Runtime artifact preparation revalidates project shader dependency hashes before publishing binaries, so outputs compiled from a stale physical source generation are rejected.
-
-Derived shader outputs never write into Material records and do not dirty canonical Project data.
+See [Source compilation](SHADER.md#source-compilation) and [Runtime metadata](SHADER.md#runtime-metadata). Derived shader outputs are never written into Material records and never make a Project dirty.
 
 ## ActiveText Materials
 
@@ -165,8 +125,6 @@ Nested `[mat]` spans completely replace the outer Material occurrence rather tha
 The role reserves `s_textAtlas` at sampler stage 0 for the renderer-owned `engine.glyph_atlas` input. The built-in/default text Material and explicit ActiveText Materials both use this same contract, binder, certification metadata, and premultiplied-alpha pipeline state. The Material binder accepts occurrence uniform overrides independently of quad geometry, allowing ActiveText to use the same ordinary-uniform precedence seam as other Material hosts.
 
 The text ABI also reserves `u_textStyleOutline`, `u_textStyleShadow`, `u_textStyleGlow`, and `u_textStyleParams` plus per-glyph attributes for cluster order, reveal, line, local UV, baseline, and distance range. Custom Materials use the shared text style shader helpers to honor the renderer's fill and shadow passes. The built-in effect presets are `typewriter-fade`, `fade-across`, `wave`, `shake`, `tremble`, `nod`, `pop`, `glow-pulse`, `glitch`, and `dissolve`; their time input is occurrence-local gameplay time.
-
-The `noveltea.shader-source-programs` compiler envelope remains an internal compilation seam for custom-source Materials. It is not an ActiveText authoring escape hatch.
 
 ## Texture Sources
 
@@ -202,7 +160,7 @@ Material validation and resolution cover:
 - orphaned configuration diagnostics;
 - reflected custom shader interface compatibility during build/export.
 
-Old `shader` references, independently editable role fields, `baseMaterialId`, positional uniform/texture arrays, Shader records, and script/shader-source Assets are not compatibility shapes and are rejected by canonical readers.
+Readers reject every other shape, including Shader records and shader-source Assets.
 
 ## Editor Behavior
 
@@ -220,72 +178,32 @@ Project-backed shader rows open normal source tabs and seed the originating Mate
 
 Shader source preview compilation consumes the current dirty shader-buffer overlay, including dirty included files, without requiring a save. It compiles only browser variants for programs required by the attached preview set. Failed recompiles keep the last successful browser program visibly stale while reporting current diagnostics; shader source saving itself does not require a successful preview compile.
 
-Material authoring previews use the lightweight workbench-group renderer described in `docs/editor/preview/MATERIAL_PREVIEW_RENDERER.md`, not a dedicated engine-preview iframe. Project-scoped CPU resources resolve effective Material data, reflected interfaces, browser shader payloads, and decoded image textures once per Project generation; each workbench group owns one shared WebGL2 renderer/context for all of its visible Material preview surfaces.
+Material authoring previews use the lightweight workbench-group renderer described in [Material preview renderer](../editor/preview/MATERIAL_PREVIEW_RENDERER.md), not a dedicated engine-preview iframe. Project-scoped CPU resources resolve effective Material data, reflected interfaces, browser shader payloads, and decoded image textures once per Project generation; each workbench group owns one shared WebGL2 renderer/context for all of its visible Material preview surfaces.
 
 The focused Engine3D Material workbench instead uses the native Material swatch
-with a local cube/plane selector. Its pipeline controls author and reset sparse
-fields through the Material save unit; changing the swatch shape does not
-modify the authored Material.
+with a cube/plane selector. The selected shape is saved as `preview.geometry`. The pipeline
+controls set and reset the sparse `alphaMode`, `alphaCutoff` and `doubleSided` fields.
 
 Transition previews supply distinct renderer-owned source and target colors and animate the
 standard transition progress semantic, while leaving author-owned mask textures editable.
 
-Custom-source Material previews compile the `essl-300` browser shader variant as derived state. Preview geometry/background metadata selects the lightweight harness, while context-heavy roles use documented representative fixtures and full-engine previews remain authoritative for runtime composition. Unsaved shader-buffer overlay compilation and source-tab comparison sets are owned by the subsequent shader-source-preview ticket rather than the focused Material editor.
+Custom-source Material previews compile the `essl-300` browser shader variant as derived state. Preview geometry/background metadata selects the lightweight harness, while context-heavy roles use documented representative fixtures and full-engine previews remain authoritative for runtime composition.
 
 Shader compiler diagnostics attempt to navigate to the affected Material/source context. Physical Project shader source remains a normal Files resource; built-in preset source is inspectable but never appears as a Project Files node.
 
 ## Runtime and Package Behavior
 
-Runtime artifact preparation:
+Runtime preparation resolves Materials, compiles the custom programs for each requested variant and publishes the reflected interfaces into the compiled Project. A preset Material uses shipped programs and compiles nothing. [Shader](SHADER.md#export-and-packages) describes what a package contains.
 
-- resolves effective Materials;
-- compiles required custom source programs for requested target variants;
-- validates compiler dependency revisions against current project bytes;
-- publishes reflected Material interfaces into the compiled gameplay artifact;
-- emits derived `noveltea.shader-materials` runtime metadata;
-- stages required compiled binaries;
-- normally strips project shader source;
-- includes referenced shader entrypoints and transitive project shader dependencies when the developer `--include-shader-sources`/non-stripping option is selected.
-
-Preset-backed Materials use trusted system shader binaries and do not require project shader source files.
+A Material that cannot be bound is always reported. A Stage frame with one is rejected, and the previous frame stays. Direct draws fall back instead: a missing author texture becomes a checkerboard, ActiveText uses the built-in text Material, and a failed postprocess pass becomes a plain copy.
 
 ## Commands
 
-`material.replaceData` is the canonical full-data mutation used by the current editor. Generic record operations continue to handle record label/tags/color and deletion/duplication where applicable. Material base relationships participate in usage/dependency analysis so deletion of a referenced base cannot silently change descendants.
+`material.replaceData` is the editor's full-data mutation. Generic record commands handle labels, tags, duplication and deletion. A Material used as a base counts as a usage, so deleting it cannot silently change its descendants.
 
-## Implementation Files
+## Read more
 
-Primary editor/shared files:
-
-```text
-editor/src/shared/project-schema/authoring-material-presets.ts
-editor/src/shared/project-schema/authoring-materials.ts
-editor/src/shared/project-schema/shader-material-project.ts
-tools/project_authoring/native_runtime_artifact.cpp
-editor/src/renderer/editors/materials/MaterialEditor.tsx
-editor/src/renderer/shaders/shader-compile-store.ts
-```
-
-Primary native files:
-
-```text
-engine/include/noveltea/render/material.hpp
-engine/include/noveltea/render/shader.hpp
-engine/include/noveltea/render/shader_manifest.hpp
-engine/src/render/material.cpp
-engine/src/render/material_codec.cpp
-engine/src/render/shader_manifest.cpp
-engine/src/render/bgfx/
-tools/editor_tool/shader_compiler.cpp
-```
-
-Related current documentation:
-
-```text
-docs/engine/SHADER.md
-docs/engine/ASSET.md
-docs/engine/SCRIPT_MODULE.md
-docs/editor/export/EXPORT_AND_PACKAGING.md
-```
-
-`docs/rendering/plans/SHADER_MATERIAL_PLAN.md` is historical planning context where it conflicts with this current component contract.
+- [Materials and shaders](../rendering/MATERIALS_AND_SHADERS.md): main files and common changes
+- [Shader](SHADER.md): shader source, renderer contract, compilation
+- [Asset](ASSET.md): images used as textures
+- [Material preview renderer](../editor/preview/MATERIAL_PREVIEW_RENDERER.md)
