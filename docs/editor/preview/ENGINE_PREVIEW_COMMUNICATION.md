@@ -30,7 +30,7 @@ for the open Project. After that, everything goes over a MessageChannel.
 1. The widget reads the token from its address and sends `noveltea-preview-hello` to its parent.
 2. The editor checks the source window, origin, version and token (`validatePreviewHandshake`).
 3. The editor creates a MessageChannel and gives one port to the iframe. Later messages use only that port.
-4. The widget sends `ready`, then `capabilities`.
+4. The widget sends `ready`, which lists its capabilities.
 
 Only the hello may use the `'*'` target, because the iframe does not know the editor's origin yet.
 
@@ -87,8 +87,9 @@ Previews sit in a layer outside the editor's scroll area, so the browser cannot 
   sends `preview-wheel`. The editor scrolls from the preview's placeholder outward
   (`editor/src/renderer/preview/preview-wheel-routing.ts`).
 - Each event carries the ID of the current owner, so late events from an earlier owner are dropped.
-- With `preview-input`, used by Play and viewports, the engine gets the wheel. Ctrl and Meta wheel gestures
-  always go to the engine.
+- With `preview-input`, used by Play, the engine gets the wheel. Ctrl and Meta wheel gestures always go to the
+  engine.
+- In a viewport being edited, the wheel zooms the camera.
 - Do not use Electron's `before-mouse-event`. It did not deliver wheel events reliably under WSLg.
 
 Keyboard rules are in [Hotkeys](../HOTKEYS.md).

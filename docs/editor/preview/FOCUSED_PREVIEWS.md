@@ -1,42 +1,140 @@
 # Focused Previews
-## Authored Layout Preview Environment
 
-An authored Layout preview is loaded through the typed `load-preview-document` or
-`update-preview-document` operation. The operation carries the Layout document and one atomic
-environment containing:
+A focused preview shows one record, such as a Room or Layout, without running the game. The engine draws it
+from a document prepared for that record. This reference covers how documents are prepared, published and
+played. The messages are in [Engine preview communication](ENGINE_PREVIEW_COMMUNICATION.md), and viewport
+editing is in [Stage viewport](STAGE_VIEWPORT.md).
 
-- the effective project/custom profile name and native resolution;
-- the Layout's resolved UI/text scale inheritance policy;
-- the project reference resolution, world-raster policy, and bar color;
-- the project accessibility scale policy.
+## Which route a preview uses
 
-There is no independent preview display-profile mutation. Changing the editor's project/custom
-profile control rebuilds the environment used by the next Layout load/update. The native decoder
-requires the complete environment for Layout previews and rejects it for unrelated preview kinds.
-After validation, the engine commits presentation and RuntimeUI environment changes before
-`LayoutRealizer` loads the document into the matching scale-domain context. A subsequent non-Layout
-preview restores the preceding presentation and runtime user scales transactionally.
+| Route | Records |
+| --- | --- |
+| Focused document: `DerivedPreviewPane` with `root` | Room, Stage, Composition, Layout, Text Style, model Asset, model Character, 3D Material |
+| Standalone document: `DerivedPreviewPane` with `previewDocument` | Scene, Dialogue, layered 2D Character |
+| Browser renderer | [2D Materials and shader source](MATERIAL_PREVIEW_RENDERER.md) |
 
-The iframe remains a neutral surface. Neither the custom profile nor the Layout record changes the
-React/CSS host rectangle; the engine owns viewport fitting and presentation bars inside the actual
-widget surface.
+Use the focused route for anything new. The standalone route (`load-preview-document`) stays only for the
+records listed.
 
+## From edit to picture
 
-Focused Room preview uses the current `noveltea.room-preview` document and remains passive for
-activation. The native dependency graph can report an incomplete owner when a Room has a temporarily
-invalid field. Read-only focused previews may still use the current native graph when all incomplete
-owners are attributable to individual records, provided none lies inside that preview's dependency
-closure. An invalid Room therefore cannot remove unrelated Rooms' images or focused previews;
-previews depending on an invalid Room/Asset remain blocked. Unattributed source, localization, or
-Project-wide graph uncertainty still blocks preview. Rename/delete/repair and other mutating graph
-operations continue to require complete native evidence; preview eligibility never admits mutation.
-Its projected snapshot includes eligible Room and Interactable Hotspot geometry so mouse
-hover can exercise the same Project/Hotspot cursor arbitration as runtime, but focused preview does not
-route presses or releases into semantic Hotspot activation. Play preview uses the normal runtime
-projection and full world controller in the same preview executable.
+1. `DerivedPreviewPane` submits what it wants to `FocusedPreviewFreshnessCoordinator`.
+2. The adapter in `focused-preview-adapters.ts` calls `nativeProjectPrepareFocusedWorking()` for the current
+   working revision. `tools/project_authoring/native_focused_preview_preparation.cpp` builds the document, and
+   `native_focused_room_projection.cpp` beside it builds Rooms. `noveltea render` uses the same code.
+3. Main registers the files with `EnginePreviewServer` and returns the document and its resource manifest.
+4. `apply-focused-editor-document` sends both. `web/widget.html` downloads the files, checks their size and
+   SHA-256, and publishes them all or not at all.
+5. `FocusedPreviewPresenter` (`engine/src/host/focused_preview_presenter.cpp`) prepares the new picture beside
+   the old one, then swaps them.
 
-Localization owns one editor-local **Preview Locale** selection under local editor state. Focused
-previews and Play resolve against that selection instead of mutating the Project Source or Default
-locale. Any declared locale, including work-in-progress/non-Supported locales, may be selected for
-preview; Play enables that locale only in its detached compilation input so the tracked Project locale
-policy remains unchanged. Full-game Play treats those detached inputs as explicit build-context
+### Deciding what is current
+
+The coordinator alone decides whether a result is still wanted.
+
+- One apply runs at a time and only the latest request waits behind it.
+- An edit affects a preview if it touches the old **or** the new dependency graph. Otherwise removing a link
+  would leave a stale picture. See the [dependency graph](../project/AUTHORING_DEPENDENCY_GRAPH.md).
+- A result counts only for the same Project, record, lease and sequence number. The number belongs to the
+  iframe, not the editor tab, so it keeps rising when another tab takes over.
+- The widget cancels old downloads as soon as a newer request arrives, before the queue reaches it.
+- `superseded` means a newer edit overtook preparation. Keep the old picture and continue.
+- A failure is not retried until something changes. Focused applies may take 30 seconds.
+- An unrelated broken record does not block a preview. A problem inside the preview's own dependencies does, and
+  so does one that cannot be tied to a record. Rename, delete and repair always need a complete graph.
+
+### Publishing safely
+
+- Do everything that can fail first: files, Lua, documents, Materials, shaders. The swap itself must not be able
+  to fail. `MandatoryPublicationScope` holds the new assets and drops them if preparation fails.
+- After a failed edit, the last good picture stays. A record shown for the first time stays hidden until it
+  succeeds.
+- Resolve Materials against the new document, never the previous one.
+- Success also removes any standalone document in the same iframe, or it would cover the new picture.
+- The previous Layout's RmlUi document may be destroyed after the new Lua environment is active. A patch in
+  `cmake/patches/` makes its listeners keep their own Lua state. Losing it crashes every preview in the renderer.
+
+### Files in the manifest
+
+`editor/src/shared/focused-preview-contracts.ts` and `engine/src/core/editor_runtime_protocol.cpp` share the document shape and size limits.
+Change both together.
+
+- Project images and similar use `fetchUrl` with a `noveltea-asset://` address. Compiled shaders and prepared
+  media use `fetchProjectRelativePath`. Neither field reaches the engine.
+- A compiled shader is accepted only if its fingerprint matches the current source.
+- A video is one prepared stream with a width and height, never a list of frames or the original Asset.
+- A file that the document needs but the manifest lacks rejects the document.
+
+## Layout environment
+
+A Layout preview carries its display settings with it: resolution, scale policy, bar color and accessibility
+limits. They are applied together or not at all. Changing the display profile in the editor sends the Layout
+again; there is no separate command. The standalone route follows the same rule and restores the previous
+settings before showing another kind of record.
+
+Buttons in a focused Layout run in its own Lua environment with the `GameplayLayoutEvent` permissions. Layout
+State works. Other game changes and shell commands are blocked.
+
+## Rooms
+
+- The document always contains the Room's complete stack of Stages, even if it is empty. Slots may repeat a
+  Stage.
+- Clicking picks a mounted Stage, and double-clicking opens it. Room picking never moves anything. Where Stages
+  overlap, the topmost visible pixel wins and transparent areas let the click through. If transparency is
+  unknown, the area counts as solid.
+- An inline Stage is edited in the Room tab with the ordinary Stage editor. Its ID is `room:<room>:<stage>`, and
+  it saves with the Room.
+- Hotspots change the pointer but do nothing when pressed. A Hotspot with no target yet can be selected in the
+  editor but not hit in the preview.
+- Conditions that depend on a running game fail with `runtime_condition_requires_full_preview`. Use Play for
+  those. Lua conditions do run here, with read-only access.
+
+## Compositions
+
+A Composition preview has its own document kind. The engine makes a temporary Stage and camera for it. Test
+values and the 2D or 3D choice belong to the preview and are not saved. Overrides set on a mounted Composition
+belong to the Stage that mounts it.
+
+## Time
+
+- `sampleTimeMs` fixes the preview at one moment; without it the preview runs live.
+- `set-focused-preview-sample-time` moves the playhead of a document that is already shown. It does not reload
+  anything or enter Undo. It is ignored if the document was replaced or a newer request arrived.
+- Fixed samples must give the same picture whatever was shown before. So they ignore transition history, spring
+  bones, automatic speech and blinking.
+- Editing something else must not restart a running animation. Replacing its model or changing mode does.
+
+## Controllers
+
+Stage, Composition and Room Preview can run Stage Controllers with `set-focused-controller-mode`: `play`,
+`pause` or `reset`.
+
+- Controllers run in a separate, temporary host with a read-only view of the authored starting state. They never
+  change game data or continue the game's Flow. A finished Activity freezes the preview and shows its result.
+- Edit mode, a new document or moving the playhead ends the run and restores the authored Stage.
+- `controllerResources` in the document lists what Controllers may use. Its presence does not start one. Static
+  CLI renders never receive it.
+- The engine reports the real mode with `focused-controller-state`. The editor ignores reports for an older
+  document.
+
+## Models and Characters
+
+- Model Asset and Character previews can try out clips, layers, morphs, expressions and an external VRMA. None of
+  it is saved.
+- Character previews show a Pose, Expression, Appearance, Idle and Gesture through the same code as Rooms, but run
+  no project Lua and send no cues.
+- `springBonePreview` is `neutral` by default. `live` simulates springs only during live play.
+
+## Sound
+
+Derived previews start without audio (`audio=0`), because many open audio devices in one process can fail
+together. Play opts in. Controllers that use sounds open the device when played.
+
+## Tests
+
+- `focused-preview-coordinator.test.ts`, `focused-stage-preview.test.ts`,
+  `native-focused-preview-preparation.test.ts` and `preview-widget-focused-command-ingress.test.ts` in
+  `editor/src/renderer/test/`
+- CTest `native_focused_preview_preparation`: building documents
+- `noveltea_host_tests`: `static_focused_render_tests.cpp`
+- `*-preview-pooling.test.tsx`: reuse of iframes between tabs
