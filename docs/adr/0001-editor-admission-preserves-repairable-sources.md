@@ -9,7 +9,7 @@ necessary to repair unsaved Project edits.
 
 Status: design decisions accepted; implementation slices #611–#621 landed; final
 cross-boundary and interactive certification tracked in [#622](https://github.com/Cruel/nt/issues/622)
-and [the acceptance ledger](../editor/project/PROJECT_REPAIR_ACCEPTANCE.md). The agreed design
+and [the acceptance ledger](../archive/reports/PROJECT_REPAIR_ACCEPTANCE.md). The agreed design
 covers invalid-source editing, pre-admission candidate repair, CLI/AI assistance, conflict and
 recovery handling, safe editor-owned writes, and format migration.
 

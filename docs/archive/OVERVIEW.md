@@ -55,6 +55,9 @@
   `docs/editor/project/PROJECT_EXTERNAL_CHANGES_AND_CONFLICTS.md` and
   `docs/editor/project/PROJECT_SAVE_UNITS_AND_RECOVERY.md`.
 - `docs/archive/reports/SPATIAL_EDIT_PERFORMANCE_676.md` is the spatial edit performance log (#676, #669).
+- `docs/archive/reports/PROJECT_REPAIR_ACCEPTANCE.md` is the finished Project repair and offline recovery
+  acceptance record (#622). Current rules are in
+  `docs/editor/project/PROJECT_WORKING_SOURCE_PROJECTION.md`.
 - Bootstrap and legacy-core plans from earlier migration work.
 - Completed typed-asset architecture implementation plans.
 - The completed threading, asset-streaming, residency, prefetch, and telemetry plan plus its final
