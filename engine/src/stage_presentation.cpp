@@ -2498,7 +2498,8 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
                 sprite.playback.speed = 1.0;
                 sprite.playback.loop = false;
             } else {
-                sprite.motion_anchor_ms = sprite.resource.motion_initial_ms;
+                sprite.motion_anchor_ms =
+                    static_cast<long double>(sprite.resource.motion_initial_ms);
                 sprite.motion_paused = true;
             }
         } else {
