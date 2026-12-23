@@ -249,7 +249,6 @@
       ],
       "documents": [
         "docs/editor",
-        "docs/editor/project/EDITOR_CONTROL_COVERAGE_607.md",
         "docs/editor/project/PROJECT_EXPLORER.md",
         "docs/editor/project/PROJECT_SETTINGS.md"
       ]

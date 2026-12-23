@@ -34,6 +34,8 @@
   describe the switch from the retired ScriptC CLI to C++.
 - `docs/archive/reports/CLI_PERFORMANCE.md` is the validation performance log (#571 to #837), with raw data
   in `docs/archive/reports/cli-performance-baselines/`. Current rules are in `docs/editor/CLI_DAEMON.md`.
+- `docs/archive/reports/EDITOR_CONTROL_COVERAGE_607.md` is the editor control audit (#607). The control
+  classes and the coverage check are now in `docs/editor/workbench/WORKBENCH.md`.
 - `docs/archive/reports/FEATURE_LAB_PERFORMANCE_DIAGNOSIS.md` is the Feature Lab stutter
   diagnosis. Its lasting rule about prediction is in `docs/runtime/OVERVIEW.md`.
 - `docs/archive/reports/TRANSPARENT_VIDEO_TRACER.md` is the transparent video proof (#408) and its

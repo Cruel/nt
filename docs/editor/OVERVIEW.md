@@ -47,6 +47,7 @@ their visible category and message must use plain, localizable product language 
 
 Workbench navigation, deep links, diagnostics, tab state, and preview ownership rules are currently centralized in `docs/editor/AGENT_GUIDE.md`.
 
+- `docs/editor/workbench/WORKBENCH.md` — navigation, tab state, panels, diagnostics and control classes.
 - `docs/editor/workbench/PERSISTENT_EDITOR_HOSTS.md` — lifecycle, placement,
   visibility, group-service bridging, teardown, and verification for editors
   that remain mounted while open.
