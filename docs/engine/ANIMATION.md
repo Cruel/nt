@@ -199,7 +199,7 @@ A first/finite endpoint sample still gates readiness. Focused Room previews stag
 stream under `prepared-media` authority, with the same canvas dimensions.
 
 For native decoder selection, GPU conversion, residency, and platform limits, see
-[Native opaque Animation video](../assets/NATIVE_VIDEO.md).
+[Prepared video playback](../assets/NATIVE_VIDEO.md).
 
 See [Animation and Tweening](../rendering/ANIMATION_AND_TWEENING.md#raster-animation-realization)
 for epoch ownership and reconstruction, and
@@ -411,7 +411,7 @@ The earlier raster-tracer acceptance included Linux CTest, Linux/Web C++ policy 
 structural smoke, and a 300-frame native World Composition rendering capture using a disposable
 direct-start Feature Lab package. Issue #419 replaces its native PNG-frame decoding with the
 persistent VP9/WebM path and adds separate native-decoder and GPU smoke coverage described in
-[Native opaque Animation video](../assets/NATIVE_VIDEO.md). Platform-specific hardware playback
+[Prepared video playback](../assets/NATIVE_VIDEO.md). Platform-specific hardware playback
 and manual focused Room preview interaction still require verification; acceptance of the earlier
 tracer does not establish those newer guarantees.
 
