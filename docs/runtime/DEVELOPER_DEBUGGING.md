@@ -81,7 +81,9 @@ The overlay's **Render** section shows the GPU and has two switches:
 These are CPU times. `render_ms` includes `bgfx_frame_ms`, which may include waiting, so neither is GPU time.
 
 Video decoding is reported separately. Hardware decoding is `confirmed` only when the current picture came
-from a hardware decoder. A graphics device that merely exists proves nothing.
+from a hardware decoder. A graphics device that merely exists proves nothing. The editor's Play tab is a Web build,
+where the browser decodes, so values from the native decoder do not exist there. See
+[Web decoding](../assets/NATIVE_VIDEO.md#web-decoding).
 
 ## Finding out why a click does nothing
 

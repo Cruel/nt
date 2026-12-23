@@ -26,17 +26,19 @@ Steps 1–4 define the field. Steps 5–8 take it to the engine. Skip 5–8 if o
 5. Add it to the compiled format in `editor/src/shared/project-schema/compiled-project.ts` and
    `engine/include/noveltea/core/compiled_project.hpp`.
 6. Compile it in `tools/project_authoring/`:
-   - `native_authoring_programs.cpp`: Room and Scene programs
+   - `native_authoring_programs.cpp`: Scene programs, and the commands in Room exits and hooks
    - `native_authoring_dialogue_interaction.cpp`: Dialogues, Verbs and Interactions
    - `native_authoring_shared.cpp`: Rooms, Characters, Interactables, Maps, Traits and other
      definitions
    - `native_authoring_resources.cpp`: Variables and media resources
    - `native_flow_prediction.cpp` and `native_runtime_artifact.cpp`: only for new Asset use
-7. Decode it in `engine/src/core/compiled_project_codec/` and check it in
+7. Decode it in `engine/src/core/compiled_project_codec/`, through the structs in
+   `engine/src/core/compiled_project_wire.hpp`, and check it in
    `engine/src/core/compiled_project_validation.cpp`, which also finds most broken
    references. `linker.cpp` in the codec folder finds some others, such as missing Assets, messages and fonts.
-8. Use it in `engine/src/runtime/`; see the [runtime guide](../runtime/OVERVIEW.md). Live changes to
-   it are runtime state, never edits to the definition.
+8. Use it in `engine/src/runtime/`; see the [runtime guide](../runtime/OVERVIEW.md). For something the player
+   sees, also follow the [presentation route](../runtime/PRESENTATION_FEATURE_ROUTE.md). Live changes to it are
+   runtime state, never edits to the definition.
 9. Add the control to `editor/src/renderer/editors/<record>/`.
 10. Test the schema in `editor/src/renderer/test/authoring-<record>.test.ts` (Interactables use
     `authoring-schema-strictness.test.ts` there), native rules in the `*_certify.cpp` file, and running

@@ -24,7 +24,11 @@ In `editor/src/renderer/project/`:
 | `native-authoring-graph-projection.ts`, `native-authoring-graph-delta.ts` | Indexes, and applying a change to them |
 | `authoring-dependency-graph-runtime.ts` | The hook that components use |
 | `authoring-graph-consumers.ts` | Usages, and the check before a rename or deletion |
+| `native-rename-references.ts` | Changes the references in other records after a rename |
 | `authoring-repair.ts` | The plan that repairs references when a record is deleted |
+
+The editor's rename is `entityRenameIdCommand` in `editor/src/renderer/commands/builtin-commands.ts`. The CLI has its
+own, in `tools/editor_tool/tooling_native_project_entity.cpp`.
 
 The worker and IPC path is in [Native authoring worker](NATIVE_AUTHORING_WORKER.md#reference-graph).
 
@@ -62,6 +66,9 @@ by segment, never as string prefixes.
 The class describes the evidence. It does not allow a write: the editor currently rewrites neither kind of exact
 reference. A rename asks for confirmation instead, and an ordinary deletion is blocked. A possible match is
 only a warning.
+
+`noveltea entity rename` differs: it rewrites known Lua calls with a plain quoted ID, and stops if a known call
+needs a manual change. It also stops at a possible match, unless `--allow-possible-source-references` is given.
 
 - Only a recognizer for a specific API may create an exact reference. Never promote a matching string, a comment or
   a computed expression.

@@ -23,10 +23,10 @@ A step returns a complete result or none, and stops when its caller cancels.
 `compile_native_compiled_project()` takes one normalized Project and does the following:
 
 1. `native_authoring_messages.cpp` gives each localized Message a number. Text stays a reference to a Message.
-2. `native_authoring_shared.cpp` converts records other than programs, and applies their Archetypes. The
-   Archetypes are also kept, for records created while the game runs.
-3. `native_authoring_programs.cpp` converts Rooms and Scenes. Disabled steps and comments are left out.
-   `native_authoring_dialogue_interaction.cpp` converts Dialogues, Interactions and Verbs.
+2. `native_authoring_shared.cpp` converts records other than programs, including Room fields, and applies their
+   Archetypes. The Archetypes are also kept, for records created while the game runs.
+3. `native_authoring_programs.cpp` converts Scenes and the commands in Room exits and hooks. Disabled steps and
+   comments are left out. `native_authoring_dialogue_interaction.cpp` converts Dialogues, Interactions and Verbs.
 4. `native_authoring_resources.cpp` adds Assets and other resources. The locale tables and rules for plurals and
    numbers are added too, so players need no localization library.
 5. `validate_closure()` checks that every Asset and Layout reference has a resource.

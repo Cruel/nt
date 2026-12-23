@@ -81,7 +81,9 @@ is always refused. `agent sync` and `validate` never accept such folders.
 
 - `entity inspect` prints one record with all defaults filled in. `--provenance` marks each value as
   `explicit` or `default`.
-- `entity rename` rewrites known references. Old IDs in YAML comments are only reported.
+- `entity rename` rewrites references in records and known Lua calls, which the editor's rename does not do for Lua. See
+  [References in Lua](project/AUTHORING_DEPENDENCY_GRAPH.md#references-in-lua-rml-and-rcss) for when it stops. Old IDs
+  in YAML comments are only reported.
 - `fmt --strip-defaults` removes values that equal their default, except annotated ones. It proves that the
   meaning is unchanged before writing. `fmt --check` only reports.
 - `asset import` registers a file that is already under `assets/` in place and copies any other file there.
