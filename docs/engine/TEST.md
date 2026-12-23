@@ -215,7 +215,8 @@ message.
 
 A suite reports each Test as `passed`, `failed`, `blocked` or `error`. `blocked` means the Test itself is
 invalid; other Tests still run. If the Project cannot be compiled, the suite stops. Saved Projects use
-the shared cache; unsaved edits are compiled for that run only and never written to it.
+the shared cache; unsaved edits are compiled for that run only and never written to it. See
+[Preview and Test Playback](../editor/preview/PREVIEW_AND_TEST_PLAYBACK.md) for the editor side.
 
 Before a run, the editor asks whether the Test is runnable. If not, it shows the reason in the Test
 Playback panel and never claims that the Test ran.

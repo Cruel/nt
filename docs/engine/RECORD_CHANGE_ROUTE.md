@@ -20,8 +20,8 @@ Steps 1–4 define the field. Steps 5–8 take it to the engine. Skip 5–8 if o
    `editor/src/shared/project-workspace/sparse-record-yaml-source.ts`. Do not also guess a default in
    native code.
 4. Add rules that span fields or records to the matching `*_semantics.cpp` file in
-   `tools/project_authoring/`. Its test has the same name with
-   `_certify.cpp`; Property rules use `project_session_certify.cpp`. The CMake build regenerates shape
+   `tools/project_authoring/`. Its test is the `*_certify.cpp` file
+   with the same name; Property rules use `project_session_certify.cpp`. The CMake build regenerates shape
    checks from the schema.
 5. Add it to the compiled format in `editor/src/shared/project-schema/compiled-project.ts` and
    `engine/include/noveltea/core/compiled_project.hpp`.
