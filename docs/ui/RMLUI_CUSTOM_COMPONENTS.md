@@ -1,71 +1,46 @@
 # RmlUi Custom Components
 
-## Purpose
+The three elements written in C++: `nt-tr`, `nt-active-text` and `nt-map-view`. How authors use them is in
+[RmlUi Custom Components](../../editor/agent-kit/technical/RMLUI_CUSTOM_COMPONENTS.md) in the Agent Kit.
 
-Track the custom RmlUi element/component strategy for complex NovelTea runtime widgets.
+The code is in `engine/src/ui/rmlui/rmlui_custom_components.cpp`. `RuntimeUI` feeds the elements in
+`runtime_ui.cpp`. Add one only when data binding cannot give the needed drawing, lifetime or input. Lists,
+menus and the Text Log use the [`noveltea` model](RMLUI_DATA_MODEL_CONTRACT.md).
 
-## Current Components
+## `nt-tr`
 
-- `nt-tr`: registered as a C++ RmlUi element and kept live after compilation. Local authoring puts
-  source text inside the element; reusable Messages use `key="..."`, and named argument bindings use
-  `arg-<name>` attributes. Compilation replaces authored source/key metadata with package-local
-  `message` identity while preserving argument bindings. Named Messages declare their stable argument
-  names/types; compilation rejects missing or unknown `arg-*` bindings. RuntimeUI re-reads the current
-  bound attribute values every time the element is realized, coerces them according to that compiled
-  contract, and passes the typed values to `MessageRealizer`. Locale-aware value formatting and
-  placeholder substitution remain owned by `MessageRealizer`; changing the bound locale therefore
-  re-realizes mounted elements with current bindings without remounting their Layout. Named Messages
-  may use recursive plural/select patterns and multiple selectors; `nt-tr` supplies their current bound
-  arguments and does not implement a second grammar. The v1 inline presentation subset is text plus
-  `span`, `em`, `strong`, `b`, `i`, `u`, `s`, and `br`, with `class`/`style` on those inline tags.
-  Nested `nt-tr`, arbitrary interactive/layout subtrees, and inline `nt-case` grammar are rejected;
-  complex grammar is defined on the referenced named Message instead. Engine-owned player UI also
-  uses this same element with reserved `noveltea.*` named Message keys. Those keys resolve directly
-  to engine-owned runtime Message identities and built-in translations when the Project has no
-  override; Project source/target overrides lower onto the same identities and therefore use the
-  normal Message realization, locale negotiation, freshness, provenance, and review path.
-- `nt-active-text`: registered as a C++ RmlUi element. It is a layout/input host rather than a glyph
-  markup renderer. It binds typed Room/Dialogue/Scene text state, drives deterministic reveal and
-  alpha playback through the coordinator-owned typed presentation lifecycle, and preserves
-  `RichTextDocument` state. After RmlUi resolves the element box, RuntimeUI shapes visible text
-  through the engine text stack, `ActiveTextLayout` maps shaped glyph ranges back to rich-text
-  metadata and object hit rectangles, and the engine bgfx text renderer draws the direct path after
-  RmlUi.
-- `nt-map-view`: registered as a C++ RmlUi element. It consumes one projected `MapView` selected by
-  its `map` attribute (or the sole authored Map when unambiguous), emits semantic Location and
-  Connection buttons in authored logical order, and uses normalized Location/Connection polygons
-  only for pointer picking. Semantic targets carry strong Map/Room/Location/Connection/Exit IDs and
-  actionability, so keyboard/controller/assistive navigation does not depend on geometry.
+Shows a Message and stays live.
 
-Text Log is not a custom element. It uses ordinary RmlUi data binding over
-`gameplay.text_log.entries`, including sanitized rich `body_rml` for each entry.
+- The compiler replaces inline text or `key` with a package `message` ID, and rejects missing or unknown
+  `arg-*` attributes.
+- Each time it is realized, it reads the current `arg-*` values, converts them to the declared types and
+  calls `MessageRealizer`, which owns formatting, plurals and selection. Do not add grammar here.
+- A locale change updates it without mounting the Layout again.
+- Rich text allows only `span`, `em`, `strong`, `b`, `i`, `u`, `s` and `br`, with `class` and `style`.
+- Built-in Layouts use reserved `noveltea.*` keys. The engine supplies their text, and a Project may
+  override it.
 
-## Runtime contract
+## `nt-active-text`
 
-Custom runtime elements live only in the private RmlUi runtime layer. Ordinary state-driven UI uses
-the context-local `noveltea` data model described in `docs/ui/RMLUI_DATA_MODEL_CONTRACT.md`. A C++
-custom element is preferred only when ordinary RML/data binding is insufficient for the required
-rendering, lifecycle, or input behavior.
+Gives ActiveText a box and receives its clicks. It draws no text itself.
 
-RuntimeUI refreshes Map components in the active Game HUD and Text Log system documents and in
-mounted gameplay Layout documents. Every matching `nt-map-view` is refreshed; multiple occurrences
-may display the same Map simultaneously and remain independent.
+After `Rml::Context::Update()`, `RuntimeUI` takes the element's content box, text color and language, and
+passes them to `ActiveTextPresenter`. Anything an author puts inside the element is removed. Only one
+document hosts it at a time: see [ActiveText host](RMLUI_DATA_MODEL_CONTRACT.md#activetext-host). For
+everything after the box, see [ActiveText](../rendering/ACTIVE_TEXT.md).
 
-Each Map occurrence owns `open`, `mode`, `focus`, `pan-x`, `pan-y`, and `zoom`. These values are local
-component/Layout occurrence state, not `SessionState`, desired presentation, or automatic save state.
-The element emits `mapstatechange` after user changes. A Layout that wants persistence must declare a
-Layout State Shape and explicitly copy the desired value through its mount context's
-`commit_state(...)`; save/restore persists only that validated Layout State Slot. Refreshing the same
-projected Map does not overwrite an already initialized occurrence's local state.
+## `nt-map-view`
 
-Pointer selection transforms the pointer into normalized Map coordinates using that occurrence's pan
-and zoom, applies polygon hit testing, and resolves overlap by `pickOrder` with deterministic ties.
-Connection `hitRegions` use the same pointer-only rule. Pointer hits transfer to/focus the same
-semantic button target used by keyboard/controller/assistive activation. Location convenience
-navigation exists only when runtime projection publishes exactly one actionable Exit to that Room.
+Draws one Map and handles its input. `map` names it, and may be left out when the Project has only one.
 
-Direct ActiveText rendering remains engine-side. RmlUi owns layout hosting and input event routing;
-RuntimeUI snapshots the resolved element bounds after `Rml::Context::Update()`; NovelTea's text stack
-owns shaping; and NovelTea's renderer owns glyph submission, ActiveText Material binding, effect
-projection, and deduped diagnostics. Missing or invalid explicit ActiveText Materials fall back to the
-built-in ActiveText Material; direct shader-pair metadata is not carried by the glyph model.
+- `RuntimeUI` updates every occurrence in the Game HUD, the Text Log and mounted gameplay Layouts. Several
+  can show the same Map.
+- Each occurrence owns its `open`, `mode`, `focus`, `pan-x`, `pan-y` and `zoom`. Updating the Map does not
+  reset them. A user change emits `mapstatechange`.
+- These values are not saved. To keep one, a Layout declares a Layout State Slot and calls
+  `commit_state(...)`.
+- Locations and Connections are real buttons in authored order, with exact IDs. Keyboard, controller and
+  assistive input use the buttons, never the shapes.
+- Shapes are only for the pointer. A click is converted with the occurrence's pan and zoom, overlaps are
+  settled by `pickOrder`, and the hit activates the same button.
+- Clicking a Location navigates only when exactly one usable Exit leads to its Room.
