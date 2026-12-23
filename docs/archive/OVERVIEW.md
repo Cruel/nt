@@ -100,6 +100,13 @@
 - The completed threading, asset-streaming, residency, prefetch, and telemetry plan plus its final
   cross-platform completion report.
 - The completed host/module-boundary plan and its pre-cutover ownership/dependency inventories.
+- `docs/archive/reports/ENGINE_ARCHITECTURE.md`, `docs/archive/reports/HOST_CHARACTERIZATION_MATRIX.md`,
+  `docs/archive/reports/HOST_MODULE_DEPENDENCY_AUDIT.md` and
+  `docs/archive/reports/HOST_MODULE_FILE_CLASSIFICATION.md` are the host documents from before #937. Current
+  rules are in `docs/architecture/OVERVIEW.md`, `docs/architecture/HOST_INTERNAL_CONTRACTS.md` and
+  `docs/architecture/MODULE_BOUNDARY_POLICY.md`.
+- `docs/archive/reports/CXX_RUNTIME_DEPENDENCY_EVIDENCE.md` holds the admission measurements for shipped C++
+  libraries. The policy is `docs/architecture/CXX_RUNTIME_DEPENDENCY_POLICY.md`.
 - The completed authoring dependency graph, graph-backed repair, and unified focused Room/Layout/Shader
   preview implementation plan.
 - `docs/archive/plans/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME_IMPLEMENTATION_PLAN.md` is the

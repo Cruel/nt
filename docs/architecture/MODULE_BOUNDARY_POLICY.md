@@ -36,16 +36,16 @@ may include jsoncons and miniz headers and link their approved private compile t
 SDL, bgfx/bimg/bx, RmlUi, ImGui, miniaudio, or text-backend includes. Engine owns those backend
 families and full Twink.
 
-ADR 0005, as revised by #700, admits exactly `twink::math` and `twink::evaluation` as
-`PRIVATE` domain target edges and their public component headers (`twink/math.hpp`,
-`twink/evaluation.hpp`, and direct headers under `twink/math/` and `twink/evaluation/`) only in
-domain-owned files under `engine/src/`. Internal Twink detail headers, legacy headers,
-`twink/twink.hpp`, playback headers and `twink::twink` remain forbidden in the domain.
-Public domain headers cannot expose Twink types, and no other lower module gains direct Twink
-permission. This is a permanent component-specific graph rule, not a file-level exception.
-The rule is exercised synthetically before the dependency cutover; #700 does not link targets
-missing from the legacy pin. The later cutover must independently admit the certified dependency
-under the C++ runtime dependency policy, including no-exceptions/no-RTTI compiler settings.
+The domain library has two permanent private exceptions in this graph. Neither is a file-level allowlist
+entry, and no other lower library gets them:
+
+- **Twink:** exactly `twink::math` and `twink::evaluation`, decided in
+  [ADR 0005](../adr/0005-declarative-motion-and-composition-contracts.md). Domain files under `engine/src/`
+  may include `twink/math.hpp`, `twink/evaluation.hpp` and headers directly under those two folders.
+  Internal and legacy headers, playback headers, `twink/twink.hpp` and `twink::twink` stay forbidden.
+- **fast_float:** `FastFloat::fast_float`, to read numbers.
+
+Both must be `PRIVATE`, and public domain headers must not expose their types.
 
 The scanner parses exact include directives and `target_link_libraries` command arguments. It does
 not use unrestricted source-substring searches, and it only visits classified production files plus
@@ -53,6 +53,25 @@ source CMake files under the root, `engine`, `apps`, `tools`, and `tests` trees.
 trees, dependency checkouts, and reference trees are outside its scan set. Lower-module link commands
 must name dependencies explicitly; variable or generator-expression edges are rejected because they
 would hide the graph from source policy validation.
+
+## Public headers
+
+A backend, JSON, Lua or adapter dependency stays `PRIVATE`. CMake then passes it on for linking only, without
+its include folders or types. `public-header-probes` (`cmake/NovelTeaPublicHeaderProbes.cmake`) proves this by
+compiling each library's public headers without them, and a program that includes only `noveltea/engine.hpp`.
+
+JSON codec and adapter headers are deliberate boundaries. A caller that uses one declares JSON itself; see the
+[JSON boundary policy](JSON_BOUNDARY_POLICY.md).
+
+## One copy of miniz
+
+Every binary must contain exactly one miniz. The root `CMakeLists.txt` creates `miniz::miniz` before bgfx,
+and `cmake/patch-bgfx-miniz.cmake` makes bimg link that target instead of TinyEXR's own copy. Never compile a
+vendored copy or link a second archive, in the engine, a player, a shared library or a test that links the
+engine.
+
+`noveltea_content` links `miniz::miniz` privately, so its users get it without naming it.
+`noveltea_content_tests` also names it, because it calls miniz itself and has no bimg.
 
 ## Exceptions
 
@@ -72,7 +91,11 @@ a live violation, missing documentation, and entries whose source is not part of
 classification.
 
 `cmake/VerifyModuleBoundaryPolicyChecker.cmake` supplies positive fixtures for the approved graph,
-private pure Twink components, build-tree exclusion, and exact documented exceptions. Its negative
+private pure Twink components, fast_float, build-tree exclusion, and exact documented exceptions. Its negative
 fixtures cover Twink public-header leakage, playback and full targets/headers, forbidden module
 and backend includes, forbidden target edges, hidden dynamic edges, unclassified production files,
 malformed/wildcard/duplicate/stale allowlist entries, and undocumented exceptions.
+
+<!-- not-in-repo: twink/math.hpp -->
+<!-- not-in-repo: twink/evaluation.hpp -->
+<!-- not-in-repo: twink/twink.hpp -->

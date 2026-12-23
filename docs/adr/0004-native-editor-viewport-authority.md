@@ -241,3 +241,11 @@ Status: accepted design, pending implementation and renewed #695 certification.
 - `apps/editor_preview` carries a clean, compile-gated edit-interaction layer (`ViewportEditOverlay`)
   that never ships in player binaries, while React retains workbench chrome (Layers tree,
   Inspector, toolbars, context menus, undo/redo, and native persistence).
+
+<!-- not-in-repo: RoomEditSurface.tsx -->
+<!-- not-in-repo: room-edit-projection.ts -->
+<!-- not-in-repo: room-edit-animation.ts -->
+<!-- not-in-repo: room-edit-presentation.ts -->
+<!-- not-in-repo: room-edit-visibility.ts -->
+<!-- not-in-repo: room-edit-selection.ts -->
+<!-- not-in-repo: room-edit-navigation.ts -->

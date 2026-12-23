@@ -44,7 +44,7 @@ This plan implements and must not contradict:
 - [`RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md`](../../architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md);
 - [`WORLD_AND_ROOM_PRESENTATION_SPEC.md`](../../architecture/WORLD_AND_ROOM_PRESENTATION_SPEC.md);
 - [`PRESENTATION_STATE_AND_TRANSITION_SPEC.md`](../../rendering/PRESENTATION_STATE_AND_TRANSITION_SPEC.md);
-- [`ENGINE_ARCHITECTURE.md`](../../architecture/ENGINE_ARCHITECTURE.md);
+- [`ENGINE_ARCHITECTURE.md`](../reports/ENGINE_ARCHITECTURE.md);
 - [`CXX_RUNTIME_DEPENDENCY_POLICY.md`](../../architecture/CXX_RUNTIME_DEPENDENCY_POLICY.md);
 - [`JSON_BOUNDARY_POLICY.md`](../../architecture/JSON_BOUNDARY_POLICY.md);
 - repository-wide no-exceptions/no-compiler-RTTI policy and platform build documentation.

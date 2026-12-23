@@ -311,7 +311,7 @@ should be handled on its merits under the ordinary regression workflow.
   builds passed with Ozz both enabled and disabled at the integrated revision
   `e22e0a6ac3f2b5143b42e6c510c6c9b6c4a27b1b` on `dev-nt`. The Android
   compiler-policy audit and runtime-only link closure also passed. The packaged
-  native library grew by 171,504 bytes. See the [first-link admission record](../CXX_RUNTIME_DEPENDENCY_POLICY.md#ozz-first-link-admission-780)
+  native library grew by 171,504 bytes. See the [first-link admission record](../../archive/reports/CXX_RUNTIME_DEPENDENCY_EVIDENCE.md#ozz-first-link-admission-780)
   for configurations, measurements and APK identities. Physical-device playback
   was not tested.
 - The matched #653 performance gate passed; see the controlled timing evidence

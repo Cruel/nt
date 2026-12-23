@@ -9,7 +9,7 @@ Status: Final post-cutover conformance record.
 This audit records the post-cutover production target graph, third-party visibility, public-header
 closure, application/tool/test links, platform differences, policy exceptions, forbidden-edge
 searches, and final source-size review. The pre-cutover evidence remains in
-[`HOST_MODULE_DEPENDENCY_INVENTORY.md`](../archive/reports/HOST_MODULE_DEPENDENCY_INVENTORY.md); this document is the
+[`HOST_MODULE_DEPENDENCY_INVENTORY.md`](HOST_MODULE_DEPENDENCY_INVENTORY.md); this document is the
 current architecture record.
 
 The exact configured reports are generated from CMake target properties:
@@ -65,7 +65,7 @@ does not own runtime execution.
 - a consumer that includes only `noveltea/engine.hpp` and its required facade headers.
 
 Named JSON codec/adapter declarations are intentional external-boundary APIs under
-[`JSON_BOUNDARY_POLICY.md`](JSON_BOUNDARY_POLICY.md). Their callers explicitly declare JSON when they
+[`JSON_BOUNDARY_POLICY.md`](../../architecture/JSON_BOUNDARY_POLICY.md). Their callers explicitly declare JSON when they
 use those source-facing boundaries; JSON is not propagated through `noveltea_content`. The probe also
 fails configuration if the deleted public `noveltea/ui_runtime.hpp` reappears.
 

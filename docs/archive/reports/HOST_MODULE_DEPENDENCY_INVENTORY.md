@@ -17,7 +17,7 @@ propagated link entries, include directories, and compile definitions in a parti
 configuration.
 
 The completed Phase 5A semantic owner map is recorded separately in
-[`HOST_MODULE_FILE_CLASSIFICATION.md`](../../architecture/HOST_MODULE_FILE_CLASSIFICATION.md), with its exhaustive
+[`HOST_MODULE_FILE_CLASSIFICATION.md`](HOST_MODULE_FILE_CLASSIFICATION.md), with its exhaustive
 machine-readable manifest in `cmake/NovelTeaModuleFileClassification.cmake`. This Phase 1D document
 remains the pre-cutover physical dependency baseline rather than being rewritten as the desired graph.
 

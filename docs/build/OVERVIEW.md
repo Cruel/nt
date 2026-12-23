@@ -137,4 +137,4 @@ Commands and setup are in [Build and Verify](BUILD_AND_VERIFY.md).
 - [Editor build and distribution](../editor/BUILD_AND_DISTRIBUTION.md): launcher, staging, installers
 - [Coverage](COVERAGE.md) and [public examples](DEVELOPMENT_EXAMPLES.md): their CI jobs
 - [Schema version policy](../architecture/SCHEMA_VERSION_POLICY.md): manifests and caches with a version
-- [Module dependency audit](../architecture/HOST_MODULE_DEPENDENCY_AUDIT.md): the library graph
+- [Module boundary policy](../architecture/MODULE_BOUNDARY_POLICY.md): the library graph

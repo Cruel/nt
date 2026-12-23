@@ -227,3 +227,5 @@ and saved validation caches:
   The permanent [validation matrix](../editor/project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md)
   and [native worker documentation](../editor/project/NATIVE_AUTHORING_WORKER.md) describe the
   production validation path and reproducible certification entry point.
+
+<!-- not-in-repo: native-working-stage-validation.ts -->

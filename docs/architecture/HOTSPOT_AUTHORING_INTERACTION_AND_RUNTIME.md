@@ -62,8 +62,7 @@ The dependency graph indexes nested Feature ownership, Feature Trait/Property de
 targets, and owner-local Room Exit targets. There are no exact-Hotspot Interaction-context edges and
 no authored-test Hotspot-activation edges because Hotspot identity is not a gameplay subject.
 
-The compiled-project boundary is `noveltea.compiled.project` format version 1. Issue #70 was an atomic
-replacement of the then-current development contract; it does not introduce a compatibility-version bump. Compiled
+The compiled-project boundary is `noveltea.compiled.project` format version 1. Compiled
 Room/Interactable definitions contain nested Features, Interaction subjects include owner-qualified
 Feature references, and Hotspots contain semantic targets instead of behavior activations.
 
@@ -199,14 +198,15 @@ shared edges while the global source-image edge remains reachable. Cross-owner p
 committed world draw tuple; within one owner, higher `inputOrder` wins and Hotspot ID is the final
 deterministic tie-break.
 
-RmlUi/Layout admission runs before world hit testing. Only the primary mouse button or first active
-touch may capture. Movement slop is eight host CSS pixels and release must remain inside the captured
-geometry. UI admission changes, focus/window/touch cancellation, presentation replacement, reset,
+RmlUi/Layout admission runs before world hit testing. `StageInputController`
+(`engine/src/stage_input.cpp`) owns the gesture. The primary mouse button or first active touch may
+capture any target. The secondary mouse button may capture an Interaction subject, but not an Exit or a
+Composition signal. Movement slop is eight host CSS pixels, and release must land on the captured target. UI admission changes, focus/window/touch cancellation, presentation replacement, reset,
 pause, and shutdown clear transient hover/press/capture state without dispatching gameplay input.
 Every committed presentation-generation change invalidates an existing pointer gesture even when an
 identical Hotspot exists in the replacement frame.
 
-On successful release, the world controller returns the resolved semantic target:
+On successful release, the controller returns the resolved semantic target:
 
 - an `InteractionSubject` is dispatched through the same subject-selection input used by non-pointer
   selection; or
@@ -251,8 +251,11 @@ than independent authoring assets.
 
 ## Verification
 
-The durable historical certification record for the original Hotspot implementation remains in
+- `tests/core/spatial_stage_tests.cpp`: hit testing, masks and tolerance
+- `tests/core/compiled_project_wire_tests.cpp`: compiled Features, regions and targets
+- `tests/core/runtime_presentation_tests.cpp`: which targets a Room publishes
+- `tests/host/game_host_tests.cpp`: selection through the host
+- `editor/src/renderer/test/hotspot-*.test.ts`: Hotspot Focus sessions, commands and transitions
+
+The finished certification of the first implementation is in
 `docs/architecture/certifications/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME_CERTIFICATION.md`.
-The superseded implementation plan is archived in
-`docs/archive/plans/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME_IMPLEMENTATION_PLAN.md`; current behavior
-is defined by this document and the entity/runtime documents referenced above.
