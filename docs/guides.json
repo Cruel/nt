@@ -120,14 +120,14 @@
     {
       "name": "Text and ActiveText",
       "guide": "docs/rendering/TEXT_IMPLEMENTATION.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "engine/src/text",
         "engine/include/noveltea/text"
       ],
       "documents": [
-        "docs/rendering/plans/ACTIVE_TEXT_FONT_RESOLVER_IMPLEMENTATION_PLAN.md",
-        "docs/rendering/plans/TEXT_FONT_STYLE_PLAN.md"
+        "docs/rendering/ACTIVE_TEXT.md",
+        "docs/rendering/FONTS_AND_GLYPHS.md"
       ]
     },
     {

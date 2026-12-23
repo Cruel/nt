@@ -1,0 +1,90 @@
+# ActiveText
+
+How one line of Dialogue or Scene text is revealed, paged, clicked and saved, and how inline icons work.
+For tags and their limits, see the author reference
+[ActiveText markup](../../editor/agent-kit/technical/ACTIVE_TEXT.md). For fonts and glyph textures, see
+[Fonts and Glyphs](FONTS_AND_GLYPHS.md).
+
+## Markup
+
+- `parse_rich_text()` in `engine/src/core/rich_text.cpp` is the only parser. Authors choose
+  ActiveText with `markup: active-text`; all other text is escaped before it reaches the parser.
+- Static text (Stage Text, Text Style samples, subtitles) rejects links and pacing tags.
+- An inner `[fx=...]` replaces the outer Material completely. It does not add to it.
+- Effects such as wave and shake are Materials that use text shaders. There are no effects in C++.
+- Shaping stops at span boundaries, so one ligature never covers two colors, links, Materials or pauses.
+
+## Playback
+
+`update_active_text_playback()` is a pure function: previous state plus input gives the next state. The
+focused typography preview uses the same function, so preview and game agree. Default times are in
+`ActiveTextPlaybackConfig`.
+
+- `[speed *2]` multiplies the base rate. `[speed 60]` replaces it.
+- The player's reveal speed setting changes the base rate, so it does not change absolute speeds.
+- Punctuation adds short pauses. Sentence ends wait longer than commas.
+- Instant reveal skips soft pauses, but not `[wait]` or locked pauses.
+- `[fast]` reveals the text before it at once, but never past a `[wait]` or locked pause.
+- Skipping passes a locked pause only when the caller says the line was already seen.
+- Time stops while gameplay is paused.
+- New text fades in, and old text fades out before the box is empty. The continue marker appears only
+  when a click would do something.
+
+The headless `FastForward` runtime input moves the story. It does not control this playback.
+
+## Clicks
+
+`ActiveTextPresenter::activate()` handles a click on the text in this order:
+
+1. Ignore it during a locked pause, while gameplay is paused, or in the update that turned a timed page.
+2. On a link, select that Interactable. It must still be visible and enabled in the Room or inventory.
+3. While text is appearing, reveal up to the next `[wait]`, locked pause or end of page. The same click
+   never also continues.
+4. At a page break, turn the page. A page timer and a click never turn two pages in one update.
+5. Otherwise, send `ContinueInput` to the runtime session.
+
+A page timer starts only when the page is fully revealed. `[nw]` at the end sends Continue without a click,
+but only when the runtime session allows it, and only once.
+
+## Progress and saving
+
+The presenter reports the revealed fraction and page with `AdvanceDialogueRevealInput`. The Dialogue state
+saves only that. Pause timers, page timers and layout are rebuilt after a load, rollback, resize or locale
+change.
+
+- Saved progress counts code points across all pages. Playback counts graphemes, meaning visible
+  characters. `remap_active_text_progress()` converts through the text that was actually revealed. A
+  ratio of lengths would skip a pause after a combining mark.
+- Losing the presenter must never change the story.
+
+The TextLog is drawn by RmlUi. It keeps bold, italic, underline, strikethrough, colors, icons and the look of
+named styles. It drops links, font and size tags, Materials and pacing. The code is in `runtime_ui_data_model.cpp`.
+
+## Layout and drawing
+
+- `ActiveTextPresenter::refresh_layout()` shapes the whole page before any of it appears, so words do not
+  move while they are revealed.
+- `RuntimeUI` refuses to start without the renderer's text shaper.
+- Prefetch requires the regular face of each family that the text uses, its explicit Materials and
+  packaged icons before the new text is published. An unknown font or invalid Material is an error.
+- Each glyph carries its reveal progress, line and cluster index. Text shaders read them. See
+  [Shader](../engine/SHADER.md#activetext).
+- If a Material cannot be bound, ActiveText falls back to the built-in text Material and reports it.
+
+## Inline icons
+
+`[icon=asset-id]` becomes one U+FFFC character with its own run. It counts as one unit for reveal and
+page length.
+
+- It is its own shaped span. It skips font shaping and fallback, but takes part in bidirectional ordering
+  and line breaking.
+- Its size comes from the compiled image dimensions, so the space is right before the texture arrives.
+- `center` uses half the cap height. A face without a cap height uses 70% of its ascender. The line grows
+  when the icon is taller.
+- Icons draw through the normal textured quad program, after shadows and before underline and strike.
+  Clipping, tint and reveal apply. Text Materials do not deform them.
+- The image follows the text locale, including localized Asset mappings.
+- A missing icon in ActiveText leaves its space and warns once per Asset. In Stage Text it rejects the new
+  Stage, and the previous one stays.
+- Icons built by Lua must be listed in `additionalDependencies`, or an export that drops unused Assets
+  leaves them out.

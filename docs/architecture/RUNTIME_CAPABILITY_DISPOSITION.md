@@ -69,8 +69,8 @@ repeated.
 | EDT-01 | Full preview runs the compiled artifact with typed debugging, recording and replay. | [Preview](../editor/preview/ENGINE_PREVIEW_COMMUNICATION.md) | `core/editor_runtime_protocol_tests.cpp` |
 | EXP-01 | Package, platform and CLI export use the compiled artifact and publish atomically. | [Export](../editor/export/EXPORT_AND_PACKAGING.md) | Editor export tests |
 
-Font resolution, fallback and synthetic styles (TXT-04) are a separate
-[plan](../rendering/plans/ACTIVE_TEXT_FONT_RESOLVER_IMPLEMENTATION_PLAN.md). Signing and platform
+Font resolution, fallback and synthetic styles (TXT-04) are in
+[Fonts and Glyphs](../rendering/FONTS_AND_GLYPHS.md). Signing and platform
 identity (EXP-02) belong to export.
 
 ## Outside gameplay

@@ -38,8 +38,6 @@ versions fail through strict diagnostics.
 
 ## Independently deferred work
 
-- Font-family resolution and multilingual text assets:
-  `docs/rendering/plans/ACTIVE_TEXT_FONT_RESOLVER_IMPLEMENTATION_PLAN.md`.
 - Platform identity, signing, and export certification:
   `docs/editor/plans/PLATFORM_EXPORT_AND_APP_IDENTITY_IMPLEMENTATION_PLAN.md`.
 

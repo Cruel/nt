@@ -35,7 +35,7 @@ Do not treat `docs/archive/` as current implementation direction. Archive files 
 - `docs/runtime/OVERVIEW.md` — the running game: gameplay state, Scene/Dialogue/Room/Interaction execution, input, saves, rollback, player profiles and Flow prediction. Start here to change what is saved or to add a presentation feature.
 - `docs/runtime/LUA_RUNTIME.md` — the Lua VM, sandbox, bindings, hooks and script permissions. Start here to add or change a Lua function.
 - `docs/rendering/OVERVIEW.md` — the game picture: Stages, Room and Scene presentation, cameras, transitions, motion, 3D models and the bgfx renderer. Start here to change what a Room shows or to add a visual effect.
-- `docs/rendering/TEXT_IMPLEMENTATION.md` — text shaping, fonts, glyph atlas and ActiveText drawing.
+- `docs/rendering/TEXT_IMPLEMENTATION.md` — ActiveText markup, reveal and clicks, plus fonts, text shaping and Stage Text. Start here to add a markup tag or a Text Style field.
 - `docs/rendering/MATERIALS_AND_SHADERS.md` — Material Presets, inheritance, overrides, shader source, compilation and binding.
 - `docs/ui/OVERVIEW.md` — RmlUi runtime UI, custom components, authored event handling, template/document lifecycle, and UI verification.
 - `docs/assets/OVERVIEW.md` — files in the running game: asset loading and memory, audio playback, video preparation and decoding, and runtime packages. Start here to change what is loaded, how a sound plays or what an `.ntpkg` contains.

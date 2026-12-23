@@ -23,6 +23,9 @@
 - `docs/archive/plans/SHADER_MATERIAL_PLAN.md` and
   `docs/archive/reports/MATERIAL_AUTHORING_CUTOVER_CERTIFICATION.md` are the first shader and Material
   plan and the finished #292 cutover record.
+- `docs/archive/plans/ACTIVE_TEXT_FONT_RESOLVER_IMPLEMENTATION_PLAN.md` and
+  `docs/archive/plans/TEXT_FONT_STYLE_PLAN.md` are the finished font family and synthetic style plans.
+  Current rules are in `docs/rendering/FONTS_AND_GLYPHS.md`.
 - `docs/archive/reports/NATIVE_CLI_CUTOVER_HISTORY.md` preserves the retired
   ScriptC/QuickJS host, partial native candidate, staged #474 cutover evidence
   and old cache/daemon contracts. The active command reference is
