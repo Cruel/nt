@@ -56,6 +56,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/video_motion_markers.hpp
     engine/include/noveltea/core/presentation_operation_contracts.hpp
     engine/include/noveltea/core/property.hpp
+    engine/include/noveltea/core/path_utf8.hpp
     engine/include/noveltea/core/player_profile.hpp
     engine/include/noveltea/core/property_resolver.hpp
     engine/include/noveltea/core/result.hpp
