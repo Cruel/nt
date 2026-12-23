@@ -56,6 +56,8 @@ function fixture(contents: Record<string, string>) {
     project.assets[id] = { id, label: id, data };
     write(relative, 'fixture image bytes');
   }
+  // The default Project's Bootstrap module is file-backed and must be admitted too.
+  write('scripts/bootstrap.lua', 'return {}\n');
   for (const [relative, text] of Object.entries(contents)) write(relative, text);
   const compiledProject = compileNativeFixture(project);
   const prepare = (ids: string[]) => {
