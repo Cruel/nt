@@ -82,8 +82,9 @@ default values or inputs change, edit the registry too and regenerate.
 1. Add the semantic to the roles that offer it in `materials.json`, and regenerate.
 2. Add it to `ShaderInputSemantic` in `engine/include/noveltea/render/shader.hpp`, to both conversions
    (`material.cpp`, `material_codec.cpp`), and to `authoring-shaders.ts` beside the record schema.
-3. Return its value in `bgfx_material_binder.cpp`, and fill the input where the draw is submitted,
-   usually `bgfx_geometry_submission.cpp`.
+3. Add it to `ShaderStandardInputs` in `shader.hpp`, and return it in `bgfx_material_binder.cpp`. Set
+   frame-wide values in `Engine::render()`, and per-draw values in `bgfx_geometry_submission.cpp`, for
+   example in `submit_transition_quad()`.
 4. Supply it in `editor/src/renderer/material-preview/material-preview-renderer.ts`.
 
 ### Add a Material field

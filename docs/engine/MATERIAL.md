@@ -106,7 +106,7 @@ Each parameter of an Interactable's selected Material is, highest first:
 
 A runtime layer holds a value or a binding. Runtime parameters are keyed by scope, Material and name, so they stay dormant while another Material is selected and return with it. Clearing a layer reveals the next one and never changes compiled data. Renderer-owned inputs are rejected at every layer. Selections and parameters are saved in checkpoints.
 
-Other hosts have no runtime selection and no Definition layer. Their parameters use the occurrence's runtime value, then its authored override, then the Material-wide runtime value, then the Material. Scenes and Lua can set or tween the occurrence value. Input Region highlights use authored overrides only.
+Other hosts have no runtime selection and no Definition layer. Their parameters use the occurrence's runtime value, then its authored override, then the Material-wide runtime value, then the Material. Scenes can set or tween the occurrence value, and Lua sets any runtime layer with `noveltea.presentation.set_material_parameter`. Input Region highlights use authored overrides only.
 
 Texture specialization is permitted only for author-owned sampled images. Renderer-owned inputs such as Engine2D `s_texColor` remain contract supplied and cannot be replaced by a Material Application. Application texture Assets participate in dependency collection/prefetch and are supplied to the renderer as occurrence texture overrides for compatible author-owned sampler names.
 
