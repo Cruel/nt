@@ -47,7 +47,6 @@ Use this entrypoint before changing top-level engine/framework architecture, sub
   parity witnesses, canonical-time boundary and downstream Twink migration gates.
 - `docs/OVERVIEW.md` maps the full documentation hierarchy.
 - `docs/build/OVERVIEW.md` describes build/toolchain documentation.
-- `docs/migration/OVERVIEW.md` describes migration status and legacy-reference policy.
 - `docs/architecture/WORLD_AND_ROOM_PRESENTATION_SPEC.md` defines the implemented generic Room-placement,
   Character world-state, Room-local cast, Interactable/Character Interaction-subject, restricted
   Room-composition, deterministic Room-resolution, recomposition, atomic navigation, and save/restore

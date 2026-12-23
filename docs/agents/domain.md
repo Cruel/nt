@@ -11,9 +11,7 @@ Use these layers for different jobs:
 - **`docs/OVERVIEW.md` → area guide → linked reference** — authoritative current architecture and behavior.
 - **Wayfinder maps, specs, tickets, and implementation plans** — planning/delivery artifacts. They may describe proposed changes but do not become current architecture authority merely by being decided or published.
 
-Before planning, specifying, ticketing, or changing an area, read `CONTEXT.md` and follow `docs/OVERVIEW.md` to the area guide, then only the documents it points to. Read relevant ADRs when `docs/adr/` exists. Inspect code when a claimed current behavior or boundary needs verification.
-
-If `docs/adr/` does not exist, proceed silently. Create it only when a decision actually meets the ADR threshold.
+Before planning, specifying, ticketing, or changing an area, read `CONTEXT.md` and follow `docs/OVERVIEW.md` to the area guide, then only the documents it points to. Read the ADRs that the guide or the code points to. Inspect code when a claimed current behavior or boundary needs verification.
 
 ## `CONTEXT.md` scope
 

@@ -89,6 +89,12 @@
   `docs/archive/reports/NATIVE_SEMANTIC_RETENTION_BUDGET_829.md` and
   `docs/archive/reports/WORKING_RUNTIME_PLAY_830.md` are the editor validation and Play performance logs.
   Current rules are in `docs/editor/project/NATIVE_AUTHORING_WORKER.md`.
+- `docs/archive/reports/MIGRATION_STATUS.md` is the closing record of the typed-runtime migration.
+  Current ownership is in `docs/runtime/OVERVIEW.md`.
+- `docs/archive/reports/FEATURE_LAB_BASELINE.md` (#259) and
+  `docs/archive/reports/NATIVE_FEATURE_LAB_COLD_ACCEPTANCE.md` (#561) are finished Feature Lab
+  certifications. Current rules are in `tests/projects/feature-lab/README.md` and
+  `docs/build/NATIVE_TEST_CONSOLIDATION.md`.
 - Bootstrap and legacy-core plans from earlier migration work.
 - Completed typed-asset architecture implementation plans.
 - The completed threading, asset-streaming, residency, prefetch, and telemetry plan plus its final

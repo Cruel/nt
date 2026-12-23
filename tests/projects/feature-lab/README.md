@@ -8,7 +8,7 @@ All tracked structured Project owners are canonical sparse YAML: `project.yaml`,
 
 ## Comprehensive baseline
 
-The [baseline certification](../../../docs/runtime/certifications/FEATURE_LAB_BASELINE.md) records
+The [baseline certification](../../../docs/archive/reports/FEATURE_LAB_BASELINE.md) records
 non-Map composition verification and acceptance limits. The one-time population plan is retired.
 The catalog owns checks plus explicit `automationOnly` and `deferredCoverage` families, each with
 stable identity, title and reason. Deferred Maps are neither covered nor automation-only and do not

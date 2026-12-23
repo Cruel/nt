@@ -85,5 +85,5 @@ import, controller/session models, JSON-backed saves, and compatibility fixtures
 Current work is independently scoped presentation coordination, font resolution, platform export,
 runtime UI polish, and real-project authoring workflows.
 
-See [docs/migration/STATUS.md](docs/migration/STATUS.md) and the
+See the [runtime guide](docs/runtime/OVERVIEW.md) and the
 [final capability map](docs/architecture/RUNTIME_CAPABILITY_DISPOSITION.md).
