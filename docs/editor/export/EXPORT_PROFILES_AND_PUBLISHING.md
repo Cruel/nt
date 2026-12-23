@@ -66,6 +66,8 @@ and a quality level.
 - Missing text falls back to the source language. The needed source text and files are packaged, but the source
   language does not become selectable.
 - Inside the package, the default language is also the source language, and no language has a parent.
+- Voice-only languages (`audioLocales`) are not part of the policy. The localized sounds for all of them are
+  packaged, if the game uses the original sound.
 - A localized picture or sound replaces the original. The original is left out if no selected language uses it.
 
 ## Asset selection
@@ -107,6 +109,7 @@ the CLI decides.
   installed with the CLI. Each export with it needs a confirmation, or `--allow-untrusted-template`.
 - The dialog offers to download a template from the release that matches the editor.
 - An export never installs an SDK or builds the engine.
+- Tools are checked only for the platform that needs them. A wrong Android path must not block a Web export.
 
 ## Identity
 
@@ -162,9 +165,9 @@ A Runtime Package is staged beside its final path and replaced in one step. It r
 This is for a file beside the output folder, not inside it.
 
 1. Add its path to `export_artifacts()` in `native_cli_platform.cpp`, or it can overwrite a file without `--force`.
-2. Add a `PublicationEntry` in the `stage_*_export()` function. Set `remove_only` when the profile no longer asks for
-   it, so that an old one is removed.
-3. Add its kind to `publish()` and `journal_entries()`, or recovery rejects the journal.
+2. In `native_cli_platform_stage.cpp`, add a `PublicationEntry` in the `stage_*_export()` function.
+   Set `remove_only` when the profile no longer asks for it, so that an old one is removed.
+3. In the same file, add its kind to `publish()` and `journal_entries()`, or recovery rejects the journal.
 4. Test an interrupted export in `tests/tooling/native_cli_platform_publication_tests.cpp`.
 
 ## Between the editor and the CLI

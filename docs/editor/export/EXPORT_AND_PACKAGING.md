@@ -70,15 +70,18 @@ be part of the runtime profile, or an export can reuse an outdated artifact.
 
 ### Add a check before export
 
-1. If the CLI must refuse, add it in `export_preflight()`, before the publication lock is taken. Use a stable code.
+1. If the CLI must refuse, add it in `export_preflight()` in `native_cli_platform.cpp`, before the
+   publication lock is taken. `--check` runs it too. Use a stable code.
 2. To warn earlier in the editor, add it in `platform-export-readiness.ts` in the right group.
-3. Give the diagnostic a path that `platform-export-navigation.ts` can open.
+3. Give the diagnostic the path of the field, such as `/settings/app/versionName`.
+   `platform-export-navigation.ts` uses it to open the right control.
 4. If the user may accept the risk, add a separate `--allow-*` option and pass it in `exportSavedPlatform()`.
 
 ### Change what a platform export contains
 
-Edit its `stage_*_export()` function. Windows is in `stage_native_platform_export()`. Every new file must be
-listed and hashed. For a new file **beside** the output folder, follow
+Edit its `stage_*_export()` function in `native_cli_platform_stage.cpp`. Windows is in
+`stage_native_platform_export()`. Every new file inside the output must be listed and hashed.
+For a new file **beside** the output folder, follow
 [Adding an output](EXPORT_PROFILES_AND_PUBLISHING.md#add-an-output-file).
 
 ### Change signing
