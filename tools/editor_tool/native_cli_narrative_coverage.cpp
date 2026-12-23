@@ -233,35 +233,44 @@ Json reported_tests(const std::vector<std::filesystem::path>& paths, Json& error
 {
     Json entries = Json::array();
     for (const auto& path : paths) {
+        const auto invalid = [&](const std::string& message) {
+            errors.push_back(
+                issue("coverage.test-report-invalid", path.generic_string(), message));
+        };
+        // The installed macOS CLI has terminated on exceptions raised here instead of reaching the
+        // catch below (first a missing report's filesystem::file_size, then a malformed one). The
+        // cause is unknown, so report these expected failures without throwing.
         try {
-            // On macOS a throwing filesystem::file_size for a missing report
-            // can terminate the installed CLI before the exception reaches
-            // this boundary. Preserve a structured failure with the error-code
-            // overload instead of relying on exception propagation.
             std::error_code file_error;
             const auto size = std::filesystem::file_size(path, file_error);
             if (file_error) {
-                errors.push_back(issue("coverage.test-report-invalid", path.generic_string(),
-                                       "Cannot inspect Test report: " + file_error.message()));
+                invalid("Cannot inspect Test report: " + file_error.message());
                 continue;
             }
-            if (size > 8 * 1024 * 1024)
-                throw std::runtime_error("Test report exceeds the 8 MiB input limit.");
+            if (size > 8 * 1024 * 1024) {
+                invalid("Test report exceeds the 8 MiB input limit.");
+                continue;
+            }
             const auto parsed = json_access::parse_ordered(read_source(path));
-            if (!parsed)
-                throw std::runtime_error("Malformed Test report JSON.");
+            if (!parsed) {
+                invalid("Malformed Test report JSON.");
+                continue;
+            }
             const auto& run = *parsed;
             if (!run.is_object() || !run.contains("native") || !run["native"].is_object() ||
                 !run["native"].contains("report") || !run["native"]["report"].is_object() ||
                 !run["native"]["report"].contains("entries") ||
                 !run["native"]["report"]["entries"].is_array() || !run.contains("projectRoot") ||
-                !run["projectRoot"].is_string())
-                throw std::runtime_error(
-                    "Expected a native 'noveltea test run' suite JSON report.");
+                !run["projectRoot"].is_string()) {
+                invalid("Expected a native 'noveltea test run' suite JSON report.");
+                continue;
+            }
             for (const auto& entry : run["native"]["report"]["entries"].array_range()) {
                 if (!entry.is_object() || !entry.contains("id") || !entry["id"].is_string() ||
-                    !entry.contains("status") || !entry["status"].is_string())
-                    throw std::runtime_error("Malformed Test suite entry.");
+                    !entry.contains("status") || !entry["status"].is_string()) {
+                    invalid("Malformed Test suite entry.");
+                    break;
+                }
                 entries.push_back(Json::object({{"testId", entry["id"]},
                                                 {"status", entry["status"]},
                                                 {"reportPath", path.generic_string()},
@@ -269,8 +278,7 @@ Json reported_tests(const std::vector<std::filesystem::path>& paths, Json& error
                                                 {"provenanceVerified", false}}));
             }
         } catch (const std::exception& e) {
-            errors.push_back(
-                issue("coverage.test-report-invalid", path.generic_string(), e.what()));
+            invalid(e.what());
         }
     }
     return entries;
