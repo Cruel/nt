@@ -94,11 +94,13 @@ owners and paths, and one transaction writes them all, including staged text fil
   changed Interactable Instances in `project.yaml`, but no other Room's.
 - File revisions are checked during preparation and again at commit. A failed or cancelled Save leaves the
   edits dirty.
-- An invalid source file blocks Saves that include it, not unrelated ones. If the session cannot trust its view
-  of the files at all, every Save is refused.
+- Errors in the content being saved, or in loaded records that depend on it, block the Save. Unrelated invalid
+  records do not. If the session cannot trust its view of the files at all, every Save is refused.
 - Deleting a record that has YAML comments needs explicit approval.
-- Creating, deleting and renaming records are staged edits until Save. Deleted Layout source files move to
-  `.noveltea/trash/layouts/` and deleted Assets to `.noveltea/trash/assets/`, so that Undo can restore them.
+- The session can hold created, deleted and renamed records as unsaved edits. Most structural commands in the
+  editor save at once instead; see [structural commands](PROJECT_STRUCTURAL_COMMAND_PERSISTENCE.md).
+- Deleted Layout source files move to `.noveltea/trash/layouts/` and deleted Assets to `.noveltea/trash/assets/`,
+  so that Undo can restore them.
 - An Asset import is staged under `.noveltea/native-asset-import/`. One transaction then publishes the record
   and its bytes. A missing-file diagnostic is ignored only when that same transaction supplies the file.
 - Moving a source file also saves the references to it.
