@@ -108,6 +108,9 @@ history and buffered input invalidation are restricted to overlapping paths.
 exact physical revision checks; **Continue Editing** closes the dialog without
 discarding either side or resolving the conflict. Ordinary Save still refuses
 unresolved native conflicts and reopens the dialog on the next attempt.
+Both choices act only on a disk revision that the session has already reconciled. A failed Save does not
+allow either one: reconcile the owner first. If the file changes again afterwards, the choice is refused and
+the owner must be reconciled again. Do not bypass this check.
 Conflicts and reconciliation errors do not cause an automatic legacy reload.
 An external deletion of a clean optional YAML owner removes the renderer's
 admitted record; a dirty owner instead retains its local value and publishes a

@@ -1598,7 +1598,7 @@ xvfb-run -a pnpm -C editor exec electron scripts/certify-stage-transform-delta.c
 
 This is not a
 packaged-editor or large-Project performance qualification; see the
-[#676 scale and acceptance report](../project/SPATIAL_EDIT_PERFORMANCE_676.md).
+[#676 scale and acceptance report](../../archive/reports/SPATIAL_EDIT_PERFORMANCE_676.md).
 
 For #715, the same harness can apply a real interactive native preparation
 instead of constructing its own Stage document. Build the host

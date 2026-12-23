@@ -366,7 +366,7 @@ build/native-authoring-host/noveltea-authoring-node.node 0,500,5000`.
 The disposable fixture adds unresolved RML stylesheet warnings and compares
 known-generation replies with forced full replies, including a provenance-only
 change that moves warning source lines. Results are recorded in the
-[#676 / #669 certification report](SPATIAL_EDIT_PERFORMANCE_676.md).
+[#676 / #669 certification report](../../archive/reports/SPATIAL_EDIT_PERFORMANCE_676.md).
 
 For native Stage mutation scale measurements, run on an idle host:
 
@@ -392,7 +392,7 @@ conversion, including explicit cached full replies.
 With `NOVELTEA_AUTHORING_PROFILE=1`, the native counters demonstrate one
 touched-owner clone and no Project snapshot assemblies or unrelated editor
 record contribution checks per eligible warm patch. Full durable editor
-latency and real viewport acceptance use the [#676 certification report](SPATIAL_EDIT_PERFORMANCE_676.md).
+latency and real viewport acceptance use the [#676 certification report](../../archive/reports/SPATIAL_EDIT_PERFORMANCE_676.md).
 
 An ignored working-source filesystem event is a hint, not an external edit.
 The exact import probe remains serialized with native commands. It withholds

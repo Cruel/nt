@@ -35,6 +35,11 @@
   were chosen. Current rules are in `docs/assets/ASSET_MEMORY_PROFILES.md`.
 - `docs/archive/reports/AGENT_AUTHORING_AUDIT_FOLLOWUP.md` is the completed agent-authoring audit
   follow-up.
+- `docs/archive/reports/NATIVE_INTEGRATION_608.md` is the completed native Save, recovery and conflict
+  certification (#608). Current rules are in
+  `docs/editor/project/PROJECT_EXTERNAL_CHANGES_AND_CONFLICTS.md` and
+  `docs/editor/project/PROJECT_SAVE_UNITS_AND_RECOVERY.md`.
+- `docs/archive/reports/SPATIAL_EDIT_PERFORMANCE_676.md` is the spatial edit performance log (#676, #669).
 - Bootstrap and legacy-core plans from earlier migration work.
 - Completed typed-asset architecture implementation plans.
 - The completed threading, asset-streaming, residency, prefetch, and telemetry plan plus its final
