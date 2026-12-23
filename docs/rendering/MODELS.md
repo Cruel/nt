@@ -74,6 +74,7 @@ source, the affected constraints are recomputed for drawing only.
   An overlap without explicit replacement is an error.
 - A finished clip keeps its last pose until replaced or stopped.
 - Crossfades are visual. Saves, picking, Skip and previews use the settled target.
+  Interrupting one captures the blended pose as the new starting point. Never chain old fades.
 - IK and gaze targets are read before any model is solved, so two models can look at each other in any
   order.
 - Keep separate writable surfaces per transition revision, so both ends of a transition can hold

@@ -291,7 +291,7 @@ of the gameplay publication revision:
 - `profile.unlocked.<id>`: a boolean for every declared Unlock, including
   locked entries.
 - `profile.unlocks`: Unlock metadata and localized Asset URLs for galleries.
-  See the [RmlUi field contract](../ui/RMLUI_DATA_MODEL_CONTRACT.md#profile).
+  See the [RmlUi field contract](../ui/RMLUI_DATA_MODEL_CONTRACT.md#authoritative-schema).
 - `profile.properties.<id>`: the current typed property value, including
   recursive objects and arrays.
 
