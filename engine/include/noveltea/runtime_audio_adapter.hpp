@@ -87,6 +87,9 @@ public:
     void remove_cinematic_audio_mix(core::PresentationOperationId operation) noexcept;
     void clear_cinematic_audio_mixes() noexcept;
     void advance_cinematic_ducking(double dt_ms) noexcept;
+    // The backend queue drains once, so the host that owns the movie soundtracks reads its own
+    // seek outcomes here instead of from the AudioSystem.
+    [[nodiscard]] std::vector<AudioSeekOutcome> take_unclaimed_seek_outcomes();
     [[nodiscard]] bool cinematic_music_ambience_paused() const noexcept;
     [[nodiscard]] bool cinematic_music_ambience_ducked() const noexcept;
     [[nodiscard]] float cinematic_duck_gain(core::compiled::AudioPurpose purpose) const noexcept;
@@ -182,6 +185,7 @@ private:
     void cancel_live_seek(const AudioTrackId& track) noexcept;
     void fail_seek(const LiveSeek& seek);
     std::vector<LiveSeek> m_live_seeks;
+    std::vector<AudioSeekOutcome> m_unclaimed_seek_outcomes;
 
     struct PendingCompletion {
         core::CompleteAudioInput input;

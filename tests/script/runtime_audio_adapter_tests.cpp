@@ -2552,11 +2552,40 @@ public:
     bool fail_load = false;
 };
 
-} // namespace
+std::string minimal_project_text()
+{
+    std::ifstream input(std::string(NOVELTEA_SOURCE_DIR) +
+                        "/editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json");
+    REQUIRE(input.good());
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
 
-TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, handles silent "
-          "sources, failure, and owner teardown",
-          "[cinematic]")
+jsoncons::json cinematic_manifest_json(const core::CompiledProject& project, jsoncons::json entries)
+{
+    return jsoncons::json::object({
+        {"format", "noveltea.runtime-package"},
+        {"runtime_api_version", core::player_runtime_api_version},
+        {"kind", "runtime"},
+        {"created_by", "cinematic-host-test"},
+        {"project", jsoncons::json::object({{"name", project.identity().name},
+                                            {"version", project.identity().version}})},
+        {"display",
+         jsoncons::json::object(
+             {{"reference_resolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+              {"world_raster_policy", "capped"},
+              {"bar_color", "#000000"}})},
+        {"accessibility",
+         jsoncons::json::object(
+             {{"ui_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
+              {"text_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}})},
+        {"shader_variants", jsoncons::json::array()},
+        {"entries", std::move(entries)},
+    });
+}
+
+core::LoadedCompiledPackage cinematic_test_package()
 {
     const std::string video_hash(64, 'a');
     const std::string silent_hash(64, 'c');
@@ -2567,14 +2596,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
     const std::string corrupt_path = "assets/.prepared-media/" + corrupt_hash + "/opaque.webm";
     const std::string audio_path = "assets/.prepared-media/" + audio_hash + "/audio.flac";
 
-    const std::string project_path = std::string(NOVELTEA_SOURCE_DIR) +
-                                     "/editor/src/renderer/test/fixtures/compiled-project-golden/"
-                                     "minimal.json";
-    std::ifstream input(project_path);
-    REQUIRE(input.good());
-    const std::string source_text((std::istreambuf_iterator<char>(input)),
-                                  std::istreambuf_iterator<char>());
-    auto document = noveltea::core::json_access::parse(source_text).value();
+    auto document = noveltea::core::json_access::parse(minimal_project_text()).value();
     document["resources"]["assets"].push_back(
         jsoncons::json::object({{"id", "audio-voice"},
                                 {"kind", "audio"},
@@ -2598,7 +2620,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
                                 {"path", "assets/video/corrupt.mp4"},
                                 {"aliases", jsoncons::json::array()},
                                 {"cinematic", true}}));
-    auto decoded_project = core::decode_compiled_project(document, project_path);
+    auto decoded_project = core::decode_compiled_project(document, "minimal.json");
     REQUIRE(decoded_project.has_value());
 
     jsoncons::json entries =
@@ -2612,29 +2634,8 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
             continue;
         entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 8}}));
     }
-    jsoncons::json manifest_json = jsoncons::json::object({
-        {"format", "noveltea.runtime-package"},
-        {"runtime_api_version", core::player_runtime_api_version},
-        {"kind", "runtime"},
-        {"created_by", "cinematic-host-test"},
-        {"project",
-         jsoncons::json::object({{"name", decoded_project.value().identity().name},
-                                 {"version", decoded_project.value().identity().version}})},
-        {"display",
-         jsoncons::json::object(
-             {{"reference_resolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
-              {"world_raster_policy", "capped"},
-              {"bar_color", "#000000"}})},
-        {"accessibility",
-         jsoncons::json::object(
-             {{"ui_scale",
-               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
-              {"text_scale",
-               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}})},
-        {"shader_variants", jsoncons::json::array()},
-        {"entries", std::move(entries)},
-    });
-    auto manifest = core::decode_runtime_package_manifest(manifest_json);
+    auto manifest = core::decode_runtime_package_manifest(
+        cinematic_manifest_json(decoded_project.value(), std::move(entries)));
     REQUIRE(manifest.has_value());
     std::vector<core::RuntimePackageFile> inventory;
     for (const auto& entry : manifest.value().entries)
@@ -2683,72 +2684,105 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
         std::move(decoded_project).value(), std::move(manifest).value(), std::nullopt,
         std::move(inventory), std::move(prepared).value());
     REQUIRE(package.has_value());
+    return std::move(package).value();
+}
 
-    auto source = std::make_shared<assets::MemoryAssetSource>();
+// A two-voice Music and Ambience bed behind a real bridge, gate and cinematic host.
+struct CinematicBridgeFixture {
+    core::LoadedCompiledPackage package = cinematic_test_package();
+    std::shared_ptr<assets::MemoryAssetSource> source =
+        std::make_shared<assets::MemoryAssetSource>();
     assets::AssetManager assets;
-    assets.mount("project", source);
-    auto backend = std::make_unique<FakeAudioBackend>();
-    auto* fake = backend.get();
-    AudioSystem audio(std::move(backend));
-    REQUIRE(audio.initialize(assets));
-    assets.bind_audio_loader(&audio);
+    FakeAudioBackend* fake = new FakeAudioBackend();
+    AudioSystem audio{std::unique_ptr<AudioBackend>(fake)};
     FakeCinematicTextureLoader texture_loader;
-    assets.bind_texture_loader(&texture_loader);
-
     jobs::InlineJobExecutor executor;
-    auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
-        .source_bytes = 64 * 1024 * 1024,
-        .prepared_cpu_bytes = 64 * 1024 * 1024,
-        .gpu_bytes = 64 * 1024 * 1024,
-        .audio_bytes = 64 * 1024 * 1024,
-        .temporary_bytes = 64 * 1024 * 1024,
-    });
-    REQUIRE(assets.configure_async_requests(executor, residency));
-
-    assets::MandatoryAssetGate gate(assets);
-    REQUIRE(gate.bind_package_on_owner(package.value(), "glsl-330",
-                                       assets.source_generation_on_owner(), "en"));
-
+    std::shared_ptr<assets::AssetResidencyManager> residency =
+        std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+            .source_bytes = 64 * 1024 * 1024,
+            .prepared_cpu_bytes = 64 * 1024 * 1024,
+            .gpu_bytes = 64 * 1024 * 1024,
+            .audio_bytes = 64 * 1024 * 1024,
+            .temporary_bytes = 64 * 1024 * 1024,
+        });
+    assets::MandatoryAssetGate gate{assets};
     ProjectAudioAssetResolver resolver;
-    resolver.install(package.value().project());
-    RuntimeAudioAdapter runtime_audio(audio, resolver, assets);
-    CinematicVideoPlaybackHost cinematic_host(assets, audio, runtime_audio, [&]() {
-        return CinematicVideoPlaybackHost::PackageContext{&package.value(), "en"};
-    });
+    RuntimeAudioAdapter runtime_audio{audio, resolver, assets};
+    CinematicVideoPlaybackHost cinematic_host{
+        assets, audio, runtime_audio,
+        [this] { return CinematicVideoPlaybackHost::PackageContext{&package, "en"}; }};
+    RuntimePresentationBridge bridge{runtime_audio};
+    core::RuntimePresentationSnapshot initial;
 
-    RuntimePresentationBridge bridge(runtime_audio);
-    bridge.bind_mandatory_asset_gate(&gate);
-    bridge.bind_cinematic_video_host(&cinematic_host);
+    CinematicBridgeFixture()
+    {
+        assets.mount("project", source);
+        REQUIRE(audio.initialize(assets));
+        assets.bind_audio_loader(&audio);
+        assets.bind_texture_loader(&texture_loader);
+        REQUIRE(assets.configure_async_requests(executor, residency));
+        REQUIRE(gate.bind_package_on_owner(package, "glsl-330", assets.source_generation_on_owner(),
+                                           "en"));
+        resolver.install(package.project());
+        bridge.bind_mandatory_asset_gate(&gate);
+        bridge.bind_cinematic_video_host(&cinematic_host);
+    }
 
-    auto state = core::SessionState::create(package.value().project());
+    ~CinematicBridgeFixture()
+    {
+        assets.bind_texture_loader(nullptr);
+        executor.begin_shutdown();
+        (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
+    }
+
+    void publish_bed(std::vector<core::PresentationOwner> owners)
+    {
+        const auto audio_asset = core::AssetId::create("audio-voice").value();
+        initial.revision = core::PresentationSnapshotRevision::from_number(1);
+        initial.active_audio_owners = std::move(owners);
+        initial.desired_audio = {
+            {.instance = core::DesiredAudioInstanceId::create("bgm").value(),
+             .owner = session_audio_owner(),
+             .purpose = core::compiled::AudioPurpose::Music,
+             .asset = audio_asset,
+             .gain = 0.8},
+            {.instance = core::DesiredAudioInstanceId::create("rain").value(),
+             .owner = session_audio_owner(),
+             .purpose = core::compiled::AudioPurpose::Ambience,
+             .asset = audio_asset,
+             .gain = 0.6},
+        };
+        REQUIRE(bridge.reconcile_snapshot(initial));
+        REQUIRE(executor.run_until_idle(32));
+        REQUIRE(bridge.flush().diagnostics.empty());
+        REQUIRE(fake->active_voice_count() == 2);
+    }
+};
+
+} // namespace
+
+TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, handles silent "
+          "sources, failure, and owner teardown",
+          "[cinematic]")
+{
+    const std::string video_hash(64, 'a');
+    const std::string video_path = "assets/.prepared-media/" + video_hash + "/opaque.webm";
+    CinematicBridgeFixture fixture;
+    auto* const fake = fixture.fake;
+    auto& executor = fixture.executor;
+    auto& texture_loader = fixture.texture_loader;
+    auto& cinematic_host = fixture.cinematic_host;
+    auto& bridge = fixture.bridge;
+    const auto& initial = fixture.initial;
+
+    auto state = core::SessionState::create(fixture.package.project());
     REQUIRE(state.has_value());
     const auto flow_owner = core::flow_frame_id(state.value().flow_stack().back());
     const auto blocker = std::bit_cast<core::PresentationFlowBlockerHandle>(std::uint64_t{1});
-
     const auto scene_owner = core::PresentationOwner{
         core::ScenePresentationOwner{flow_owner, core::SceneId::create("opening").value()}};
     const auto audio_asset = core::AssetId::create("audio-voice").value();
-
-    // Publish initial snapshot with playing Music and Ambience desired audio.
-    core::RuntimePresentationSnapshot initial;
-    initial.revision = core::PresentationSnapshotRevision::from_number(1);
-    initial.active_audio_owners = {session_audio_owner(), scene_owner};
-    initial.desired_audio = {
-        {.instance = core::DesiredAudioInstanceId::create("bgm").value(),
-         .owner = session_audio_owner(),
-         .purpose = core::compiled::AudioPurpose::Music,
-         .asset = audio_asset,
-         .gain = 0.8},
-        {.instance = core::DesiredAudioInstanceId::create("rain").value(),
-         .owner = session_audio_owner(),
-         .purpose = core::compiled::AudioPurpose::Ambience,
-         .asset = audio_asset,
-         .gain = 0.6},
-    };
-    REQUIRE(bridge.reconcile_snapshot(initial));
-    REQUIRE(executor.run_until_idle(32));
-    REQUIRE(bridge.flush().diagnostics.empty());
-    REQUIRE(fake->active_voice_count() == 2);
+    fixture.publish_bed({session_audio_owner(), scene_owner});
     const std::uint32_t music_voice = 1;
     const std::uint32_t ambience_voice = 2;
     CHECK_FALSE(fake->paused_voices[music_voice]);
@@ -2975,7 +3009,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
     //    supports runtime volume/mute controls through pause/resume, and composes
     //    Pause > Duck > Continue background mixing with full restoration.
     {
-        auto mix_doc = noveltea::core::json_access::parse(source_text).value();
+        auto mix_doc = noveltea::core::json_access::parse(minimal_project_text()).value();
         auto pt_locale = mix_doc["localization"]["locales"][0];
         pt_locale["locale"] = "pt";
         pt_locale["displayName"] = "Português";
@@ -3031,9 +3065,8 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
             if (asset.kind != core::compiled::AssetKind::Video)
                 mix_entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 8}}));
         }
-        auto mix_manifest_json = manifest_json;
-        mix_manifest_json["entries"] = std::move(mix_entries);
-        auto mix_manifest = core::decode_runtime_package_manifest(mix_manifest_json);
+        auto mix_manifest = core::decode_runtime_package_manifest(
+            cinematic_manifest_json(mix_decoded.value(), std::move(mix_entries)));
         REQUIRE(mix_manifest.has_value());
         std::vector<core::RuntimePackageFile> mix_inventory;
         for (const auto& entry : mix_manifest.value().entries)
@@ -3243,10 +3276,230 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
         mix_executor.begin_shutdown();
         (void)mix_executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
     }
+}
 
-    assets.bind_texture_loader(nullptr);
-    executor.begin_shutdown();
-    (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
+TEST_CASE("Overlapping cinematics keep independent playback, stacking, skips, owners and mix holds "
+          "(#892)",
+          "[cinematic]")
+{
+    using Mix = core::compiled::CinematicBackgroundAudioMix;
+    CinematicBridgeFixture fixture;
+    auto* const fake = fixture.fake;
+    auto& host = fixture.cinematic_host;
+    auto& bridge = fixture.bridge;
+    auto state = core::SessionState::create(fixture.package.project());
+    REQUIRE(state.has_value());
+    const auto invocation = core::flow_frame_id(state.value().flow_stack().back());
+    const auto scene_owner = core::PresentationOwner{
+        core::ScenePresentationOwner{invocation, core::SceneId::create("opening").value()}};
+    const auto session_owner = session_audio_owner();
+    constexpr std::uint32_t music = 1;
+    constexpr std::uint32_t ambience = 2;
+    fixture.publish_bed({session_owner, scene_owner});
+
+    auto snapshot = fixture.initial;
+    const auto publish = [&](std::vector<core::PresentationOwner> owners) {
+        snapshot.revision =
+            core::PresentationSnapshotRevision::from_number(snapshot.revision.number() + 1);
+        snapshot.active_audio_owners = std::move(owners);
+        REQUIRE(bridge.reconcile_snapshot(snapshot));
+        REQUIRE(fixture.executor.run_until_idle(32));
+        return bridge.flush();
+    };
+    struct Movie {
+        core::PresentationOperationId id;
+        std::uint32_t voice;
+    };
+    const auto accept = [&](std::uint64_t number, const char* video, core::PresentationOwner owner,
+                            Mix mix, std::int32_t order, bool controls = true, double volume = 1.0,
+                            bool skippable = true) {
+        const auto id = core::PresentationOperationId::from_number(number);
+        const auto source = snapshot.revision;
+        snapshot.revision = core::PresentationSnapshotRevision::from_number(source.number() + 1);
+        REQUIRE(bridge.reconcile_operation_snapshot(snapshot, id));
+        REQUIRE(bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
+            .common = {.id = id,
+                       .duration = std::chrono::milliseconds{500},
+                       .skippable = skippable && controls,
+                       .revisions = {source, snapshot.revision}},
+            .owner = std::move(owner),
+            .video = core::AssetId::create(video).value(),
+            .volume = volume,
+            .background_audio_mix = mix,
+            .presentation = {.allow_player_controls = controls, .order = order},
+            .completion = std::nullopt}}));
+        return id;
+    };
+    const auto play = [&](auto&&... arguments) {
+        const auto id = accept(std::forward<decltype(arguments)>(arguments)...);
+        REQUIRE(fixture.executor.run_until_idle(32));
+        REQUIRE(bridge.flush().diagnostics.empty());
+        REQUIRE(host.position_ms(id).has_value());
+        return Movie{id, fake->next_voice - 1};
+    };
+    const auto live = [&](const Movie& movie) { return host.position_ms(movie.id).has_value(); };
+    const auto paused = [&] {
+        CHECK(fake->paused_voices[music] == fake->paused_voices[ambience]);
+        return fake->paused_voices[music];
+    };
+    const auto stacking = [&] {
+        std::vector<core::PresentationOperationId> ids;
+        for (const auto& frame : host.render_frames())
+            ids.push_back(frame.operation);
+        return ids;
+    };
+
+    SECTION("the same Video Asset plays twice with separate voices, volumes, positions and seeks")
+    {
+        const auto first = play(10, "movie-av", session_owner, Mix::Continue, 0, true, 1.0);
+        const auto second = play(11, "movie-av", scene_owner, Mix::Continue, 0, true, 0.25);
+        REQUIRE(first.voice != second.voice);
+        CHECK(fake->volumes[second.voice] == Catch::Approx(fake->volumes[first.voice] * 0.25F));
+
+        fake->positions_ms[first.voice] = 200.0;
+        fake->positions_ms[second.voice] = 50.0;
+        host.advance(50.0, false);
+        CHECK(host.position_ms(first.id) == Catch::Approx(200.0));
+        CHECK(host.position_ms(second.id) == Catch::Approx(50.0));
+
+        const auto first_volume = fake->volumes[first.voice];
+        host.set_volume(second.id, 0.5F);
+        CHECK(host.volume(first.id) == Catch::Approx(1.0F));
+        CHECK(fake->volumes[first.voice] == first_volume);
+        CHECK(fake->volumes[second.voice] == Catch::Approx(first_volume * 0.5F));
+
+        host.seek(first.id, 400.0);
+        host.seek(second.id, 100.0);
+        host.advance(0.0, false);
+        REQUIRE(fake->seek_requests.size() == 2);
+        // The runtime audio poll runs first on a real frame and must not swallow movie outcomes.
+        for (const auto& request : fake->seek_requests)
+            fake->seek_outcomes.push_back(
+                {request.generation, request.voice, AudioSeekStatus::Applied});
+        (void)bridge.flush();
+        fake->positions_ms[first.voice] = 430.0;
+        fake->positions_ms[second.voice] = 130.0;
+        host.advance(30.0, false);
+        CHECK(host.position_ms(first.id) == Catch::Approx(430.0));
+        CHECK(host.position_ms(second.id) == Catch::Approx(130.0));
+        // Losing an outcome would strand its movie on the gameplay clock.
+        CHECK(host.master_clock(first.id) == core::CinematicMasterClock::Audio);
+        CHECK(host.master_clock(second.id) == core::CinematicMasterClock::Audio);
+
+        host.set_muted(second.id, true);
+        host.advance(0.0, false);
+        CHECK(host.muted(first.id) == false);
+        CHECK(fake->volumes[first.voice] == first_volume);
+        CHECK(fake->volumes[second.voice] == 0.0F);
+
+        fake->positions_ms[first.voice] = 500.0;
+        host.advance(70.0, false);
+        CHECK_FALSE(live(first));
+        CHECK(live(second));
+        CHECK(fake->active[second.voice]);
+    }
+
+    SECTION("order stacks movies and equal orders put the later start in front")
+    {
+        const auto front = play(10, "movie-av", session_owner, Mix::Continue, 5);
+        const auto back = play(11, "movie-silent", session_owner, Mix::Continue, -3);
+        const auto middle = play(12, "movie-av", session_owner, Mix::Continue, 0);
+        const auto tied = play(13, "movie-silent", session_owner, Mix::Continue, 0);
+        CHECK(stacking() == std::vector{back.id, middle.id, tied.id, front.id});
+        CHECK(host.active_render_frame()->operation == front.id);
+    }
+
+    SECTION("a skip addresses only the foremost interactive movie")
+    {
+        using Disposition = core::PresentationFastForwardDisposition;
+        const auto interactive = play(10, "movie-av", session_owner, Mix::Pause, 0);
+        const auto refusing =
+            play(11, "movie-silent", session_owner, Mix::Duck, 1, true, 1.0, false);
+        const auto background = play(12, "movie-av", session_owner, Mix::Duck, 9, false);
+
+        CHECK(bridge.cinematic_claims_skip());
+        CHECK(bridge.fast_forward_one().disposition == Disposition::StoppedAtNonSkippableOperation);
+        CHECK(live(interactive));
+        CHECK(live(refusing));
+        CHECK(live(background));
+
+        host.cancel_operation(refusing.id);
+        (void)bridge.flush();
+        CHECK(bridge.fast_forward_one().disposition == Disposition::CompletedSkippableOperation);
+        CHECK_FALSE(live(interactive));
+        CHECK(live(background));
+        CHECK_FALSE(paused());
+        CHECK(fixture.runtime_audio.cinematic_music_ambience_ducked());
+        CHECK_FALSE(bridge.cinematic_claims_skip());
+    }
+
+    SECTION("mix holds release one at a time in any order")
+    {
+        const bool reversed = GENERATE(false, true);
+        std::vector<Movie> movies{play(10, "movie-av", session_owner, Mix::Pause, 0),
+                                  play(11, "movie-silent", session_owner, Mix::Duck, 0),
+                                  play(12, "movie-av", session_owner, Mix::Pause, 0)};
+        CHECK(paused());
+        if (reversed)
+            std::ranges::reverse(movies);
+        // One ending of each kind: cancellation, natural completion and a deliberate stop.
+        host.cancel_operation(movies[0].id);
+        (void)bridge.flush();
+        CHECK(paused());
+        host.cancel_operation(movies[1].id,
+                              core::Diagnostic{.code = "test.failed", .message = "media failed"});
+        (void)bridge.flush();
+        CHECK(paused());
+        CHECK_FALSE(fixture.runtime_audio.cinematic_music_ambience_ducked());
+        fake->positions_ms[movies[2].voice] = 500.0;
+        host.advance(500.0, false);
+        CHECK_FALSE(host.active());
+        CHECK_FALSE(paused());
+    }
+
+    SECTION("a duck outlasts the pause that covered it")
+    {
+        const auto ducking = play(10, "movie-silent", session_owner, Mix::Duck, 0);
+        const auto pausing = play(11, "movie-av", session_owner, Mix::Pause, 0);
+        CHECK(paused());
+        host.cancel_operation(pausing.id);
+        CHECK_FALSE(paused());
+        CHECK(fixture.runtime_audio.cinematic_music_ambience_ducked());
+        host.cancel_operation(ducking.id);
+        CHECK_FALSE(fixture.runtime_audio.cinematic_music_ambience_ducked());
+    }
+
+    SECTION("owner expiry stops only its own movies")
+    {
+        const auto kept = play(10, "movie-av", session_owner, Mix::Duck, 0);
+        const auto ended = play(11, "movie-av", scene_owner, Mix::Pause, 1);
+        fake->positions_ms[kept.voice] = 150.0;
+        host.advance(150.0, false);
+        (void)publish({session_owner});
+        CHECK_FALSE(live(ended));
+        CHECK_FALSE(fake->active[ended.voice]);
+        CHECK(live(kept));
+        CHECK(fake->active[kept.voice]);
+        CHECK(host.position_ms(kept.id) == Catch::Approx(150.0));
+        CHECK_FALSE(paused());
+        CHECK(fixture.runtime_audio.cinematic_music_ambience_ducked());
+    }
+
+    SECTION("a movie whose owner ended before its media was ready never plays")
+    {
+        // A Scene can end in the same transaction that starts the movie, or while it prepares.
+        const bool same_transaction = GENERATE(false, true);
+        if (same_transaction)
+            snapshot.active_audio_owners = {session_owner};
+        const auto id = accept(10, "movie-av", scene_owner, Mix::Pause, 0);
+        if (!same_transaction)
+            (void)publish({session_owner});
+        REQUIRE(fixture.executor.run_until_idle(32));
+        (void)bridge.flush();
+        CHECK_FALSE(host.position_ms(id).has_value());
+        CHECK_FALSE(paused());
+        CHECK_FALSE(bridge.cinematic_claims_skip());
+    }
 }
 
 TEST_CASE("headless miniaudio backend reports accurate voice_position_ms across playback, pause, "
@@ -3542,6 +3795,7 @@ TEST_CASE("CinematicVideoPlaybackHost syncs subtitles through pause, fallback, a
         core::ScenePresentationOwner{flow_owner, core::SceneId::create("opening").value()}};
     core::RuntimePresentationSnapshot initial;
     initial.revision = core::PresentationSnapshotRevision::from_number(1);
+    initial.active_audio_owners = {scene_owner};
     REQUIRE(bridge.reconcile_snapshot(initial));
     REQUIRE(executor.run_until_idle(32));
     REQUIRE(bridge.flush().diagnostics.empty());
@@ -3761,6 +4015,7 @@ TEST_CASE("CinematicVideoPlaybackHost coordinates picture, audio, subtitles, fra
         core::ScenePresentationOwner{flow_owner, core::SceneId::create("opening").value()}};
     core::RuntimePresentationSnapshot initial;
     initial.revision = core::PresentationSnapshotRevision::from_number(1);
+    initial.active_audio_owners = {scene_owner};
     REQUIRE(bridge.reconcile_snapshot(initial));
     REQUIRE(executor.run_until_idle(32));
     REQUIRE(bridge.flush().diagnostics.empty());
@@ -4086,6 +4341,7 @@ TEST_CASE("placeholder cinematic matches authored timing and upgrades mid-playba
         core::ScenePresentationOwner{flow_owner, core::SceneId::create("opening").value()}};
     core::RuntimePresentationSnapshot initial;
     initial.revision = core::PresentationSnapshotRevision::from_number(1);
+    initial.active_audio_owners = {scene_owner};
     REQUIRE(bridge.reconcile_snapshot(initial));
     REQUIRE(executor.run_until_idle(32));
     REQUIRE(bridge.flush().diagnostics.empty());

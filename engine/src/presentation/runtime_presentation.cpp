@@ -2556,14 +2556,19 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         result.publication.active_audio_owners.push_back(*room_owner);
         result.publication.active_audio_owners.push_back(RoomPresentationOwner{room_owner->room});
     }
-    for (const auto& frame : state.flow_stack()) {
-        if (const auto* scene = std::get_if<SceneFrame>(&frame))
-            result.publication.active_audio_owners.push_back(
-                ScenePresentationOwner{scene->frame_id, scene->scene});
-        else if (const auto* dialogue = std::get_if<DialogueFrame>(&frame))
-            result.publication.active_audio_owners.push_back(
-                DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue});
-    }
+    const auto append_flow_owners = [&](const auto& flow_stack) {
+        for (const auto& frame : flow_stack) {
+            if (const auto* scene = std::get_if<SceneFrame>(&frame))
+                result.publication.active_audio_owners.push_back(
+                    ScenePresentationOwner{scene->frame_id, scene->scene});
+            else if (const auto* dialogue = std::get_if<DialogueFrame>(&frame))
+                result.publication.active_audio_owners.push_back(
+                    DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue});
+        }
+    };
+    append_flow_owners(state.flow_stack());
+    for (const auto& detached : state.detached_flow_executions())
+        append_flow_owners(detached.context.flow_stack);
     std::sort(result.publication.active_audio_owners.begin(),
               result.publication.active_audio_owners.end());
     result.publication.active_audio_owners.erase(

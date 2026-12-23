@@ -718,10 +718,17 @@ void RuntimeAudioAdapter::fail_seek(const LiveSeek& seek)
 void RuntimeAudioAdapter::poll_seek_outcomes()
 {
     for (const auto& outcome : m_audio.take_seek_outcomes())
-        if (!accept_seek_outcome(outcome) && m_retained_predecessor)
-            (void)m_retained_predecessor->accept_seek_outcome(outcome);
+        if (!accept_seek_outcome(outcome) &&
+            !(m_retained_predecessor && m_retained_predecessor->accept_seek_outcome(outcome)))
+            m_unclaimed_seek_outcomes.push_back(outcome);
     std::erase_if(m_live_seeks,
                   [&](const auto& seek) { return !m_audio.track_active(seek.track); });
+}
+
+std::vector<AudioSeekOutcome> RuntimeAudioAdapter::take_unclaimed_seek_outcomes()
+{
+    poll_seek_outcomes();
+    return std::exchange(m_unclaimed_seek_outcomes, {});
 }
 
 bool RuntimeAudioAdapter::accept_seek_outcome(const AudioSeekOutcome& outcome)

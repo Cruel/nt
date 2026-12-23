@@ -740,13 +740,14 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
 void CinematicVideoPlaybackHost::advance(double gameplay_dt_ms, bool gameplay_paused)
 {
     m_runtime_audio.advance_cinematic_ducking(gameplay_paused ? 0.0 : gameplay_dt_ms);
+    // Taken even without a movie, so outcomes for ended movies cannot pile up.
+    const auto seek_outcomes = m_runtime_audio.take_unclaimed_seek_outcomes();
     if (m_instances.empty())
         return;
 
-    const auto seek_outcomes = m_audio.take_seek_outcomes();
     for (const auto& outcome : seek_outcomes) {
         for (auto& instance : m_instances) {
-            if (instance.pending_seek_generation != 0 &&
+            if (instance.pending_seek_generation != 0 && instance.audio_voice == outcome.voice &&
                 instance.pending_seek_generation == outcome.generation) {
                 instance.pending_seek_generation = 0;
                 instance.audio_voice.reset();

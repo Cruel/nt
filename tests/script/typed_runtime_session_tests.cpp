@@ -6158,6 +6158,10 @@ TEST_CASE("detached Scene duration work is non-awaited and advances beside foreg
     CHECK_FALSE(
         std::get<core::ViewportOutput>(detached_stage->outputs.front().target).admits_input);
     CHECK(detached_stage->stage.text() == "room:start:default");
+    // Work the detached invocation starts must outlive the next publication.
+    REQUIRE_FALSE(fixture.presentation.reconciled_snapshots.empty());
+    CHECK(std::ranges::count(fixture.presentation.reconciled_snapshots.back().active_audio_owners,
+                             detached_stage->key.owner) == 1);
     const auto foreground =
         std::ranges::find_if(started.publication->stages->stages, [](const auto& stage) {
             const auto* owner = std::get_if<core::ScenePresentationOwner>(&stage.key.owner);

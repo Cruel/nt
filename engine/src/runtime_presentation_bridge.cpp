@@ -373,6 +373,9 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
         return result;
     }
     if (m_cinematic_host) {
+        // Media preparation can outlast the owner, so a movie may start with nobody left to own it.
+        if (m_published_snapshot)
+            m_cinematic_host->cancel_inactive_owners(m_published_snapshot->active_audio_owners);
         auto facts = m_cinematic_host->take_acknowledgements();
         m_backend_facts.insert(m_backend_facts.end(), std::make_move_iterator(facts.begin()),
                                std::make_move_iterator(facts.end()));
