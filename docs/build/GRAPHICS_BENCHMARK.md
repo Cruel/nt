@@ -90,7 +90,9 @@ also records where the time goes, which adds overhead. Use it to explain a Clean
 ### Compare two versions
 
 1. Use the same device, resolution, VSync, options and Release build for both, and keep the machine idle.
-2. Run each with `--profile clean --repeats 3` or more, and keep both reports.
+2. Run each with `--profile clean --repeats 3` or more, and keep both reports. If the comparison needs a new
+   benchmark option, commit the option first and measure the old version with it: reports with different
+   settings do not match, and reports without the option are rejected.
 3. Open both in the Results tab. It shows the differences in mean, p50, p95 and p99, and warns when the
    conditions differ or the results vary too much.
 4. Use a Diagnostic run of both to find the cause.
@@ -136,13 +138,16 @@ workloads really draw the same thing. CPU, asset, empty, video and Project workl
 
 ### Add an option to a workload
 
+The files are in `apps/benchmark/` unless a path is given.
+
 1. Add the field and its limits in `benchmark_options.hpp` and `.cpp`. Reset it in
    `reference_scenario_options()`, so that switching workloads and Quick Suite ignore it.
 2. Write and read it in `benchmark_report.cpp`. The configuration must match exactly, so update every
    `apps/benchmark/*.json` that uses it.
 3. Add the control to `benchmark_dashboard.cpp`, and the URL parameter to `scripts/run-benchmark-web.sh` and
    `web/benchmark_shell.html`.
-4. Extend the options and report tests.
+4. Extend the options and report tests, and describe the option in
+   [benchmark workloads](GRAPHICS_BENCHMARK_WORKLOADS.md).
 
 ### Add a workload
 

@@ -65,9 +65,11 @@ lists the stations and what to check in each, and feeds the in-game menu.
    [ownership table](NATIVE_TEST_CONSOLIDATION.md#who-owns-which-contract).
 2. Add the case to the file for that area. For a new file, add it to a program in `tests/CMakeLists.txt`
    that already links the needed library.
-3. Build that program and run it.
+3. Build that program and run it. Cases in the main programs run in Quick; the few others are in Regression.
 
 ### Add a CLI test
+
+These scripts test the CLI itself. To check a game rule through the CLI, use an authored Test in Feature Lab.
 
 1. Extend the script in `tests/native_cli/` that owns the contract, or add one.
 2. Register a new script with `add_test()` in `tools/editor_tool/CMakeLists.txt`.
@@ -84,10 +86,13 @@ Add `<name>.test.ts`, or `.test.tsx` when it renders components, to `editor/src/
 2. Add or extend a station, its catalog entry and its authored Test.
 3. Follow the [Feature Lab README](../../tests/projects/feature-lab/README.md), including the model download.
 4. Run `node tools/feature-lab/validate.mjs --project tests/projects/feature-lab`, then the authored Test.
+5. The Test does not judge the picture. Look at the station in the editor's preview too.
 
 ### Other changes
 
-- A benchmark workload: [benchmark steps](GRAPHICS_BENCHMARK.md#add-a-workload)
+- A benchmark: [a new option](GRAPHICS_BENCHMARK.md#add-an-option-to-a-workload),
+  [a new workload](GRAPHICS_BENCHMARK.md#add-a-workload) or
+  [comparing two versions](GRAPHICS_BENCHMARK.md#compare-two-versions)
 - A 3D model for tests: [model corpus](../../tests/assets/README.md)
 - The public examples commit: [move the pin](DEVELOPMENT_EXAMPLES.md#move-the-pin)
 - A tier, or an expensive test: [test rules](NATIVE_TEST_CONSOLIDATION.md#rules)
@@ -123,5 +128,5 @@ Add `<name>.test.ts`, or `.test.tsx` when it renders components, to `editor/src/
 - [Benchmark](GRAPHICS_BENCHMARK.md), [its workloads](GRAPHICS_BENCHMARK_WORKLOADS.md) and
   [CLI benchmark](CLI_BENCHMARK.md)
 - [Public examples](DEVELOPMENT_EXAMPLES.md): how the Website's games are checked
-- [CLI test scripts](../../tests/native_cli/README.md): what each one covers
+- [CLI test scripts](../../tests/native_cli/README.md): what many of them cover
 - [Domain documents](../agents/domain.md) and [issue tracker](../agents/issue-tracker.md): agent rules for planning

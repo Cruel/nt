@@ -10,7 +10,7 @@ adding, moving or removing an expensive test, or when choosing a tier. Commands 
 
 | Tier | Contents | Aim |
 | --- | --- | --- |
-| Quick | The Catch2 programs in `QUICK_EXECUTABLES` | Under 60 seconds |
+| Quick | The main C++ test programs, listed in `QUICK_EXECUTABLES` | Under 60 seconds |
 | Regression | Quick, plus everything else that is not certification | Under 5 more minutes |
 | Certification | The six names in `LOCAL_CERTIFICATION` | Run against an optimized CLI |
 
