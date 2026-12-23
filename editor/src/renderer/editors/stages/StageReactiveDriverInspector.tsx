@@ -161,6 +161,10 @@ export function StageReactiveDriverInspector({
                   {t('reactiveDrivers.property')}
                 </span>
                 <Select
+                  items={properties.map((value) => ({
+                    value,
+                    label: t(`reactiveDrivers.${value}`),
+                  }))}
                   value={driver.property}
                   disabled={disabled}
                   onValueChange={(property) => {
@@ -198,6 +202,10 @@ export function StageReactiveDriverInspector({
                     {t('reactiveDrivers.parameter')}
                   </span>
                   <Select
+                    items={[...new Set([driver.parameter, ...parameters])].map((value) => ({
+                      value,
+                      label: value,
+                    }))}
                     value={driver.parameter}
                     disabled={disabled}
                     onValueChange={(parameter) => {
@@ -227,6 +235,10 @@ export function StageReactiveDriverInspector({
                     {t('reactiveDrivers.source')}
                   </span>
                   <Select
+                    items={(['auto', 'voice', 'text'] as const).map((value) => ({
+                      value,
+                      label: t(`reactiveDrivers.${value}`),
+                    }))}
                     value={driver.source ?? 'auto'}
                     disabled={disabled}
                     onValueChange={(source) => {
@@ -254,6 +266,10 @@ export function StageReactiveDriverInspector({
                     {t('reactiveDrivers.clock')}
                   </span>
                   <Select
+                    items={[
+                      { value: 'gameplay' as const, label: t('reactiveDrivers.gameplay') },
+                      { value: 'unscaled' as const, label: t('reactiveDrivers.unscaled') },
+                    ]}
                     value={driver.clock ?? 'gameplay'}
                     disabled={disabled}
                     onValueChange={(clock) => {
@@ -279,6 +295,16 @@ export function StageReactiveDriverInspector({
                   {t('reactiveDrivers.speaker')}
                 </span>
                 <Select
+                  items={[
+                    { value: '__any__', label: t('reactiveDrivers.anySpeaker') },
+                    ...(driver.speaker && !project.characters[driver.speaker]
+                      ? [{ value: driver.speaker, label: driver.speaker }]
+                      : []),
+                    ...Object.values(project.characters).map(({ id, label }) => ({
+                      value: id,
+                      label,
+                    })),
+                  ]}
                   value={driver.speaker ?? '__any__'}
                   disabled={disabled}
                   onValueChange={(speaker) => {

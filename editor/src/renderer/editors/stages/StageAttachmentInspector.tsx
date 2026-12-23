@@ -64,6 +64,7 @@ function ImageField({
     <div className="space-y-1">
       <span className="block text-[11px] text-muted-foreground">{label}</span>
       <Select
+        items={images.map(({ id, label }) => ({ value: id, label }))}
         value={value ?? null}
         placeholderItem={t('stageAttachments.noMask')}
         disabled={disabled}
@@ -215,6 +216,19 @@ export function StageAttachmentInspector({
                         {t('stageAttachments.shape')}
                       </span>
                       <Select
+                        items={[
+                          { value: 'bounds', label: t('stageAttachments.bounds') },
+                          {
+                            value: 'rect',
+                            label: t(
+                              world ? 'stageAttachments.plane' : 'stageAttachments.rectangle',
+                            ),
+                          },
+                          ...(world ? [{ value: 'box', label: t('stageAttachments.box') }] : []),
+                          ...(['bounds', 'rect', 'box'].includes(region.shape)
+                            ? []
+                            : [{ value: region.shape, label: region.shape }]),
+                        ]}
                         value={region.shape}
                         disabled={shapeLocked}
                         onValueChange={(next) => {
@@ -350,6 +364,14 @@ export function StageAttachmentInspector({
                   {t('stageAttachments.shape')}
                 </span>
                 <Select
+                  items={
+                    world
+                      ? [
+                          { value: 'world-plane', label: t('stageAttachments.dropPlane') },
+                          { value: 'world-slots', label: t('stageAttachments.dropSlots') },
+                        ]
+                      : [{ value: 'canvas-region', label: t('stageAttachments.dropCanvas') }]
+                  }
                   value={drop.kind}
                   disabled={disabled}
                   onValueChange={(next) => {
@@ -472,6 +494,10 @@ export function StageAttachmentInspector({
                               {t('stageAttachments.slotAnchor')}
                             </span>
                             <Select
+                              items={[
+                                currentPath,
+                                ...availablePaths.map((path) => path.join('/')),
+                              ].map((value) => ({ value, label: value }))}
                               disabled={disabled || slot.anchor.compositionInstances.length > 0}
                               value={currentPath}
                               onValueChange={(next) => {

@@ -94,6 +94,10 @@ function Selector({
     <div className="space-y-1">
       <span className="block text-[11px] text-muted-foreground">{label}</span>
       <Select
+        items={[
+          ...(hasUnknown ? [{ value, label: value }] : []),
+          ...options.map(({ key, label }) => ({ value: key, label })),
+        ]}
         value={value || null}
         placeholderItem={empty}
         disabled={disabled}
@@ -580,6 +584,10 @@ export function StageModelInspector({
                     {t('stageModel.rootMode')}
                   </span>
                   <Select
+                    items={[
+                      { value: 'model-owned', label: t('stageModel.modelOwned') },
+                      { value: 'stage-owned', label: t('stageModel.stageOwned') },
+                    ]}
                     disabled={!writable}
                     value={model.rootTransformMode ?? 'model-owned'}
                     onValueChange={(next) => {
@@ -917,6 +925,10 @@ export function StageModelInspector({
                       {t('stageModel.overrideMode')}
                     </span>
                     <Select
+                      items={[
+                        { value: 'replace', label: 'replace' },
+                        { value: 'additive', label: 'additive' },
+                      ]}
                       disabled={!nodeWritable}
                       value={mode}
                       onValueChange={(next) => {
@@ -1153,6 +1165,10 @@ export function StageModelInspector({
                             {t('lighting.alphaMode')}
                           </span>
                           <Select
+                            items={(['opaque', 'mask', 'blend'] as const).map((value) => ({
+                              value,
+                              label: t(`lighting.${value}`),
+                            }))}
                             value={override?.alphaMode ?? null}
                             placeholderItem={`${t('lighting.inherit')} (${inheritedAlpha})`}
                             disabled={!writable}
@@ -1217,6 +1233,10 @@ export function StageModelInspector({
                           {t('lighting.doubleSided')}
                         </span>
                         <Select
+                          items={[
+                            { value: 'true', label: t('lighting.yes') },
+                            { value: 'false', label: t('lighting.no') },
+                          ]}
                           value={
                             override?.doubleSided === undefined
                               ? null
