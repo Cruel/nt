@@ -43,6 +43,7 @@ In `editor/src/renderer/`:
 - `workbench/workbench-model.ts`, `workbench-store.ts`: tabs, groups and splits
 - `workbench/workbench-navigation.ts`: links to a tab and a place in it
 - `workbench/bottom-panel-store.ts`, `BottomPanel.tsx`: panels and when they are available
+- `components/app-sidebar.tsx`: left sidebar, which holds the [Project Explorer](project/PROJECT_EXPLORER.md)
 - `editors/<record>/`: record editors. Stage, Composition and Motion Track are in `editors/stages/`
 - `components/ui/`: basic controls
 - `components/`: larger shared controls, such as Properties, Conditions and Gameplay Commands
@@ -83,6 +84,8 @@ label to every locale.
 - A shortcut: [Hotkeys](HOTKEYS.md#add-a-command)
 - A Project setting: [Project Settings](project/PROJECT_SETTINGS.md#add-a-setting)
 - An editor preference: `stores/preferences-store.ts`, then `routes/settings.tsx`
+- Interface state remembered for each Project on this computer: its schema in
+  `editor/src/shared/project-schema/editor-project-state.ts`, then `workbench/project-editor-state.ts`, which collects it
 
 ## Rules
 

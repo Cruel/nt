@@ -28,6 +28,7 @@ the command works in the Terminal, and whether the user can rebind it. Labels an
    - A `viewport.*` command also needs its action in `editors/stages/StageEditor.tsx`, and its ID in the lists of
      `StageViewportInputSurface.tsx`, `editor/src/shared/preview-protocol.ts` (`StageViewportShortcutEvent` and its
      check) and `web/widget.html`. Follow `viewport.toggleCameraPreview`.
+   - Viewport toggles that already have a button, such as the grid, are in `editors/stages/StageViewportToolbar.tsx`.
 3. Show its key with `useCommandHotkeyLabel()`, never with a fixed label.
 4. Test it in `editor-hotkeys.test.ts` and `editor-hotkey-dispatcher.test.tsx`.
 
