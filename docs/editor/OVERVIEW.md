@@ -55,12 +55,8 @@ Deep links and diagnostic navigation are currently described by `AGENT_GUIDE.md`
 
 ## Preview and Test Playback
 
-- `docs/editor/preview/ENGINE_PREVIEW_COMMUNICATION.md` — preview iframe protocol, MessageChannel handshake, IPC, security, commands, events, and preview-managed authoring surfaces.
-- `docs/editor/preview/PREVIEW_AND_TEST_PLAYBACK.md` — current preview and authoring-test playback direction.
-- `docs/editor/preview/AUTHORING_WEBGL_RENDERER.md` — shared workbench-group WebGL2 authority, ordered authoring scene work, GPU caches, lifecycle, and recovery.
-- `docs/editor/preview/MATERIAL_PREVIEW_RENDERER.md` — lightweight Project resources and Material-preview adapter behavior, representative harnesses, and Material-specific failures.
-- `docs/editor/preview/ASSET_PROFILER.md` — what the Asset Performance panel records, its history limits,
-  memory figures and transport.
+- [Preview, Play and Debugging](preview/OVERVIEW.md) is the guide for Play, focused previews, viewport editing,
+  Material previews and debugging tools. It links to the references.
 - `docs/runtime/OVERVIEW.md` — runtime/package/test recorder context that editor preview work must align with.
 - `docs/engine/TEST.md` — authoring test editor and playback integration.
 

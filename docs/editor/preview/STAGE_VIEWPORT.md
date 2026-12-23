@@ -1,5 +1,7 @@
 # Stage Viewport
 
+<!-- not-in-repo: scripts/certify-stage-transform-delta.cjs -->
+
 How the editor selects, moves and frames things in a Stage, Composition or inline Room Stage. The engine draws
 the handles and works out what the pointer hit. The editor turns a finished gesture into one undoable edit.
 
@@ -131,7 +133,7 @@ its own editor to change it.
   `builtin-viewport-*.test.ts` and `.tsx`, and `motion-track-timeline.test.tsx`.
   `motion-track-native-roundtrip.test.tsx` needs `NOVELTEA_CLI_PATH` and `NOVELTEA_AUTHORING_NODE_ADDON`.
 
-These scripts run the real Web preview in Electron. Build it first with `pnpm -C editor run engine:preview:build`:
+These scripts, in `editor/scripts/`, run the real Web preview in Electron. Build it first with `pnpm -C editor run engine:preview:build`:
 
 ```sh
 xvfb-run -a pnpm -C editor exec electron scripts/certify-stage-transform-delta.cjs

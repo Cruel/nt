@@ -1,5 +1,7 @@
 # Developer Debugging
 
+<!-- not-in-repo: build/ -->
+
 Developer builds collect debugging information in the engine. The Dear ImGui overlay, the Play inspector, the
 editor's Console and Trace panes, the RmlUi Debugger controls and exported debug reports all show the same
 data. None of them may keep its own copy of runtime state, its own input log or its own way to change the game.

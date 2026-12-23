@@ -125,7 +125,7 @@ decoding is refused, the loop can still be edited as numbers.
 ## Preview staging
 
 A focused preview receives only the Assets and shader outputs it uses. They are checked and published as
-described in [preview communication](../editor/preview/ENGINE_PREVIEW_COMMUNICATION.md). Font entries keep both
+described in [focused previews](../editor/preview/FOCUSED_PREVIEWS.md). Font entries keep both
 the Asset ID and the staged path, so a preview can use a font without published font settings.
 
 ## Where the code is
