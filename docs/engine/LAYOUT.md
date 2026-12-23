@@ -47,7 +47,7 @@ plane, input, pause or order.
 List every image, font, style sheet, template, Material, script and data Asset the Layout uses. Previews,
 packages and prefetch read only this list. They never discover files by reading RML.
 
-- Scripts are paths such as `scripts/ui/menu.lua`. Data must be a JSON Asset, read with
+- Scripts are paths under the Project's `scripts/` folder. Data must be a JSON Asset, read with
   `Data.load(assetId)`. Everything else is an Asset or Material reference.
 - Records that only Lua names go in `script.additionalDependencies`.
 - URLs in RML and RCSS use [`project|/` and `system|/`](../ui/RMLUI_RUNTIME_UI.md#asset-urls).
