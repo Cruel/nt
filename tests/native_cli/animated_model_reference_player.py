@@ -281,7 +281,9 @@ def verify_crossfade(player, config):
 
     restored = capture(player, config, "crossfade-restore", [
         (10, "navigate:six-axis"), (40, "key:f"), (70, "key:g"),
-        (85, "observe-models"), (85, "save"), (95, "load"),
+        # Pausing captures a checkpoint of exactly this state; a manual save alone would
+        # write the retained one, whose clip time can be up to a second older.
+        (84, "pause"), (85, "observe-models"), (85, "save"), (95, "load"),
         (95, "observe-models")], 97)
     t = phase(restored[85])
     # Only the settled incoming cubic/Slide writers survive Save/Load.
@@ -575,7 +577,10 @@ def run(cli, player, directory):
         mark(f"pause-{ms}", log=f"pause-{ms}.log")
 
         durable = capture_run(f"save-load-rollback-{ms}", enter + [
-            (frame, "observe-models"), (frame, "save"), (frame + 8, "observe-models"),
+            # A manual save writes the retained checkpoint, which coalesces clip time to
+            # one-second steps. Pausing captures exactly the observed state; save a frame later.
+            (frame, "pause"), (frame, "observe-models"), (frame + 1, "save"),
+            (frame + 1, "resume"), (frame + 8, "observe-models"),
             (frame + 10, "load"), (frame + 10, "observe-models"),
             (frame + 12, "navigate:rest"), (frame + 18, "observe-models"),
             (frame + 20, "rollback"), (frame + 20, "observe-models")], frame + 22)
