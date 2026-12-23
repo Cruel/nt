@@ -56,6 +56,7 @@ Video:
 
 - `engine/src/media/`: VP9 and alpha decoding, hardware decoders
 - `engine/src/cinematic_video_host.cpp`: movies with sound
+- Timing, upload and drawing are listed in [Prepared video playback](NATIVE_VIDEO.md#where-the-code-is)
 
 Preparation and packages:
 
@@ -83,9 +84,12 @@ Preparation and packages:
 
 ### Support another file extension
 
-Change `authoring-assets.ts` (`editor/src/shared/project-schema/`) and `kind()` in
-`tools/editor_tool/tooling_native_project_asset.cpp` together. Then update the import checks and MIME types in
-`editor/src/main/services/`, and check that the engine or FFmpeg can read it.
+1. Make sure players can decode it. Import checks sound and video with FFmpeg, which players do not have. See
+   [the audio formats](LOADING_AND_RESIDENCY.md#audio).
+2. Change `authoring-assets.ts` (`editor/src/shared/project-schema/`) and `kind()` in
+   `tools/editor_tool/tooling_native_project_asset.cpp` together.
+3. Update the MIME types and signatures in `asset-import-service.ts`, `project-asset-audit-service.ts` and
+   `project-original-asset-service.ts` (`editor/src/main/services/`).
 
 ### Change an audio filter, or add one
 

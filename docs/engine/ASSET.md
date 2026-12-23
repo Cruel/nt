@@ -32,7 +32,8 @@ Folders are only a convention. A file in another folder still works.
 only the base level. A Material keeps its own repeat setting, but uses the image's filter.
 
 **Audio** can have an `audioLoop` range in whole milliseconds. Without it there is no custom loop. Validation
-compares it with the stored length and never decodes the file. Replacing the file keeps it.
+compares it with the stored length and never decodes the file. Replacing the file keeps it. Use WAV, FLAC or MP3:
+import accepts more, but [players cannot decode it](../assets/LOADING_AND_RESIDENCY.md#audio).
 
 **Data** files are read from Lua with [`Data.load`](../runtime/LUA_BINDING_REFERENCE.md#json-data).
 
