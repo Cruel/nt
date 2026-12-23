@@ -1,7 +1,7 @@
-# Player Profile Persistence
+# Player Profiles and Settings
 
-The player profile persistence foundation (#759) separates cross-playthrough
-progression and user settings from session checkpoints and Save Contracts.
+Player profiles keep progress and preferences that outlive one playthrough, such as unlocks, seen text
+and volume. They are separate from save slots and the Save Contract.
 Its domain types live in `noveltea_domain`, text codecs in `noveltea_content`,
 and storage and repository coordination in `noveltea_runtime`.
 
@@ -130,14 +130,43 @@ Session replacement, Playback-control and Shell commands must be requested
 separately from profile mutations. Shell, static and preview Layout contexts
 remain read-only; busy runtime callbacks cannot borrow profile write authority.
 
+## Runtime user settings
+
+`settings.json` holds the player's `RuntimeUserSettings`. They never enter a gameplay save. The strict
+codec is `engine/src/core/runtime_user_settings_codec.cpp`: every field is required and unknown fields
+are rejected. The fields cover UI and text scale, five volumes, text reveal, auto-advance and skip,
+touch gestures, subtitles, text and voice language, and input bindings.
+
+- **Loading:** invalid or unreadable settings are backed up, reported and replaced with defaults. If
+  the backup fails, the original file is left alone until the player saves settings.
+- **Scales** are limited by the Project's accessibility policy. A disabled scale is `1.0`.
+- **Text language:** a new profile uses the Project default. A stored language is used if the Project
+  still supports it and the host did not choose one.
+- **Changes** are checked, saved, then applied. A failed save changes nothing.
+- A rejected Project replacement restores the earlier settings with the earlier game.
+
+### Input bindings
+
+Engine and Project defaults come from the Input Action catalog in
+`engine/include/noveltea/core/input_actions.hpp`. Settings store only the player's changes.
+
+- A missing or null device uses the default. An empty list unbinds it. A list holds at most two keys.
+- Assigning a key removes it from other actions whose input context overlaps. Controller actions may
+  share keys with actions used only in visual-novel mode.
+- Cancel, Pause Menu and UI Confirm must keep a keyboard key and a gamepad button. A change that would
+  remove the last one is rejected.
+- Wheel input cannot be used for those actions, held Skip or custom Controller actions. F10 is reserved
+  for developer tools.
+- Bindings for actions that no longer exist are dropped. Bindings that break the current rules are
+  reset to defaults without losing other settings.
+
 ## Browser persistence
 
 Successful player save-slot writes mark the IDBFS mount dirty. The bridge
 coalesces writes into asynchronous outbound syncs, acknowledges the synced
 generation, and schedules a follow-up when newer writes arrived during sync.
 Failure retains dirty state, reports a structured diagnostic, and permits
-retry on subsequent writes or an explicit flush. Profile and settings store
-observers use the same boundary once wired into the player host.
+retry on subsequent writes or an explicit flush. The profile and settings stores use the same bridge.
 
 ## Runtime transaction ownership
 
@@ -157,7 +186,7 @@ mutations isolated from live progression. Ending replay restores the
 previous live profile. Accepted writes that fail durable persistence remain
 authoritative and report a warning, leaving the repository pending retry.
 
-Seen credit now follows successful semantic Continue and Fast Forward
+Seen credit follows successful semantic Continue and Fast Forward
 operations on blocked text and successful Choice selection, not initial
 text publication or reveal-progress updates. Dialogue Continue additionally
 checks the final authored page. Scene pagination remains a presentation
@@ -179,10 +208,9 @@ shares one identity among items with the same key within the same record
 kind and ID; it cannot collide with another Scene or Dialogue. Setting
 `seenTracking: never` overrides even an explicit key. Without an override,
 the runtime uses the immutable authored composite identity. Retained
-Dialogue Window entries carry the same fields for the live seen projection
-owned by #764.
+Dialogue Window entries carry the same fields.
 
-## Integration status
+## Host integration
 
 The packaged player binds a filesystem-backed repository beneath its
 platform writable root (including the mounted Web IDBFS root).
@@ -265,10 +293,4 @@ ordinary gameplay reference inventory does not mention them. Native and
 reference artifact preparation retain these roots before localized Asset
 selection and unused-Asset pruning.
 
-The focused V1 native CLI link and physical Runtime Package export have
-been verified, including an Asset referenced only by an Unlock. Adding
-profile declarations preserves the recomputed Save Contract hash.
-Automatic advancement and Skip control integration belong to #764;
-cross-feature Feature Lab and browser reload certification belong to #767.
-The focused graphical player smoke also verifies that a packaged first
-launch initializes the V1 registry, settings and progression documents.
+Adding profile declarations does not change the Save Contract hash.

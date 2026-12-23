@@ -103,7 +103,7 @@ The implemented fix separates requirement discovery from authoritative fact eval
 `RuntimeSession` retains one discovery result keyed by the normalized discovery context
 and active semantic roots. The Compiled Project is immutable and belongs to the session;
 no cache is shared across projects or persisted. Root equivalence is owned by runtime
-and reused by the asset gate. See [Flow Prediction Boundary](OVERVIEW.md#flow-prediction-boundary)
+and reused by the asset gate. See [Flow Prediction Boundary](../../runtime/FLOW_PREDICTION.md)
 for the current cache contract.
 
 A normal run with prediction enabled, **without debugger bypass**, captured the same
@@ -158,7 +158,7 @@ provenance retained each time. This explains the post-restart freezes and a sour
 growth distinct from model or texture residency.
 
 The editor now polls only while Asset Performance is visible. The engine and editor bound the
-variable-size prediction history as described in the [Asset Profiler Handoff](../editor/preview/ASSET_PROFILER_HANDOFF.md).
+variable-size prediction history as described in the [Asset Profiler Handoff](../../editor/preview/ASSET_PROFILER_HANDOFF.md).
 The mandatory asset gate reuses a semantically equivalent speculative plan and generation
 when the memory policy is unchanged and a previously budget-rejected plan has no new available
 Warm residency. Source or package changes invalidate the cached plan, and submission failures

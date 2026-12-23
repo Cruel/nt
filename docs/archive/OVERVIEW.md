@@ -18,6 +18,10 @@
   ScriptC/QuickJS host, partial native candidate, staged #474 cutover evidence
   and old cache/daemon contracts. The active command reference is
   `docs/editor/CLI.md`.
+- `docs/archive/reports/FEATURE_LAB_PERFORMANCE_DIAGNOSIS.md` is the Feature Lab stutter
+  diagnosis. Its lasting rule about prediction is in `docs/runtime/OVERVIEW.md`.
+- `docs/archive/reports/AGENT_AUTHORING_AUDIT_FOLLOWUP.md` is the completed agent-authoring audit
+  follow-up.
 - Bootstrap and legacy-core plans from earlier migration work.
 - Completed typed-asset architecture implementation plans.
 - The completed threading, asset-streaming, residency, prefetch, and telemetry plan plus its final

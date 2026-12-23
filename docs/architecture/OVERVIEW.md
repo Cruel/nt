@@ -54,7 +54,7 @@ Use this entrypoint before changing top-level engine/framework architecture, sub
   contracts used by final world rendering.
 - `docs/architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md` is the implemented normative contract for
   runtime-session ownership, state organization, Flow responsibility, settled transactions,
-  deferred internal commands, external host requests, semantic capability profiles, Lua adaptation,
+  deferred internal commands, semantic capability profiles, Lua adaptation,
   presentation/checkpoint integration, and coherent runtime publication.
 - `docs/architecture/HOST_INTERNAL_CONTRACTS.md` defines the private typed runtime-dispatch,
   RuntimeUI publication, Layout realization, preview, lifecycle, backend-notification, and frame-stage

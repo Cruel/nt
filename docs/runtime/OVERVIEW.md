@@ -1,241 +1,127 @@
-# Runtime Documentation Overview
+# Runtime Session, Flow and Saving
 
-Feature subject identity, Hotspot hit testing, semantic target dispatch, Room-exit routing, and
-pointer consumption are specified in
-`docs/architecture/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME.md`.
+## Owns / does not own
 
-## Purpose
+Owns one running game: gameplay state, Room/Scene/Dialogue/Interaction execution, input dispatch,
+capabilities, saves, rollback, player profiles and Flow prediction. CMake target:
+`noveltea_runtime`.
 
-Use this entrypoint before changing runtime state, playback, Lua scripting, runtime shell/layout flow, save/autosave behavior, package export, full-game preview, debugger, recorder, or test playback behavior.
+Does not own:
 
-## Current Documents
+- **Lua VM and bindings:** [Lua scripting](LUA_RUNTIME.md).
+- **State and save types, codecs, compiled project:** files under `engine/src/core/`; see the
+  [domain model](../architecture/CORE_DOMAIN_MODEL.md). Runtime changes often edit them.
+- **Drawing, Stages and presentation coordination:** [rendering](../rendering/OVERVIEW.md).
+- **Assets and audio playback:** [assets](../assets/OVERVIEW.md).
+- **Frame loop and candidate replacement (`GameHost`):**
+  [architecture](../architecture/OVERVIEW.md).
+- **Menus, documents and input widgets:** [runtime UI](../ui/OVERVIEW.md).
 
-- [Native Compiled Project certification](certifications/NATIVE_COMPILED_PROJECT.md) describes
-  C++ compiler and Flow Prediction ownership, the cold Project-to-wire
-  certification command, and the boundary before native runtime preparation.
-- [Native Prepared Runtime Artifact certification](certifications/NATIVE_PREPARED_RUNTIME_ARTIFACT.md)
-  describes C++ artifact assembly, independent Feature Lab parity, quality and
-  blocked-path tests, and the remaining physical export/invalidation boundary.
-- [Native Runtime physical preparation](certifications/NATIVE_RUNTIME_PHYSICAL_PREPARATION.md)
-  documents pinned source verification, native shader and video preparation,
-  notices and cold package evidence.
-- [Native Runtime cache lifecycle](certifications/NATIVE_RUNTIME_CACHE_LIFECYCLE.md)
-  documents CLI cold-to-warm builds, safe native cache publication, regeneration
-  and failure recovery for Test and Runtime Package commands.
-- [Native CLI cold Feature Lab acceptance](certifications/NATIVE_FEATURE_LAB_COLD_ACCEPTANCE.md)
-  certifies relocated, ScriptC-free 43-Test playback and real Runtime Package
-  ZIP/export behavior from a cold native build.
+## How it works
 
-- `docs/architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md` defines the target runtime-session,
-  transaction, command/request, semantic capability, Lua-adapter, checkpoint-integration, and
-  coherent-publication architecture that runtime implementation work must follow.
-- `docs/runtime/STATE_AND_PLAYBACK.md` describes runtime input/output contracts, save policy, diagnostics, recorded playback, and remaining work.
-- `docs/runtime/CINEMATIC_PLAYBACK.md` documents synchronized cinematic video media preparation, A/V clock and drift policy, Web autoplay unlock recovery, Scene/Lua defaults, deferred saves, and failure handling.
-- `docs/runtime/PLAYER_PROFILES.md` describes the independent player profile persistence contracts and repository boundary.
-- `docs/runtime/FEATURE_LAB_PERFORMANCE_DIAGNOSIS.md` records the Lab menu's prediction-requirement
-  hotspot, actual WSL GPU identity, and the cache fix's measured verification.
-- `docs/runtime/LUA_RUNTIME.md` describes Lua runtime direction and command API.
-- `docs/runtime/DEVELOPER_DEBUGGING.md` defines the developer capability matrix, shared Devtools
-  Snapshot/Console/Trace data plane, Lua `Debug.*`, RmlUi Debugger/native shortcuts, and the Feature
-  Lab Rooms & Interactions diagnostic workflow.
-- `docs/runtime/PACKAGE_EXPORT.md` describes runtime package layout, manifest, and editor hook.
-- `docs/editor/preview/PREVIEW_AND_TEST_PLAYBACK.md` describes editor-side preview/test playback integration.
-- `docs/editor/preview/ENGINE_PREVIEW_COMMUNICATION.md` describes preview iframe protocol and transport behavior.
+`RunningGame` joins an immutable `CompiledProject` to one `RuntimeSession`. The session owns
+`SessionState`, the only mutable gameplay state.
 
-## Feature Lab Baseline
+1. `GameHost` passes a typed `RuntimeInputMessage` to `RuntimeSession::dispatch()`.
+2. `RuntimeExecutor` runs compiled programs. `FlowExecutor` owns frames, blockers and mode. Lua runs
+   through `ScriptInvocationPort`.
+3. Lua and Layout events call `RuntimeCapabilitySet`, then `RuntimeCommandGateway`. Unsafe changes
+   queue as `DeferredRuntimeCommand`.
+4. `project_publication()` builds the desired snapshot and sends it, with finite operations, to
+   `PresentationRuntimePort`.
+5. `settle_transaction()` updates checkpoints. Dispatch returns a `RuntimePublication` and events.
+6. `RuntimePresentationBridge` loads required assets and starts backends. Completions return as later
+   inputs.
 
-- [Feature Lab baseline certification](certifications/FEATURE_LAB_BASELINE.md) records the
-  comprehensive non-Map Project verification and its explicit acceptance limits. The Project
-  catalog owns implemented checks, automation-only classifications and owner-deferred coverage;
-  its accounting view is generated from catalog/Test data. Population planning is retired.
+New game, reset, load and rollback build a separate candidate with a new Lua VM. The live game stays
+until the candidate is accepted.
 
-## Code Areas
+## Main files
 
-- Backend-neutral runtime execution lives under `engine/src/runtime/` and public contracts under
-  `engine/include/noveltea/runtime/`; both are owned by `noveltea_runtime`.
-- The Lua adapter lives under `engine/src/script/lua/` and is owned by `noveltea_script_lua`.
-- Host publication, preview, audio, and RmlUi realization are consumers under `noveltea_engine`, not
-  runtime owners.
-- Semantic script access is owned by `runtime::RuntimeCommandGateway`; runtime execution reaches Lua
-  through `runtime::ScriptInvocationPort` and engine-issued capability profiles.
-- Preview transport/protocol types live in editor shared/preview modules and the engine preview web wrapper.
-- Full-game preview/debugger/recorder UI lives under editor renderer preview/test editor surfaces.
-- Package/export builders live in editor main/shared services and runtime package code.
+In `engine/src/runtime/`:
 
-## Asset Progress and Presentation Publication
+- `runtime_session.cpp`: dispatch, input handling, commands, publication
+- `runtime_session_presentation.cpp`, `runtime_session_audio.cpp`: operation requests and completions
+- `runtime_session_lifecycle.cpp`, `running_game.cpp`: creation, restore, candidates
+- `runtime_executor.cpp`: Scenes; `runtime_executor_{room,dialogue,interaction,map}.cpp`: the rest
+- `flow_executor.cpp`: frames and blockers
+- `runtime_command_gateway.cpp`, `runtime_capabilities.cpp`: semantic API and permission checks
+- `runtime_world.cpp`, `shared_evaluator.cpp`: live Rooms, Characters and Interactables; Conditions
+- `runtime_checkpoint_service.cpp`, `typed_save_slot_store.cpp`: checkpoints, rollback, slots
+- `session_restore.cpp`: saved state to live state
+- `player_profile_repository.cpp`, `runtime_profile_progression.cpp`: profiles
+- `flow_prediction.cpp`: likely next assets
 
-Runtime asset preparation is asynchronous and is serviced through
-`AssetManager::service_asset_progress_on_owner()`, driven by the engine owner-frame loop. Request execution priority
-and host-blocking urgency are separate contracts: `AssetRequestReason` controls preparation priority,
-while `AssetRequestUrgency` determines whether pending work selects the engine's loading-frame job
-budget. Mandatory publication and causal audio are Blocking; disposable cosmetic audio and editor
-audio-preview requests remain Background while still using Demand priority. Deferred request
-servicing belongs to `AssetManager`'s owner-frame progress boundary rather than to presentation consumers.
+Elsewhere: inputs in `engine/include/noveltea/core/runtime_messages.hpp`, ports in
+`engine/include/noveltea/runtime/runtime_ports.hpp`.
 
-Mandatory presentation assets publish transactionally through `MandatoryPublicationScope`. A ready
-lease set becomes a candidate, remains pinned while backend state is realized, and becomes current
-only after explicit transaction commit. Commit rechecks the source generation; failure or RAII
-rollback leaves the existing publication intact. Runtime may retain exactly one predecessor
-publication while a finite visual operation still needs the old revision, then explicitly releases
-that predecessor after the operation settles.
+## Common changes
 
-Runtime and focused editor preview own independent publication scopes. Runtime realization resolves
-only runtime candidate/current/predecessor leases; focused-preview realization resolves only focused
-candidate/current leases. A source refresh may therefore leave an older focused publication pinned
-without allowing it to satisfy a newer runtime realization, and neither scope can replace or clear
-the other's publication. See `docs/assets/OVERVIEW.md` for request, residency, prefetch, telemetry,
-and lease-lifecycle details.
+### Add something to the save file
 
-## Scene Runtime Boundary
+1. Add live state and its mutation to `engine/include/noveltea/core/session_state.hpp` and
+   `engine/src/core/session_state.cpp`. Remove it when its owner ends.
+2. Add the saved form to `SaveState` in `engine/include/noveltea/core/save_state.hpp`.
+3. Copy live to saved in `make_save_state()`, `engine/src/core/save_state.cpp`.
+4. Encode and decode it in `engine/src/core/save_state_codec/`: `state_codec.cpp`, `flow_codec.cpp`
+   or `presentation_codec.cpp` (whose result struct is in `internal.hpp`).
+5. Reject bad values and references in `validation.cpp` there.
+6. Rebuild it in `FlowExecutor::restore_session()`, `session_restore.cpp`. Remap frame owners.
+7. Add the field to `snapshot_accounted_bytes()` in `runtime_checkpoint_service.cpp`.
+8. Call `RuntimeSession::record_structural_mutation()` when it changes, or `record_time_mutation()` if
+   it only advances with the clock.
+9. If playback must resume, readmit it as `admit_restored_cinematics()` does.
+10. If saves gain a dependency on authored declarations, update
+    `tools/project_authoring/native_compiled_project_save_contract.cpp`.
+11. List new producer or reader files under `save-file` in
+    `cmake/schema_version_policy/contracts.tsv`. Do not add defaults for old saves.
+12. Extend `tests/core/save_state_tests.cpp` and `tests/script/typed_runtime_session_tests.cpp`.
 
-Scene execution is an ordered Event cursor owned by each Flow invocation. A Scene invocation selects
-its Stage once before its first runtime Event. `inherited` keeps the caller presentation,
-`staged-room` resolves Room visual composition without changing Current Room, Location, Active Room
-Context, Hotspots, eligible Interaction subjects, or Room lifecycle, and `blank` supplies an
-invocation-local background/Layout presentation without requiring a Room.
+### Add a presentation feature
 
-Scene Stage presentation is projected from active Flow frames and is owner-qualified by the Scene
-invocation. Child Scene presentation therefore overlays caller presentation and disappears when the
-child frame returns. Dedicated `scene-text` and `scene-choice` System Layout Roles realize Scene
-narration and Scene choices independently from the Game HUD and Dialogue UI. See
-`docs/engine/SCENE.md` for the current authoring/compiled/Event contract.
+First choose [state or operation](STATE_AND_PLAYBACK.md#presentation-hand-off). Then follow
+[the full route](PRESENTATION_FEATURE_ROUTE.md) from Scene or Lua to the backend and back.
 
-## Flow Prediction Boundary
+### Add a runtime input
 
-Speculative Flow prediction consumes compiler-generated `Flow Prediction Index` metadata carried by
-the Compiled Project rather than rediscovering supported prediction topology from raw Scene,
-Dialogue, Room Lifecycle, or Gameplay Command definitions at runtime. The metadata is optimization
-only: it never drives canonical Flow execution, and a missing/unused prediction index leaves gameplay
-correctness unchanged because mandatory asset publication remains independent.
-This is the sole production speculative traversal boundary: there is no raw-definition
-direct-next/adjacent fallback or compatibility bucket path alongside `runtime::FlowPredictor`.
+Add it to `RuntimeInputMessage`, handle it in `RuntimeSession::apply_input()`, and update
+`engine/src/core/editor_runtime_protocol.cpp` if tests or the editor send it. Then update
+[preview communication](../editor/preview/ENGINE_PREVIEW_COMMUNICATION.md) and [Test](../engine/TEST.md),
+and say there whether saved tests can record it.
 
-`RuntimeSession` retains one requirement-discovery cache for its immutable Compiled Project. Its key
-contains the normalized discovery context and active Scene/Dialogue/resident Room roots, including
-navigation, invocation bindings/results, and suspended/detached Flow. Scene completion bookkeeping and
-Dialogue reveal progress do not change semantic root identity; continuation, cue, effect, and wait
-frontiers do. Global values and shared Condition facts are excluded from discovery input, and future
-resident-Room speculation remains excluded from this authoritative prepass. The cache stores only
-required property/Condition identities, including separately scoped invocation requirements. Every
-publication rereads authoritative values and evaluates Conditions in the current binding context;
-those live facts still reach the asset gate's existing changed-context/plan reconciliation boundary.
-Ordinary clock publications therefore do not retraverse an unchanged prediction frontier or freeze
-prediction facts. No persisted schema or mandatory asset-publication semantics change.
+## Rules
 
-`runtime::FlowPredictor` exposes a read-only semantic projection over the generated index. In addition
-to Scene and Dialogue entry roots, active Scene and Dialogue Flow can be rooted at their current
-`SceneFramePosition` / `DialogueFramePosition`, and prospective Room entry is a first-class prediction
-root. A separate resident-Room root is admitted only after a Room is Current; it names the currently
-plausible Interaction/default/fallback programs and action Layouts without changing the memory pool or
-making those paths part of adjacent-Room entry prediction. Prospective Scene prediction begins at
-Scene entry and sees the invocation Stage once; active Scene prediction begins at the current step (or
-terminal) and does not replay already-consumed Stage/Event dependencies. Scene control follows generated
-sequential, ordered-Condition, and Choice edges rather than walking the raw Scene program. Awaited child
-Scene/Dialogue Flow is traversed before the caller continuation, while a detached Scene contributes an
-immediate parallel root whose deeper continuation is demoted relative to foreground work. Short
-deterministic waits increase execution distance while retaining expected continuation; stronger waits
-and player decisions retain later reachability but demote it to alternatives. This is semantic horizon
-ranking, not a probability model.
+- `SessionState` is the only gameplay truth. Never save backend, Lua VM or RmlUi state.
+- Never call `dispatch()` from inside a dispatch. Queue an input or command.
+- Change Rooms, Characters and Interactables through `RuntimeWorld`.
+- Completions must match the exact operation, owner and handle.
+- Validate before mutating; a failed candidate leaves the live game unchanged.
+- Saves accept only the current format and a matching Save Contract.
+- Prediction never affects gameplay. Never skip its requirement discovery to save time; that drops
+  prediction facts.
+- Keep Lua, SDL, bgfx, RmlUi and JSON types out of this module.
 
-Dialogue prediction uses the same horizon and projection semantics. Entry prediction introduces the
-Dialogue's initially visible Stage/media state once. Execution-local slices cover the current line/cue
-cursor, speaker and Stage/media Character presentation, voice/SFX/media dependencies, Gameplay Command
-effect cursors, Call-Scene ordering, redirects, Choices, and completion Flow. A live effect cursor does
-not replay effects that runtime has already consumed; a command that is currently awaiting completion is
-treated as consumed before prediction resumes. Choice presentation is the expected frontier and viable
-outcomes are alternatives. Lua remains opaque and may invalidate projected facts without executing.
+## Testing
 
-The Runtime Session publishes the authoritative foreground Scene or Dialogue identity and execution
-position alongside each immutable runtime publication. The host forwards that execution snapshot to
-the mandatory-asset gate after publication succeeds, allowing speculative prefetch to rotate from the
-live Flow position even when the rendered presentation snapshot is unchanged. These execution snapshots
-are prediction input only; presentation reconciliation and mandatory correctness remain driven by their
-existing authoritative contracts.
+Build and run what you touched, as described in [Build and Verify](../build/BUILD_AND_VERIFY.md):
 
-A Room publication carries an optional resident-Room prediction root derived from already-resolved
-runtime UI state once that Room is semantically committed for prediction. A settled Current Room is
-eligible, and an animated Room navigation becomes eligible as soon as its target Room commit succeeds,
-even while the active Room transition is still awaiting presentation completion. Pre-commit Room
-transition stages remain ineligible. Runtime reuses the Verb availability already resolved for the
-publication and admits only Interaction/Verb programs whose slots have eligible committed-Room
-subjects; it does not evaluate Interaction Guards merely to improve speculation. The same structural
-matching query accepts an explicit Room plus eligible-subject set, so future-Room prediction can reuse
-Current-Room selector semantics without constructing a hypothetical Room presentation. Its candidates
-also retain the owning Verb, binding count, and whether structurally plausible primary one-click
-activation exists, providing ranking metadata without evaluating Offer conditions. The predictor does
-not re-evaluate Verb availability, execute Lua, or clone the Runtime Session: runtime supplies the
-semantic program/Layout identities after the normal publication has resolved them. During the
-post-commit transition wait, the resident root and target Room's prospective navigation roots are
-combined with the still-active Room-transition prediction in the same speculative plan rather than
-replacing it.
-Resident dependencies are alternatives (`PossibleNext`) and provenance identifies the resident root
-and committed Room. Re-publishing an identical resident root is a no-op for speculative generation
-replacement, while a semantic change refreshes the one shared prefetch plan.
+- `noveltea_runtime_tests`: checkpoints, slots, profiles, world, Conditions
+- `noveltea_presentation_tests`: Flow, save codec, coordinator
+- `noveltea_script_lua_tests`: whole-session behavior
+- `noveltea_host_tests`: `GameHost`, candidates, audio adapter, editor protocol
+- `noveltea-schema-version-policy`: after save changes
 
-Ordinary Room exits continue through the same adaptive Flow-prediction horizon after a prospective
-adjacent entry projects its successful lifecycle. The immediately adjacent exit still uses the
-Runtime Session's authoritative guard facts and requirement collection. Later hops use compiled Room
-structure plus already-admitted prediction facts; unavailable deeper guard facts remain alternatives
-rather than triggering eager context discovery. Room-hop recursion shares the existing wave limit and
-structural ceiling, treats sibling exits as independent paths, and cuts active Room cycles, so Warm
-budget analysis can stop or enlarge the same speculative frontier without a separate prediction engine.
+## Read more
 
-Runtime Session also publishes conservative resident-action candidates for future Rooms from the
-current authoritative world placement and compiled Room/Interactable structure. This is a simple
-whole-world structural pass: it does not execute Lua, synthesize a future Room presentation, or add a
-property-dependency graph, and future resident actions are excluded from the authoritative prediction
-requirement prepass. When a prospective or deeper Room handoff reaches one of those Rooms, its resident
-hint and plausible actions join that same Flow traversal. Ranking remains entirely on the existing
-`execution_distance` axis: future Room entry/presentation stays ahead of resident work at that horizon,
-primary/default one-click actions use the resident horizon directly, direct secondary actions receive a
-larger offset, and multi-binding command-building actions receive a still larger offset. A Current Room
-uses the same action metadata from distance zero, so equivalent primary/default work is promoted when the
-Room becomes Current. Room `entry-path` hints remain attached to entry/presentation distance while
-`resident` hints follow the resident-action horizon.
-
-Editor/tooling inspection has two deliberately different read-only views over this same machinery.
-Outside a live Runtime Session, the editor may project the compiler-generated Flow Prediction Index
-to show potential semantic slices, deterministic edges, alternatives, effective dependency groups,
-wait/decision frontiers, and opaque commands; it must not evaluate Conditions or implement a second
-prediction traversal in TypeScript. During Play/debug, asset-profiler generations expose the exact
-normalized candidate plan consumed by the runtime prefetch planner, including ranking inputs,
-estimated cost, confidence, and compact semantic provenance. These automatic entries are derived
-tooling data only and are not editable Project data or a stable serialization contract for the index.
-
-Projects may additionally author supplemental prefetch hints. Only the authored intent is persisted;
-its effective expansion remains derived compiler/runtime data. Precise hints bind to a semantic Flow
-Prediction point and inherit that point's prediction distance/confidence. The initial direct target
-vocabulary is Asset, Scene, Dialogue, Room, and Layout. Asset/Layout targets introduce ordinary
-semantic dependencies at the attachment distance, while Scene/Dialogue/Room targets enter the same
-Flow predictor as synthetic roots at that distance rather than requesting a transitive eager-load
-closure. Room convenience attachments provide two broader scopes: `entry-path`, evaluated for a
-prospective successful Room entry, and `resident`, evaluated while the Room is current. Supplemental
-hints have no numeric priority or private Condition language; ordinary planner ranking, Warm budget,
-structural caps, and deduplication remain authoritative. When automatic and authored intent resolve
-to one effective candidate, the planner keeps one operational request while retaining both provenance
-paths for tooling.
-
-Opaque Flow points also expose profiler-only frontier context for the logical prediction generation.
-The request/orchestrator layer still reports an ordinary Demand `PrefetchMiss` without knowing about
-Flow. In an editor-profiler build, the profiler may correlate that miss with the active generation
-only when the missed request was not already present in the prediction plan and exactly one opaque
-semantic frontier is available. The resulting opaque-prediction miss is optimization guidance only:
-it does not affect Project validity, mandatory publication, gameplay execution, or residency policy.
-
-Prospective Room entry composes the canonical successful transition order (source `before_leave`,
-target `before_enter`, target Room presentation, source `after_leave`, target `after_enter` where
-applicable) and deliberately excludes rejection programs. Compiler-lowered Gameplay Command summaries
-can hand off to Scene or Dialogue and carry a narrow disposable projection of typed Global Property
-mutations into later Conditions. Known Conditions select an expected branch; unknown or Lua-dependent
-Conditions widen alternatives. Lua is never executed or analyzed, and an opaque Lua command discards
-projected state while prediction continues through statically known Flow. Traversal detects cyclic
-generated topology and terminates it without changing gameplay. This remains speculative metadata only;
-it does not clone a Runtime Session or participate in authoritative execution.
-
-## Agent Rules
-
-Keep runtime command, Lua API, and preview protocol changes documented together. A protocol change that affects editor preview must update the relevant runtime doc and `docs/editor/preview/ENGINE_PREVIEW_COMMUNICATION.md`.
-
-When adding runtime behavior that should be test-recordable, update the test/recorder docs and make clear whether saved authoring tests can currently replay it.
-
-Do not add JavaScript/Duktape compatibility. Lua is the only runtime scripting target.
+- [State, saves and playback](STATE_AND_PLAYBACK.md): what is saved, rollback, recording, replay
+- [Execution and capabilities](../architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md): transaction
+  order, command or capability rules
+- [Presentation feature route](PRESENTATION_FEATURE_ROUTE.md): finite operations and completions
+- [Audio playback](AUDIO_PLAYBACK.md): loops, filters, ducking, seeking
+- [Cinematic playback](CINEMATIC_PLAYBACK.md): full-screen video
+- [Player profiles and settings](PLAYER_PROFILES.md): progression, unlocks, preferences
+- [Flow prediction](FLOW_PREDICTION.md): prefetching ahead of Flow
+- [Capability inventory](../architecture/RUNTIME_CAPABILITY_DISPOSITION.md): owner and tests per
+  feature, and rejected legacy behavior
+- [Package export](PACKAGE_EXPORT.md): the package a game loads from
+- [Developer debugging](DEVELOPER_DEBUGGING.md): console, trace, snapshots
