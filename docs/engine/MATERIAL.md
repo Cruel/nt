@@ -136,7 +136,7 @@ Author-settable texture slots may use:
 { uri: 'project:/textures/panel.png' }
 ```
 
-Asset references participate in Project reference validation. Engine-bound sampler slots cannot be overridden by Material authoring.
+Use an Asset reference. Aliases resolve only in editor previews: Play and packages write `alias:...` unresolved, which the runtime does not accept as a texture path. Asset references participate in Project reference validation. Engine-bound sampler slots cannot be overridden by Material authoring.
 
 In physical YAML, the first normalized operand above is simply `image-asset`;
 the alias and URI objects retain their explicit discriminators.
