@@ -44,7 +44,7 @@ output. The CLI and the editor do not share a session. They meet only through fi
 
 `validate` can reuse work at three levels:
 
-1. The broker returns a complete earlier result (`prove_exact_validation_result()`).
+1. The broker returns a complete earlier result (`prove_exact_validation_result()`). Not on Windows.
 2. The owner checks only changed records and whatever depends on them, and reuses font, shader, Material
    and portable-source checks (`tooling_native_project_downstream_validation.cpp`,
    `tooling_native_project_shader_validation.cpp`).
@@ -54,10 +54,11 @@ output. The CLI and the editor do not share a session. They meet only through fi
 These rules apply to all of them:
 
 - **Bytes are the proof.** Size, modification time and watcher events may decide what to read again. They never
-  replace the exact check before a result is published or a file is written. A binary Asset replaced with the
-  same size and time must be noticed.
-- **A healthy watcher is trusted between requests.** A text source changed without any event, and with the
-  same size and time, may go unnoticed until the next full check. That trade was accepted on purpose; see
+  replace the exact check before the owner publishes a new result or a file is written. That check must notice
+  a binary Asset replaced with the same size and time.
+- **A healthy watcher is trusted between requests.** Any event discards the earlier result, even if size
+  and time are unchanged. A file changed without an event, and with the same size and time, may go unnoticed
+  until the next full check. That trade was accepted on purpose; see
   [the accepted decisions](CLI_INCREMENTAL_VALIDATION_PLAN.md#accepted-source-tracking-decisions).
 - **When in doubt, check everything.** If a watcher is missing, overflows or cannot cover a file, such as
   a linked file outside the Project, scan or hash instead.

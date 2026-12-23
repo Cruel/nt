@@ -105,6 +105,8 @@ Keep these rules when changing it:
 - The worker and the preparation process never learn the final path. Only the parent publishes the PNG.
 - Preparation, worker and media processes stay inside one process group on POSIX, or one Job Object that
   is closed with the parent on Windows, so a timeout or interruption ends them all.
+  FFmpeg is started by `tooling_alpha_encoder.cpp`, which creates its own group everywhere except inside a
+  render. On Linux the parent also collects processes that a killed child leaves behind.
 - The recheck always compares the pinned sources byte for byte. It may skip a second full preparation only
   when every directory listing and every other file in the Project is proven unchanged. Anything else,
   and every Windows render, uses the full recheck.
@@ -115,8 +117,9 @@ Keep these rules when changing it:
 
 ## Testing
 
-`ctest --test-dir build/linux-debug -R '^native_cli_.*render' --output-on-failure` lists and runs the
-registered cases. `tests/tooling/native_cli_render_transport_tests.cpp` covers processes and publishing.
+`ctest --test-dir build/linux-debug -R '^native_cli_(render|focused)' --output-on-failure` runs the main cases.
+`native_cli_render_transport` (`tests/tooling/native_cli_render_transport_tests.cpp`) covers publishing, and
+starting, cancelling and cleaning up processes.
 The installed gates without a display or GPU are in [the native CLI test guide](../../tests/native_cli/README.md).
 
 <!-- not-in-repo: build/linux-debug -->
