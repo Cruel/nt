@@ -1,0 +1,80 @@
+# Layout Mounts
+
+A Layout record is a reusable resource. A **Mount** is one use of it in the running game. This document
+covers identity, inputs, signals, saved state and contextual placement. For the record, see
+[Layout](../engine/LAYOUT.md). For contexts and input order, see [RmlUi Runtime UI](RMLUI_RUNTIME_UI.md).
+
+## Identity
+
+A Mount is identified by its owner (session, Room visit or Flow) and a key such as a Scene slot, a Room
+overlay or a Lua instance ID. Each time it is created, it also gets an occurrence token.
+
+- Changing inputs, order or visibility keeps the occurrence. Changing the Layout keeps the key, but makes a
+  new occurrence with new UI.
+- Events, signals and state commits carry the token, so late ones from an old occurrence are rejected.
+- When the owner ends, its Mounts end.
+
+Room overlays and Layouts attached to a Room placement both draw in `WorldOverlay` and share one order. An
+overlay has `order`, and an attached Layout has `layoutOrder`. An attached Layout takes the exact place and size
+of its placement and follows the Room Camera. An overlay covers the whole view.
+
+Lua mounts a Layout with `noveltea.layouts.mount(instance, layout, options)`. The whole call is checked
+against the contract. If it fails, the earlier Mount stays as it was.
+
+## Contract
+
+`contract` in the record declares what a Mount may exchange with its owner:
+
+- **Inputs** are read-only values: a literal, a Variable, a Property, or a facet (runtime mode, current
+  Room, or whether gameplay is paused). Bound values are read again after gameplay settles.
+- **Signals** are named messages to the owner. A Mount must connect a signal before the Layout can send it.
+- **State Shape** describes the state a Layout may save.
+
+Contract names may use underscores, unlike Project IDs, so Lua can write `saved_count`.
+
+In an event, `Game.mount_context()` gives `input`, `signal`, `state` and the other functions. They are listed
+in the [Lua binding reference](../runtime/LUA_BINDING_REFERENCE.md).
+
+## Saved state
+
+A Layout saves only what it commits: `context:commit_state(scope, value)`. Never treat Lua variables, focus,
+scroll position or animation as saved.
+
+- Scopes are `visit`, `room`, `flow` and `session`, where the owner allows them. State ends with its scope, not
+  with the Mount.
+- `context:state(scope)` returns the default when nothing was committed, and saves nothing. `clear_state`
+  brings the default back.
+- Only values that match the State Shape are accepted. Functions, userdata, cycles, metatables and arrays
+  with gaps are rejected. `context.null` stands for a saved null.
+- After a load, Mounts are created again with new occurrences, and inputs are read again. If a Layout
+  cannot rebuild itself, the load fails. If that happens later in normal play, the state stays and the
+  problem is reported.
+- A new Mount is prepared while hidden and without input. `show` runs after the Layout has its size, so
+  `onshow` can measure elements. Style changes made there appear in the first visible frame.
+
+## Contextual Mounts
+
+A Mount opened by a click may carry a **Trigger Context**: the pointer position and source bounds at that
+moment. It holds no handles, so it stays valid after the source moves or disappears.
+
+| Function | Gives |
+| --- | --- |
+| `context:trigger()` | The saved geometry in this Layout's coordinates |
+| `context:position_hint()` | A suggested position: pointer, else source center, else view center |
+| `context:anchor(...)` | A position beside the source for a given size, flipped when it does not fit |
+| `Layout.clamp_to_viewport(...)` | A position moved just enough to stay in view |
+
+They return numbers and never move anything. The Layout decides what to do with them. Without a Trigger
+Context, the `context` functions return `nil`.
+
+- `context:dismiss()` closes this occurrence only.
+- `context:present_child(layoutId, instanceId?)` opens a child with the same Trigger Context. Children close
+  with their parent.
+- A replacement group allows one member at a time. Normal Inventory screens use one. A contextual child
+  Inventory from `present_child_inventory()` can stay open beside them.
+
+## Lua helpers
+
+`Layout.*` is defined in `engine/assets/system/scripts/bootstrap.lua`. It runs once in the UI's own Lua VM.
+Gameplay sessions have separate VMs, so globals from a Project's Bootstrap Module are not visible to Layouts.
+Put pure Lua UI helpers in that file, not in C++ strings.
