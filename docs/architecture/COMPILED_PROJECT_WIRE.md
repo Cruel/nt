@@ -1,17 +1,23 @@
 # CompiledProject Wire
 
-`editor/src/shared/project-schema/compiled-project.ts` is the sole executable contract for
-`noveltea.compiled.project` format version 1. The native decoder consumes this contract and may add
-defensive validation, but must not invent a second wire shape.
+The format of `noveltea.compiled.project`, version 1: the game data that the compiler writes and the engine
+reads. Read this before you change its shape. The steps are in
+[record change routes](../engine/RECORD_CHANGE_ROUTE.md).
+
+Three places describe one shape, and change together:
+
+- `tools/project_authoring/native_compiled_project.cpp` is the only production writer.
+- `engine/src/core/compiled_project_codec/` is the reader. It may check more, but must not accept a second
+  shape.
+- `editor/src/shared/project-schema/compiled-project.ts` is the strict schema that editor code and tests use.
 
 The document contains immutable gameplay definitions (Characters, Rooms, Interactables, Verbs,
-Interactions, Scenes, Dialogues, and Maps), typed properties and variables, typed runtime resources
-(assets, layouts, and scripts), localization, runtime settings, one stable Bootstrap Module reference,
-one deterministic `saveContract`, and one Room/Scene/Dialogue entrypoint. `saveContract` uses canonical
+Interactions, Scenes, Dialogues, and Maps), Interactable Instances, Inventories, resolved Archetypes,
+Traits, typed Properties, Stages, Compositions and Motion Tracks, typed runtime resources,
+localization, runtime settings, one stable Bootstrap Module reference, one deterministic `saveContract`, and one Room/Scene/Dialogue entrypoint. `saveContract` uses canonical
 `sc2:<32 lowercase hex digits>` spelling and is compiler-owned; native decoding validates and retains
-it but never recomputes or repairs it. Cross-references, including references into separately
-material data, are typed discriminated references; generic collection/id
-references, authoring collection maps, legacy Object/Action names, comments, categories, tags, and
+it but never recomputes or repairs it. Cross-references, including references to Materials, are typed
+discriminated references; generic collection/id references, authoring collection maps, legacy Object/Action names, comments, categories, tags, and
 editor state are not legal fields.
 
 Compiled localization contains `sourceLocale`, `defaultLocale`, an explicit locale inventory, and
@@ -22,8 +28,7 @@ cardinal-rule program, locale number-format symbols/grouping/digits, and an opti
 contract, optional selector pattern, and localized Dialogue Cue placement as applicable. Dense IDs are
 assigned deterministically from stable authoring Message identity; authoring UUIDs and named semantic
 keys are not runtime wire identity. Compiled text that refers to localization uses
-`{kind: "message", id}`; the retired `{kind: "localized", key}` and
-`fallbackLocale`/key-value catalog shapes are invalid at the current format version.
+`{kind: "message", id}`; no other localized-text shape is accepted.
 
 Ordinary compilation publishes the complete validated locale/catalog model for preview and tooling.
 Runtime-package preparation may partition non-startup catalogs into `localization/<locale>.json`
@@ -68,10 +73,9 @@ The wire contains closed `SceneProgram`, `DialogueProgram`, `InteractionProgram`
 representations. Program and nested IDs remain stable. Definition arrays are compiler-sorted by ID;
 the compiler preserves the authored order of all semantically ordered arrays inside a definition.
 
-`serializeCompiledProjectWire` is the only serializer. It validates the strict wire shape,
-serializes compact UTF-8 JSON without a BOM or insignificant whitespace, orders object keys by Unicode
-code point recursively, normalizes negative zero to zero, rejects non-finite values through schema
-validation, and never reorders arrays. Package manifests and shader/material metadata remain separate
+The document is compact UTF-8 JSON without a BOM, with object keys in Unicode code point order and arrays in
+their given order. Numbers are finite. `serializeCompiledProjectWire()` writes the same form in editor tests,
+and turns negative zero into zero. Package manifests and shader/material metadata remain separate
 documents.
 
 Runtime settings publish the canonical reference resolution, project-wide world raster policy, and
@@ -83,7 +87,7 @@ package manifest, preview display, and player bootstrap validation.
 Compiled image resources require `sampling: "linear"` or `sampling: "nearest"`. The authoring Asset
 model may omit sampling as the semantic default, but every compiled-project and focused-preview
 producer materializes that omission as explicit `linear` before crossing the wire boundary.
-Non-image resources and focused-preview Shader binaries forbid the field. TypeScript schemas and
+Non-image resources and focused-preview Shader binaries forbid the field. The TypeScript schema and
 native decoders enforce the same discriminated shape; missing image sampling or sampling on another
 resource kind rejects the complete compiled artifact or focused-preview candidate.
 
@@ -92,26 +96,18 @@ instructions and transition-group Layout mutations may additionally publish per-
 `scaleOverrides`; omitted members mean no override. Native decode and execution retain those typed
 overrides through mounted presentation policy.
 
-This is a TypeScript-owned contract. The native decoder consumes it defensively, and preview,
-playback, package, and CLI consumers receive its canonical publication; no alternate runtime wire
-shape or provisional-version decoder is retained. Save-state load requires the persisted Save Contract
-to equal this compiled value exactly; missing or mismatched contracts are normal hard validation
-failures, not migration or repair inputs.
-
-The compiler uses a separate `CompiledProjectSharedDraft` implementation type while specialized
-programs are still incomplete. That draft contains all shared declarations, resources, definitions, Trait declarations/attachments, and authored Property assignments, but omits program-owned fields entirely. It is never
-accepted by `compiledProjectWireSchema`, serialized as gameplay JSON, or exposed to consumers.
+Save-state load requires the persisted Save Contract to equal the compiled value exactly. A missing or
+different contract is an ordinary load failure, never an input for migration or repair.
 
 ## Scene TransitionGroup wire contract
 
-The targetless Scene instruction `{ "kind": "transition", ... }` is not a current variant and has no
-compatibility interpretation. The only grouped transition instruction is
-`{ "kind": "transition-group", ... }` with a non-empty `children` array, stable unique child IDs,
-`transitionKind`, `durationMs`, `color`, `waitForCompletion`, and `skippable`.
+The only grouped transition instruction is `{ "kind": "transition-group", ... }` with a non-empty
+`children` array, stable unique child IDs, `owner`, `transitionKind`, `durationMs`, `color`,
+`waitForCompletion`, and `skippable`.
 
-The initial child union is closed to:
+The children are closed to:
 
-- `set-background` with typed asset/material references, color, and fit;
+- `set-background` with typed asset/material references, Material overrides, color, and fit;
 - `clear-background`;
 - `actor-cue` with a typed Character reference and complete target placement;
 - `set-layout` with `overlay` or `custom` slot and the literal resolved participation marker
@@ -128,44 +124,34 @@ intent into committed desired targets, coherent presentation snapshots, and exac
 operations without retaining the wire JSON.
 
 Standalone `set-background`, `actor-cue`, and `set-layout` Scene instructions also carry required
-`durationMs`, `waitForCompletion`, and `skippable` fields. `set-layout` additionally carries a closed
-`transition` value of `none` or `fade`. Immediate forms require zero duration and no wait; animated
+`durationMs`, `waitForCompletion`, `skippable` and `transition` fields. `transition` is `none`, `fade` or
+`cut` for a background, `none`, `fade` or `slide` for an actor, and `none` or `fade` for a Layout. Immediate forms require zero duration and no wait; animated
 forms require positive duration. Actor `slide` is restricted to show, hide, and move. These fields are
 compiled intent consumed by the live typed operation path; they never become backend-owned state.
 
-## Cross-language decoder corpus
+## Decoding
 
-The exact cross-language decoder inputs live under
-`editor/src/renderer/test/fixtures/compiled-project-golden/`:
+`decode_compiled_project_json()` takes text and is the entry for the runtime and host.
+`decode_compiled_project()` takes parsed JSON and is for codecs and tools. Both are in
+`engine/src/core/compiled_project_codec/`:
 
-- `minimal.json`;
-- `comprehensive.json`;
-- `trait-properties-localization.json`;
-- `resources.json`;
-- `scene-program.json`;
-- `dialogue-program.json`;
-- `interaction-program.json`.
+1. The decoders check the schema, version and every field, and fill the plain structs in
+   `engine/src/core/compiled_project_wire.hpp`. Unknown fields are refused.
+2. `linker.cpp` resolves references and checks owners, Traits, graphs and Map topology.
+3. `CompiledProject::create()` checks the finished model and builds its indexes.
 
-They are generated only through `compileAuthoringProject` by running
-`pnpm goldens:compiled-project` in `editor/`. The checked-in files are pretty-printed solely for
-repository review, diff, and blame quality. Tests parse them and reserialize them through
-`serializeCompiledProjectWire` before comparing against fresh compiler output, so the compact
-canonical runtime bytes remain the asserted contract while fixture whitespace is intentionally not
-part of it. The corpus collectively covers the closed Scene, Dialogue, Interaction, text, condition,
-effect, flow-target, resource-source, location, matching, variable, property, and persistence
-vocabulary.
+The result is one complete `CompiledProject` or `core::Diagnostics`, never part of a model. No JSON is kept.
+Material references stay typed IDs until the package's Shader and Material metadata is checked.
 
-`decode_compiled_project` is the public native gameplay boundary. It consumes all seven
-canonical documents through strict internal DTOs, reuses the native strong-ID and closed primitive
-vocabulary, and returns `core::Diagnostics` for structural or semantic failures. Scene instructions,
-Dialogue blocks/segments/edges, Interaction rules/instructions/contexts/named slot selectors, Verb
-slots/binding order/default programs, and Room hooks decode losslessly with owner-scoped nested IDs. A separate linker validates
-all gameplay references, Property/Trait declarations and attachments, nested targets, resource closure, and topology, then publishes one immutable indexed `CompiledProject` only after every check passes. Source JSON is
-never retained. Material references remain typed IDs until the separately versioned material manifest
-is validated and assembled with the compiled package.
+## Shared samples
 
-`noveltea_fuzz_compiled_project_decoder` is the dedicated decoder fuzz target. Its
-non-libFuzzer smoke run feeds malformed JSON and all seven canonical documents through the same
-nonthrowing parser and `decode_compiled_project` boundary under the Linux sanitizer preset. A
-failed parse is passed to the decoder as its discarded JSON value, so the same Result/diagnostic path
-is exercised without an assertion or exception.
+`editor/src/renderer/test/fixtures/compiled-project-golden/` holds sample documents that the TypeScript
+schema tests and the native decoder tests both read. Together they cover the closed kinds of program,
+instruction, condition and resource. They are indented only for review; runtime output is compact.
+
+The program that once generated them is gone, so edit them by hand and run both sides:
+`tests/core/compiled_project_wire_tests.cpp` and
+`editor/src/renderer/test/compiled-project-wire.test.ts`.
+
+`noveltea_fuzz_compiled_project_decoder` feeds these samples and malformed JSON through the same entry. A
+parse failure must end in diagnostics, not an assertion or exception.

@@ -21,8 +21,8 @@ an explicit compatibility/release decision.
 
 ## Current Compatibility Boundaries
 
-`cmake/schema_version_policy/contracts.tsv` is the authoritative inventory. The current boundaries
-are:
+`cmake/schema_version_policy/contracts.tsv` is the authoritative inventory. It names the producers and consumers
+of each boundary, which all change together. The current boundaries are:
 
 | Boundary | Version | Meaning |
 | --- | ---: | --- |
@@ -42,18 +42,28 @@ are:
 | Player Profile State Format | 1 | Cross-playthrough seen identities, Unlocks and Profile Properties. |
 | CLI JSON Protocol | 1 | Machine-readable `noveltea --json` interface. |
 | Daemon Protocol | 1 | Private standalone CLI client/broker/worker framing and compatibility identity. |
+| Working Validation Protocol | 1 | Editor to its native validation worker. |
+| Engine Render Request | 1 | CLI to engine worker: what to render. |
+| Engine Render Response | 1 | Engine worker to CLI: the result. |
+| Authored Test Record | 1 | Project Test records. |
+| Editor Playback Spec | 1 | Test steps and expectations sent to the engine. |
+| Editor Playback Report | 1 | Results of a played Test. |
+| Prepared Media Cache | 1 | Reused converted video. |
+| Video Preparation State | 1 | The editor's video import queue. |
+| Native Clean Validation | 1 | Saved validation results of an unchanged Project. |
+| Native Asset Import Journal | 1 | Recovery of an interrupted Asset import. |
+| Local Build Package | 1 | Shared third-party packages in the local build cache. |
 | Benchmark Run Configuration | 1 | Portable standalone benchmark run/preset configuration consumed by the benchmark runner. |
 | Benchmark Result | 1 | Portable local benchmark report used for later reproducibility and comparisons. |
 
-The Web opaque-video realization (#406) establishes the private Prepared Media Manifest boundary.
-Its representation metadata may change independently of authored Animation and player bootstrap
-semantics, so it owns a current-only transport version. The prior unversioned manifest is rejected;
-development packages/cache artifacts must be regenerated, not imported implicitly.
+The Prepared Media Manifest has its own version because its representation metadata may change
+independently of authored Animation and player bootstrap semantics. A manifest without a version is
+rejected; packages and caches must be regenerated.
 
 Externally owned compatibility contracts are inventoried separately in
 `cmake/schema_version_policy/external-contracts.tsv`. They retain the upstream
 version and exact pinned contract rather than receiving a parallel engine schema.
-The narrative Story catalog is the explicitly approved #526 exception: experimental
+The narrative Story catalog is the one approved exception: experimental
 `schema: '0.1'`, owned by `Cruel/noveltea-skills`, consumed through generated native
 inputs. Its in-place/current-only policy remains upstream-owned; see
 [distribution and verification](../editor/NARRATIVE_CLI.md#updating-the-story-contract).
@@ -67,7 +77,7 @@ appropriate inventory by an explicit architecture decision.
 
 Examples include the assembled `AuthoringProject`, editor project/local/session state, individual tab
 and draft payloads, preview documents nested inside Editor Runtime Protocol, shader/material preview
-documents, prepared runtime artifacts, workspace transaction journals, verification caches, export
+documents, prepared runtime artifacts, workspace transaction journals, caches not listed above, export
 profiles and generated export manifests, template registry records, certification/build reports,
 resource-alias manifests, generated Agent Kit manifests, the runtime-package manifest itself, and the
 RAM-only portable resident Project snapshot plus owner-rehydration metadata nested inside the Daemon
@@ -198,3 +208,5 @@ pnpm -C editor run check:schema-version-policy
 
 Behavioral tests remain mandatory. Static policy checks supplement rather than replace producer/
 consumer and rejection coverage.
+
+<!-- not-in-repo: foo-v2.ts -->

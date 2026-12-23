@@ -8,91 +8,57 @@ JSON DOM; this also leaves those artifact interfaces free to gain non-JSON wire-
 
 ## Approved boundaries
 
-The only shipped headers that may name `jsoncons::json` or `jsoncons::ojson` are explicit codec or adapter declarations:
+`cmake/CheckJsonBoundaryPolicy.cmake` holds the exact list of files that may name jsoncons. This section says
+what may be on it. A library that already links jsoncons gives a new file no right to use it: add the file to the
+list, or it fails the check.
 
-- `core/*_codec.hpp` and the internal compiled-project/save codec declarations;
-- `core/json_access.hpp`, the audited non-throwing low-level adapter used by JSON implementations;
-- `core/editor_runtime_protocol.hpp` and `core/package_export.hpp` for their external protocols;
-- `render/material_codec.hpp` and `script/compiled_runtime_loader.hpp` for their named package
-  boundaries.
+### Shipped code
 
-Their implementation files may use JSON locally. Ordinary headers and model/runtime APIs may not
-include a JSON library header, name a JSON type, define ADL `to_json`/`from_json`, or use a JSON
-serialization macro. The retired nlohmann library is forbidden. `JsonValue`, `JsonObject`, `SerializedPayload`, `JsonPayload`, and `JsonWrapper`
-are prohibited wrapper names in shipped headers.
+Only codec and adapter headers may name `jsoncons::json` or `jsoncons::ojson`:
 
-The exact `engine/src/core/editor_playback_expectations.cpp` implementation is also an editor
-protocol adapter: it reads admitted playback expectation fields and emits mismatch reports through
-`editor_runtime_protocol.hpp`, querying typed session state and presentation snapshots without
-adding JSON to domain or runtime state. No additional JSON-visible header is authorized.
+- `engine/include/noveltea/core/*_codec.hpp`, `engine/include/noveltea/render/material_codec.hpp` and the
+  internal compiled-project and save codec headers
+- `engine/include/noveltea/core/json_access.hpp`, the checked, non-throwing access that implementations use
+- `engine/include/noveltea/core/editor_protocol.hpp`, `editor_runtime_protocol.hpp` and `package_export.hpp`,
+  for external protocols
+- `engine/include/noveltea/core/shader_binary_integrity.hpp`, for shader package metadata
 
-The policy checker also maintains the exact shipped `.cpp` paths that are allowed to mention
-jsoncons. Host-only protocol tools such as `tools/editor_tool/font_coverage_tool.cpp`,
-`tools/editor_tool/tooling_native_scriptc.cpp`, `tools/editor_tool/tooling_bridge.cpp`, and
-`tools/editor_tool/tooling_daemon_broker.cpp`, and the unshipped direct CLI
-`tools/editor_tool/native_cli.cpp` are
-admitted as explicit editor-tool protocol adapters: JSON terminates at the process/FFI/IPC boundary
-and typed engine/runtime interfaces do not retain a JSON DOM. A new implementation file cannot begin
-using the library merely because its containing module already links it; the new codec/adapter seam
-must be admitted explicitly (or represented by a fully documented temporary allowlist entry).
+Their `.cpp` files may use JSON locally. `engine/src/core/editor_playback_expectations.cpp` is also an editor
+protocol adapter: it reads expectations and writes reports without adding JSON to runtime state.
 
-The standalone CLI has further **exact-path host protocol adapters**, audited in
-`CheckJsonBoundaryPolicy.cmake`: `native_cli_agent.cpp` (generated Agent Kit response),
-`native_cli_comfyui.cpp`/`native_cli_comfyui_http.cpp` (external ComfyUI HTTP request/response),
-`native_cli_media.cpp` (native CLI media command), `native_cli_test_catalog.cpp`
-(serialized authored Test catalog), `native_cli_narrative_coverage.cpp`
-(read-only native Story/Project mapping report), and `native_cli_daemon.cpp` (broker IPC and immutable native
-Project-preparation snapshot requests/responses). Their matching JSON-visible headers are admitted
-individually. The daemon adapter's Project callback carries only the existing host command protocol;
-its snapshot DOM does not enter typed runtime state.
-`tooling_runtime_cache_publish_certify.cpp` is the independent, unshipped JSON command-line
-certification adapter. These exceptions are *owned protocol entry points*, not permission for
-arbitrary native editor-tool translation units to adopt a JSON DOM. The checker explicitly rejects
-unlisted `native_cli_*` and `native_runtime_*` headers and sources.
+Every other header and API may not include a JSON library, name a JSON type, define `to_json` or `from_json`, or
+use a serialization macro. nlohmann JSON is forbidden, and so are the wrapper names `JsonValue`, `JsonObject`,
+`SerializedPayload`, `JsonPayload` and `JsonWrapper`.
 
-The native Project authoring implementation has a distinct, **host-only** JSON boundary. Unlike
-typed gameplay/runtime state, authoring stores a schema-checked, mutable JSON Project tree while
-performing validation, normalization, source-aware mutations and transactions. The checker scopes
-that boundary to direct `.cpp`/`.hpp` files in `tools/project_authoring/`, and to explicitly named
-`tools/editor_tool/tooling_native_project_*.cpp`/`.hpp` CLI Project adapters. These types must not
-escape those host-only implementations into engine/runtime/player code, general editor tooling, or
-generated structural types. The policy continues to reject JSON markers elsewhere, forbids opaque
-JSON wrappers and ADL codecs within these native paths, and forbids PUBLIC/INTERFACE jsoncons
-linkage. Its positive/negative tests cover the native roots, unrelated tools, nested paths, and
-forbidden declarations. The checker covers jsoncons and jsoncons_ext includes (quoted or bracketed)
-and type names, and rejects retired nlohmann constructs. See [Native authoring contracts](NATIVE_AUTHORING_CONTRACTS.md)
-for the native schema adapter and its failure policy.
+### Native tools
 
-Native **Project compilation and runtime-artifact construction** also belong to this host-only
-authoring codec ownership, so their `native_authoring_*`, `native_compiled_project*`,
-`native_flow_prediction*`, and `native_runtime_*` implementation/header pairs live directly under
-`tools/project_authoring/`. They consume the validated mutable Project tree and emit the current
-serialized Compiled Project, Prepared Runtime Artifact, and physical export contract. Their JSON
-data is never embedded into engine domain/runtime state; `native_cli.cpp` and the independent
-certification adapter terminate that wire and call typed engine package/runtime APIs. These codec
-sources are compiled only into the native CLI and its acceptance harness via the explicitly named
-`_native_project_compiler_codec_sources` CMake inventory; they are not dependencies of the player.
-The directory is a deliberate host-only authoring boundary, **not** a blanket license for JSON in
-arbitrary editor or engine code. Nested authoring paths remain unapproved and the fixed checker
-fixtures reject relocating unowned native tooling beside the CLI.
+These run on the author's computer and never ship in a player. JSON ends at the process, FFI, IPC or HTTP
+boundary, and typed engine interfaces do not keep it.
 
-Standalone narrative admission has its own exact-path **host-only** authoring
-adapter: `tools/narrative/catalog.cpp`, `progression.cpp`, `catalog.hpp`, and
-`catalog_internal.hpp`. Its schema-checked Story read model, bounded solver state,
-and JSON CLI report never enter a player or any engine domain/runtime API. The
-native CLI is its only production consumer. These four paths are admitted
-individually; this does not authorize JSON throughout `tools/narrative/` or add
-narrative state to engine runtime. See [Narrative CLI](../editor/NARRATIVE_CLI.md).
+- **CLI and daemon adapters** in `tools/editor_tool/` are listed one by one, headers included. The checker refuses
+  an unlisted `native_cli_*` or `native_runtime_*` file.
+- **`tools/project_authoring/`** may use JSON in the `.cpp` and `.hpp` files directly in that folder, because it
+  edits a checked JSON Project tree. The compiler and runtime artifact code belongs there for the same reason, and
+  not beside the CLI. Nested folders are not approved.
+- **`tools/editor_tool/tooling_native_project_*`** are the CLI's adapters to that code.
+- **`tools/narrative/`**: only the sources in `cmake/NovelTeaHostNarrativeSources.cmake` and the headers in the
+  checker's list. Only the CLI uses them. See [Narrative CLI](../editor/NARRATIVE_CLI.md).
+- Benchmarks, the preview page's bridge and test programs are also listed individually.
 
-JSON decoding mechanics are concentrated in the content-owned `engine/src/core/json_decoder.hpp`.
-That module owns checked member lookup, scalar conversion, object/array validation, JSON-pointer
-construction, and diagnostic accumulation on top of `json_access`. Artifact codecs retain their own
-schema/version/linking rules and typed result interfaces. The private content-owned
-`engine/src/core/motion_policy_codec.hpp` shares strict reconstructible Motion policy field encoding
-between compiled, save, and focused-preview codecs; runtime receives only `MotionPlaybackPolicy`.
-The shared decoder is deliberately not a
-generic serialization abstraction. `RunningGameLoadInput` contains only an already-decoded
-`LoadedCompiledPackage`, so runtime construction cannot fall back to raw JSON.
+These approvals do not extend to other editor or engine code. JSON types must not leave them for engine, runtime
+or player code, or for generated structural types.
+
+## Shared decoding
+
+`engine/src/core/json_decoder.hpp` holds the mechanics: checked members, scalars, objects and arrays, JSON
+pointers and collected diagnostics. Each codec keeps its own schema, version and linking rules, and returns a
+typed result. Do not turn the decoder into a general serialization layer.
+
+Small policies that several codecs share have their own private helper, such as `motion_policy_codec.hpp`,
+`audio_filter_codec.hpp` and `audio_loop_codec.hpp`. The runtime receives only the typed value.
+
+`RunningGameLoadInput` holds an already decoded `LoadedCompiledPackage`, so runtime construction cannot fall back
+to JSON.
 
 Runtime-wide textual bans on common method names are not JSON safety mechanisms. In particular,
 ordinary `value()` methods are permitted. JSON safety is enforced by keeping raw library types inside

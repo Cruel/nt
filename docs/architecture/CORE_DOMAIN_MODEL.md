@@ -1,245 +1,141 @@
-# Core Domain Model
+# Domain Model and Compiled Project
 
-## Status and scope
+## Owns / does not own
 
-This document is the current architecture contract for the typed NovelTea domain model. It fixes the
-ownership and boundary decisions that implementation work must follow. The provisional
-project/controller/save graph has been deleted. No legacy project, save, entity, or
-package compatibility is part of this contract.
+Owns the typed data the engine works with: IDs, definitions, values and state, and how the compiled game, packages
+and saves are read into it.
 
-## Ownership and lifetime
+Folders: `engine/src/core/`, `engine/src/boundary/` and their headers under `engine/include/noveltea/`.
 
-The editor owns the current assembled `AuthoringProject` and the pure TypeScript authoring compiler. Authoring data is
-optimized for editing and may contain source organization and tooling metadata. The C++ runtime never
-parses an authoring project.
+Files in `core/` belong to several libraries. Some are explained in other guides:
 
-The compiler emits strict, deterministic `noveltea.compiled.project` Format V1 gameplay JSON. The C++ package
-boundary validates and links that untrusted document into an immutable native `CompiledProject`.
-`runtime::RunningGame` owns the loaded `CompiledProject` by value inside `LoadedCompiledPackage` and
-one `runtime::RuntimeSession` for the loaded session's lifetime. Runtime services and execution frames use lifetime-bounded const
-references or typed IDs; they do not share ownership or retain pointers into definition vectors.
+- **Stages, motion, models and presentation contracts:** [rendering](../rendering/OVERVIEW.md).
+- **Rich text, typography, subtitles:** [text](../rendering/TEXT_IMPLEMENTATION.md).
+- **Flow execution, clocks, saving and profiles:** [runtime](../runtime/OVERVIEW.md).
+- **`editor_*` protocols and the asset profiler:** [preview and debugging](../editor/preview/OVERVIEW.md).
 
-`runtime::RuntimeSession` owns one `runtime::RuntimeExecutor`, one `FlowExecutor`, and mutable
-`SessionState`. `SessionState` owns the
-authoritative flow stack, blocker, and mutable frame positions; `FlowExecutor` is the sole mutation
-service and retains no duplicate controller stack or hidden continuation state. Renderer, RmlUi, Lua,
-platform, audio, debugger, and editor adapters do not own gameplay state. They receive typed commands
-or one coherent `RuntimePublication`, consume ordered `RuntimeEvent` values, and return typed input at
-explicit boundaries.
+Does not own:
 
-## Authoring, definitions, programs, frames, and state
+- **What a record means to an author:** [Project and entity records](../engine/OVERVIEW.md).
+- **Producing the compiled game:** [native authoring](AUTHORING_COMPILER.md).
+- **Library boundaries and the frame loop:** [architecture](OVERVIEW.md).
 
-The model deliberately separates five concerns:
+## How it works
 
-1. **Authoring records** preserve editable source structure, stable IDs, explicit ordering, and
-   editor-only metadata.
-2. **Compiled definitions** are immutable identity and configuration, linked by typed IDs.
-3. **Compiled programs** are immutable executable content specialized by domain:
-   `SceneProgram`, `DialogueProgram`, and `InteractionProgram`. Room lifecycle execution uses typed
-   room-hook content; it is not a universal entity program.
-4. **Flow frames** are mutable execution cursors. `FlowFrame` is a closed variant of Scene, Dialogue,
-   Interaction, and RoomTransition frames, run by one `FlowExecutor`. A RoomTransition frame owns the
-   complete enter/leave transaction and executes the immutable Room hook programs at explicit stages.
-   Child Scene or Dialogue calls push a frame and Return resumes the caller; terminal continuations
-   tail-replace, begin a Room transition, return, or end as their typed target specifies.
-5. **Session state** is mutable game progress and presentation-independent logical state. It never
-   mutates compiled definitions or stores decoded JSON as a secondary source of truth.
+The same content exists in four forms:
 
-The top-level gameplay `RuntimeMode` is exactly Room, Flow, or Ended. Room and Ended modes require an
-empty flow stack; Flow mode requires a non-empty stack. Loading, execution faults, and error
-presentation belong to host/kernel/UI status and are not persisted gameplay modes. Closed
-definitions, instructions, frames, blockers, modes, commands, and events use variants and exhaustive
-visitation, with no compiler RTTI, downcasts, or entity base hierarchy.
+| Form | Where | Changes |
+| --- | --- | --- |
+| Authored records | YAML on disk | by the author |
+| Compiled game | JSON, `noveltea.compiled.project` | never edited |
+| `CompiledProject` | Immutable C++ definitions and programs | never |
+| `SessionState` | Progress of one playthrough | by the runtime |
 
-Every live frame has a session-local `FlowFrameId`, stable definition/nested-program position, and a
-closed return destination: Caller, ResumeRoom, or NoReturn. Child calls advance the caller before
-pushing a fresh Scene or Dialogue frame. Return pops a child, resumes the captured Room for a transient
-root flow, or fails for a direct-entry NoReturn root. Scene/Dialogue terminal targets tail-replace at
-the same depth while preserving the return destination and allocating a fresh frame ID. Room targets
-replace the current chain with a RoomTransition frame; they never bypass Room conditions/hooks or
-assign Room mode directly. End clears the stack and blockers.
+1. The compiler writes the compiled game. The engine never reads authored records.
+2. The compiled-project codec decodes it into plain structs, and the linker resolves every reference.
+   `CompiledProject::create()` checks the result and builds an index for each ID type.
+3. The package codec reads the manifest and Shader and Material metadata. `LoadedCompiledPackage` combines them after
+   checking files, sizes, checksums and Materials.
+4. `load_running_game()` turns the package into a `RunningGame`. JSON has ended by then.
+5. The session reads definitions through `find_*()` functions and changes only `SessionState`.
+6. A save holds the lasting part of `SessionState`, and the Save Contract of the game that wrote it.
 
-The executor advances iteratively until blocked, a mode transition completes, an instruction budget
-yields, or typed diagnostics fault the kernel. One blocker may belong to the active frame and is bound
-to its exact frame ID and typed operation handle. Stale or wrong-frame resumes fail without mutation.
-Faulted execution is fail-stop until abort/reload; completed earlier instructions are not rolled back,
-and the failing instruction does not advance.
+A **Property** is read through `PropertyResolver`: first the runtime override, then the authored value, then an
+attached Trait, then the default. Only overrides are stored and saved.
 
-## Definitions and resources
+`MessageRealizer` turns a Message ID into text. It picks the locale, falls back to the source language, and applies
+plurals, arguments and number formats.
 
-Runtime content definitions are Scene, Dialogue, Character, Room, Interactable, Verb, Interaction,
-and Map. `CharacterDefinition` is immutable character data; a currently presented character is
-mutable `ActorState`. An `InteractableDefinition` identifies one unique interactable. Its room
-position and hit area are a nested `RoomPlacement`; its live location, visibility, and enabled state
-are `InteractableState`.
+## Main files
 
-Assets and aliases, layouts, shaders/materials, script modules, and compiled Message localization are
-runtime resources, not gameplay entities. They need no common entity interface. Project authoring owns
-opaque stable Message identities, while the Compiled Project remaps them deterministically to dense
-package-local `MessageId` values. Compiled Messages may also carry a stable named-argument contract;
-the initial value types are printable, string, number, integer, and plural-number. `MessageRealizer`
-owns locale realization over the compiled locale inventory and sparse Message catalogs: it negotiates
-a Supported locale, falls back to the Source realization when needed, validates supplied argument
-values, formats numeric values from compiled locale symbols/grouping/digit metadata, and substitutes
-required placeholders. Runtime packages may keep non-active catalogs as detached package entries;
-`MessageRealizer` sees only the bounded Source/active typed catalog working set. A compiled Message may
-additionally carry a recursive `text` / `plural` / `select` pattern. Plural selectors execute the
-locale's compiler-emitted Unicode-CLDR cardinal rule program; generic selectors use exact string matching and require
-an `other` branch. The pattern model is recursive from its first version so one named Message may use
-multiple selectors, while local Lua plural/select helpers deliberately lower to the single-selector
-subset. Translators may reorder placeholders and selector structure, but compiled target catalogs must
-preserve the source Message's argument/selector contract. `MessageRealizer` is the sole native
-localization-policy boundary: runtime text evaluation, Lua, live RmlUi localization, system UI, and
-presentation consumers delegate to it rather than implementing lookup, fallback, formatting, or
-selector policy independently. Script modules never autorun because they are present in a collection
-or package.
+Headers are in `engine/include/noveltea/core/`, sources in `engine/src/core/`.
 
-The compiled project root owns project identity, runtime settings, feature flags, Bootstrap Module reference,
-entrypoint, definition collections, resource IDs, and lookup indexes. It is not an entity and cannot
-be addressed through property-owner APIs.
+Data:
 
-The native model lives in `core/compiled_project.hpp`. `CompiledProject` privately owns each
-compiled collection in a vector and exposes only const collection views. It builds a distinct
-ID-to-index map for property declarations, Traits, gameplay resources, and every definition kind;
-lookups use checked `find_*` functions and return null for missing IDs. Property-bearing definitions
-retain only their own assignments and attached Trait IDs; there are no generic definition-parent
-indexes. Construction publishes a value only after collection indexes, Trait attachments, Property
-requirements, and all structural invariants have been checked, including finite/ranged geometry and
-presentation values, declaration defaults, enum ranges, and collection-shape constraints. Compiled
-Scene timing values use whole nonnegative milliseconds so the
-wire contract maps losslessly to the shared `DurationWait` vocabulary.
+- `strong_id.hpp`, `domain_ids.hpp`: a separate type for each kind of ID
+- `compiled_project.hpp`: every definition and program
+- `execution_primitives.hpp`: Conditions, Gameplay Commands, waits, flow targets
+- `flow.hpp`: flow frames, blockers and return destinations
+- `runtime_value.hpp`, `property.hpp`, `property_resolver.cpp`: values and Properties
+- `session_state.hpp`: all state of a playthrough
+- `save_state.hpp`: the saved part of it
+- `result.hpp`, `diagnostic.hpp`: errors
 
-## IDs and references
+Reading and writing:
 
-Every project and nested ID is a validated owned string matching
-`^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$`. Native code uses a non-default-constructible `StrongId<Tag>` family,
-including distinct Room, Scene, Dialogue, Character, Interactable, Verb, Interaction, Map, Script,
-Layout, Asset, and Property IDs, plus scoped IDs for Scene steps, Dialogue blocks/segments/edges, Room
-placements/exits, and actor slots.
+- `compiled_project_codec/`: decoders by area, and `linker.cpp`
+- `compiled_project_validation.cpp`, `compiled_project.cpp`: checks across the whole game
+- `compiled_package_codec.cpp`, `compiled_package.cpp`: manifest and package assembly
+- `save_state_codec/`: save files
+- `json_decoder.hpp`, `json_access.hpp`: shared JSON reading
+- `player_bootstrap.cpp`: `player.json`
+- `message_realization.cpp`: localized text
+- `engine/src/boundary/running_game_loader.cpp`: package or loose JSON to `RunningGame`
 
-Homogeneous references retain their strong type. Heterogeneous references use explicit closed
-variants such as `Entrypoint`, `FlowTarget`, and `PropertyOwnerRef`; they never use generic
-`{ collection, id }`, numeric entity tags, raw pointers, or wire-visible process indexes. The decoder
-validates every reference before publishing `CompiledProject` and builds type-specific ID-to-index
-lookup tables.
+## Common changes
 
-A project entrypoint is exactly Room, Scene, or Dialogue. A continuation/flow target is exactly Scene,
-Dialogue, Room, Return, or End. Script is neither an entrypoint nor a continuation target; the
-non-yielding Bootstrap Module import runs successfully before the entrypoint starts.
+### Add or change a field, Gameplay Command or record type
 
-## Properties and Traits
+Follow [record change routes](../engine/RECORD_CHANGE_ROUTE.md). In this area: the struct, its decoder, its checks,
+and `linker.cpp` if it refers to something.
 
-Project globals and gameplay-identity custom state use one Property system. Variable is only the
-editor-facing authoring term for a Global Property. Identity Properties are not declared in a global
-registry: Rooms and Characters own concrete typed Values; Interactable definitions and Archetypes own
-reusable typed schemas with optional Defaults; exact Interactable Instances own sparse Value overrides
-and may add completely Instance-local typed Properties. Room Features use concrete Values and
-Interactable-definition Features use reusable Defaults. The same `PropertyId` may therefore have
-unrelated schemas on different owners; an identity Property is identified by its exact owner plus key.
+### Add state that a playthrough remembers
 
-A Trait is a discoverable capability/configuration declaration for Room, Character, Interactable, or
-Feature owners. Its members are self-contained typed Property contracts: a member either requires a
-more-specific concrete Value or supplies an optional Trait Default. Multiple Traits may contribute one
-compatible key, but same-level Trait Defaults must agree exactly. Traits do not create another value
-namespace and never merge structural fields, programs, graphs, placements, exits, or resources.
-Categories and tags remain editor-only organization with no gameplay semantics.
+1. Add it to `SessionState`, with a typed setter that refuses invalid values.
+2. If it must survive a save, follow [the save steps](../runtime/OVERVIEW.md#add-something-to-the-save-file): add it to `save_state.hpp`, and write, read
+   and check it in `save_state_codec/`.
+3. Test in `tests/core/session_state_tests.cpp` and `tests/core/save_state_tests.cpp`.
 
-For an authored identity Property, effective resolution is the runtime override in `SessionState`, the
-most-specific concrete/local authored Value or reusable definition Default, an inherited Archetype
-Default where applicable, a configured value supplied by an attached Trait, then a typed missing-value
-result. An exact Interactable Instance Value is more specific than every definition-side layer.
-Unsetting removes only the runtime override and resumes the same authored lookup. Global lookup is the
-same sparse override store followed by the Variable's required authored Value.
+If it can be recomputed or only affects drawing, do not store it here.
 
-`CompiledProject` preserves the contracts needed for this lookup as Global and exact-owner Property
-declarations plus owner-local contracts/assignments embedded in compiled definitions, alongside
-immutable Trait contracts and attachments. Overrides are stored once by `(PropertyTargetRef,
-PropertyId)`, where the target is either the explicit global target or an exact gameplay identity.
-Production Room, Character, Interactable, and Feature reads use the same Property resolver seam;
-runtime consumers do not implement alternative Trait precedence themselves.
+### Add a file or entry to a package
 
-Runtime code may also set a key for which no authored schema is effective. Such a key is a schema-less
-dynamic Property stored only in session state; each write may use any admitted scalar `RuntimeValue`
-type, including explicit null. Introducing an authored schema over an existing dynamic value validates
-that value atomically before publishing the structural change. Incompatible same-key Trait schemas,
-conflicting Trait Defaults, invalid owner attachments, and unsatisfied no-Default members on concrete
-owners are rejected before runtime publication, while reusable definitions and Archetypes may remain
-incomplete. Verb availability and default programs remain definition-local; an unhandled selected
-program falls back to that Verb's own default program and then to the project undefined-interaction
-fallback. There is no generic same-type gameplay definition inheritance.
+1. Describe it in `compiled_package.hpp`, and read it in `compiled_package_codec.cpp`.
+2. Check its path, size and checksum in `compiled_package.cpp`.
+3. Write it in the [compiler](COMPILING_AND_RUNTIME_ARTIFACTS.md).
+4. Test in `tests/core/compiled_package_tests.cpp`.
 
-## Properties, session state, and saves
+### Add a kind of ID or reference
 
-`SessionState` owns one sparse Property override collection for both Global and identity-scoped custom
-state, including schema-less dynamic keys, plus active flow frames and logical positions,
-visits/history, show-once markers, actor state, unique-interactable location/state, queues, timers, and
-other mutable progress. Authored Property schemas/Values/Defaults remain immutable in
-`CompiledProject`; backend resources, renderer state, RmlUi state, audio internals, tween internals,
-and Lua VM or coroutine state are excluded.
+Add a `StrongId` alias in `domain_ids.hpp`. If a reference can point to several kinds, use a `std::variant`, never a
+kind and a string.
 
-The Save File V1 payload is the persisted subset of `SessionState`. Every authoritative
-Property override or dynamic value is serialized once at its actual target; authored
-schemas/Values/Defaults, Trait contracts and Defaults, and other effective values are never
-materialized into a save. There is no Session-versus-Save Property class. A missing
-override record means unset, while an admitted nullable null is an explicit saved override. Stable flow
-positions and remaining logical duration waits may be saved. Visual/audio operations restore to
-documented logical post-step state rather than backend snapshots. Every save carries the exact
-compiler-produced Save Contract for persistent declarations and checkpoint-addressable structure;
-load rejects a mismatch without migration or repair. Opaque/nonserializable suspension points prevent
-new checkpoint promotion. Manual saves immediately persist the latest retained safe checkpoint,
-whereas autosaves defer until the first newly promoted eligible checkpoint after the request.
+## Rules
 
-Lua accesses Global Properties and identity-scoped Properties only through typed host APIs. Conditions and text
-expressions are synchronous and cannot yield. Effect scripts and explicit script instructions may
-yield through engine-owned typed correlation handles bound to a flow frame. Native coroutine state is
-never serialized; only an engine-defined serializable wait token can make a suspended script
-save-safe.
+- `CompiledProject` never changes after it is created. Do not keep pointers into it beyond the game's lifetime.
+- `SessionState` is the only store of progress. Backends, UI, Lua and the debugger hold no gameplay state.
+- Never save renderer, UI, audio, tween, Lua VM or coroutine state.
+- JSON stays in codecs. See the [JSON boundary policy](JSON_BOUNDARY_POLICY.md).
+- A decoder accepts only the current shape, and publishes everything or nothing.
+- Author input must never reach an assertion, an exception or an unchecked lookup. Return `core::Result` with
+  diagnostics.
+- Use variants that every visitor handles in full. No entity base class, downcasts or RTTI.
+- Some IDs are unique only within their owner. Always pass the owner with a Feature, Exit, Inventory or identity
+  Property.
 
-## Package and JSON boundaries
+**Deliberately absent.** Do not add these back:
 
-A package is not one monolithic JSON document. `noveltea.compiled.project` contains gameplay
-definitions, programs, state declarations, localization, resource IDs, and runtime settings. The
-package manifest and shader/material metadata are separate versioned boundary documents. Package
-loading independently decodes these untrusted documents and assembles one native `CompiledProject`
-plus prepared resource registries.
+- an importer or package reader for the old engine's projects
+- a second authoring or runtime schema, or a `ProjectDocument` or `ProjectModel` layer with controllers
+- saves or messages kept as JSON
+- a generic bag of entity properties
+- JavaScript, Duktape, or Lua bindings kept for compatibility
 
-JSON ends at codecs and external adapters. It is permitted for compiled-project decoding, package
-manifests/build metadata, dedicated shader/material metadata, saves, debugger/editor-preview/external
-protocols, and diagnostic serialization. Domain definitions, programs, frames, session state,
-resolved properties, and internal commands/events contain no JSON and expose no generic serialization
-base or mutable JSON root.
+## Testing
 
-All recoverable decoding, construction, linking, lookup, execution, and save failures use
-`core::Result` with typed errors or canonical `core::Diagnostics`. Untrusted JSON input uses
-the audited nonthrowing helpers. Shared JSON mechanics are concentrated in the content-owned
-`JsonDecoder`; artifact codecs retain schema/version semantics rather than exposing that helper as a
-generic serialization interface. `decode_compiled_project_json` is the serialized gameplay entry
-point for runtime/host consumers, while the JSON-DOM overload remains codec-local/tooling-facing.
-It strictly decodes schema identity/version, root settings, declarations, resources, shared
-primitives, every definition field, and the complete Scene, Dialogue, Interaction, Verb-default, and
-Room-hook program vocabulary into internal DTOs. A distinct semantic pass then validates typed and
-owner-scoped references, Trait attachments/requirements, Property declarations and assignments, variable usage, graph/program targets, gameplay Asset/Layout closure, and Map topology before building indexes and atomically
-publishing `CompiledProject`. Failed linking publishes no partial model, Material IDs remain typed for
-the separate shader/material manifest path, and neither successful nor failed decoding retains source JSON.
+- `noveltea_domain_tests`: definitions, values, results
+- `noveltea_content_tests`: compiled game, packages, `player.json`, settings, JSON access
+- `noveltea_runtime_tests`: session state, Flow
+- `noveltea_presentation_tests`: saves (`save_state_tests.cpp`)
+- `noveltea_fuzz_compiled_project_decoder`: malformed input
+- `json-boundary-policy` and `noveltea-schema-version-policy`, both part of `cxx-policy`
 
-Separate strict decoders handle `noveltea.runtime-package` under Player Runtime API V1 and
-`noveltea.shader-materials`. `LoadedCompiledPackage` owns the already-decoded gameplay project,
-typed package manifest, optional JSON-free shader/material model, and checked Asset/Layout/Script/
-Material registries. Assembly verifies actual archive inventory against declared paths, sizes, and
-optional CRC32 checksums; requires gameplay assets and shader binaries; validates project identity,
-shader role bindings and selected variants; and closes every gameplay Material reference before
-publication. The manifest does not retain archive bytes or boundary JSON. Material inheritance
-remains an authoring concern: the authoritative editor builder validates its graph and emits each
-runtime material as a flattened complete definition, which the native decoder then validates against
-its shader interface. Platform capabilities remain in the separate player bootstrap contract rather
-than being duplicated in the package manifest.
+## Read more
 
-`RunningGameLoadInput` carries only this typed `LoadedCompiledPackage` plus runtime locale. Package and
-loose-project loaders finish JSON parsing/decoding before crossing into runtime construction. A future
-packed Compiled Project or save format can therefore add an artifact-specific codec path without
-making the runtime pretend the packed representation is a JSON-shaped document.
-
-Unsupported schemas, including the removed provisional schema, are rejected by the gameplay decoder
-with structured diagnostics and no fallback. The runtime is built on
-the completed no-exceptions/no-compiler-RTTI policy; user-authored input must never reach assertion,
-termination, throwing access, or unchecked lookup paths.
+- [Collections and relationships](DOMAIN_COLLECTIONS_AND_RELATIONSHIPS.md): what each collection becomes, and rules
+  for Locations, Exits, calls, Traits and Archetypes
+- [Compiled Project wire](COMPILED_PROJECT_WIRE.md): the JSON format
+- [JSON boundary policy](JSON_BOUNDARY_POLICY.md): before using JSON in a new file
+- [Schema version policy](SCHEMA_VERSION_POLICY.md): before adding or changing a format, protocol or cache
+- [Package contents](../runtime/PACKAGE_EXPORT.md): the `.ntpkg` file
+- [Execution and capabilities](RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md): how the runtime changes state

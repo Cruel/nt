@@ -26,6 +26,7 @@ Do not treat `docs/archive/` as current implementation direction. Archive files 
 ## Area Entry Points
 
 - `docs/architecture/OVERVIEW.md` — the engine host: startup, the frame loop, input, the window, background jobs, the player and sandbox programs, and the split into libraries. Start here to add a source file, or to change loading, reset or shutdown.
+- `docs/architecture/CORE_DOMAIN_MODEL.md` — the engine's typed data: IDs, definitions, Properties, session state, and how compiled games, packages and saves are read. Start here to change a decoder, a definition or what a playthrough remembers.
 - `docs/build/OVERVIEW.md` — CMake options, platform builds, shader/toolchain notes, and verification command routing.
 - `docs/build/TESTING.md` — test programs, fixtures, tiers, Feature Lab, coverage and benchmarks. Start here to add a test, a Feature Lab station or a benchmark workload.
 - `docs/engine/OVERVIEW.md` — what authors write: Project records, their schemas and validation, public contracts and the Agent Kit. Start here to add a record field, Condition, Gameplay Command or collection, or to change `engine/contracts/`.

@@ -29,7 +29,7 @@ _See_: `docs/runtime/PACKAGE_EXPORT.md`
 
 **Prepared Runtime Artifact**:
 An immutable, detached export result containing a Compiled Project plus the package metadata, diagnostics, and source identity needed to produce or verify a Runtime Package. It is not itself a Runtime Package.
-_See_: `docs/editor/export/EXPORT_AND_PACKAGING.md`
+_See_: `docs/architecture/COMPILING_AND_RUNTIME_ARTIFACTS.md`
 
 ## Gameplay
 

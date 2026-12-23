@@ -2,25 +2,28 @@
 
 ## Collection disposition
 
-This table is the authoritative current ownership map. Authoring records are editor-owned source; wire values are strict `noveltea.compiled.project` Format V1 data; mutable values belong to `SessionState` unless marked tooling-only.
+Reference for the [domain model](CORE_DOMAIN_MODEL.md): what each authored collection becomes, and rules that connect several of them. Authoring records are source on disk. Compiled values are strict `noveltea.compiled.project` data. Mutable values belong to `SessionState` unless marked tooling-only. `editor/src/shared/project-schema/authoring-collections.ts` is the list of collections.
 
 | Authoring collection/section | Authoring owner | Compiled representation | Runtime disposition |
 | --- | --- | --- | --- |
 | Project root/settings | Editor project/compiler | Compiled root, settings, Bootstrap Module reference, entrypoint, indexes | Immutable project-owned configuration; root is not an entity |
 | Property state (not a collection) | Variables plus owner-local record/Feature/Instance declarations and reusable Trait/Archetype/definition contracts | Global and exact-owner `PropertyDefinition`s plus embedded owner contracts/assignments | One sparse override store for authored overrides and schema-less dynamic keys; every stored value is checkpoint/save state |
 | Traits | Capability/configuration declarations over ordinary Properties | `TraitDefinition`s plus per-definition Trait attachments | Immutable metadata/configuration; values resolve through the Property system |
-| Archetypes | Same-kind reusable Room/Character/Interactable configuration chains | Fully flattened into the attached declared instance; no Archetype wire/runtime collection | Authoring-only blueprint; no runtime identity, Location, or mutable state |
+| Archetypes | Same-kind reusable Room/Character/Interactable configuration chains | Applied to each declared record that uses one, and also kept fully resolved as `ArchetypeDefinition` | Template for records created while the game runs; no gameplay identity, Location, or mutable state of its own |
 | Variables | Editor-facing Global Property declarations/defaults | Lowered into `properties[]` with `scope: global` | Same Global Property resolver/override store; no separate Variable runtime state |
 | Characters | Character records | `CharacterDefinition` | Immutable definition; presented instances are `ActorState` |
 | Scenes | Scene records and strict steps | `SceneDefinition` + `SceneProgram` | Scene flow frame and logical waits |
 | Dialogues | Dialogue graph records | `DialogueDefinition` + `DialogueProgram` | Dialogue frame, show-once/history state |
 | Rooms | Room records, placements, exits, hooks | `RoomDefinition` | Active Room, visits, RoomTransition frames |
-| Interactables | Unique Interactable records and initial declarations | `InteractableDefinition` | Unique location, enabled/visible state |
+| Interactables | Interactable records and declared Instances | `InteractableDefinition` and `InteractableInstanceDeclaration` | Each Instance has its own Location, enabled/visible state and Properties |
+| Inventories | Containers declared by the Project or by their owner | `InventoryDefinition` | Contents follow from Instance Locations |
 | Verbs | Verb records | `VerbDefinition` + default `InteractionProgram` | Immutable; fallback execution and property overrides only |
 | Interactions | Ordered rules/programs | `InteractionRule` + `InteractionProgram` | Interaction frames and effects on typed state |
 | Maps | Map presentation records | `MapDefinition` linked to Room exits | Focus/visibility presentation state when needed |
 | Script Modules | Lua module records with Project source under `scripts/` | Script resource IDs/source references | Explicit invocation only; no entity or mutable record |
-| Assets | Asset records/import metadata | Typed resource IDs and aliases | Prepared asset registries; backend resource lifetime outside session state |
+| Stages, Compositions | Stage and Composition records, plus Stages written inline in an owner | Stage and Composition definitions with typed Nodes | Mounted Stages in the presentation; saved overrides only where the owner keeps them |
+| Motion Tracks, Animations | Reusable motion and sprite animation records | Prepared tracks and typed animation resources | Playback state is transient unless its owner saves a logical position |
+| Assets | Asset records/import metadata | Typed resource IDs | Prepared asset registries; backend resource lifetime outside session state |
 | Layouts | RML/layout source records | Typed layout resource IDs | Prepared runtime UI resources, not entities |
 | Materials | Material Preset/inheritance records plus optional Project shader-source paths | Derived shader/material document and Material resource IDs | Prepared render registries, not entities; shader programs have no authored identity |
 | Localization | Project locale catalogs | Compiled locale catalogs | Selected locale/fallback lookup; source catalogs immutable |
@@ -58,24 +61,33 @@ frame and therefore still runs the applicable Room conditions and hooks before R
 clears flow and enters Ended mode. Return is invalid at a direct project entrypoint, but a transient
 root flow started from Room mode may Return to its captured Room.
 
+Room and Ended modes have an empty flow stack, and Flow mode never does. Loading, faults and error screens are host
+state, not gameplay modes.
+
+Every live frame has a session-local `FlowFrameId`, a typed position in its program, and a return destination:
+caller, captured Room, or none. A tail replacement gets a new frame ID. A blocker belongs to one frame and one typed
+operation handle, so a late resume for another frame or handle fails without changing state. An instruction that
+fails does not advance, earlier instructions are not undone, and execution stays stopped until it is aborted or the
+game is reloaded.
+
 ## Traits and properties
 
 Editor categories/tags organize source only. Trait owner kinds are Room, Character, Interactable, and Feature. Scene, Dialogue, Verb, Interaction, and Map are immutable program/vocabulary definitions and are not Property or Trait owners. A Trait owns required or optionally Defaulted typed Property contracts; it does not contribute structural fields or create a separate runtime value family. Identity Property schemas are owner-local rather than entries in a project-wide registry, so the same key may have unrelated schemas on different exact owners.
 
-Identity Property resolution is: target runtime override, the most-specific concrete/local authored Value or definition Default, inherited Archetype Default where applicable, configured value from an attached Trait, then typed missing. Exact Interactable Instance Values are more specific than all definition-side layers. Global Property resolution is its runtime override followed by its Variable-authored Value. Unset removes one override and resumes lookup; explicit nullable null remains a value. A write to a key with no effective authored schema creates schema-less dynamic session state instead; such values remain persisted but never become Project authoring content. Identity values never propagate between owners.
+Identity Property resolution is: target runtime override, the most-specific authored Value or definition Default, configured value from an attached Trait, the declaration's own Default, then typed missing. Archetype Defaults are already part of the compiled definition. Exact Interactable Instance Values are more specific than all definition-side layers. `PropertyResolver` is the only implementation. Global Property resolution is its runtime override followed by its Variable-authored Value. Unset removes one override and resumes lookup; explicit nullable null remains a value. A write to a key with no effective authored schema creates schema-less dynamic session state instead; such values remain persisted but never become Project authoring content. Identity values never propagate between owners.
 
-Compilation rejects missing or owner-incompatible Trait attachments, incompatible same-key schemas, conflicting Trait Defaults, and unsatisfied required members on concrete identities. Reusable definitions and Archetypes may intentionally leave required members unresolved for a more-specific concrete owner. Universal same-type gameplay `extends` is retired.
+Compilation rejects missing or owner-incompatible Trait attachments, incompatible same-key schemas, conflicting Trait Defaults, and unsatisfied required members on concrete identities. Reusable definitions and Archetypes may intentionally leave required members unresolved for a more-specific concrete owner. There is no other gameplay inheritance.
 
 ## Archetypes
 
 Declared Rooms, Characters, and Interactables may attach at most one same-kind Archetype. An Archetype may itself name at most one same-kind base Archetype, producing a single acyclic chain. Archetypes contribute immutable structural configuration, Trait attachments, and reusable Property schemas/Defaults; the declared record may author more-specific overrides on top of the resolved chain. Character `initialWorldState` and exact Interactable Instance state are identity-local and are never inherited. Clearing an override reveals the next Archetype value, while detaching materializes the current effective configuration into the declared record.
 
-Archetypes are authoring-only blueprints. They do not become `CharacterDefinition`, `RoomDefinition`, or `InteractableDefinition` identities, cannot own Location or runtime mutable state, and are not serialized into saves. The authoring compiler resolves the entire chain and emits only the flattened declared-instance definition into the current compiled-project format. Runtime inspection therefore observes exactly the effective compiled Room/Character/Interactable configuration through the existing immutable-definition/`RuntimeWorld::resolved_configuration(...)` boundary; no runtime Archetype lookup exists.
+An Archetype is never a Room, Character or Interactable itself. It has no Location or mutable state and is not written into saves. The compiler resolves the whole chain. A declared record is compiled with its Archetype already applied, so nothing looks up an Archetype to read it. The compiler also keeps each resolved Archetype, because Lua and Scenes can create a Room, Character or Interactable from one. A save records which Archetype such an instance came from, and loading checks that it exists.
 
 Verb availability and default programs are definition-local; an unhandled selected Interaction program falls back only to that Verb's own default program before the project undefined-interaction fallback.
 
 ## Startup, continuation, Lua, and saving
 
-Entrypoint is exactly Room, Scene, or Dialogue. Startup Lua is a separate synchronous non-yielding hook and must succeed before the entrypoint starts. Continuations are exactly Scene, Dialogue, Room, Return, or End.
+Entrypoint is exactly Room, Scene, or Dialogue. The Bootstrap Module is a separate synchronous import that cannot yield and must succeed before the entrypoint starts. Other Script Modules never run just because the package contains them. Continuations are exactly Scene, Dialogue, Room, Return, or End.
 
 Conditions and Lua text expressions cannot yield. Effects and explicit script instructions may yield with an engine-owned typed handle bound to one frame. VM/coroutine state is never serialized. Opaque nonserializable suspension blocks new checkpoint promotion; only engine-defined serializable wait tokens can make a suspension checkpoint-safe. Explicit duration waits save remaining logical time. Manual saves write the latest retained safe checkpoint immediately, while autosaves defer until the first newly promoted eligible checkpoint after the request. Every persisted save is bound to the compiler-produced Save Contract for persistent declarations and checkpoint-addressable structure.

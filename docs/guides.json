@@ -166,7 +166,7 @@
     {
       "name": "Domain model and compiled project",
       "guide": "docs/architecture/CORE_DOMAIN_MODEL.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "engine/src/core",
         "engine/include/noveltea/core",
