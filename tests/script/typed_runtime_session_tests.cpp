@@ -779,6 +779,181 @@ template<class T> core::StrongId<T> make_id(std::string value)
 
 class FakePresentationRuntime final : public runtime::PresentationRuntimePort {
 public:
+    struct FakeCinematic {
+        core::PresentationOperationId operation;
+        core::PresentationOwner owner;
+        core::AssetId video;
+        StageMotionPosition position;
+        float volume = 1.0F;
+        bool muted = false;
+        double source_duration_ms = 1000.0;
+        std::vector<StagePlaybackMarker> source_markers;
+    };
+    std::vector<FakeCinematic> cinematics;
+    std::vector<core::CinematicPlaybackTerminal> cinematic_terminals;
+    std::vector<core::PresentationOperationId> detached_completions;
+    std::map<std::string, std::vector<StagePlaybackMarker>> cinematic_markers_by_video;
+
+    void detach_operation_completion(core::PresentationOperationId operation) noexcept override
+    {
+        detached_completions.push_back(operation);
+    }
+
+    std::vector<core::CinematicPlaybackTerminal> take_cinematic_terminals() override
+    {
+        return std::exchange(cinematic_terminals, {});
+    }
+
+    core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_playback(const core::CinematicPlaybackFilter& filter,
+                       const PlaybackIdentity* expected, const StageMotionControl* control) override
+    {
+        using Result = core::Result<core::CinematicPlaybackStatus, core::Diagnostics>;
+        FakeCinematic* entry = nullptr;
+        for (auto it = cinematics.rbegin(); it != cinematics.rend(); ++it) {
+            if (filter.operation && it->operation != *filter.operation)
+                continue;
+            if (filter.video && it->video != *filter.video)
+                continue;
+            if (filter.owner && it->owner != *filter.owner)
+                continue;
+            entry = &*it;
+            break;
+        }
+        if (!entry) {
+            return Result::failure({{expected ? "playback.stale" : "playback.unavailable",
+                                     expected ? "Cinematic playback handle is stale."
+                                              : "No active cinematic playback."}});
+        }
+        if (expected && expected != entry->position.identity.get())
+            return Result::failure({{"playback.stale", "Replaced cinematic playback."}});
+        auto& position = entry->position;
+        if (control) {
+            if (const auto* seek = std::get_if<StageMotionSeekTime>(control)) {
+                if (!std::isfinite(seek->time_ms) || seek->time_ms < 0.0 ||
+                    seek->time_ms > position.duration_ms)
+                    return Result::failure({{"playback.invalid", "Out of range seek."}});
+                position.time_ms = seek->time_ms;
+                position.stopped = false;
+                position.completed = !position.loop && position.time_ms >= position.duration_ms;
+            } else if (const auto* seek_marker = std::get_if<StageMotionSeekMarker>(control)) {
+                auto target = position.marker_time(seek_marker->marker);
+                if (!target)
+                    return Result::failure({{"playback.invalid", "Unknown cinematic marker."}});
+                position.time_ms = *target;
+                position.stopped = false;
+                position.completed = !position.loop && position.time_ms >= position.duration_ms;
+            } else if (std::holds_alternative<StageMotionPlay>(*control)) {
+                position.paused = false;
+                position.stopped = false;
+                if (position.completed) {
+                    position.time_ms = 0.0;
+                    position.completed = false;
+                }
+            } else if (std::holds_alternative<StageMotionResume>(*control)) {
+                position.paused = false;
+                position.stopped = false;
+            } else if (std::holds_alternative<StageMotionRestart>(*control)) {
+                position.time_ms = 0.0;
+                position.paused = false;
+                position.stopped = false;
+                position.completed = false;
+            } else if (std::holds_alternative<StageMotionStop>(*control)) {
+                position.time_ms = 0.0;
+                position.paused = true;
+                position.stopped = true;
+                position.completed = false;
+            } else if (std::holds_alternative<StageMotionPause>(*control)) {
+                position.paused = true;
+            } else if (std::holds_alternative<StageMotionCancelWaits>(*control)) {
+                // Non-destructive no-op.
+            } else if (const auto* speed = std::get_if<StageMotionSpeed>(control)) {
+                if (!std::isfinite(speed->speed) || speed->speed <= 0.0 || speed->speed > 64.0)
+                    return Result::failure({{"playback.invalid", "Invalid speed."}});
+                position.speed = speed->speed;
+            } else if (const auto* range = std::get_if<StageMotionRange>(control)) {
+                if (range->start_ms >= range->end_ms ||
+                    static_cast<double>(range->end_ms) > entry->source_duration_ms)
+                    return Result::failure({{"playback.invalid", "Invalid range."}});
+                position.range = *range;
+                position.duration_ms = static_cast<double>(range->end_ms - range->start_ms);
+                position.loop_end_ms = position.duration_ms;
+                position.time_ms = 0.0;
+                position.completed = false;
+                position.markers.clear();
+                for (const auto& m : entry->source_markers) {
+                    if (m.time_ms >= static_cast<double>(range->start_ms) &&
+                        m.time_ms <= static_cast<double>(range->end_ms)) {
+                        position.markers.push_back(
+                            {m.id, m.time_ms - static_cast<double>(range->start_ms)});
+                    }
+                }
+            } else if (const auto* loop = std::get_if<StageMotionLoop>(control)) {
+                position.loop = loop->loop;
+                if (loop->loop)
+                    position.completed = false;
+            } else {
+                return Result::failure({{"playback.unsupported", "Unsupported command."}});
+            }
+        }
+        return Result::success(core::CinematicPlaybackStatus{
+            .operation = entry->operation,
+            .position = position,
+            .volume = entry->volume,
+            .muted = entry->muted,
+            .autoplay_blocked = false,
+            .master_clock = entry->muted || std::abs(position.speed - 1.0) > 1e-6
+                                ? core::CinematicMasterClock::Gameplay
+                                : core::CinematicMasterClock::Audio,
+        });
+    }
+
+    core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_audio_control(core::PresentationOperationId operation,
+                            const PlaybackIdentity* expected, std::optional<float> volume,
+                            std::optional<bool> muted) override
+    {
+        using Result = core::Result<core::CinematicPlaybackStatus, core::Diagnostics>;
+        auto found = std::ranges::find_if(
+            cinematics, [&](const FakeCinematic& entry) { return entry.operation == operation; });
+        if (found == cinematics.end()) {
+            return Result::failure({{expected ? "playback.stale" : "playback.unavailable",
+                                     "Cinematic playback is unavailable."}});
+        }
+        if (expected && expected != found->position.identity.get())
+            return Result::failure({{"playback.stale", "Replaced cinematic playback."}});
+        if (volume)
+            found->volume = *volume;
+        if (muted)
+            found->muted = *muted;
+        return cinematic_playback({.operation = operation}, expected, nullptr);
+    }
+
+    void finish_cinematic(core::PresentationOperationId operation, PlaybackWaitOutcomeKind outcome,
+                          std::optional<core::Diagnostic> failure = std::nullopt)
+    {
+        auto found = std::ranges::find_if(
+            cinematics, [&](const FakeCinematic& entry) { return entry.operation == operation; });
+        if (found == cinematics.end())
+            return;
+        auto final_pos = found->position;
+        if (outcome == PlaybackWaitOutcomeKind::Completed) {
+            final_pos.time_ms = final_pos.duration_ms;
+            final_pos.completed = true;
+            final_pos.paused = false;
+            final_pos.stopped = false;
+        }
+        cinematic_terminals.push_back(core::CinematicPlaybackTerminal{
+            .operation = found->operation,
+            .identity = found->position.identity,
+            .final_position = std::move(final_pos),
+            .outcome = outcome,
+            .failure = std::move(failure),
+        });
+        cinematics.erase(found);
+        std::erase(active_presentation_operations, operation);
+    }
+
     std::map<std::string, StageMotionPosition> playback;
     std::map<std::string, core::Diagnostic> playback_failures;
     core::Result<StageMotionPosition, core::Diagnostics>
@@ -893,6 +1068,44 @@ public:
         if (track_presentation_liveness) {
             active_presentation_operations.push_back(
                 std::visit([](const auto& value) { return value.common.id; }, operation));
+        }
+        if (const auto* video = std::get_if<core::PlayVideoOperation>(&operation)) {
+            const double dur = static_cast<double>(video->common.duration.count());
+            std::vector<StagePlaybackMarker> markers;
+            if (auto found = cinematic_markers_by_video.find(video->video.text());
+                found != cinematic_markers_by_video.end())
+                markers = found->second;
+            FakeCinematic entry{
+                .operation = video->common.id,
+                .owner = video->owner,
+                .video = video->video,
+                .position =
+                    StageMotionPosition{
+                        .time_ms = 0.0,
+                        .frame_index = 0,
+                        .frame_count = 0,
+                        .paused = false,
+                        .duration_ms = dur,
+                        .speed = 1.0,
+                        .loop = false,
+                        .stopped = false,
+                        .completed = false,
+                        .identity = video->identity ? video->identity
+                                                    : std::make_shared<PlaybackIdentity>(),
+                        .range = std::nullopt,
+                        .loop_count = 0,
+                        .markers = markers,
+                        .loop_start_ms = 0.0,
+                        .loop_end_ms = dur,
+                    },
+                .volume = static_cast<float>(video->volume),
+                .muted = video->muted,
+                .source_duration_ms = dur,
+                .source_markers = markers,
+            };
+            cinematics.push_back(std::move(entry));
+            for (const auto& ctrl : video->initial_controls)
+                (void)cinematic_playback({.operation = video->common.id}, nullptr, &ctrl);
         }
         if (reject_presentation)
             return core::Result<runtime::PresentationAcceptance, core::Diagnostics>::failure(
@@ -13254,6 +13467,357 @@ end))
         CHECK(fixture->runtime.evaluate_bool("_G.re_hits == 1").value());
         CHECK(fixture->session->gateway().global_property(count).value() ==
               core::RuntimeValue{std::int64_t{88}});
+    }
+}
+
+TEST_CASE("Control cinematics from Scenes and Lua (#890)", "[runtime][cinematic][lua]")
+{
+    auto make_cinematic_fixture = [](jsoncons::json instructions,
+                                     jsoncons::json extra_scenes = jsoncons::json::array()) {
+        auto fixture = std::make_unique<Fixture>(
+            "scene-program.json", runtime::RuntimeBudgetConfiguration{},
+            [&](jsoncons::json& document) {
+                document["resources"]["assets"].push_back(jsoncons::json::object(
+                    {{"id", "intro-video"},
+                     {"kind", "video"},
+                     {"path", "assets/video/intro.mp4"},
+                     {"aliases", jsoncons::json::array()},
+                     {"cinematic", true},
+                     {"markers",
+                      jsoncons::json::array(
+                          {jsoncons::json::object({{"id", "beat-1"}, {"timeMs", 250}}),
+                           jsoncons::json::object({{"id", "beat-2"}, {"timeMs", 600}})})}}));
+                for (auto& prop : document["properties"].array_range()) {
+                    if (prop["id"] == "count")
+                        prop["defaultValue"] = 0;
+                }
+                auto& opening = document["definitions"]["scenes"][1];
+                REQUIRE(opening["id"] == "opening");
+                const auto scene_template = opening;
+                opening["program"]["events"] = scene_events(std::move(instructions));
+                for (auto& extra : extra_scenes.array_range()) {
+                    auto scene = scene_template;
+                    scene["id"] = extra["id"];
+                    scene["stage"] = jsoncons::json::object({{"kind", "inherited"}});
+                    scene["inputs"] = jsoncons::json::array();
+                    scene["outcomes"] = jsoncons::json::array();
+                    scene["program"]["events"] = extra["events"];
+                    scene["terminal"] =
+                        jsoncons::json::object({{"kind", "return"}, {"outcome", nullptr}});
+                    document["definitions"]["scenes"].push_back(std::move(scene));
+                }
+                document["flowPrediction"] = nullptr;
+            },
+            runtime::RuntimeSession::MotionDurationLookup{},
+            [](const core::AssetId& id, std::string_view) -> std::optional<std::uint64_t> {
+                return id.text() == "intro-video" ? std::optional<std::uint64_t>{1000}
+                                                  : std::nullopt;
+            });
+        fixture->presentation.track_presentation_liveness = true;
+        fixture->presentation.cinematic_markers_by_video["intro-video"] = {
+            {.id = "beat-1", .time_ms = 250.0},
+            {.id = "beat-2", .time_ms = 600.0},
+        };
+        return fixture;
+    };
+
+    auto set_count = [](std::string id, std::int64_t value) {
+        return jsoncons::json::object(
+            {{"id", std::move(id)},
+             {"kind", "run-lua"},
+             {"autosaveSafePoint", false},
+             {"mayYield", false},
+             {"source", "assert(Game.set_prop('count', " + std::to_string(value) + "))"}});
+    };
+
+    SECTION("Scene video-playback targets earlier Play Video Event with range, seek, loop, audio, "
+            "and waits")
+    {
+        auto instructions = jsoncons::json::array(
+            {jsoncons::json::object(
+                 {{"id", "movie"},
+                  {"kind", "play-video"},
+                  {"owner", "invocation"},
+                  {"video", jsoncons::json::object({{"kind", "asset"}, {"id", "intro-video"}})},
+                  {"audioSource", "embedded"},
+                  {"volume", 1.0},
+                  {"muted", false},
+                  {"backgroundAudioMix", "pause"},
+                  {"waitForCompletion", false},
+                  {"fit", "fit"},
+                  {"targetRect", jsoncons::json::null()},
+                  {"background", "#000000"},
+                  {"skipPolicy", "always"},
+                  {"allowPlayerControls", true}}),
+             jsoncons::json::object(
+                 {{"id", "trim"},
+                  {"kind", "video-playback"},
+                  {"eventId", "movie"},
+                  {"command", jsoncons::json::object(
+                                  {{"action", "set-range"}, {"startMs", 200}, {"endMs", 700}})}}),
+             jsoncons::json::object({{"id", "vol"},
+                                     {"kind", "video-playback"},
+                                     {"eventId", "movie"},
+                                     {"command", jsoncons::json::object({{"action", "set-volume"},
+                                                                         {"volume", 0.5}})}}),
+             jsoncons::json::object(
+                 {{"id", "loop-on"},
+                  {"kind", "video-playback"},
+                  {"eventId", "movie"},
+                  {"command", jsoncons::json::object({{"action", "set-loop"}, {"loop", true}})},
+                  {"wait", jsoncons::json::object({{"kind", "loop"}, {"skippable", true}})}}),
+             set_count("after-loop", 1),
+             jsoncons::json::object(
+                 {{"id", "loop-off"},
+                  {"kind", "video-playback"},
+                  {"eventId", "movie"},
+                  {"command", jsoncons::json::object({{"action", "set-loop"}, {"loop", false}})}}),
+             jsoncons::json::object(
+                 {{"id", "wait-marker"},
+                  {"kind", "wait-playback"},
+                  {"target",
+                   jsoncons::json::object({{"kind", "video-event"}, {"eventId", "movie"}})},
+                  {"wait", jsoncons::json::object(
+                               {{"kind", "marker"}, {"marker", "beat-2"}, {"skippable", true}})}}),
+             set_count("after-marker", 2),
+             jsoncons::json::object(
+                 {{"id", "hold"}, {"kind", "wait-input"}, {"skippable", false}})});
+
+        auto fixture = make_cinematic_fixture(std::move(instructions));
+        const auto count_prop = make_id<core::PropertyIdTag>("count");
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        // Pump to execute trim, vol, loop-on (which blocks on loop wait).
+        REQUIRE(dispatch_settled(*fixture->session, core::AdvanceTimeInput{}).diagnostics.empty());
+        REQUIRE(fixture->presentation.cinematics.size() == 1);
+        auto& cin = fixture->presentation.cinematics.front();
+        CHECK(cin.position.duration_ms == Catch::Approx(500.0));
+        CHECK(cin.volume == Catch::Approx(0.5F));
+        CHECK(cin.position.loop);
+        CHECK(fixture->session->gateway().global_property(count_prop).value() ==
+              core::RuntimeValue{std::int64_t{0}});
+
+        // Complete one loop iteration -> Scene resumes past loop wait, turns loop off, and waits
+        // on marker beat-2 (source 600 = clip-relative 400 ms).
+        cin.position.loop_count = 1;
+        cin.position.time_ms = 50.0;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{16}})
+                    .diagnostics.empty());
+        CHECK(fixture->session->gateway().global_property(count_prop).value() ==
+              core::RuntimeValue{std::int64_t{1}});
+        CHECK_FALSE(cin.position.loop);
+
+        // Reach clip-relative 400 ms (beat-2 at source 600 in [200, 700]) -> Scene completes marker
+        // wait and sets count = 2.
+        cin.position.time_ms = 400.0;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{16}})
+                    .diagnostics.empty());
+        CHECK(fixture->session->gateway().global_property(count_prop).value() ==
+              core::RuntimeValue{std::int64_t{2}});
+    }
+
+    SECTION("Lua play_video handle, callbacks, seek marker suppression, and stale handle rejection")
+    {
+        auto instructions = jsoncons::json::array(
+            {jsoncons::json::object({{"id", "lua-drive"},
+                                     {"kind", "run-lua"},
+                                     {"autosaveSafePoint", false},
+                                     {"mayYield", true},
+                                     {"source", R"lua(
+_G.log = {}
+local ok, err, outcome, h = noveltea.presentation.play_video('intro-video', { wait = false })
+assert(ok and err == nil and outcome == 'started' and h ~= nil)
+assert(h:set_range(200, 800))
+local st = assert(h:status())
+assert(st.duration_ms == 600 and st.position_ms == 0 and st.state == 'playing')
+assert(h:on('start', function() table.insert(_G.log, 'start') end))
+assert(h:on('pause', function() table.insert(_G.log, 'pause') end))
+assert(h:on('resume', function() table.insert(_G.log, 'resume') end))
+assert(h:on('marker', function(ev) table.insert(_G.log, 'marker:' .. ev.marker) end))
+assert(h:on('complete', function() table.insert(_G.log, 'complete') end))
+assert(h:pause())
+assert(assert(h:status()).state == 'paused')
+assert(h:resume())
+-- Seek past beat-1 (source 250 = clip 50) to clip 200 without firing skipped beat-1 marker.
+assert(h:seek(200))
+assert(h:set_volume(0.3))
+assert(h:set_muted(true))
+local st2 = assert(h:status())
+assert(st2.position_ms == 200 and st2.muted == true and math.abs(st2.volume - 0.3) < 0.01)
+local ok_w, err_w, out_w = h:wait_for_completion()
+assert(ok_w and err_w == nil and out_w == 'completed')
+-- After completion the handle is stale and rejected.
+local stale_st, stale_err = h:status()
+assert(stale_st == nil and stale_err ~= nil)
+assert(Game.set_prop('count', 42))
+)lua"}}),
+             jsoncons::json::object(
+                 {{"id", "hold"}, {"kind", "wait-input"}, {"skippable", false}})});
+
+        auto fixture = make_cinematic_fixture(std::move(instructions));
+        const auto count_prop = make_id<core::PropertyIdTag>("count");
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        REQUIRE(fixture->presentation.cinematics.size() == 1);
+        const auto op_id = fixture->presentation.cinematics.front().operation;
+
+        // Advance forward across beat-2 (clip 400 = source 600) and then complete naturally.
+        fixture->presentation.cinematics.front().position.time_ms = 450.0;
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{250}})
+                    .diagnostics.empty());
+
+        fixture->presentation.finish_cinematic(op_id, PlaybackWaitOutcomeKind::Completed);
+        REQUIRE(dispatch_settled(*fixture->session,
+                                 core::AdvanceTimeInput{std::chrono::milliseconds{150}})
+                    .diagnostics.empty());
+
+        CHECK(fixture->session->gateway().global_property(count_prop).value() ==
+              core::RuntimeValue{std::int64_t{42}});
+        // beat-1 was skipped by seek(200) and never fired; beat-2 and complete fired in order.
+        CHECK(
+            fixture->runtime
+                .evaluate_bool("table.concat(_G.log, ',') == 'pause,resume,marker:beat-2,complete'")
+                .value());
+    }
+
+    SECTION("Other active owner controls blocking cinematic, enforces invalid-wait protection, and "
+            "resumes waiting caller exactly once")
+    {
+        auto helper_scene = jsoncons::json::object(
+            {{"id", "controller"},
+             {"events", scene_events(jsoncons::json::array(
+                            {jsoncons::json::object({{"id", "delay"},
+                                                     {"kind", "wait-duration"},
+                                                     {"durationMs", 100},
+                                                     {"skippable", false}}),
+                             jsoncons::json::object({{"id", "control-lua"},
+                                                     {"kind", "run-lua"},
+                                                     {"autosaveSafePoint", false},
+                                                     {"mayYield", false},
+                                                     {"source", R"lua(
+local h = assert(noveltea.presentation.video_playback({ video = 'intro-video' }))
+-- Blocking play_video holds an active completion wait: enabling loop must be rejected.
+local bad_loop, loop_err = h:set_loop(true)
+assert(not bad_loop and loop_err ~= nil)
+assert(assert(h:status()).loop == false)
+-- Compatible controls succeed while the initiating caller keeps waiting.
+assert(h:pause())
+assert(assert(h:status()).state == 'paused')
+assert(h:resume())
+assert(h:seek(300))
+assert(h:set_volume(0.25))
+-- Stopping releases the blocking caller exactly once with 'stopped'.
+assert(h:stop())
+assert(assert(h:status()).state == 'stopped')
+)lua"}})}))}});
+
+        auto main_instructions = jsoncons::json::array(
+            {jsoncons::json::object(
+                 {{"id", "spawn-helper"},
+                  {"kind", "start-detached-scene"},
+                  {"autosaveSafePoint", false},
+                  {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "controller"}})},
+                  {"owner", "runtime-session"},
+                  {"inputs", jsoncons::json::array()}}),
+             jsoncons::json::object({{"id", "blocking-play"},
+                                     {"kind", "run-lua"},
+                                     {"autosaveSafePoint", false},
+                                     {"mayYield", true},
+                                     {"source", R"lua(
+local ok, err, outcome = noveltea.presentation.play_video('intro-video')
+assert(ok and err == nil and outcome == 'stopped')
+local prev = Game.prop('count') or 0
+assert(Game.set_prop('count', prev + 1))
+)lua"}}),
+             jsoncons::json::object(
+                 {{"id", "hold"}, {"kind", "wait-input"}, {"skippable", false}})});
+
+        auto fixture = make_cinematic_fixture(std::move(main_instructions),
+                                              jsoncons::json::array({std::move(helper_scene)}));
+        const auto count_prop = make_id<core::PropertyIdTag>("count");
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        // Foreground Lua is blocked on play_video('intro-video'); detached helper is waiting 100
+        // ms.
+        REQUIRE(fixture->presentation.cinematics.size() == 1);
+        CHECK(fixture->session->gateway().global_property(count_prop).value() ==
+              core::RuntimeValue{std::int64_t{0}});
+
+        // Advance 100 ms so detached helper runs, tests wait-conflict rejection,
+        // pauses/resumes/seeks, and calls stop() -> foreground blocking caller resumes ONCE with
+        // outcome 'stopped'.
+        auto advanced = dispatch_settled(*fixture->session,
+                                         core::AdvanceTimeInput{std::chrono::milliseconds{100}});
+        INFO((advanced.diagnostics.empty() ? std::string{}
+                                           : advanced.diagnostics.front().code + ": " +
+                                                 advanced.diagnostics.front().message));
+        REQUIRE(advanced.diagnostics.empty());
+        CHECK(fixture->session->gateway().global_property(count_prop).value() ==
+              core::RuntimeValue{std::int64_t{1}});
+        CHECK(fixture->presentation.detached_completions.size() == 1);
+        // Stopped playback must NOT mark the video as viewed in Player Profile.
+        CHECK_FALSE(fixture->session->profile_state().seen().contains(
+            core::SeenVideoAsset{core::AssetId::create("intro-video").value()}));
+    }
+
+    SECTION("cancel_waits unlocks set_loop on a blocking cinematic without rewinding")
+    {
+        auto helper_scene = jsoncons::json::object(
+            {{"id", "unblocker"},
+             {"events", scene_events(jsoncons::json::array(
+                            {jsoncons::json::object({{"id", "delay"},
+                                                     {"kind", "wait-duration"},
+                                                     {"durationMs", 50},
+                                                     {"skippable", false}}),
+                             jsoncons::json::object({{"id", "unblock-lua"},
+                                                     {"kind", "run-lua"},
+                                                     {"autosaveSafePoint", false},
+                                                     {"mayYield", false},
+                                                     {"source", R"lua(
+local h = assert(noveltea.presentation.video_playback())
+assert(h:seek(400))
+assert(h:cancel_waits())
+-- After cancelling waits, loop can be enabled without rewinding position.
+assert(h:set_loop(true))
+local st = assert(h:status())
+assert(st.loop == true and st.position_ms == 400 and st.state == 'playing')
+)lua"}})}))}});
+
+        auto main_instructions = jsoncons::json::array(
+            {jsoncons::json::object(
+                 {{"id", "spawn-helper"},
+                  {"kind", "start-detached-scene"},
+                  {"autosaveSafePoint", false},
+                  {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "unblocker"}})},
+                  {"owner", "runtime-session"},
+                  {"inputs", jsoncons::json::array()}}),
+             jsoncons::json::object({{"id", "blocking-play"},
+                                     {"kind", "run-lua"},
+                                     {"autosaveSafePoint", false},
+                                     {"mayYield", true},
+                                     {"source", R"lua(
+local ok, err, outcome = noveltea.presentation.play_video('intro-video', { owner = 'session' })
+assert(ok and err == nil and outcome == 'cancelled')
+assert(Game.set_prop('count', 1))
+)lua"}}),
+             jsoncons::json::object(
+                 {{"id", "hold"}, {"kind", "wait-input"}, {"skippable", false}})});
+
+        auto fixture = make_cinematic_fixture(std::move(main_instructions),
+                                              jsoncons::json::array({std::move(helper_scene)}));
+        const auto count_prop = make_id<core::PropertyIdTag>("count");
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        auto advanced = dispatch_settled(*fixture->session,
+                                         core::AdvanceTimeInput{std::chrono::milliseconds{50}});
+        INFO((advanced.diagnostics.empty() ? std::string{}
+                                           : advanced.diagnostics.front().code + ": " +
+                                                 advanced.diagnostics.front().message));
+        REQUIRE(advanced.diagnostics.empty());
+        CHECK(fixture->session->gateway().global_property(count_prop).value() ==
+              core::RuntimeValue{std::int64_t{1}});
+        REQUIRE(fixture->presentation.cinematics.size() == 1);
+        CHECK(fixture->presentation.cinematics.front().position.loop);
+        CHECK(fixture->presentation.cinematics.front().position.time_ms == Catch::Approx(400.0));
     }
 }
 

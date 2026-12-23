@@ -113,6 +113,7 @@ public:
     [[nodiscard]] std::optional<CoordinatedOperationDelivery>
     pending_finite_delivery(PresentationOperationId operation) const;
     void mark_delivered(PresentationOperationId operation);
+    void detach_operation_completion(PresentationOperationId operation) noexcept;
     void reset_backends(PresentationCancellationReason reason);
     // Audio realizations survive a rejected session replacement; visual
     // realizations were reset and must be reconciled without replaying audio.

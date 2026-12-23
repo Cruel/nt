@@ -1854,17 +1854,14 @@ const POST_SCRIPT_CUTOVER_REVIEWED_FIELD_EFFECT_CODES =
   POST_ANIMATION_PHASE1_CUTOVER_REVIEWED_FIELD_EFFECT_CODES.split('')
     .filter((_, index) => index !== 890)
     .join('');
-if (
-  legacyReviewedPaths.length !== POST_SCRIPT_CUTOVER_REVIEWED_FIELD_EFFECT_CODES.length
-) {
+if (legacyReviewedPaths.length !== POST_SCRIPT_CUTOVER_REVIEWED_FIELD_EFFECT_CODES.length) {
   throw new Error(
     `Authoring graph Trait contract replacement changed the legacy reviewed leaf set: expected ${POST_SCRIPT_CUTOVER_REVIEWED_FIELD_EFFECT_CODES.length}, received ${legacyReviewedPaths.length}.`,
   );
 }
 const legacyReviewedEffects = new Map(
   legacyReviewedPaths.map(
-    (path, index) =>
-      [path, POST_SCRIPT_CUTOVER_REVIEWED_FIELD_EFFECT_CODES[index]!] as const,
+    (path, index) => [path, POST_SCRIPT_CUTOVER_REVIEWED_FIELD_EFFECT_CODES[index]!] as const,
   ),
 );
 const ACTIVE_REVIEWED_FIELD_EFFECT_CODES = sortedSchemaLeafPaths
@@ -1958,7 +1955,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: '0a75d240',
-    scenes: '13a31f21',
+    scenes: 'd5db257e',
     schema: '63fb9bb9',
     scripts: 'ed763f32',
     sessionStages: '664fb502',

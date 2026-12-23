@@ -170,14 +170,17 @@ Key implementation boundaries:
 
 - Mutation functions return `(ok, error)`; query functions return `(value, error)` with `nil, nil`
   for legitimate absence; `Game.prop`/`noveltea.properties.get*` return `(value, present, error)`;
-  `play_video*` returns `(ok, error, outcome)`; `Game.ui.*` and `Game.shell.*` return plain booleans
-  (or a state table for `Game.shell.state()`).
-- Cinematic video playback (`play_video`, `play_video_and_wait`, `set_video_volume`,
-  `set_video_muted`) defaults to `wait=true`, Scene ownership, embedded audio, `fit='fit'`,
-  `target_rect=nil`, `background='#000000'`, `skip_policy='always'`, and
+  `play_video*` returns `(ok, error, outcome)` (plus a `VideoPlaybackHandle` as the 4th return
+  value when `wait=false`); `Game.ui.*` and `Game.shell.*` return plain booleans (or a state table
+  for `Game.shell.state()`).
+- Cinematic video playback (`play_video`, `play_video_and_wait`, `video_playback`,
+  `set_video_volume`, `set_video_muted`) defaults to `wait=true`, Scene ownership, embedded audio,
+  `fit='fit'`, `target_rect=nil`, `background='#000000'`, `skip_policy='always'`, and
   `allow_player_controls=true` (pass `background=false` or `'transparent'` for transparent
-  compositing over Stage content); see
-  `docs/runtime/CINEMATIC_PLAYBACK.md`.
+  compositing over Stage content). `video_playback(options?)` and non-blocking `play_video` expose
+  exact-identity `VideoPlaybackHandle` transport, clip-relative seek/frame/marker/range, speed,
+  loop, volume/mute, wait, and `:on`/`:off` callback controls with the same wait-conflict and
+  owner-cleanup semantics as Stage playback; see `docs/runtime/CINEMATIC_PLAYBACK.md`.
 - Stage playback handles (`noveltea.presentation.stage_playback`) resolve live direct video or
   raster Animation occurrences with owner-scoped waits and synchronous `:on`/`:off` callbacks
   (not persisted across Hydration); see

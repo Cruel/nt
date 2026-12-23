@@ -71,6 +71,61 @@ bool RuntimePresentationBridge::presentation_operation_active(
     return found != m_coordinator.lifecycles().end() && live_lifecycle(*found);
 }
 
+core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+RuntimePresentationBridge::cinematic_playback(const core::CinematicPlaybackFilter& filter,
+                                              const PlaybackIdentity* expected,
+                                              const StageMotionControl* control)
+{
+    using Result = core::Result<core::CinematicPlaybackStatus, core::Diagnostics>;
+    if (!m_cinematic_host)
+        return PresentationRuntimePort::cinematic_playback(filter, expected, control);
+    auto result = m_cinematic_host->control(filter, expected, control);
+    if (!result && !result.error().empty() &&
+        (result.error().front().code == "playback.unavailable" ||
+         result.error().front().code == "playback.stale")) {
+        // An accepted PlayVideoOperation may not have been delivered to the host yet.
+        const bool pending_delivery = std::ranges::any_of(
+            m_coordinator.lifecycles(), [&](const core::PresentationOperationLifecycle& lifecycle) {
+                const auto* id =
+                    std::get_if<core::PresentationOperationId>(&lifecycle.metadata.operation);
+                if (!id ||
+                    !std::holds_alternative<core::PresentationOperationAccepted>(lifecycle.state))
+                    return false;
+                if (filter.operation)
+                    return *id == *filter.operation;
+                return m_coordinator.pending_finite_delivery(*id).has_value();
+            });
+        if (pending_delivery)
+            return Result::failure(
+                one({.code = "playback.unpublished",
+                     .message = "Cinematic playback operation is pending presentation delivery."}));
+    }
+    return result;
+}
+
+core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+RuntimePresentationBridge::cinematic_audio_control(core::PresentationOperationId operation,
+                                                   const PlaybackIdentity* expected,
+                                                   std::optional<float> volume,
+                                                   std::optional<bool> muted)
+{
+    if (!m_cinematic_host)
+        return PresentationRuntimePort::cinematic_audio_control(operation, expected, volume, muted);
+    return m_cinematic_host->audio_control(operation, expected, volume, muted);
+}
+
+std::vector<core::CinematicPlaybackTerminal> RuntimePresentationBridge::take_cinematic_terminals()
+{
+    return m_cinematic_host ? m_cinematic_host->take_terminals()
+                            : std::vector<core::CinematicPlaybackTerminal>{};
+}
+
+void RuntimePresentationBridge::detach_operation_completion(
+    core::PresentationOperationId operation) noexcept
+{
+    m_coordinator.detach_operation_completion(operation);
+}
+
 core::Result<runtime::PresentationAcceptance, core::Diagnostics>
 RuntimePresentationBridge::accept(const core::PresentationOperation& operation)
 {

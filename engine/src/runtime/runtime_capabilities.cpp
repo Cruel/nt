@@ -1017,6 +1017,79 @@ RuntimeCapabilitySet::unsubscribe_stage_playback(std::uint64_t subscription_id) 
                 gateway->unsubscribe_stage_playback(subscription_id));
         });
 }
+core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+RuntimeCapabilitySet::cinematic_playback(const core::CinematicPlaybackFilter& filter,
+                                         const PlaybackIdentity* expected,
+                                         const StageMotionControl* control) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<core::CinematicPlaybackStatus, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Cinematic playback requires gameplay authority."}});
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Presentation, "Cinematic playback"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->cinematic_playback(filter, expected, control);
+        });
+}
+core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+RuntimeCapabilitySet::cinematic_audio_control(core::PresentationOperationId operation,
+                                              const PlaybackIdentity* expected,
+                                              std::optional<float> volume,
+                                              std::optional<bool> muted) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<core::CinematicPlaybackStatus, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Cinematic playback requires gameplay authority."}});
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Presentation, "Cinematic audio control"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->cinematic_audio_control(operation, expected, volume, muted);
+        });
+}
+core::Result<bool, core::Diagnostics>
+RuntimeCapabilitySet::register_cinematic_playback_wait(core::PresentationOperationId operation,
+                                                       const PlaybackIdentity* expected,
+                                                       const PlaybackWaitSpec& wait) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<bool, core::Diagnostics>::failure(
+            {{"playback.wait_unavailable",
+              "Cinematic playback waits require a yield-capable gameplay Lua invocation."}});
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Presentation, "Cinematic playback wait"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->register_cinematic_playback_wait(operation, expected, wait,
+                                                             std::nullopt);
+        });
+}
+core::Result<std::uint64_t, core::Diagnostics> RuntimeCapabilitySet::subscribe_cinematic_playback(
+    core::PresentationOperationId operation, const PlaybackIdentity* expected,
+    core::PresentationOwner subscription_owner, PlaybackEventKind event,
+    std::optional<std::string> marker_filter) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<std::uint64_t, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Cinematic playback callbacks require gameplay authority."}});
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Presentation, "Cinematic playback callback"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->subscribe_cinematic_playback(operation, expected,
+                                                         std::move(subscription_owner), event,
+                                                         std::move(marker_filter));
+        });
+}
+core::Result<core::PresentationOperationId, core::Diagnostics>
+RuntimeCapabilitySet::scene_video_event_operation(const core::SceneStepId& event) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<core::PresentationOperationId, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Cinematic playback requires gameplay authority."}});
+    return invoke_checked(
+        require_command(RuntimeCapabilityGroup::Presentation, "Cinematic event lookup"),
+        [&](RuntimeCommandGateway* gateway) {
+            return gateway->scene_video_event_operation(event);
+        });
+}
 core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::apply_model_playback(core::PresentationOwner owner,
                                            core::compiled::ModelPlaybackCommand command) const
@@ -1263,7 +1336,7 @@ RuntimeCapabilitySet::request_motion(MotionRequest request) const
         });
 }
 
-core::Result<void, core::Diagnostics>
+core::Result<PlayVideoStarted, core::Diagnostics>
 RuntimeCapabilitySet::request_play_video(PlayVideoRequest request) const
 {
     return invoke_checked(

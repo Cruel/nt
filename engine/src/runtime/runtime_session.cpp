@@ -223,7 +223,8 @@ bool active_scene_wait_skippable(const core::CompiledProject& project,
                 return value.skippable;
             else if constexpr (std::is_same_v<T, core::compiled::WaitPlaybackInstruction>)
                 return value.wait.skippable;
-            else if constexpr (std::is_same_v<T, core::compiled::StagePlaybackInstruction>)
+            else if constexpr (std::is_same_v<T, core::compiled::StagePlaybackInstruction> ||
+                               std::is_same_v<T, core::compiled::VideoPlaybackInstruction>)
                 return value.wait && value.wait->skippable;
             else
                 return false;
@@ -338,7 +339,8 @@ std::optional<core::PresentationOperation> materialize_operation(
                                                     value.video,        value.audio_source,
                                                     value.audio_asset,  value.volume,
                                                     value.muted,        value.background_audio_mix,
-                                                    value.presentation, value.completion};
+                                                    value.presentation, value.completion,
+                                                    value.identity,     value.initial_controls};
                 } else {
                     auto material_common = common;
                     material_common.clock = value.clock == core::MaterialClockPolicy::Gameplay
@@ -914,7 +916,9 @@ RuntimeSession::run_kernel_once(std::vector<runtime::RuntimeEvent>& events,
     collect_runtime_actions(diagnostics);
     drain_pending_events(events);
 
-    if (!m_kernel->room_precommit_active() &&
+    // Defer queued foreground script inputs until detached flow execution restores the foreground
+    // Flow stack and blocker; apply_input drains them immediately after run_detached_flows returns.
+    if (!m_running_detached_flows && !m_kernel->room_precommit_active() &&
         !(m_kernel->pending_presentation_operation() &&
           pending_is_room_navigation(*m_kernel->pending_presentation_operation())))
         drain_script_inputs(events, observations, diagnostics);
@@ -2047,7 +2051,12 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         return;
     }
 
-    const auto operation_id = core::PresentationOperationId::from_number(m_next_presentation_id);
+    const bool preallocated_video =
+        pending && std::holds_alternative<PendingPlayVideoOperation>(*pending) &&
+        std::get<PendingPlayVideoOperation>(*pending).preallocated_operation.has_value();
+    const auto operation_id =
+        preallocated_video ? *std::get<PendingPlayVideoOperation>(*pending).preallocated_operation
+                           : core::PresentationOperationId::from_number(m_next_presentation_id);
     auto reconciled =
         pending ? m_presentation.reconcile_operation_snapshot(presentation_value, operation_id)
                 : m_presentation.reconcile_snapshot(presentation_value);
@@ -2056,6 +2065,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         if (pending)
             m_kernel->rollback_pending_presentation();
+        m_staged_cinematic.reset();
         m_dialogue_filter_resume.reset();
         rollback_activity_admission();
         return;
@@ -2067,9 +2077,17 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     bool continue_cut_navigation = false;
     m_kernel->state().clear_audio_filter_transitions();
     if (pending) {
-        ++m_next_presentation_id;
+        if (!preallocated_video)
+            ++m_next_presentation_id;
+        auto materialized_pending = *pending;
+        if (auto* video = std::get_if<PendingPlayVideoOperation>(&materialized_pending);
+            video && m_staged_cinematic && m_staged_cinematic->operation == operation_id) {
+            video->volume = static_cast<double>(m_staged_cinematic->volume);
+            video->muted = m_staged_cinematic->muted;
+            video->initial_controls = m_staged_cinematic->controls;
+        }
         auto operation = materialize_operation(
-            *pending, operation_id,
+            materialized_pending, operation_id,
             source_snapshot ? source_snapshot->revision
                             : core::PresentationSnapshotRevision::from_number(0),
             presentation_value.revision);
@@ -2113,6 +2131,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                 core::append_diagnostics(result.diagnostics, std::move(accepted).error());
                 result.disposition = runtime::RuntimeInputDisposition::Failed;
                 m_kernel->rollback_pending_presentation();
+                m_staged_cinematic.reset();
                 auto restored = m_presentation.reconcile_snapshot(*source_snapshot);
                 if (!restored)
                     core::append_diagnostics(result.diagnostics, std::move(restored).error());
@@ -2144,9 +2163,13 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                 m_pending_presentation->script = motion->script;
             else if (const auto* video = std::get_if<PendingPlayVideoOperation>(&*pending))
                 m_pending_presentation->script = video->script;
+            if (std::holds_alternative<PendingPlayVideoOperation>(*pending))
+                record_scene_event_presentation_operation(operation_id);
         } else if (!operations.empty()) {
             record_scene_event_presentation_operation(operation_id);
         }
+        if (m_staged_cinematic && m_staged_cinematic->operation == operation_id)
+            m_staged_cinematic.reset();
         // The host may have rebound or reset its realization backend since this source revision was
         // published. Re-prime the exact predecessor before every finite operation.
         if (!operations.empty())

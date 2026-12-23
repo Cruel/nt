@@ -92,7 +92,8 @@ FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOpe
                         CinematicVideoFiniteEffect{value.common.id, value.owner, value.video,
                                                    value.audio_source, value.audio_asset,
                                                    value.volume, value.muted,
-                                                   value.background_audio_mix, value.presentation}};
+                                                   value.background_audio_mix, value.presentation,
+                                                   value.identity, value.initial_controls}};
             else
                 return {value.common, MaterialParameterFiniteEffect{
                                           value.target, value.source_value, value.target_value}};

@@ -1,9 +1,11 @@
 #pragma once
 
 #include "noveltea/core/cinematic_playback.hpp"
+#include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/motion_track.hpp"
 #include "noveltea/core/stage_node_key.hpp"
+#include "noveltea/core/stage_playback.hpp"
 
 #include <chrono>
 #include <optional>
@@ -306,6 +308,8 @@ struct PlayVideoOperation {
         compiled::CinematicBackgroundAudioMix::Pause;
     CinematicPresentationOptions presentation{};
     std::optional<PresentationFlowCompletion> completion;
+    std::shared_ptr<const PlaybackIdentity> identity = {};
+    std::vector<StageMotionControl> initial_controls = {};
     bool operator==(const PlayVideoOperation&) const = default;
 };
 
@@ -418,7 +422,32 @@ struct CinematicVideoFiniteEffect {
     compiled::CinematicBackgroundAudioMix background_audio_mix =
         compiled::CinematicBackgroundAudioMix::Pause;
     CinematicPresentationOptions presentation{};
+    std::shared_ptr<const PlaybackIdentity> identity = {};
+    std::vector<StageMotionControl> initial_controls = {};
     bool operator==(const CinematicVideoFiniteEffect&) const = default;
+};
+
+struct CinematicPlaybackFilter {
+    std::optional<PresentationOperationId> operation = std::nullopt;
+    std::optional<AssetId> video = std::nullopt;
+    std::optional<PresentationOwner> owner = std::nullopt;
+};
+
+struct CinematicPlaybackStatus {
+    PresentationOperationId operation;
+    StageMotionPosition position;
+    float volume = 1.0F;
+    bool muted = false;
+    bool autoplay_blocked = false;
+    CinematicMasterClock master_clock = CinematicMasterClock::Gameplay;
+};
+
+struct CinematicPlaybackTerminal {
+    PresentationOperationId operation;
+    std::shared_ptr<const PlaybackIdentity> identity;
+    StageMotionPosition final_position;
+    PlaybackWaitOutcomeKind outcome = PlaybackWaitOutcomeKind::Completed;
+    std::optional<Diagnostic> failure = std::nullopt;
 };
 
 // Finite operation domains. The common lifecycle, revision binding, easing and

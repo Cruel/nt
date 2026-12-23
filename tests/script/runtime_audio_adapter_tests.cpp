@@ -3595,3 +3595,286 @@ TEST_CASE("CinematicVideoPlaybackHost syncs subtitles through pause, fallback, a
     executor.begin_shutdown();
     (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
 }
+
+TEST_CASE("CinematicVideoPlaybackHost coordinates picture, audio, subtitles, frames, range, "
+          "loop, and stale identity (#890)",
+          "[cinematic][host][controls]")
+{
+    const auto fixture = std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                         "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json";
+    std::ifstream file(fixture);
+    REQUIRE(file.good());
+    std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    auto parsed = core::json_access::parse(text);
+    REQUIRE(parsed.has_value());
+    auto document = *parsed;
+
+    const std::string video_hash(64, 'c');
+    const std::string audio_hash(64, 'd');
+    const std::string sub_en_hash(64, 'e');
+    const std::string video_path = "assets/.prepared-media/" + video_hash + "/opaque.webm";
+    const std::string audio_path = "assets/.prepared-media/" + audio_hash + "/audio.flac";
+    const std::string sub_en_path = "assets/.prepared-media/" + sub_en_hash + "/subtitles.json";
+
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "sub-en"},
+                                {"kind", "text"},
+                                {"path", "assets/text/ctrl.en.srt"},
+                                {"aliases", jsoncons::json::array()}}));
+    document["resources"]["assets"].push_back(jsoncons::json::object(
+        {{"id", "movie-ctrl"},
+         {"kind", "video"},
+         {"path", "assets/video/ctrl.mp4"},
+         {"aliases", jsoncons::json::array()},
+         {"cinematic", true},
+         {"markers",
+          jsoncons::json::array({jsoncons::json::object({{"id", "beat"}, {"timeMs", 250}})})},
+         {"subtitles",
+          jsoncons::json::array({jsoncons::json::object(
+              {{"locale", "en"},
+               {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "sub-en"}})}})})}}));
+
+    auto decoded_project = core::decode_compiled_project(document, fixture.string());
+    REQUIRE(decoded_project.has_value());
+
+    const core::SubtitleTrack en_track{
+        .format = core::SubtitleFormat::Srt,
+        .cues =
+            {
+                {.start_ms = 0, .end_ms = 150, .text = "Early", .plain_text = "Early"},
+                {.start_ms = 200, .end_ms = 350, .text = "Mid", .plain_text = "Mid"},
+                {.start_ms = 400, .end_ms = 500, .text = "Late", .plain_text = "Late"},
+            },
+    };
+    const auto en_json = core::serialize_prepared_subtitles_json(en_track);
+
+    jsoncons::json entries = jsoncons::json::array(
+        {jsoncons::json::object({{"path", "game"}, {"size", 10}}),
+         jsoncons::json::object({{"path", video_path}, {"size", 16}}),
+         jsoncons::json::object({{"path", audio_path}, {"size", 16}}),
+         jsoncons::json::object({{"path", sub_en_path}, {"size", en_json.size()}})});
+    for (const auto& asset : decoded_project.value().assets()) {
+        if (asset.kind == core::compiled::AssetKind::Video)
+            continue;
+        entries.push_back(jsoncons::json::object({{"path", asset.path}, {"size", 8}}));
+    }
+    jsoncons::json manifest_json = jsoncons::json::object({
+        {"format", "noveltea.runtime-package"},
+        {"runtime_api_version", core::player_runtime_api_version},
+        {"kind", "runtime"},
+        {"created_by", "cinematic-ctrl-test"},
+        {"project",
+         jsoncons::json::object({{"name", decoded_project.value().identity().name},
+                                 {"version", decoded_project.value().identity().version}})},
+        {"display",
+         jsoncons::json::object(
+             {{"reference_resolution", jsoncons::json::object({{"width", 1920}, {"height", 1080}})},
+              {"world_raster_policy", "capped"},
+              {"bar_color", "#000000"}})},
+        {"accessibility",
+         jsoncons::json::object(
+             {{"ui_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})},
+              {"text_scale",
+               jsoncons::json::object({{"enabled", true}, {"minimum", 1.0}, {"maximum", 2.0}})}})},
+        {"shader_variants", jsoncons::json::array()},
+        {"entries", std::move(entries)},
+    });
+    auto manifest = core::decode_runtime_package_manifest(manifest_json);
+    REQUIRE(manifest.has_value());
+    std::vector<core::RuntimePackageFile> inventory;
+    for (const auto& entry : manifest.value().entries)
+        inventory.push_back({entry.path, entry.size, std::nullopt});
+
+    const jsoncons::json prepared_json = jsoncons::json::object(
+        {{"schema", "noveltea.private.prepared-media"},
+         {"version", 1},
+         {"videos",
+          jsoncons::json::array({jsoncons::json::object(
+              {{"assetId", "movie-ctrl"},
+               {"representation", "opaque-vp9-webm"},
+               {"contentHash", video_hash},
+               {"browserVideo",
+                jsoncons::json::object({{"path", video_path}, {"width", 160}, {"height", 90}})},
+               {"cinematicAudio",
+                jsoncons::json::object(
+                    {{"contentHash", audio_hash}, {"path", audio_path}, {"durationMs", 500}})},
+               {"cinematicSubtitles",
+                jsoncons::json::array({jsoncons::json::object({{"locale", "en"},
+                                                               {"contentHash", sub_en_hash},
+                                                               {"path", sub_en_path},
+                                                               {"format", "srt"},
+                                                               {"cueCount", 3}})})},
+               {"samples",
+                jsoncons::json::array({jsoncons::json::object({{"durationMs", 100}}),
+                                       jsoncons::json::object({{"durationMs", 100}}),
+                                       jsoncons::json::object({{"durationMs", 100}}),
+                                       jsoncons::json::object({{"durationMs", 100}}),
+                                       jsoncons::json::object({{"durationMs", 100}})})}})})}});
+    auto prepared = core::decode_prepared_media_catalog_json(
+        noveltea::core::json_access::dump(prepared_json), "prepared-media.json");
+    REQUIRE(prepared.has_value());
+    auto package = core::assemble_compiled_package(
+        std::move(decoded_project).value(), std::move(manifest).value(), std::nullopt,
+        std::move(inventory), std::move(prepared).value());
+    REQUIRE(package.has_value());
+
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    source->add(sub_en_path, assets::AssetBytes(en_json.begin(), en_json.end()));
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* fake = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(audio.initialize(assets));
+    assets.bind_audio_loader(&audio);
+    FakeCinematicTextureLoader texture_loader;
+    assets.bind_texture_loader(&texture_loader);
+
+    jobs::InlineJobExecutor executor;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 64 * 1024 * 1024,
+        .prepared_cpu_bytes = 64 * 1024 * 1024,
+        .gpu_bytes = 64 * 1024 * 1024,
+        .audio_bytes = 64 * 1024 * 1024,
+        .temporary_bytes = 64 * 1024 * 1024,
+    });
+    REQUIRE(assets.configure_async_requests(executor, residency));
+
+    assets::MandatoryAssetGate gate(assets);
+    REQUIRE(gate.bind_package_on_owner(package.value(), "glsl-330",
+                                       assets.source_generation_on_owner(), "en"));
+    ProjectAudioAssetResolver resolver;
+    resolver.install(package.value().project());
+    RuntimeAudioAdapter runtime_audio(audio, resolver, assets);
+    CinematicVideoPlaybackHost host(assets, audio, runtime_audio, [&]() {
+        return CinematicVideoPlaybackHost::PackageContext{&package.value(), "en"};
+    });
+    RuntimePresentationBridge bridge(runtime_audio);
+    bridge.bind_mandatory_asset_gate(&gate);
+    bridge.bind_cinematic_video_host(&host);
+
+    auto state = core::SessionState::create(package.value().project());
+    REQUIRE(state.has_value());
+    const auto flow_owner = core::flow_frame_id(state.value().flow_stack().back());
+    const auto scene_owner = core::PresentationOwner{
+        core::ScenePresentationOwner{flow_owner, core::SceneId::create("opening").value()}};
+    core::RuntimePresentationSnapshot initial;
+    initial.revision = core::PresentationSnapshotRevision::from_number(1);
+    REQUIRE(bridge.reconcile_snapshot(initial));
+    REQUIRE(executor.run_until_idle(32));
+    REQUIRE(bridge.flush().diagnostics.empty());
+
+    const auto op = core::PresentationOperationId::from_number(42);
+    auto snap = initial;
+    snap.revision = core::PresentationSnapshotRevision::from_number(2);
+    REQUIRE(bridge.reconcile_operation_snapshot(snap, op));
+    REQUIRE(bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
+        .common = {.id = op,
+                   .duration = std::chrono::milliseconds{500},
+                   .skippable = true,
+                   .revisions = {initial.revision, snap.revision}},
+        .owner = scene_owner,
+        .video = core::AssetId::create("movie-ctrl").value(),
+        .background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause}}));
+    REQUIRE(executor.run_until_idle(32));
+    CHECK(bridge.flush().diagnostics.empty());
+
+    // Initial status exposes 5 frames (100 ms each) and full 500 ms clip duration.
+    auto status = host.control({.operation = op}, nullptr, nullptr);
+    REQUIRE(status);
+    const auto identity = status.value().position.identity;
+    REQUIRE(identity != nullptr);
+    CHECK(status.value().position.duration_ms == Catch::Approx(500.0));
+    CHECK(status.value().position.frame_count == 5);
+    CHECK(status.value().position.frame_index == 0);
+    CHECK(host.active_render_frame()->subtitle_plain_text == "Early");
+
+    // Trim to [100, 400] (3 frames, 300 ms clip); marker beat (source 250) -> clip 150 ("Mid").
+    StageMotionControl set_range = StageMotionRange{100, 400};
+    auto ranged = host.control({.operation = op}, identity.get(), &set_range);
+    REQUIRE(ranged);
+    CHECK(ranged.value().position.duration_ms == Catch::Approx(300.0));
+    CHECK(ranged.value().position.frame_count == 3);
+    CHECK(ranged.value().position.time_ms == Catch::Approx(0.0));
+
+    StageMotionControl seek_marker = StageMotionSeekMarker{"beat"};
+    auto marked = host.control({.operation = op}, identity.get(), &seek_marker);
+    REQUIRE(marked);
+    CHECK(marked.value().position.time_ms == Catch::Approx(150.0));
+    CHECK(marked.value().position.frame_index == 1);
+    CHECK(host.active_render_frame()->subtitle_plain_text == "Mid");
+
+    // Frame seek within trimmed range: frame 2 -> source 300 ms (clip 200 ms).
+    StageMotionControl seek_frame = StageMotionSeekFrame{2};
+    auto framed = host.control({.operation = op}, identity.get(), &seek_frame);
+    REQUIRE(framed);
+    CHECK(framed.value().position.time_ms == Catch::Approx(200.0));
+    CHECK(framed.value().position.frame_index == 2);
+
+    // Out-of-bounds frame seek fails without mutating position.
+    StageMotionControl bad_frame = StageMotionSeekFrame{3};
+    CHECK_FALSE(host.control({.operation = op}, identity.get(), &bad_frame));
+    CHECK(host.control({.operation = op}, identity.get(), nullptr).value().position.time_ms ==
+          Catch::Approx(200.0));
+
+    // Pause/resume/stop/restart coordinate audio voice pause state and picture position.
+    const std::uint32_t cinematic_voice = 1;
+    StageMotionControl pause_cmd = StageMotionPause{};
+    REQUIRE(host.control({.operation = op}, identity.get(), &pause_cmd));
+    CHECK(host.control({.operation = op}, identity.get(), nullptr).value().position.paused);
+    CHECK(fake->paused_voices[cinematic_voice]);
+
+    StageMotionControl resume_cmd = StageMotionResume{};
+    REQUIRE(host.control({.operation = op}, identity.get(), &resume_cmd));
+    CHECK_FALSE(fake->paused_voices[cinematic_voice]);
+
+    // Volume & mute controls adjust the exact instance cleanly.
+    auto vol_res = host.audio_control(op, identity.get(), 0.4F, std::nullopt);
+    REQUIRE(vol_res);
+    CHECK(vol_res.value().volume == Catch::Approx(0.4F));
+    CHECK(fake->volumes[cinematic_voice] == Catch::Approx(0.4F));
+
+    auto mute_res = host.audio_control(op, identity.get(), std::nullopt, true);
+    REQUIRE(mute_res);
+    CHECK(mute_res.value().muted);
+    CHECK(fake->volumes[cinematic_voice] == Catch::Approx(0.0F));
+
+    // Stop resets to clip 0 (source 100 ms), pauses audio, and allows restart.
+    StageMotionControl stop_cmd = StageMotionStop{};
+    REQUIRE(host.control({.operation = op}, identity.get(), &stop_cmd));
+    auto stopped_status = host.control({.operation = op}, identity.get(), nullptr);
+    REQUIRE(stopped_status);
+    CHECK(stopped_status.value().position.stopped);
+    CHECK(stopped_status.value().position.time_ms == Catch::Approx(0.0));
+    CHECK(fake->paused_voices[cinematic_voice]);
+
+    // Enable loop, restart, and advance past clip end (300 ms) -> wraps without completing.
+    StageMotionControl loop_on = StageMotionLoop{true};
+    REQUIRE(host.control({.operation = op}, identity.get(), &loop_on));
+    StageMotionControl restart_cmd = StageMotionRestart{};
+    REQUIRE(host.control({.operation = op}, identity.get(), &restart_cmd));
+    host.advance(350.0, false);
+    auto looped = host.control({.operation = op}, identity.get(), nullptr);
+    REQUIRE(looped);
+    CHECK(looped.value().position.loop_count == 1);
+    CHECK(looped.value().position.time_ms == Catch::Approx(50.0));
+
+    // Disable loop and finish naturally -> terminal snapshot recorded and old handle becomes stale.
+    StageMotionControl loop_off = StageMotionLoop{false};
+    REQUIRE(host.control({.operation = op}, identity.get(), &loop_off));
+    host.advance(300.0, false);
+    const auto terminals = host.take_terminals();
+    REQUIRE(terminals.size() == 1);
+    CHECK(terminals.front().operation == op);
+    CHECK(terminals.front().outcome == PlaybackWaitOutcomeKind::Completed);
+    CHECK(terminals.front().final_position.completed);
+
+    auto stale = host.control({.operation = op}, identity.get(), nullptr);
+    REQUIRE_FALSE(stale);
+    CHECK(stale.error().front().code == "playback.stale");
+
+    host.reset();
+    executor.begin_shutdown();
+    (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
+}

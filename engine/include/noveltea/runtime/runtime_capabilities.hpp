@@ -429,6 +429,23 @@ public:
                              std::optional<std::string> marker_filter = std::nullopt) const;
     [[nodiscard]] core::Result<bool, core::Diagnostics>
     unsubscribe_stage_playback(std::uint64_t subscription_id) const;
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_playback(const core::CinematicPlaybackFilter& filter,
+                       const PlaybackIdentity* expected, const StageMotionControl* control) const;
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_audio_control(core::PresentationOperationId operation,
+                            const PlaybackIdentity* expected, std::optional<float> volume,
+                            std::optional<bool> muted) const;
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    register_cinematic_playback_wait(core::PresentationOperationId operation,
+                                     const PlaybackIdentity* expected,
+                                     const PlaybackWaitSpec& wait) const;
+    [[nodiscard]] core::Result<std::uint64_t, core::Diagnostics> subscribe_cinematic_playback(
+        core::PresentationOperationId operation, const PlaybackIdentity* expected,
+        core::PresentationOwner subscription_owner, PlaybackEventKind event,
+        std::optional<std::string> marker_filter = std::nullopt) const;
+    [[nodiscard]] core::Result<core::PresentationOperationId, core::Diagnostics>
+    scene_video_event_operation(const core::SceneStepId& event) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_model_playback(core::PresentationOwner owner,
                          core::compiled::ModelPlaybackCommand command) const;
@@ -488,7 +505,7 @@ public:
     remove_motion_selection(core::MotionSelectionTarget target,
                             core::PresentationOwner owner) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> request_motion(MotionRequest request) const;
-    [[nodiscard]] core::Result<void, core::Diagnostics>
+    [[nodiscard]] core::Result<PlayVideoStarted, core::Diagnostics>
     request_play_video(PlayVideoRequest request) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_cinematic_control(CinematicControlCommand command) const;

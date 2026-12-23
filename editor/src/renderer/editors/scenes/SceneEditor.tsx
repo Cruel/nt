@@ -1,4 +1,9 @@
-import { StagePlaybackFields, playbackTargets } from './StagePlaybackFields';
+import {
+  StagePlaybackFields,
+  VideoPlaybackFields,
+  cinematicPlaybackTargets,
+  playbackTargets,
+} from './StagePlaybackFields';
 import {
   SemanticIdInput,
   SemanticNumberInput,
@@ -479,6 +484,10 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
         if (target) return { ...step, owner, target };
       }
       return step;
+    }
+    if (step.type === 'video-playback') {
+      const target = cinematicPlaybackTargets(data).at(-1);
+      return target ? { ...step, eventId: target.id } : step;
     }
     if (step.type === 'mount-stage') {
       const id = Object.keys(project.stages)[0];
@@ -1477,6 +1486,14 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 replace={replaceStep}
               />
             )}
+            {selected.type === 'video-playback' && (
+              <VideoPlaybackFields
+                scene={data}
+                sceneId={sceneId}
+                step={selected}
+                replace={replaceStep}
+              />
+            )}
             {selected.type === 'model-playback' && (
               <ModelPlaybackFields
                 value={selected}
@@ -1552,7 +1569,9 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                           audioSource: 'external',
                           audioAsset:
                             selected.audioAsset ??
-                            (firstAudio ? { $ref: { collection: 'assets', id: firstAudio } } : null),
+                            (firstAudio
+                              ? { $ref: { collection: 'assets', id: firstAudio } }
+                              : null),
                         });
                       }
                     }}
@@ -2893,7 +2912,24 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                           slot: 'custom',
                           signalId: 'signal',
                         });
-                      else replaceStep({ ...common, waitKind: 'duration', durationMs: 1000 });
+                      else if (kind === 'playback') {
+                        const videoTarget = cinematicPlaybackTargets(data, selected.id).at(-1);
+                        replaceStep({
+                          ...common,
+                          waitKind: 'playback',
+                          target: videoTarget
+                            ? { kind: 'video-event', eventId: videoTarget.id }
+                            : {
+                                kind: 'stage',
+                                owner: 'active-room',
+                                target: {
+                                  slotId: 'default',
+                                  address: { compositionInstances: [], terminal: ['node'] },
+                                },
+                              },
+                          wait: { kind: 'completion', skippable: true },
+                        });
+                      } else replaceStep({ ...common, waitKind: 'duration', durationMs: 1000 });
                     }}
                   >
                     <SelectItem value="duration">Duration</SelectItem>
@@ -2902,6 +2938,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                     <SelectItem value="operation">Presentation Operation</SelectItem>
                     <SelectItem value="audio">Audio Operation</SelectItem>
                     <SelectItem value="layout-signal">Layout Signal</SelectItem>
+                    <SelectItem value="playback">Playback</SelectItem>
                   </Select>
                 </Label>
                 {selected.waitKind === 'duration' && (
@@ -2942,6 +2979,156 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                         ))}
                     </Select>
                   </Label>
+                )}
+                {selected.waitKind === 'playback' && (
+                  <>
+                    <Label>
+                      Playback target type
+                      <Select
+                        value={selected.target.kind}
+                        onValueChange={(kind) => {
+                          if (kind === 'video-event') {
+                            const videoTarget = cinematicPlaybackTargets(data, selected.id).at(-1);
+                            replaceStep({
+                              ...selected,
+                              target: {
+                                kind: 'video-event',
+                                eventId: videoTarget?.id ?? 'play-video',
+                              },
+                            });
+                          } else if (kind === 'stage') {
+                            replaceStep({
+                              ...selected,
+                              target: {
+                                kind: 'stage',
+                                owner: 'active-room',
+                                target: {
+                                  slotId: 'default',
+                                  address: { compositionInstances: [], terminal: ['node'] },
+                                },
+                              },
+                            });
+                          }
+                        }}
+                      >
+                        <SelectItem value="video-event">Play Video Event</SelectItem>
+                        <SelectItem value="stage">Stage Occurrence</SelectItem>
+                      </Select>
+                    </Label>
+                    {selected.target.kind === 'video-event' && (
+                      <Label>
+                        Play Video target
+                        <Select
+                          value={selected.target.eventId}
+                          onValueChange={(eventId) => {
+                            if (eventId)
+                              replaceStep({
+                                ...selected,
+                                target: { kind: 'video-event', eventId },
+                              });
+                          }}
+                        >
+                          {!cinematicPlaybackTargets(data, selected.id).some(
+                            (candidate) =>
+                              selected.target.kind === 'video-event' &&
+                              candidate.id === selected.target.eventId,
+                          ) && (
+                            <SelectItem value={selected.target.eventId} disabled>
+                              {selected.target.eventId} (unavailable)
+                            </SelectItem>
+                          )}
+                          {cinematicPlaybackTargets(data, selected.id).map((candidate) => (
+                            <SelectItem key={candidate.id} value={candidate.id}>
+                              {candidate.label} ({candidate.id})
+                            </SelectItem>
+                          ))}
+                        </Select>
+                      </Label>
+                    )}
+                    <Label>
+                      Playback wait condition
+                      <Select
+                        value={selected.wait.kind}
+                        onValueChange={(value) => {
+                          if (value === 'completion')
+                            replaceStep({
+                              ...selected,
+                              wait: { kind: 'completion', skippable: selected.wait.skippable },
+                            });
+                          else if (value === 'loop')
+                            replaceStep({
+                              ...selected,
+                              wait: { kind: 'loop', skippable: selected.wait.skippable },
+                            });
+                          else if (value === 'position')
+                            replaceStep({
+                              ...selected,
+                              wait: {
+                                kind: 'position',
+                                timeMs: 0,
+                                skippable: selected.wait.skippable,
+                              },
+                            });
+                          else if (value === 'marker')
+                            replaceStep({
+                              ...selected,
+                              wait: {
+                                kind: 'marker',
+                                marker: '',
+                                skippable: selected.wait.skippable,
+                              },
+                            });
+                        }}
+                      >
+                        <SelectItem value="completion">Wait for Completion</SelectItem>
+                        <SelectItem value="loop">Wait for Loop</SelectItem>
+                        <SelectItem value="position">Wait for Position</SelectItem>
+                        <SelectItem value="marker">Wait for Marker</SelectItem>
+                      </Select>
+                    </Label>
+                    {selected.wait.kind === 'position' && (
+                      <Label>
+                        Wait Position (ms)
+                        <SemanticNumberInput
+                          collection="scenes"
+                          recordId={sceneId}
+                          pathParts={['events', '@' + selected.id, 'wait', 'timeMs']}
+                          value={selected.wait.timeMs}
+                          min={0}
+                          mode="decimal"
+                          onChange={(event) =>
+                            replaceStep({
+                              ...selected,
+                              wait: {
+                                ...selected.wait,
+                                kind: 'position',
+                                timeMs: Number(event.target.value),
+                              },
+                            })
+                          }
+                        />
+                      </Label>
+                    )}
+                    {selected.wait.kind === 'marker' && (
+                      <Label>
+                        Wait Marker
+                        <Input
+                          value={selected.wait.marker}
+                          placeholder="Marker ID"
+                          onChange={(event) =>
+                            replaceStep({
+                              ...selected,
+                              wait: {
+                                ...selected.wait,
+                                kind: 'marker',
+                                marker: event.target.value,
+                              },
+                            })
+                          }
+                        />
+                      </Label>
+                    )}
+                  </>
                 )}
                 {selected.waitKind === 'layout-signal' && (
                   <>

@@ -501,6 +501,239 @@
         }
       ]
     },
+    "VideoPlaybackHandle": {
+      "description": "Handle returned by noveltea.presentation.video_playback or non-blocking noveltea.presentation.play_video for an exact cinematic Playback Instance.",
+      "fields": {},
+      "methods": [
+        {
+          "name": "status",
+          "params": [],
+          "returnConvention": "query",
+          "description": "Returns {position_ms, duration_ms, speed, loop, volume, muted, autoplay_blocked, master_clock, state, frame?, frame_count?}."
+        },
+        {
+          "name": "play",
+          "params": [
+            {
+              "name": "options",
+              "type": "{wait?: boolean|'completion'|'loop'|{position_ms?: number, marker?: string}, skippable?: boolean}",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "description": "Starts or resumes cinematic playback. Pass options.wait to yield until completion, loop, position, or marker and return (ok, err, outcome)."
+        },
+        {
+          "name": "pause",
+          "params": [],
+          "returnConvention": "query",
+          "description": "Pauses cinematic picture and audio together."
+        },
+        {
+          "name": "resume",
+          "params": [],
+          "returnConvention": "query",
+          "description": "Resumes paused cinematic picture and audio together."
+        },
+        {
+          "name": "restart",
+          "params": [],
+          "returnConvention": "query",
+          "description": "Restarts cinematic playback from clip-relative time 0 and realigns audio."
+        },
+        {
+          "name": "stop",
+          "params": [],
+          "returnConvention": "query",
+          "description": "Stops cinematic playback at clip-relative time 0, pauses audio, releases background audio mix, and resolves active waits with 'stopped'."
+        },
+        {
+          "name": "seek",
+          "params": [
+            {
+              "name": "milliseconds",
+              "type": "number"
+            }
+          ],
+          "returnConvention": "query",
+          "description": "Seeks to a clip-relative time in milliseconds and realigns picture, audio, and subtitles without replaying skipped marker callbacks."
+        },
+        {
+          "name": "seek_frame",
+          "params": [
+            {
+              "name": "frame_index",
+              "type": "integer"
+            }
+          ],
+          "returnConvention": "query",
+          "description": "Seeks to a zero-based clip-relative frame index where frame addressing is available."
+        },
+        {
+          "name": "seek_marker",
+          "params": [
+            {
+              "name": "marker",
+              "type": "string"
+            }
+          ],
+          "returnConvention": "query",
+          "description": "Seeks to a named playback marker within the active clip range."
+        },
+        {
+          "name": "set_speed",
+          "params": [
+            {
+              "name": "speed",
+              "type": "number"
+            }
+          ],
+          "returnConvention": "query",
+          "description": "Sets finite positive playback speed in (0, 64] and coordinates audio fallback/resync."
+        },
+        {
+          "name": "set_loop",
+          "params": [
+            {
+              "name": "loop",
+              "type": "boolean"
+            }
+          ],
+          "returnConvention": "query",
+          "description": "Enables or disables looping when compatible with active waits."
+        },
+        {
+          "name": "set_range",
+          "params": [
+            {
+              "name": "start_ms",
+              "type": "integer"
+            },
+            {
+              "name": "end_ms",
+              "type": "integer"
+            }
+          ],
+          "returnConvention": "query",
+          "description": "Sets the clip-relative playback range in source milliseconds when compatible with active waits."
+        },
+        {
+          "name": "set_volume",
+          "params": [
+            {
+              "name": "volume",
+              "type": "number"
+            }
+          ],
+          "returnConvention": "query",
+          "description": "Sets this cinematic instance's audio volume in [0, 1]."
+        },
+        {
+          "name": "set_muted",
+          "params": [
+            {
+              "name": "muted",
+              "type": "boolean"
+            }
+          ],
+          "returnConvention": "query",
+          "description": "Mutes or unmutes this cinematic instance and coordinates A/V clock alignment."
+        },
+        {
+          "name": "cancel_waits",
+          "params": [],
+          "returnConvention": "query",
+          "description": "Cancels all active waits on this cinematic Playback Instance without rewinding or altering playback."
+        },
+        {
+          "name": "wait_for_completion",
+          "params": [
+            {
+              "name": "options",
+              "type": "{skippable?: boolean}",
+              "optional": true
+            }
+          ],
+          "returnConvention": "video_play",
+          "description": "Yields until non-looping cinematic playback completes or terminates; returns (ok, err, outcome)."
+        },
+        {
+          "name": "wait_for_loop",
+          "params": [
+            {
+              "name": "options",
+              "type": "{skippable?: boolean}",
+              "optional": true
+            }
+          ],
+          "returnConvention": "video_play",
+          "description": "Yields until the next loop iteration boundary while playback keeps running; returns (ok, err, outcome)."
+        },
+        {
+          "name": "wait_for_position",
+          "params": [
+            {
+              "name": "milliseconds",
+              "type": "number"
+            },
+            {
+              "name": "options",
+              "type": "{skippable?: boolean}",
+              "optional": true
+            }
+          ],
+          "returnConvention": "video_play",
+          "description": "Yields until cinematic playback reaches or passes the clip-relative position in milliseconds; returns (ok, err, outcome)."
+        },
+        {
+          "name": "wait_for_marker",
+          "params": [
+            {
+              "name": "marker",
+              "type": "string"
+            },
+            {
+              "name": "options",
+              "type": "{skippable?: boolean}",
+              "optional": true
+            }
+          ],
+          "returnConvention": "video_play",
+          "description": "Yields until cinematic playback reaches or passes the named marker; returns (ok, err, outcome)."
+        },
+        {
+          "name": "on",
+          "params": [
+            {
+              "name": "event",
+              "type": "'start'|'pause'|'resume'|'marker'|'loop'|'complete'|'stop'|'fail'"
+            },
+            {
+              "name": "callback",
+              "type": "fun(payload: table)"
+            },
+            {
+              "name": "options",
+              "type": "{owner?: 'scene'|'dialogue'|'current-room'|'room'|'session', room?: string, marker?: string}",
+              "optional": true
+            }
+          ],
+          "returnConvention": "query",
+          "description": "Subscribes a synchronous, owner-scoped callback to cinematic playback lifecycle or marker events; returns (subscription_id, err)."
+        },
+        {
+          "name": "off",
+          "params": [
+            {
+              "name": "subscription_id",
+              "type": "integer"
+            }
+          ],
+          "returnConvention": "mutation",
+          "description": "Disconnects a previously registered cinematic playback callback by subscription_id; returns (removed, err)."
+        }
+      ]
+    },
     "LayoutMountContext": {
       "description": "Occurrence-bound handle returned by Game.mount_context() during a realized Layout event.",
       "fields": {
@@ -5370,6 +5603,39 @@
           "capabilityGroup": "Presentation"
         },
         {
+          "name": "noveltea.presentation.video_playback",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "command",
+          "yields": false,
+          "returnConvention": "query",
+          "params": [
+            {
+              "name": "options",
+              "type": "{event?: string, video?: string, owner?: 'scene'|'dialogue'|'current-room'|'room'|'session', room?: string}",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "handle",
+              "type": "VideoPlaybackHandle|nil"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript",
+            "GameplayLayoutEvent",
+            "Tooling"
+          ],
+          "description": "Resolves an exact invocation-bound handle to an active cinematic Playback Instance, optionally filtered by earlier Play Video Event ID, Video Asset ID, or owner.",
+          "capabilityGroup": "Presentation"
+        },
+        {
           "name": "noveltea.presentation.set_background",
           "kind": "function",
           "vm": "runtime",
@@ -6484,12 +6750,16 @@
             {
               "name": "outcome",
               "type": "\"completed\"|\"skipped\"|\"stopped\"|\"replaced\"|\"cancelled\"|\"failed\"|\"started\""
+            },
+            {
+              "name": "handle",
+              "type": "VideoPlaybackHandle|nil"
             }
           ],
           "profiles": [
             "GameplayScript"
           ],
-          "description": "Plays a synchronized fullscreen Fit cinematic Video Asset once. Defaults to wait=true (yielding); pass wait=false for non-blocking playback.",
+          "description": "Plays a synchronized fullscreen Fit cinematic Video Asset once. Defaults to wait=true (yielding); pass wait=false for non-blocking playback returning a VideoPlaybackHandle as the 4th value.",
           "capabilityGroup": "Presentation",
           "notes": "When wait is omitted or true, yields until completion and requires a yield-capable profile."
         },

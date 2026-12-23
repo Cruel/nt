@@ -1,4 +1,8 @@
-import { playbackWaitSchema, stagePlaybackCommandSchema } from './stage-playback';
+import {
+  playbackWaitSchema,
+  stagePlaybackCommandSchema,
+  videoPlaybackCommandSchema,
+} from './stage-playback';
 import { z } from 'zod';
 import { compositionSchemas } from './authoring-composition-contract';
 import { narrativeRefsField } from './authoring-narrative-references';
@@ -95,6 +99,7 @@ export const sceneStepTypeValues = [
   'set-composition-inputs',
   'set-stage-light',
   'stage-playback',
+  'video-playback',
   'model-playback',
   'play-video',
   'transition-group',
@@ -837,6 +842,13 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
     command: stagePlaybackCommandSchema,
     wait: playbackWaitSchema.nullable().optional(),
   }),
+  strict({
+    ...commonRuntimeStep,
+    type: z.literal('video-playback'),
+    eventId: entityIdSchema,
+    command: videoPlaybackCommandSchema,
+    wait: playbackWaitSchema.nullable().optional(),
+  }),
   modelPlaybackStepSchema,
   playVideoStepSchema,
   transitionGroupStepSchema,
@@ -1169,6 +1181,13 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         owner: 'active-room',
         target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
         command: { action: 'play' },
+      };
+    case 'video-playback':
+      return {
+        ...common,
+        type,
+        eventId: 'play-video',
+        command: { action: 'pause' },
       };
     case 'model-playback':
       return {
@@ -1592,6 +1611,7 @@ export function validateSceneData(
       if (candidate.type === 'stage-motion' && candidate.mode === 'once' && candidate.await)
         return true;
       if (candidate.type === 'stage-playback' && candidate.wait) return true;
+      if (candidate.type === 'video-playback' && candidate.wait) return true;
       if (candidate.type === 'wait' && candidate.waitKind === 'playback') return true;
       if (candidate.type === 'call-scene' || candidate.type === 'start-detached-scene')
         return !detachedSceneSafe(candidate.scene.$ref.id, visiting);
@@ -1690,7 +1710,19 @@ export function validateSceneData(
               ),
             );
           } else {
-            if (step.wait.kind === 'loop') {
+            const loopPossiblyEnabled = data.events
+              .slice(targetIndex + 1, index)
+              .some(
+                (mid) =>
+                  mid.type !== 'comment' &&
+                  mid.enabled &&
+                  (mid.type === 'run-lua' ||
+                    (mid.type === 'video-playback' &&
+                      mid.eventId === videoEventId &&
+                      mid.command.action === 'set-loop' &&
+                      mid.command.loop)),
+              );
+            if (step.wait.kind === 'loop' && !loopPossiblyEnabled) {
               diagnostics.push(
                 diagnostic(
                   `${path}/wait`,
@@ -1716,6 +1748,96 @@ export function validateSceneData(
               }
             }
           }
+        }
+      }
+    }
+    if (step.type === 'video-playback') {
+      const targetIndex = data.events.findIndex(
+        (candidate) =>
+          candidate.id === step.eventId && candidate.type !== 'comment' && candidate.enabled,
+      );
+      if (targetIndex < 0 || targetIndex >= index) {
+        diagnostics.push(
+          diagnostic(
+            `${path}/eventId`,
+            'Video playback control must name an earlier enabled Play Video Event.',
+          ),
+        );
+      } else {
+        const target = data.events[targetIndex]!;
+        if (target.type !== 'play-video') {
+          diagnostics.push(
+            diagnostic(`${path}/eventId`, 'Video playback control must name a Play Video Event.'),
+          );
+        } else {
+          const videoAsset = project.assets[target.video.$ref.id];
+          const markers = videoAsset?.data.videoMarkers ?? [];
+          if (
+            step.command.action === 'seek-marker' &&
+            step.command.marker !== 'start' &&
+            step.command.marker !== 'end'
+          ) {
+            const markerName = step.command.marker;
+            if (videoAsset && !markers.some((m) => m.id === markerName)) {
+              diagnostics.push(
+                diagnostic(
+                  `${path}/command/marker`,
+                  `Playback marker '${markerName}' is not defined on Video Asset '${target.video.$ref.id}'.`,
+                ),
+              );
+            }
+          }
+          if (
+            step.wait?.kind === 'marker' &&
+            step.wait.marker !== 'start' &&
+            step.wait.marker !== 'end'
+          ) {
+            const waitMarker = step.wait.marker;
+            if (videoAsset && !markers.some((m) => m.id === waitMarker)) {
+              diagnostics.push(
+                diagnostic(
+                  `${path}/wait/marker`,
+                  `Playback marker '${waitMarker}' is not defined on Video Asset '${target.video.$ref.id}'.`,
+                ),
+              );
+            }
+          }
+        }
+      }
+      if (step.wait) {
+        const { command, wait } = step;
+        if (
+          command.action === 'stop' ||
+          command.action === 'pause' ||
+          command.action === 'cancel-waits'
+        ) {
+          diagnostics.push(
+            diagnostic(
+              `${path}/wait`,
+              'Video playback wait cannot be combined with stop, pause, or cancel-waits.',
+            ),
+          );
+        } else if (command.action === 'set-loop') {
+          if (command.loop && wait.kind === 'completion') {
+            diagnostics.push(
+              diagnostic(`${path}/wait`, 'Wait for Completion is invalid when enabling loop.'),
+            );
+          } else if (!command.loop && wait.kind === 'loop') {
+            diagnostics.push(
+              diagnostic(`${path}/wait`, 'Wait for Loop is invalid when disabling loop.'),
+            );
+          }
+        } else if (
+          command.action === 'set-range' &&
+          wait.kind === 'position' &&
+          wait.timeMs > command.endMs - command.startMs
+        ) {
+          diagnostics.push(
+            diagnostic(
+              `${path}/wait/timeMs`,
+              'Wait for Position exceeds the selected clip range duration.',
+            ),
+          );
         }
       }
     }
@@ -2170,47 +2292,40 @@ export function validateSceneData(
           );
       }
     }
-      if (step.type === 'play-video') {
-        const videoId = step.video.$ref.id;
-        const asset = project.assets[videoId];
-        if (!asset)
+    if (step.type === 'play-video') {
+      const videoId = step.video.$ref.id;
+      const asset = project.assets[videoId];
+      if (!asset)
+        diagnostics.push(diagnostic(`${path}/video/$ref`, `Missing video asset '${videoId}'.`));
+      else if (parseAssetData(asset.data)?.kind !== 'video')
+        diagnostics.push(diagnostic(`${path}/video`, 'Play Video requires a Video Asset.'));
+      if (step.audioSource === 'external') {
+        if (!step.audioAsset) {
           diagnostics.push(
-            diagnostic(`${path}/video/$ref`, `Missing video asset '${videoId}'.`),
+            diagnostic(`${path}/audioAsset`, 'External cinematic audio requires an Audio Asset.'),
           );
-        else if (parseAssetData(asset.data)?.kind !== 'video')
-          diagnostics.push(
-            diagnostic(`${path}/video`, 'Play Video requires a Video Asset.'),
-          );
-        if (step.audioSource === 'external') {
-          if (!step.audioAsset) {
+        } else {
+          const audioId = step.audioAsset.$ref.id;
+          const audio = project.assets[audioId];
+          if (!audio)
             diagnostics.push(
-              diagnostic(
-                `${path}/audioAsset`,
-                'External cinematic audio requires an Audio Asset.',
-              ),
+              diagnostic(`${path}/audioAsset/$ref`, `Missing audio asset '${audioId}'.`),
             );
-          } else {
-            const audioId = step.audioAsset.$ref.id;
-            const audio = project.assets[audioId];
-            if (!audio)
-              diagnostics.push(
-                diagnostic(`${path}/audioAsset/$ref`, `Missing audio asset '${audioId}'.`),
-              );
-            else if (parseAssetData(audio.data)?.kind !== 'audio')
-              diagnostics.push(
-                diagnostic(`${path}/audioAsset`, 'External cinematic audio requires an Audio Asset.'),
-              );
-          }
-        } else if (step.audioAsset != null) {
-          diagnostics.push(
-            diagnostic(
-              `${path}/audioAsset`,
-              'Embedded cinematic audio cannot configure an external Audio Asset.',
-            ),
-          );
+          else if (parseAssetData(audio.data)?.kind !== 'audio')
+            diagnostics.push(
+              diagnostic(`${path}/audioAsset`, 'External cinematic audio requires an Audio Asset.'),
+            );
         }
+      } else if (step.audioAsset != null) {
+        diagnostics.push(
+          diagnostic(
+            `${path}/audioAsset`,
+            'Embedded cinematic audio cannot configure an external Audio Asset.',
+          ),
+        );
       }
-      if (step.type === 'stage-motion') {
+    }
+    if (step.type === 'stage-motion') {
       if (step.mode === 'ambient') {
         if (step.action === 'set' && !step.track)
           diagnostics.push(

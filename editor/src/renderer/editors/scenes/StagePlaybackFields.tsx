@@ -282,3 +282,231 @@ export function StagePlaybackFields({
     </>
   );
 }
+
+type VideoStep = Extract<SceneStepData, { type: 'video-playback' }>;
+const videoCommands: VideoStep['command'][] = [
+  ...commands,
+  { action: 'set-volume', volume: 1 },
+  { action: 'set-muted', muted: false },
+];
+
+export function cinematicPlaybackTargets(
+  scene: SceneData,
+  beforeEventId?: string,
+): Array<{ id: string; label: string; videoAssetId: string }> {
+  const limit = beforeEventId
+    ? scene.events.findIndex((candidate) => candidate.id === beforeEventId)
+    : scene.events.length;
+  const end = limit < 0 ? scene.events.length : limit;
+  const result: Array<{ id: string; label: string; videoAssetId: string }> = [];
+  for (let i = 0; i < end; i += 1) {
+    const candidate = scene.events[i]!;
+    if (candidate.type === 'play-video' && candidate.enabled) {
+      result.push({
+        id: candidate.id,
+        label: candidate.label || candidate.id,
+        videoAssetId: candidate.video.$ref.id,
+      });
+    }
+  }
+  return result;
+}
+
+export function VideoPlaybackFields({
+  scene,
+  sceneId,
+  step,
+  replace,
+}: {
+  scene: SceneData;
+  sceneId: string;
+  step: VideoStep;
+  replace: (step: VideoStep) => void;
+}) {
+  const targets = cinematicPlaybackTargets(scene, step.id);
+  const hasSelected = targets.some((target) => target.id === step.eventId);
+  const command = step.command;
+  return (
+    <>
+      <Label>
+        Play Video target
+        <Select
+          value={step.eventId}
+          onValueChange={(eventId) => {
+            if (eventId) replace({ ...step, eventId });
+          }}
+        >
+          {!hasSelected && (
+            <SelectItem value={step.eventId} disabled>
+              {step.eventId} (unavailable)
+            </SelectItem>
+          )}
+          {targets.map((target) => (
+            <SelectItem key={target.id} value={target.id}>
+              {target.label} ({target.id})
+            </SelectItem>
+          ))}
+        </Select>
+      </Label>
+      <Label>
+        Playback action
+        <Select
+          value={command.action}
+          onValueChange={(value) => {
+            const next = videoCommands.find((c) => c.action === value);
+            if (next) replace({ ...step, command: next });
+          }}
+        >
+          {videoCommands.map((c) => (
+            <SelectItem key={c.action} value={c.action}>
+              {c.action === 'seek'
+                ? 'Seek by Time'
+                : c.action === 'seek-frame'
+                  ? 'Seek by Frame'
+                  : c.action === 'seek-marker'
+                    ? 'Seek to Marker'
+                    : c.action === 'cancel-waits'
+                      ? 'Cancel Waits'
+                      : c.action
+                          .replaceAll('-', ' ')
+                          .replace(/\b[a-z]/g, (letter) => letter.toUpperCase())}
+            </SelectItem>
+          ))}
+        </Select>
+      </Label>
+      {command.action === 'seek-marker' && (
+        <Label>
+          Marker
+          <Input
+            value={command.marker}
+            placeholder="Marker ID"
+            onChange={(event) =>
+              replace({ ...step, command: { action: 'seek-marker', marker: event.target.value } })
+            }
+          />
+        </Label>
+      )}
+      {command.action === 'set-loop' && (
+        <Label>
+          Loop
+          <Switch
+            checked={command.loop}
+            onCheckedChange={(loop) => replace({ ...step, command: { ...command, loop } })}
+          />
+        </Label>
+      )}
+      {command.action === 'set-muted' && (
+        <Label>
+          Muted
+          <Switch
+            checked={command.muted}
+            onCheckedChange={(muted) => replace({ ...step, command: { ...command, muted } })}
+          />
+        </Label>
+      )}
+      {Object.entries(command).map(
+        ([key, value]) =>
+          typeof value === 'number' && (
+            <Label key={key}>
+              {
+                {
+                  timeMs: 'Position (ms)',
+                  startMs: 'Start (ms)',
+                  endMs: 'End (ms)',
+                  speed: 'Speed',
+                  frame: 'Frame',
+                  volume: 'Volume',
+                }[key]
+              }
+              <SemanticNumberInput
+                collection="scenes"
+                recordId={sceneId}
+                pathParts={['events', '@' + step.id, 'command', key]}
+                value={value}
+                min={0}
+                max={key === 'volume' ? 1 : undefined}
+                step={key === 'volume' ? 0.05 : undefined}
+                mode={
+                  key === 'speed' || key === 'timeMs' || key === 'volume' ? 'decimal' : 'integer'
+                }
+                onChange={(event) =>
+                  replace({ ...step, command: { ...command, [key]: Number(event.target.value) } })
+                }
+              />
+            </Label>
+          ),
+      )}
+      <Label>
+        Wait
+        <Select
+          value={step.wait?.kind ?? 'none'}
+          onValueChange={(value) => {
+            if (value === 'none') {
+              const { wait: _removed, ...rest } = step;
+              replace(rest);
+            } else if (value === 'completion') {
+              replace({ ...step, wait: { kind: 'completion', skippable: true } });
+            } else if (value === 'loop') {
+              replace({ ...step, wait: { kind: 'loop', skippable: true } });
+            } else if (value === 'position') {
+              replace({ ...step, wait: { kind: 'position', timeMs: 0, skippable: true } });
+            } else if (value === 'marker') {
+              replace({ ...step, wait: { kind: 'marker', marker: '', skippable: true } });
+            }
+          }}
+        >
+          <SelectItem value="none">Do Not Wait</SelectItem>
+          <SelectItem value="completion">Wait for Completion</SelectItem>
+          <SelectItem value="loop">Wait for Loop</SelectItem>
+          <SelectItem value="position">Wait for Position</SelectItem>
+          <SelectItem value="marker">Wait for Marker</SelectItem>
+        </Select>
+      </Label>
+      {step.wait?.kind === 'position' && (
+        <Label>
+          Wait Position (ms)
+          <SemanticNumberInput
+            collection="scenes"
+            recordId={sceneId}
+            pathParts={['events', '@' + step.id, 'wait', 'timeMs']}
+            value={step.wait.timeMs}
+            min={0}
+            mode="decimal"
+            onChange={(event) =>
+              replace({
+                ...step,
+                wait: { ...step.wait!, kind: 'position', timeMs: Number(event.target.value) },
+              })
+            }
+          />
+        </Label>
+      )}
+      {step.wait?.kind === 'marker' && (
+        <Label>
+          Wait Marker
+          <Input
+            value={step.wait.marker}
+            placeholder="Marker ID"
+            onChange={(event) =>
+              replace({
+                ...step,
+                wait: { ...step.wait!, kind: 'marker', marker: event.target.value },
+              })
+            }
+          />
+        </Label>
+      )}
+      {step.wait && (
+        <Label>
+          Skippable
+          <Switch
+            checked={step.wait.skippable}
+            onCheckedChange={(skippable) =>
+              replace({ ...step, wait: { ...step.wait!, skippable } })
+            }
+          />
+        </Label>
+      )}
+    </>
+  );
+}

@@ -21,6 +21,27 @@ AudioTrackId cinematic_track_id(core::PresentationOperationId operation)
     return "noveltea.cinematic." + std::to_string(operation.number());
 }
 
+std::size_t frame_index_at(const std::vector<std::uint64_t>& durations_ms,
+                           std::uint64_t time_ms) noexcept
+{
+    for (std::size_t index = 0; index < durations_ms.size(); ++index) {
+        if (time_ms < durations_ms[index])
+            return index;
+        time_ms -= durations_ms[index];
+    }
+    return durations_ms.empty() ? 0 : durations_ms.size() - 1;
+}
+
+std::uint64_t frame_start_ms(const std::vector<std::uint64_t>& durations_ms,
+                             std::size_t target_index) noexcept
+{
+    std::uint64_t sum = 0;
+    const std::size_t limit = std::min(target_index, durations_ms.size());
+    for (std::size_t i = 0; i < limit; ++i)
+        sum += durations_ms[i];
+    return sum;
+}
+
 } // namespace
 
 CinematicVideoPlaybackHost::CinematicVideoPlaybackHost(assets::AssetManager& assets,
@@ -47,12 +68,156 @@ void CinematicVideoPlaybackHost::stop_instance_media(Instance& instance) noexcep
         m_audio.stop_track(*instance.audio_track);
         instance.audio_stopped = true;
     }
-    if (instance.background_audio_mix != core::compiled::CinematicBackgroundAudioMix::Continue) {
+    if (instance.background_mix_active) {
         m_runtime_audio.remove_cinematic_audio_mix(instance.operation);
+        instance.background_mix_active = false;
     }
     if (instance.stream) {
         instance.stream->suspend();
     }
+}
+
+void CinematicVideoPlaybackHost::resample_instance_frame(Instance& instance)
+{
+    if (!instance.stream)
+        return;
+    const auto sample_time_ms =
+        static_cast<std::uint64_t>(std::max(0.0, instance.controller.position_ms()));
+    auto sampled = instance.stream->sample(sample_time_ms);
+    if (sampled && sampled.value())
+        instance.current_texture = std::move(*sampled.value());
+    instance.alpha_mask = instance.stream->alpha_mask();
+}
+
+void CinematicVideoPlaybackHost::sync_instance_audio_after_control(Instance& instance,
+                                                                   bool seek_audio)
+{
+    if (!instance.audio_track || !instance.audio_lease)
+        return;
+    const bool audible_normal = instance.controller.has_audio() && !instance.controller.muted() &&
+                                std::abs(instance.controller.speed() - 1.0) <= 1e-6;
+    const bool should_pause = instance.controller.gameplay_paused() ||
+                              instance.controller.paused() || instance.controller.stopped() ||
+                              instance.controller.completed() || !audible_normal ||
+                              (audible_normal && m_audio.audio_output_suspended());
+    const bool should_mute = !audible_normal;
+
+    if (instance.controller.completed()) {
+        if (!instance.audio_stopped) {
+            m_audio.stop_track(*instance.audio_track);
+            instance.audio_stopped = true;
+        }
+        return;
+    }
+
+    if ((instance.audio_stopped || !m_audio.track_active(*instance.audio_track)) && !should_pause) {
+        const float applied = should_mute ? 0.0F : instance.volume;
+        const AudioTrackDesc desc{.track_id = *instance.audio_track,
+                                  .bus = AudioBus::Music,
+                                  .volume = applied,
+                                  .pan = 0.0f,
+                                  .loop = false,
+                                  .start_normalized_position = std::nullopt,
+                                  .start_paused = false};
+        if (m_audio.play_track(*instance.audio_track, *instance.audio_lease, desc)) {
+            instance.audio_stopped = false;
+            instance.audio_paused = false;
+            instance.audio_muted = should_mute;
+            instance.applied_audio_volume = applied;
+            seek_audio = true;
+        }
+    }
+
+    if (instance.audio_stopped)
+        return;
+
+    instance.audio_muted = should_mute;
+    const float desired_volume = instance.audio_muted ? 0.0F : instance.volume;
+    if (desired_volume != instance.applied_audio_volume) {
+        instance.applied_audio_volume = desired_volume;
+        m_audio.set_track_volume(*instance.audio_track, desired_volume);
+    }
+    if (should_pause != instance.audio_paused) {
+        instance.audio_paused = should_pause;
+        m_audio.set_track_paused(*instance.audio_track, instance.audio_paused);
+    }
+    if (seek_audio && audible_normal && m_audio.track_active(*instance.audio_track)) {
+        const auto target_ms = static_cast<std::uint64_t>(
+            std::llround(std::max(0.0, instance.controller.position_ms())));
+        const auto gen = m_next_seek_generation++;
+        if (auto voice = m_audio.request_track_seek(*instance.audio_track, target_ms, gen)) {
+            instance.audio_voice = *voice;
+            instance.pending_seek_generation = gen;
+        }
+    }
+}
+
+StageMotionPosition CinematicVideoPlaybackHost::position_of(const Instance& instance) const
+{
+    const auto start = instance.controller.range_start_ms();
+    const auto end = instance.controller.range_end_ms();
+    const auto clip_duration = instance.controller.clip_duration_ms();
+    std::vector<StagePlaybackMarker> markers;
+    for (const auto& marker : instance.controller.markers()) {
+        if (marker.time_ms >= start && marker.time_ms <= end) {
+            markers.push_back(
+                {.id = marker.name, .time_ms = static_cast<double>(marker.time_ms - start)});
+        }
+    }
+    std::size_t frame_index = 0;
+    std::size_t frame_count = 0;
+    if (instance.frame_addressable && !instance.frame_durations_ms.empty() && end > start) {
+        const std::size_t first = frame_index_at(instance.frame_durations_ms, start);
+        const std::size_t last = frame_index_at(instance.frame_durations_ms, end - 1);
+        const auto pos_ms = static_cast<std::uint64_t>(std::clamp(instance.controller.position_ms(),
+                                                                  static_cast<double>(start),
+                                                                  static_cast<double>(end - 1)));
+        const std::size_t current = frame_index_at(instance.frame_durations_ms, pos_ms);
+        frame_count = last >= first ? (last - first + 1) : 0;
+        frame_index = current >= first ? (current - first) : 0;
+    }
+    return StageMotionPosition{
+        .time_ms = instance.controller.clip_position_ms(),
+        .frame_index = frame_index,
+        .frame_count = frame_count,
+        .paused = instance.controller.paused(),
+        .duration_ms = static_cast<double>(clip_duration),
+        .speed = instance.controller.speed(),
+        .loop = instance.controller.loop(),
+        .stopped = instance.controller.stopped(),
+        .completed = instance.controller.completed(),
+        .identity = instance.identity,
+        .range = instance.controller.range(),
+        .loop_count = instance.controller.loop_count(),
+        .markers = std::move(markers),
+        .loop_start_ms = 0.0,
+        .loop_end_ms = static_cast<double>(clip_duration),
+    };
+}
+
+core::CinematicPlaybackStatus CinematicVideoPlaybackHost::status_of(const Instance& instance) const
+{
+    return core::CinematicPlaybackStatus{
+        .operation = instance.operation,
+        .position = position_of(instance),
+        .volume = instance.volume,
+        .muted = instance.controller.muted(),
+        .autoplay_blocked = instance.controller.autoplay_blocked(),
+        .master_clock = instance.controller.master_clock(),
+    };
+}
+
+void CinematicVideoPlaybackHost::record_terminal(const Instance& instance,
+                                                 PlaybackWaitOutcomeKind outcome,
+                                                 std::optional<core::Diagnostic> failure)
+{
+    m_terminals.push_back(core::CinematicPlaybackTerminal{
+        .operation = instance.operation,
+        .identity = instance.identity,
+        .final_position = position_of(instance),
+        .outcome = outcome,
+        .failure = std::move(failure),
+    });
 }
 
 CinematicVideoPlaybackHost::Instance*
@@ -71,6 +236,208 @@ CinematicVideoPlaybackHost::find_instance(core::PresentationOperationId operatio
     return found == m_instances.end() ? nullptr : &*found;
 }
 
+CinematicVideoPlaybackHost::Instance*
+CinematicVideoPlaybackHost::match_instance(const core::CinematicPlaybackFilter& filter) noexcept
+{
+    if (filter.operation)
+        return find_instance(*filter.operation);
+    for (auto it = m_instances.rbegin(); it != m_instances.rend(); ++it) {
+        if (filter.video && it->logical_video != *filter.video &&
+            it->resolved_video != *filter.video)
+            continue;
+        if (filter.owner && it->owner != *filter.owner)
+            continue;
+        return &*it;
+    }
+    return nullptr;
+}
+
+core::Result<void, core::Diagnostics>
+CinematicVideoPlaybackHost::apply_control_to_instance(Instance& instance,
+                                                      const StageMotionControl& command)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto ensure_background_mix = [&]() {
+        if (!instance.background_mix_active &&
+            instance.background_audio_mix !=
+                core::compiled::CinematicBackgroundAudioMix::Continue) {
+            m_runtime_audio.set_cinematic_audio_mix(instance.operation,
+                                                    instance.background_audio_mix);
+            instance.background_mix_active = true;
+        }
+    };
+    if (std::holds_alternative<StageMotionPlay>(command)) {
+        const bool was_stopped_or_completed =
+            instance.controller.stopped() || instance.controller.completed();
+        instance.controller.play();
+        ensure_background_mix();
+        if (was_stopped_or_completed)
+            resample_instance_frame(instance);
+        sync_instance_audio_after_control(instance, was_stopped_or_completed);
+        return Result::success();
+    }
+    if (std::holds_alternative<StageMotionPause>(command)) {
+        instance.controller.pause();
+        sync_instance_audio_after_control(instance, false);
+        return Result::success();
+    }
+    if (std::holds_alternative<StageMotionResume>(command)) {
+        const bool was_stopped = instance.controller.stopped();
+        instance.controller.resume();
+        ensure_background_mix();
+        sync_instance_audio_after_control(instance, was_stopped);
+        return Result::success();
+    }
+    if (std::holds_alternative<StageMotionRestart>(command)) {
+        instance.controller.restart();
+        ensure_background_mix();
+        resample_instance_frame(instance);
+        sync_instance_audio_after_control(instance, true);
+        return Result::success();
+    }
+    if (std::holds_alternative<StageMotionStop>(command)) {
+        instance.controller.stop();
+        if (instance.background_mix_active) {
+            m_runtime_audio.remove_cinematic_audio_mix(instance.operation);
+            instance.background_mix_active = false;
+        }
+        resample_instance_frame(instance);
+        sync_instance_audio_after_control(instance, false);
+        return Result::success();
+    }
+    if (std::holds_alternative<StageMotionCancelWaits>(command)) {
+        return Result::success();
+    }
+    if (const auto* speed = std::get_if<StageMotionSpeed>(&command)) {
+        if (!instance.controller.set_speed(speed->speed)) {
+            return Result::failure({cinematic_error(
+                "playback.invalid", "Cinematic playback speed must be finite and in (0, 64].")});
+        }
+        sync_instance_audio_after_control(instance,
+                                          std::abs(instance.controller.speed() - 1.0) <= 1e-6);
+        return Result::success();
+    }
+    if (const auto* loop = std::get_if<StageMotionLoop>(&command)) {
+        instance.controller.set_loop(loop->loop);
+        return Result::success();
+    }
+    if (const auto* range = std::get_if<StageMotionRange>(&command)) {
+        if (!instance.controller.set_range(range->start_ms, range->end_ms)) {
+            return Result::failure({cinematic_error(
+                "playback.invalid",
+                "Cinematic playback range is outside the prepared video duration.")});
+        }
+        resample_instance_frame(instance);
+        sync_instance_audio_after_control(instance, true);
+        return Result::success();
+    }
+    if (const auto* seek = std::get_if<StageMotionSeekTime>(&command)) {
+        if (!instance.controller.seek_clip(seek->time_ms)) {
+            return Result::failure(
+                {cinematic_error("playback.invalid",
+                                 "Cinematic seek position is outside the active clip duration.")});
+        }
+        resample_instance_frame(instance);
+        sync_instance_audio_after_control(instance, true);
+        return Result::success();
+    }
+    if (const auto* seek = std::get_if<StageMotionSeekFrame>(&command)) {
+        const auto pos = position_of(instance);
+        if (pos.frame_count == 0) {
+            return Result::failure({cinematic_error(
+                "playback.unsupported",
+                "Frame-indexed seeking is unavailable for this cinematic video.")});
+        }
+        if (seek->frame_index >= pos.frame_count) {
+            return Result::failure({cinematic_error(
+                "playback.invalid", "Cinematic seek frame index is out of range.")});
+        }
+        const auto start = instance.controller.range_start_ms();
+        const std::size_t first = frame_index_at(instance.frame_durations_ms, start);
+        const std::uint64_t target_source = std::max<std::uint64_t>(
+            frame_start_ms(instance.frame_durations_ms, first + seek->frame_index), start);
+        const double clip_ms = static_cast<double>(target_source - start);
+        if (!instance.controller.seek_clip(clip_ms)) {
+            return Result::failure({cinematic_error(
+                "playback.invalid", "Cinematic seek frame target is outside the active range.")});
+        }
+        resample_instance_frame(instance);
+        sync_instance_audio_after_control(instance, true);
+        return Result::success();
+    }
+    if (const auto* seek = std::get_if<StageMotionSeekMarker>(&command)) {
+        const auto pos = position_of(instance);
+        const auto target_ms = pos.marker_time(seek->marker);
+        if (!target_ms || !instance.controller.seek_clip(*target_ms)) {
+            return Result::failure({cinematic_error(
+                "playback.invalid", "Cinematic marker '" + seek->marker +
+                                        "' is missing or outside the active range.")});
+        }
+        resample_instance_frame(instance);
+        sync_instance_audio_after_control(instance, true);
+        return Result::success();
+    }
+    return Result::failure(
+        {cinematic_error("playback.unsupported", "Unsupported cinematic playback control.")});
+}
+
+core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+CinematicVideoPlaybackHost::control(const core::CinematicPlaybackFilter& filter,
+                                    const PlaybackIdentity* expected,
+                                    const StageMotionControl* command)
+{
+    using Result = core::Result<core::CinematicPlaybackStatus, core::Diagnostics>;
+    auto* instance = match_instance(filter);
+    if (!instance) {
+        if (expected) {
+            return Result::failure({cinematic_error(
+                "playback.stale", "Cinematic playback instance has ended or been replaced.")});
+        }
+        return Result::failure({cinematic_error(
+            "playback.unavailable", "No matching active cinematic playback instance.")});
+    }
+    if (expected && expected != instance->identity.get()) {
+        return Result::failure({cinematic_error(
+            "playback.stale", "Cinematic playback handle refers to a replaced instance.")});
+    }
+    if (command) {
+        auto applied = apply_control_to_instance(*instance, *command);
+        if (!applied)
+            return Result::failure(std::move(applied).error());
+    }
+    return Result::success(status_of(*instance));
+}
+
+core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+CinematicVideoPlaybackHost::audio_control(core::PresentationOperationId operation,
+                                          const PlaybackIdentity* expected,
+                                          std::optional<float> volume, std::optional<bool> muted)
+{
+    using Result = core::Result<core::CinematicPlaybackStatus, core::Diagnostics>;
+    auto* instance = find_instance(operation);
+    if (!instance) {
+        return Result::failure(
+            {cinematic_error(expected ? "playback.stale" : "playback.unavailable",
+                             expected ? "Cinematic playback instance has ended or been replaced."
+                                      : "No matching active cinematic playback instance.")});
+    }
+    if (expected && expected != instance->identity.get()) {
+        return Result::failure({cinematic_error(
+            "playback.stale", "Cinematic playback handle refers to a replaced instance.")});
+    }
+    if (volume) {
+        if (!std::isfinite(*volume) || *volume < 0.0F || *volume > 1.0F) {
+            return Result::failure({cinematic_error("runtime.invalid_cinematic_volume",
+                                                    "Cinematic volume must be between 0 and 1.")});
+        }
+        instance->volume = *volume;
+    }
+    if (muted)
+        instance->controller.set_muted(*muted);
+    sync_instance_audio_after_control(*instance, muted && !*muted);
+    return Result::success(status_of(*instance));
+}
+
 core::Result<void, core::Diagnostics>
 CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& delivery)
 {
@@ -84,6 +451,15 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
     }
 
     const auto fail_operation = [&](core::Diagnostic error) {
+        if (effect->identity) {
+            m_terminals.push_back(core::CinematicPlaybackTerminal{
+                .operation = effect->id,
+                .identity = effect->identity,
+                .final_position = StageMotionPosition{.identity = effect->identity},
+                .outcome = PlaybackWaitOutcomeKind::Failed,
+                .failure = error,
+            });
+        }
         m_acknowledgements.push_back(
             {delivery.metadata.operation, delivery.metadata.sequence, delivery.metadata.owner,
              core::BackendOperationFailed{core::PresentationFailureDomain::WorldPresentation,
@@ -282,6 +658,12 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
          context.package->project().resolve_video_markers(effect->video, context.locale))
         config.markers.push_back({marker.id, marker.time_ms});
 
+    std::vector<std::uint64_t> frame_durations_ms;
+    frame_durations_ms.reserve(resolved_motion->frames.size());
+    for (const auto& frame : resolved_motion->frames)
+        frame_durations_ms.push_back(frame.logical_duration_ms);
+    const bool frame_addressable = stream->frame_addressable();
+
     Instance instance{
         .metadata = delivery.metadata,
         .operation = effect->id,
@@ -292,12 +674,16 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         .background_audio_mix = effect->background_audio_mix,
         .presentation = effect->presentation,
         .skippable = finite->common.skippable,
+        .identity = effect->identity ? effect->identity : std::make_shared<PlaybackIdentity>(),
         .controller = core::CinematicPlaybackController(std::move(config)),
         .stream = std::move(stream),
+        .frame_durations_ms = std::move(frame_durations_ms),
+        .frame_addressable = frame_addressable,
         .current_texture = *texture_lease,
         .alpha_mask = std::nullopt,
         .video_width = prepared->browser_video.width,
         .video_height = prepared->browser_video.height,
+        .audio_lease = std::move(audio_lease),
         .audio_track = std::move(track_id),
         .audio_voice = std::nullopt,
         .pending_seek_generation = 0,
@@ -306,10 +692,14 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         .audio_paused = autoplay_blocked || effect->muted,
         .audio_muted = effect->muted,
         .audio_stopped = false,
+        .background_mix_active =
+            effect->background_audio_mix != core::compiled::CinematicBackgroundAudioMix::Continue,
         .subtitle_locale = std::move(subtitle_locale),
         .subtitle_track = std::move(subtitle_track),
     };
     instance.alpha_mask = instance.stream->alpha_mask();
+    for (const auto& initial_control : effect->initial_controls)
+        (void)apply_control_to_instance(instance, initial_control);
     m_instances.push_back(std::move(instance));
     m_acknowledgements.push_back({delivery.metadata.operation, delivery.metadata.sequence,
                                   delivery.metadata.owner, core::BackendOperationRunning{}});
@@ -350,33 +740,56 @@ void CinematicVideoPlaybackHost::advance(double gameplay_dt_ms, bool gameplay_pa
 
         const auto directive = instance.controller.advance(gameplay_dt_ms, audio_obs);
 
-        if (instance.audio_track && !instance.audio_stopped) {
+        if (instance.audio_track) {
             if (directive.stop_audio) {
-                m_audio.stop_track(*instance.audio_track);
-                instance.audio_stopped = true;
+                if (!instance.audio_stopped) {
+                    m_audio.stop_track(*instance.audio_track);
+                    instance.audio_stopped = true;
+                }
             } else {
-                if (directive.seek_audio_ms) {
-                    const auto gen = m_next_seek_generation++;
-                    if (auto voice = m_audio.request_track_seek(*instance.audio_track,
-                                                                *directive.seek_audio_ms, gen)) {
-                        instance.audio_voice = *voice;
-                        instance.pending_seek_generation = gen;
+                if ((instance.audio_stopped || !m_audio.track_active(*instance.audio_track)) &&
+                    !directive.audio_should_pause && instance.audio_lease) {
+                    const float desired_volume =
+                        directive.audio_should_mute ? 0.0F : instance.volume;
+                    const AudioTrackDesc desc{.track_id = *instance.audio_track,
+                                              .bus = AudioBus::Music,
+                                              .volume = desired_volume,
+                                              .pan = 0.0f,
+                                              .loop = false,
+                                              .start_normalized_position = std::nullopt,
+                                              .start_paused = false};
+                    if (m_audio.play_track(*instance.audio_track, *instance.audio_lease, desc)) {
+                        instance.audio_stopped = false;
+                        instance.audio_paused = false;
+                        instance.audio_muted = directive.audio_should_mute;
+                        instance.applied_audio_volume = desired_volume;
                     }
                 }
-                instance.audio_muted = directive.audio_should_mute;
-                const float desired_volume = instance.audio_muted ? 0.0F : instance.volume;
-                if (desired_volume != instance.applied_audio_volume) {
-                    instance.applied_audio_volume = desired_volume;
-                    m_audio.set_track_volume(*instance.audio_track, desired_volume);
-                }
-                if (directive.audio_should_pause != instance.audio_paused) {
-                    instance.audio_paused = directive.audio_should_pause;
-                    m_audio.set_track_paused(*instance.audio_track, instance.audio_paused);
+                if (!instance.audio_stopped) {
+                    if (directive.seek_audio_ms) {
+                        const auto gen = m_next_seek_generation++;
+                        if (auto voice = m_audio.request_track_seek(
+                                *instance.audio_track, *directive.seek_audio_ms, gen)) {
+                            instance.audio_voice = *voice;
+                            instance.pending_seek_generation = gen;
+                        }
+                    }
+                    instance.audio_muted = directive.audio_should_mute;
+                    const float desired_volume = instance.audio_muted ? 0.0F : instance.volume;
+                    if (desired_volume != instance.applied_audio_volume) {
+                        instance.applied_audio_volume = desired_volume;
+                        m_audio.set_track_volume(*instance.audio_track, desired_volume);
+                    }
+                    if (directive.audio_should_pause != instance.audio_paused) {
+                        instance.audio_paused = directive.audio_should_pause;
+                        m_audio.set_track_paused(*instance.audio_track, instance.audio_paused);
+                    }
                 }
             }
         }
 
         if (directive.completed) {
+            record_terminal(instance, PlaybackWaitOutcomeKind::Completed);
             stop_instance_media(instance);
             m_acknowledgements.push_back({instance.metadata.operation, instance.metadata.sequence,
                                           instance.metadata.owner,
@@ -389,11 +802,12 @@ void CinematicVideoPlaybackHost::advance(double gameplay_dt_ms, bool gameplay_pa
             static_cast<std::uint64_t>(std::max(0.0, directive.position_ms));
         auto sampled = instance.stream->sample(sample_time_ms);
         if (!sampled) {
-            stop_instance_media(instance);
             const auto failure = sampled.error().empty()
                                      ? cinematic_error("presentation.cinematic_playback_failed",
                                                        "Cinematic video decoding failed.")
                                      : sampled.error().front();
+            record_terminal(instance, PlaybackWaitOutcomeKind::Failed, failure);
+            stop_instance_media(instance);
             m_acknowledgements.push_back(
                 {instance.metadata.operation, instance.metadata.sequence, instance.metadata.owner,
                  core::BackendOperationFailed{core::PresentationFailureDomain::WorldPresentation,
@@ -418,13 +832,14 @@ void CinematicVideoPlaybackHost::cancel_inactive_owners(
     std::erase_if(m_instances, [&](Instance& instance) {
         if (std::ranges::find(active_owners, instance.owner) != active_owners.end())
             return false;
+        auto diag = cinematic_error("presentation.cinematic_owner_ended",
+                                    "Cinematic playback stopped because its owner ended.");
+        record_terminal(instance, PlaybackWaitOutcomeKind::Cancelled, diag);
         stop_instance_media(instance);
         m_acknowledgements.push_back(
             {instance.metadata.operation, instance.metadata.sequence, instance.metadata.owner,
-             core::BackendOperationFailed{
-                 core::PresentationFailureDomain::WorldPresentation,
-                 cinematic_error("presentation.cinematic_owner_ended",
-                                 "Cinematic playback stopped because its owner ended.")}});
+             core::BackendOperationFailed{core::PresentationFailureDomain::WorldPresentation,
+                                          std::move(diag)}});
         return true;
     });
 }
@@ -435,13 +850,14 @@ void CinematicVideoPlaybackHost::cancel_operation(core::PresentationOperationId 
     std::erase_if(m_instances, [&](Instance& instance) {
         if (instance.operation != operation)
             return false;
+        auto diag = failure.value_or(cinematic_error("presentation.cinematic_cancelled",
+                                                     "Cinematic playback was cancelled."));
+        record_terminal(instance, PlaybackWaitOutcomeKind::Cancelled, diag);
         stop_instance_media(instance);
         m_acknowledgements.push_back(
             {instance.metadata.operation, instance.metadata.sequence, instance.metadata.owner,
-             core::BackendOperationFailed{
-                 core::PresentationFailureDomain::WorldPresentation,
-                 failure.value_or(cinematic_error("presentation.cinematic_cancelled",
-                                                  "Cinematic playback was cancelled."))}});
+             core::BackendOperationFailed{core::PresentationFailureDomain::WorldPresentation,
+                                          std::move(diag)}});
         return true;
     });
 }
@@ -454,6 +870,7 @@ bool CinematicVideoPlaybackHost::skip_operation(core::PresentationOperationId op
         return false;
     if (!found->skippable || !found->presentation.allow_player_controls)
         return false;
+    record_terminal(*found, PlaybackWaitOutcomeKind::Skipped);
     stop_instance_media(*found);
     m_instances.erase(found);
     return true;
@@ -466,6 +883,7 @@ void CinematicVideoPlaybackHost::reset([[maybe_unused]] core::PresentationCancel
     m_instances.clear();
     m_runtime_audio.clear_cinematic_audio_mixes();
     m_acknowledgements.clear();
+    m_terminals.clear();
 }
 
 bool CinematicVideoPlaybackHost::has_autoplay_blocked() const noexcept
@@ -510,6 +928,13 @@ CinematicVideoPlaybackHost::take_acknowledgements()
 {
     auto out = std::move(m_acknowledgements);
     m_acknowledgements.clear();
+    return out;
+}
+
+std::vector<core::CinematicPlaybackTerminal> CinematicVideoPlaybackHost::take_terminals()
+{
+    auto out = std::move(m_terminals);
+    m_terminals.clear();
     return out;
 }
 

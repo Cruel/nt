@@ -118,6 +118,19 @@ public:
     {
         return stage_playback(key, occurrence, expected, control);
     }
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    control_cinematic_playback(const core::CinematicPlaybackFilter& filter,
+                               const PlaybackIdentity* expected, const StageMotionControl* control)
+    {
+        return cinematic_playback(filter, expected, control);
+    }
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    control_cinematic_audio(core::PresentationOperationId operation,
+                            const PlaybackIdentity* expected, std::optional<float> volume,
+                            std::optional<bool> muted)
+    {
+        return cinematic_audio_control(operation, expected, volume, muted);
+    }
     [[nodiscard]] core::PresentationOperationId allocate_presentation_operation_id() noexcept
     {
         assert_owner_thread();
@@ -243,6 +256,7 @@ private:
         bool room_navigation = false;
         std::optional<core::AssetId> cinematic_video = std::nullopt;
         std::optional<core::ScriptInvocationHandle> script = std::nullopt;
+        bool wait_detached = false;
     };
 
     struct PendingOperationPublication {
@@ -312,9 +326,16 @@ private:
         core::SceneStepId event;
         core::AudioOperationId operation;
     };
-    struct ActivePlaybackWait {
+    struct StagePlaybackTarget {
         core::StageNodeKey key;
         core::StageOccurrenceId occurrence;
+    };
+    struct CinematicPlaybackTarget {
+        core::PresentationOperationId operation;
+    };
+    using PlaybackTarget = std::variant<StagePlaybackTarget, CinematicPlaybackTarget>;
+    struct ActivePlaybackWait {
+        PlaybackTarget target;
         std::weak_ptr<const PlaybackIdentity> identity;
         const PlaybackIdentity* identity_ptr = nullptr;
         PlaybackWaitSpec spec;
@@ -327,8 +348,7 @@ private:
     };
     struct PlaybackSubscription {
         std::uint64_t id = 0;
-        core::StageNodeKey key;
-        core::StageOccurrenceId occurrence;
+        PlaybackTarget target;
         std::weak_ptr<const PlaybackIdentity> identity;
         const PlaybackIdentity* identity_ptr = nullptr;
         PlaybackEventKind event = PlaybackEventKind::Start;
@@ -337,12 +357,20 @@ private:
         std::string owner_label;
     };
     struct PlaybackInstanceTracker {
-        core::StageNodeKey key;
-        core::StageOccurrenceId occurrence;
+        PlaybackTarget target;
         std::weak_ptr<const PlaybackIdentity> identity;
         const PlaybackIdentity* identity_ptr = nullptr;
         StageMotionPosition last_pos;
         bool failed = false;
+    };
+    struct StagedCinematicState {
+        core::PresentationOperationId operation;
+        core::PresentationOwner owner;
+        core::AssetId video;
+        StageMotionPosition position;
+        float volume = 1.0F;
+        bool muted = false;
+        std::vector<StageMotionControl> controls;
     };
 
     struct DialogueCueWait {
@@ -434,6 +462,17 @@ private:
                                   std::vector<PlaybackEventPayload> events,
                                   core::Diagnostics& diagnostics);
     void poll_playback_subscriptions(core::Diagnostics& diagnostics);
+    void poll_cinematic_terminals(core::Diagnostics& diagnostics);
+    [[nodiscard]] core::Result<StageMotionPosition, core::Diagnostics>
+    query_playback_target(const PlaybackTarget& target, const PlaybackIdentity* expected);
+    void detach_blocking_cinematic_wait(core::PresentationOperationId operation,
+                                        PlaybackWaitOutcomeKind outcome);
+    [[nodiscard]] bool
+    has_blocking_cinematic_completion_wait(core::PresentationOperationId operation) const noexcept;
+    void finalize_cinematic_operation_waits_and_subs(core::PresentationOperationId operation,
+                                                     PlaybackWaitOutcomeKind outcome,
+                                                     std::optional<core::Diagnostic> failure,
+                                                     core::Diagnostics& diagnostics);
     [[nodiscard]] bool
     presentation_owner_alive(const core::PresentationOwner& owner) const noexcept;
     [[nodiscard]] bool flow_owner_alive(const core::FlowFrameId& owner) const noexcept;
@@ -468,11 +507,33 @@ private:
 
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_motion(MotionRequest request) override;
-    [[nodiscard]] core::Result<void, core::Diagnostics>
+    [[nodiscard]] core::Result<PlayVideoStarted, core::Diagnostics>
     request_play_video(PlayVideoRequest request) override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_cinematic_control(CinematicControlCommand command) override;
     [[nodiscard]] std::optional<PlayVideoOutcome> take_last_play_video_outcome() override;
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_playback(const core::CinematicPlaybackFilter& filter,
+                       const PlaybackIdentity* expected,
+                       const StageMotionControl* control) override;
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_audio_control(core::PresentationOperationId operation,
+                            const PlaybackIdentity* expected, std::optional<float> volume,
+                            std::optional<bool> muted) override;
+    [[nodiscard]] core::Result<bool, core::Diagnostics> validate_cinematic_playback_wait(
+        core::PresentationOperationId operation, const PlaybackIdentity* expected,
+        const StageMotionControl* control, const PlaybackWaitSpec& wait) override;
+    [[nodiscard]] core::Result<bool, core::Diagnostics> register_cinematic_playback_wait(
+        core::PresentationOperationId operation, const PlaybackIdentity* expected,
+        const PlaybackWaitSpec& wait,
+        std::optional<core::PresentationFlowCompletion> completion) override;
+    [[nodiscard]] core::Result<std::uint64_t, core::Diagnostics> subscribe_cinematic_playback(
+        core::PresentationOperationId operation, const PlaybackIdentity* expected,
+        const core::PresentationOwner& subscription_owner, PlaybackEventKind event,
+        std::optional<std::string> marker_filter) override;
+    [[nodiscard]] std::optional<core::PresentationOperationId>
+    scene_video_event_operation(const core::FlowFrameId& owner, const core::SceneId& scene,
+                                const core::SceneStepId& event) const noexcept override;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_audio(core::compiled::AudioAction action, core::compiled::AudioPurpose purpose,
                   std::optional<core::AssetId> asset, std::chrono::milliseconds fade, double gain,
@@ -535,6 +596,7 @@ private:
     std::vector<ActivePlaybackWait> m_active_playback_waits;
     std::vector<PlaybackSubscription> m_playback_subscriptions;
     std::vector<PlaybackInstanceTracker> m_playback_trackers;
+    std::optional<StagedCinematicState> m_staged_cinematic;
     std::uint64_t m_next_playback_subscription_id = 1;
     std::size_t m_playback_callback_depth = 0;
     std::vector<CinematicControlCommand> m_pending_cinematic_controls;

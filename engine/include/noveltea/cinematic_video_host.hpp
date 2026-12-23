@@ -76,6 +76,15 @@ public:
     [[nodiscard]] bool has_autoplay_blocked() const noexcept;
     [[nodiscard]] std::optional<CinematicRenderFrame> active_render_frame() const noexcept;
     [[nodiscard]] std::vector<core::BackendOperationAcknowledgement> take_acknowledgements();
+    [[nodiscard]] std::vector<core::CinematicPlaybackTerminal> take_terminals();
+
+    // Unified Scene/Lua cinematic playback controls and queries (#890).
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    control(const core::CinematicPlaybackFilter& filter, const PlaybackIdentity* expected,
+            const StageMotionControl* command);
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    audio_control(core::PresentationOperationId operation, const PlaybackIdentity* expected,
+                  std::optional<float> volume, std::optional<bool> muted);
 
     // Direct transport controls for synchronized playback verification and
     // Scene/Lua cinematic runtime commands (#888/#890).
@@ -108,12 +117,16 @@ private:
             core::compiled::CinematicBackgroundAudioMix::Pause;
         core::CinematicPresentationOptions presentation{};
         bool skippable = true;
+        std::shared_ptr<const PlaybackIdentity> identity;
         core::CinematicPlaybackController controller;
         std::shared_ptr<WorldVideoStream> stream;
+        std::vector<std::uint64_t> frame_durations_ms;
+        bool frame_addressable = false;
         std::optional<assets::AssetLease<assets::TextureAsset>> current_texture;
         std::optional<Texture> alpha_mask;
         std::uint16_t video_width = 0;
         std::uint16_t video_height = 0;
+        std::optional<assets::AssetLease<assets::AudioAsset>> audio_lease;
         std::optional<AudioTrackId> audio_track;
         std::optional<AudioVoiceHandle> audio_voice;
         std::uint64_t pending_seek_generation = 0;
@@ -122,13 +135,23 @@ private:
         bool audio_paused = false;
         bool audio_muted = false;
         bool audio_stopped = false;
+        bool background_mix_active = false;
         std::optional<std::string> subtitle_locale;
         std::optional<core::SubtitleTrack> subtitle_track;
     };
 
     void stop_instance_media(Instance& instance) noexcept;
+    void sync_instance_audio_after_control(Instance& instance, bool seek_audio);
+    void resample_instance_frame(Instance& instance);
+    [[nodiscard]] StageMotionPosition position_of(const Instance& instance) const;
+    [[nodiscard]] core::CinematicPlaybackStatus status_of(const Instance& instance) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    apply_control_to_instance(Instance& instance, const StageMotionControl& command);
+    void record_terminal(const Instance& instance, PlaybackWaitOutcomeKind outcome,
+                         std::optional<core::Diagnostic> failure = std::nullopt);
     Instance* find_instance(core::PresentationOperationId operation) noexcept;
     const Instance* find_instance(core::PresentationOperationId operation) const noexcept;
+    Instance* match_instance(const core::CinematicPlaybackFilter& filter) noexcept;
 
     assets::AssetManager& m_assets;
     AudioSystem& m_audio;
@@ -136,6 +159,7 @@ private:
     PackageLookup m_package_lookup;
     std::vector<Instance> m_instances;
     std::vector<core::BackendOperationAcknowledgement> m_acknowledgements;
+    std::vector<core::CinematicPlaybackTerminal> m_terminals;
     std::uint64_t m_next_seek_generation = 1;
 };
 

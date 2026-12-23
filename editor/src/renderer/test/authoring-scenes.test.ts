@@ -696,7 +696,11 @@ describe('authoring scenes', () => {
         backgroundAudioMix: 'duck',
       },
     ];
-    project.scenes.externalDub = { id: 'externalDub', label: 'External Dub', data: externalDubScene };
+    project.scenes.externalDub = {
+      id: 'externalDub',
+      label: 'External Dub',
+      data: externalDubScene,
+    };
     expect(validateSceneData(project, 'externalDub', project.scenes.externalDub)).toEqual([]);
 
     const missingAudioScene = defaultSceneData('MissingAudio');
@@ -709,7 +713,11 @@ describe('authoring scenes', () => {
         audioAsset: null,
       },
     ];
-    project.scenes.missingAudio = { id: 'missingAudio', label: 'Missing Audio', data: missingAudioScene };
+    project.scenes.missingAudio = {
+      id: 'missingAudio',
+      label: 'Missing Audio',
+      data: missingAudioScene,
+    };
     expect(validateSceneData(project, 'missingAudio', project.scenes.missingAudio)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ path: '/scenes/missingAudio/data/events/0/audioAsset' }),
@@ -900,8 +908,134 @@ describe('authoring scenes', () => {
         expect.objectContaining({ path: '/scenes/invalidWaits/data/events/6/wait/marker' }),
       ]),
     );
+    expect(diagnostics.some((d) => d.path.startsWith('/scenes/invalidWaits/data/events/7'))).toBe(
+      false,
+    );
+  });
+
+  it('validates video-playback controls, earlier Play Video targeting, markers, and loop waits (#890)', () => {
+    const project = createAuthoringProject();
+    project.assets['intro-video'] = {
+      id: 'intro-video',
+      label: 'Intro Video',
+      data: {
+        ...assetDataFromImportMetadata({
+          kind: 'video',
+          projectRelativePath: 'assets/video/intro.webm',
+          extension: '.webm',
+          byteSize: 100,
+          contentHash: 'video-hash',
+          importedAt: '2026-01-01T00:00:00.000Z',
+          originalName: 'intro.webm',
+          originalPath: '/tmp/intro.webm',
+          imageMetadata: null,
+        }),
+        videoMarkers: [{ id: 'cue-1', timeMs: 1200 }],
+      },
+    };
+    const playVideo = defaultSceneStep('play-video');
+    const videoControl = defaultSceneStep('video-playback');
+    expect(playVideo.type).toBe('play-video');
+    expect(videoControl.type).toBe('video-playback');
+    if (playVideo.type !== 'play-video' || videoControl.type !== 'video-playback') return;
+
     expect(
-      diagnostics.some((d) => d.path.startsWith('/scenes/invalidWaits/data/events/7')),
+      sceneStepDataSchema.safeParse({
+        ...videoControl,
+        eventId: 'cinematic-1',
+        command: { action: 'set-volume', volume: 0.4 },
+      }).success,
+    ).toBe(true);
+    expect(
+      sceneStepDataSchema.safeParse({
+        ...videoControl,
+        eventId: 'cinematic-1',
+        command: { action: 'set-muted', muted: true },
+      }).success,
+    ).toBe(true);
+    expect(
+      sceneStepDataSchema.safeParse({
+        ...videoControl,
+        eventId: 'cinematic-1',
+        command: { action: 'set-volume', volume: 1.5 },
+      }).success,
+    ).toBe(false);
+
+    const scene = defaultSceneData('CinematicControls');
+    scene.events = [
+      {
+        ...videoControl,
+        id: 'too-early',
+        eventId: 'cinematic-1',
+        command: { action: 'pause' },
+      },
+      {
+        ...playVideo,
+        id: 'cinematic-1',
+        video: sceneAssetRef('intro-video'),
+        waitForCompletion: false,
+      },
+      {
+        ...videoControl,
+        id: 'enable-loop',
+        eventId: 'cinematic-1',
+        command: { action: 'set-loop', loop: true },
+      },
+      {
+        id: 'wait-loop-valid',
+        label: 'Wait Loop Valid',
+        type: 'wait',
+        enabled: true,
+        timeline: { trackId: 'main', startMs: 0, durationMs: 0 },
+        completionDependencies: [],
+        waitKind: 'playback',
+        target: { kind: 'video-event', eventId: 'cinematic-1' },
+        wait: { kind: 'loop', skippable: true },
+        skippable: true,
+      },
+      {
+        ...videoControl,
+        id: 'bad-marker',
+        eventId: 'cinematic-1',
+        command: { action: 'seek-marker', marker: 'missing' },
+      },
+      {
+        ...videoControl,
+        id: 'bad-wait-combo',
+        eventId: 'cinematic-1',
+        command: { action: 'stop' },
+        wait: { kind: 'completion', skippable: true },
+      },
+      {
+        ...videoControl,
+        id: 'valid-marker-seek',
+        eventId: 'cinematic-1',
+        command: { action: 'seek-marker', marker: 'cue-1' },
+        wait: { kind: 'marker', marker: 'cue-1', skippable: true },
+      },
+    ];
+    project.scenes.cinematicControls = {
+      id: 'cinematicControls',
+      label: 'Cinematic Controls',
+      data: scene,
+    };
+    const diagnostics = validateSceneData(
+      project,
+      'cinematicControls',
+      project.scenes.cinematicControls,
+    );
+    expect(diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: '/scenes/cinematicControls/data/events/0/eventId' }),
+        expect.objectContaining({ path: '/scenes/cinematicControls/data/events/4/command/marker' }),
+        expect.objectContaining({ path: '/scenes/cinematicControls/data/events/5/wait' }),
+      ]),
+    );
+    expect(
+      diagnostics.some((entry) => entry.path.startsWith('/scenes/cinematicControls/data/events/3')),
+    ).toBe(false);
+    expect(
+      diagnostics.some((entry) => entry.path.startsWith('/scenes/cinematicControls/data/events/6')),
     ).toBe(false);
   });
 });

@@ -62,10 +62,53 @@ public:
             {{"playback.unavailable", "Stage playback callbacks are unavailable."}});
     }
     [[nodiscard]] virtual bool unsubscribe_stage_playback(std::uint64_t) { return false; }
+    [[nodiscard]] virtual core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_playback(const core::CinematicPlaybackFilter&, const PlaybackIdentity*,
+                       const StageMotionControl*)
+    {
+        return core::Result<core::CinematicPlaybackStatus, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Cinematic playback is unavailable."}});
+    }
+    [[nodiscard]] virtual core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_audio_control(core::PresentationOperationId, const PlaybackIdentity*,
+                            std::optional<float>, std::optional<bool>)
+    {
+        return core::Result<core::CinematicPlaybackStatus, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Cinematic playback is unavailable."}});
+    }
+    [[nodiscard]] virtual core::Result<bool, core::Diagnostics>
+    validate_cinematic_playback_wait(core::PresentationOperationId, const PlaybackIdentity*,
+                                     const StageMotionControl*, const PlaybackWaitSpec&)
+    {
+        return core::Result<bool, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Cinematic playback wait is unavailable."}});
+    }
+    [[nodiscard]] virtual core::Result<bool, core::Diagnostics>
+    register_cinematic_playback_wait(core::PresentationOperationId, const PlaybackIdentity*,
+                                     const PlaybackWaitSpec&,
+                                     std::optional<core::PresentationFlowCompletion>)
+    {
+        return core::Result<bool, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Cinematic playback wait is unavailable."}});
+    }
+    [[nodiscard]] virtual core::Result<std::uint64_t, core::Diagnostics>
+    subscribe_cinematic_playback(core::PresentationOperationId, const PlaybackIdentity*,
+                                 const core::PresentationOwner&, PlaybackEventKind,
+                                 std::optional<std::string>)
+    {
+        return core::Result<std::uint64_t, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Cinematic playback callbacks are unavailable."}});
+    }
+    [[nodiscard]] virtual std::optional<core::PresentationOperationId>
+    scene_video_event_operation(const core::FlowFrameId&, const core::SceneId&,
+                                const core::SceneStepId&) const noexcept
+    {
+        return std::nullopt;
+    }
 
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     request_motion(MotionRequest request) = 0;
-    [[nodiscard]] virtual core::Result<void, core::Diagnostics>
+    [[nodiscard]] virtual core::Result<PlayVideoStarted, core::Diagnostics>
     request_play_video(PlayVideoRequest request) = 0;
     [[nodiscard]] virtual core::Result<void, core::Diagnostics>
     request_cinematic_control(CinematicControlCommand command) = 0;
@@ -109,7 +152,7 @@ public:
     RuntimeCommandGateway& operator=(const RuntimeCommandGateway&) = delete;
 
     [[nodiscard]] core::Result<void, core::Diagnostics> request_motion(MotionRequest request);
-    [[nodiscard]] core::Result<void, core::Diagnostics>
+    [[nodiscard]] core::Result<PlayVideoStarted, core::Diagnostics>
     request_play_video(PlayVideoRequest request);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     request_cinematic_control(CinematicControlCommand command);
@@ -404,6 +447,28 @@ public:
                              core::PresentationOwner subscription_owner, PlaybackEventKind event,
                              std::optional<std::string> marker_filter = std::nullopt);
     [[nodiscard]] bool unsubscribe_stage_playback(std::uint64_t subscription_id);
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_playback(const core::CinematicPlaybackFilter& filter,
+                       const PlaybackIdentity* expected, const StageMotionControl* control);
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_audio_control(core::PresentationOperationId operation,
+                            const PlaybackIdentity* expected, std::optional<float> volume,
+                            std::optional<bool> muted);
+    [[nodiscard]] core::Result<bool, core::Diagnostics> validate_cinematic_playback_wait(
+        core::PresentationOperationId operation, const PlaybackIdentity* expected,
+        const StageMotionControl* control, const PlaybackWaitSpec& wait);
+    [[nodiscard]] core::Result<bool, core::Diagnostics>
+    register_cinematic_playback_wait(core::PresentationOperationId operation,
+                                     const PlaybackIdentity* expected, const PlaybackWaitSpec& wait,
+                                     std::optional<core::PresentationFlowCompletion> completion);
+    [[nodiscard]] core::Result<std::uint64_t, core::Diagnostics> subscribe_cinematic_playback(
+        core::PresentationOperationId operation, const PlaybackIdentity* expected,
+        core::PresentationOwner subscription_owner, PlaybackEventKind event,
+        std::optional<std::string> marker_filter = std::nullopt);
+    [[nodiscard]] core::Result<core::PresentationOperationId, core::Diagnostics>
+    scene_video_event_operation(const core::SceneStepId& event,
+                                std::optional<core::FlowFrameId> owner = std::nullopt,
+                                std::optional<core::SceneId> scene = std::nullopt) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     apply_model_playback(core::PresentationOwner owner,
                          core::compiled::ModelPlaybackCommand command);

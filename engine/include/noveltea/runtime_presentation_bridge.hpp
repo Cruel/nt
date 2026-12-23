@@ -84,6 +84,16 @@ public:
             return m_stage_playback(key, occurrence, expected, control);
         return PresentationRuntimePort::stage_playback(key, occurrence, expected, control);
     }
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_playback(const core::CinematicPlaybackFilter& filter,
+                       const PlaybackIdentity* expected,
+                       const StageMotionControl* control) override;
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_audio_control(core::PresentationOperationId operation,
+                            const PlaybackIdentity* expected, std::optional<float> volume,
+                            std::optional<bool> muted) override;
+    [[nodiscard]] std::vector<core::CinematicPlaybackTerminal> take_cinematic_terminals() override;
+    void detach_operation_completion(core::PresentationOperationId operation) noexcept override;
     void bind_model_pose_source(
         std::function<core::ModelPoseInputMap(const core::StageSnapshot&)> source)
     {

@@ -1,4 +1,4 @@
-import { playbackTargets } from '@/editors/scenes/StagePlaybackFields';
+import { cinematicPlaybackTargets, playbackTargets } from '@/editors/scenes/StagePlaybackFields';
 import {
   defaultStageData,
   defaultCompositionData,
@@ -129,6 +129,37 @@ describe('SceneEditor', () => {
     ]) {
       expect(sceneStepDataSchema.safeParse({ ...step, command }).success).toBe(false);
     }
+  });
+  it('lists only earlier enabled Play Video Events for cinematic target pickers (#890)', () => {
+    const scene = defaultSceneData('Cinematics');
+    const play1 = defaultSceneStep('play-video', 'Intro Movie');
+    const playDisabled = defaultSceneStep('play-video', 'Disabled Movie');
+    const ctrl = defaultSceneStep('video-playback', 'Control Movie');
+    const playLater = defaultSceneStep('play-video', 'Later Movie');
+    expect(play1.type).toBe('play-video');
+    expect(playDisabled.type).toBe('play-video');
+    expect(ctrl.type).toBe('video-playback');
+    expect(playLater.type).toBe('play-video');
+    if (
+      play1.type !== 'play-video' ||
+      playDisabled.type !== 'play-video' ||
+      ctrl.type !== 'video-playback' ||
+      playLater.type !== 'play-video'
+    )
+      return;
+    scene.events = [
+      { ...play1, id: 'intro-movie', waitForCompletion: false },
+      { ...playDisabled, id: 'disabled-movie', enabled: false, waitForCompletion: false },
+      { ...ctrl, id: 'ctrl-movie', eventId: 'intro-movie' },
+      { ...playLater, id: 'later-movie', waitForCompletion: false },
+    ];
+    expect(cinematicPlaybackTargets(scene, 'ctrl-movie')).toEqual([
+      { id: 'intro-movie', label: 'Intro Movie', videoAssetId: 'video' },
+    ]);
+    expect(cinematicPlaybackTargets(scene)).toEqual([
+      { id: 'intro-movie', label: 'Intro Movie', videoAssetId: 'video' },
+      { id: 'later-movie', label: 'Later Movie', videoAssetId: 'video' },
+    ]);
   });
   it('authors Model playback with a qualified occurrence and removes stale action fields through native history', async () => {
     const project = createAuthoringProject();

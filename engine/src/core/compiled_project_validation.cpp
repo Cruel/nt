@@ -5736,6 +5736,63 @@ private:
                                               instruction_path + "/wait");
                                 }
                             }
+                        } else if constexpr (std::is_same_v<T, VideoPlaybackInstruction>) {
+                            const auto target = std::ranges::find_if(
+                                scene.program.instructions, [&](const SceneInstruction& candidate) {
+                                    return std::visit(
+                                        [&](const auto& typed) {
+                                            return typed.id == instruction.event;
+                                        },
+                                        candidate);
+                                });
+                            if (target == scene.program.instructions.end() ||
+                                static_cast<std::size_t>(
+                                    std::distance(scene.program.instructions.begin(), target)) >=
+                                    instruction_index) {
+                                error("compiled_project.scene_video_playback_target_order",
+                                      "Video playback control must reference an earlier "
+                                      "Play Video Event.",
+                                      instruction_path + "/eventId");
+                            } else if (!std::holds_alternative<PlayVideoInstruction>(*target)) {
+                                error("compiled_project.scene_video_playback_target_invalid",
+                                      "Video playback control must reference a Play Video Event.",
+                                      instruction_path + "/eventId");
+                            }
+                            if (instruction.wait) {
+                                const auto& w = *instruction.wait;
+                                if (const auto* stage_cmd =
+                                        std::get_if<StageMotionControl>(&instruction.command)) {
+                                    if (std::holds_alternative<StageMotionStop>(*stage_cmd) ||
+                                        std::holds_alternative<StageMotionPause>(*stage_cmd) ||
+                                        std::holds_alternative<StageMotionCancelWaits>(
+                                            *stage_cmd)) {
+                                        error("compiled_project.video_playback_wait_invalid",
+                                              "Video playback wait cannot be combined with stop, "
+                                              "pause, or cancel-waits.",
+                                              instruction_path + "/wait");
+                                    } else if (const auto* loop =
+                                                   std::get_if<StageMotionLoop>(stage_cmd)) {
+                                        if (loop->loop && w.kind == PlaybackWaitKind::Completion)
+                                            error("compiled_project.video_playback_wait_invalid",
+                                                  "Wait for Completion is invalid when enabling "
+                                                  "loop.",
+                                                  instruction_path + "/wait");
+                                        else if (!loop->loop && w.kind == PlaybackWaitKind::Loop)
+                                            error("compiled_project.video_playback_wait_invalid",
+                                                  "Wait for Loop is invalid when disabling loop.",
+                                                  instruction_path + "/wait");
+                                    } else if (const auto* range =
+                                                   std::get_if<StageMotionRange>(stage_cmd)) {
+                                        if (w.kind == PlaybackWaitKind::Position &&
+                                            w.time_ms > static_cast<double>(range->end_ms -
+                                                                            range->start_ms))
+                                            error("compiled_project.video_playback_wait_invalid",
+                                                  "Wait for Position exceeds the selected clip "
+                                                  "range.",
+                                                  instruction_path + "/wait");
+                                    }
+                                }
+                            }
                         } else if constexpr (std::is_same_v<T, WaitPlaybackInstruction>) {
                             if (const auto* video_target =
                                     std::get_if<VideoEventPlaybackWaitTarget>(
@@ -5763,10 +5820,36 @@ private:
                                           "Play Video Event.",
                                           instruction_path + "/target/eventId");
                                 } else if (instruction.wait.kind == PlaybackWaitKind::Loop) {
-                                    error("compiled_project.scene_wait_playback_invalid",
-                                          "Wait for Loop is invalid on non-looping cinematic "
-                                          "playback.",
-                                          instruction_path + "/wait");
+                                    const auto target_idx = static_cast<std::size_t>(
+                                        std::distance(scene.program.instructions.begin(), target));
+                                    bool loop_possibly_enabled = false;
+                                    for (std::size_t mid = target_idx + 1; mid < instruction_index;
+                                         ++mid) {
+                                        const auto& inst = scene.program.instructions[mid];
+                                        if (std::holds_alternative<RunLuaSceneInstruction>(inst)) {
+                                            loop_possibly_enabled = true;
+                                            break;
+                                        }
+                                        if (const auto* vp =
+                                                std::get_if<VideoPlaybackInstruction>(&inst);
+                                            vp && vp->event == video_target->event) {
+                                            if (const auto* sc =
+                                                    std::get_if<StageMotionControl>(&vp->command)) {
+                                                if (const auto* loop =
+                                                        std::get_if<StageMotionLoop>(sc);
+                                                    loop && loop->loop) {
+                                                    loop_possibly_enabled = true;
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (!loop_possibly_enabled) {
+                                        error("compiled_project.scene_wait_playback_invalid",
+                                              "Wait for Loop is invalid on non-looping cinematic "
+                                              "playback.",
+                                              instruction_path + "/wait");
+                                    }
                                 }
                             }
                         } else if constexpr (std::is_same_v<T, ConditionalBranchInstruction>) {

@@ -589,6 +589,15 @@ ValidationResult validate_dialogue_scene_dependencies(
                             safe = false;
                             break;
                         }
+                        if (type == "wait" && str(&step, "waitKind") == "playback") {
+                            safe = false;
+                            break;
+                        }
+                        if ((type == "stage-playback" || type == "video-playback") &&
+                            field(&step, "wait") && !field(&step, "wait")->is_null()) {
+                            safe = false;
+                            break;
+                        }
                         static const std::set<std::string> presentation{
                             "set-background",   "actor-cue",  "set-layout", "material-parameter",
                             "transition-group", "play-video", "audio-cue"};
@@ -728,6 +737,54 @@ ValidationResult validate_dialogue_scene_dependencies(
                                       "scene.play-video.invalid-target-rect",
                                       "Play Video targetRect must fit within normalized [0, 1] "
                                       "screen bounds.");
+                        }
+                    }
+                    if (str(&event, "type") == "video-playback") {
+                        const auto event_path = "/data/events/" + std::to_string(i);
+                        const auto target_id = str(&event, "eventId");
+                        const Json* target_event = nullptr;
+                        for (std::size_t prev = 0; prev < i; ++prev) {
+                            const auto& candidate = events->at(prev);
+                            if (str(&candidate, "id") == target_id &&
+                                str(&candidate, "type") != "comment" &&
+                                (!field(&candidate, "enabled") ||
+                                 candidate.at("enabled") == true)) {
+                                target_event = &candidate;
+                                break;
+                            }
+                        }
+                        if (!target_event) {
+                            issue(result, event_path + "/eventId",
+                                  "scene.video-playback.invalid-target",
+                                  "Video playback control must name an earlier enabled Play Video "
+                                  "Event.");
+                        } else if (str(target_event, "type") != "play-video") {
+                            issue(result, event_path + "/eventId",
+                                  "scene.video-playback.invalid-target",
+                                  "Video playback control must name a Play Video Event.");
+                        }
+                        const auto* cmd = field(&event, "command");
+                        const auto* wait = field(&event, "wait");
+                        if (cmd && wait && !wait->is_null()) {
+                            const auto action = str(cmd, "action");
+                            const auto wait_kind = str(wait, "kind");
+                            if (action == "stop" || action == "pause" || action == "cancel-waits") {
+                                issue(result, event_path + "/wait",
+                                      "scene.video-playback.invalid-wait",
+                                      "Video playback wait cannot be combined with stop, pause, "
+                                      "or cancel-waits.");
+                            } else if (action == "set-loop") {
+                                const auto* loop_field = field(cmd, "loop");
+                                const bool loop = loop_field && *loop_field == true;
+                                if (loop && wait_kind == "completion")
+                                    issue(result, event_path + "/wait",
+                                          "scene.video-playback.invalid-wait",
+                                          "Wait for Completion is invalid when enabling loop.");
+                                else if (!loop && wait_kind == "loop")
+                                    issue(result, event_path + "/wait",
+                                          "scene.video-playback.invalid-wait",
+                                          "Wait for Loop is invalid when disabling loop.");
+                            }
                         }
                     }
                     if (str(&event, "type") == "call-scene" ||

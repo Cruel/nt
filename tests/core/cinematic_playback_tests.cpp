@@ -344,4 +344,88 @@ TEST_CASE("cinematic options validate colors, target rects, and skip policy matr
     CHECK_FALSE(cinematic_skip_permitted(CinematicSkipPolicy::Never, false, true));
 }
 
+TEST_CASE("cinematic controller supports transport, clip-relative range, loop wraps, and speed "
+          "bounds (#890)",
+          "[cinematic][av-sync][controls]")
+{
+    CinematicPlaybackController controller(make_config(1000, true, 1000));
+
+    // Reject non-positive, NaN, infinite, or > 64x speeds without changing state.
+    CHECK_FALSE(controller.set_speed(0.0));
+    CHECK_FALSE(controller.set_speed(-1.0));
+    CHECK_FALSE(controller.set_speed(65.0));
+    CHECK_FALSE(controller.set_speed(std::numeric_limits<double>::infinity()));
+    CHECK(controller.speed() == Catch::Approx(1.0));
+
+    // Trim to [200, 600] (clip duration 400 ms); position resets to source 200 (clip 0).
+    CHECK_FALSE(controller.set_range(500, 500));
+    CHECK_FALSE(controller.set_range(100, 1200));
+    REQUIRE(controller.set_range(200, 600));
+    CHECK(controller.clip_duration_ms() == 400);
+    CHECK(controller.clip_position_ms() == Catch::Approx(0.0));
+    CHECK(controller.position_ms() == Catch::Approx(200.0));
+
+    // Clip-relative seek to 150 ms maps to source 350 ms; out-of-range seek is rejected.
+    CHECK_FALSE(controller.seek_clip(-1.0));
+    CHECK_FALSE(controller.seek_clip(401.0));
+    REQUIRE(controller.seek_clip(150.0));
+    CHECK(controller.clip_position_ms() == Catch::Approx(150.0));
+    CHECK(controller.position_ms() == Catch::Approx(350.0));
+
+    // Transport pause freezes picture and audio independently from gameplay pause.
+    controller.pause();
+    CHECK(controller.paused());
+    auto d = controller.advance(100.0, {.active = true, .position_ms = 350.0});
+    CHECK(d.audio_should_pause);
+    CHECK(d.position_ms == Catch::Approx(350.0));
+
+    // Gameplay pause + unpause preserves transport pause until explicit resume.
+    controller.set_gameplay_paused(true);
+    controller.set_gameplay_paused(false);
+    CHECK(controller.paused());
+    d = controller.advance(50.0, {.active = true, .position_ms = 350.0});
+    CHECK(d.audio_should_pause);
+    CHECK(d.position_ms == Catch::Approx(350.0));
+
+    // Resume requests audio alignment and advances past beat-2 (source 500 = clip 300).
+    controller.resume();
+    CHECK_FALSE(controller.paused());
+    d = controller.advance(160.0, {.active = true, .position_ms = 350.0});
+    CHECK(d.seek_audio_ms == std::optional<std::uint64_t>{350});
+    CHECK(d.position_ms == Catch::Approx(510.0));
+    CHECK(d.crossed_markers == std::vector<std::size_t>{2});
+    controller.mark_audio_seek_settled();
+
+    // Enabling loop wraps smoothly across range end (600 ms -> 200 ms), increments loop_count,
+    // and requests an audio seek back into the trimmed range.
+    controller.set_loop(true);
+    d = controller.advance(150.0, {.active = true, .position_ms = 660.0});
+    CHECK_FALSE(d.completed);
+    CHECK(controller.loop_count() == 1);
+    CHECK(controller.position_ms() == Catch::Approx(260.0));
+    CHECK(controller.clip_position_ms() == Catch::Approx(60.0));
+    CHECK(d.seek_audio_ms == std::optional<std::uint64_t>{260});
+    // beat-1 at source 200 (clip 0) fires on the new loop iteration.
+    CHECK(d.crossed_markers == std::vector<std::size_t>{1});
+
+    // Stop resets to clip 0 (source 200), holds stopped/paused, and pauses audio.
+    controller.stop();
+    CHECK(controller.stopped());
+    CHECK(controller.paused());
+    CHECK(controller.clip_position_ms() == Catch::Approx(0.0));
+    CHECK(controller.position_ms() == Catch::Approx(200.0));
+    d = controller.advance(100.0, {.active = true, .position_ms = 200.0});
+    CHECK(d.audio_should_pause);
+    CHECK(d.position_ms == Catch::Approx(200.0));
+
+    // Restart clears stopped/paused and resumes playback from clip 0 with audio seek.
+    controller.restart();
+    CHECK_FALSE(controller.stopped());
+    CHECK_FALSE(controller.paused());
+    d = controller.advance(50.0, {.active = true, .position_ms = 200.0});
+    CHECK_FALSE(d.audio_should_pause);
+    CHECK(d.seek_audio_ms == std::optional<std::uint64_t>{200});
+    CHECK(d.position_ms == Catch::Approx(250.0));
+}
+
 } // namespace noveltea::core::test

@@ -289,6 +289,25 @@ public:
         return core::Result<StageMotionPosition, core::Diagnostics>::failure(
             {{"playback.unavailable", "Stage playback is unavailable."}});
     }
+    [[nodiscard]] virtual core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_playback(const core::CinematicPlaybackFilter&, const PlaybackIdentity*,
+                       const StageMotionControl*)
+    {
+        return core::Result<core::CinematicPlaybackStatus, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Cinematic playback is unavailable."}});
+    }
+    [[nodiscard]] virtual core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_audio_control(core::PresentationOperationId, const PlaybackIdentity*,
+                            std::optional<float>, std::optional<bool>)
+    {
+        return core::Result<core::CinematicPlaybackStatus, core::Diagnostics>::failure(
+            {{"playback.unavailable", "Cinematic playback is unavailable."}});
+    }
+    [[nodiscard]] virtual std::vector<core::CinematicPlaybackTerminal> take_cinematic_terminals()
+    {
+        return {};
+    }
+    virtual void detach_operation_completion(core::PresentationOperationId) noexcept {}
 
     [[nodiscard]] virtual core::DropMaskLookup drop_masks(const core::StageSnapshot&) const
     {

@@ -26,8 +26,8 @@ a narrative Story Event. See [Project narrative traceability](PROJECT.md#optiona
 Current Scene authoring is an ordered sequence of stable semantic Events. The Event operation union is
 SetBackground, ActorCue, CallScene, StartDetachedScene, CallDialogue, ResumeDialogue, ShowText, AudioCue, AudioFilter,
 SetVariable, GameplayEffectBatch, RuntimeWorldTransaction, DirectedRoomChange, NavigationAttempt,
-CallInteraction, RunLua, Wait, ConditionalBranch, Choice, SetLayout, MaterialParameter,
-PostprocessEffect, StagePlayback, TransitionGroup, and Comment. Comment is editor-only and
+CallInteraction, RunLua, Wait, ConditionalBranch, Choice, SetLayout, MaterialParameter, PostprocessEffect, StagePlayback, PlayVideo, VideoPlayback,
+TransitionGroup, and Comment. Comment is editor-only and
 removed by compilation. Every runtime Event has a stable ID, an editor-visible timeline track,
 explicit start and duration values, and zero or more completion dependencies on earlier enabled
 runtime Events. Each operation contains only fields valid for its variant, including condition, wait,
@@ -274,7 +274,11 @@ cinematics) and restores prior playback and levels on completion, skip, failure,
 Supports `fit`/`fill`/`stretch`, optional normalized `targetRect`, hex color or `null` transparent
 `background`, `skipPolicy` (`"always"` / `"after-viewed"` / `"never"` backed by `Player Profile`
 viewing history), and `allowPlayerControls` exclusion. Blocking playback defers save requests
-until the next Checkpoint Boundary. See `docs/runtime/CINEMATIC_PLAYBACK.md`.
+until the next Checkpoint Boundary. A later `VideoPlayback` (`video-playback`) Event targets an
+earlier enabled `play-video` Event by `eventId` to issue transport (`play`, `pause`, `resume`,
+`stop`, `restart`, `cancel-waits`), clip-relative time/frame/marker seeks, speed `(0, 64]`, loop,
+clip range, or audio volume/mute controls with an optional `wait` (`completion`, `loop`,
+`position`, or `marker`). See `docs/runtime/CINEMATIC_PLAYBACK.md`.
 
 Scene `Wait` Events use typed, reconstructible semantic targets. Besides duration and semantic input,
 a Scene may wait on a pure condition, the exact finite presentation operation started by an earlier

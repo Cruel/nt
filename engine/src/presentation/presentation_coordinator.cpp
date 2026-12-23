@@ -905,6 +905,29 @@ void PresentationCoordinator::mark_delivered(PresentationOperationId operation)
         record->delivered = true;
 }
 
+void PresentationCoordinator::detach_operation_completion(
+    PresentationOperationId operation) noexcept
+{
+    auto* record = find(operation);
+    if (!record || terminal(record->lifecycle.state))
+        return;
+    record->lifecycle.metadata.completion = NoPresentationCompletion{};
+    if (record->lifecycle.metadata.checkpoint_class == CheckpointClass::CausalBarrier) {
+        record->lifecycle.metadata.checkpoint_class = CheckpointClass::Disposable;
+        const auto removed =
+            std::erase_if(m_checkpoint_status.active_barriers, [&](const auto& barrier) {
+                const auto* src = std::get_if<PresentationCheckpointBarrierSource>(&barrier.source);
+                return src && src->operation == PresentationOperationRef{operation};
+            });
+        if (removed > 0 &&
+            m_checkpoint_status.revision.number() < std::numeric_limits<std::uint64_t>::max()) {
+            m_checkpoint_status.revision =
+                CheckpointStatusRevision::from_number(m_checkpoint_status.revision.number() + 1);
+        }
+    }
+    rebuild_views();
+}
+
 Result<void, Diagnostics> PresentationCoordinator::deliver_pending()
 {
     if (!m_operation_backend)

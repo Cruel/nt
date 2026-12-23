@@ -1,4 +1,8 @@
-import { playbackWaitSchema, stagePlaybackCommandSchema } from './stage-playback';
+import {
+  playbackWaitSchema,
+  stagePlaybackCommandSchema,
+  videoPlaybackCommandSchema,
+} from './stage-playback';
 import { z } from 'zod';
 import { projectInputActionsSchema } from './input-actions';
 import { nativeOperation } from './native-schema-operations';
@@ -2188,6 +2192,13 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       }),
     }),
     command: stagePlaybackCommandSchema,
+    wait: playbackWaitSchema.nullable().optional(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('video-playback'),
+    eventId: id,
+    command: videoPlaybackCommandSchema,
     wait: playbackWaitSchema.nullable().optional(),
   }),
   strict({

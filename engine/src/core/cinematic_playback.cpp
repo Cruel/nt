@@ -125,6 +125,58 @@ void CinematicPlaybackController::set_gameplay_paused(bool paused) noexcept
     m_gameplay_paused = paused;
 }
 
+void CinematicPlaybackController::pause() noexcept { m_transport_paused = true; }
+
+void CinematicPlaybackController::resume() noexcept
+{
+    const bool was_inactive = m_transport_paused || m_stopped;
+    m_transport_paused = false;
+    m_stopped = false;
+    if (was_inactive && m_has_audio && !m_completed)
+        m_audio_needs_seek = true;
+}
+
+void CinematicPlaybackController::play() noexcept
+{
+    const bool restarting = m_completed || m_stopped;
+    const bool resuming = m_transport_paused;
+    m_transport_paused = false;
+    m_stopped = false;
+    if (m_completed) {
+        m_position_ms = static_cast<double>(range_start_ms());
+        m_completed = false;
+        m_started = false;
+        std::fill(m_emitted_markers.begin(), m_emitted_markers.end(), false);
+    }
+    if ((restarting || resuming) && m_has_audio && !m_completed)
+        m_audio_needs_seek = true;
+}
+
+void CinematicPlaybackController::restart() noexcept
+{
+    m_position_ms = static_cast<double>(range_start_ms());
+    m_transport_paused = false;
+    m_stopped = false;
+    m_completed = false;
+    m_started = false;
+    std::fill(m_emitted_markers.begin(), m_emitted_markers.end(), false);
+    if (m_has_audio)
+        m_audio_needs_seek = true;
+}
+
+void CinematicPlaybackController::stop() noexcept
+{
+    m_position_ms = static_cast<double>(range_start_ms());
+    m_stopped = true;
+    m_transport_paused = true;
+    m_completed = false;
+    m_started = false;
+    m_autoplay_blocked = false;
+    std::fill(m_emitted_markers.begin(), m_emitted_markers.end(), false);
+    if (m_has_audio)
+        m_audio_needs_seek = true;
+}
+
 void CinematicPlaybackController::set_muted(bool muted) noexcept
 {
     if (m_muted == muted)
@@ -142,9 +194,16 @@ void CinematicPlaybackController::set_muted(bool muted) noexcept
     }
 }
 
+void CinematicPlaybackController::set_loop(bool loop) noexcept
+{
+    m_loop = loop;
+    if (loop && m_completed)
+        m_completed = false;
+}
+
 bool CinematicPlaybackController::set_speed(double speed) noexcept
 {
-    if (!std::isfinite(speed) || speed <= 0.0)
+    if (!std::isfinite(speed) || speed <= 0.0 || speed > 64.0)
         return false;
     if (std::abs(m_speed - speed) <= 1e-6)
         return true;
@@ -160,23 +219,63 @@ bool CinematicPlaybackController::set_speed(double speed) noexcept
     return true;
 }
 
+bool CinematicPlaybackController::set_range(std::uint32_t start_ms, std::uint32_t end_ms) noexcept
+{
+    if (m_duration_ms == 0 || start_ms >= end_ms ||
+        static_cast<std::uint64_t>(end_ms) > m_duration_ms)
+        return false;
+    m_range = StageMotionRange{start_ms, end_ms};
+    m_position_ms = static_cast<double>(start_ms);
+    m_completed = false;
+    m_started = true;
+    sync_emitted_markers_to_position(m_position_ms);
+    if (m_has_audio)
+        m_audio_needs_seek = true;
+    return true;
+}
+
+void CinematicPlaybackController::sync_emitted_markers_to_position(double source_ms) noexcept
+{
+    // Seeking/trimming suppresses skipped markers while allowing markers strictly
+    // ahead of the new position (including after seeking backward) to fire on
+    // later normal forward progress.
+    for (std::size_t index = 0; index < m_markers.size(); ++index) {
+        m_emitted_markers[index] = static_cast<double>(m_markers[index].time_ms) <= source_ms;
+    }
+}
+
 void CinematicPlaybackController::seek(double target_ms) noexcept
 {
     if (!std::isfinite(target_ms) || m_duration_ms == 0)
         return;
-    const double clamped = std::clamp(target_ms, 0.0, static_cast<double>(m_duration_ms));
+    const double start = static_cast<double>(range_start_ms());
+    const double end = static_cast<double>(range_end_ms());
+    const double clamped = std::clamp(target_ms, start, end);
     m_position_ms = clamped;
-    m_completed = clamped >= static_cast<double>(m_duration_ms);
+    m_stopped = false;
+    m_completed = !m_loop && clamped >= end;
     m_started = true;
-    // Seeking suppresses skipped markers while allowing markers strictly ahead
-    // of the new position (including after seeking backward) to fire on later
-    // normal forward progress.
-    for (std::size_t index = 0; index < m_markers.size(); ++index) {
-        m_emitted_markers[index] = static_cast<double>(m_markers[index].time_ms) <= clamped;
-    }
+    sync_emitted_markers_to_position(clamped);
     if (m_has_audio && !m_completed) {
         m_audio_needs_seek = true;
     }
+}
+
+bool CinematicPlaybackController::seek_clip(double clip_ms) noexcept
+{
+    const double clip_len = static_cast<double>(clip_duration_ms());
+    if (!std::isfinite(clip_ms) || clip_ms < 0.0 || clip_ms > clip_len || m_duration_ms == 0)
+        return false;
+    const double source_ms = static_cast<double>(range_start_ms()) + clip_ms;
+    m_position_ms = source_ms;
+    m_stopped = false;
+    m_completed = !m_loop && source_ms >= static_cast<double>(range_end_ms());
+    m_started = true;
+    sync_emitted_markers_to_position(source_ms);
+    if (m_has_audio && !m_completed) {
+        m_audio_needs_seek = true;
+    }
+    return true;
 }
 
 void CinematicPlaybackController::mark_audio_seek_settled() noexcept
@@ -189,10 +288,14 @@ void CinematicPlaybackController::collect_crossed_markers(double previous_ms, do
 {
     const bool initial_tick = !m_started;
     m_started = true;
+    const double start = static_cast<double>(range_start_ms());
+    const double end = static_cast<double>(range_end_ms());
     for (std::size_t index = 0; index < m_markers.size(); ++index) {
         if (m_emitted_markers[index])
             continue;
         const double marker_ms = static_cast<double>(m_markers[index].time_ms);
+        if (marker_ms < start || marker_ms > end)
+            continue;
         const bool crossed =
             (initial_tick && marker_ms >= previous_ms && marker_ms <= current_ms) ||
             (!initial_tick && marker_ms > previous_ms && marker_ms <= current_ms);
@@ -206,13 +309,18 @@ void CinematicPlaybackController::collect_crossed_markers(double previous_ms, do
 CinematicSyncDirective CinematicPlaybackController::advance(double gameplay_dt_ms,
                                                             const CinematicAudioObservation& audio)
 {
+    const double start = static_cast<double>(range_start_ms());
+    const double end = static_cast<double>(range_end_ms());
+    const double clip_len = end - start;
+    const bool effectively_paused = m_gameplay_paused || m_transport_paused || m_stopped;
+
     CinematicSyncDirective directive;
     directive.position_ms = m_position_ms;
     directive.completed = m_completed;
     directive.audio_should_mute = !audio_audible_at_normal_speed();
-    directive.audio_should_pause = m_gameplay_paused || !audio_audible_at_normal_speed();
+    directive.audio_should_pause = effectively_paused || !audio_audible_at_normal_speed();
 
-    if (m_duration_ms == 0 || m_completed) {
+    if (m_duration_ms == 0 || clip_len <= 0.0 || m_completed) {
         m_completed = true;
         directive.completed = true;
         directive.stop_audio = true;
@@ -224,7 +332,7 @@ CinematicSyncDirective CinematicPlaybackController::advance(double gameplay_dt_m
         std::isfinite(gameplay_dt_ms) && gameplay_dt_ms > 0.0 ? gameplay_dt_ms : 0.0;
     const bool audible = audio_audible_at_normal_speed();
 
-    if (m_gameplay_paused) {
+    if (effectively_paused) {
         m_autoplay_blocked = false;
         directive.position_ms = m_position_ms;
         directive.master_clock = m_master_clock;
@@ -248,8 +356,8 @@ CinematicSyncDirective CinematicPlaybackController::advance(double gameplay_dt_m
     const bool audio_within_stream =
         !m_audio_duration_ms || m_position_ms < static_cast<double>(*m_audio_duration_ms);
     if (audible && m_audio_needs_seek && audio_within_stream) {
-        directive.seek_audio_ms = static_cast<std::uint64_t>(
-            std::llround(std::clamp(m_position_ms, 0.0, static_cast<double>(m_duration_ms))));
+        directive.seek_audio_ms =
+            static_cast<std::uint64_t>(std::llround(std::clamp(m_position_ms, start, end)));
         m_audio_needs_seek = false;
         m_waiting_audio_seek = true;
     }
@@ -262,47 +370,66 @@ CinematicSyncDirective CinematicPlaybackController::advance(double gameplay_dt_m
                                     std::isfinite(*audio.position_ms) && !audio.seek_pending &&
                                     !m_waiting_audio_seek && audio_within_stream;
 
+    double candidate_ms = previous_ms;
     if (audio_clock_usable) {
         m_master_clock = CinematicMasterClock::Audio;
-        const double audio_ms =
-            std::clamp(*audio.position_ms, 0.0, static_cast<double>(m_duration_ms));
-        const double expected_ms =
-            std::clamp(previous_ms + dt_ms, 0.0, static_cast<double>(m_duration_ms));
+        const double audio_ms = std::max(start, *audio.position_ms);
+        const double expected_ms = previous_ms + dt_ms;
         const double drift_ms = audio_ms - expected_ms;
 
         if (std::abs(drift_ms) <= kDriftDeadbandMs) {
             // Within deadband: follow audio monotonically so tiny callback jitter
             // never steps frames backward.
-            m_position_ms = std::max(previous_ms, audio_ms);
+            candidate_ms = std::max(previous_ms, audio_ms);
         } else if (std::abs(drift_ms) <= kDriftResyncThresholdMs) {
             // Soft slew toward the audio clock without breaking monotonic forward progress.
             const double slewed = expected_ms + drift_ms * 0.5;
-            m_position_ms =
-                std::clamp(std::max(previous_ms, slewed), 0.0, static_cast<double>(m_duration_ms));
+            candidate_ms = std::max(previous_ms, slewed);
         } else if (audio_ms >= previous_ms) {
             // Hard snap forward to the audio clock when visual rendering fell behind.
-            m_position_ms = audio_ms;
+            candidate_ms = audio_ms;
         } else {
             // Audio lagged catastrophically behind the live visual position; hold
             // monotonic visual progress and request an audio resync seek.
-            m_position_ms = expected_ms;
-            directive.seek_audio_ms = static_cast<std::uint64_t>(std::llround(m_position_ms));
+            candidate_ms = expected_ms;
+            directive.seek_audio_ms =
+                static_cast<std::uint64_t>(std::llround(std::clamp(candidate_ms, start, end)));
             m_waiting_audio_seek = true;
         }
     } else {
         m_master_clock = CinematicMasterClock::Gameplay;
-        m_position_ms =
-            std::clamp(previous_ms + dt_ms * m_speed, 0.0, static_cast<double>(m_duration_ms));
+        candidate_ms = previous_ms + dt_ms * m_speed;
     }
 
-    collect_crossed_markers(previous_ms, m_position_ms, directive.crossed_markers);
-
-    if (m_position_ms >= static_cast<double>(m_duration_ms)) {
-        m_position_ms = static_cast<double>(m_duration_ms);
-        m_completed = true;
-        directive.completed = true;
-        directive.stop_audio = true;
-        directive.audio_should_pause = true;
+    if (m_loop && candidate_ms >= end) {
+        collect_crossed_markers(previous_ms, end, directive.crossed_markers);
+        const double over_start = candidate_ms - start;
+        const auto wraps = static_cast<std::uint64_t>(std::floor(over_start / clip_len));
+        m_loop_count += std::max<std::uint64_t>(1, wraps);
+        const double wrapped_offset = std::fmod(over_start, clip_len);
+        m_position_ms = start + (wrapped_offset < 0.0 ? 0.0 : wrapped_offset);
+        std::fill(m_emitted_markers.begin(), m_emitted_markers.end(), false);
+        m_started = false;
+        collect_crossed_markers(start, m_position_ms, directive.crossed_markers);
+        if (m_has_audio) {
+            if (audible) {
+                directive.seek_audio_ms = static_cast<std::uint64_t>(std::llround(m_position_ms));
+                m_waiting_audio_seek = true;
+                m_audio_needs_seek = false;
+            } else {
+                m_audio_needs_seek = true;
+            }
+        }
+    } else {
+        m_position_ms = std::clamp(candidate_ms, start, end);
+        collect_crossed_markers(previous_ms, m_position_ms, directive.crossed_markers);
+        if (!m_loop && m_position_ms >= end) {
+            m_position_ms = end;
+            m_completed = true;
+            directive.completed = true;
+            directive.stop_audio = true;
+            directive.audio_should_pause = true;
+        }
     }
 
     directive.position_ms = m_position_ms;

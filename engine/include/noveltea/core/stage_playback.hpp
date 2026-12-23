@@ -123,9 +123,15 @@ playback_wait_outcome_name(PlaybackWaitOutcomeKind kind) noexcept
     }
     return "failed";
 }
-struct StageMotionPause {};
-struct StageMotionResume {};
-struct StageMotionRestart {};
+struct StageMotionPause {
+    bool operator==(const StageMotionPause&) const = default;
+};
+struct StageMotionResume {
+    bool operator==(const StageMotionResume&) const = default;
+};
+struct StageMotionRestart {
+    bool operator==(const StageMotionRestart&) const = default;
+};
 struct StageMotionSeekTime {
     double time_ms;
     bool operator==(const StageMotionSeekTime&) const = default;
@@ -138,9 +144,15 @@ struct StageMotionSeekMarker {
     std::string marker;
     bool operator==(const StageMotionSeekMarker&) const = default;
 };
-struct StageMotionPlay {};
-struct StageMotionStop {};
-struct StageMotionCancelWaits {};
+struct StageMotionPlay {
+    bool operator==(const StageMotionPlay&) const = default;
+};
+struct StageMotionStop {
+    bool operator==(const StageMotionStop&) const = default;
+};
+struct StageMotionCancelWaits {
+    bool operator==(const StageMotionCancelWaits&) const = default;
+};
 struct StageMotionSpeed {
     double speed;
     bool operator==(const StageMotionSpeed&) const = default;
@@ -158,6 +170,16 @@ using StageMotionControl =
                  StageMotionRange, StageMotionPause, StageMotionResume, StageMotionRestart,
                  StageMotionSeekTime, StageMotionSeekFrame, StageMotionSeekMarker,
                  StageMotionCancelWaits>;
+struct CinematicVolumeControl {
+    double volume = 1.0;
+    bool operator==(const CinematicVolumeControl&) const = default;
+};
+struct CinematicMutedControl {
+    bool muted = false;
+    bool operator==(const CinematicMutedControl&) const = default;
+};
+using VideoPlaybackControl =
+    std::variant<StageMotionControl, CinematicVolumeControl, CinematicMutedControl>;
 enum class StageMotionControlError {
     MissingOccurrence,
     Unsupported,

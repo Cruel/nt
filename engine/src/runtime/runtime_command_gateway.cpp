@@ -2165,6 +2165,94 @@ bool RuntimeCommandGateway::unsubscribe_stage_playback(std::uint64_t subscriptio
 {
     return m_services && m_services->unsubscribe_stage_playback(subscription_id);
 }
+core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+RuntimeCommandGateway::cinematic_playback(const core::CinematicPlaybackFilter& filter,
+                                          const PlaybackIdentity* expected,
+                                          const StageMotionControl* control)
+{
+    using Result = core::Result<core::CinematicPlaybackStatus, core::Diagnostics>;
+    if (!m_services)
+        return Result::failure(
+            gateway_error("playback.unavailable", "Cinematic playback is unavailable."));
+    return m_services->cinematic_playback(filter, expected, control);
+}
+core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+RuntimeCommandGateway::cinematic_audio_control(core::PresentationOperationId operation,
+                                               const PlaybackIdentity* expected,
+                                               std::optional<float> volume,
+                                               std::optional<bool> muted)
+{
+    using Result = core::Result<core::CinematicPlaybackStatus, core::Diagnostics>;
+    if (!m_services)
+        return Result::failure(
+            gateway_error("playback.unavailable", "Cinematic playback is unavailable."));
+    return m_services->cinematic_audio_control(operation, expected, volume, muted);
+}
+core::Result<bool, core::Diagnostics> RuntimeCommandGateway::validate_cinematic_playback_wait(
+    core::PresentationOperationId operation, const PlaybackIdentity* expected,
+    const StageMotionControl* control, const PlaybackWaitSpec& wait)
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    if (!m_services)
+        return Result::failure(
+            gateway_error("playback.unavailable", "Cinematic playback wait is unavailable."));
+    return m_services->validate_cinematic_playback_wait(operation, expected, control, wait);
+}
+core::Result<bool, core::Diagnostics> RuntimeCommandGateway::register_cinematic_playback_wait(
+    core::PresentationOperationId operation, const PlaybackIdentity* expected,
+    const PlaybackWaitSpec& wait, std::optional<core::PresentationFlowCompletion> completion)
+{
+    using Result = core::Result<bool, core::Diagnostics>;
+    if (!m_services)
+        return Result::failure(
+            gateway_error("playback.unavailable", "Cinematic playback wait is unavailable."));
+    return m_services->register_cinematic_playback_wait(operation, expected, wait,
+                                                        std::move(completion));
+}
+core::Result<std::uint64_t, core::Diagnostics> RuntimeCommandGateway::subscribe_cinematic_playback(
+    core::PresentationOperationId operation, const PlaybackIdentity* expected,
+    core::PresentationOwner subscription_owner, PlaybackEventKind event,
+    std::optional<std::string> marker_filter)
+{
+    using Result = core::Result<std::uint64_t, core::Diagnostics>;
+    auto valid_sub = require_gameplay_owner(m_project, m_state, subscription_owner);
+    if (!valid_sub)
+        return Result::failure(valid_sub.error());
+    if (!m_services)
+        return Result::failure(
+            gateway_error("playback.unavailable", "Cinematic playback callbacks are unavailable."));
+    return m_services->subscribe_cinematic_playback(operation, expected, subscription_owner, event,
+                                                    std::move(marker_filter));
+}
+core::Result<core::PresentationOperationId, core::Diagnostics>
+RuntimeCommandGateway::scene_video_event_operation(const core::SceneStepId& event,
+                                                   std::optional<core::FlowFrameId> owner,
+                                                   std::optional<core::SceneId> scene) const
+{
+    using Result = core::Result<core::PresentationOperationId, core::Diagnostics>;
+    if (!m_services)
+        return Result::failure(
+            gateway_error("playback.unavailable", "Cinematic playback is unavailable."));
+    if (!owner || !scene) {
+        if (m_state.flow_stack().empty())
+            return Result::failure(
+                gateway_error("playback.unavailable",
+                              "Play Video Event targeting requires an active Scene invocation."));
+        const auto* frame = std::get_if<core::SceneFrame>(&m_state.flow_stack().back());
+        if (!frame)
+            return Result::failure(
+                gateway_error("playback.unavailable",
+                              "Play Video Event targeting requires an active Scene invocation."));
+        owner = frame->frame_id;
+        scene = frame->scene;
+    }
+    if (auto op = m_services->scene_video_event_operation(*owner, *scene, event))
+        return Result::success(*op);
+    return Result::failure(
+        gateway_error("playback.unavailable",
+                      "No active cinematic Playback Instance found for Play Video Event '" +
+                          event.text() + "'."));
+}
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::apply_model_playback(core::PresentationOwner owner,
                                             core::compiled::ModelPlaybackCommand command)
@@ -2390,15 +2478,16 @@ core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_motion(Moti
     return m_services->request_motion(std::move(request));
 }
 
-core::Result<void, core::Diagnostics>
+core::Result<PlayVideoStarted, core::Diagnostics>
 RuntimeCommandGateway::request_play_video(PlayVideoRequest request)
 {
+    using Result = core::Result<PlayVideoStarted, core::Diagnostics>;
     auto available = require_services("Play Video command");
     if (!available)
-        return available;
+        return Result::failure(std::move(available).error());
     auto owner = require_gameplay_owner(m_project, m_state, request.owner);
     if (!owner)
-        return owner;
+        return Result::failure(std::move(owner).error());
     return m_services->request_play_video(std::move(request));
 }
 

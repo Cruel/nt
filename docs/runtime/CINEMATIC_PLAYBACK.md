@@ -53,20 +53,36 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
   audio cursor; large backward audio lag never rewinds the visual playhead and instead issues an
   audio seek to the live visual playhead.
 
-### Speed Changes, Mute Toggles, Gameplay Pause, and Seek
+### Speed Changes, Mute Toggles, Gameplay Pause, Seek, Range, and Looping (`#890`)
 
-- **Outside `1.0×` speed:** Cinematic audio is muted and paused to avoid pitch distortion, and the
-  visual playhead advances smoothly on the gameplay clock scaled by `speed`. Returning to `1.0×`
-  issues a track seek to the live visual playhead, holds gameplay progression cleanly until the seek
-  settles, and resumes audio-master tracking without a playhead jump.
+- **Independent transport (`play`, `pause`, `resume`, `stop`, `restart`):** Pauses and resumes both
+  picture progression and the cinematic audio voice together. `stop` resets to the start of the
+  active clip range (`clip_position_ms = 0`), pauses audio, releases background audio mix holds,
+  and settles active waits with `stopped` while keeping the cinematic handle available for
+  `play()` or `restart()` until owner teardown or completion.
+- **Clip-relative range & frame addressing:** `set_range(start_ms, end_ms)` trims playback to
+  `[start_ms, end_ms]` inside the source duration, resets to clip-relative `0 ms`, and exposes
+  clip-relative `position_ms`, `duration_ms`, and markers (markers outside the active range are
+  hidden from status and wait resolution). `seek_frame(frame)` addresses zero-based frames within
+  the active clip range when prepared frame count is available.
+- **Looping:** `set_loop(enabled)` wraps seamlessly at the end of the active clip range without
+  completing the cinematic, increments `loop_count`, seeks the synchronized audio voice back to the
+  loop start, and resets per-iteration marker state so markers fire once per iteration.
+- **Speed bounds (`(0, 64]`):** Positive finite speeds up to `64×` are accepted; non-positive,
+  non-finite, or `> 64×` values are rejected without mutating state. Outside `1.0×` speed,
+  cinematic audio is muted and paused to avoid pitch distortion, and the visual playhead advances
+  smoothly on the gameplay clock scaled by `speed`. Returning to `1.0×` issues a track seek to the
+  live visual playhead, holds gameplay progression cleanly until the seek settles, and resumes
+  audio-master tracking without a playhead jump.
 - **Mute toggle:** Muting transitions to the gameplay clock without moving the playhead; unmuting
   seeks the audio voice to the live visual playhead and returns to audio-master tracking once
   settled.
 - **Gameplay pause:** Pauses both picture progression and the cinematic audio voice together;
   resuming continues both from the exact paused timestamp.
-- **Markers:** Marker crossings are emitted monotonically in forward order without duplicates across
-  pause, mute toggles, speed changes, and drift correction. Seeking forward suppresses skipped
-  markers while allowing markers ahead of the new playhead to fire on later forward play.
+- **Markers & timed content:** Marker crossings are emitted monotonically in forward order without
+  duplicates across pause, mute toggles, speed changes, and drift correction. Seeking, frame
+  seeking, marker seeking, and range changes reposition picture, audio, and active subtitle cues
+  synchronously without replaying skipped marker callbacks.
 
 ### Web Autoplay Unlock Recovery
 
@@ -133,16 +149,45 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
   - Completion, cancellation, owner teardown, and playback failure remove only that operation's hold
     and restore prior playback and levels; `reset()` clears all holds and snaps the duck envelope
     immediately back to `1.0`.
-- **Lua API:** `noveltea.presentation.play_video(asset, options)` (defaults `wait = true`,
-  `owner = "scene"`, `audio_source = "embedded"`, `volume = 1.0`, `muted = false`,
-  `background_audio_mix = "pause"`, `fit = "fit"`, `target_rect = nil`, `background = "#000000"`,
-  `skip_policy = "always"`, `allow_player_controls = true`) and
-  `noveltea.presentation.play_video_and_wait(asset, options)` return `(ok, err, outcome)` where
-  `outcome` is `"completed"`, `"skipped"`, `"stopped"`, `"replaced"`, `"cancelled"`, `"failed"`, or
-  `"started"` (when `wait = false`). In Lua, pass `background = false` or
-  `background = "transparent"` for transparent compositing over existing Stage content. Runtime
-  adjustments use `noveltea.presentation.set_video_volume(volume, video?)` and
-  `noveltea.presentation.set_video_muted(muted, video?)`.
+- **Scene Event (`video-playback`, `#890`):** Targets an earlier enabled `play-video` Event in the
+  same Scene by exact `eventId` and applies transport (`play`, `pause`, `resume`, `stop`,
+  `restart`, `cancel-waits`), clip-relative time (`seek`), frame (`seek-frame`), marker
+  (`seek-marker`), speed (`set-speed` in `(0, 64]`), loop (`set-loop`), range (`set-range`), or
+  audio (`set-volume`, `set-muted`) controls, with an optional `wait` (`completion`, `loop`,
+  `position`, or `marker`). A later `wait` Event with `waitKind: "playback"` and
+  `target.kind: "video-event"` can also wait on `completion`, `loop` (when looping may be enabled
+  by an earlier `video-playback` or `run-lua` Event), `position`, or `marker`.
+- **Lua API (`#886`, `#887`, `#890`):**
+  - `noveltea.presentation.play_video(asset, options)` (defaults `wait = true`, `owner = "scene"`,
+    `audio_source = "embedded"`, `volume = 1.0`, `muted = false`, `background_audio_mix = "pause"`,
+    `fit = "fit"`, `target_rect = nil`, `background = "#000000"`, `skip_policy = "always"`,
+    `allow_player_controls = true`) and `noveltea.presentation.play_video_and_wait(asset, options)`
+    return `(ok, err, outcome)` for blocking calls, or `(ok, err, "started", handle)` for
+    non-blocking `play_video(asset, { wait = false })`, where `outcome` is `"completed"`,
+    `"skipped"`, `"stopped"`, `"replaced"`, `"cancelled"`, `"failed"`, or `"started"`. In Lua, pass
+    `background = false` or `background = "transparent"` for transparent compositing over existing
+    Stage content.
+  - `noveltea.presentation.video_playback(options?)` resolves an active cinematic `VideoPlaybackHandle`
+    by exact invocation identity (optionally filtered by `event`, `video`, `owner`, `room`). Handles
+    expose `:status()`, `:play(wait?)`, `:pause()`, `:resume()`, `:restart()`, `:stop()`,
+    `:seek(time_ms)`, `:seek_frame(frame)`, `:seek_marker(marker)`, `:set_speed(speed)`,
+    `:set_loop(loop)`, `:set_range(start_ms, end_ms)`, `:set_volume(volume)`, `:set_muted(muted)`,
+    `:cancel_waits()`, `:wait_for_completion(opts?)`, `:wait_for_loop(opts?)`,
+    `:wait_for_position(time_ms, opts?)`, `:wait_for_marker(marker, opts?)`,
+    `:on(event, callback, opts?)`, and `:off(id)`. Stale handles from completed, cancelled, or
+    replaced cinematics fail explicitly.
+  - Invalid-wait protection mirrors Stage playback: enabling loop while a completion wait or
+    blocking `play_video` caller is active, disabling loop while a loop wait is active, or narrowing
+    range past an active position/marker wait fails with `playback.wait_conflict` until
+    `:cancel_waits()` or `:stop()` releases those waits.
+  - Control from other active owners (such as a detached Scene or callback) while an initiating
+    caller is blocked in `play_video` detaches blocking Flow completion on `:cancel_waits()`
+    (`"cancelled"`) or `:stop()` (`"stopped"`) via a single queued settlement so the waiting caller
+    resumes **exactly once**, while compatible controls (`pause`, `resume`, `seek`, `set_speed`,
+    `set_volume`, `set_muted`, etc.) keep the caller waiting until natural or interrupted
+    settlement.
+  - Convenience shims `noveltea.presentation.set_video_volume(volume, video?)` and
+    `noveltea.presentation.set_video_muted(muted, video?)` remain available for quick audio updates.
 - **Owner lifetime & audio restoration:** Ending the owning Scene Invocation cancels active
   cinematic playback immediately and restores underlying Stage presentation and prior Music and
   Ambience playback/levels. Completion and playback failure restore them identically.

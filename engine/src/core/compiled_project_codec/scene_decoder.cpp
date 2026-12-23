@@ -551,7 +551,43 @@ decode_stage_control(Decoder& decoder, const jsoncons::json& value, std::string_
     return std::nullopt;
 }
 
-static std::optional<PlaybackWaitSpec>
+static std::optional<VideoPlaybackControl>
+decode_video_playback_control(Decoder& decoder, const jsoncons::json& value, std::string_view path)
+{
+    const auto* raw = decoder.member(value, "action", path);
+    if (!raw)
+        return std::nullopt;
+    auto action = decoder.string(*raw, pointer_child(path, "action"));
+    if (!action)
+        return std::nullopt;
+    if (*action == "set-volume") {
+        if (!decoder.object(value, path, {"action", "volume"}))
+            return std::nullopt;
+        const auto* item = decoder.member(value, "volume", path);
+        auto volume =
+            item ? decoder.finite_number(*item, pointer_child(path, "volume")) : std::nullopt;
+        if (volume && *volume >= 0.0 && *volume <= 1.0)
+            return VideoPlaybackControl{CinematicVolumeControl{*volume}};
+        decoder.error(k_code_number, "Cinematic volume must be between 0 and 1.",
+                      std::string(path));
+        return std::nullopt;
+    }
+    if (*action == "set-muted") {
+        if (!decoder.object(value, path, {"action", "muted"}))
+            return std::nullopt;
+        const auto* item = decoder.member(value, "muted", path);
+        auto muted = item ? decoder.boolean(*item, pointer_child(path, "muted")) : std::nullopt;
+        if (muted)
+            return VideoPlaybackControl{CinematicMutedControl{*muted}};
+        decoder.error(k_code_type, "Cinematic muted must be a boolean.", std::string(path));
+        return std::nullopt;
+    }
+    if (auto stage = decode_stage_control(decoder, value, path))
+        return VideoPlaybackControl{std::move(*stage)};
+    return std::nullopt;
+}
+
+std::optional<PlaybackWaitSpec>
 decode_playback_wait(Decoder& decoder, const jsoncons::json& value, std::string_view path,
                      std::optional<bool> default_skippable = std::nullopt)
 {
@@ -2573,6 +2609,30 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
             return std::nullopt;
         return StagePlaybackInstruction{std::move(*id),     std::move(condition), *owner,
                                         std::move(*target), std::move(*control),  std::move(wait)};
+    }
+    if (*kind == "video-playback") {
+        if (!SCENE_FIELDS("eventId", "command", "wait"))
+            return std::nullopt;
+        const auto* event_value = decoder.member(value, "eventId", pointer);
+        const auto* cmd = decoder.member(value, "command", pointer);
+        if (!event_value || !cmd)
+            return std::nullopt;
+        auto event = decoder.id<SceneStepId>(*event_value, pointer_child(pointer, "eventId"));
+        auto control =
+            decode_video_playback_control(decoder, *cmd, pointer_child(pointer, "command"));
+        std::optional<PlaybackWaitSpec> wait;
+        if (value.contains("wait")) {
+            const auto* wait_field = decoder.member(value, "wait", pointer);
+            if (wait_field && !wait_field->is_null()) {
+                wait = decode_playback_wait(decoder, *wait_field, pointer_child(pointer, "wait"));
+                if (!wait)
+                    return std::nullopt;
+            }
+        }
+        if (!event || !control)
+            return std::nullopt;
+        return VideoPlaybackInstruction{std::move(*id), std::move(condition), std::move(*event),
+                                        std::move(*control), std::move(wait)};
     }
     if (*kind == "model-playback") {
         SCENE_FIELDS("owner", "target", "action", "clip", "loopMode", "clock", "rate", "paused",

@@ -166,6 +166,11 @@ struct PlayVideoOutcome {
     bool operator==(const PlayVideoOutcome&) const = default;
 };
 
+struct PlayVideoStarted {
+    core::PresentationOperationId operation;
+    std::shared_ptr<const PlaybackIdentity> identity;
+};
+
 struct PlayVideoRequest {
     core::AssetId video;
     core::PresentationOwner owner;

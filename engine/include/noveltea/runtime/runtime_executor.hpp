@@ -141,6 +141,9 @@ struct PendingPlayVideoOperation {
     std::optional<core::PresentationFlowCompletion> completion = std::nullopt;
     std::optional<core::ScriptInvocationHandle> script = std::nullopt;
     bool skippable = true;
+    std::optional<core::PresentationOperationId> preallocated_operation = std::nullopt;
+    std::shared_ptr<const PlaybackIdentity> identity = {};
+    std::vector<StageMotionControl> initial_controls = {};
 };
 
 // A cut has no finite visual operation. It still needs the same admission

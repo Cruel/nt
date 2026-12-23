@@ -1,5 +1,8 @@
 #pragma once
 
+#include "noveltea/core/stage_playback.hpp"
+
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -133,20 +136,54 @@ public:
 
     [[nodiscard]] bool valid() const noexcept { return m_duration_ms > 0; }
     [[nodiscard]] std::uint64_t duration_ms() const noexcept { return m_duration_ms; }
+    [[nodiscard]] std::uint64_t source_duration_ms() const noexcept { return m_duration_ms; }
+    [[nodiscard]] std::uint64_t range_start_ms() const noexcept
+    {
+        return m_range ? static_cast<std::uint64_t>(m_range->start_ms) : 0;
+    }
+    [[nodiscard]] std::uint64_t range_end_ms() const noexcept
+    {
+        return m_range ? static_cast<std::uint64_t>(m_range->end_ms) : m_duration_ms;
+    }
+    [[nodiscard]] std::uint64_t clip_duration_ms() const noexcept
+    {
+        const auto start = range_start_ms();
+        const auto end = range_end_ms();
+        return end > start ? end - start : 0;
+    }
     [[nodiscard]] double position_ms() const noexcept { return m_position_ms; }
+    [[nodiscard]] double clip_position_ms() const noexcept
+    {
+        const double start = static_cast<double>(range_start_ms());
+        const double clip_len = static_cast<double>(clip_duration_ms());
+        return std::clamp(m_position_ms - start, 0.0, clip_len);
+    }
     [[nodiscard]] double speed() const noexcept { return m_speed; }
     [[nodiscard]] bool muted() const noexcept { return m_muted; }
     [[nodiscard]] bool has_audio() const noexcept { return m_has_audio; }
     [[nodiscard]] bool gameplay_paused() const noexcept { return m_gameplay_paused; }
+    [[nodiscard]] bool paused() const noexcept { return m_transport_paused; }
+    [[nodiscard]] bool stopped() const noexcept { return m_stopped; }
+    [[nodiscard]] bool loop() const noexcept { return m_loop; }
+    [[nodiscard]] std::uint64_t loop_count() const noexcept { return m_loop_count; }
+    [[nodiscard]] const std::optional<StageMotionRange>& range() const noexcept { return m_range; }
     [[nodiscard]] bool autoplay_blocked() const noexcept { return m_autoplay_blocked; }
     [[nodiscard]] bool completed() const noexcept { return m_completed; }
     [[nodiscard]] CinematicMasterClock master_clock() const noexcept { return m_master_clock; }
     [[nodiscard]] const std::vector<CinematicMarker>& markers() const noexcept { return m_markers; }
 
     void set_gameplay_paused(bool paused) noexcept;
+    void pause() noexcept;
+    void resume() noexcept;
+    void play() noexcept;
+    void restart() noexcept;
+    void stop() noexcept;
     void set_muted(bool muted) noexcept;
+    void set_loop(bool loop) noexcept;
     [[nodiscard]] bool set_speed(double speed) noexcept;
+    [[nodiscard]] bool set_range(std::uint32_t start_ms, std::uint32_t end_ms) noexcept;
     void seek(double target_ms) noexcept;
+    [[nodiscard]] bool seek_clip(double clip_ms) noexcept;
     void mark_audio_seek_settled() noexcept;
 
     [[nodiscard]] CinematicSyncDirective advance(double gameplay_dt_ms,
@@ -154,6 +191,7 @@ public:
 
 private:
     [[nodiscard]] bool audio_audible_at_normal_speed() const noexcept;
+    void sync_emitted_markers_to_position(double source_ms) noexcept;
     void collect_crossed_markers(double previous_ms, double current_ms,
                                  std::vector<std::size_t>& out);
 
@@ -163,6 +201,11 @@ private:
     double m_speed = 1.0;
     bool m_muted = false;
     bool m_gameplay_paused = false;
+    bool m_transport_paused = false;
+    bool m_stopped = false;
+    bool m_loop = false;
+    std::uint64_t m_loop_count = 0;
+    std::optional<StageMotionRange> m_range = std::nullopt;
     bool m_autoplay_blocked = false;
     bool m_completed = false;
     bool m_started = false;

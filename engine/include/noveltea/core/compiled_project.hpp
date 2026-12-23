@@ -2332,6 +2332,13 @@ struct StagePlaybackInstruction {
     StageMotionControl command;
     std::optional<PlaybackWaitSpec> wait = std::nullopt;
 };
+struct VideoPlaybackInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    SceneStepId event;
+    VideoPlaybackControl command;
+    std::optional<PlaybackWaitSpec> wait = std::nullopt;
+};
 struct ModelPlaybackInstruction {
     SceneStepId id;
     std::optional<Condition> condition;
@@ -2448,8 +2455,9 @@ using SceneInstruction =
                  PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction,
                  SetCompositionInputsInstruction, WaitCompositionSignalInstruction,
                  MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
-                 AudioFilterInstruction, StagePlaybackInstruction, WaitPlaybackInstruction,
-                 ModelPlaybackInstruction, SetStageLightInstruction, PlayVideoInstruction>;
+                 AudioFilterInstruction, StagePlaybackInstruction, VideoPlaybackInstruction,
+                 WaitPlaybackInstruction, ModelPlaybackInstruction, SetStageLightInstruction,
+                 PlayVideoInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

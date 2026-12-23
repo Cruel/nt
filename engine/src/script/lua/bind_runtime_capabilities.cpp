@@ -1703,6 +1703,352 @@ core::Result<core::TextMarkup, core::Diagnostics> parse_markup(const std::string
         invalid("runtime.invalid_text_markup", "Text markup must be 'plain' or 'active-text'"));
 }
 
+// Keep handle construction out of bind_runtime_capabilities's lambda scope and fold
+// set_volume/set_muted into the variadic dispatcher so sol2's -fno-rtti metatable keys
+// never collide across distinct closure capture layouts.
+sol::table make_video_playback_handle(LuaRuntimeBindingState* binding, sol::state_view view,
+                                      core::PresentationOperationId op_id,
+                                      std::shared_ptr<const PlaybackIdentity> identity)
+{
+    auto invoke = [binding, op_id](const PlaybackIdentity* expected,
+                                   const StageMotionControl* control) {
+        return with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+            return caps.cinematic_playback(core::CinematicPlaybackFilter{.operation = op_id},
+                                           expected, control);
+        });
+    };
+    auto invoke_audio = [binding, op_id](const PlaybackIdentity* expected,
+                                         std::optional<float> volume, std::optional<bool> muted) {
+        return with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+            return caps.cinematic_audio_control(op_id, expected, volume, muted);
+        });
+    };
+    auto register_wait = [binding, op_id](const PlaybackIdentity* expected,
+                                          const PlaybackWaitSpec& wait) {
+        return with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+            return caps.register_cinematic_playback_wait(op_id, expected, wait);
+        });
+    };
+    auto handle = view.create_table();
+    for (std::string method : {"status", "_play_raw", "pause", "resume", "restart", "stop", "seek",
+                               "seek_frame", "seek_marker", "cancel_waits", "set_speed", "set_loop",
+                               "set_range", "set_volume", "set_muted"}) {
+        handle.set_function(
+            method,
+            [invoke, invoke_audio, identity, method](sol::table, sol::variadic_args args,
+                                                     sol::this_state caller) -> ObjectResult {
+                sol::state_view vm(caller);
+                auto bad = [&] {
+                    return failure(
+                        vm, invalid("playback.arguments", "Invalid cinematic playback arguments."));
+                };
+                auto number = [&](int index) -> std::optional<double> {
+                    if (args[index].get_type() != sol::type::number)
+                        return std::nullopt;
+                    const double n = args[index];
+                    return std::isfinite(n) ? std::optional{n} : std::nullopt;
+                };
+                auto integer = [&](int index) -> std::optional<std::uint32_t> {
+                    auto n = number(index);
+                    if (!n || *n < 0 || *n > UINT32_MAX || std::trunc(*n) != *n)
+                        return std::nullopt;
+                    return static_cast<std::uint32_t>(*n);
+                };
+                if (method == "set_volume") {
+                    if (args.size() != 1)
+                        return failure(vm, invalid("runtime.invalid_cinematic_volume",
+                                                   "volume must be a number between 0 and 1."));
+                    auto vol = number(0);
+                    if (!vol || *vol < 0.0 || *vol > 1.0)
+                        return failure(vm, invalid("runtime.invalid_cinematic_volume",
+                                                   "volume must be a number between 0 and 1."));
+                    auto res = invoke_audio(identity.get(), static_cast<float>(*vol), std::nullopt);
+                    if (!res)
+                        return failure(vm, res.error());
+                    return ObjectResult{sol::make_object(vm, true), nil(vm)};
+                }
+                if (method == "set_muted") {
+                    if (args.size() != 1 || args[0].get_type() != sol::type::boolean)
+                        return failure(vm,
+                                       invalid("playback.arguments", "muted must be a boolean."));
+                    auto res =
+                        invoke_audio(identity.get(), std::nullopt, static_cast<bool>(args[0]));
+                    if (!res)
+                        return failure(vm, res.error());
+                    return ObjectResult{sol::make_object(vm, true), nil(vm)};
+                }
+                std::optional<StageMotionControl> control;
+                if (method == "set_range" && args.size() == 2) {
+                    auto start = integer(0), end = integer(1);
+                    if (!start || !end)
+                        return bad();
+                    control = StageMotionRange{*start, *end};
+                } else if (method == "set_loop" && args.size() == 1 &&
+                           args[0].get_type() == sol::type::boolean)
+                    control = StageMotionLoop{static_cast<bool>(args[0])};
+                else if (method == "seek_frame" && args.size() == 1) {
+                    auto frame = integer(0);
+                    if (!frame)
+                        return bad();
+                    control = StageMotionSeekFrame{*frame};
+                } else if (method == "seek_marker" && args.size() == 1 &&
+                           args[0].get_type() == sol::type::string) {
+                    std::string marker = args[0];
+                    if (marker.empty())
+                        return bad();
+                    control = StageMotionSeekMarker{std::move(marker)};
+                } else if ((method == "seek" || method == "set_speed") && args.size() == 1) {
+                    auto value = number(0);
+                    if (!value)
+                        return bad();
+                    if (method == "seek")
+                        control = StageMotionSeekTime{*value};
+                    else
+                        control = StageMotionSpeed{*value};
+                } else if (args.size() != 0)
+                    return bad();
+                else if (method == "_play_raw")
+                    control = StageMotionPlay{};
+                else if (method == "pause")
+                    control = StageMotionPause{};
+                else if (method == "resume")
+                    control = StageMotionResume{};
+                else if (method == "stop")
+                    control = StageMotionStop{};
+                else if (method == "restart")
+                    control = StageMotionRestart{};
+                else if (method == "cancel_waits")
+                    control = StageMotionCancelWaits{};
+                else if (method != "status")
+                    return bad();
+                auto result = invoke(identity.get(), control ? &*control : nullptr);
+                if (!result)
+                    return failure(vm, result.error());
+                if (control)
+                    return ObjectResult{sol::make_object(vm, true), nil(vm)};
+                const auto& info = result.value();
+                const auto& pos = info.position;
+                auto status = vm.create_table();
+                status["position_ms"] = pos.time_ms;
+                status["duration_ms"] = pos.duration_ms;
+                status["speed"] = pos.speed;
+                status["loop"] = pos.loop;
+                status["volume"] = static_cast<double>(info.volume);
+                status["muted"] = info.muted;
+                status["autoplay_blocked"] = info.autoplay_blocked;
+                status["master_clock"] =
+                    info.master_clock == core::CinematicMasterClock::Audio ? "audio" : "gameplay";
+                status["state"] = pos.stopped     ? "stopped"
+                                  : pos.paused    ? "paused"
+                                  : pos.completed ? "completed"
+                                                  : "playing";
+                if (pos.frame_count) {
+                    status["frame"] = pos.frame_index;
+                    status["frame_count"] = pos.frame_count;
+                }
+                return ObjectResult{sol::make_object(vm, status), nil(vm)};
+            });
+    }
+    handle.set_function(
+        "_wait",
+        [invoke, register_wait,
+         identity](sol::table, std::string kind, sol::object arg, sol::optional<bool> skippable,
+                   sol::optional<bool> play_first, sol::this_state caller) -> ObjectResult {
+            sol::state_view vm(caller);
+            PlaybackWaitSpec spec;
+            spec.skippable = skippable.value_or(true);
+            if (kind == "completion") {
+                spec.kind = PlaybackWaitKind::Completion;
+            } else if (kind == "loop") {
+                spec.kind = PlaybackWaitKind::Loop;
+            } else if (kind == "position") {
+                if (arg.get_type() != sol::type::number)
+                    return {sol::make_object(vm, "error"),
+                            sol::make_object(vm, "Wait for Position requires a number.")};
+                const double ms = arg.as<double>();
+                if (!std::isfinite(ms) || ms < 0.0)
+                    return {sol::make_object(vm, "error"),
+                            sol::make_object(vm, "Wait for Position requires a finite "
+                                                 "non-negative millisecond value.")};
+                spec.kind = PlaybackWaitKind::Position;
+                spec.time_ms = ms;
+            } else if (kind == "marker") {
+                if (arg.get_type() != sol::type::string)
+                    return {sol::make_object(vm, "error"),
+                            sol::make_object(vm, "Wait for Marker requires a marker name.")};
+                spec.kind = PlaybackWaitKind::Marker;
+                spec.marker = arg.as<std::string>();
+                if (spec.marker.empty())
+                    return {sol::make_object(vm, "error"),
+                            sol::make_object(vm, "Wait for Marker requires a non-empty "
+                                                 "marker name.")};
+            } else {
+                return {sol::make_object(vm, "error"),
+                        sol::make_object(vm, "Invalid playback wait kind.")};
+            }
+            if (play_first.value_or(false)) {
+                auto cur = invoke(identity.get(), nullptr);
+                if (!cur) {
+                    const std::string msg = cur.error().empty()
+                                                ? std::string("Cinematic playback unavailable.")
+                                                : cur.error().front().message;
+                    return {sol::make_object(vm, "error"), sol::make_object(vm, msg)};
+                }
+                const auto& pos = cur.value().position;
+                if (spec.kind == PlaybackWaitKind::Completion && pos.loop)
+                    return {sol::make_object(vm, "error"),
+                            sol::make_object(vm, "Wait for Completion requires non-looping "
+                                                 "playback.")};
+                if (spec.kind == PlaybackWaitKind::Loop && !pos.loop)
+                    return {sol::make_object(vm, "error"),
+                            sol::make_object(vm, "Wait for Loop requires looping playback.")};
+                if (spec.kind == PlaybackWaitKind::Position && spec.time_ms > pos.duration_ms)
+                    return {sol::make_object(vm, "error"),
+                            sol::make_object(vm, "Wait for Position is outside the active "
+                                                 "clip duration.")};
+                if (spec.kind == PlaybackWaitKind::Marker && !pos.marker_time(spec.marker))
+                    return {sol::make_object(vm, "error"),
+                            sol::make_object(vm, "Playback marker is missing or outside the "
+                                                 "clip range.")};
+                StageMotionControl play_cmd = StageMotionPlay{};
+                auto played = invoke(identity.get(), &play_cmd);
+                if (!played) {
+                    const std::string msg = played.error().empty()
+                                                ? std::string("Cinematic playback failed.")
+                                                : played.error().front().message;
+                    return {sol::make_object(vm, "error"), sol::make_object(vm, msg)};
+                }
+            }
+            auto res = register_wait(identity.get(), spec);
+            if (!res) {
+                const std::string msg = res.error().empty() ? std::string("Invalid playback wait.")
+                                                            : res.error().front().message;
+                return {sol::make_object(vm, "error"), sol::make_object(vm, msg)};
+            }
+            return {sol::make_object(vm, res.value() ? "yield" : "immediate"), nil(vm)};
+        });
+    handle.set_function(
+        "on",
+        [binding, op_id, identity](sol::table, std::string event_name, sol::object callback_obj,
+                                   sol::optional<sol::table> sub_options,
+                                   sol::this_state caller) -> ObjectResult {
+            sol::state_view vm(caller);
+            const auto kind = parse_playback_event_kind(event_name);
+            if (!kind) {
+                return failure(vm, invalid("playback.invalid_subscription",
+                                           "Playback event must be one of 'start', 'pause', "
+                                           "'resume', 'marker', 'loop', 'complete', 'stop', "
+                                           "or 'fail'."));
+            }
+            if (callback_obj.get_type() != sol::type::function) {
+                return failure(vm, invalid("playback.invalid_subscription",
+                                           "Playback callback must be a function."));
+            }
+            if (!binding || !binding->register_playback_callback) {
+                return failure(
+                    vm, invalid("playback.unavailable", "Playback callbacks are unavailable."));
+            }
+            std::optional<std::string> marker_filter;
+            bool explicit_owner = false;
+            if (sub_options) {
+                const auto owner_obj = sub_options->raw_get<sol::object>("owner");
+                const auto room_obj = sub_options->raw_get<sol::object>("room");
+                explicit_owner = !filter_nil(owner_obj) || !filter_nil(room_obj);
+                const auto marker_obj = sub_options->raw_get<sol::object>("marker");
+                if (!filter_nil(marker_obj)) {
+                    if (marker_obj.get_type() != sol::type::string ||
+                        *kind != PlaybackEventKind::Marker) {
+                        return failure(vm, invalid("playback.invalid_subscription",
+                                                   "The 'marker' option requires a non-empty "
+                                                   "string on a 'marker' subscription."));
+                    }
+                    marker_filter = marker_obj.as<std::string>();
+                    if (marker_filter->empty()) {
+                        return failure(vm, invalid("playback.invalid_subscription",
+                                                   "Playback marker filter must be "
+                                                   "non-empty."));
+                    }
+                }
+            }
+            std::optional<ParsedPresentationOwnerOptions> explicit_owner_opts;
+            if (explicit_owner) {
+                auto parsed = parse_presentation_owner_options(
+                    sub_options, runtime::RuntimePresentationOwnerScope::Session, true);
+                if (!parsed)
+                    return failure(vm, parsed.error());
+                explicit_owner_opts = std::move(*parsed.value_if());
+            }
+            auto subscribed =
+                with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    core::Result<core::PresentationOwner, core::Diagnostics> sub_owner =
+                        core::Result<core::PresentationOwner, core::Diagnostics>::failure({});
+                    if (explicit_owner_opts) {
+                        sub_owner = caps.command_presentation_owner(
+                            runtime::RuntimeCapabilityGroup::Presentation,
+                            explicit_owner_opts->scope, explicit_owner_opts->room);
+                    } else {
+                        for (auto candidate : {runtime::RuntimePresentationOwnerScope::Scene,
+                                               runtime::RuntimePresentationOwnerScope::Dialogue,
+                                               runtime::RuntimePresentationOwnerScope::CurrentRoom,
+                                               runtime::RuntimePresentationOwnerScope::Session}) {
+                            auto resolved = caps.command_presentation_owner(
+                                runtime::RuntimeCapabilityGroup::Presentation, candidate,
+                                std::nullopt);
+                            if (resolved) {
+                                sub_owner = std::move(resolved);
+                                break;
+                            }
+                        }
+                    }
+                    if (!sub_owner)
+                        return core::Result<std::uint64_t, core::Diagnostics>::failure(
+                            std::move(sub_owner).error());
+                    return caps.subscribe_cinematic_playback(op_id, identity.get(),
+                                                             std::move(*sub_owner.value_if()),
+                                                             *kind, std::move(marker_filter));
+                });
+            if (!subscribed)
+                return failure(vm, subscribed.error());
+            callback_obj.push(vm.lua_state());
+            const int ref = luaL_ref(vm.lua_state(), LUA_REGISTRYINDEX);
+            binding->register_playback_callback(subscribed.value(), ref);
+            return ObjectResult{sol::make_object(vm, subscribed.value()), nil(vm)};
+        });
+    handle.set_function(
+        "off", [binding](sol::table, sol::object id_obj, sol::this_state caller) -> MutationResult {
+            sol::state_view vm(caller);
+            if (id_obj.get_type() != sol::type::number) {
+                return mutation(
+                    vm, core::Result<void, core::Diagnostics>::failure(
+                            invalid("playback.arguments",
+                                    "Playback unsubscribe requires a numeric subscription id.")));
+            }
+            const double raw = id_obj.as<double>();
+            if (!std::isfinite(raw) || raw < 1.0 || std::trunc(raw) != raw ||
+                raw > static_cast<double>(std::numeric_limits<std::uint64_t>::max())) {
+                return mutation(vm, core::Result<void, core::Diagnostics>::failure(invalid(
+                                        "playback.arguments",
+                                        "Playback unsubscribe requires a positive integer id.")));
+            }
+            const auto sub_id = static_cast<std::uint64_t>(raw);
+            auto removed =
+                with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.unsubscribe_stage_playback(sub_id);
+                });
+            if (!removed)
+                return MutationResult{
+                    false, sol::make_object(vm, removed.error().empty()
+                                                    ? std::string("Playback unsubscribe failed.")
+                                                    : removed.error().front().message)};
+            return MutationResult{removed.value(), nil(vm)};
+        });
+    sol::function attach_wrappers =
+        view["noveltea"]["presentation"]["_attach_stage_playback_wrappers"];
+    if (attach_wrappers.valid())
+        attach_wrappers(handle);
+    return handle;
+}
+
 } // namespace
 
 void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding)
@@ -3299,6 +3645,82 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 attach_wrappers(handle);
             return ObjectResult{sol::make_object(view, handle), nil(view)};
         });
+    presentation.set_function(
+        "video_playback",
+        [binding](sol::object raw_options, sol::this_state state) -> ObjectResult {
+            sol::state_view view(state);
+            const sol::optional<sol::table> options =
+                raw_options.is<sol::table>()
+                    ? sol::optional<sol::table>{raw_options.as<sol::table>()}
+                    : sol::nullopt;
+            if (!filter_nil(raw_options) && !options)
+                return failure(view, invalid("playback.target",
+                                             "Cinematic playback options must be a table."));
+            std::optional<core::SceneStepId> event_id;
+            std::optional<core::AssetId> video_id;
+            std::optional<ParsedPresentationOwnerOptions> owner_opts;
+            if (options) {
+                if (const sol::object raw_event = (*options)["event"]; !filter_nil(raw_event)) {
+                    if (!raw_event.is<std::string>())
+                        return failure(view,
+                                       invalid("playback.target",
+                                               "event must be a Play Video Event ID string."));
+                    auto parsed = parse_id<core::SceneStepId>(raw_event.as<std::string>());
+                    if (!parsed)
+                        return failure(view, parsed.error());
+                    event_id = std::move(*parsed.value_if());
+                }
+                if (const sol::object raw_video = (*options)["video"]; !filter_nil(raw_video)) {
+                    if (!raw_video.is<std::string>())
+                        return failure(view, invalid("playback.target",
+                                                     "video must be a Video Asset ID string."));
+                    auto parsed = parse_id<core::AssetId>(raw_video.as<std::string>());
+                    if (!parsed)
+                        return failure(view, parsed.error());
+                    video_id = std::move(*parsed.value_if());
+                }
+                const auto owner_obj = options->raw_get<sol::object>("owner");
+                const auto room_obj = options->raw_get<sol::object>("room");
+                if (!filter_nil(owner_obj) || !filter_nil(room_obj)) {
+                    auto parsed = parse_presentation_owner_options(
+                        options, runtime::RuntimePresentationOwnerScope::Session, true);
+                    if (!parsed)
+                        return failure(view, parsed.error());
+                    owner_opts = std::move(*parsed.value_if());
+                }
+            }
+            auto resolved =
+                with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    core::CinematicPlaybackFilter filter;
+                    filter.video = video_id;
+                    if (event_id) {
+                        auto op = caps.scene_video_event_operation(*event_id);
+                        if (!op)
+                            return core::Result<core::CinematicPlaybackStatus,
+                                                core::Diagnostics>::failure(std::move(op).error());
+                        filter.operation = *op.value_if();
+                    }
+                    if (owner_opts) {
+                        auto resolved_owner = caps.command_presentation_owner(
+                            runtime::RuntimeCapabilityGroup::Presentation, owner_opts->scope,
+                            owner_opts->room);
+                        if (!resolved_owner)
+                            return core::Result<core::CinematicPlaybackStatus, core::Diagnostics>::
+                                failure(std::move(resolved_owner).error());
+                        filter.owner = std::move(*resolved_owner.value_if());
+                    }
+                    return caps.cinematic_playback(filter, nullptr, nullptr);
+                });
+            if (!resolved)
+                return failure(view, resolved.error());
+            const auto& info = resolved.value();
+            if (!info.position.identity)
+                return failure(
+                    view, invalid("playback.stale", "Cinematic playback identity is unavailable."));
+            auto handle =
+                make_video_playback_handle(binding, view, info.operation, info.position.identity);
+            return ObjectResult{sol::make_object(view, handle), nil(view)};
+        });
     sol::table cursor = lua.create_table();
     cursor.set_function(
         "set", [binding](std::string name, sol::this_state state) -> MutationResult {
@@ -4478,25 +4900,28 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
     presentation.set_function(
         "_play_video",
         [binding](std::string asset_id, sol::object raw_options, bool await_completion,
-                  sol::this_state state) -> MutationResult {
+                  sol::this_state state) -> std::tuple<bool, sol::object, sol::object> {
             sol::state_view view(state);
+            auto fail_result =
+                [&](core::Diagnostics diagnostics) -> std::tuple<bool, sol::object, sol::object> {
+                auto [ok, err] = mutation(
+                    view, core::Result<void, core::Diagnostics>::failure(std::move(diagnostics)));
+                return {ok, err, nil(view)};
+            };
             const sol::optional<sol::table> options =
                 raw_options.is<sol::table>()
                     ? sol::optional<sol::table>{raw_options.as<sol::table>()}
                     : sol::nullopt;
             if (!filter_nil(raw_options) && !options)
-                return mutation(view, core::Result<void, core::Diagnostics>::failure(
-                                          invalid("runtime.invalid_play_video_options",
-                                                  "Play Video options must be a table")));
+                return fail_result(invalid("runtime.invalid_play_video_options",
+                                           "Play Video options must be a table"));
             auto video = parse_id<core::AssetId>(std::move(asset_id));
             if (!video)
-                return mutation(view,
-                                core::Result<void, core::Diagnostics>::failure(video.error()));
+                return fail_result(video.error());
             auto owner = parse_presentation_owner_options(
                 options, runtime::RuntimePresentationOwnerScope::Scene);
             if (!owner)
-                return mutation(view,
-                                core::Result<void, core::Diagnostics>::failure(owner.error()));
+                return fail_result(owner.error());
             auto audio_source = core::compiled::CinematicAudioSource::Embedded;
             std::optional<core::AssetId> audio_asset;
             double volume = 1.0;
@@ -4507,62 +4932,50 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 if (const sol::object raw_source = (*options)["audio_source"];
                     !filter_nil(raw_source)) {
                     if (!raw_source.is<std::string>())
-                        return mutation(
-                            view, core::Result<void, core::Diagnostics>::failure(
-                                      invalid("runtime.invalid_play_video_options",
-                                              "audio_source must be 'embedded' or 'external'")));
+                        return fail_result(
+                            invalid("runtime.invalid_play_video_options",
+                                    "audio_source must be 'embedded' or 'external'"));
                     const auto source_name = raw_source.as<std::string>();
                     if (source_name == "embedded")
                         audio_source = core::compiled::CinematicAudioSource::Embedded;
                     else if (source_name == "external")
                         audio_source = core::compiled::CinematicAudioSource::External;
                     else
-                        return mutation(
-                            view, core::Result<void, core::Diagnostics>::failure(
-                                      invalid("runtime.invalid_play_video_options",
-                                              "audio_source must be 'embedded' or 'external'")));
+                        return fail_result(
+                            invalid("runtime.invalid_play_video_options",
+                                    "audio_source must be 'embedded' or 'external'"));
                 }
                 if (const sol::object raw_audio_asset = (*options)["audio_asset"];
                     !filter_nil(raw_audio_asset)) {
                     if (!raw_audio_asset.is<std::string>())
-                        return mutation(
-                            view, core::Result<void, core::Diagnostics>::failure(
-                                      invalid("runtime.invalid_play_video_options",
-                                              "audio_asset must be an Audio Asset ID string")));
+                        return fail_result(invalid("runtime.invalid_play_video_options",
+                                                   "audio_asset must be an Audio Asset ID string"));
                     auto parsed_audio = parse_id<core::AssetId>(raw_audio_asset.as<std::string>());
                     if (!parsed_audio)
-                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
-                                                  parsed_audio.error()));
+                        return fail_result(parsed_audio.error());
                     audio_asset = std::move(*parsed_audio.value_if());
                 }
                 if (const sol::object raw_volume = (*options)["volume"]; !filter_nil(raw_volume)) {
                     if (!raw_volume.is<double>() && !raw_volume.is<std::int64_t>())
-                        return mutation(view,
-                                        core::Result<void, core::Diagnostics>::failure(
-                                            invalid("runtime.invalid_cinematic_volume",
-                                                    "volume must be a number between 0 and 1")));
+                        return fail_result(invalid("runtime.invalid_cinematic_volume",
+                                                   "volume must be a number between 0 and 1"));
                     volume = raw_volume.as<double>();
                     if (!std::isfinite(volume) || volume < 0.0 || volume > 1.0)
-                        return mutation(view,
-                                        core::Result<void, core::Diagnostics>::failure(
-                                            invalid("runtime.invalid_cinematic_volume",
-                                                    "volume must be a number between 0 and 1")));
+                        return fail_result(invalid("runtime.invalid_cinematic_volume",
+                                                   "volume must be a number between 0 and 1"));
                 }
                 if (const sol::object raw_muted = (*options)["muted"]; !filter_nil(raw_muted)) {
                     if (!raw_muted.is<bool>())
-                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
-                                                  invalid("runtime.invalid_play_video_options",
-                                                          "muted must be a boolean")));
+                        return fail_result(invalid("runtime.invalid_play_video_options",
+                                                   "muted must be a boolean"));
                     muted = raw_muted.as<bool>();
                 }
                 if (const sol::object raw_mix = (*options)["background_audio_mix"];
                     !filter_nil(raw_mix)) {
                     if (!raw_mix.is<std::string>())
-                        return mutation(
-                            view, core::Result<void, core::Diagnostics>::failure(
-                                      invalid("runtime.invalid_play_video_options",
-                                              "background_audio_mix must be 'pause', 'duck', or "
-                                              "'continue'")));
+                        return fail_result(invalid("runtime.invalid_play_video_options",
+                                                   "background_audio_mix must be 'pause', 'duck', "
+                                                   "or 'continue'"));
                     const auto mix_name = raw_mix.as<std::string>();
                     if (mix_name == "pause")
                         background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause;
@@ -4572,11 +4985,9 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                         background_audio_mix =
                             core::compiled::CinematicBackgroundAudioMix::Continue;
                     else
-                        return mutation(
-                            view, core::Result<void, core::Diagnostics>::failure(
-                                      invalid("runtime.invalid_play_video_options",
-                                              "background_audio_mix must be 'pause', 'duck', or "
-                                              "'continue'")));
+                        return fail_result(invalid("runtime.invalid_play_video_options",
+                                                   "background_audio_mix must be 'pause', 'duck', "
+                                                   "or 'continue'"));
                 }
                 if (const auto fit = table_option<std::string>(*options, "fit")) {
                     if (*fit == "fit")
@@ -4586,35 +4997,29 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                     else if (*fit == "stretch")
                         presentation_options.fit = core::CinematicFitMode::Stretch;
                     else
-                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
-                                                  invalid("runtime.invalid_play_video_options",
-                                                          "fit must be 'fit', 'fill', or "
-                                                          "'stretch'")));
+                        return fail_result(invalid("runtime.invalid_play_video_options",
+                                                   "fit must be 'fit', 'fill', or 'stretch'"));
                 }
                 if (const sol::object raw_rect = options->raw_get<sol::object>("target_rect");
                     raw_rect.valid() && !raw_rect.is<sol::nil_t>()) {
                     if (!raw_rect.is<sol::table>())
-                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
-                                                  invalid("runtime.invalid_play_video_options",
-                                                          "target_rect must be a table")));
+                        return fail_result(invalid("runtime.invalid_play_video_options",
+                                                   "target_rect must be a table"));
                     const sol::table rect_table = raw_rect.as<sol::table>();
                     const auto x = table_option<double>(rect_table, "x");
                     const auto y = table_option<double>(rect_table, "y");
                     const auto width = table_option<double>(rect_table, "width");
                     const auto height = table_option<double>(rect_table, "height");
                     if (!x || !y || !width || !height)
-                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
-                                                  invalid("runtime.invalid_play_video_options",
-                                                          "target_rect requires x, y, width, and "
-                                                          "height")));
+                        return fail_result(invalid("runtime.invalid_play_video_options",
+                                                   "target_rect requires x, y, width, and height"));
                     core::CinematicNormalizedRect rect{
                         static_cast<float>(*x), static_cast<float>(*y), static_cast<float>(*width),
                         static_cast<float>(*height)};
                     if (!core::valid_cinematic_target_rect(rect))
-                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
-                                                  invalid("runtime.invalid_play_video_options",
-                                                          "target_rect must lie within normalized "
-                                                          "[0, 1] screen bounds")));
+                        return fail_result(invalid("runtime.invalid_play_video_options",
+                                                   "target_rect must lie within normalized [0, 1] "
+                                                   "screen bounds"));
                     presentation_options.target_rect = rect;
                 }
                 if (const sol::object raw_bg = options->raw_get<sol::object>("background");
@@ -4628,18 +5033,14 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                         } else if (auto parsed = core::parse_cinematic_color(bg_str)) {
                             presentation_options.background = *parsed;
                         } else {
-                            return mutation(
-                                view, core::Result<void, core::Diagnostics>::failure(
-                                          invalid("runtime.invalid_play_video_options",
-                                                  "background must be '#RRGGBB', '#RRGGBBAA', "
-                                                  "'transparent', or false")));
+                            return fail_result(invalid("runtime.invalid_play_video_options",
+                                                       "background must be '#RRGGBB', '#RRGGBBAA', "
+                                                       "'transparent', or false"));
                         }
                     } else {
-                        return mutation(
-                            view, core::Result<void, core::Diagnostics>::failure(invalid(
-                                      "runtime.invalid_play_video_options",
-                                      "background must be '#RRGGBB', '#RRGGBBAA', 'transparent', "
-                                      "or false")));
+                        return fail_result(invalid("runtime.invalid_play_video_options",
+                                                   "background must be '#RRGGBB', '#RRGGBBAA', "
+                                                   "'transparent', or false"));
                     }
                 }
                 if (const auto skip = table_option<std::string>(*options, "skip_policy")) {
@@ -4650,26 +5051,33 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                     else if (*skip == "never")
                         presentation_options.skip_policy = core::CinematicSkipPolicy::Never;
                     else
-                        return mutation(view, core::Result<void, core::Diagnostics>::failure(
-                                                  invalid("runtime.invalid_play_video_options",
-                                                          "skip_policy must be 'always', "
-                                                          "'after-viewed', or 'never'")));
+                        return fail_result(invalid("runtime.invalid_play_video_options",
+                                                   "skip_policy must be 'always', 'after-viewed', "
+                                                   "or 'never'"));
                 }
                 if (const auto controls = table_option<bool>(*options, "allow_player_controls")) {
                     presentation_options.allow_player_controls = *controls;
                 }
             }
-            return mutation(view,
-                            with_presentation_command(
-                                binding, runtime::RuntimeCapabilityGroup::Presentation,
-                                owner.value_if()->scope, std::move(owner.value_if()->room),
-                                [&](const runtime::RuntimeCapabilitySet& caps,
-                                    core::PresentationOwner resolved_owner) {
-                                    return caps.request_play_video(runtime::PlayVideoRequest{
-                                        std::move(*video.value_if()), std::move(resolved_owner),
-                                        await_completion, audio_source, std::move(audio_asset),
-                                        volume, muted, background_audio_mix, presentation_options});
-                                }));
+            auto started = with_presentation_command(
+                binding, runtime::RuntimeCapabilityGroup::Presentation, owner.value_if()->scope,
+                std::move(owner.value_if()->room),
+                [&](const runtime::RuntimeCapabilitySet& caps,
+                    core::PresentationOwner resolved_owner) {
+                    return caps.request_play_video(runtime::PlayVideoRequest{
+                        std::move(*video.value_if()), std::move(resolved_owner), await_completion,
+                        audio_source, std::move(audio_asset), volume, muted, background_audio_mix,
+                        presentation_options});
+                });
+            if (!started)
+                return fail_result(started.error());
+            sol::object handle = nil(view);
+            if (!await_completion && started.value().identity) {
+                handle = sol::make_object(
+                    view, make_video_playback_handle(binding, view, started.value().operation,
+                                                     started.value().identity));
+            }
+            return {true, nil(view), handle};
         });
     presentation.set_function(
         "set_video_volume",
@@ -4823,9 +5231,9 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
         "noveltea.presentation.play_video = function(asset, options) "
         "local wait = true; "
         "if type(options) == 'table' and options.wait ~= nil then wait = options.wait end; "
-        "local ok, err = noveltea.presentation._play_video(asset, options, wait); "
+        "local ok, err, handle = noveltea.presentation._play_video(asset, options, wait); "
         "if not ok then return false, err, 'failed' end; "
-        "if not wait then return true, nil, 'started' end; "
+        "if not wait then return true, nil, 'started', handle end; "
         "coroutine.yield(); "
         "local outcome, failure = noveltea.presentation._last_video_outcome(); "
         "if outcome == 'failed' then return false, failure, 'failed' end; "
