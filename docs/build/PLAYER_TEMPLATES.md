@@ -52,12 +52,20 @@ graphics, shader variants, host tools and every file with its size, hash and mod
 ## Licenses and SBOM
 
 `cmake/generate-player-template-metadata.mjs` builds the license files, `licenses/index.json` and the
-CycloneDX SBOM from what was linked. `cmake/player-license-sources.json` holds the exceptions.
+CycloneDX SBOM. `cmake/player-license-sources.json` tells it which components a player contains.
+
+When a player gains a library, add it to that file:
+
+| Source | Entry | If you forget it |
+| --- | --- | --- |
+| Pinned download | `fetched` | Packaging fails |
+| vcpkg | `vcpkgRuntimeRoots`, `vcpkgNativeRoots` or `vcpkgLinuxRoots`, unless a listed package needs it | **Nothing fails.** The license is missing |
+| Emscripten port | `emscriptenPorts` | **Nothing fails.** The license is missing |
 
 - The index, the license files and the SBOM must list the same components and versions.
 - License bytes must come from the pinned download, or from a hash-pinned file in `cmake/licenses/`. A
   missing, ambiguous, changed or placeholder license stops the build.
-- Do not add hand-written copies of ordinary vcpkg licenses.
+- vcpkg license text is read from the installed package. Do not add copies by hand.
 - Leave out host tools, tests and features that were not built, such as Ozz when it is off.
 - On Android, an unknown native library needs a source mapping before packaging works.
 - A license file is at most 1 MiB, and the index at most 512 entries. Engine licenses may keep form feeds;

@@ -78,12 +78,14 @@ Both:
 2. For a C++ function called from JavaScript, add it to `-sEXPORTED_FUNCTIONS` there.
 3. Test both threaded and single-threaded builds.
 
-### Change the Android manifest or activity settings
+### Change the Android manifest or permissions
 
 1. Edit the manifest written by `stage_android_export()`. This is the one players get.
 2. Keep `android/app/src/main/AndroidManifest.xml` in step, because it is used for template builds.
 3. If the export must pass a new value, read it in `android/app/build.gradle` through `generatedValue()`.
-4. Update the APK checks in `stage_android_export()`.
+4. Update the APK checks in the same function. They accept only the exact permission list.
+5. For a permission, also update the capability list there, in the template descriptor and in
+   `editor/src/shared/project-schema/platform-deployment.ts`.
 
 ### Update an Android tool version
 
@@ -127,9 +129,12 @@ profile and descriptor schema, and the certification checks.
 ./scripts/run-android.sh --project tests/projects/feature-lab/project.yaml
 ```
 
-`run-web.sh` serves the game with the right headers. `run-android.sh` installs on a connected device or
-emulator; add `--release` for an optimized build. After changing Android surfaces, use a real device: start
-from the lock screen, press Home and return, and lock and unlock.
+- `run-web.sh` serves the game with the right headers. `web.threaded` in the export profile picks the
+  threaded or single-threaded player, so test with a profile for each.
+- `run-android.sh` installs on a connected device or emulator. Add `--release` for an optimized build.
+
+After changing Android surfaces, use a real device: start from the lock screen, press Home and return, and
+lock and unlock.
 
 Nightly [Extended Qualification](EXTENDED_QUALIFICATION.md) runs the emulator tests.
 
