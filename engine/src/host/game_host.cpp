@@ -270,7 +270,47 @@ public:
     [[nodiscard]] bool
     presentation_operation_active(core::PresentationOperationId operation) const noexcept override
     {
-        return m_delegate ? m_delegate->presentation_operation_active(operation) : false;
+        return m_delegate ? m_delegate->presentation_operation_active(operation)
+                          : operation_staged(operation);
+    }
+    [[nodiscard]] core::Result<StageMotionPosition, core::Diagnostics>
+    stage_playback(const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+                   const PlaybackIdentity* expected, const StageMotionControl* control) override
+    {
+        return m_delegate
+                   ? m_delegate->stage_playback(key, occurrence, expected, control)
+                   : PresentationRuntimePort::stage_playback(key, occurrence, expected, control);
+    }
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_playback(const core::CinematicPlaybackFilter& filter,
+                       const PlaybackIdentity* expected, const StageMotionControl* control) override
+    {
+        if (m_delegate)
+            return m_delegate->cinematic_playback(filter, expected, control);
+        if (filter.operation && operation_staged(*filter.operation))
+            return core::Result<core::CinematicPlaybackStatus, core::Diagnostics>::failure(
+                one({.code = "playback.unpublished",
+                     .message = "Cinematic playback operation is pending presentation delivery."}));
+        return PresentationRuntimePort::cinematic_playback(filter, expected, control);
+    }
+    [[nodiscard]] core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+    cinematic_audio_control(core::PresentationOperationId operation,
+                            const PlaybackIdentity* expected, std::optional<float> volume,
+                            std::optional<bool> muted) override
+    {
+        return m_delegate ? m_delegate->cinematic_audio_control(operation, expected, volume, muted)
+                          : PresentationRuntimePort::cinematic_audio_control(operation, expected,
+                                                                             volume, muted);
+    }
+    [[nodiscard]] std::vector<core::CinematicPlaybackTerminal> take_cinematic_terminals() override
+    {
+        return m_delegate ? m_delegate->take_cinematic_terminals()
+                          : std::vector<core::CinematicPlaybackTerminal>{};
+    }
+    void detach_operation_completion(core::PresentationOperationId operation) noexcept override
+    {
+        if (m_delegate)
+            m_delegate->detach_operation_completion(operation);
     }
     [[nodiscard]] bool composition_signal_deliveries_pending() const noexcept override
     {
@@ -422,6 +462,16 @@ private:
     };
     using StagedCursor = std::variant<CursorName, CursorImage>;
     using StagedOperation = std::variant<core::PresentationOperation, core::AudioOperation>;
+
+    [[nodiscard]] bool operation_staged(core::PresentationOperationId operation) const noexcept
+    {
+        return std::ranges::any_of(m_operations, [&](const StagedOperation& staged) {
+            const auto* presentation = std::get_if<core::PresentationOperation>(&staged);
+            return presentation &&
+                   std::visit([&](const auto& value) { return value.common.id == operation; },
+                              *presentation);
+        });
+    }
 
     GameHost& m_host;
     runtime::PresentationRuntimePort* m_delegate = nullptr;

@@ -1337,6 +1337,75 @@ TEST_CASE("Audio Filter save V1 preserves declaring and target owners and reject
     CHECK_FALSE(decode_save_state(project, malformed, "duplicate-audio-filter.json"));
 }
 
+TEST_CASE("Active cinematic save V1 round-trips playback and rejects incomplete or invalid records")
+{
+    const auto project = load_fixture("scene-program.json", [](jsoncons::json& document) {
+        document["resources"]["assets"].push_back(
+            jsoncons::json::object({{"id", "intro-video"},
+                                    {"kind", "video"},
+                                    {"path", "assets/video/intro.mp4"},
+                                    {"aliases", jsoncons::json::array()},
+                                    {"cinematic", true}}));
+    });
+    auto state = make_state(project);
+    auto saved = make_save_state(project, state);
+    REQUIRE(saved);
+    auto empty_wire = encode_save_state(project, saved.value());
+    REQUIRE(empty_wire);
+    CHECK(empty_wire.value()["presentation"]["cinematics"] == jsoncons::json::array());
+
+    SavedCinematic movie{.owner = SavedSessionPresentationOwner{},
+                         .video = id<AssetId>("intro-video"),
+                         .audio_source = compiled::CinematicAudioSource::External,
+                         .audio_asset = id<AssetId>("audio-voice"),
+                         .background_audio_mix = compiled::CinematicBackgroundAudioMix::Duck,
+                         .volume = 0.5,
+                         .muted = true};
+    movie.playback.transport = {120.0, 1.5,  true,
+                                false, true, noveltea::StageMotionRange{100, 900}};
+    movie.playback.loop_count = 4;
+    auto value = saved.value();
+    value.cinematics.push_back(movie);
+    auto encoded = encode_save_state(project, value);
+    REQUIRE(encoded);
+    auto decoded = decode_save_state(project, encoded.value(), "cinematic-save.json");
+    REQUIRE(decoded);
+    auto reencoded = encode_save_state(project, decoded.value());
+    REQUIRE(reencoded);
+    CHECK(reencoded.value() == encoded.value());
+
+    auto restored = test_support::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    REQUIRE(restored.value().cinematics().size() == 1);
+    const auto& live = restored.value().cinematics().front();
+    CHECK_FALSE(live.operation);
+    CHECK(live.owner == PresentationOwner{restored.value().session_presentation_owner()});
+    CHECK(live.playback == movie.playback);
+
+    const auto& row = encoded.value()["presentation"]["cinematics"][0];
+    for (const auto& member : row.object_range()) {
+        INFO(member.key());
+        auto malformed = encoded.value();
+        malformed["presentation"]["cinematics"][0].erase(member.key());
+        CHECK_FALSE(decode_save_state_wire(malformed, "missing-cinematic-field.json"));
+    }
+    const auto rejects = [&](const std::function<void(jsoncons::json&)>& change) {
+        auto malformed = encoded.value();
+        change(malformed["presentation"]["cinematics"][0]);
+        CHECK_FALSE(decode_save_state(project, malformed, "invalid-cinematic.json"));
+    };
+    auto missing = encoded.value();
+    missing["presentation"].erase("cinematics");
+    CHECK_FALSE(decode_save_state_wire(missing, "missing-cinematics.json"));
+    rejects([](auto& record) { record["identity"] = 1; });
+    rejects([](auto& record) { record["video"] = "audio-voice"; });
+    rejects([](auto& record) { record["audioAsset"] = nullptr; });
+    rejects([](auto& record) { record["volume"] = 1.5; });
+    rejects([](auto& record) { record["playback"]["speed"] = 0.0; });
+    rejects([](auto& record) { record["playback"]["timeMs"] = 801.0; });
+    rejects([](auto& record) { record["playback"]["stopped"] = true; });
+}
+
 TEST_CASE("actor idle selection persists while loop phase remains backend local")
 {
     const auto project = load_fixture("scene-program.json", [](jsoncons::json& document) {

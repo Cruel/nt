@@ -161,6 +161,22 @@ describe('SceneEditor', () => {
       { id: 'later-movie', label: 'Later Movie', videoAssetId: 'video' },
     ]);
   });
+  it('keeps Play Video blocking by default and authors asynchronous playback (#891)', async () => {
+    const project = createAuthoringProject();
+    const data = defaultSceneData('Opening');
+    data.events = [defaultSceneStep('play-video', 'Movie behind dialogue')];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    const read = () => useProjectStore.getState().admittedProject!.scenes.opening!.data.events[0]!;
+    expect(read()).toMatchObject({ type: 'play-video', waitForCompletion: true });
+    const toggle = screen.getByRole('switch', { name: 'Wait for completion' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(read()).toMatchObject({ waitForCompletion: false }));
+    await act(async () => expect((await projectEdits.undo()).ok).toBe(true));
+    expect(read()).toMatchObject({ waitForCompletion: true });
+  });
   it('authors Model playback with a qualified occurrence and removes stale action fields through native history', async () => {
     const project = createAuthoringProject();
     const data = defaultSceneData('Opening');

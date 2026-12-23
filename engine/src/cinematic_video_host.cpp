@@ -207,6 +207,15 @@ core::CinematicPlaybackStatus CinematicVideoPlaybackHost::status_of(const Instan
     };
 }
 
+std::vector<core::CinematicPlaybackStatus> CinematicVideoPlaybackHost::playback_statuses() const
+{
+    std::vector<core::CinematicPlaybackStatus> statuses;
+    statuses.reserve(m_instances.size());
+    for (const auto& instance : m_instances)
+        statuses.push_back(status_of(instance));
+    return statuses;
+}
+
 void CinematicVideoPlaybackHost::record_terminal(const Instance& instance,
                                                  PlaybackWaitOutcomeKind outcome,
                                                  std::optional<core::Diagnostic> failure)
@@ -566,13 +575,37 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
                                               "Unable to create cinematic video stream."));
     }
 
-    m_runtime_audio.set_cinematic_audio_mix(effect->id, effect->background_audio_mix);
+    core::CinematicPlaybackConfig config{
+        .duration_ms = *duration_ms,
+        .audio_duration_ms = audio_duration_ms,
+        .has_audio = audio_lease.has_value(),
+        .speed = 1.0,
+        .muted = effect->muted,
+        .markers = {},
+    };
+    for (const auto& marker :
+         context.package->project().resolve_video_markers(effect->video, context.locale))
+        config.markers.push_back({marker.id, marker.time_ms});
+    core::CinematicPlaybackController controller(std::move(config));
+    if (effect->restored && !controller.restore(*effect->restored)) {
+        return fail_operation(
+            cinematic_error("presentation.cinematic_restore_failed",
+                            "Saved playback does not fit the prepared media for Video Asset '" +
+                                physical_video.text() + "'."));
+    }
+    const bool background_mix_active =
+        effect->background_audio_mix != core::compiled::CinematicBackgroundAudioMix::Continue &&
+        !controller.stopped();
+    if (background_mix_active)
+        m_runtime_audio.set_cinematic_audio_mix(effect->id, effect->background_audio_mix);
 
     const float initial_volume = static_cast<float>(std::clamp(effect->volume, 0.0, 1.0));
     const float applied_volume = effect->muted ? 0.0F : initial_volume;
     std::optional<AudioTrackId> track_id;
     const bool autoplay_blocked =
         audio_lease.has_value() && !effect->muted && m_audio.audio_output_suspended();
+    // A restored soundtrack is sought before it becomes audible, so it never starts from 0.
+    const bool start_paused = autoplay_blocked || effect->muted || effect->restored.has_value();
     if (audio_lease) {
         track_id = cinematic_track_id(effect->id);
         const AudioTrackDesc desc{.track_id = *track_id,
@@ -581,7 +614,7 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
                                   .pan = 0.0f,
                                   .loop = false,
                                   .start_normalized_position = std::nullopt,
-                                  .start_paused = autoplay_blocked || effect->muted};
+                                  .start_paused = start_paused};
         if (!m_audio.play_track(*track_id, *audio_lease, desc)) {
             m_runtime_audio.remove_cinematic_audio_mix(effect->id);
             return fail_operation(
@@ -629,8 +662,7 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         if (const auto* sub_entry = find_localized_sub(context.locale)) {
             const auto sub_text = m_assets.read_text("project:/" + sub_entry->path);
             if (!sub_text) {
-                if (effect->background_audio_mix !=
-                    core::compiled::CinematicBackgroundAudioMix::Continue)
+                if (background_mix_active)
                     m_runtime_audio.remove_cinematic_audio_mix(effect->id);
                 if (track_id)
                     m_audio.stop_track(*track_id);
@@ -640,8 +672,7 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
             }
             auto decoded = core::decode_prepared_subtitles_json(*sub_text.value, sub_entry->path);
             if (!decoded) {
-                if (effect->background_audio_mix !=
-                    core::compiled::CinematicBackgroundAudioMix::Continue)
+                if (background_mix_active)
                     m_runtime_audio.remove_cinematic_audio_mix(effect->id);
                 if (track_id)
                     m_audio.stop_track(*track_id);
@@ -653,19 +684,6 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
             subtitle_track = std::move(decoded.value());
         }
     }
-
-    core::CinematicPlaybackConfig config{
-        .duration_ms = *duration_ms,
-        .audio_duration_ms = audio_duration_ms,
-        .has_audio = audio_lease.has_value(),
-        .speed = 1.0,
-        .muted = effect->muted,
-        .markers = {},
-    };
-
-    for (const auto& marker :
-         context.package->project().resolve_video_markers(effect->video, context.locale))
-        config.markers.push_back({marker.id, marker.time_ms});
 
     std::vector<std::uint64_t> frame_durations_ms;
     frame_durations_ms.reserve(resolved_motion->frames.size());
@@ -684,7 +702,7 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         .presentation = effect->presentation,
         .skippable = finite->common.skippable,
         .identity = effect->identity ? effect->identity : std::make_shared<PlaybackIdentity>(),
-        .controller = core::CinematicPlaybackController(std::move(config)),
+        .controller = std::move(controller),
         .stream = std::move(stream),
         .frame_durations_ms = std::move(frame_durations_ms),
         .frame_addressable = frame_addressable,
@@ -699,17 +717,20 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
         .pending_seek_generation = 0,
         .volume = initial_volume,
         .applied_audio_volume = applied_volume,
-        .audio_paused = autoplay_blocked || effect->muted,
+        .audio_paused = start_paused,
         .audio_muted = effect->muted,
         .audio_stopped = false,
-        .background_mix_active =
-            effect->background_audio_mix != core::compiled::CinematicBackgroundAudioMix::Continue,
+        .background_mix_active = background_mix_active,
         .subtitle_locale = std::move(subtitle_locale),
         .subtitle_track = std::move(subtitle_track),
     };
     instance.alpha_mask = instance.stream->alpha_mask();
-    for (const auto& initial_control : effect->initial_controls)
-        (void)apply_control_to_instance(instance, initial_control);
+    if (effect->restored) {
+        resample_instance_frame(instance);
+    } else {
+        for (const auto& initial_control : effect->initial_controls)
+            (void)apply_control_to_instance(instance, initial_control);
+    }
     m_instances.push_back(std::move(instance));
     m_acknowledgements.push_back({delivery.metadata.operation, delivery.metadata.sequence,
                                   delivery.metadata.owner, core::BackendOperationRunning{}});
@@ -757,8 +778,11 @@ void CinematicVideoPlaybackHost::advance(double gameplay_dt_ms, bool gameplay_pa
                     instance.audio_stopped = true;
                 }
             } else {
+                // Only a seek restarts an ended soundtrack; one shorter than the picture stays
+                // silent.
                 if ((instance.audio_stopped || !m_audio.track_active(*instance.audio_track)) &&
-                    !directive.audio_should_pause && instance.audio_lease) {
+                    directive.seek_audio_ms && !directive.audio_should_pause &&
+                    instance.audio_lease) {
                     const float desired_volume =
                         directive.audio_should_mute ? 0.0F : instance.volume;
                     const AudioTrackDesc desc{.track_id = *instance.audio_track,

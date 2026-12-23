@@ -1,6 +1,7 @@
 #include "noveltea/core/deferred_video.hpp"
 #include "noveltea/runtime/running_game.hpp"
 
+#include <algorithm>
 #include <type_traits>
 #include <utility>
 
@@ -512,7 +513,11 @@ RunningGame::prepare_load_candidate(core::TypedSaveSlotId slot, ScriptInvocation
         return core::Result<std::unique_ptr<RuntimeSessionCandidate>, core::Diagnostics>::failure(
             std::move(session).error());
     auto initial = (*session.value_if())->publish_initial_state();
-    if (!initial.diagnostics.empty() || initial.disposition == RuntimeInputDisposition::Failed ||
+    // Warnings, such as a movie whose media is gone, must not make a save unloadable.
+    const bool has_error = std::ranges::any_of(initial.diagnostics, [](const auto& diagnostic) {
+        return diagnostic.severity >= core::ErrorSeverity::Error;
+    });
+    if (has_error || initial.disposition == RuntimeInputDisposition::Failed ||
         !initial.publication) {
         auto diagnostics = std::move(initial.diagnostics);
         if (diagnostics.empty()) {

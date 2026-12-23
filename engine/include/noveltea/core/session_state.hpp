@@ -178,6 +178,7 @@ protected:
     StageFeatureState m_stage_features;
     StageMotionState m_stage_motion;
     ControlledStagePlaybackState m_controlled_playback;
+    std::vector<ActiveCinematic> m_cinematics;
     ModelMotionPhaseState m_model_motion_phases;
     ModelPlaybackState m_model_playback;
     CompositionDesiredInputs m_stage_composition_inputs;
@@ -409,6 +410,10 @@ public:
     [[nodiscard]] const ControlledStagePlaybackState& controlled_playback() const noexcept
     {
         return m_controlled_playback;
+    }
+    [[nodiscard]] const std::vector<ActiveCinematic>& cinematics() const noexcept
+    {
+        return m_cinematics;
     }
     void control_stage_playback(const StageNodeKey& key, const StageMotionPosition& position)
     {

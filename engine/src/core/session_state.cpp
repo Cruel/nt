@@ -1275,6 +1275,7 @@ SessionState::validate_presentation_owner(const CompiledProject& project,
 
 void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) noexcept
 {
+    std::erase_if(m_cinematics, [&owner](const auto& value) { return value.owner == owner; });
     std::erase_if(m_desired_mounted_stages,
                   [&owner](const auto& mount) { return mount.key.owner == owner; });
     std::erase_if(m_stage_desired,

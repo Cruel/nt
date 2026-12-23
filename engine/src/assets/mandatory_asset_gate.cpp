@@ -1447,7 +1447,9 @@ struct MandatoryAssetGate::Impl {
     std::optional<core::RuntimePresentationSnapshot> latest_snapshot;
     std::vector<core::AssetId> deferred_videos;
     std::uint64_t deferred_video_wait_generation = 0;
-    std::optional<core::PresentationOperation> pending_deferred_operation;
+    // Every video operation admitted with the candidate. Preparing a deferred video restarts the
+    // group, which must then regain all of them; Load and Rollback can admit several at once.
+    std::vector<core::PresentationOperation> candidate_video_operations;
     bool transaction_active = false;
 };
 
@@ -1943,7 +1945,7 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
                                       : nullptr;
         if (!prepared && !placeholder) {
             if (m_impl->package->allow_deferred_videos()) {
-                m_impl->pending_deferred_operation = operation;
+                m_impl->candidate_video_operations.push_back(operation);
                 m_impl->snapshot_revision = m_impl->latest_snapshot->revision;
                 m_impl->pending_snapshot = *m_impl->latest_snapshot;
                 if (std::ranges::find(m_impl->deferred_videos, physical) ==
@@ -1957,6 +1959,7 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
                 "presentation.cinematic_playback_failed",
                 "Prepared cinematic media is missing for Video Asset '" + physical.text() + "'.")});
         }
+        m_impl->candidate_video_operations.push_back(operation);
         const auto resolved_motion = prepared
                                          ? core::resolve_prepared_video_motion(*prepared)
                                          : core::resolve_placeholder_video_motion(*placeholder);
@@ -2061,7 +2064,7 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
             std::move(operation_dependencies.diagnostics));
 
     if (!operation_dependencies.deferred_videos.empty()) {
-        m_impl->pending_deferred_operation = operation;
+        m_impl->candidate_video_operations.push_back(operation);
         m_impl->snapshot_revision = m_impl->latest_snapshot->revision;
         m_impl->pending_snapshot = *m_impl->latest_snapshot;
         for (const auto& id : operation_dependencies.deferred_videos) {
@@ -2397,9 +2400,9 @@ void MandatoryAssetGate::rollback_candidate_on_owner() noexcept
     m_impl->snapshot_revision.reset();
     m_impl->pending_snapshot.reset();
     m_impl->cold_predecessor.reset();
-    if (!m_impl->deferred_videos.empty() || m_impl->pending_deferred_operation.has_value()) {
+    m_impl->candidate_video_operations.clear();
+    if (!m_impl->deferred_videos.empty()) {
         m_impl->deferred_videos.clear();
-        m_impl->pending_deferred_operation.reset();
         ++m_impl->deferred_video_wait_generation;
     }
 }
@@ -2461,8 +2464,7 @@ core::DiagnosticResult<void> MandatoryAssetGate::notify_prepared_video_installed
     if (m_impl->deferred_videos.empty() && m_impl->pending_snapshot) {
         const auto snapshot = *m_impl->pending_snapshot;
         const auto predecessor = m_impl->cold_predecessor;
-        auto pending_video_op = std::move(m_impl->pending_deferred_operation);
-        m_impl->pending_deferred_operation.reset();
+        const auto pending_video_ops = std::exchange(m_impl->candidate_video_operations, {});
         m_impl->pending_snapshot.reset();
         m_impl->snapshot_revision.reset();
         m_impl->cold_predecessor.reset();
@@ -2470,8 +2472,8 @@ core::DiagnosticResult<void> MandatoryAssetGate::notify_prepared_video_installed
         if (started.disposition == MandatoryAssetGateDisposition::Failed &&
             !started.diagnostics.empty())
             return core::DiagnosticResult<void>::failure(started.diagnostics.front());
-        if (pending_video_op) {
-            auto included = include_presentation_operation_on_owner(*pending_video_op, now);
+        for (const auto& pending_video_op : pending_video_ops) {
+            auto included = include_presentation_operation_on_owner(pending_video_op, now);
             if (!included && !included.error().empty())
                 return core::DiagnosticResult<void>::failure(included.error().front());
         }

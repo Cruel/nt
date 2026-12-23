@@ -209,6 +209,8 @@ private:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile(const core::RuntimePresentationSnapshot& snapshot) override;
     [[nodiscard]] core::Result<void, core::Diagnostics> commit_pending_mandatory_snapshot();
+    [[nodiscard]] bool
+    include_undelivered_cinematic_media(core::PresentationSnapshotRevision revision);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     realize(const core::CoordinatedOperationDelivery& delivery) override;
     void reset(core::PresentationCancellationReason reason) override;
@@ -240,6 +242,9 @@ private:
             pending_composition_markers;
     };
     std::unique_ptr<RetainedReplacement> m_retained_replacement;
+    // The rejected candidate displaced the predecessor's movie media, so it must be leased again
+    // before those movies are redelivered.
+    bool m_readmit_cinematic_media = false;
     std::vector<core::BackendOperationAcknowledgement> m_backend_facts;
     std::vector<RuntimeStageMotionMarker> m_deferred_motion_markers;
     std::map<std::pair<core::PresentationOperationId, std::size_t>, core::MountedCompositionSignal>

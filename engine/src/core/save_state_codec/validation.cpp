@@ -1617,6 +1617,35 @@ bool valid_desired_audio_record(const CompiledProject& project, const SaveState&
            compiled::valid_audio_loop_override(audio.loop_range);
 }
 
+bool valid_cinematic_record(const CompiledProject& project, const SaveState& save,
+                            const SavedCinematic& cinematic) noexcept
+{
+    const auto* video = project.find_asset(cinematic.video);
+    const auto* audio =
+        cinematic.audio_asset ? project.find_asset(*cinematic.audio_asset) : nullptr;
+    const bool external = cinematic.audio_source == compiled::CinematicAudioSource::External;
+    if (!valid_saved_owner(project, save, cinematic.owner) || !video ||
+        video->kind != compiled::AssetKind::Video ||
+        external != cinematic.audio_asset.has_value() ||
+        (external && (!audio || audio->kind != compiled::AssetKind::Audio)) ||
+        !std::isfinite(cinematic.volume) || cinematic.volume < 0.0 || cinematic.volume > 1.0 ||
+        (cinematic.presentation.target_rect &&
+         !valid_cinematic_target_rect(*cinematic.presentation.target_rect)) ||
+        !valid_cinematic_playback_state(cinematic.playback))
+        return false;
+    if (!cinematic.source_event)
+        return true;
+    const auto& source = *cinematic.source_event;
+    const auto* frame = saved_frame(save, source.invocation);
+    const auto* invocation = frame ? std::get_if<SavedSceneFrame>(frame) : nullptr;
+    const auto* scene = project.find_scene(source.scene);
+    return invocation && invocation->scene == source.scene && scene &&
+           std::ranges::any_of(scene->program.instructions, [&](const auto& instruction) {
+               const auto* play = std::get_if<compiled::PlayVideoInstruction>(&instruction);
+               return play && play->id == source.event;
+           });
+}
+
 bool valid_captured_message(const CompiledProject& project,
                             const std::optional<CapturedMessageOccurrence>& occurrence) noexcept
 {
@@ -2586,6 +2615,10 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
             error("save_codec.invalid_presentation_record",
                   "Controlled playback has an invalid owner, motion, position or policy.");
     }
+    for (const auto& cinematic : save.cinematics)
+        if (!valid_cinematic_record(project, save, cinematic))
+            error("save_codec.invalid_presentation_record",
+                  "Cinematic has an invalid owner, media, playback state or Scene Event.");
     for (const auto& [key, patch] : save.stage_lights) {
         const auto light = saved_attachment.operator()<Light>(key);
         if (!valid_saved_stage_key(project, save, key) || !light || patch == LightOverride{} ||

@@ -116,6 +116,10 @@ placing a looping visual never unexpectedly starts an audio track:
     failure; `reset()` restores gains immediately.
   - **Checkpoints & failure recovery:** Blocking `play-video` holds a `CausalBarrier` (deferring
     saves until the next checkpoint boundary; restoring the prior checkpoint replays the cinematic).
+    With `waitForCompletion: false` (Lua `wait = false`) the movie plays behind dialogue, saves work
+    normally, and Load or Rollback resumes it with its position, range, speed, loop, volume, mute,
+    placement, and subtitles. Lua handles and `:on` callbacks are not saved: call
+    `noveltea.presentation.video_playback(...)` and register them again after a restore.
     Missing media or decode/audio failures emit a `Warning` diagnostic and resolve cleanly without
     stranding Flow.
   - **Scope note:** Only the shipped silent placement, explicit Stage playback, and synchronized

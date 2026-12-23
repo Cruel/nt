@@ -969,6 +969,19 @@ void PresentationCoordinator::clear_session()
     m_reconciled_revision.reset();
 }
 
+void PresentationCoordinator::retain_cinematic_playback(const CinematicPlaybackStatus& status)
+{
+    auto* record = find(status.operation);
+    auto* finite = record ? std::get_if<FinitePresentationOperation>(&record->operation) : nullptr;
+    auto* cinematic = finite ? std::get_if<CinematicVideoFiniteEffect>(&finite->effect) : nullptr;
+    if (!cinematic)
+        return;
+    cinematic->volume = static_cast<double>(status.volume);
+    cinematic->muted = status.muted;
+    cinematic->restored =
+        CinematicPlaybackState{status.position.snapshot(), status.position.loop_count};
+}
+
 void PresentationCoordinator::invalidate_visual_realizations() noexcept
 {
     m_reconciled_revision.reset();

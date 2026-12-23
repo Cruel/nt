@@ -1063,6 +1063,9 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
             started.disposition == assets::MandatoryAssetGateDisposition::Canceled) {
             return core::Result<void, core::Diagnostics>::failure(std::move(started.diagnostics));
         }
+        if (std::exchange(m_readmit_cinematic_media, false) &&
+            include_undelivered_cinematic_media(snapshot.revision))
+            started = m_mandatory_asset_gate->poll_on_owner();
         m_pending_mandatory_snapshot = snapshot;
         m_pending_snapshot_operation = m_reconciling_operation;
         if (m_pending_snapshot_operation ||
@@ -1094,6 +1097,35 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
     if (m_cinematic_host)
         m_cinematic_host->cancel_inactive_owners(snapshot.active_audio_owners);
     return core::Result<void, core::Diagnostics>::success();
+}
+
+bool RuntimePresentationBridge::include_undelivered_cinematic_media(
+    core::PresentationSnapshotRevision revision)
+{
+    bool included = false;
+    for (const auto& lifecycle : m_coordinator.lifecycles()) {
+        const auto* id = std::get_if<core::PresentationOperationId>(&lifecycle.metadata.operation);
+        const auto delivery = id ? m_coordinator.pending_finite_delivery(*id) : std::nullopt;
+        const auto* finite =
+            delivery ? std::get_if<core::FinitePresentationOperation>(&delivery->operation)
+                     : nullptr;
+        const auto* cinematic =
+            finite ? std::get_if<core::CinematicVideoFiniteEffect>(&finite->effect) : nullptr;
+        if (!cinematic)
+            continue;
+        auto common = finite->common;
+        common.revisions.target = revision;
+        // Unavailable media still reports through this operation's own delivery.
+        if (m_mandatory_asset_gate->include_presentation_operation_on_owner(
+                core::PlayVideoOperation{.common = common,
+                                         .owner = cinematic->owner,
+                                         .video = cinematic->video,
+                                         .audio_source = cinematic->audio_source,
+                                         .audio_asset = cinematic->audio_asset,
+                                         .completion = std::nullopt}))
+            included = true;
+    }
+    return included;
 }
 
 core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_mandatory_snapshot()
@@ -1257,6 +1289,7 @@ void RuntimePresentationBridge::terminate(core::PresentationCancellationReason r
     m_backend_facts.clear();
     m_held_audio_replay_facts.clear();
     m_audio_replay = false;
+    m_readmit_cinematic_media = false;
     m_deferred_motion_markers.clear();
     m_pending_composition_markers.clear();
 }
@@ -1265,6 +1298,10 @@ void RuntimePresentationBridge::begin_replacement(core::PresentationCancellation
 {
     if (m_retained_replacement)
         return;
+    // A rejected replacement restarts these from the retained coordinator.
+    if (m_cinematic_host)
+        for (const auto& status : m_cinematic_host->playback_statuses())
+            m_coordinator.retain_cinematic_playback(status);
     m_retained_replacement = std::make_unique<RetainedReplacement>(RetainedReplacement{
         std::move(m_coordinator), std::move(m_backend_facts), m_audio_replay,
         std::move(m_held_audio_replay_facts), m_active_text_operation, m_active_text_phase,
@@ -1285,6 +1322,7 @@ void RuntimePresentationBridge::finish_replacement(bool admitted) noexcept
         // delivering any already-realized predecessor audio a second time.
         m_coordinator = std::move(m_retained_replacement->coordinator);
         m_coordinator.invalidate_visual_realizations();
+        m_readmit_cinematic_media = m_mandatory_asset_gate != nullptr;
         m_backend_facts = std::move(m_retained_replacement->facts);
         m_audio_replay = m_retained_replacement->audio_replay;
         m_held_audio_replay_facts = std::move(m_retained_replacement->held_audio_replay_facts);

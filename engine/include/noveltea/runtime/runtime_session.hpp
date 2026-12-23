@@ -503,6 +503,12 @@ private:
                                        const core::SceneStepId& event) const noexcept;
     void record_scene_event_presentation_operation(core::PresentationOperationId operation);
     void prune_scene_event_presentation_operations();
+    void record_active_cinematic(const core::PlayVideoOperation& operation);
+    void sample_active_cinematics();
+    // Starts restored cinematics as fresh operations. Media that is no longer available drops
+    // its cinematic with a warning instead of stranding the restored Flow.
+    void admit_restored_cinematics(const core::PresentationRevisionBinding& revisions,
+                                   core::Diagnostics& diagnostics);
     void assert_owner_thread() const noexcept;
 
     [[nodiscard]] core::Result<void, core::Diagnostics>

@@ -67,7 +67,8 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
   the active clip range when prepared frame count is available.
 - **Looping:** `set_loop(enabled)` wraps seamlessly at the end of the active clip range without
   completing the cinematic, increments `loop_count`, seeks the synchronized audio voice back to the
-  loop start, and resets per-iteration marker state so markers fire once per iteration.
+  loop start, and resets per-iteration marker state so markers fire once per iteration. Audio
+  shorter than the picture stays silent until the wrap returns to a position it covers.
 - **Speed bounds (`(0, 64]`):** Positive finite speeds up to `64×` are accepted; non-positive,
   non-finite, or `> 64×` values are rejected without mutating state. Outside `1.0×` speed,
   cinematic audio is muted and paused to avoid pitch distortion, and the visual playhead advances
@@ -191,12 +192,49 @@ Synchronization is owned by backend-neutral `noveltea::core::CinematicPlaybackCo
 - **Owner lifetime & audio restoration:** Ending the owning Scene Invocation cancels active
   cinematic playback immediately and restores underlying Stage presentation and prior Music and
   Ambience playback/levels. Completion and playback failure restore them identically.
-- **Deferred Save & Checkpoints:** Blocking `PlayVideoOperation` holds
-  `CheckpointClass::CausalBarrier`, deferring save requests through blocking playback until the
-  next `Checkpoint Boundary`. Restoring the preceding checkpoint starts the movie again cleanly.
+- **Checkpoints:** See [Save, Load, and Rollback](#save-load-and-rollback-891).
 - **Failure recovery:** Missing prepared media, mandatory asset load failures, video decode errors,
   or audio start failures surface a `Warning` diagnostic and resolve the awaiting Scene or Lua
   caller safely without stranding Flow or faulting the `RuntimeSession`.
+
+## Save, Load, and Rollback (`#891`)
+
+`waitForCompletion` (Scene) or `wait` (Lua) decides how a cinematic interacts with checkpoints.
+
+| | Blocking (default) | Asynchronous |
+| --- | --- | --- |
+| Checkpoint class | `CausalBarrier` | `Disposable` |
+| Manual save during playback | Writes the checkpoint retained before the movie | Writes the latest checkpoint, movie included |
+| Autosave during playback | Deferred to the next `Checkpoint Boundary` | Written as usual |
+| Load or Rollback | Restores the preceding checkpoint; the movie starts again | Continues the movie where the checkpoint recorded it |
+
+- **Quitting during a Deferred Save:** The deferred request lives only in memory. If the player
+  quits before the blocking cinematic ends, nothing is written for it, and the slot keeps whatever
+  it held before. The next Load restores that earlier checkpoint and the movie starts again.
+- **What is saved:** `save-file` v1 stores each live asynchronous cinematic in
+  `presentation.cinematics`, in stacking order: logical owner, Video Asset, audio source and external
+  Audio Asset, background mix, placement (`presentation`), volume, mute, transport (`timeMs` relative
+  to the clip range, `speed`, `paused`, `stopped`, `loop`, `range`), `loopCount`, and the Play Video
+  Event that started it (`sourceEvent`). Assets are logical IDs, so picture, dub and subtitles are
+  resolved again for the active locales. The active cue is not stored; it follows from the position.
+- **What is never saved:** operation and playback identities, decoder or audio-voice state, waits on
+  the VM, `VideoPlaybackHandle` values, and `:on` callbacks. After Load or Rollback, Lua must resolve
+  the movie again with `noveltea.presentation.video_playback(...)` and register its callbacks again.
+  Handles from before the restore are stale.
+- **Position freshness:** Starting, ending or controlling a movie refreshes the retained checkpoint
+  in the same transaction. Position and loop count alone refresh it at most once per second, so a
+  restored movie can resume up to about one second before the moment of saving.
+- **Restore behavior:** `CinematicPlaybackController::restore` applies the transport before the first
+  frame is shown. Audio starts paused and is sought to the picture before it becomes audible. Markers
+  at or before the restored position count as already emitted, so their callbacks do not repeat.
+  Later `video-playback` and playback `wait` Events in the same Scene Invocation still find the movie
+  through its `sourceEvent`.
+- **Media changes:** If the resolved picture is shorter than the saved range, the range ends at the
+  picture's end. A movie whose media is unavailable is dropped with the `Warning`
+  `presentation.cinematic_restore_unavailable`, and the Load or Rollback still succeeds.
+- **Rejected Load or Rollback:** The live movie resumes from where it was playing.
+- **Finished movies** leave the session state and are not restored. A stopped movie is still live and
+  is restored stopped.
 
 ## Subtitles (`#889`)
 

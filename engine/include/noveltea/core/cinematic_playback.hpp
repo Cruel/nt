@@ -83,6 +83,16 @@ struct CinematicMarker {
     bool operator==(const CinematicMarker&) const = default;
 };
 
+// Logical playback restored by Save, Load and Rollback. The transport time is relative to the
+// active range. Picture, audio and subtitle cues are derived from it in the current locale.
+struct CinematicPlaybackState {
+    ControlledStagePlayback transport{0.0, 1.0, false, false, false, std::nullopt};
+    std::uint64_t loop_count = 0;
+    bool operator==(const CinematicPlaybackState&) const = default;
+};
+
+[[nodiscard]] bool valid_cinematic_playback_state(const CinematicPlaybackState& state) noexcept;
+
 struct CinematicPlaybackConfig {
     std::uint64_t duration_ms = 0;
     std::optional<std::uint64_t> audio_duration_ms = std::nullopt;
@@ -182,6 +192,9 @@ public:
     void set_loop(bool loop) noexcept;
     [[nodiscard]] bool set_speed(double speed) noexcept;
     [[nodiscard]] bool set_range(std::uint32_t start_ms, std::uint32_t end_ms) noexcept;
+    // Reconstructs logical playback on a fresh controller. Markers at or before the restored
+    // position count as already emitted. Fails when the range starts beyond this media.
+    [[nodiscard]] bool restore(const CinematicPlaybackState& state) noexcept;
     void seek(double target_ms) noexcept;
     [[nodiscard]] bool seek_clip(double clip_ms) noexcept;
     void mark_audio_seek_settled() noexcept;

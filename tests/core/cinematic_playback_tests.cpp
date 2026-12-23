@@ -428,4 +428,96 @@ TEST_CASE("cinematic controller supports transport, clip-relative range, loop wr
     CHECK(d.position_ms == Catch::Approx(250.0));
 }
 
+TEST_CASE("cinematic controller restores saved playback without replaying markers (#891)",
+          "[cinematic][controls]")
+{
+    const auto saved = [](double time_ms) {
+        CinematicPlaybackState state;
+        state.transport.time_ms = time_ms;
+        return state;
+    };
+
+    SECTION("position, range, speed, loop count and pause return together")
+    {
+        CinematicPlaybackController controller(make_config(1000, true, 1000));
+        auto state = saved(150.0);
+        state.transport.range = StageMotionRange{200, 700};
+        state.transport.speed = 0.5;
+        state.transport.loop = true;
+        state.transport.paused = true;
+        state.loop_count = 3;
+        REQUIRE(controller.restore(state));
+        auto d = controller.advance(100.0, {.active = true, .position_ms = 0.0});
+        CHECK(d.position_ms == Catch::Approx(350.0));
+        CHECK(d.audio_should_pause);
+        CHECK(d.crossed_markers.empty());
+        controller.resume();
+        // beat-1 (200) is behind the restored position; beat-2 (500) is still ahead.
+        std::vector<std::size_t> emitted;
+        for (int step = 0; step < 4; ++step) {
+            d = controller.advance(100.0, {.active = false});
+            emitted.insert(emitted.end(), d.crossed_markers.begin(), d.crossed_markers.end());
+        }
+        CHECK(d.position_ms == Catch::Approx(550.0));
+        CHECK(emitted == std::vector<std::size_t>{2});
+        CHECK(controller.loop_count() == 3);
+    }
+
+    SECTION("restored sound is sought to the picture before it is audible")
+    {
+        CinematicPlaybackController controller(make_config(1000, true, 1000));
+        REQUIRE(controller.restore(saved(400.0)));
+        const auto d = controller.advance(0.0, {.active = true, .position_ms = 0.0});
+        REQUIRE(d.seek_audio_ms);
+        CHECK(*d.seek_audio_ms == 400);
+        CHECK(d.position_ms == Catch::Approx(400.0));
+    }
+
+    SECTION("a shorter localized picture clamps the range and rejects one beyond it")
+    {
+        CinematicPlaybackController controller(make_config(500, false));
+        auto state = saved(450.0);
+        state.transport.range = StageMotionRange{200, 700};
+        REQUIRE(controller.restore(state));
+        CHECK(controller.advance(0.0, {}).position_ms == Catch::Approx(500.0));
+        state.transport.range = StageMotionRange{600, 700};
+        state.transport.time_ms = 10.0;
+        CHECK_FALSE(controller.restore(state));
+    }
+
+    SECTION("stopped playback stays stopped and malformed state is rejected")
+    {
+        CinematicPlaybackController controller(make_config(1000, false));
+        auto state = saved(0.0);
+        state.transport.stopped = state.transport.paused = true;
+        REQUIRE(controller.restore(state));
+        CHECK(controller.stopped());
+        CHECK(controller.advance(100.0, {}).position_ms == Catch::Approx(0.0));
+        state.transport.time_ms = 5.0;
+        CHECK_FALSE(controller.restore(state));
+        state = saved(10.0);
+        state.transport.speed = 0.0;
+        CHECK_FALSE(controller.restore(state));
+        CHECK_FALSE(controller.restore(saved(-1.0)));
+    }
+}
+
+TEST_CASE("a soundtrack shorter than its picture stays silent until the loop wraps",
+          "[cinematic][av-sync]")
+{
+    CinematicPlaybackController controller(make_config(1000, true, 600));
+    controller.set_loop(true);
+    auto d = controller.advance(550.0, {.active = true, .position_ms = 550.0});
+    CHECK_FALSE(d.audio_should_pause);
+    (void)controller.advance(100.0, {.active = false});
+    d = controller.advance(50.0, {.active = false});
+    CHECK(d.audio_should_pause);
+    CHECK_FALSE(d.seek_audio_ms);
+    d = controller.advance(350.0, {.active = false});
+    CHECK(d.position_ms == Catch::Approx(50.0));
+    CHECK_FALSE(d.audio_should_pause);
+    REQUIRE(d.seek_audio_ms);
+    CHECK(*d.seek_audio_ms == 50);
+}
+
 } // namespace noveltea::core::test

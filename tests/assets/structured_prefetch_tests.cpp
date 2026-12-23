@@ -1658,6 +1658,71 @@ TEST_CASE("Play waits only for the demanded localized video and cancels stale wa
     gate.clear_package_on_owner();
 }
 
+TEST_CASE("preparing a deferred video keeps every movie admitted with the same restore (#891)",
+          "[assets][mandatory-assets][video][cinematic]")
+{
+    PlannerFixture fixture;
+    MaterialDefinition material;
+    material.role = ShaderRole::Engine2D;
+    fixture.materials.definition = &material;
+    auto package = video_animation_collector_package(true);
+    assets::MandatoryAssetGate gate(fixture.manager);
+    // In Spanish "video-source" stays on its own prepared picture instead of the English variant.
+    REQUIRE(gate.bind_package_on_owner(package, "glsl-330",
+                                       fixture.manager.source_generation_on_owner(), "es"));
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(1);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+    auto initial = gate.take_ready_transaction_on_owner();
+    REQUIRE(initial);
+    REQUIRE(initial->commit_on_owner(false));
+
+    const auto committed = snapshot.revision;
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(2);
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    const auto prepared = id<core::AssetId>("video-source");
+    const auto deferred = id<core::AssetId>("video-en");
+    const auto movie = [&](std::uint64_t number, const core::AssetId& video) {
+        return core::PresentationOperation{core::PlayVideoOperation{
+            .common = {.id = core::PresentationOperationId::from_number(number),
+                       .duration = std::chrono::milliseconds{150},
+                       .skippable = true,
+                       .revisions = {committed, snapshot.revision}},
+            .owner = core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)},
+            .video = video}};
+    };
+    REQUIRE(gate.include_presentation_operation_on_owner(movie(7, prepared)));
+    REQUIRE(gate.include_presentation_operation_on_owner(movie(8, deferred)));
+    REQUIRE(gate.deferred_videos_on_owner() == std::vector{deferred});
+    fixture.run_until_idle();
+    CHECK(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Pending);
+
+    auto ready = video_animation_collector_package();
+    const auto* real = ready.prepared_media().find_video(deferred);
+    REQUIRE(real);
+    REQUIRE(package.install_prepared_video(*real));
+    REQUIRE(gate.notify_prepared_video_installed_on_owner(deferred));
+    CHECK(gate.deferred_videos_on_owner().empty());
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+    auto resumed = gate.take_ready_transaction_on_owner();
+    REQUIRE(resumed);
+    REQUIRE(resumed->commit_on_owner(false));
+    for (const auto& video : {prepared, deferred}) {
+        INFO(video.text());
+        const auto motion =
+            core::resolve_prepared_video_motion(*package.prepared_media().find_video(video));
+        REQUIRE(motion);
+        CHECK(fixture.manager.leased_texture_on_owner(
+            assets::prepared_video_texture_request(*motion, 0)));
+    }
+    gate.clear_package_on_owner();
+}
+
 TEST_CASE("placeholder video satisfies deferred gate with fallback texture and clears on real "
           "media install",
           "[assets][structured-prefetch][video][placeholder]")

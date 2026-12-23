@@ -457,6 +457,26 @@ struct SavedDesiredAudioFilter {
     bool operator==(const SavedDesiredAudioFilter&) const = default;
 };
 
+struct SavedCinematicSceneEvent {
+    SavedFlowFrameId invocation;
+    SceneId scene;
+    SceneStepId event;
+};
+
+struct SavedCinematic {
+    SavedPresentationOwner owner;
+    AssetId video;
+    compiled::CinematicAudioSource audio_source = compiled::CinematicAudioSource::Embedded;
+    std::optional<AssetId> audio_asset;
+    compiled::CinematicBackgroundAudioMix background_audio_mix =
+        compiled::CinematicBackgroundAudioMix::Pause;
+    CinematicPresentationOptions presentation;
+    double volume = 1.0;
+    bool muted = false;
+    CinematicPlaybackState playback;
+    std::optional<SavedCinematicSceneEvent> source_event;
+};
+
 struct SaveState {
     SaveStateMetadata metadata;
     std::chrono::milliseconds play_time{0};
@@ -502,6 +522,8 @@ struct SaveState {
     std::vector<SavedExecutionProvenance> execution_provenance;
     SavedStageLightState stage_lights = {};
     SavedControlledStagePlayback controlled_playback = {};
+    // Every live cinematic, in stacking order.
+    std::vector<SavedCinematic> cinematics = {};
 };
 
 [[nodiscard]] Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,

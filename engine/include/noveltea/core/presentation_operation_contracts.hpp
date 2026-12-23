@@ -310,7 +310,36 @@ struct PlayVideoOperation {
     std::optional<PresentationFlowCompletion> completion;
     std::shared_ptr<const PlaybackIdentity> identity = {};
     std::vector<StageMotionControl> initial_controls = {};
+    // Set when Save, Load or Rollback reconstructs this playback instead of starting it.
+    std::optional<CinematicPlaybackState> restored = std::nullopt;
     bool operator==(const PlayVideoOperation&) const = default;
+};
+
+// The Play Video Event that started a cinematic. Later Events in the same Scene invocation target
+// the playback through it.
+struct CinematicSceneEvent {
+    FlowFrameId invocation;
+    SceneId scene;
+    SceneStepId event;
+    bool operator==(const CinematicSceneEvent&) const = default;
+};
+
+// A live cinematic as logical session state. List order is stacking order.
+struct ActiveCinematic {
+    // Session-local and never serialized. Empty until a restored cinematic is readmitted.
+    std::optional<PresentationOperationId> operation;
+    PresentationOwner owner;
+    AssetId video;
+    compiled::CinematicAudioSource audio_source = compiled::CinematicAudioSource::Embedded;
+    std::optional<AssetId> audio_asset = std::nullopt;
+    compiled::CinematicBackgroundAudioMix background_audio_mix =
+        compiled::CinematicBackgroundAudioMix::Pause;
+    CinematicPresentationOptions presentation{};
+    double volume = 1.0;
+    bool muted = false;
+    CinematicPlaybackState playback{};
+    std::optional<CinematicSceneEvent> source_event = std::nullopt;
+    bool operator==(const ActiveCinematic&) const = default;
 };
 
 // Semantic requests produced by the instruction executor. These are lowered
@@ -424,6 +453,8 @@ struct CinematicVideoFiniteEffect {
     CinematicPresentationOptions presentation{};
     std::shared_ptr<const PlaybackIdentity> identity = {};
     std::vector<StageMotionControl> initial_controls = {};
+    // Set when Save, Load or Rollback reconstructs this playback instead of starting it.
+    std::optional<CinematicPlaybackState> restored = std::nullopt;
     bool operator==(const CinematicVideoFiniteEffect&) const = default;
 };
 

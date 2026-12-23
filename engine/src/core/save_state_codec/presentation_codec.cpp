@@ -2967,6 +2967,234 @@ std::optional<LightOverride> decode_light_override(Decoder& d, const jsoncons::j
     return result;
 }
 
+jsoncons::json encode_playback_transport(const ControlledStagePlayback& value)
+{
+    auto range = value.range ? jsoncons::json::object({{"startMs", value.range->start_ms},
+                                                       {"endMs", value.range->end_ms}})
+                             : jsoncons::json::null();
+    return jsoncons::json::object({{"timeMs", value.time_ms},
+                                   {"speed", value.speed},
+                                   {"paused", value.paused},
+                                   {"stopped", value.stopped},
+                                   {"loop", value.loop},
+                                   {"range", std::move(range)}});
+}
+
+std::optional<ControlledStagePlayback>
+decode_playback_transport(Decoder& d, const jsoncons::json& value, std::string_view pointer)
+{
+    if (!d.object(value, pointer, {"timeMs", "speed", "paused", "stopped", "loop", "range"}))
+        return std::nullopt;
+    const auto number = [&](std::string_view name) {
+        const auto* field = d.member(value, name, pointer);
+        return field ? d.finite_number(*field, child(pointer, name)) : std::nullopt;
+    };
+    const auto flag = [&](std::string_view name) {
+        const auto* field = d.member(value, name, pointer);
+        return field ? d.boolean(*field, child(pointer, name)) : std::nullopt;
+    };
+    auto time = number("timeMs"), speed = number("speed");
+    auto paused = flag("paused"), stopped = flag("stopped"), loop = flag("loop");
+    const auto* range = d.member(value, "range", pointer);
+    if (!time || !speed || !paused || !stopped || !loop || !range)
+        return std::nullopt;
+    ControlledStagePlayback state{*time, *speed, *paused, *stopped, *loop, {}};
+    if (!range->is_null()) {
+        const auto rp = child(pointer, "range");
+        if (!d.object(*range, rp, {"startMs", "endMs"}))
+            return std::nullopt;
+        const auto* start = d.member(*range, "startMs", rp);
+        const auto* end = d.member(*range, "endMs", rp);
+        if (!start || !end)
+            return std::nullopt;
+        auto from = d.unsigned_integer<std::uint32_t>(*start, child(rp, "startMs"));
+        auto to = d.unsigned_integer<std::uint32_t>(*end, child(rp, "endMs"));
+        if (!from || !to)
+            return std::nullopt;
+        state.range = StageMotionRange{*from, *to};
+    }
+    return state;
+}
+
+jsoncons::json encode_cinematic(const SavedCinematic& value)
+{
+    const auto& view = value.presentation;
+    auto target_rect = view.target_rect
+                           ? jsoncons::json::object({{"x", view.target_rect->x},
+                                                     {"y", view.target_rect->y},
+                                                     {"width", view.target_rect->width},
+                                                     {"height", view.target_rect->height}})
+                           : jsoncons::json::null();
+    auto background = view.background ? jsoncons::json::object({{"r", view.background->r},
+                                                                {"g", view.background->g},
+                                                                {"b", view.background->b},
+                                                                {"a", view.background->a}})
+                                      : jsoncons::json::null();
+    auto source_event =
+        value.source_event
+            ? jsoncons::json::object({{"invocation", value.source_event->invocation.value},
+                                      {"scene", value.source_event->scene.text()},
+                                      {"event", value.source_event->event.text()}})
+            : jsoncons::json::null();
+    return jsoncons::json::object(
+        {{"owner", encode_presentation_owner(value.owner)},
+         {"video", value.video.text()},
+         {"audioSource", encode_enum(value.audio_source)},
+         {"audioAsset", encode_optional_id(value.audio_asset)},
+         {"backgroundAudioMix", encode_enum(value.background_audio_mix)},
+         {"presentation",
+          jsoncons::json::object({{"fit", encode_enum(view.fit)},
+                                  {"targetRect", std::move(target_rect)},
+                                  {"background", std::move(background)},
+                                  {"skipPolicy", encode_enum(view.skip_policy)},
+                                  {"allowPlayerControls", view.allow_player_controls}})},
+         {"volume", value.volume},
+         {"muted", value.muted},
+         {"playback", encode_playback_transport(value.playback.transport)},
+         {"loopCount", value.playback.loop_count},
+         {"sourceEvent", std::move(source_event)}});
+}
+
+std::optional<std::array<float, 4>>
+decode_float_fields(Decoder& d, const jsoncons::json& value, std::string_view pointer,
+                    const std::array<std::string_view, 4>& names)
+{
+    if (!d.object(value, pointer, {names[0], names[1], names[2], names[3]}))
+        return std::nullopt;
+    std::array<float, 4> result{};
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        const auto* field = d.member(value, names[i], pointer);
+        const auto number =
+            field ? d.finite_number(*field, child(pointer, names[i])) : std::nullopt;
+        if (!number)
+            return std::nullopt;
+        if (std::abs(*number) > std::numeric_limits<float>::max()) {
+            d.error(k_value, "Value exceeds the finite float range.", child(pointer, names[i]));
+            return std::nullopt;
+        }
+        result[i] = static_cast<float>(*number);
+    }
+    return result;
+}
+
+std::optional<CinematicPresentationOptions>
+decode_cinematic_presentation(Decoder& d, const jsoncons::json& value, std::string_view pointer)
+{
+    if (!d.object(value, pointer,
+                  {"fit", "targetRect", "background", "skipPolicy", "allowPlayerControls"}))
+        return std::nullopt;
+    const auto* fit_value = d.member(value, "fit", pointer);
+    const auto* rect_value = d.member(value, "targetRect", pointer);
+    const auto* background_value = d.member(value, "background", pointer);
+    const auto* skip_value = d.member(value, "skipPolicy", pointer);
+    const auto* controls_value = d.member(value, "allowPlayerControls", pointer);
+    if (!fit_value || !rect_value || !background_value || !skip_value || !controls_value)
+        return std::nullopt;
+    const auto fit = decode_enum(d, *fit_value, child(pointer, "fit"), CinematicFitMode::Stretch);
+    const auto skip =
+        decode_enum(d, *skip_value, child(pointer, "skipPolicy"), CinematicSkipPolicy::Never);
+    const auto controls = d.boolean(*controls_value, child(pointer, "allowPlayerControls"));
+    if (!fit || !skip || !controls)
+        return std::nullopt;
+    CinematicPresentationOptions result{.fit = *fit,
+                                        .target_rect = std::nullopt,
+                                        .background = std::nullopt,
+                                        .skip_policy = *skip,
+                                        .allow_player_controls = *controls};
+    if (!rect_value->is_null()) {
+        const auto rect = decode_float_fields(d, *rect_value, child(pointer, "targetRect"),
+                                              {"x", "y", "width", "height"});
+        if (!rect)
+            return std::nullopt;
+        result.target_rect =
+            CinematicNormalizedRect{(*rect)[0], (*rect)[1], (*rect)[2], (*rect)[3]};
+    }
+    if (!background_value->is_null()) {
+        const auto color = decode_float_fields(d, *background_value, child(pointer, "background"),
+                                               {"r", "g", "b", "a"});
+        if (!color)
+            return std::nullopt;
+        result.background = CinematicRgbaColor{(*color)[0], (*color)[1], (*color)[2], (*color)[3]};
+    }
+    return result;
+}
+
+std::optional<SavedCinematic> decode_cinematic(Decoder& d, const jsoncons::json& value,
+                                               std::string_view pointer)
+{
+    if (!d.object(value, pointer,
+                  {"owner", "video", "audioSource", "audioAsset", "backgroundAudioMix",
+                   "presentation", "volume", "muted", "playback", "loopCount", "sourceEvent"}))
+        return std::nullopt;
+    const auto* owner_value = d.member(value, "owner", pointer);
+    const auto* video_value = d.member(value, "video", pointer);
+    const auto* source_value = d.member(value, "audioSource", pointer);
+    const auto* asset_value = d.member(value, "audioAsset", pointer);
+    const auto* mix_value = d.member(value, "backgroundAudioMix", pointer);
+    const auto* presentation_value = d.member(value, "presentation", pointer);
+    const auto* volume_value = d.member(value, "volume", pointer);
+    const auto* muted_value = d.member(value, "muted", pointer);
+    const auto* playback_value = d.member(value, "playback", pointer);
+    const auto* loop_count_value = d.member(value, "loopCount", pointer);
+    const auto* event_value = d.member(value, "sourceEvent", pointer);
+    if (!owner_value || !video_value || !source_value || !asset_value || !mix_value ||
+        !presentation_value || !volume_value || !muted_value || !playback_value ||
+        !loop_count_value || !event_value)
+        return std::nullopt;
+    auto owner = decode_presentation_owner(d, *owner_value, child(pointer, "owner"));
+    auto video = d.id<AssetId>(*video_value, child(pointer, "video"));
+    const auto source = decode_enum(d, *source_value, child(pointer, "audioSource"),
+                                    compiled::CinematicAudioSource::External);
+    std::optional<AssetId> audio_asset;
+    if (!asset_value->is_null()) {
+        audio_asset = d.id<AssetId>(*asset_value, child(pointer, "audioAsset"));
+        if (!audio_asset)
+            return std::nullopt;
+    }
+    const auto mix = decode_enum(d, *mix_value, child(pointer, "backgroundAudioMix"),
+                                 compiled::CinematicBackgroundAudioMix::Continue);
+    auto presentation =
+        decode_cinematic_presentation(d, *presentation_value, child(pointer, "presentation"));
+    const auto volume = d.finite_number(*volume_value, child(pointer, "volume"));
+    const auto muted = d.boolean(*muted_value, child(pointer, "muted"));
+    const auto transport =
+        decode_playback_transport(d, *playback_value, child(pointer, "playback"));
+    const auto loop_count =
+        d.unsigned_integer<std::uint64_t>(*loop_count_value, child(pointer, "loopCount"));
+    std::optional<SavedCinematicSceneEvent> source_event;
+    if (!event_value->is_null()) {
+        const auto ep = child(pointer, "sourceEvent");
+        if (!d.object(*event_value, ep, {"invocation", "scene", "event"}))
+            return std::nullopt;
+        const auto* invocation_value = d.member(*event_value, "invocation", ep);
+        const auto* scene_value = d.member(*event_value, "scene", ep);
+        const auto* step_value = d.member(*event_value, "event", ep);
+        if (!invocation_value || !scene_value || !step_value)
+            return std::nullopt;
+        const auto invocation =
+            d.unsigned_integer<std::uint64_t>(*invocation_value, child(ep, "invocation"), true);
+        auto scene = d.id<SceneId>(*scene_value, child(ep, "scene"));
+        auto step = d.id<SceneStepId>(*step_value, child(ep, "event"));
+        if (!invocation || !scene || !step)
+            return std::nullopt;
+        source_event = SavedCinematicSceneEvent{SavedFlowFrameId{*invocation}, std::move(*scene),
+                                                std::move(*step)};
+    }
+    if (!owner || !video || !source || !mix || !presentation || !volume || !muted || !transport ||
+        !loop_count)
+        return std::nullopt;
+    return SavedCinematic{std::move(*owner),
+                          std::move(*video),
+                          *source,
+                          std::move(audio_asset),
+                          *mix,
+                          std::move(*presentation),
+                          *volume,
+                          *muted,
+                          CinematicPlaybackState{*transport, *loop_count},
+                          std::move(source_event)};
+}
+
 jsoncons::json encode_stage_nodes(const SaveState& save)
 {
     std::set<SavedStageNodeKey> keys;
@@ -3011,17 +3239,7 @@ jsoncons::json encode_stage_nodes(const SaveState& save)
                                        : encode_composition_inputs(inputs->second)}});
         if (const auto it = save.controlled_playback.find(key);
             it != save.controlled_playback.end()) {
-            const auto& value = it->second;
-            auto range = value.range ? jsoncons::json::object({{"startMs", value.range->start_ms},
-                                                               {"endMs", value.range->end_ms}})
-                                     : jsoncons::json::null();
-            record.insert_or_assign("controlledPlayback",
-                                    jsoncons::json::object({{"timeMs", value.time_ms},
-                                                            {"speed", value.speed},
-                                                            {"paused", value.paused},
-                                                            {"stopped", value.stopped},
-                                                            {"loop", value.loop},
-                                                            {"range", std::move(range)}}));
+            record.insert_or_assign("controlledPlayback", encode_playback_transport(it->second));
         }
         if (playback != save.model_playback.end())
             record.insert_or_assign("modelPlayback", encode_model_playback(playback->second));
@@ -3127,39 +3345,11 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
             result.motion.emplace(key, std::move(*motion));
         }
         if (controlled) {
-            const auto pp = child(path, "controlledPlayback");
-            if (!d.object(*controlled, pp,
-                          {"timeMs", "speed", "paused", "stopped", "loop", "range"}))
+            const auto state =
+                decode_playback_transport(d, *controlled, child(path, "controlledPlayback"));
+            if (!state)
                 return std::nullopt;
-            const auto number = [&](std::string_view name) {
-                const auto* field = d.member(*controlled, name, pp);
-                return field ? d.finite_number(*field, child(pp, name)) : std::nullopt;
-            };
-            const auto flag = [&](std::string_view name) {
-                const auto* field = d.member(*controlled, name, pp);
-                return field ? d.boolean(*field, child(pp, name)) : std::nullopt;
-            };
-            auto time = number("timeMs"), speed = number("speed");
-            auto paused = flag("paused"), stopped = flag("stopped"), loop = flag("loop");
-            const auto* range = d.member(*controlled, "range", pp);
-            if (!time || !speed || !paused || !stopped || !loop || !range)
-                return std::nullopt;
-            ControlledStagePlayback state{*time, *speed, *paused, *stopped, *loop, {}};
-            if (!range->is_null()) {
-                const auto rp = child(pp, "range");
-                if (!d.object(*range, rp, {"startMs", "endMs"}))
-                    return std::nullopt;
-                const auto* start = d.member(*range, "startMs", rp);
-                const auto* end = d.member(*range, "endMs", rp);
-                if (!start || !end)
-                    return std::nullopt;
-                auto from = d.unsigned_integer<std::uint32_t>(*start, child(rp, "startMs"));
-                auto to = d.unsigned_integer<std::uint32_t>(*end, child(rp, "endMs"));
-                if (!from || !to)
-                    return std::nullopt;
-                state.range = StageMotionRange{*from, *to};
-            }
-            result.controlled.emplace(key, state);
+            result.controlled.emplace(key, *state);
         }
         if (playback_value) {
             auto playback = decode_model_playback(d, *playback_value, child(path, "modelPlayback"));
@@ -3359,8 +3549,13 @@ jsoncons::json encode_presentation_records(const CompiledProject& project, const
                                     {"params", std::move(params)}}));
     }
 
+    jsoncons::json cinematics = jsoncons::json::array();
+    for (const auto& cinematic : save.cinematics)
+        cinematics.push_back(encode_cinematic(cinematic));
+
     return jsoncons::json::object(
         {{"stageNodes", encode_stage_nodes(save)},
+         {"cinematics", std::move(cinematics)},
          {"motionSelections", std::move(motion_selections)},
          {"materialSelections", std::move(material_selections)},
          {"materialParameters", std::move(material_parameters)},
@@ -3378,14 +3573,22 @@ std::optional<SavedPresentationRecords>
 decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (!d.object(value, pointer,
-                  {"stageNodes", "motionSelections", "materialSelections", "materialParameters",
-                   "postprocessEffects", "desiredMountedStages", "mountedLayouts",
-                   "layoutStateSlots", "desiredAudio", "desiredAudioFilters", "presentedText",
-                   "activeChoice"}))
+                  {"stageNodes", "cinematics", "motionSelections", "materialSelections",
+                   "materialParameters", "postprocessEffects", "desiredMountedStages",
+                   "mountedLayouts", "layoutStateSlots", "desiredAudio", "desiredAudioFilters",
+                   "presentedText", "activeChoice"}))
         return std::nullopt;
     const auto* stage_nodes_value = d.member(value, "stageNodes", pointer);
     auto stage_records =
         stage_nodes_value ? decode_stage_nodes(d, *stage_nodes_value, child(pointer, "stageNodes"))
+                          : std::nullopt;
+    const auto* cinematics_value = d.member(value, "cinematics", pointer);
+    auto cinematics = cinematics_value
+                          ? decode_required_array<SavedCinematic>(
+                                d, *cinematics_value, child(pointer, "cinematics"),
+                                [&d](const jsoncons::json& entry, const std::string& path) {
+                                    return decode_cinematic(d, entry, path);
+                                })
                           : std::nullopt;
     const auto* motion_selections_value = d.member(value, "motionSelections", pointer);
     const auto* material_selections_value = d.member(value, "materialSelections", pointer);
@@ -4016,19 +4219,29 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
 
     if (!stage_records || !motion_selections || !material_selections || !material_parameters ||
         !postprocess_effects || !mounted_stages || !layouts || !layout_state_slots ||
-        !desired_audio || !desired_audio_filters || !presented_text || !active_choice)
+        !desired_audio || !desired_audio_filters || !presented_text || !active_choice ||
+        !cinematics)
         return std::nullopt;
-    return SavedPresentationRecords{
-        std::move(stage_records->desired),   std::move(stage_records->features),
-        std::move(stage_records->motion),    std::move(stage_records->phases),
-        std::move(stage_records->playback),  std::move(stage_records->inputs),
-        std::move(*motion_selections),       std::move(*material_selections),
-        std::move(*material_parameters),     std::move(*postprocess_effects),
-        std::move(*mounted_stages),          std::move(*layouts),
-        std::move(*layout_state_slots),      std::move(*desired_audio),
-        std::move(*desired_audio_filters),   std::move(*presented_text),
-        std::move(*active_choice),           std::move(stage_records->lights),
-        std::move(stage_records->controlled)};
+    return SavedPresentationRecords{std::move(stage_records->desired),
+                                    std::move(stage_records->features),
+                                    std::move(stage_records->motion),
+                                    std::move(stage_records->phases),
+                                    std::move(stage_records->playback),
+                                    std::move(stage_records->inputs),
+                                    std::move(*motion_selections),
+                                    std::move(*material_selections),
+                                    std::move(*material_parameters),
+                                    std::move(*postprocess_effects),
+                                    std::move(*mounted_stages),
+                                    std::move(*layouts),
+                                    std::move(*layout_state_slots),
+                                    std::move(*desired_audio),
+                                    std::move(*desired_audio_filters),
+                                    std::move(*presented_text),
+                                    std::move(*active_choice),
+                                    std::move(stage_records->lights),
+                                    std::move(stage_records->controlled),
+                                    std::move(*cinematics)};
 }
 
 } // namespace noveltea::core::save_state_codec

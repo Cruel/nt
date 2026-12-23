@@ -654,6 +654,7 @@ core::Diagnostics RuntimeSession::settle_transaction(bool capture_rollback)
             m_transaction_impacts.record(MutationImpact::TimeStateChanged);
         }
     }
+    sample_active_cinematics();
     const RuntimeTransactionMutations mutations{
         .structural =
             m_transaction_impacts.contains(runtime::MutationImpact::StructuralStateChanged),
@@ -2027,7 +2028,9 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         presentation_value.revision =
             core::PresentationSnapshotRevision::from_number(source_snapshot->revision.number() + 1);
     } else if (!m_current_publication) {
-        presentation_value.revision = core::PresentationSnapshotRevision::from_number(1);
+        // Restored cinematics are finite operations, which need a predecessor revision.
+        presentation_value.revision = core::PresentationSnapshotRevision::from_number(
+            m_kernel->state().cinematics().empty() ? 1 : 2);
     } else if (presentation_changed || stage_changed) {
         if (m_current_publication->presentation.revision.number() ==
             std::numeric_limits<std::uint64_t>::max()) {
@@ -2168,6 +2171,9 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         } else if (!operations.empty()) {
             record_scene_event_presentation_operation(operation_id);
         }
+        if (operation)
+            if (const auto* video = std::get_if<core::PlayVideoOperation>(&*operation))
+                record_active_cinematic(*video);
         if (m_staged_cinematic && m_staged_cinematic->operation == operation_id)
             m_staged_cinematic.reset();
         // The host may have rebound or reset its realization backend since this source revision was
@@ -2203,6 +2209,10 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
         }
         m_kernel->state() = std::move(seeded_state);
     }
+    if (!pending && !m_current_publication)
+        admit_restored_cinematics(
+            {core::PresentationSnapshotRevision::from_number(1), presentation_value.revision},
+            result.diagnostics);
     if (!pending && published_stages &&
         m_kernel->state().m_model_motion_phases != published_stages->model_motion_phases) {
         m_kernel->state().m_model_motion_phases = published_stages->model_motion_phases;

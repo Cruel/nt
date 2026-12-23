@@ -274,7 +274,9 @@ cinematics) and restores prior playback and levels on completion, skip, failure,
 Supports `fit`/`fill`/`stretch`, optional normalized `targetRect`, hex color or `null` transparent
 `background`, `skipPolicy` (`"always"` / `"after-viewed"` / `"never"` backed by `Player Profile`
 viewing history), and `allowPlayerControls` exclusion. Blocking playback defers save requests
-until the next Checkpoint Boundary. A later `VideoPlayback` (`video-playback`) Event targets an
+until the next Checkpoint Boundary. With `waitForCompletion: false` the movie runs alongside later
+Events, permits otherwise valid checkpoints, and resumes at its saved position after Save, Load or
+Rollback. A later `VideoPlayback` (`video-playback`) Event targets an
 earlier enabled `play-video` Event by `eventId` to issue transport (`play`, `pause`, `resume`,
 `stop`, `restart`, `cancel-waits`), clip-relative time/frame/marker seeks, speed `(0, 64]`, loop,
 clip range, or audio volume/mute controls with an optional `wait` (`completion`, `loop`,

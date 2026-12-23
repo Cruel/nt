@@ -180,7 +180,9 @@ Key implementation boundaries:
   compositing over Stage content). `video_playback(options?)` and non-blocking `play_video` expose
   exact-identity `VideoPlaybackHandle` transport, clip-relative seek/frame/marker/range, speed,
   loop, volume/mute, wait, and `:on`/`:off` callback controls with the same wait-conflict and
-  owner-cleanup semantics as Stage playback; see `docs/runtime/CINEMATIC_PLAYBACK.md`.
+  owner-cleanup semantics as Stage playback. An asynchronous cinematic survives Save, Load and
+  Rollback, but its handles and callbacks do not: resolve it again with `video_playback(options?)`
+  and re-register them; see `docs/runtime/CINEMATIC_PLAYBACK.md`.
 - Stage playback handles (`noveltea.presentation.stage_playback`) resolve live direct video or
   raster Animation occurrences with owner-scoped waits and synchronous `:on`/`:off` callbacks
   (not persisted across Hydration); see

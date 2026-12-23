@@ -492,6 +492,25 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
                     {{"spatial.duplicate_saved_key", "Duplicate controlled Stage playback key"}});
         }
     }
+    save.cinematics.reserve(session.m_cinematics.size());
+    for (const auto& cinematic : session.m_cinematics) {
+        auto owner = save_presentation_owner(session, frame_ids, cinematic.owner);
+        if (!owner)
+            return Result<SaveState, Diagnostics>::failure(owner.error());
+        if (!*owner.value_if())
+            continue;
+        std::optional<SavedCinematicSceneEvent> source_event;
+        if (cinematic.source_event) {
+            // The starting invocation can end before a Room- or Session-owned cinematic does.
+            const auto& event = *cinematic.source_event;
+            if (const auto frame = saved_owner(frame_ids, event.invocation))
+                source_event = SavedCinematicSceneEvent{*frame, event.scene, event.event};
+        }
+        save.cinematics.push_back(SavedCinematic{
+            **owner.value_if(), cinematic.video, cinematic.audio_source, cinematic.audio_asset,
+            cinematic.background_audio_mix, cinematic.presentation, cinematic.volume,
+            cinematic.muted, cinematic.playback, std::move(source_event)});
+    }
     for (const auto& [key, phase] : session.m_model_motion_phases) {
         auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
         if (!owner)

@@ -91,6 +91,8 @@ public:
     audio_control(core::PresentationOperationId operation, const PlaybackIdentity* expected,
                   std::optional<float> volume, std::optional<bool> muted);
 
+    [[nodiscard]] std::vector<core::CinematicPlaybackStatus> playback_statuses() const;
+
     // Direct transport controls for synchronized playback verification and
     // Scene/Lua cinematic runtime commands (#888/#890).
     void set_volume(core::PresentationOperationId operation, float volume);

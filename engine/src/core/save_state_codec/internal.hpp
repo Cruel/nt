@@ -130,6 +130,7 @@ struct SavedPresentationRecords {
     std::optional<ActiveChoiceState> active_choice;
     SavedStageLightState stage_lights;
     SavedControlledStagePlayback controlled_playback;
+    std::vector<SavedCinematic> cinematics;
 };
 
 jsoncons::json encode_presentation_records(const CompiledProject& project, const SaveState& save);

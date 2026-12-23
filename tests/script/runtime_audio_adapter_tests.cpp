@@ -3874,6 +3874,93 @@ TEST_CASE("CinematicVideoPlaybackHost coordinates picture, audio, subtitles, fra
     REQUIRE_FALSE(stale);
     CHECK(stale.error().front().code == "playback.stale");
 
+    // Load or Rollback readmits saved playback (#891). Picture, sound and subtitles all come back
+    // at source 250 ms (frame 2, "Mid"), and sound is never audible from the beginning.
+    const auto restore = [&](std::uint64_t number, core::CinematicPlaybackState playback,
+                             bool muted) {
+        const auto restored_op = core::PresentationOperationId::from_number(number);
+        auto restored_snap = initial;
+        restored_snap.revision = core::PresentationSnapshotRevision::from_number(number);
+        REQUIRE(bridge.reconcile_operation_snapshot(restored_snap, restored_op));
+        REQUIRE(bridge.accept(core::PresentationOperation{core::PlayVideoOperation{
+            .common = {.id = restored_op,
+                       .duration = std::chrono::milliseconds{500},
+                       .skippable = true,
+                       .revisions = {snap.revision, restored_snap.revision}},
+            .owner = scene_owner,
+            .video = core::AssetId::create("movie-ctrl").value(),
+            .volume = 0.4,
+            .muted = muted,
+            .background_audio_mix = core::compiled::CinematicBackgroundAudioMix::Pause,
+            .restored = std::move(playback)}}));
+        snap = restored_snap;
+        REQUIRE(executor.run_until_idle(32));
+        const auto flushed = bridge.flush();
+        INFO((flushed.diagnostics.empty() ? std::string{} : flushed.diagnostics.front().message));
+        REQUIRE(flushed.diagnostics.empty());
+        return restored_op;
+    };
+    core::CinematicPlaybackState excerpt;
+    excerpt.transport = {150.0, 1.0, false, false, true, StageMotionRange{100, 400}};
+    excerpt.loop_count = 2;
+    fake->seek_requests.clear();
+    const auto playing = restore(43, excerpt, false);
+    const auto voice = fake->next_voice - 1;
+    CHECK(fake->last_playback->start_paused);
+    CHECK(fake->paused_voices[voice]);
+    auto resumed = host.control({.operation = playing}, nullptr, nullptr);
+    REQUIRE(resumed);
+    CHECK(resumed.value().position.identity != identity);
+    CHECK(resumed.value().position.time_ms == Catch::Approx(150.0));
+    CHECK(resumed.value().position.frame_index == 1);
+    CHECK(resumed.value().position.loop);
+    CHECK(resumed.value().position.loop_count == 2);
+    CHECK(resumed.value().volume == Catch::Approx(0.4F));
+    CHECK(host.active_render_frame()->subtitle_plain_text == "Mid");
+    host.advance(0.0, false);
+    REQUIRE(fake->seek_requests.size() == 1);
+    CHECK(fake->seek_requests.front().time == 250);
+    host.cancel_operation(playing);
+    (void)bridge.flush(); // Drain the cancellation notice.
+
+    // A paused, muted excerpt holds its picture and cue without sound.
+    excerpt.transport.paused = true;
+    excerpt.transport.time_ms = 310.0 - 100.0;
+    const auto paused = restore(44, excerpt, true);
+    const auto paused_voice = fake->next_voice - 1;
+    host.advance(100.0, false);
+    resumed = host.control({.operation = paused}, nullptr, nullptr);
+    REQUIRE(resumed);
+    CHECK(resumed.value().position.paused);
+    CHECK(resumed.value().muted);
+    CHECK(resumed.value().position.time_ms == Catch::Approx(210.0));
+    CHECK(host.active_render_frame()->subtitle_plain_text == "Mid");
+    CHECK(fake->paused_voices[paused_voice]);
+    CHECK(fake->volumes[paused_voice] == Catch::Approx(0.0F));
+
+    // A Load or Rollback that is rejected resumes the live movie where it was, not from the start.
+    const StageMotionControl moved = StageMotionSeekTime{260.0};
+    REQUIRE(host.control({.operation = paused}, nullptr, &moved));
+    REQUIRE(host.audio_control(paused, nullptr, 0.7F, std::nullopt));
+    bridge.begin_replacement(core::PresentationCancellationReason::CheckpointLoad);
+    CHECK(host.playback_statuses().empty());
+    bridge.terminate(core::PresentationCancellationReason::OwnerEnded);
+    bridge.finish_replacement(false);
+    REQUIRE(bridge.reconcile_snapshot(snap));
+    REQUIRE(executor.run_until_idle(32));
+    const auto redelivered = bridge.flush();
+    INFO((redelivered.diagnostics.empty() ? std::string{}
+                                          : redelivered.diagnostics.front().code + ": " +
+                                                redelivered.diagnostics.front().message));
+    CHECK(redelivered.diagnostics.empty());
+    resumed = host.control({.operation = paused}, nullptr, nullptr);
+    REQUIRE(resumed);
+    CHECK(resumed.value().position.time_ms == Catch::Approx(260.0));
+    CHECK(resumed.value().position.paused);
+    CHECK(resumed.value().position.loop_count == 2);
+    CHECK(resumed.value().volume == Catch::Approx(0.7F));
+    CHECK(resumed.value().muted);
+
     host.reset();
     executor.begin_shutdown();
     (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());

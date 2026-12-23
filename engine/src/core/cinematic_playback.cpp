@@ -234,6 +234,47 @@ bool CinematicPlaybackController::set_range(std::uint32_t start_ms, std::uint32_
     return true;
 }
 
+bool valid_cinematic_playback_state(const CinematicPlaybackState& state) noexcept
+{
+    const auto& transport = state.transport;
+    if (!std::isfinite(transport.time_ms) || transport.time_ms < 0.0 ||
+        !std::isfinite(transport.speed) || transport.speed <= 0.0 || transport.speed > 64.0)
+        return false;
+    if (transport.stopped && (!transport.paused || transport.time_ms != 0.0))
+        return false;
+    return !transport.range ||
+           (transport.range->start_ms < transport.range->end_ms &&
+            transport.time_ms <=
+                static_cast<double>(transport.range->end_ms - transport.range->start_ms));
+}
+
+bool CinematicPlaybackController::restore(const CinematicPlaybackState& state) noexcept
+{
+    if (m_duration_ms == 0 || !valid_cinematic_playback_state(state))
+        return false;
+    const auto& transport = state.transport;
+    if (transport.range) {
+        // A localized variant can be shorter than the picture the range was chosen on.
+        const auto end_ms = static_cast<std::uint32_t>(
+            std::min<std::uint64_t>(transport.range->end_ms, m_duration_ms));
+        if (!set_range(transport.range->start_ms, end_ms))
+            return false;
+    }
+    if (!set_speed(transport.speed))
+        return false;
+    m_loop = transport.loop;
+    m_loop_count = state.loop_count;
+    if (transport.stopped)
+        stop();
+    else {
+        const double clip_ms = std::min(transport.time_ms, static_cast<double>(clip_duration_ms()));
+        if (!seek_clip(clip_ms))
+            return false;
+        m_transport_paused = transport.paused;
+    }
+    return true;
+}
+
 void CinematicPlaybackController::sync_emitted_markers_to_position(double source_ms) noexcept
 {
     // Seeking/trimming suppresses skipped markers while allowing markers strictly
@@ -372,6 +413,9 @@ CinematicSyncDirective CinematicPlaybackController::advance(double gameplay_dt_m
         m_audio_needs_seek = false;
         m_waiting_audio_seek = true;
     }
+    // A shorter soundtrack stays silent for the rest of the picture instead of starting over.
+    if (audible && !audio_within_stream)
+        directive.audio_should_pause = true;
 
     if (!audio.seek_pending && !directive.seek_audio_ms)
         m_waiting_audio_seek = false;
@@ -423,8 +467,11 @@ CinematicSyncDirective CinematicPlaybackController::advance(double gameplay_dt_m
         m_started = false;
         collect_crossed_markers(start, m_position_ms, directive.crossed_markers);
         if (m_has_audio) {
-            if (audible) {
+            const bool wrapped_within_stream =
+                !m_audio_duration_ms || m_position_ms < static_cast<double>(*m_audio_duration_ms);
+            if (audible && wrapped_within_stream) {
                 directive.seek_audio_ms = static_cast<std::uint64_t>(std::llround(m_position_ms));
+                directive.audio_should_pause = false;
                 m_waiting_audio_seek = true;
                 m_audio_needs_seek = false;
             } else {

@@ -76,6 +76,131 @@ void RuntimeSession::prune_scene_event_presentation_operations()
                       return !m_presentation.presentation_operation_active(operation.operation);
                   });
 }
+
+void RuntimeSession::record_active_cinematic(const core::PlayVideoOperation& operation)
+{
+    core::ActiveCinematic cinematic{
+        .operation = operation.common.id,
+        .owner = operation.owner,
+        .video = operation.video,
+        .audio_source = operation.audio_source,
+        .audio_asset = operation.audio_asset,
+        .background_audio_mix = operation.background_audio_mix,
+        .presentation = operation.presentation,
+        .volume = operation.volume,
+        .muted = operation.muted,
+    };
+    if (m_staged_cinematic && m_staged_cinematic->operation == operation.common.id) {
+        const auto& position = m_staged_cinematic->position;
+        cinematic.playback = {position.snapshot(), position.loop_count};
+    }
+    if (const auto found =
+            std::ranges::find(m_scene_event_presentation_operations, operation.common.id,
+                              &SceneEventPresentationOperation::operation);
+        found != m_scene_event_presentation_operations.end()) {
+        // Lua playback also records the Scene Event that ran the script; only a Play Video
+        // Event is a durable target for later Events.
+        const auto* scene = m_project.find_scene(found->scene);
+        if (scene && std::ranges::any_of(scene->program.instructions, [&](const auto& value) {
+                const auto* play = std::get_if<core::compiled::PlayVideoInstruction>(&value);
+                return play && play->id == found->event;
+            }))
+            cinematic.source_event =
+                core::CinematicSceneEvent{found->owner, found->scene, found->event};
+    }
+    m_kernel->state().m_cinematics.push_back(std::move(cinematic));
+}
+
+void RuntimeSession::sample_active_cinematics()
+{
+    auto& cinematics = m_kernel->state().m_cinematics;
+    if (std::erase_if(cinematics, [this](const core::ActiveCinematic& cinematic) {
+            return cinematic.operation &&
+                   !m_presentation.presentation_operation_active(*cinematic.operation);
+        }) != 0)
+        m_transaction_impacts.record(MutationImpact::StructuralStateChanged);
+    for (auto& cinematic : cinematics) {
+        if (!cinematic.operation)
+            continue;
+        // Accepted media may still be loading. Its starting state stays authoritative until then.
+        const auto status = m_presentation.cinematic_playback({.operation = *cinematic.operation},
+                                                              nullptr, nullptr);
+        if (!status)
+            continue;
+        const auto& live = *status.value_if();
+        const core::CinematicPlaybackState sampled{live.position.snapshot(),
+                                                   live.position.loop_count};
+        auto advanced = cinematic.playback;
+        advanced.transport.time_ms = sampled.transport.time_ms;
+        advanced.loop_count = sampled.loop_count;
+        if (advanced != sampled || static_cast<float>(cinematic.volume) != live.volume ||
+            cinematic.muted != live.muted) {
+            cinematic.volume = static_cast<double>(live.volume);
+            cinematic.muted = live.muted;
+            m_transaction_impacts.record(MutationImpact::StructuralStateChanged);
+        } else if (cinematic.playback != sampled) {
+            m_transaction_impacts.record(MutationImpact::TimeStateChanged);
+        }
+        cinematic.playback = sampled;
+    }
+}
+
+void RuntimeSession::admit_restored_cinematics(const core::PresentationRevisionBinding& revisions,
+                                               core::Diagnostics& diagnostics)
+{
+    const auto drop = [&](const core::AssetId& video, core::Diagnostics reasons) {
+        diagnostics.push_back(diagnostic("presentation.cinematic_restore_unavailable",
+                                         "Restored cinematic '" + video.text() +
+                                             "' is unavailable and was not resumed."));
+        diagnostics.back().severity = core::ErrorSeverity::Warning;
+        for (auto& reason : reasons) {
+            reason.severity = core::ErrorSeverity::Warning;
+            diagnostics.push_back(std::move(reason));
+        }
+    };
+    std::erase_if(m_kernel->state().m_cinematics, [&](core::ActiveCinematic& cinematic) {
+        if (cinematic.operation)
+            return false;
+        const auto duration_ms = m_video_duration_lookup
+                                     ? m_video_duration_lookup(cinematic.video, m_runtime_locale)
+                                     : std::optional<std::uint64_t>{1000};
+        if (!duration_ms || *duration_ms == 0) {
+            drop(cinematic.video, {});
+            return true;
+        }
+        const bool previously_viewed =
+            m_profile.state().seen().contains(core::SeenVideoAsset{cinematic.video});
+        const auto id = allocate_presentation_operation_id();
+        auto accepted = accept_presentation(core::PlayVideoOperation{
+            .common = {id, std::chrono::milliseconds{static_cast<std::int64_t>(*duration_ms)},
+                       core::cinematic_skip_permitted(cinematic.presentation.skip_policy,
+                                                      cinematic.presentation.allow_player_controls,
+                                                      previously_viewed),
+                       core::LayoutClockDomain::Gameplay, revisions},
+            .owner = cinematic.owner,
+            .video = cinematic.video,
+            .audio_source = cinematic.audio_source,
+            .audio_asset = cinematic.audio_asset,
+            .volume = cinematic.volume,
+            .muted = cinematic.muted,
+            .background_audio_mix = cinematic.background_audio_mix,
+            .presentation = cinematic.presentation,
+            .completion = std::nullopt,
+            .identity = std::make_shared<PlaybackIdentity>(),
+            .restored = cinematic.playback,
+        });
+        if (!accepted) {
+            drop(cinematic.video, std::move(accepted).error());
+            return true;
+        }
+        cinematic.operation = id;
+        if (const auto& source = cinematic.source_event)
+            m_scene_event_presentation_operations.push_back(
+                {source->invocation, source->scene, source->event, id});
+        return false;
+    });
+}
+
 core::Result<void, core::Diagnostics> RuntimeSession::set_gameplay_cursor(std::string name)
 {
     static constexpr std::array<std::string_view, 13> system_names{

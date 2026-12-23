@@ -6254,5 +6254,273 @@ TEST_CASE("GameHost rejected startup finite operation rolls back without deadloc
     gate.clear_package_on_owner();
 }
 
+TEST_CASE("GameHost saves, loads and rolls back an asynchronous movie behind dialogue (#891)",
+          "[cinematic][rollback]")
+{
+    using Json = jsoncons::json;
+    class TextureLoader final : public assets::TextureAssetLoader {
+    public:
+        std::unique_ptr<assets::AssetPreparationTask<assets::TextureAsset>>
+        create_texture_preparation_task(const assets::TextureAssetRequest& request) override
+        {
+            class Task final : public assets::AssetPreparationTask<assets::TextureAsset> {
+            public:
+                explicit Task(std::string path) : m_path(std::move(path)) {}
+                [[nodiscard]] assets::ResidencyCost
+                estimated_cost_on_owner() const noexcept override
+                {
+                    return {.gpu_bytes = 64};
+                }
+                [[nodiscard]] jobs::JobStepOutcome step(jobs::JobContext&) noexcept override
+                {
+                    return {.status = jobs::JobStepStatus::Completed, .diagnostics = {}};
+                }
+                [[nodiscard]] core::Result<assets::PreparedAsset<assets::TextureAsset>,
+                                           core::Diagnostics>
+                finalize_on_owner() noexcept override
+                {
+                    assets::TextureAsset asset;
+                    asset.handle = 1;
+                    asset.width = 160;
+                    asset.height = 90;
+                    asset.path = m_path;
+                    return core::Result<assets::PreparedAsset<assets::TextureAsset>,
+                                        core::Diagnostics>::success({.asset = std::move(asset),
+                                                                     .cost = {.gpu_bytes = 64},
+                                                                     .destroy_on_owner = {}});
+                }
+
+            private:
+                std::string m_path;
+            };
+            return std::make_unique<Task>(request.path);
+        }
+    };
+
+    jobs::InlineJobExecutor executor;
+    ExecutorShutdown shutdown_guard{executor};
+    assets::AssetManager assets;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 64 * 1024 * 1024,
+        .prepared_cpu_bytes = 64 * 1024 * 1024,
+        .gpu_bytes = 64 * 1024 * 1024,
+        .audio_bytes = 64 * 1024 * 1024,
+        .temporary_bytes = 64 * 1024 * 1024,
+    });
+    REQUIRE(assets.configure_async_requests(executor, residency));
+    assets.mount_directory("system", NOVELTEA_SOURCE_DIR "/engine/assets/system");
+    text::TextEngine text_engine(assets);
+    text::TextFontAssetLoader fonts(assets, text_engine);
+    assets.bind_font_loader(&fonts);
+    TextureLoader textures;
+    assets.bind_texture_loader(&textures);
+
+    auto project = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+    project["resources"]["assets"].push_back(Json::object({{"id", "rain-movie"},
+                                                           {"kind", "video"},
+                                                           {"path", "assets/video/rain.mp4"},
+                                                           {"aliases", Json::array()},
+                                                           {"cinematic", true}}));
+    std::uint32_t start_ms = 0;
+    const auto event = [&start_ms](Json instruction) {
+        const auto id = instruction["id"].as<std::string>();
+        return Json::object(
+            {{"completionDependencies", Json::array()},
+             {"id", id},
+             {"instruction", std::move(instruction)},
+             {"timeline",
+              Json::object({{"durationMs", 0}, {"startMs", start_ms++}, {"trackId", "main"}})}});
+    };
+    const auto line = [&event](std::string id, std::string text) {
+        return event(Json::object(
+            {{"id", std::move(id)},
+             {"kind", "show-text"},
+             {"text", Json::object({{"markup", "plain"},
+                                    {"source", Json::object({{"kind", "inline"},
+                                                             {"text", std::move(text)}})}})},
+             {"speaker", nullptr},
+             {"autosaveSafePoint", false},
+             {"wait", "input"}}));
+    };
+    auto events = Json::array();
+    events.push_back(line("before", "Rain is coming."));
+    events.push_back(
+        event(Json::object({{"id", "movie"},
+                            {"kind", "play-video"},
+                            {"owner", "invocation"},
+                            {"video", Json::object({{"kind", "asset"}, {"id", "rain-movie"}})},
+                            {"audioSource", "embedded"},
+                            {"volume", 1.0},
+                            {"muted", false},
+                            {"backgroundAudioMix", "continue"},
+                            {"waitForCompletion", false},
+                            {"fit", "fit"},
+                            {"targetRect", Json::null()},
+                            {"background", "#000000"},
+                            {"skipPolicy", "always"},
+                            {"allowPlayerControls", true}})));
+    events.push_back(
+        event(Json::object({{"id", "loop"},
+                            {"kind", "video-playback"},
+                            {"eventId", "movie"},
+                            {"command", Json::object({{"action", "set-loop"}, {"loop", true}})}})));
+    events.push_back(line("first", "It has started."));
+    events.push_back(line("second", "It has not stopped."));
+    project["definitions"]["scenes"].push_back(
+        Json::object({{"displayName",
+                       Json::object({{"markup", "plain"},
+                                     {"source", Json::object({{"kind", "message"}, {"id", 1}})}})},
+                      {"id", "rain"},
+                      {"inputs", Json::array()},
+                      {"outcomes", Json::array()},
+                      {"program", Json::object({{"events", std::move(events)}})},
+                      {"stage", Json::object({{"background", Json::object({{"asset", nullptr},
+                                                                           {"color", "#101010"},
+                                                                           {"fit", "cover"},
+                                                                           {"material", nullptr}})},
+                                              {"kind", "blank"},
+                                              {"layout", nullptr}})},
+                      {"terminal", Json::object({{"kind", "complete-game"}})}}));
+    project["entrypoint"] = Json::object(
+        {{"kind", "scene"}, {"scene", Json::object({{"id", "rain"}, {"kind", "scene"}})}});
+    const auto encoded = noveltea::core::json_access::dump(project);
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    project_assets->add("rain.json", assets::AssetBytes(encoded.begin(), encoded.end()),
+                        "game-host-async-movie");
+    assets.mount("project", project_assets);
+
+    script::ScriptRuntime scripts;
+    REQUIRE(scripts.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    core::MemoryPlayerProfileStorage storage;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock clock;
+    GameHostHostValues values;
+    FakeSystemLayoutHost layouts;
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = clock,
+                   .host_values = values,
+                   .system_layout_host = layouts,
+                   .script_certifier = scripts});
+    host.bind_profile_storage(&storage);
+    assets::MandatoryAssetGate gate(assets);
+    GameHostLoadHooks hooks;
+    hooks.commit_candidate_resources = [&](const runtime::RunningGame& candidate,
+                                           const runtime::RuntimePublication&) {
+        assets.configure_fonts(assets::project_font_config(candidate.package().project(), "en"));
+        auto bound = gate.bind_package_on_owner(candidate.package(), "glsl-330",
+                                                assets.source_generation_on_owner(), "en");
+        if (!bound)
+            return core::Result<void, core::Diagnostics>::failure({std::move(bound).error()});
+        host.runtime_presentation().bind_mandatory_asset_gate(&gate);
+        return core::Result<void, core::Diagnostics>::success();
+    };
+    auto loaded = host.load_compiled_project({.logical_path = "project:/rain.json",
+                                              .runtime_locale = "en",
+                                              .load_title_screen = false,
+                                              .stop_runtime_after_load = false,
+                                              .allow_deferred_videos = true},
+                                             hooks);
+    INFO((loaded ? std::string{}
+                 : loaded.error().front().code + ": " + loaded.error().front().message));
+    REQUIRE(loaded);
+    const auto movie = core::AssetId::create("rain-movie").value();
+    REQUIRE(host.running_game()->install_placeholder_video({.asset = movie,
+                                                            .width = 160,
+                                                            .height = 90,
+                                                            .duration_ms = 500,
+                                                            .samples = {{.duration_ms = 100},
+                                                                        {.duration_ms = 100},
+                                                                        {.duration_ms = 100},
+                                                                        {.duration_ms = 100},
+                                                                        {.duration_ms = 100}}}));
+
+    core::Diagnostics problems;
+    const auto settle = [&] {
+        for (int step = 0; step < 4; ++step) {
+            (void)executor.run_until_idle(32);
+            (void)host.flush_runtime_presentation(&problems);
+            (void)host.dispatch_pending_runtime_inputs();
+        }
+        for (const auto& problem : problems)
+            UNSCOPED_INFO(problem.code << ": " << problem.message);
+    };
+    const auto send = [&](core::RuntimeInputMessage message) {
+        const auto result = host.submit_runtime_input(std::move(message));
+        for (const auto& problem : result.diagnostics)
+            UNSCOPED_INFO(problem.code << ": " << problem.message);
+        REQUIRE(result.accepted());
+        settle();
+    };
+    const auto tick = [&](double seconds) {
+        auto frame = clock.advance(seconds, false, false);
+        REQUIRE(frame);
+        (void)host.advance({.frame_clock = frame.value()});
+        host.advance_cinematic(seconds * 1000.0, false);
+        settle();
+    };
+    const auto status = [&] {
+        return host.runtime_presentation().cinematic_playback({.video = movie}, nullptr, nullptr);
+    };
+
+    settle();
+    send(core::ContinueInput{});
+    settle();
+    REQUIRE(status());
+    // Cross the 500 ms loop, then let the once-per-second position refresh retain a checkpoint.
+    for (int step = 0; step < 11; ++step)
+        tick(0.1);
+    const auto live = status();
+    REQUIRE(live);
+    CHECK(live.value().position.loop);
+    CHECK(live.value().position.loop_count == 2);
+    const auto slot = core::TypedSaveSlotId::manual(3);
+    send(core::SaveRuntimeInput{slot});
+    const auto& checkpointed = host.running_game()->session().presentation_state().cinematics();
+    REQUIRE(checkpointed.size() == 1);
+
+    // Leave the saved moment behind, then return to it.
+    send(core::ContinueInput{});
+    tick(0.13);
+    send(core::LoadRuntimeInput{slot});
+    const auto reloaded = status();
+    REQUIRE(reloaded);
+    CHECK(reloaded.value().position.identity != live.value().position.identity);
+    CHECK(reloaded.value().position.loop);
+    CHECK(reloaded.value().position.loop_count == 2);
+    CHECK(std::abs(reloaded.value().position.time_ms - live.value().position.time_ms) <= 100.0);
+
+    // A rejected Rollback leaves the live movie playing where it was.
+    send(core::ContinueInput{});
+    tick(0.05);
+    const auto before_rejection = status();
+    REQUIRE(before_rejection);
+    layouts.fail_next_mount = true;
+    CHECK_FALSE(host.submit_runtime_input(core::RollbackInput{}).accepted());
+    settle();
+    const auto after_rejection = status();
+    REQUIRE(after_rejection);
+    CHECK(after_rejection.value().position.time_ms == before_rejection.value().position.time_ms);
+    CHECK(after_rejection.value().position.loop_count ==
+          before_rejection.value().position.loop_count);
+
+    send(core::RollbackInput{});
+    const auto rewound = status();
+    REQUIRE(rewound);
+    CHECK(rewound.value().position.identity != before_rejection.value().position.identity);
+    CHECK(rewound.value().position.loop);
+
+    host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
+    host.shutdown();
+    gate.clear_package_on_owner();
+}
+
 } // namespace
 } // namespace noveltea::host

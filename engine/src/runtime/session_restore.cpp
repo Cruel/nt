@@ -625,6 +625,26 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         state->m_controlled_playback.emplace(
             StageNodeKey{{std::move(owner).value(), key.slot}, key.address}, playback);
     }
+    state->m_cinematics.clear();
+    for (const auto& saved : save.cinematics) {
+        auto owner = restore_presentation_owner(saved.owner, frame_ids, *state);
+        if (!owner)
+            return Result<SessionState, Diagnostics>::failure(owner.error());
+        std::optional<CinematicSceneEvent> source_event;
+        if (saved.source_event) {
+            const auto frame = frame_ids.find(saved.source_event->invocation.value);
+            if (frame == frame_ids.end())
+                return Result<SessionState, Diagnostics>::failure(
+                    restore_error("save_restore.invalid_cinematic_event",
+                                  "Saved cinematic Scene Event could not be reconstructed."));
+            source_event = CinematicSceneEvent{frame->second, saved.source_event->scene,
+                                               saved.source_event->event};
+        }
+        state->m_cinematics.push_back(
+            ActiveCinematic{std::nullopt, std::move(owner).value(), saved.video, saved.audio_source,
+                            saved.audio_asset, saved.background_audio_mix, saved.presentation,
+                            saved.volume, saved.muted, saved.playback, std::move(source_event)});
+    }
     state->m_model_motion_phases.clear();
     for (const auto& [key, phase] : save.model_motion_phases) {
         auto owner = restore_presentation_owner(key.owner, frame_ids, *state);

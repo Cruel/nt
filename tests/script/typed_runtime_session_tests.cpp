@@ -1104,6 +1104,19 @@ public:
                 .source_markers = markers,
             };
             cinematics.push_back(std::move(entry));
+            if (const auto& saved = video->restored) {
+                if (saved->transport.range) {
+                    const StageMotionControl range = *saved->transport.range;
+                    (void)cinematic_playback({.operation = video->common.id}, nullptr, &range);
+                }
+                auto& position = cinematics.back().position;
+                position.time_ms = saved->transport.time_ms;
+                position.speed = saved->transport.speed;
+                position.paused = saved->transport.paused;
+                position.stopped = saved->transport.stopped;
+                position.loop = saved->transport.loop;
+                position.loop_count = saved->loop_count;
+            }
             for (const auto& ctrl : video->initial_controls)
                 (void)cinematic_playback({.operation = video->common.id}, nullptr, &ctrl);
         }
@@ -3950,20 +3963,20 @@ TEST_CASE("prediction requirements retain fresh global and Condition values acro
                  9, false);
 }
 
-core::Result<void, ScriptError> execute_session_lua(Fixture& fixture, std::string source,
+core::Result<void, ScriptError> execute_session_lua(TypedRuntimeSession& session,
+                                                    ScriptRuntime& runtime, std::string source,
                                                     std::string chunk_name)
 {
-    runtime::RuntimeCapabilityIssuer issuer(fixture.session->gateway(),
-                                            fixture.session->gateway().generation());
+    runtime::RuntimeCapabilityIssuer issuer(session.gateway(), session.gateway().generation());
     auto capabilities = issuer.issue(runtime::RuntimeCapabilityProfile::GameplayScript);
     REQUIRE(capabilities.has_value());
-    auto invoked = fixture.runtime.invoke(
+    auto invoked = runtime.invoke(
         runtime::ScriptInvocationRequest{.source = std::move(source),
                                          .chunk_name = std::move(chunk_name),
                                          .owner = std::nullopt,
                                          .invocation = std::nullopt,
                                          .source_context =
-                                             fixture.session->gateway().current_source_context(),
+                                             session.gateway().current_source_context(),
                                          .result_kind = runtime::ScriptInvocationResultKind::None},
         *capabilities);
     if (!invoked)
@@ -3976,6 +3989,13 @@ core::Result<void, ScriptError> execute_session_lua(Fixture& fixture, std::strin
                         .traceback = {}});
     }
     return core::Result<void, ScriptError>::success();
+}
+
+core::Result<void, ScriptError> execute_session_lua(Fixture& fixture, std::string source,
+                                                    std::string chunk_name)
+{
+    return execute_session_lua(*fixture.session, fixture.runtime, std::move(source),
+                               std::move(chunk_name));
 }
 
 core::Result<void, ScriptError>
@@ -13818,6 +13838,346 @@ assert(Game.set_prop('count', 1))
         REQUIRE(fixture->presentation.cinematics.size() == 1);
         CHECK(fixture->presentation.cinematics.front().position.loop);
         CHECK(fixture->presentation.cinematics.front().position.time_ms == Catch::Approx(400.0));
+    }
+}
+
+TEST_CASE("Asynchronous cinematics survive Save, Load and Rollback (#891)",
+          "[runtime][cinematic][save]")
+{
+    using json = jsoncons::json;
+    const auto movie = [](std::string id, std::string owner = "invocation") {
+        return json::object(
+            {{"id", std::move(id)},
+             {"kind", "play-video"},
+             {"owner", std::move(owner)},
+             {"video", json::object({{"kind", "asset"}, {"id", "intro-video"}})},
+             {"audioSource", "external"},
+             {"audioAsset", json::object({{"kind", "asset"}, {"id", "intro-dub"}})},
+             {"volume", 1.0},
+             {"muted", false},
+             {"backgroundAudioMix", "duck"},
+             {"waitForCompletion", false},
+             {"fit", "fill"},
+             {"targetRect",
+              json::object({{"x", 0.25}, {"y", 0.125}, {"width", 0.5}, {"height", 0.5}})},
+             {"background", "#102030"},
+             {"skipPolicy", "always"},
+             {"allowPlayerControls", true}});
+    };
+    const auto control = [](std::string id, json command, json wait = json::null()) {
+        json result(json::object({{"id", std::move(id)},
+                                  {"kind", "video-playback"},
+                                  {"eventId", "movie"},
+                                  {"command", std::move(command)}}));
+        if (!wait.is_null())
+            result["wait"] = std::move(wait);
+        return result;
+    };
+    const auto line = [](std::string id, std::string text) {
+        return json::object(
+            {{"id", std::move(id)},
+             {"kind", "show-text"},
+             {"text", json::object({{"markup", "plain"},
+                                    {"source", json::object({{"kind", "inline"},
+                                                             {"text", std::move(text)}})}})},
+             {"speaker", nullptr},
+             {"autosaveSafePoint", false},
+             {"wait", "input"}});
+    };
+    const auto lua = [](std::string id, std::string source) {
+        return json::object({{"id", std::move(id)},
+                             {"kind", "run-lua"},
+                             {"autosaveSafePoint", false},
+                             {"mayYield", false},
+                             {"source", std::move(source)}});
+    };
+    const auto count = make_id<core::PropertyIdTag>("count");
+
+    std::optional<std::uint64_t> duration = 1000;
+    const auto lookup = [&duration](const core::AssetId& id,
+                                    std::string_view) -> std::optional<std::uint64_t> {
+        return id.text() == "intro-video" ? duration : std::nullopt;
+    };
+    const std::vector<StagePlaybackMarker> markers{{.id = "beat-1", .time_ms = 250.0},
+                                                   {.id = "beat-2", .time_ms = 600.0}};
+    const auto prepare = [&](FakePresentationRuntime& presentation) {
+        presentation.track_presentation_liveness = true;
+        presentation.cinematic_markers_by_video["intro-video"] = markers;
+    };
+    const auto make = [&](json instructions) {
+        auto fixture = std::make_unique<Fixture>(
+            "scene-program.json", runtime::RuntimeBudgetConfiguration{},
+            [&](json& document) {
+                document["resources"]["assets"].push_back(json::object(
+                    {{"id", "intro-video"},
+                     {"kind", "video"},
+                     {"path", "assets/video/intro.mp4"},
+                     {"aliases", json::array()},
+                     {"cinematic", true},
+                     {"markers",
+                      json::array({json::object({{"id", "beat-1"}, {"timeMs", 250}}),
+                                   json::object({{"id", "beat-2"}, {"timeMs", 600}})})}}));
+                document["resources"]["assets"].push_back(
+                    json::object({{"id", "intro-dub"},
+                                  {"kind", "audio"},
+                                  {"path", "assets/audio/intro-dub.flac"},
+                                  {"aliases", json::array()}}));
+                for (auto& prop : document["properties"].array_range()) {
+                    if (prop["id"] == "count")
+                        prop["defaultValue"] = 0;
+                }
+                auto& opening = document["definitions"]["scenes"][1];
+                REQUIRE(opening["id"] == "opening");
+                opening["program"]["events"] = scene_events(std::move(instructions));
+                document["flowPrediction"] = nullptr;
+            },
+            runtime::RuntimeSession::MotionDurationLookup{}, lookup);
+        prepare(fixture->presentation);
+        return fixture;
+    };
+
+    // A second, independent Player: nothing from the first VM or backend can leak into it.
+    struct Player {
+        ScriptRuntime runtime;
+        RecordingScriptPort scripts{runtime};
+        FakePresentationRuntime presentation;
+        std::unique_ptr<TypedRuntimeSession> session;
+    };
+    const auto boot = [&](Fixture& fixture) {
+        auto player = std::make_unique<Player>();
+        REQUIRE(player->runtime.initialize({&fixture.sources}));
+        prepare_project_scripts(player->runtime, fixture.project);
+        prepare(player->presentation);
+        return player;
+    };
+    const auto load = [&](Fixture& fixture, core::TypedSaveSlotId slot) {
+        auto player = boot(fixture);
+        auto restored = runtime::RuntimeSession::restore(
+            fixture.project, player->scripts, test_support::presentation_model(),
+            player->presentation, fixture.saves, slot, "en", fixture.runtime_budget, {}, {},
+            lookup);
+        REQUIRE(restored);
+        player->session = std::move(restored).value();
+        return player;
+    };
+    const auto save = [](Fixture& fixture, std::uint32_t number) {
+        const auto slot = core::TypedSaveSlotId::manual(number);
+        REQUIRE(
+            dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+        return slot;
+    };
+    const auto tick = [](TypedRuntimeSession& session, int ms = 0) {
+        auto result =
+            dispatch_settled(session, core::AdvanceTimeInput{std::chrono::milliseconds{ms}});
+        INFO((result.diagnostics.empty()
+                  ? std::string{}
+                  : result.diagnostics.front().code + ": " + result.diagnostics.front().message));
+        REQUIRE(result.diagnostics.empty());
+    };
+
+    // Position alone refreshes the retained checkpoint once per second.
+    constexpr int checkpoint_refresh = 1000;
+
+    SECTION("a movie behind dialogue restores its excerpt, mix, placement and later targets")
+    {
+        const bool paused = GENERATE(false, true);
+        auto events = json::array(
+            {movie("movie"),
+             control("trim",
+                     json::object({{"action", "set-range"}, {"startMs", 200}, {"endMs", 700}})),
+             control("speed", json::object({{"action", "set-speed"}, {"speed", 0.5}})),
+             control("volume", json::object({{"action", "set-volume"}, {"volume", 0.25}})),
+             control("mute", json::object({{"action", "set-muted"}, {"muted", true}}))});
+        if (paused)
+            events.push_back(control("pause", json::object({{"action", "pause"}})));
+        events.push_back(line("talk", "The rain has not stopped."));
+        events.push_back(control("resume", json::object({{"action", "resume"}})));
+        events.push_back(json::object(
+            {{"id", "wait-beat"},
+             {"kind", "wait-playback"},
+             {"target", json::object({{"kind", "video-event"}, {"eventId", "movie"}})},
+             {"wait",
+              json::object({{"kind", "marker"}, {"marker", "beat-2"}, {"skippable", false}})}}));
+        events.push_back(set_global_property_instruction("after-beat", "count", 7));
+        events.push_back(line("end", "Done."));
+        auto fixture = make(std::move(events));
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        tick(*fixture->session);
+        REQUIRE(fixture->presentation.cinematics.size() == 1);
+        // Unlike a blocking movie, the dialogue line is an ordinary checkpoint.
+        CHECK(fixture->session->checkpoint_service().readiness().can_capture());
+        fixture->presentation.cinematics.front().position.time_ms = 120.0;
+        tick(*fixture->session, checkpoint_refresh);
+        const auto slot = save(*fixture, 41);
+
+        const auto encoded = fixture->saves.read_slot(slot);
+        REQUIRE(encoded);
+        const auto decoded =
+            core::decode_save_state_text(fixture->project, encoded.value(), "async-cinematic");
+        REQUIRE(decoded);
+        REQUIRE(decoded.value().cinematics.size() == 1);
+
+        auto player = load(*fixture, slot);
+        REQUIRE(player->session->publish_initial_state().diagnostics.empty());
+        REQUIRE(player->presentation.presentation_operations.size() == 1);
+        const auto& operation = std::get<core::PlayVideoOperation>(
+            player->presentation.presentation_operations.front());
+        const auto& original = std::get<core::PlayVideoOperation>(
+            fixture->presentation.presentation_operations.front());
+        CHECK_FALSE(operation.completion);
+        CHECK(operation.identity != original.identity);
+        CHECK(operation.audio_source == core::compiled::CinematicAudioSource::External);
+        CHECK(operation.audio_asset == original.audio_asset);
+        CHECK(operation.background_audio_mix == core::compiled::CinematicBackgroundAudioMix::Duck);
+        CHECK(operation.presentation == original.presentation);
+        CHECK(operation.common.skippable);
+        CHECK(operation.volume == Catch::Approx(0.25));
+        CHECK(operation.muted);
+        REQUIRE(operation.restored);
+        CHECK(operation.restored->transport == ControlledStagePlayback{120.0, 0.5, paused, false,
+                                                                       false,
+                                                                       StageMotionRange{200, 700}});
+        // The restored owner is the restored Scene invocation, not the saved frame.
+        const auto& frame =
+            std::get<core::SceneFrame>(player->session->presentation_state().flow_stack().back());
+        CHECK(operation.owner ==
+              core::PresentationOwner{core::ScenePresentationOwner{frame.frame_id, frame.scene}});
+
+        // Later Events still reach the movie their Scene started before the save.
+        REQUIRE(dispatch_settled(*player->session, core::ContinueInput{}).diagnostics.empty());
+        tick(*player->session);
+        REQUIRE(player->presentation.cinematics.size() == 1);
+        CHECK_FALSE(player->presentation.cinematics.front().position.paused);
+        CHECK(player->session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{0}});
+        player->presentation.cinematics.front().position.time_ms = 410.0;
+        tick(*player->session, 16);
+        CHECK(player->session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{7}});
+        // The movie was reconstructed, never started again.
+        CHECK(player->presentation.presentation_operations.size() == 1);
+    }
+
+    SECTION("a looping movie crosses checkpoints and Rollback returns to the earlier pass")
+    {
+        auto fixture = make(
+            json::array({movie("movie"),
+                         control("loop", json::object({{"action", "set-loop"}, {"loop", true}})),
+                         line("one", "First."), line("two", "Second."), line("three", "Third.")}));
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        tick(*fixture->session);
+        auto& position = fixture->presentation.cinematics.front().position;
+        position.time_ms = 300.0;
+        tick(*fixture->session, checkpoint_refresh);
+        const auto first = save(*fixture, 42);
+        position.time_ms = 100.0;
+        position.loop_count = 1;
+        REQUIRE(dispatch_settled(*fixture->session, core::ContinueInput{}).diagnostics.empty());
+        position.time_ms = 450.0;
+        position.loop_count = 2;
+        tick(*fixture->session, checkpoint_refresh);
+        const auto second = save(*fixture, 43);
+        REQUIRE(dispatch_settled(*fixture->session, core::ContinueInput{}).diagnostics.empty());
+
+        const auto restored_playback = [&](Player& player) {
+            REQUIRE(player.presentation.presentation_operations.size() == 1);
+            const auto& operation = std::get<core::PlayVideoOperation>(
+                player.presentation.presentation_operations.front());
+            REQUIRE(operation.restored);
+            CHECK(operation.restored->transport.loop);
+            return *operation.restored;
+        };
+        for (const auto& [slot, time, loops] :
+             {std::tuple{first, 300.0, 0U}, std::tuple{second, 450.0, 2U}}) {
+            auto player = load(*fixture, slot);
+            REQUIRE(player->session->publish_initial_state().diagnostics.empty());
+            const auto playback = restored_playback(*player);
+            CHECK(playback.transport.time_ms == Catch::Approx(time));
+            CHECK(playback.loop_count == loops);
+        }
+
+        const auto* target =
+            fixture->session->checkpoint_service().rollback_history().backward_target(1);
+        REQUIRE(target);
+        auto player = boot(*fixture);
+        auto rewound = fixture->session->prepare_rollback_candidate(
+            target->id, player->scripts, player->presentation, fixture->saves);
+        REQUIRE(rewound);
+        REQUIRE(rewound.value()->publish_initial_state().diagnostics.empty());
+        const auto playback = restored_playback(*player);
+        CHECK(playback.loop_count == 1);
+        CHECK(playback.transport.time_ms == Catch::Approx(100.0));
+    }
+
+    SECTION("Lua callbacks belong to the old VM and skipped markers do not fire after Load")
+    {
+        auto fixture = make(json::array({movie("movie"), lua("listen", R"lua(
+_G.hits = {}
+local h = assert(noveltea.presentation.video_playback({ video = 'intro-video' }))
+assert(h:on('marker', function(ev) table.insert(_G.hits, ev.marker) end))
+_G.old_handle = h
+)lua"),
+                                         line("talk", "Listen."), line("end", "Done.")}));
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        tick(*fixture->session);
+        fixture->presentation.cinematics.front().position.time_ms = 300.0;
+        tick(*fixture->session, checkpoint_refresh);
+        CHECK(fixture->runtime.evaluate_string("table.concat(_G.hits, ',')").value() == "beat-1");
+        const auto slot = save(*fixture, 44);
+
+        auto player = load(*fixture, slot);
+        REQUIRE(player->session->publish_initial_state().diagnostics.empty());
+        CHECK(player->runtime.evaluate_bool("_G.hits == nil and _G.old_handle == nil").value());
+        tick(*player->session, 16);
+        // Re-registering after Load observes only what plays from here on.
+        REQUIRE(execute_session_lua(*player->session, player->runtime, R"lua(
+_G.hits = {}
+local h = assert(noveltea.presentation.video_playback({ video = 'intro-video' }))
+assert(assert(h:status()).position_ms == 300)
+assert(h:on('marker', function(ev) table.insert(_G.hits, ev.marker) end))
+)lua",
+                                    "listen-again"));
+        player->presentation.cinematics.front().position.time_ms = 650.0;
+        tick(*player->session, 16);
+        CHECK(player->runtime.evaluate_string("table.concat(_G.hits, ',')").value() == "beat-2");
+    }
+
+    SECTION("a finished movie is not restored")
+    {
+        auto fixture = make(json::array({movie("movie"), line("talk", "Over.")}));
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        tick(*fixture->session);
+        REQUIRE(fixture->session->presentation_state().cinematics().size() == 1);
+        fixture->presentation.finish_cinematic(fixture->presentation.cinematics.front().operation,
+                                               PlaybackWaitOutcomeKind::Completed);
+        tick(*fixture->session, 16);
+        CHECK(fixture->session->presentation_state().cinematics().empty());
+        auto player = load(*fixture, save(*fixture, 45));
+        REQUIRE(player->session->publish_initial_state().diagnostics.empty());
+        CHECK(player->presentation.presentation_operations.empty());
+    }
+
+    SECTION("unavailable media drops the movie with a warning and keeps the Load playable")
+    {
+        auto fixture = make(json::array({movie("movie"), line("talk", "Still here."),
+                                         set_global_property_instruction("after", "count", 5),
+                                         line("end", "Done.")}));
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        tick(*fixture->session);
+        const auto slot = save(*fixture, 46);
+        duration.reset();
+        auto player = load(*fixture, slot);
+        const auto initial = player->session->publish_initial_state();
+        REQUIRE(initial.publication);
+        REQUIRE(diagnostics_have_code(initial.diagnostics,
+                                      "presentation.cinematic_restore_unavailable"));
+        CHECK(std::ranges::all_of(initial.diagnostics, [](const auto& value) {
+            return value.severity == core::ErrorSeverity::Warning;
+        }));
+        CHECK(player->session->presentation_state().cinematics().empty());
+        REQUIRE(dispatch_settled(*player->session, core::ContinueInput{}).diagnostics.empty());
+        CHECK(player->session->gateway().global_property(count).value() ==
+              core::RuntimeValue{std::int64_t{5}});
     }
 }
 

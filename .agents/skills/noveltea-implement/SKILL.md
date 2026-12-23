@@ -8,6 +8,13 @@ Implement the work described by the user in the spec or tickets.
 
 Follow `docs/agents/development.md`, including the ticket's verification level and completion reporting.
 
+Keep context small:
+
+- Work in slices: read what one slice needs, edit, compile, then start the next. Do not read the whole feature before the first edit.
+- Locate symbols first (CodeGraph with exact names, or `grep -n`), then read only the functions involved, about 150 lines at a time. Do not batch wide reads of several files.
+- When output is too large and gets saved to a file, search it or narrow the command. Do not page through it.
+- For multi-slice work, keep a short notes file outside the repository with decisions, `file:symbol` locations and remaining steps. After a compaction, continue from it instead of exploring again.
+
 Use /tdd where possible, at pre-agreed seams.
 
 Compile affected targets and run relevant typechecking and focused tests regularly. Reuse the worktree's standard CMake preset build directories per `docs/build/BUILD_AND_VERIFY.md`; do not create per-ticket `-B` build directories. Default to V1; reserve broader verification for the owning V2/V3 boundary unless the policy requires it earlier.
