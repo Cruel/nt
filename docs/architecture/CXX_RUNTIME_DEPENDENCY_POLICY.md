@@ -365,4 +365,5 @@ when custom RTTI is enabled on only part of a dependency family.
 
 Any new shipped runtime dependency must record its language, exact no-exception configuration, exact
 no-RTTI or custom-RTTI configuration, transitive C++ graph, replacement failure mechanism, recoverable
-API subset, platform availability, and representative failure-path tests before it is admitted.
+API subset, platform availability, representative failure-path tests, and binary-size impact before it
+is admitted.

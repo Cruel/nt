@@ -38,7 +38,6 @@ android/         Android Gradle project.
 cmake/           Toolchains, packaging, and build helpers.
 editor/          Electron/TanStack/Vite editor direction.
 docs/            Current architecture, runtime, UI, rendering, editor, migration, and archive docs.
-refs/NovelTea/   Optional read-only legacy reference clone.
 ```
 
 ## Build and Verify
