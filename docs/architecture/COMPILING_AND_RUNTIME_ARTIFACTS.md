@@ -40,6 +40,8 @@ instruction for each kind of wait.
 
 - **The result is deterministic.** Tables are sorted by ID. Sequences keep the author's order. The order of records
   in the source must not change the bytes.
+- **Gameplay Commands keep their authored IDs.** Each ID must be unique within its program, including nested commands.
+  The editor keeps the ID when a command is edited or moved.
 - **Resources are not removed for being unused.** Lua can look up an ID that is only known at run time.
 - **Materials are only references here.** Their data is in the separate Material manifest.
 
