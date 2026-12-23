@@ -14,7 +14,7 @@ result. It is never saved.
 | `tools/project_authoring/semantic_graph.cpp` | Nodes, edges, roles, facets, updates after an edit |
 | `tools/project_authoring/source_analysis.cpp` | Finds references in Lua, RML and RCSS |
 | `tools/project_authoring/room_session.cpp` | Uses the edges to choose which records to validate again |
-| `editor/src/shared/native-semantic-graph-contract.ts` | Schema of the graph sent to the editor |
+| `editor/src/main/services/native-authoring-worker-contract.ts` | `nativeSemanticGraphSchema`, the graph sent to the editor |
 
 In `editor/src/renderer/project/`:
 

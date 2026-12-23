@@ -181,16 +181,13 @@
     {
       "name": "Native authoring, validation and compiler",
       "guide": "docs/architecture/AUTHORING_COMPILER.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "tools/project_authoring"
       ],
       "documents": [
         "docs/architecture/NATIVE_AUTHORING_CONTRACTS.md",
-        "docs/runtime/certifications/NATIVE_COMPILED_PROJECT.md",
-        "docs/runtime/certifications/NATIVE_PREPARED_RUNTIME_ARTIFACT.md",
-        "docs/runtime/certifications/NATIVE_RUNTIME_PHYSICAL_PREPARATION.md",
-        "docs/runtime/certifications/NATIVE_RUNTIME_CACHE_LIFECYCLE.md",
+        "docs/architecture/COMPILING_AND_RUNTIME_ARTIFACTS.md",
         "docs/editor/project/AUTHORING_DEPENDENCY_GRAPH.md",
         "docs/editor/project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md"
       ]

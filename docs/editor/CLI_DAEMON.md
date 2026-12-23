@@ -102,5 +102,5 @@ The CTest cases are `native_cli_daemon_owner`, `native_cli_daemon_idle_validatio
 
 - [Native authoring worker](project/NATIVE_AUTHORING_WORKER.md): source authority and the editor's session
 - [Native authoring contracts](../architecture/NATIVE_AUTHORING_CONTRACTS.md): transactions and proofs
-- [Runtime cache lifecycle](../runtime/certifications/NATIVE_RUNTIME_CACHE_LIFECYCLE.md): compiled runtime
+- [Compiling and runtime artifacts](../architecture/COMPILING_AND_RUNTIME_ARTIFACTS.md#the-runtime-cache): compiled runtime
   and Test catalog caches

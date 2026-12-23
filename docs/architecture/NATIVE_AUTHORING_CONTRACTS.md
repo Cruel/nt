@@ -1,5 +1,7 @@
 # Native Authoring Contracts
 
+<!-- not-in-repo: operations.hpp tools/project_authoring/generated build/native-schema/generated -->
+
 Reference for the [native authoring guide](AUTHORING_COMPILER.md): how Project schemas reach C++, how YAML is
 read and written, and what proves that a source file has not changed.
 

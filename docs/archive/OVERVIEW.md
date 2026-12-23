@@ -72,6 +72,10 @@
   `docs/archive/reports/JSONCONS_CONSOLIDATION_837.md` record the removal of the TypeScript compiler and the
   second JSON library. Current rules are in `docs/architecture/AUTHORING_COMPILER.md` and
   `docs/architecture/JSON_BOUNDARY_POLICY.md`.
+- `docs/archive/reports/NATIVE_COMPILED_PROJECT.md`, `docs/archive/reports/NATIVE_PREPARED_RUNTIME_ARTIFACT.md`,
+  `docs/archive/reports/NATIVE_RUNTIME_PHYSICAL_PREPARATION.md` and
+  `docs/archive/reports/NATIVE_RUNTIME_CACHE_LIFECYCLE.md` certified the native compiler and runtime files
+  (#557 to #560). Current rules are in `docs/architecture/COMPILING_AND_RUNTIME_ARTIFACTS.md`.
 - `docs/archive/reports/WORKING_VALIDATION_TRANSPORT_BASELINE_828.md`,
   `docs/archive/reports/WORKING_VALIDATION_TRANSPORT_CUTOVER_828.md`,
   `docs/archive/reports/NATIVE_SEMANTIC_RETENTION_BUDGET_829.md` and

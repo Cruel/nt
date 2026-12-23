@@ -1,193 +1,135 @@
-# Authoring Compiler
+# Native Authoring, Validation and Compiler
 
-`compile_native_compiled_project` in `tools/project_authoring/native_compiled_project.cpp`
-is the sole production Authoring Project to Compiled Project Format V1 compiler.
-It consumes an already-admitted, normalized Project generation and, where applicable,
-pinned source revisions and native-resolved Model and Material inputs. The saved CLI
-and retained editor worker share native compilation and preparation; editor-only
-parsing, field projections and transport do not own compiler semantics.
+## Owns / does not own
 
-The former TypeScript compiler, Flow Prediction builder, Save Contract calculator,
-and runtime artifact preparation/orchestration have been removed. Editor schema
-validation and canonical wire serialization are not alternate compiler entrypoints.
-The native fixture executable supplies compiler evidence to editor tests; the
-source and emitted-bundle guards reject retired implementations.
-Platform export likewise uses native deployment, icon generation, staging,
-publication, and artifact inspection. The editor retains the bounded
-export request/result contracts and capability display projection, not a second
-platform exporter. Desktop release-smoke evidence comes from native CLI exports
-and actual player launches.
+Owns what happens to a Project on disk before the game can run it: reading and writing its YAML, checking it,
+finding references, compiling it and preparing its files. It is C++ used by the CLI, the daemon and the editor.
 
-The native runtime preparation and publication owner assembles the validated
-compiled object and exact canonical gameplay JSON. Validation, prediction,
-Play, authored Tests, and export demand the appropriate generation-pinned evidence.
-The renderer receives diagnostics, bounded projections or artifact capabilities,
-not a second compiler input/output round trip. Production consumers must not
-independently lower or publish a compiled Project. Localized text
-remains a semantic Message reference through compilation rather than being rendered into the current
-locale. Project localization stores opaque stable Message identities, one Source locale, one Supported
-Default locale, explicit locale metadata, sparse target translations, and sparse structured-owner
-identity overrides for editor-mediated semantic refactors. Lowering deterministically sorts stable
-Message IDs into dense package-local `MessageId` values and emits source/target Message
-catalogs without publishing authoring UUIDs. Locale lowering also compiles NovelTea's vendored
-Unicode-CLDR cardinal rule data into a compact rule program and captures locale number symbols,
-grouping, digits, display names, direction, and font selection. Players therefore evaluate the same
-compiled locale semantics without linking ICU or another localization runtime. The shared authoring
-Message-resolution seam owns requested-locale parent traversal and Source-locale fallback for tooling
-that needs a concrete value, including focused preview and dependency invalidation, so callers do not
-duplicate realization policy.
+Folder: `tools/project_authoring/`.
 
-The compiler always runs named stages: normalization, semantic validation, symbol linking, lowering,
-resource collection, assembly, wire validation, and canonical serialization. During assembly it also
-binds the complete runtime document to one deterministic `saveContract` identity. That identity is
-derived only from state declarations and checkpoint-addressable executable structure: Property/Trait
-and Inventory declarations, compiled gameplay definitions/programs, Bootstrap Module identity/source,
-and referenced runtime resource identities. Project display metadata, localization text, runtime
-settings, and asset/layout source details do not change the Save Contract by themselves. Diagnostics
-use the closed `CompiledDiagnostic` shape with stable codes, source path, JSON pointer, deterministic
-sort keys, and de-duplication. A compiled project and canonical JSON are published together only when
-no error diagnostic exists.
+Does not own:
 
-## Native compiler stages
+- **What a record means, and its schema:** [Project and entity records](../engine/OVERVIEW.md).
+- **Commands, the daemon and reuse of results:** [CLI and daemon](../editor/CLI.md). Many steps after
+  the semantic checks run from `tools/editor_tool/`.
+- **The editor's session, Save and recovery:** [Native authoring worker](../editor/project/NATIVE_AUTHORING_WORKER.md).
+- **Running the compiled game:** [runtime](../runtime/OVERVIEW.md).
+- **Building an installer or app:** [export](../editor/export/EXPORT_AND_PACKAGING.md).
 
-As part of the native authoring/CLI cutover, `tools/project_authoring/native_authoring_resources.cpp`,
-`native_authoring_messages.cpp`, `native_authoring_shared.cpp`,
-`native_authoring_programs.cpp`, and `native_authoring_dialogue_interaction.cpp`
-now lower a **cold**, natively
-admitted Project into nonpublishable compiler projections. The shared projection covers declared
-Characters, Rooms, Interactable Definitions and Instances, Verbs, Interactions, Scenes and Dialogue
-metadata, Maps, Archetype effective configurations, Traits, Properties, Inventories, Layouts,
-Material interfaces, and runtime settings. It uses the same compiled Message-ID mapping as the
-resource and localized-text lowering. Material interface resolution reads the build-embedded native
-shader registry, not an independent runtime JSON catalog.
-The subsequent native program projection attaches Room lifecycle and exit-rejection
-Gameplay Commands (including effective Room Archetypes), ordered Scene Event instructions,
-Scene terminal continuations and nested Gameplay Commands. It reuses the same normalized
-Project and Message/Lua lowering, and resolves Material parameter types from the
-already-lowered shared Material interfaces rather than independently interpreting presets.
-The same Gameplay Command and Condition conversion is used by Dialogue/Interaction
-programs. Dialogue lowering includes stage/media slots, cue ordering, branching
-segments and edges, speaker identity, completion targets and numeric Message
-references. Interaction lowering includes selectors, rules, nullable offers,
-guards, Verb defaults and Project undefined behavior.
+## How it works
 
-`tests/native_cli/compiled_project_certification.py` checks these projections on cold
-native-admitted generations, including stable array ordering, nested declarations, inherited
-defaults, typed references, and malformed-input rejection. It compares independent native
-compilations with changed object insertion order and checks native decoder admission.
-The test also substitutes the staged native programs into the complete wire and
-independently decodes that candidate through the native runtime decoder.
-The Feature Lab witness also exercises native-lowered Dialogue and Interaction
-through the real runtime executor, including a global Property mutation.
-The staged certification probe deliberately returns the structures under `native.shared`, **not** a
-complete `CompiledProjectWire`. Locale runtime metadata, prediction, production
-Save Contract, assembly and publication are separate stages. A
-passing staged projection does not authorize a runtime-cache publication or package/export path.
+`ProjectSession` holds one open Project. The CLI opens saved Projects. The editor keeps one session open with
+unsaved changes in it.
 
-The compiler builds complete collection and nested-ID symbol tables and runs a semantic link pass over
-authored references. Before shared-definition lowering, declared Room, Character, and Interactable
-records resolve their optional same-kind Archetype chain plus explicit instance overrides. Character
-`initialWorldState` and Interactable `initialState` remain instance-local. Shared-definition lowering
-then converts the resulting effective declared-instance configuration, identity, runtime settings,
-localization, Property and Trait declarations, resources, Trait attachments, authored property assignments, and every non-program definition into `CompiledProjectSharedDraft`. Archetype records themselves are never emitted into the compiled-project wire.
+1. `SourceAuthority` finds the files of the Project and gives each an exact revision.
+2. The YAML codec reads each record. Contracts generated from the editor's Zod schemas check its shape and add
+   the defaults.
+3. The `*_semantics.cpp` files check each record and its references. The dependency graph limits an update to the
+   records an edit can affect.
+4. If there are no errors, `compile_native_compiled_project()` turns the Project into the compiled game. The engine's
+   own decoder must accept it.
+5. The artifact steps select what a package needs and prepare Shaders, media, models and notices.
+6. The caller publishes the result to a cache or a package, after checking that no source has changed.
 
-Scene lowering extends that deterministic, non-publishable draft with every Scene instruction and
-terminal continuation. Ordinary Scene gameplay mutation lowers through the shared Gameplay Command
-compiler; Scene audiovisual/timeline orchestration and advanced gated Runtime World transactions
-remain specialized Scene instructions. Room lowering keeps declarative `canEnter`/`canLeave` guards and emits the
-canonical `scriptHooks` mappings used to seed the frozen Hook Registry; Room lifecycle handlers and
-Compose are named Script Module exports rather than embedded effect programs or a standalone Compose
-Script field. Scene comments and disabled steps are omitted; branches and choices may target only
-retained executable instructions. Instruction-local Character pose/expression and Dialogue
-start-block references are checked against their owning records.
+Changes go the other way: a JSON Pointer edit is applied to the session, turned into a small YAML edit, and written
+in a transaction.
 
-Most Scene lowering remains one-to-one; the author-facing `set-variable` convenience Event is lowered
-to the same compiled Gameplay Command batch used by explicit Scene mutation batches:
+## Main files
 
-| Authoring step | Compiled instruction |
-| --- | --- |
-| `set-background` | `set-background` |
-| `actor-cue` | `actor-cue` |
-| `call-dialogue` | `call-dialogue` |
-| `show-text` | `show-text` |
-| `audio-cue` | `audio-cue` |
-| `set-variable` | `gameplay-effect-batch` with one `set-global-property` command |
-| `gameplay-effect-batch` | `gameplay-effect-batch` with shared Gameplay Commands |
-| `run-lua` | `run-lua` |
-| duration `wait` | `wait-duration` |
-| input `wait` | `wait-input` |
-| `conditional-branch` | `conditional-branch` |
-| `choice` | `choice` with shared Gameplay Command effects |
-| `set-layout` | `set-layout` |
-| `transition` | `transition` |
-| `comment` or a disabled step | omitted |
+In `tools/project_authoring/`:
 
-Specialized program lowering completes the draft. Dialogue remains a graph: Sequence, Choice, and
-Redirect blocks; Line and RunLua segments; Next and Choice edges; stable IDs; conditions, shared Gameplay Command effects,
-logging, show-once, safe-point, speaker, text, redirect, entry, and completion data lower directly.
-Comment blocks and segments are omitted. Interaction rules retain stable IDs, named slot selector unions, pure Guards, explicit priorities, nullable Offers, and the same shared Gameplay Command vocabulary used by Dialogue and Scene mutation surfaces; authored list order is not a runtime resolver tie-break. Verb definitions retain named slots, locale-neutral `bindingOrder`, localized slot label/prompt and completed-command text, availability, and default program, but carry no Property assignments or Trait attachments. Runtime evaluates the selected Verb's local availability and resolves matching Interaction Rules by structural selector containment, Guard result, and priority. An empty unhandled result falls through to that Verb's default program, then the optional Project undefined-Interaction behavior, then the localized engine response.
+- `room_session.cpp`: `ProjectSession`, for opening, editing, validating and saving. `RoomSession` in the same file
+  holds one record
+- `source_authority.cpp`: which files exist and whether they changed
+- `yaml_codec.cpp`, `yaml_transaction.cpp`: reading, small edits, safe writing
+- `contracts.cpp`: shape checks and defaults from the generated contracts
+- `room_map_semantics.cpp`, `dialogue_scene_semantics.cpp` and the other `*_semantics.cpp`: rules by record family
+- `source_analysis.cpp`: references and Messages in Lua, RML and RCSS
+- `semantic_graph.cpp`: the dependency graph
+- `localization_operations.cpp`, `pseudo_localization.cpp`: Message edits and test locales
+- `clean_validation_cache.cpp`: saved validation results
+- `native_compiled_project.cpp`: the compiler, using `native_authoring_*.cpp` to convert each part
+- `native_flow_prediction.cpp`, `native_compiled_project_save_contract.cpp`: loading ahead, save compatibility
+- `native_runtime_artifact.cpp`, `native_runtime_physical.cpp`, `native_runtime_media.cpp`: package contents and files
+- `native_focused_preview_preparation.cpp`: what one preview needs
+- `model_preparation.cpp`, `model_stage_import.cpp`: glTF and VRM models
+- `authoring_node_addon.cpp`: the editor's way in
+- `*_certify.cpp`: test programs
 
-Assembly also generates resident-action prediction slices from those already-lowered programs rather
-than asking runtime prediction to traverse Interaction definitions. Each Interaction Rule, Verb
-default, and optional Project undefined-Interaction program receives a semantic prediction point; its
-program summary includes any terminal Scene, Dialogue, or Room handoff. Compiled Layouts receive
-resident Layout points that carry their Layout dependency. These slices do not imply adjacency:
-runtime admits them only from a Current-Room resident prediction root.
+## Common changes
 
-Gameplay Commands have authoritative stable authoring IDs matching the compiled contract.
-The editor allocates collision-free IDs on creation and preserves them during editing and reordering;
-validation rejects duplicates within each program.
+### Add or change a field, command or record type
 
-Focused expected-output, malformed-input, and deterministic-order tests cover each draft boundary and
-the native compiler. Resource closure and assembly retain every authored runtime resource in the
-compiled tables because approved Lua APIs
-may resolve stable IDs dynamically; the compiler also walks every typed Asset and Layout reference in
-the assembled document and rejects an absent gameplay resource. Material references remain typed but
-resolve through the separate authoritative shader/material manifest rather than being copied into
-gameplay JSON.
+Follow [the record route](../engine/RECORD_CHANGE_ROUTE.md). It covers the schema, checks, conversion, the engine's
+decoder and the editor. If the field refers to something, also follow
+[Adding a reference field](../editor/project/AUTHORING_DEPENDENCY_GRAPH.md#adding-a-reference-field).
 
-The native compiler strictly validates and publishes the complete wire value and canonical
-JSON together. Definition/resource tables are stable-ID sorted while authored semantic sequences stay
-in authored order. The checked-in corpus under
-`editor/src/renderer/test/fixtures/compiled-project-golden/` contains thirteen current-format decoder
-inputs: minimal, the canonical exploration/fast-forward/linear/flow/Layout-signal/vocabulary cases,
-comprehensive, Trait/property/localization, resources, Scene program, Dialogue program, and Interaction
-program. The repository stores these JSON documents pretty-printed for useful review, diff, and blame;
-tests parse each fixture and reserialize it through `serializeCompiledProjectWire` before comparing it
-with the compiler's compact canonical bytes. The corpus therefore still detects canonical byte drift
-without treating repository whitespace as part of the runtime contract. It covers every top-level
-definition/declaration/resource family, all specialized program discriminants, typed resource
-references, inline and asset-backed resource sources, every variable/property scalar type, Trait
-attachment/configuration, and nested stable IDs. The former TypeScript golden generator is
-retired; these checked-in decoder fixtures are not regenerated by a second compiler.
+### Add a check or change a message
 
-Tests also prove editor metadata and representative authoring collection insertion order cannot affect
-bytes, and that metadata-only project changes leave `saveContract` stable while executable changes
-change it deterministically. Preview, playback, package export, and CLI consume the published
-canonical artifact; no runtime-project adapter remains.
+1. For the shape of one field, use the Zod schema and, if needed, a
+   [named operation](NATIVE_AUTHORING_CONTRACTS.md#checks-that-json-schema-cannot-express).
+2. For rules between fields or records, edit the matching `*_semantics.cpp`.
+3. Follow [Adding a diagnostic](../editor/project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md#adding-a-diagnostic) for the
+   code, severity and what it blocks.
 
-## Standalone Project Compilation
+### Change how a Scene step or other program is compiled
 
-A saved Project is admitted from its tracked workspace sources by the native
-`noveltea` executable, without launching Electron. Use the public `noveltea validate`
-and `noveltea package export` commands documented in [CLI](../editor/CLI.md).
-The obsolete `pnpm project:compile` TypeScript entrypoint is not a supported
-production command. The CLI documentation owns its current diagnostic,
-argument and exit-code contract.
+1. Edit `scene_step()` or the matching function in `native_authoring_programs.cpp`, or
+   `native_authoring_dialogue_interaction.cpp`.
+2. Change the engine type and decoder with it: `compiled_project.hpp` and
+   `engine/src/core/compiled_project_codec/`.
+3. If it can load something, update `native_flow_prediction.cpp`.
+4. Decide whether it must change the [Save Contract](COMPILING_AND_RUNTIME_ARTIFACTS.md#the-save-contract).
+5. Run `native_compiled_project_certification`.
 
-For developer-only cold complete-wire inspection and regression certification,
-build `noveltea-runtime-cache-publish-certify` and use
-`--emit-native-compiled` as described in the
-[native compiler certification record](../runtime/certifications/NATIVE_COMPILED_PROJECT.md).
+### Add a kind of source file
 
-`editor/src/renderer/test/fixtures/project-compiler-cli/minimal-project/` is an existing
-small, valid workspace-v1 fixture used by native cold Runtime Package export and focused
-Project-session certifications. It intentionally includes several independently editable
-record families, a physical Asset, Layout companion files, dependent and unrelated Rooms,
-and a simple authored Test. Keep its original startup Room and bootstrap valid, but it
-does **not** require a particular number of records.
+1. Add its folder or file to the discovery in `source_authority.cpp`, so changes are noticed.
+2. Let `ProjectSession` read it and report errors at its path.
+3. Add its revision to every saved result that depends on it, or old results will be reused.
+4. Test adding, changing, removing and restoring it.
 
-The previous compiler golden-generation description is historical: the legacy generator
-is no longer present. TypeScript golden projects under
-`compiled-project-golden-projects.ts` are constructed independently; expanding this native
-fixture does not regenerate them. Feature Lab remains the full-corpus acceptance fixture.
+### Change what a package contains or how a file is prepared
+
+Follow [Compiling and runtime artifacts](COMPILING_AND_RUNTIME_ARTIFACTS.md).
+
+### Reuse a result to make validation faster
+
+Read [Reusing validation](../editor/CLI_DAEMON.md#reusing-validation) and
+[Proofs](NATIVE_AUTHORING_CONTRACTS.md#proofs) first.
+
+## Rules
+
+- There is one compiler and one validator, both in C++. The editor must not compile a Project or decide again whether
+  it is valid. `pnpm -C editor check:native-production-closure` rejects a built editor that contains the retired
+  TypeScript versions.
+- Declare the shape of a record only in its Zod schema. Never copy it into C++ by hand.
+- Return a complete result or an error with a stable code and path, never a partial result.
+- Check that the sources are unchanged immediately before publishing anything made from them.
+- All writes go through `yaml_transaction.cpp`. Refuse an edit that cannot be made safely.
+- The compiled bytes must not depend on the order of records or on the computer.
+- Keep unsaved content out of the saved caches.
+- This code runs on the author's computer only. Do not link it into a player or build it for Web or Android.
+- JSON objects are for these tools. Follow the [JSON boundary policy](JSON_BOUNDARY_POLICY.md), including how to merge
+  them.
+
+## Testing
+
+Build the host presets as described in [Build and Verify](../build/BUILD_AND_VERIFY.md), then run the CTest cases for
+what you changed:
+
+- `native_authoring_*`: sources, YAML, contracts, each record family, graph, caches
+- `native_compiled_project_certification`, `native_semantic_prediction`: compiler
+- `native_runtime_*`: artifacts, files and cache
+- `native_cli_*`: the same behavior through the public commands
+
+Test an edit both as an update to an open session and with a new process. The findings must be the same.
+
+## Read more
+
+- [Native authoring contracts](NATIVE_AUTHORING_CONTRACTS.md): schemas, YAML, revisions, transactions, proofs
+- [Dependency graph](../editor/project/AUTHORING_DEPENDENCY_GRAPH.md): references, updates, rename and delete
+- [Diagnostics](../editor/project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md): who reports a code and what it blocks
+- [Compiling and runtime artifacts](COMPILING_AND_RUNTIME_ARTIFACTS.md): compiler steps, package files, runtime cache
+- [Compiled Project wire](COMPILED_PROJECT_WIRE.md): the output format
+- [Schema version policy](SCHEMA_VERSION_POLICY.md): before changing any format
