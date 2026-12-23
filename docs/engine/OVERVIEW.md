@@ -80,7 +80,7 @@ These are shared by every record that uses them. Follow
 3. If a focused preview must report it too, update the TypeScript validator.
 4. If a bad package could break the runtime, also reject it in
    `engine/src/core/compiled_project_validation.cpp`.
-5. Extend that area's `*_certify.cpp` test.
+5. Extend the test with the same name, such as `room_map_certify.cpp`.
 
 ### Add a record collection
 

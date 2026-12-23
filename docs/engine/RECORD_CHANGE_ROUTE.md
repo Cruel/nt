@@ -7,25 +7,27 @@ field; `set-profile-property` is one of a new Gameplay Command. Search for them.
 
 Steps 1–4 define the field. Steps 5–8 take it to the engine. Skip 5–8 if only the editor uses it.
 
-1. Add it to the record's schema in `editor/src/shared/project-schema/authoring-<record>.ts`, and to
-   its `default…Data()` function if it is required. Describe a non-obvious field with
-   `withSchemaDocumentation`.
+1. Add it to the record's schema in `editor/src/shared/project-schema/authoring-<record>.ts`. If the
+   game always needs a value, make it required here and in the `default…Data()` function, even if YAML
+   may omit it. Describe a non-obvious field with `withSchemaDocumentation`.
 2. Say how it affects the dependency graph in
    `editor/src/shared/project-schema/authoring-graph-field-metadata-review.ts`. Add a pattern to
    `EXPLICIT_FIELD_EFFECTS`: a plain value contributes to its owner, and a reference defines an edge.
    Run `node editor/scripts/generate-authoring-graph-field-metadata.mjs`. It fails with the new
    fingerprint; put that in `EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS` and run it again.
    - A reference also needs its edge in `tools/project_authoring/semantic_graph.cpp`.
-3. If YAML may omit it, add its default to
+3. If YAML may omit a required field, add its default to
    `editor/src/shared/project-workspace/sparse-record-yaml-source.ts`. Do not also guess a default in
    native code.
 4. Add rules that span fields or records to the matching `*_semantics.cpp` file in
-   `tools/project_authoring/`. The CMake build regenerates shape checks from the schema.
+   `tools/project_authoring/`. Its test has the same name with
+   `_certify.cpp`; Property rules use `project_session_certify.cpp`. The CMake build regenerates shape
+   checks from the schema.
 5. Add it to the compiled format in `editor/src/shared/project-schema/compiled-project.ts` and
    `engine/include/noveltea/core/compiled_project.hpp`.
 6. Compile it in `tools/project_authoring/`:
    - `native_authoring_programs.cpp`: Room and Scene programs
-   - `native_authoring_dialogue_interaction.cpp`: Dialogues and Interactions
+   - `native_authoring_dialogue_interaction.cpp`: Dialogues, Verbs and Interactions
    - `native_authoring_shared.cpp`: Rooms, Characters, Interactables, Maps, Traits and other
      definitions
    - `native_authoring_resources.cpp`: Variables and media resources
@@ -35,8 +37,9 @@ Steps 1–4 define the field. Steps 5–8 take it to the engine. Skip 5–8 if o
 8. Use it in `engine/src/runtime/`; see the [runtime guide](../runtime/OVERVIEW.md). Live changes to
    it are runtime state, never edits to the definition.
 9. Add the control to `editor/src/renderer/editors/<record>/`.
-10. Test the schema in `editor/src/renderer/test/authoring-<record>.test.ts`, native rules in the
-    record's `*_certify.cpp`, and running behavior in `tests/script/typed_runtime_session_tests.cpp`.
+10. Test the schema in `editor/src/renderer/test/authoring-<record>.test.ts` (Interactables use
+    `authoring-schema-strictness.test.ts` there), native rules in the `*_certify.cpp` file, and running
+    behavior in `tests/script/typed_runtime_session_tests.cpp`.
     Change the native golden Projects only when their compiled output changes.
 11. Update the record's page in this folder.
 
