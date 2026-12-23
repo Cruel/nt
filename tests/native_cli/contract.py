@@ -841,7 +841,8 @@ with tempfile.TemporaryDirectory(prefix='noveltea-native-cli-') as temporary:
             assert game['roomStageMounts']['hall'] == [
                 {'slotId': 'world', 'stage': {'kind': 'stage', 'id': 'hall-world'}},
                 {'slotId': 'foreground', 'stage': {'kind': 'stage', 'id': 'hud'}}]
-    inner.write_text(box + '      composition: outer\n')
+    # A sibling node: a mesh and a composition cannot share one.
+    inner.write_text(box + '    - id: nested\n      composition: outer\n')
     rejected = envelope('--project', str(spatial), 'validate', code=4)
     assert any('cycle' in d['message'].lower() for d in rejected['diagnostics']), rejected
 
