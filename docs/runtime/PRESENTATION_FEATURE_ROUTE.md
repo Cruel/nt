@@ -85,6 +85,10 @@ port.
 | Cinematic video | `engine/src/cinematic_video_host.cpp` |
 | Other finite effects, including Layout fades | `engine/src/stage_transition.cpp` |
 
+For a new effect in `stage_transition.cpp`, add a branch to `prepare_effect`, which turns the operation
+into a drawable `Effect`, and draw it there. Reuse an existing effect if one fits: the finite effects
+already include blends, wipes, camera shake, focus, punch and flash.
+
 Desired world state is drawn by `engine/src/world_presentation.cpp` and the `engine/src/stage_*.cpp`
 files. Layouts are mounted by `engine/src/host/presentation_layout_reconciler.cpp`.
 
@@ -97,6 +101,10 @@ files. Layouts are mounted by `engine/src/host/presentation_layout_reconciler.cp
 4. `RuntimeSession::complete_presentation()` or `complete_audio()` checks the operation, owner and
    handle, then resumes the Scene, Dialogue or Lua call.
 
+**Skip.** `PresentationCoordinator::fast_forward_one()` ends the active skippable operation and produces
+its normal completion. `RuntimeSession` then handles `FastForwardInput` for the rest. Carry the authored
+setting in the operation's `skippable` field in step 2b.
+
 "Running" never completes anything. Skip, owner end, load and reset must each end the operation too.
 
 ## 5. Tests
@@ -104,5 +112,7 @@ files. Layouts are mounted by `engine/src/host/presentation_layout_reconciler.cp
 - Operation rules: `tests/core/presentation_coordinator_tests.cpp`
 - Session behavior, waits and saves: `tests/script/typed_runtime_session_tests.cpp`
 - Audio and video delivery: `tests/script/runtime_audio_adapter_tests.cpp`
+- Drawing of a new effect: `tests/render/world_transition_tests.cpp`
+- Scene instructions: `tests/script/typed_execution_kernel_tests.cpp`
 - Asset requirements: `tests/assets/structured_prefetch_tests.cpp`
 - Compiled format: `editor/src/renderer/test/compiled-project-wire.test.ts`

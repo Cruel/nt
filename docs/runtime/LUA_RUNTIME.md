@@ -56,7 +56,8 @@ Elsewhere:
 
 - `engine/include/noveltea/script/script_runtime.hpp`: public class
 - `engine/include/noveltea/runtime/runtime_ports.hpp`: the port it implements
-- `engine/src/runtime/runtime_capabilities.cpp`: profiles and permission checks
+- `engine/include/noveltea/runtime/runtime_capabilities.hpp`: `describe()` lists what each profile may
+  do; `engine/src/runtime/runtime_capabilities.cpp` holds the checked calls
 
 ## Common changes
 
@@ -68,7 +69,8 @@ Elsewhere:
    (`engine/include/noveltea/runtime/runtime_command_gateway.hpp` and
    `engine/src/runtime/runtime_command_gateway.cpp`). If it cannot run immediately, add a
    [deferred command](../architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md#mutations).
-3. Expose it on `RuntimeCapabilitySet` with its permission check.
+3. Expose it in `runtime_capabilities.hpp` and `.cpp` under a capability group, such as `Character`.
+   Every profile with that group gets the function.
 4. Bind it in one of the two binding files above. If you add a new table, also remove it in the
    matching `clear_` function there.
 5. Extend `tests/script/script_runtime_tests.cpp`, including a denied profile and a bad argument. Test
@@ -80,8 +82,19 @@ For a visual or audio request, also follow the
 
 ### Change what a kind of script may do
 
-Change the profile in `engine/src/runtime/runtime_capabilities.cpp` and `profiles` in
-`engine/contracts/lua-api.json` together. A test compares them.
+Permissions are given per group, not per function. See
+[the profiles](../architecture/RUNTIME_EXECUTION_AND_CAPABILITY_SPEC.md#profiles) for their purpose.
+
+1. Change the groups in `describe()`, `engine/include/noveltea/runtime/runtime_capabilities.hpp`.
+2. Change `profiles`, and `profiles` on each affected function, in `engine/contracts/lua-api.json`.
+   `tests/script/script_runtime_tests.cpp` compares the two.
+3. If a Layout has the wrong profile, `GameHost` picks it from the Layout's owner in
+   `engine/src/host/game_host.cpp`.
+
+### Change an allowed `os` function or date format
+
+Edit `bind_wall_clock.cpp` and, for time-zone data, `wall_clock.cpp`. Test with the fixed clock in
+`tests/script/script_runtime_tests.cpp`.
 
 ### Add a Stage Controller function
 
@@ -91,9 +104,10 @@ Change `engine/contracts/stage-controller-api.json`, `bind_stage_controller.cpp`
 
 ### Add a hook kind
 
-Add it to `ProjectHookKind` in `engine/include/noveltea/runtime/runtime_ports.hpp`. In `script_runtime.cpp`, update
-`parse_project_hook_kind()`, `project_hook_kind()` and `hook_capability_profile()`. Then add the call
-in `engine/src/runtime/` and update `engine/contracts/lua-api.json`.
+Add it to `ProjectHookKind` in `engine/include/noveltea/runtime/runtime_ports.hpp`. In
+`script_runtime.cpp`, update `parse_project_hook_kind()`, `project_hook_kind()` and
+`hook_capability_profile()`. Then add the call in `engine/src/runtime/` and update
+`engine/contracts/lua-api.json`.
 
 ## Rules
 
@@ -108,8 +122,8 @@ in `engine/src/runtime/` and update `engine/contracts/lua-api.json`.
 
 ## Testing
 
-- `noveltea_script_lua_tests`: VM, bindings, permissions, sessions
-- `noveltea_host_tests`: Stage Controllers, candidate replacement
+- `noveltea_script_lua_tests`: VM, bindings, permissions, sessions (`tests/script/`)
+- `noveltea_host_tests`: Stage Controllers, candidate replacement (`tests/host/`)
 - `noveltea_ui_tests`: `Game.ui`, `Game.shell`, Layout events
 
 Commands are in [Build and Verify](../build/BUILD_AND_VERIFY.md).

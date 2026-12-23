@@ -13,7 +13,7 @@ Does not own:
   [domain model](../architecture/CORE_DOMAIN_MODEL.md). Runtime changes often edit them.
 - **Drawing, Stages and presentation coordination:** [rendering](../rendering/OVERVIEW.md).
 - **Assets and audio playback:** [assets](../assets/OVERVIEW.md).
-- **Frame loop and candidate replacement (`GameHost`):**
+- **Frame loop and candidate replacement:** `GameHost` in `engine/src/host/game_host.cpp`; see
   [architecture](../architecture/OVERVIEW.md).
 - **Menus, documents and input widgets:** [runtime UI](../ui/OVERVIEW.md).
 
@@ -59,15 +59,20 @@ Elsewhere: inputs in `engine/include/noveltea/core/runtime_messages.hpp`, ports 
 
 ### Add something to the save file
 
+Custom values on a Room, Character or Interactable are usually Trait Properties, which are already
+saved. Add a field only for engine behavior.
+
 1. Add live state and its mutation to `engine/include/noveltea/core/session_state.hpp` and
    `engine/src/core/session_state.cpp`. Remove it when its owner ends.
 2. Add the saved form to `SaveState` in `engine/include/noveltea/core/save_state.hpp`.
 3. Copy live to saved in `make_save_state()`, `engine/src/core/save_state.cpp`.
 4. Encode and decode it in `engine/src/core/save_state_codec/`: `state_codec.cpp`, `flow_codec.cpp`
-   or `presentation_codec.cpp` (whose result struct is in `internal.hpp`).
+   or `presentation_codec.cpp` (whose result struct is in `internal.hpp`). World state goes in
+   `state_codec.cpp`.
 5. Reject bad values and references in `validation.cpp` there.
 6. Rebuild it in `FlowExecutor::restore_session()`, `session_restore.cpp`. Remap frame owners.
-7. Add the field to `snapshot_accounted_bytes()` in `runtime_checkpoint_service.cpp`.
+7. Add a new top-level `SaveState` field to `snapshot_accounted_bytes()` in
+   `runtime_checkpoint_service.cpp`. Rollback then works, because it stores `SaveState` values.
 8. Call `RuntimeSession::record_structural_mutation()` when it changes, or `record_time_mutation()` if
    it only advances with the clock.
 9. If playback must resume, readmit it as `admit_restored_cinematics()` does.
@@ -81,6 +86,16 @@ Elsewhere: inputs in `engine/include/noveltea/core/runtime_messages.hpp`, ports 
 
 First choose [state or operation](STATE_AND_PLAYBACK.md#presentation-hand-off). Then follow
 [the full route](PRESENTATION_FEATURE_ROUTE.md) from Scene or Lua to the backend and back.
+
+### Change when checkpoints or autosaves happen
+
+1. Read [the checkpoint rules](STATE_AND_PLAYBACK.md#checkpoints).
+2. Change timing in `RuntimeCheckpointService::settle()`, and autosave writing in
+   `fulfill_deferred_autosave()`, both in `runtime_checkpoint_service.cpp`.
+3. To change which effects block a checkpoint, edit `normalize()` in
+   `engine/src/presentation/presentation_coordinator.cpp`.
+4. Test in `tests/script/runtime_checkpoint_service_tests.cpp` and
+   `tests/core/presentation_coordinator_tests.cpp`.
 
 ### Add a runtime input
 
@@ -106,8 +121,8 @@ and say there whether saved tests can record it.
 Build and run what you touched, as described in [Build and Verify](../build/BUILD_AND_VERIFY.md):
 
 - `noveltea_runtime_tests`: checkpoints, slots, profiles, world, Conditions
-- `noveltea_presentation_tests`: Flow, save codec, coordinator
-- `noveltea_script_lua_tests`: whole-session behavior
+- `noveltea_presentation_tests`: Flow, save codec, coordinator (`tests/core/`)
+- `noveltea_script_lua_tests`: whole sessions (`tests/script/typed_*`)
 - `noveltea_host_tests`: `GameHost`, candidates, audio adapter, editor protocol
 - `noveltea-schema-version-policy`: after save changes
 
