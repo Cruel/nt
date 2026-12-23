@@ -1,8 +1,8 @@
 # Reference Resolution and Presentation Specification
 
-Status: Normative
-
-Date: 2026-07-21
+Status: normative. Code: `engine/include/noveltea/surface.hpp` (metrics and projections),
+`engine/include/noveltea/render/rasterization_policy.hpp` (snapping) and
+`engine/src/host/screenshot_capture.cpp` (captures).
 
 ## Purpose
 
@@ -10,8 +10,7 @@ This specification defines NovelTea's authored coordinate system, host/output pr
 world and UI raster domains, RmlUi layout and media environments, input projection, raster snapping,
 transition composition, postprocess scopes, and capture bounds.
 
-The contracts in this document are the implementation authority for the reference-resolution and
-native-UI work. Implementations may choose different concrete type or function names,
+This document is the authority for these contracts. Implementations may choose different concrete type or function names,
 but they must preserve the domain separation and formulas defined here.
 
 ## Normative language
@@ -344,14 +343,14 @@ Player UI scale and player text scale are independent. Both default to `1.0`.
   changes. Authored RML/RCSS remains responsible for wrapping, clipping, scrolling, expansion,
   overflow, and alternate large-text layouts.
 
-ActiveText remains on its current direct-render architecture during this implementation plan:
+ActiveText is drawn directly by the engine:
 
 - the RmlUi content box remains the authoritative fixed layout box;
 - the base authored default text size remains `17px`;
 - player text scale multiplies the base size before shaping, wrapping, and clipping;
 - glyphs are rasterized for the native UI output scale;
 - no intrinsic sizing, computed-RCSS typography extraction, or text-shaper-to-RmlUi feedback loop is
-  introduced by this work.
+  allowed.
 
 ## Input contract
 

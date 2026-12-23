@@ -3,7 +3,7 @@
 A Motion Track defines a deterministic pose function of an absolute time, distinct from
 raster Animation resources. See [spatial Stage contracts](../architecture/SPATIAL_STAGE_CONTRACTS.md)
 for transform ordering and [ADR 0005](../adr/0005-declarative-motion-and-composition-contracts.md)
-for the Phase 2 ownership decisions.
+for the ownership decisions.
 
 ## Authoring and compiled identity
 
@@ -85,7 +85,7 @@ complexity, conflicting writers, invalid local node paths, and degenerate transf
 samples. Additive opacity is an offset clamped after addition to the preceding layer;
 numeric material channels add componentwise. Pivot and visibility are replace-only.
 
-### Prepared evaluation (#703)
+### Prepared evaluation
 
 NovelTea validates and expands the authored hierarchy once into immutable Twink
 evaluation definitions. Twink supplies double-precision easing, typed keyframe
@@ -119,17 +119,10 @@ rates below Twink's fixed-point transport resolution. Very large loop coordinate
 are reduced by the authored period before conversion; an overflowing scaled
 coordinate fails with `motion.invalid_time` rather than producing a NaN phase.
 
-The initial Linux Debug microbenchmark (GCC 12, no RTTI/exceptions, same host)
-sampled a 326 ms sequence of two 64-target stagger segments, each using three
-position keys, at 5,000 deterministic out-of-order fractional timestamps
-(`(i * 97 % 327) + .125`). The #701 owning evaluator averaged 1,878.922 µs
-per sample and made 1,263,318 ordinary `operator new` allocations; the warmed
-prepared evaluator averaged 93.925 µs and made zero such allocations. Both
-produced the same contribution-count checksum (289,159). This is an isolated
-domain measurement, not an end-to-end render or editor latency benchmark;
-initial definition/buffer preparation is excluded from the prepared timing.
+Warmed prepared sampling performs no heap allocation. Keep it that way:
+`noveltea_reactive_driver_allocation_tests` shows how allocation counts are tested.
 
-## Live realization, Scene cues, and persistence (#679)
+## Live realization, Scene cues, and persistence
 
 - **Ambient looping realization:** `StagePresentationBackend` evaluates authored and
   desired ambient/looping `Motion Track`s across `gameplay` and `unscaled` clocks
@@ -161,10 +154,6 @@ initial definition/buffer preparation is excluded from the prepared timing.
     preserves them.
 - **Character idle lowering:** Character `bob`, `sway`, and `pulse` idles lower onto
   analytic `oscillate` `Motion Track`s (`MotionSpace::Viewport`, `MotionBlend::Additive`,
-  `MotionTrackLoop::Loop`) on Character sprite layers; legacy `SpriteOscillation` /
-  `SpriteOscillationKind` are retired.
-- **V1 `save-file` persistence:** `stageNodes` rows use the canonical 7-key V1 shape
-  (`owner`, `slot`, `address`, `transform`, `feature`, `motion`, `compositionInputs: null`)
-  under the preserved `sc2:` Save Contract, persisting only desired motion bindings
-  (`disabled` or `{mode: "track", track, enabled, playbackRate}`). Timeline UI authoring
-  belongs to subsequent Phase 2 tickets.
+  `MotionTrackLoop::Loop`) on Character sprite layers.
+- **Saving:** a `stageNodes` row (see [Saved state](../architecture/SPATIAL_STAGE_CONTRACTS.md#saved-state))
+  stores only desired motion bindings: `disabled` or `{mode: "track", track, enabled, playbackRate}`.

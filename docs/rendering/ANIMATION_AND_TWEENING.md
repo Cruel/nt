@@ -21,17 +21,6 @@ one instance for the gameplay clock and one for the unscaled-presentation clock.
 means gameplay-paused animation freezes without pausing menu/UI animation, while no string owner or
 global channel registry is required.
 
-Future realization backends may own their own instances when their lifetime and clock policy differ:
-
-- ActiveText finite reveal/fade realization may use a service owned by its playback/render backend;
-- actor-local idle, emphasis, shake, tint, scale, or material effects may use tracks owned by the world
-  or actor realization backend;
-- mounted Layout entrance/exit effects may use tracks owned by Layout realization;
-- procedural glyph waves and continuously evaluated shader effects may reuse easing/sample helpers
-  but should not allocate one coordinator operation per glyph or frame;
-- audio ramps may continue using the audio backend's native ramping unless a shared scalar track gives
-  a concrete benefit.
-
 Do not create one application-wide tween service. Backend-local ownership keeps reset, device rebuild,
 clock selection, and resource lifetime aligned with the realization that consumes the values.
 
@@ -82,7 +71,11 @@ Player/Manager component. There are no borrowed backend pointers, completion cal
 deferred retirement steps. The presentation coordinator remains the sole semantic operation
 authority. Domain Reactive Drivers privately use only `twink::math` for their Disposable
 solvers; see [Reactive Drivers](../architecture/SPATIAL_STAGE_CONTRACTS.md#reactive-drivers)
-for their clock, constraint and state contract. Motion Track evaluation is unchanged here.
+for their clock, constraint and state contract. [Motion Tracks](../engine/MOTION_TRACK.md) use Twink's
+evaluation component the same way.
+
+Use this boundary for all new interpolation. Do not bypass Twink with private timing math, and do not
+bring back a second easing or solver implementation.
 
 ## Current use
 
@@ -103,8 +96,7 @@ finite motion owns that occurrence.
 ## Raster Animation realization
 
 The [Animation resource](../engine/ANIMATION.md) selects static image or sprite-sequence Visuals on
-Room Environments, Interactables, and Character layers. These are the canonical Phase 1 presentation
-inputs; retired sprite/image compatibility fields are not dual-read. Realization reuses mandatory Asset publication, `AssetWorldPresentationResourceResolver`,
+Room Environments, Interactables, and Character layers. Realization reuses mandatory Asset publication, `AssetWorldPresentationResourceResolver`,
 retained texture/Material leases, and the raster quad/Engine2D Material path.
 
 `StagePresentationBackend` owns occurrence-local epochs. A Visual's explicit playback policy selects
@@ -126,8 +118,7 @@ reset/reconstruction discards them. Typed backend occurrence controls and frame 
 mutate snapshots. Frame boundaries use explicit millisecond durations (the playhead may be fractional),
 including valid one-frame motions; once playback clamps to the last sample. A marker-bounded loop
 plays its intro once and wraps at the exclusive loop endpoint, without changing frame durations. Policy details and
-admitted Character choreography boundaries are owned by [Animation](../engine/ANIMATION.md). This tracer introduces no second renderer, clock, cache, or
-finite-operation lifecycle.
+admitted Character choreography boundaries are owned by [Animation](../engine/ANIMATION.md).
 
 Finite named-motion startup extends mandatory publication rather than resolving Asset data on demand
 inside rendering. The exact committed target revision supplies occurrence identity and underlying
