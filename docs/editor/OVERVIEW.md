@@ -12,7 +12,7 @@ Folders: `editor/src/renderer/`, apart from the folders of the areas below, and 
 Does not own:
 
 - **Opening, saving, undo, recovery, IPC and Project files** (`editor/src/main/`,
-  `editor/src/renderer/{project,commands,workspace}/`): [Project documents](#read-more).
+  `editor/src/renderer/{project,commands,workspace}/`): [project guide](project/OVERVIEW.md).
 - **Preview, Play and debugging:** [preview](preview/OVERVIEW.md).
 - **Export:** [export and packaging](export/EXPORT_AND_PACKAGING.md).
 - **What records mean, and their schemas:** [Project content](../engine/OVERVIEW.md).
@@ -126,13 +126,7 @@ Interface:
 - [Project Explorer](project/PROJECT_EXPLORER.md), [Terminal and AI repair](TERMINAL.md),
   [ComfyUI](comfyui/WORKFLOW_IMPORT.md)
 
-Project: [project guide](project/OVERVIEW.md), [session](project/ACTIVE_PROJECT_SESSION.md),
-[saving and recovery](project/PROJECT_SAVE_UNITS_AND_RECOVERY.md),
-[structural commands](project/PROJECT_STRUCTURAL_COMMAND_PERSISTENCE.md),
-[outside changes](project/PROJECT_EXTERNAL_CHANGES_AND_CONFLICTS.md), [files](project/PROJECT_WORKSPACE_FORMAT.md),
-[native worker](project/NATIVE_AUTHORING_WORKER.md), [validation](project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md),
-[source copies for AI agents](project/PROJECT_WORKING_SOURCE_PROJECTION.md),
-[references](project/AUTHORING_DEPENDENCY_GRAPH.md)
+Project: [project guide](project/OVERVIEW.md) for the session, saving, recovery, validation and files
 
 Preview and export: [preview guide](preview/OVERVIEW.md), [editing in a Stage viewport](preview/STAGE_VIEWPORT.md),
 [export](export/EXPORT_AND_PACKAGING.md), [video plan (#866)](plans/VIDEO_AUTHORING.md)

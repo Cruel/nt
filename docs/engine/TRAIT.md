@@ -44,7 +44,8 @@ For a Trait-backed identity-scoped Property on Gameplay Instance `I`, runtime lo
 1. `I`'s sparse runtime override in `SessionState`;
 2. `I`'s more-specific concrete authored Value/Default where that owner kind supplies one;
 3. an attached Trait Default;
-4. a typed missing-value result.
+4. the Property declaration's own default;
+5. a typed missing-value result.
 
 A direct concrete authored value therefore overrides a Trait Default, and a runtime override overrides
 both. Unsetting a runtime override resumes the same authored resolution. Property values on one

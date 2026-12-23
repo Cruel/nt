@@ -12,8 +12,8 @@ state. The Compiled Project never changes.
 - Rooms, Characters and Interactables are read and changed through `RuntimeWorld`. It stores nothing
   itself.
 - Variables are Global Properties. Setting one stores an override of the authored default.
-- An Identity Property resolves in this order: runtime override, authored value or default, Trait
-  default, then a typed "missing" result.
+- An Identity Property resolves in this order: runtime override, authored value, Trait default,
+  the default of its declaration, then a typed "missing" result.
 - Each presentation record has a stable identity and one owner: a Scene invocation, the current Room
   visit, a named Room, the session, or the shell. The record ends with its owner. Named-Room records
   stay stored while the player is elsewhere.

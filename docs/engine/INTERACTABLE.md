@@ -85,7 +85,7 @@ state, positive quantity, Trait additions/removals, sparse inherited Property ov
 Instance-local typed Properties, and one sparse Material Application specialization. Multiple Instances
 may reference the same Definition and remain independent identities. Effective Property Values resolve
 by specificity: Instance-local/override Value, Definition Default, inherited Archetype Default, Trait
-Default, then missing. Effective authored Material state resolves Instance selection and named deltas
+Default, the declaration's own default, then missing. Effective authored Material state resolves Instance selection and named deltas
 over Definition selection and named deltas, then Material/preset defaults. Resetting an Instance
 override reveals the lower layer instead of copying that lower Value into the Instance.
 

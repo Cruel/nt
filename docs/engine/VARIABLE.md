@@ -91,7 +91,7 @@ or Feature identity target. Globals do not use a fake Game/entity owner ID.
 identity-scoped writes. For an owner-qualified read it resolves the exact owner's authored contract
 and compatible attached Trait contracts for that key. Global reads resolve an override first and
 otherwise return the required authored Value/default. Identity resolution uses runtime override,
-concrete authored value/default, compatible Trait Default, then typed missing. Values never
+concrete authored value, compatible Trait Default, the declaration's own default, then typed missing. Values never
 propagate between owners that happen to use the same key.
 
 Lua may also create a Property key that has no authored/effective schema. Such a dynamic Property is

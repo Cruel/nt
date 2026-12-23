@@ -12,7 +12,7 @@ Does not own:
 
 - **Android and Web builds and player export:** [platforms](PLATFORM_EXPORT_SUPPORT.md).
 - **Tests, coverage and benchmarks:** [testing guide](TESTING.md).
-- **Shader source and Materials:** [Shader](../engine/SHADER.md).
+- **Shader source and Materials:** [materials and shaders](../rendering/MATERIALS_AND_SHADERS.md).
 - **What the CLI and compiler do:** [CLI](../editor/CLI.md). This area only builds them.
 - **Editor behavior:** [editor](../editor/OVERVIEW.md).
 

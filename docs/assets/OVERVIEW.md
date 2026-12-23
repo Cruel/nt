@@ -15,7 +15,8 @@ Does not own:
 - **Fonts and text:** [text](../rendering/TEXT_IMPLEMENTATION.md).
 - **How records are written and checked:** [records](../engine/OVERVIEW.md). Asset and Animation records are
   linked below.
-- **Export settings and platform builds:** [editor](../editor/OVERVIEW.md).
+- **Exporting a game:** [export](../editor/export/EXPORT_AND_PACKAGING.md) and
+  [platforms](../build/PLATFORM_EXPORT_SUPPORT.md).
 
 ## How it works
 

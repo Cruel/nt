@@ -106,7 +106,7 @@ Add `<name>.test.ts`, or `.test.tsx` when it renders components, to `editor/src/
 - A C++ test that drives frames itself must send newly accepted operations and poll audio completions every
   frame, as the engine does. Otherwise waiting operations never finish.
 - Work on temporary copies. Tests must not change tracked Projects.
-- Read results from `feature-lab.json` only. `ready` means that a station exists, not that someone checked it.
+- `feature-lab.json` is the only catalog. `ready` means that a station exists, not that someone checked it.
 - Map stations are left out of Feature Lab until the maintainer asks for them.
 - Never compare speeds from different machines. Debug, Xvfb and software rendering count only in the
   [matched 2D gate](SPATIAL_QUALIFICATION.md#2d-performance-gate).

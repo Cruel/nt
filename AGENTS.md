@@ -7,22 +7,9 @@ This file holds only rules that apply across the repository, are not obvious fro
 ## Where to look
 
 - **Before planning or implementing:** `docs/agents/development.md` covers verification levels, testing, Feature Lab, documentation and completion reports.
-- **Before changing an area:** read its guide first, and open other documents only when it points to them. `docs/guides.json` maps source folders to guides.
+- **Before changing an area:** find its guide in the documentation map, `docs/OVERVIEW.md`, and read that first. Open other documents only when the guide points to them. `docs/guides.json` maps source folders to guides.
 - **Before writing specs, tickets or domain terms:** `docs/agents/domain.md` and the glossary in `CONTEXT.md`.
 - **Issues and specs:** GitHub Issues for `Cruel/nt`, through `gh`. See `docs/agents/issue-tracker.md`.
-
-| Work | Start at |
-| --- | --- |
-| Anything not listed here | `docs/OVERVIEW.md` |
-| Architecture and C++ framework | `docs/architecture/OVERVIEW.md` |
-| Runtime state, Lua, saving, playback | `docs/runtime/OVERVIEW.md` |
-| Project and entity records | `docs/engine/OVERVIEW.md` |
-| Rendering, Stages, text, materials | `docs/rendering/OVERVIEW.md` |
-| Runtime UI (RmlUi) | `docs/ui/OVERVIEW.md` |
-| Assets, import and loading | `docs/assets/OVERVIEW.md` |
-| Editor (`editor/`), preview, export | `docs/editor/OVERVIEW.md` |
-| Build, CI, toolchains, platforms | `docs/build/OVERVIEW.md` |
-| Public contracts, Agent Kit, Website docs | `docs/adr/0022-public-contracts-agent-kit-and-site-docs.md` |
 
 `docs/archive/` is history, not current direction.
 
