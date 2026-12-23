@@ -1072,6 +1072,7 @@ TEST_CASE("prepared media validates separate cinematic audio and keeps silent us
                                                         {"background", nullptr},
                                                         {"skipPolicy", "never"},
                                                         {"allowPlayerControls", false},
+                                                        {"order", 0},
                                                         {"waitForCompletion", true}})}})})}})}})});
         document["flowPrediction"] = nullptr;
 
@@ -1232,6 +1233,7 @@ TEST_CASE("prepared media validates separate cinematic audio and keeps silent us
                                {"background", nullptr},
                                {"skipPolicy", "never"},
                                {"allowPlayerControls", false},
+                               {"order", 0},
                                {"waitForCompletion", true}})}})})}})}})});
         document["flowPrediction"] = nullptr;
 
@@ -1371,6 +1373,7 @@ TEST_CASE("prepared media validates separate cinematic audio and keeps silent us
                                     {"background", nullptr},
                                     {"skipPolicy", "never"},
                                     {"allowPlayerControls", false},
+                                    {"order", 0},
                                     {"waitForCompletion", true}})}}),
                          jsoncons::json::object(
                              {{"id", "step-2"},
@@ -1394,6 +1397,7 @@ TEST_CASE("prepared media validates separate cinematic audio and keeps silent us
                                     {"background", nullptr},
                                     {"skipPolicy", "never"},
                                     {"allowPlayerControls", false},
+                                    {"order", 0},
                                     {"waitForCompletion", true}})}})})}})}})});
         document["flowPrediction"] = nullptr;
 

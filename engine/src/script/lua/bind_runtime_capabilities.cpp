@@ -5058,6 +5058,18 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 if (const auto controls = table_option<bool>(*options, "allow_player_controls")) {
                     presentation_options.allow_player_controls = *controls;
                 }
+                if (const sol::object raw_order = options->raw_get<sol::object>("order");
+                    raw_order.valid() && !raw_order.is<sol::lua_nil_t>()) {
+                    const auto order = raw_order.is<double>()
+                                           ? raw_order.as<double>()
+                                           : std::numeric_limits<double>::quiet_NaN();
+                    if (std::trunc(order) != order ||
+                        order < std::numeric_limits<std::int32_t>::min() ||
+                        order > std::numeric_limits<std::int32_t>::max())
+                        return fail_result(invalid("runtime.invalid_play_video_options",
+                                                   "order must be a 32-bit integer"));
+                    presentation_options.order = static_cast<std::int32_t>(order);
+                }
             }
             auto started = with_presentation_command(
                 binding, runtime::RuntimeCapabilityGroup::Presentation, owner.value_if()->scope,

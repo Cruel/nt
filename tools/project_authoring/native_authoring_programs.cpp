@@ -610,6 +610,7 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
         result["skipPolicy"] = step.contains("skipPolicy") ? step.at("skipPolicy") : Json("always");
         result["allowPlayerControls"] =
             step.contains("allowPlayerControls") ? step.at("allowPlayerControls") : Json(true);
+        result["order"] = step.contains("order") ? step.at("order") : Json(0);
     } else if (type == "transition-group") {
         result.merge_or_update(static_cast<const Json&>(
             fields(step, {"owner", "durationMs", "color", "waitForCompletion", "skippable"})));

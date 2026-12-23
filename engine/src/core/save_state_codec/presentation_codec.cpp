@@ -3047,7 +3047,8 @@ jsoncons::json encode_cinematic(const SavedCinematic& value)
                                   {"targetRect", std::move(target_rect)},
                                   {"background", std::move(background)},
                                   {"skipPolicy", encode_enum(view.skip_policy)},
-                                  {"allowPlayerControls", view.allow_player_controls}})},
+                                  {"allowPlayerControls", view.allow_player_controls},
+                                  {"order", view.order}})},
          {"volume", value.volume},
          {"muted", value.muted},
          {"playback", encode_playback_transport(value.playback.transport)},
@@ -3080,27 +3081,32 @@ decode_float_fields(Decoder& d, const jsoncons::json& value, std::string_view po
 std::optional<CinematicPresentationOptions>
 decode_cinematic_presentation(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
-    if (!d.object(value, pointer,
-                  {"fit", "targetRect", "background", "skipPolicy", "allowPlayerControls"}))
+    if (!d.object(
+            value, pointer,
+            {"fit", "targetRect", "background", "skipPolicy", "allowPlayerControls", "order"}))
         return std::nullopt;
     const auto* fit_value = d.member(value, "fit", pointer);
     const auto* rect_value = d.member(value, "targetRect", pointer);
     const auto* background_value = d.member(value, "background", pointer);
     const auto* skip_value = d.member(value, "skipPolicy", pointer);
     const auto* controls_value = d.member(value, "allowPlayerControls", pointer);
-    if (!fit_value || !rect_value || !background_value || !skip_value || !controls_value)
+    const auto* order_value = d.member(value, "order", pointer);
+    if (!fit_value || !rect_value || !background_value || !skip_value || !controls_value ||
+        !order_value)
         return std::nullopt;
     const auto fit = decode_enum(d, *fit_value, child(pointer, "fit"), CinematicFitMode::Stretch);
     const auto skip =
         decode_enum(d, *skip_value, child(pointer, "skipPolicy"), CinematicSkipPolicy::Never);
     const auto controls = d.boolean(*controls_value, child(pointer, "allowPlayerControls"));
-    if (!fit || !skip || !controls)
+    const auto order = decode_order(d, *order_value, child(pointer, "order"));
+    if (!fit || !skip || !controls || !order)
         return std::nullopt;
     CinematicPresentationOptions result{.fit = *fit,
                                         .target_rect = std::nullopt,
                                         .background = std::nullopt,
                                         .skip_policy = *skip,
-                                        .allow_player_controls = *controls};
+                                        .allow_player_controls = *controls,
+                                        .order = *order};
     if (!rect_value->is_null()) {
         const auto rect = decode_float_fields(d, *rect_value, child(pointer, "targetRect"),
                                               {"x", "y", "width", "height"});

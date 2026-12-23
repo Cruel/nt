@@ -2990,8 +2990,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
     }
     if (*kind == "play-video") {
         SCENE_FIELDS("allowPlayerControls", "audioAsset", "audioSource", "background",
-                     "backgroundAudioMix", "fit", "muted", "owner", "skipPolicy", "targetRect",
-                     "video", "volume", "waitForCompletion");
+                     "backgroundAudioMix", "fit", "muted", "order", "owner", "skipPolicy",
+                     "targetRect", "video", "volume", "waitForCompletion");
         const auto* owner_value = decoder.member(value, "owner", pointer);
         const auto* video_value = decoder.member(value, "video", pointer);
         const auto* audio_source_value = decoder.member(value, "audioSource", pointer);
@@ -3005,6 +3005,7 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         const auto* bg_value = decoder.member(value, "background", pointer);
         const auto* skip_value = decoder.member(value, "skipPolicy", pointer);
         const auto* controls_value = decoder.member(value, "allowPlayerControls", pointer);
+        const auto* order_value = decoder.member(value, "order", pointer);
         auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
                                                                    pointer_child(pointer, "owner"))
                                  : std::nullopt;
@@ -3126,15 +3127,19 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
             controls_value
                 ? decoder.boolean(*controls_value, pointer_child(pointer, "allowPlayerControls"))
                 : std::nullopt;
+        const auto order =
+            order_value
+                ? decoder.integer<std::int32_t>(*order_value, pointer_child(pointer, "order"))
+                : std::nullopt;
         return owner && video && audio_source && audio_asset_ok && volume && muted && mix &&
                        wait_for_completion && fit && target_rect_valid && background_valid &&
-                       skip_policy && allow_player_controls
+                       skip_policy && allow_player_controls && order
                    ? std::optional<SceneInstruction>(PlayVideoInstruction{
                          std::move(*id), std::move(condition), *owner, std::move(*video),
                          *audio_source, std::move(audio_asset), *volume, *muted, *mix,
                          *wait_for_completion,
                          CinematicPresentationOptions{*fit, target_rect, background, *skip_policy,
-                                                      *allow_player_controls}})
+                                                      *allow_player_controls, *order}})
                    : std::nullopt;
     }
     if (*kind == "transition-group") {

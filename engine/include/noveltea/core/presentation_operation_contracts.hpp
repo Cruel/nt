@@ -324,7 +324,8 @@ struct CinematicSceneEvent {
     bool operator==(const CinematicSceneEvent&) const = default;
 };
 
-// A live cinematic as logical session state. List order is stacking order.
+// A live cinematic as logical session state. List order is start order, which breaks ties between
+// equal presentation orders.
 struct ActiveCinematic {
     // Session-local and never serialized. Empty until a restored cinematic is readmitted.
     std::optional<PresentationOperationId> operation;

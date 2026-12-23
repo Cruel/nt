@@ -2159,6 +2159,7 @@ describe('compiled project wire', () => {
       background: '#000000',
       skipPolicy: 'always' as const,
       allowPlayerControls: true,
+      order: 0,
     };
     fixture.definitions.scenes[0].program.events.unshift({
       id: 'play-intro',

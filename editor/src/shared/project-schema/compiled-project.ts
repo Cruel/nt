@@ -2374,6 +2374,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       .nullable(),
     skipPolicy: z.enum(['always', 'after-viewed', 'never']),
     allowPlayerControls: z.boolean(),
+    order: z.number().int().min(-2_147_483_648).max(2_147_483_647),
   }),
   strict({
     ...sceneInstructionCommon,

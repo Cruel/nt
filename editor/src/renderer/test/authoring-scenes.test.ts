@@ -643,6 +643,7 @@ describe('authoring scenes', () => {
     expect(step.background).toBe('#000000');
     expect(step.skipPolicy).toBe('always');
     expect(step.allowPlayerControls).toBe(true);
+    expect(step.order).toBe(0);
     expect(sceneStepDataSchema.safeParse(step).success).toBe(true);
     expect(
       sceneStepDataSchema.safeParse({
@@ -652,8 +653,11 @@ describe('authoring scenes', () => {
         background: null,
         skipPolicy: 'after-viewed',
         allowPlayerControls: false,
+        order: -2,
       }).success,
     ).toBe(true);
+    for (const order of [1.5, 2 ** 31])
+      expect(sceneStepDataSchema.safeParse({ ...step, order }).success).toBe(false);
     expect(
       sceneStepDataSchema.safeParse({
         ...step,

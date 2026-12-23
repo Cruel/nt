@@ -1756,6 +1756,19 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                     }
                   />
                 </Label>
+                <Label>
+                  Order
+                  <SemanticNumberInput
+                    collection="scenes"
+                    recordId={sceneId}
+                    pathParts={['events', '@' + selected.id, 'order']}
+                    mode="integer"
+                    value={selected.order}
+                    onChange={(event) =>
+                      replaceStep({ ...selected, order: Number(event.target.value) })
+                    }
+                  />
+                </Label>
               </>
             )}
             {selected.type === 'set-background' && (

@@ -1364,6 +1364,7 @@ TEST_CASE("Active cinematic save V1 round-trips playback and rejects incomplete 
     movie.playback.transport = {120.0, 1.5,  true,
                                 false, true, noveltea::StageMotionRange{100, 900}};
     movie.playback.loop_count = 4;
+    movie.presentation.order = -7;
     auto value = saved.value();
     value.cinematics.push_back(movie);
     auto encoded = encode_save_state(project, value);
@@ -1388,6 +1389,13 @@ TEST_CASE("Active cinematic save V1 round-trips playback and rejects incomplete 
         auto malformed = encoded.value();
         malformed["presentation"]["cinematics"][0].erase(member.key());
         CHECK_FALSE(decode_save_state_wire(malformed, "missing-cinematic-field.json"));
+    }
+    CHECK(live.presentation == movie.presentation);
+    for (const auto& member : row["presentation"].object_range()) {
+        INFO(member.key());
+        auto malformed = encoded.value();
+        malformed["presentation"]["cinematics"][0]["presentation"].erase(member.key());
+        CHECK_FALSE(decode_save_state_wire(malformed, "missing-cinematic-option.json"));
     }
     const auto rejects = [&](const std::function<void(jsoncons::json&)>& change) {
         auto malformed = encoded.value();

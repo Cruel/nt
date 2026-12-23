@@ -6358,7 +6358,8 @@ TEST_CASE("GameHost saves, loads and rolls back an asynchronous movie behind dia
                             {"targetRect", Json::null()},
                             {"background", "#000000"},
                             {"skipPolicy", "always"},
-                            {"allowPlayerControls", true}})));
+                            {"allowPlayerControls", true},
+                            {"order", 0}})));
     events.push_back(
         event(Json::object({{"id", "loop"},
                             {"kind", "video-playback"},

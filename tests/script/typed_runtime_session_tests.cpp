@@ -12386,7 +12386,8 @@ TEST_CASE("blocking Scene play-video defers saves until next checkpoint, restore
                       {"targetRect", jsoncons::json::null()},
                       {"background", "#000000"},
                       {"skipPolicy", "always"},
-                      {"allowPlayerControls", true}}),
+                      {"allowPlayerControls", true},
+                      {"order", 0}}),
                  set_global_property_instruction("after-movie", "count", 9),
                  jsoncons::json::object(
                      {{"id", "wait-after"}, {"kind", "wait-input"}, {"skippable", false}})}));
@@ -12920,7 +12921,8 @@ TEST_CASE("cinematic skip policies respect Player Profile viewing history, isola
                                {{"x", 0.1}, {"y", 0.1}, {"width", 0.8}, {"height", 0.8}})},
                           {"background", jsoncons::json::null()},
                           {"skipPolicy", std::string(skip_policy)},
-                          {"allowPlayerControls", allow_controls}}),
+                          {"allowPlayerControls", allow_controls},
+                          {"order", 0}}),
                      set_global_property_instruction("after-movie", "count", 42),
                      jsoncons::json::object(
                          {{"id", "wait-end"}, {"kind", "wait-input"}, {"skippable", false}})}));
@@ -13059,12 +13061,18 @@ TEST_CASE("cinematic skip policies respect Player Profile viewing history, isola
                           {"kind", "run-lua"},
                           {"autosaveSafePoint", false},
                           {"mayYield", true},
-                          {"source", "local ok, err, outcome = noveltea.presentation.play_video("
-                                     "'intro-video', { fit = 'stretch', background = false, "
-                                     "target_rect = { x = 0.2, y = 0.2, width = 0.6, height = 0.6 "
-                                     "}, skip_policy = 'always', allow_player_controls = true })\n"
-                                     "assert(ok and err == nil and outcome == 'skipped')\n"
-                                     "assert(Game.set_prop('count', 77))\n"}}),
+                          {"source",
+                           "for _, order in ipairs({ 1.5, 2^40, 'top' }) do\n"
+                           "  local ok, err = noveltea.presentation.play_video("
+                           "'intro-video', { wait = false, order = order })\n"
+                           "  assert(ok == false and err:find('32%-bit integer'))\n"
+                           "end\n"
+                           "local ok, err, outcome = noveltea.presentation.play_video("
+                           "'intro-video', { order = -2, fit = 'stretch', background = false, "
+                           "target_rect = { x = 0.2, y = 0.2, width = 0.6, height = 0.6 "
+                           "}, skip_policy = 'always', allow_player_controls = true })\n"
+                           "assert(ok and err == nil and outcome == 'skipped')\n"
+                           "assert(Game.set_prop('count', 77))\n"}}),
                      jsoncons::json::object(
                          {{"id", "wait-end"}, {"kind", "wait-input"}, {"skippable", false}})}));
                 document["flowPrediction"] = nullptr;
@@ -13079,6 +13087,7 @@ TEST_CASE("cinematic skip policies respect Player Profile viewing history, isola
         const auto* op = std::get_if<core::PlayVideoOperation>(
             &fixture.presentation.presentation_operations.back());
         REQUIRE(op != nullptr);
+        CHECK(op->presentation.order == -2);
         CHECK(op->presentation.fit == core::CinematicFitMode::Stretch);
         CHECK_FALSE(op->presentation.background.has_value());
         REQUIRE(op->presentation.target_rect.has_value());
@@ -13568,7 +13577,8 @@ TEST_CASE("Control cinematics from Scenes and Lua (#890)", "[runtime][cinematic]
                   {"targetRect", jsoncons::json::null()},
                   {"background", "#000000"},
                   {"skipPolicy", "always"},
-                  {"allowPlayerControls", true}}),
+                  {"allowPlayerControls", true},
+                  {"order", 0}}),
              jsoncons::json::object(
                  {{"id", "trim"},
                   {"kind", "video-playback"},
@@ -13862,7 +13872,8 @@ TEST_CASE("Asynchronous cinematics survive Save, Load and Rollback (#891)",
               json::object({{"x", 0.25}, {"y", 0.125}, {"width", 0.5}, {"height", 0.5}})},
              {"background", "#102030"},
              {"skipPolicy", "always"},
-             {"allowPlayerControls", true}});
+             {"allowPlayerControls", true},
+             {"order", 0}});
     };
     const auto control = [](std::string id, json command, json wait = json::null()) {
         json result(json::object({{"id", std::move(id)},
@@ -14056,6 +14067,64 @@ TEST_CASE("Asynchronous cinematics survive Save, Load and Rollback (#891)",
               core::RuntimeValue{std::int64_t{7}});
         // The movie was reconstructed, never started again.
         CHECK(player->presentation.presentation_operations.size() == 1);
+    }
+
+    SECTION("overlapping movies restore their own owner, order, mix and position (#892)")
+    {
+        json lasting(movie("lasting", "runtime-session"));
+        lasting["order"] = 3;
+        lasting["backgroundAudioMix"] = "pause";
+        lasting["allowPlayerControls"] = false;
+        auto fixture = make(json::array(
+            {lasting, movie("movie"),
+             control("volume", json::object({{"action", "set-volume"}, {"volume", 0.25}})),
+             line("one", "First."), line("two", "Second."), line("three", "Third.")}));
+        REQUIRE(dispatch_settled(*fixture->session, core::StartRuntimeInput{}).diagnostics.empty());
+        tick(*fixture->session);
+        auto& live = fixture->presentation.cinematics;
+        REQUIRE(live.size() == 2);
+        live[0].position.time_ms = 700.0;
+        live[1].position.time_ms = 150.0;
+        tick(*fixture->session, checkpoint_refresh);
+        const auto slot = save(*fixture, 46);
+        live[0].position.time_ms = 800.0;
+        live[1].position.time_ms = 250.0;
+        REQUIRE(dispatch_settled(*fixture->session, core::ContinueInput{}).diagnostics.empty());
+        tick(*fixture->session, checkpoint_refresh);
+
+        const auto check_restored = [&](Player& player, double lasting_ms, double scene_ms) {
+            REQUIRE(player.session->publish_initial_state().diagnostics.empty());
+            const auto& operations = player.presentation.presentation_operations;
+            REQUIRE(operations.size() == 2);
+            const auto& first = std::get<core::PlayVideoOperation>(operations[0]);
+            const auto& second = std::get<core::PlayVideoOperation>(operations[1]);
+            CHECK(std::holds_alternative<core::SessionPresentationOwner>(first.owner));
+            CHECK(std::holds_alternative<core::ScenePresentationOwner>(second.owner));
+            CHECK(first.presentation.order == 3);
+            CHECK(second.presentation.order == 0);
+            CHECK_FALSE(first.presentation.allow_player_controls);
+            CHECK(second.presentation.allow_player_controls);
+            CHECK(first.background_audio_mix == core::compiled::CinematicBackgroundAudioMix::Pause);
+            CHECK(second.background_audio_mix == core::compiled::CinematicBackgroundAudioMix::Duck);
+            CHECK(first.volume == Catch::Approx(1.0));
+            CHECK(second.volume == Catch::Approx(0.25));
+            REQUIRE(first.restored);
+            REQUIRE(second.restored);
+            CHECK(first.restored->transport.time_ms == Catch::Approx(lasting_ms));
+            CHECK(second.restored->transport.time_ms == Catch::Approx(scene_ms));
+        };
+        auto loaded = load(*fixture, slot);
+        check_restored(*loaded, 700.0, 150.0);
+
+        const auto* target =
+            fixture->session->checkpoint_service().rollback_history().backward_target(1);
+        REQUIRE(target);
+        auto player = boot(*fixture);
+        auto rewound = fixture->session->prepare_rollback_candidate(
+            target->id, player->scripts, player->presentation, fixture->saves);
+        REQUIRE(rewound);
+        player->session = std::move(rewound).value();
+        check_restored(*player, 700.0, 150.0);
     }
 
     SECTION("a looping movie crosses checkpoints and Rollback returns to the earlier pass")

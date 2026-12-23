@@ -6734,7 +6734,7 @@
             },
             {
               "name": "options",
-              "type": "{owner?: string, room?: string, wait?: boolean, audio_source?: 'embedded'|'external', audio_asset?: string, volume?: number, muted?: boolean, background_audio_mix?: 'pause'|'duck'|'continue'}",
+              "type": "{owner?: string, room?: string, wait?: boolean, audio_source?: 'embedded'|'external', audio_asset?: string, volume?: number, muted?: boolean, background_audio_mix?: 'pause'|'duck'|'continue', fit?: 'fit'|'fill'|'stretch', target_rect?: {x: number, y: number, width: number, height: number}, background?: string|false, skip_policy?: 'always'|'after-viewed'|'never', allow_player_controls?: boolean, order?: integer}",
               "optional": true
             }
           ],
@@ -6759,7 +6759,7 @@
           "profiles": [
             "GameplayScript"
           ],
-          "description": "Plays a synchronized fullscreen Fit cinematic Video Asset once. Defaults to wait=true (yielding); pass wait=false for non-blocking playback returning a VideoPlaybackHandle as the 4th value.",
+          "description": "Plays a synchronized cinematic Video Asset once. Movies may overlap: a higher order draws in front, and equal orders draw the latest start in front. Defaults to wait=true (yielding); pass wait=false for non-blocking playback returning a VideoPlaybackHandle as the 4th value.",
           "capabilityGroup": "Presentation",
           "notes": "When wait is omitted or true, yields until completion and requires a yield-capable profile."
         },
@@ -6778,7 +6778,7 @@
             },
             {
               "name": "options",
-              "type": "{owner?: string, room?: string, audio_source?: 'embedded'|'external', audio_asset?: string, volume?: number, muted?: boolean, background_audio_mix?: 'pause'|'duck'|'continue'}",
+              "type": "{owner?: string, room?: string, audio_source?: 'embedded'|'external', audio_asset?: string, volume?: number, muted?: boolean, background_audio_mix?: 'pause'|'duck'|'continue', fit?: 'fit'|'fill'|'stretch', target_rect?: {x: number, y: number, width: number, height: number}, background?: string|false, skip_policy?: 'always'|'after-viewed'|'never', allow_player_controls?: boolean, order?: integer}",
               "optional": true
             }
           ],

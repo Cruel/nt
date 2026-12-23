@@ -328,6 +328,7 @@ const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
     [`${eventDefaults}.background`]: byVariant('type', { 'play-video': '#000000' }),
     [`${eventDefaults}.skipPolicy`]: byVariant('type', { 'play-video': 'always' }),
     [`${eventDefaults}.allowPlayerControls`]: byVariant('type', { 'play-video': true }),
+    [`${eventDefaults}.order`]: byVariant('type', { 'play-video': 0 }),
     [`${eventDefaults}.transition`]: 'none',
     [`${eventDefaults}.durationMs`]: byVariant('type', {
       'set-background': 0,

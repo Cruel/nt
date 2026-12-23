@@ -51,6 +51,8 @@ struct CinematicPresentationOptions {
     // When false, excludes player-initiated cinematic controls (skip, pause, mute, subtitle
     // toggles) while keeping global shell/escape pause and authoritative runtime control intact.
     bool allow_player_controls = true;
+    // Higher values draw in front. Equal values stack in start order, latest in front.
+    std::int32_t order = 0;
     bool operator==(const CinematicPresentationOptions&) const = default;
 };
 

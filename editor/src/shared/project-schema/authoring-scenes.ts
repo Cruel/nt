@@ -747,6 +747,7 @@ const playVideoStepSchema = strict({
   background: z.string().regex(cinematicColorRegex).nullable().default('#000000'),
   skipPolicy: z.enum(cinematicSkipPolicyValues).default('always'),
   allowPlayerControls: z.boolean().default(true),
+  order: z.number().int().min(-2_147_483_648).max(2_147_483_647).default(0),
 });
 const transitionGroupChildSchema = z.discriminatedUnion('type', [
   strict({
@@ -1214,6 +1215,7 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         background: '#000000',
         skipPolicy: 'always',
         allowPlayerControls: true,
+        order: 0,
       };
     case 'stage-motion':
       return {
