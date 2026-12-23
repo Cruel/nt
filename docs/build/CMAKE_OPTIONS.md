@@ -7,8 +7,8 @@ provided, CMake emits a `FATAL_ERROR` with a clear message.
 
 | Dependency | Purpose | Acquisition |
 |---|---|---|
-| bgfx | Cross-platform rendering backend. | Desktop: `bgfx` vcpkg package. Web/Android: `NOVELTEA_FETCH_BGFX=ON` (FetchContent). |
-| RmlUi | Runtime UI framework (with Lua bindings and CSS math expressions). | Linux, Web, and Android use commit `c6744d15bda5e9df7ad9c1f8eae937157e7ed309` from Cruel/RmlUi's `feature-calc` line with the rebased presentation, font-raster, Lua-listener, dynamic-fallback-font, Lua pointer-ownership, and Lua error-severity patches through `NOVELTEA_FETCH_RMLUI=ON`. The final revision is `6f-lua-error-severity-1`. The vcpkg manifest contains no RmlUi dependency or override. An installed desktop package is accepted only when it reports that exact revision and exposes the complete NovelTea extension API. |
+| bgfx | Cross-platform rendering backend. | Fetched and built on every platform by default. With `NOVELTEA_FETCH_BGFX=OFF`, `find_package(bgfx)` must succeed; the vcpkg manifest does not provide it. |
+| RmlUi | Runtime UI framework (with Lua bindings and CSS math expressions). | A pinned Cruel/RmlUi commit with NovelTea patches, fetched on every platform. See [RmlUi patches](#rmlui-patches). |
 | rmlui-bgfx | Reusable RmlUi renderer package. | `find_package(rmlui_bgfx)` or `NOVELTEA_FETCH_RMLUI_BGFX=ON` (FetchContent). |
 | RmlUi::Lua | Official RmlUi Lua plugin. | Bundled with RmlUi; the `lua` feature must be enabled. |
 | Lua 5.5 + sol2 | Runtime scripting. | Desktop: `lua` 5.5 and `sol2` vcpkg packages. Web/Android: FetchContent. |
@@ -34,14 +34,20 @@ developer frontends that opt into it.
 | `NOVELTEA_BUILD_SANDBOX` | `ON` | Build the sandbox application. |
 | `NOVELTEA_BUILD_PLAYER` | `ON` | Build the dedicated release-facing `noveltea-player` application. |
 | `NOVELTEA_ENABLE_MODEL_3D` | `ON` | Enable 3D Model rendering and the `model-3d` player capability. |
+| `NOVELTEA_ENABLE_MODEL_VRM` | Value of `NOVELTEA_ENABLE_MODEL_3D` | Enable VRM humanoid features. Explicit `ON` with Model support disabled is invalid. |
 | `NOVELTEA_ENABLE_OZZ_ANIMATION` | Value of `NOVELTEA_ENABLE_MODEL_3D` | Enable the Ozz Model animation evaluator, the native host-only offline converter, and the `model-3d-ozz` player capability. Set `OFF` for static-only Model builds. Explicit `ON` with Model support disabled is invalid. |
 | `NOVELTEA_BUILD_HOST_TOOLS` | `ON` | Build native editor/host-tool targets, including the embedded shaderc tooling. Player-only builds can disable this to avoid compiling host tooling. |
 | `NOVELTEA_ENABLE_COVERAGE` | `OFF` | Instrument first-party targets in native GCC builds for informational gcov coverage. See [Coverage](COVERAGE.md). |
 | `NOVELTEA_BUILD_BENCHMARKS` | `OFF` | Build the existing native JSON/Lua microbenchmark executable (`noveltea-benchmark`); separate from the graphics app. |
 | `NOVELTEA_BUILD_BENCHMARK_APP` | `OFF` | Build the standalone Linux/Android/Web SDL3/bgfx graphics benchmark with a portable runner, strict Clean trials, an independent ImGui dashboard, and local/JSON-download results (`noveltea-benchmark-app`, `benchmark.html` on Web); raw reference scenarios do not initialize NovelTea Engine. |
-| `NOVELTEA_ENABLE_DEVTOOLS` | `ON` | Compile shared developer-observation/debugging infrastructure and versioned Devtools Snapshot capabilities. Host composition decides whether a Dear ImGui frontend is also compiled; the standalone devtools-enabled Web player includes it, while the optimized Web editor-preview preset enables instrumentation without any ImGui dependency. Mixed editor-preview/player builds are rejected because they share the engine target. |
+| `NOVELTEA_ENABLE_DEVTOOLS` | `ON` in Debug, otherwise `OFF` | Compile shared developer-observation/debugging infrastructure and versioned Devtools Snapshot capabilities. Host composition decides whether a Dear ImGui frontend is also compiled; the standalone devtools-enabled Web player includes it, while the optimized Web editor-preview preset enables instrumentation without any ImGui dependency. Mixed editor-preview/player builds are rejected because they share the engine target. |
+| `NOVELTEA_BUILD_EDITOR_PREVIEW` | `OFF` | Build the Web editor preview. Needs Emscripten, with the player and sandbox both `OFF`. Use the `web-editor-preview` preset. |
+| `NOVELTEA_ENABLE_EDITOR_VIEWPORT` | Value of `NOVELTEA_BUILD_EDITOR_PREVIEW` | Build the native editor viewport overlay. The `linux-debug` preset turns it on. |
 | `NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER` | `OFF` | Compile the editor-only asset memory and prefetch profiler. Enabled only by dedicated editor-profiler presets. |
 | `NOVELTEA_ENABLE_VALIDATION_COUNTERS` | `ON` | Compile observational native Project validation counters and timing into the host CLI/daemon and editor Node-API addon. `OFF` removes recorder storage and recording operations; it does not disable semantic cache/diagnostic correctness. `NOVELTEA_VALIDATION_WORK_PROFILE=1` is a separate runtime switch for public CLI JSON profiling and reports an explicit unavailable error in counter-disabled builds. |
+| `NOVELTEA_ENABLE_RENDER_PERF` | `ON` | Compile renderer performance counters. Release presets turn it off. |
+| `NOVELTEA_ENABLE_WEB_STACK_OVERFLOW_CHECK` | `OFF` | Emscripten level-2 stack checks. The `web-debug` presets turn it on. |
+| `NOVELTEA_TARGET_WINDOWS_10_1809` | `OFF` | Compile against the Windows 10 1809 API floor. Windows only. |
 | `NOVELTEA_COMPILE_SHADERS` | `ON` | Compile bgfx shader binaries through the host `noveltea` CLI's embedded shaderc. Set `OFF` to use prebuilt shaders from `NOVELTEA_PREBUILT_SHADER_ASSET_ROOT`. |
 | `NOVELTEA_ENABLE_THREADS` | `ON` | Enable NovelTea's SDL job workers. Canonical native, Android, and Web presets enable this; explicit `*-no-threads` presets select cooperative execution. Threaded Web artifacts require `SharedArrayBuffer` and cross-origin isolation. |
 | `NOVELTEA_JOB_WORKER_COUNT` | `0` | Number of NovelTea SDL job workers. `0` selects the native automatic policy (`clamp(logical CPU count - 1, 1, 4)`). Threaded Web presets must set an explicit count and currently use `1`; non-threaded builds require `0`. |
@@ -55,13 +61,13 @@ set `-DNOVELTEA_ENABLE_OZZ_ANIMATION=ON`. Android Gradle builds default to Ozz e
 
 | Variable | Default | Description |
 |---|---|---|
-| `NOVELTEA_FETCH_BGFX` | `ON` | Fetch and build bgfx via FetchContent (Web/Android). Installed desktop bgfx must provide at least 1,024 views (`BGFX_CONFIG_MAX_VIEWS=1024`); insufficient capacity is rejected before presentation initialization. |
+| `NOVELTEA_FETCH_BGFX` | `ON` | Fetch and build the pinned bgfx release on every platform. An installed bgfx must provide at least 1,024 views (`BGFX_CONFIG_MAX_VIEWS=1024`). |
 | `NOVELTEA_FETCH_RMLUI` | `ON` | Fetch, verify, patch, and statically build the pinned Cruel/RmlUi `feature-calc` commit on every production platform. CSS mathematical expressions are enabled. Setting this `OFF` is a desktop-only fallback and configuration fails unless the installed package reports the exact current NovelTea patch revision and exposes the complete Context extension API. |
 | `NOVELTEA_FETCH_RMLUI_BGFX` | `ON` | Fetch `rmlui-bgfx` from `NOVELTEA_RMLUI_BGFX_GIT_REPOSITORY` when `rmlui_bgfx::rmlui_bgfx` is not already available. |
 | `NOVELTEA_USE_LOCAL_RMLUI_BGFX` | `OFF` | Use a local `rmlui-bgfx` checkout instead of an installed package or the remote FetchContent repository. Intended for tandem renderer/engine development. |
 | `NOVELTEA_LOCAL_RMLUI_BGFX_DIR` | `${CMAKE_SOURCE_DIR}/rmlui-bgfx` | Local checkout path used when `NOVELTEA_USE_LOCAL_RMLUI_BGFX=ON`. |
 | `NOVELTEA_RMLUI_BGFX_GIT_REPOSITORY` | `https://github.com/Cruel/rmlui-bgfx.git` | FetchContent repository for `rmlui-bgfx`. |
-| `NOVELTEA_RMLUI_BGFX_GIT_TAG` | `a1b330d3f9205f120bfec3b7004b1b4dc45d303d` | FetchContent ref for `rmlui-bgfx`, including the frame-submission result contract. |
+| `NOVELTEA_RMLUI_BGFX_GIT_TAG` | See `CMakeLists.txt` | Pinned `rmlui-bgfx` commit. |
 
 For local tandem development with a checkout beside `nt`, use the dedicated preset or enable the explicit local dependency mode:
 
@@ -81,25 +87,15 @@ For a checkout elsewhere, also set the path:
 cmake --preset linux-debug -DNOVELTEA_USE_LOCAL_RMLUI_BGFX=ON -DNOVELTEA_LOCAL_RMLUI_BGFX_DIR=/path/to/rmlui-bgfx
 ```
 
-RmlUi dependency identity is written to `build/<preset>/reports/rmlui-dependency.txt`. The final
-contract is Cruel/RmlUi commit `c6744d15bda5e9df7ad9c1f8eae937157e7ed309` from the
-`feature-calc` line, base patch revision `6a-feature-calc-presentation-1` with SHA-256
-`95c2fdee763da0b2d87cf13e0ee9aac690d09d13e62069ccf0b0ecf87732cbc8`, followed by font-raster
-revision `6b-feature-calc-font-raster-1` with SHA-256
-`2e259f79b14f78ff37c868f23fca0c59a33dac0d35744c4e0eba2c96e7ac4f50`, Lua-listener revision
-`6c-feature-calc-lua-listener-state-1` with SHA-256
-`b519e72f0dfe1666445dccfddedf9ebf884f48ecb61ecd2ce5cddeb71327ff27`, dynamic-fallback
-revision `6d-dynamic-fallback-fonts-1` with SHA-256
-`eabc10c8b95f8287f27a4979b4aac28da31e83c1143786f14fb79f47d2be19f3`, Lua pointer-ownership
-revision `6e-lua-pointer-ownership-1` with SHA-256
-`d2218173bbde8be648c24be0f8b2cd844e75b17f4fdc3cfe06f149e66c87d4e8`, and final Lua error-severity
-revision `6f-lua-error-severity-1` with SHA-256
-`915b7a49e69adc8a3523e1f0e6fec6b748ed5db10be11c17111db66f405978a8`. Linux, Web, and Android
-configuration reports must agree on all values. Native Linux test builds expose the focused
-`rmlui-patch-test` target, which validates the patch marker, media-query-dimension and context
-text/font-raster-scale extensions, dynamic fallback-family replacement over already-loaded faces,
-Lua ownership independent of CRT pointer formatting, and Lua-listener creation-state teardown without enabling RmlUi's upstream test suite. CTest also configures fake current and outdated installed packages to
-exercise the `NOVELTEA_FETCH_RMLUI=OFF` revision and extension probe.
+#### RmlUi patches
+
+`cmake/NovelTeaRmlUi.cmake` pins the commit, the patches, their order and their hashes; the patches
+themselves are in `cmake/patches/`. Each configure writes what it used to
+`build/<preset>/reports/rmlui-dependency.txt`. Linux, Web and Android must report the same commit,
+patches and hashes.
+
+On native Linux test builds, `rmlui-patch-test` checks the patched behavior. CTest also configures fake
+current and outdated installed packages to check the `NOVELTEA_FETCH_RMLUI=OFF` probe.
 
 ### Local build caches
 
@@ -122,7 +118,7 @@ See [Local build cache](LOCAL_BUILD_CACHE.md) for migration, debugging, and pack
 
 | Variable | Default | Description |
 |---|---|---|
-| `NOVELTEA_CLI_EXECUTABLE` | `""` | Path to the host `noveltea` CLI used for build-time shader compilation. If unset, CMake checks `NOVELTEA_CLI`, `PATH`, then `build/cli/linux/noveltea`. |
+| `NOVELTEA_CLI_EXECUTABLE` | `""` | Path to the host `noveltea` CLI used for build-time shader compilation. If unset, CMake checks the `NOVELTEA_CLI` environment variable, `build/cli/linux/noveltea`, then `PATH`. |
 | `NOVELTEA_SHADERC_EXECUTABLE` | `""` | Path to a standalone bgfx `shaderc`. This is the CI bootstrap provider for canonical precompiled shader assets; normal repository and export builds use `NOVELTEA_CLI_EXECUTABLE`. |
 | `NOVELTEA_BGFX_SHADER_INCLUDE_DIR` | `""` | Directory containing `bgfx_shader.sh`. |
 | `NOVELTEA_PREBUILT_SHADERC_ROOT` | `""` | Extracted `nt-tools` static shaderc closure. When set, host tooling imports its pinned shaderc archive, link closure, headers, and shader resources instead of fetching and compiling shaderc source. |
@@ -135,7 +131,6 @@ See [Local build cache](LOCAL_BUILD_CACHE.md) for migration, debugging, and pack
 |---|---|---|
 | `NOVELTEA_RUNTIME_ASSET_ROOT` | `<binary-dir>/runtime-assets` | Staged runtime asset root. |
 | `NOVELTEA_PROJECT_ASSET_SOURCE` | `apps/sandbox/assets` | Source directory for project/demo assets. |
-| `NOVELTEA_GENERATED_ASSET_ROOT` | `<binary-dir>/generated-assets` | Generated asset output directory. |
 | `NOVELTEA_CMAKE_STAGE_RUNTIME_ASSETS` | `ON` (desktop), `OFF` (Android) | Stage runtime assets during CMake build. |
 
 CMake runtime-asset staging is owned by final applications rather than production libraries.
@@ -149,26 +144,16 @@ using its Gradle-owned shader and runtime-asset staging pipeline.
 
 | Variable | Default | Description |
 |---|---|---|
-| `BUILD_TESTING` | `OFF` | Build and register CTest tests. Requires Catch2. |
+| `BUILD_TESTING` | `ON`, except in Web and some Release presets | Build and register CTest tests. Requires Catch2, which vcpkg installs through the `tests` manifest feature. |
+| `NOVELTEA_ENABLE_EXTERNAL_MODEL_TESTS` | `OFF` | Run the offline practical-model render tests. |
 | `NOVELTEA_ENABLE_SANITIZERS` | `OFF` | Enable native desktop ASan and UBSan instrumentation. Unsupported for Web and Android builds. |
 | `NOVELTEA_BUILD_FUZZERS` | `OFF` | Build malformed-input harnesses for JSON/save import, rich text, ZIP packages, and typed runtime-project decoding. |
 | `NOVELTEA_USE_LIBFUZZER` | `OFF` | Build fuzz harnesses with Clang libFuzzer instead of deterministic CTest smoke corpora. Requires `NOVELTEA_BUILD_FUZZERS=ON` and Clang. |
 
-## Removed Options
+Options used only by CI and package scripts, such as `NOVELTEA_NATIVE_SCHEMA_PREGENERATED` and
+`NOVELTEA_CLI_CROSS_HOST_EXPORT_CERTIFY`, are described where CMake declares them.
 
-The following were previously supported as `NOVELTEA_ENABLE_*` feature toggles
-but have been removed. Their corresponding subsystems are now mandatory for the
-`noveltea_engine` target:
+## Exceptions and RTTI
 
-- `NOVELTEA_ENABLE_BGFX` — bgfx is always required for `noveltea_engine`.
-- `NOVELTEA_ENABLE_RMLUI` — RmlUi is always required for `noveltea_engine`.
-- `NOVELTEA_ENABLE_RMLUI_LUA` — RmlUi Lua is always required; RmlUi and Lua are both mandatory.
-- `NOVELTEA_ENABLE_LUA` — Lua is always required for `noveltea_engine`.
-- `NOVELTEA_ENABLE_TEXT` / `NOVELTEA_ENABLE_TEXT_LAB` — text stack is always required for `noveltea_engine`.
-- `NOVELTEA_ENABLE_RENDER2D` — the bgfx 2D substrate is core infrastructure, not optional.
-- `NOVELTEA_USE_IMGUI` — deprecated alias for `NOVELTEA_ENABLE_DEVTOOLS`.
-
-NovelTea intentionally does not provide `NOVELTEA_NO_EXCEPTIONS`, `NOVELTEA_NO_RTTI`, or inverse
-feature toggles. Exceptions and compiler RTTI are disabled unconditionally for every shipped C++
-target. Supporting an alternate implementation path would weaken policy enforcement and is not a
-supported configuration.
+Exceptions and compiler RTTI are off for every shipped C++ target. There is no option to turn them on,
+and none should be added; see the [dependency policy](../architecture/CXX_RUNTIME_DEPENDENCY_POLICY.md).
