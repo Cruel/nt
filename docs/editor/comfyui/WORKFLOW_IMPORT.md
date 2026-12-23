@@ -1,7 +1,7 @@
 # ComfyUI Workflows
 
 How the editor finds, imports, checks and runs ComfyUI workflows. Commands for the terminal, including `run` and its
-output rules, are in the [CLI reference](../CLI.md).
+output rules, are in the [CLI reference](../CLI_COMMANDS.md).
 
 ## Main files
 

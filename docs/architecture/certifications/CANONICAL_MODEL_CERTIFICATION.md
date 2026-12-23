@@ -129,7 +129,7 @@ The certified current-model documentation is rooted in:
   self-contained Traits, and Property/Variable semantics;
 - `docs/engine/SCENE.md`, `docs/engine/INTERACTION.md`, and `docs/engine/TEST.md` for current Flow,
   resolver, and playback behavior;
-- `docs/editor/preview/PREVIEW_AND_TEST_PLAYBACK.md` and `docs/editor/AGENT_GUIDE.md` for editor preview,
+- `docs/editor/preview/PREVIEW_AND_TEST_PLAYBACK.md` and `docs/editor/OVERVIEW.md` for editor preview,
   playback, diagnostics, and authoring conventions.
 
 Issue #127 subsequently removed the unreachable legacy Item runtime scaffolding itself: native IDs,

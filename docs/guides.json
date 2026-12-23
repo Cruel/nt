@@ -235,7 +235,7 @@
     {
       "name": "Editor workbench and components",
       "guide": "docs/editor/OVERVIEW.md",
-      "converted": false,
+      "converted": true,
       "folders": [
         "editor/src/renderer",
         "editor/src/renderer/workbench",

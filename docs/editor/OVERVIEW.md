@@ -1,174 +1,135 @@
-# Editor Documentation Overview
+# Editor
 
-## Purpose
+Start here for all work in `editor/`. This guide covers the editor's interface; the areas below have their own.
 
-Use this entrypoint before changing the Electron editor under `editor/`. It routes agents to current editor conventions and the specific docs for each major editor subsystem.
+## Owns / does not own
 
-## Terminology
+Owns the Electron window's React interface: tabs, panels, navigation, record editors, shared controls, shortcuts,
+diagnostics display, UI translation and the ComfyUI and Terminal tabs.
 
-In editor-facing copy, documentation, diagnostics, and CLI help, call the editable file a
-**project** (or **editor project** only when it must be distinguished from a runtime artifact).
-Call the generated runtime JSON a **compiled project**, and call the ZIP export a **runtime package**
-(`.ntpkg`). Do not expose “authoring project” as the ordinary user-facing term.
+Folders: `editor/src/renderer/`, apart from the folders of the areas below, and `editor/assets/`.
 
-`AuthoringProject`, `compileAuthoringProject`, `authoring-*` module names, and the
-`noveltea.authoring.project` schema remain the internal implementation vocabulary. They should not
-be renamed merely to change product language.
+Does not own:
 
-Internal `authoring-*` collection/module names must not leak into visible editor labels or diagnostic
-categories. Refer to collections as **Characters**, **Materials**, **Rooms**, and so on. Diagnostics
-may retain stable technical codes such as `authoring.invalid_shader` for logs, support, and tests, but
-their visible category and message must use plain, localizable product language (for example,
-**Project validation · Materials**).
+- **Opening, saving, undo, recovery, IPC and Project files** (`editor/src/main/`,
+  `editor/src/renderer/{project,commands,workspace}/`): [Project documents](#read-more).
+- **Preview, Play and debugging:** [preview](preview/PREVIEW_AND_TEST_PLAYBACK.md).
+- **Export:** [export and packaging](export/EXPORT_AND_PACKAGING.md).
+- **What records mean, and their schemas:** [Project content](../engine/OVERVIEW.md).
+- **The `noveltea` command:** [CLI](CLI.md).
+- **Building the editor:** [build and distribution](BUILD_AND_DISTRIBUTION.md).
 
-`docs/editor/AGENT_GUIDE.md` is the operational guide for editor-wide practices. Read it before editing editor code, then follow the subsystem docs below.
+## How it works
 
-## Required Reading For Editor Work
+The renderer shows the interface. Electron main owns files, processes and the native Project session, and the
+renderer calls it through guarded IPC.
 
-- `docs/editor/AGENT_GUIDE.md` — editor-wide agent practices, workbench navigation, diagnostics, tab state, preview ownership, localization, UI components, and verification.
-- `docs/editor/TECH_STACK.md` — editor dependency and component standards, shadcn/Base UI usage, forms, tables, source editing, preview, localization, and testing standards.
-- `docs/editor/CLI.md` — the guide to the `noveltea` command-line program and daemon. It links to the command,
-  daemon, rendering and narrative references.
-- `docs/editor/AGENT_KIT.md` — embedded/generated coding-agent guidance, schemas, versioning, and sync behavior.
-- `docs/editor/IMAGE_THUMBNAIL_CACHE.md` — permanent direct-image thumbnail cache contract,
-  request/lifecycle behavior, clearing, fallbacks, and retained original-image consumers.
-- `docs/editor/TERMINAL.md` — embedded local Terminal ownership, trusted PTY creation, IPC lifecycle,
-  remount behavior, and native distribution boundary.
-- `docs/editor/IPC_TRUST_BOUNDARY.md` — main-process sender authorization, strict guarded invoke
-  registration, approved editor origins/documents, and navigation denial.
-- `docs/editor/HOTKEYS.md` — authoritative TanStack Hotkeys registry, user-config overrides,
-  three-mode preview frame routing, Electron main adapter & recording lock, focus/scope rules, and
-  Settings → Keyboard Shortcuts.
-- `docs/editor/LOCALIZATION.md` — current locale status, namespace coverage, and translation conventions.
-- `docs/architecture/SCHEMA_VERSION_POLICY.md` — mandatory current-only handling for project,
-  metadata, session, tab/draft, preview, cache, package, and export contracts.
+1. The user opens a record. A builder in `editor-registry.tsx` makes a tab, and the workbench finds its editor in
+   `default-editors.tsx`.
+2. The editor reads the Project from the Project store.
+3. An edit goes to the command store and the native session. The screen shows it at once, and the native session
+   accepts or rejects it.
+4. Native validation returns diagnostics. Problems, tabs and the Explorer show them.
+5. An editor with a preview gives its content to a preview host, which outlives the editor.
 
-## Workbench, Tabs, Navigation, and Diagnostics
+`routes/workspace.tsx` connects the workbench, menus, dialogs and Project operations.
 
-Workbench navigation, deep links, diagnostics, tab state, and preview ownership rules are currently centralized in `docs/editor/AGENT_GUIDE.md`.
+## Main files
 
-- `docs/editor/workbench/WORKBENCH.md` — navigation, tab state, panels, diagnostics and control classes.
-- `docs/editor/workbench/PERSISTENT_EDITOR_HOSTS.md` — lifecycle, placement,
-  visibility, group-service bridging, teardown, and verification for editors
-  that remain mounted while open.
+In `editor/src/renderer/`:
 
-Deep links and diagnostic navigation are currently described by `AGENT_GUIDE.md`. If the system grows enough to need a dedicated document, create a reference under `docs/editor/workbench/` and link it here instead of adding one-off navigation rules to individual editor docs.
+- `workbench/default-editors.tsx`: every editor type, its component and how it stays mounted
+- `workbench/editor-registry.tsx`: tab builders
+- `workbench/workbench-model.ts`, `workbench-store.ts`: tabs, groups and splits
+- `workbench/workbench-navigation.ts`: links to a tab and a place in it
+- `workbench/bottom-panel-store.ts`, `BottomPanel.tsx`: panels and when they are available
+- `editors/<record>/`: record editors. Stage, Composition and Motion Track are in `editors/stages/`
+- `components/ui/`: basic controls
+- `components/`: larger shared controls, such as Properties, Conditions and Gameplay Commands
+- `commands/use-project-field.tsx`: controls for Project fields
+- `diagnostics/`: diagnostic lists and links
+- `routes/settings.tsx`: editor preferences page, stored by `stores/preferences-store.ts`
+- `wizard/new-entity/`: New Record dialog
+- `i18n/locales/`: UI text
 
-## Preview and Test Playback
+## Common changes
 
-- [Preview, Play and Debugging](preview/OVERVIEW.md) is the guide for Play, focused previews, viewport editing,
-  Material previews and debugging tools. It links to the references.
-- `docs/runtime/OVERVIEW.md` — runtime/package/test recorder context that editor preview work must align with.
-- `docs/engine/TEST.md` — authoring test editor and playback integration.
+### Add or change a field in a record editor
 
-Direct image-asset thumbnails are not rendered-preview sessions. See
-`docs/editor/IMAGE_THUMBNAIL_CACHE.md` for their permanent authority.
+1. For a new field, follow [the record change route](../engine/RECORD_CHANGE_ROUTE.md).
+2. Choose how the control saves, using [the control classes](workbench/WORKBENCH.md#editing-project-data). Most
+   fields use a `ProjectField*` component.
+3. Add its text to every locale.
+4. Mark it with `data-workbench-anchor`, and link its diagnostics in `diagnostics/diagnostic-navigation.ts`.
+5. Update `editor/scripts/editor-control-coverage.json`.
 
-## Project and Entity Editor Surfaces
+### Add an editor or tab
 
-- `docs/editor/project/PROJECT_EXPLORER.md` — project explorer persistence, ordering, categories, context menus, chapters, and visual identity.
-- `docs/editor/project/PROJECT_SETTINGS.md` — project settings behavior, stored data, built-in fallbacks, validation, and the compact ComfyUI workflow summary.
-- `docs/editor/project/PROJECT_SAVE_UNITS_AND_RECOVERY.md` — authoritative save-unit ownership,
-  active Save, Save All, Save As, dirty recovery, duplicate views, and metadata-only close behavior.
-- `docs/editor/project/PROJECT_WORKING_SOURCE_PROJECTION.md` — #624 contract for the
-  agent-editable dirty-source projection, revision baselines, offline/live reconciliation and
-  crash-safe publication to be implemented by #625–#629.
-- `docs/editor/project/PROJECT_STRUCTURAL_COMMAND_PERSISTENCE.md` — classified Explorer/workflow
-  auto-commit commands, persistence targets, filesystem coordination, and unsafe-rebase policies.
-- `docs/editor/project/PROJECT_WORKSPACE_FORMAT.md` — current segmented workspace-v1 tracked source,
-  local editor state, canonical paths, and cutover rules.
-- `docs/editor/project/ACTIVE_PROJECT_SESSION.md` — main-owned active-Project authority, opaque
-  session lifecycle, revocation, and Project text-source reads.
-- `docs/editor/project/NATIVE_AUTHORING_WORKER.md` — the native Project session worker: edits, Save,
-  recovery, validation, Play and Test preparation, and the reference graph.
-- `docs/editor/project/PROJECT_EXTERNAL_CHANGES_AND_CONFLICTS.md` — workspace watcher, revisions,
-  three-way external reconciliation, conflict resolution, and transaction recovery.
-- `docs/editor/project/AUTHORING_DEPENDENCY_GRAPH.md` — pure structural graph ownership,
-  incremental publication, semantic relationships, path-sensitive impact, repair transactions, field
-  metadata, and graph-backed consumers.
-- `docs/editor/project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md` — stable diagnostic codes,
-  ownership paths, boundary classification, target scope, and permitted fallbacks.
-- `docs/editor/project/PROJECT_VALIDATION_AND_SAVING_CERTIFICATION.md` — save/validation cutover audit,
-  automated certification results, environment notes, and the remaining manual acceptance checklist.
-- `docs/editor/project/PROJECT_REPAIR_ACCEPTANCE.md` — #610/#622 end-to-end repaired-Project,
-  offline recovery, CLI/harness and packaged-editor certification matrix; separates automated
-  evidence from required interactive acceptance.
-- `docs/engine/OVERVIEW.md` — component docs for individual project entity editors such as rooms, characters, dialogue, scenes, layouts, shaders, materials, variables, assets, and tests.
+1. Register the component in `default-editors.tsx`, with [mount and preview policies](workbench/PERSISTENT_EDITOR_HOSTS.md)
+   if it needs them.
+2. Add a tab builder to `editor-registry.tsx`. For records, also use it in `buildDefaultRecordTab()`.
+3. Say what the tab saves in `project/save-unit-registry.ts`.
+4. For a new collection, add its icon to `workspace/collection-visuals.ts` and its form to `wizard/new-entity/`.
+5. Keep scroll and selection with [tab state](workbench/WORKBENCH.md#tab-state).
+6. Update the control coverage file.
 
-Scene editing follows `docs/engine/SCENE.md`: the current Scene record owns one Stage and one ordered
-semantic Event sequence. The Scene editor may visualize those Events as tracks and overlapping clips
-and supports scrub/playback preview, but it must not introduce an author-visible handler graph or
-serialize transient playback state. Stage configuration and Event timeline/dependency fields are
-project contract data and participate in normal validation, dependency metadata, undo/redo, and
-compiled-project generation.
+### Add a bottom panel
 
-Scene Text, Scene Choice options, Dialogue lines, and Dialogue choice edges expose their seen
-tracking policy and optional stable seen key in their inspectors. Runtime Scene Events and
-Dialogue lines can block Rollback; Dialogue lines can also clear the retained Dialogue Window.
-These edits belong to their authored records and participate in ordinary native command history.
+Add its ID and availability to `bottom-panel-store.ts`, its content to `PanelContent` in `BottomPanel.tsx`, and its
+label to every locale.
 
-The Stage, inline Room Stage, and Composition editors share a resizable Scene Tree, viewport, and
-Inspector shell. Panel layouts are stored locally. Select the Root row for record-wide settings or
-Composition declarations and test inputs; select a child for node properties and bindings. The
-viewport toolbar’s eye button toggles Preview. The toolbar also provides manipulation tools, snap settings, and shortcut help. The Timeline
-dock collapses independently.
+### Other changes
 
-In the Stage 3D Model inspector, Asset & Scene controls which roots appear and whether the Model
-or Stage owns the root transform. With no roots selected, the whole scene is included. Use Clips &
-Audition to preview, add, or exclude clips. Expression and morph controls appear when the model
-offers those weights or the node already has values to edit.
+- A shortcut: [Hotkeys](HOTKEYS.md#add-a-command)
+- A Project setting: [Project Settings](project/PROJECT_SETTINGS.md#add-a-setting)
+- An editor preference: `stores/preferences-store.ts`, then `routes/settings.tsx`
 
-## ComfyUI Workflow Integration
+## Rules
 
-- `docs/editor/comfyui/WORKFLOW_IMPORT.md` — workflow library sources, manager actions, import guidance, node-title conventions, bindings, outputs, repair, verification, and default resolution.
-- `docs/editor/project/PROJECT_SETTINGS.md` — Project Settings ComfyUI summary and handoff to the editor-owned workflow manager.
+- Change the Project only through commands. Never write Project files from the renderer.
+- Never send Project paths to main. Send the Project session and record IDs. New channels use the
+  [guarded IPC registrar](IPC_TRUST_BOUNDARY.md).
+- Classify every control in `editors/` and record it in the coverage file. Show input at once, without waiting for
+  the native session.
+- Link between editors with `navigateToWorkbenchTarget()`, never window events.
+- Show Project diagnostics in Problems, through the shared `DiagnosticList`.
+- Use the controls in `components/ui/` and check [the library list](TECH_STACK.md) before adding one.
+- Put stable text in all locales, as whole messages.
+- In UI text, say **project**, **compiled project** and **runtime package** (`.ntpkg`). Show collection names such as
+  **Rooms**, never internal `authoring-*` names.
+- The editor draws its own menus. Do not add a native application menu.
+- Ordinary work must not need Developer Mode.
 
-When changing ComfyUI workflows, update the user-facing import doc when behavior or validation changes.
+## Testing
 
-## Export and Packaging
-
-- `docs/editor/MEDIA_TOOLS.md` — pinned private FFmpeg staging, shared Editor/headless resolver,
-  explicit external override, diagnosis, full source/license validation with trimmed installation, and
-  relocation qualification.
-- [Video authoring plan](plans/VIDEO_AUTHORING.md) records agreed changes to import, editing,
-  playback and export.
-
-- `docs/editor/BUILD_AND_DISTRIBUTION.md` — root workspace commands, Vite+ development, production
-  staging, electron-builder packaging, package smoke, native artifacts, and signing limitations.
-- `docs/editor/export/EXPORT_AND_PACKAGING.md` — editor export/package workflow, profiles, authoring-to-runtime export builder, assets, shaders, IPC surface, and verification.
-- `docs/runtime/PACKAGE_EXPORT.md` — runtime package layout and manifest details.
-
-## Implementation History
-
-- `docs/archive/plans/EDITOR_IMPLEMENTATION_PLAN.md` — archived broad editor implementation plan.
-- `docs/archive/plans/EDITOR_MILESTONE_1_WORKBENCH_PLAN.md` — archived workbench-shell milestone plan.
-- `docs/archive/plans/AGENT_KIT_AND_SITE.md` — archived Agent Kit audit and public documentation proposal (implemented under `#895` / ADR `0022`, certified in `#904`).
-- `docs/architecture/HOTSPOT_AUTHORING_INTERACTION_AND_RUNTIME.md` — permanent cross-cutting contract
-  for nested Features, the reusable React Hotspot editor, semantic pointer targets, and
-  compiled/runtime integration.
-Completed plans belong under `docs/archive/plans/`; current behavior belongs in subsystem documentation.
-
-## Editor Rules To Keep Centralized
-
-- Use shadcn/Base UI components where appropriate. Keep generated component files close to upstream output.
-- Stable user-facing strings belong in `editor/src/renderer/i18n/locales/`. Keep `en-US` as source copy and other maintained locales key-compatible.
-- Use whole-message i18n keys with interpolation, not concatenated sentence fragments.
-- Use the editor formatting helpers for locale-aware dates, times, relative time, numbers, percentages, and file sizes.
-- Do not add or restore a native Electron application menu; the editor owns app chrome in renderer UI.
-- Avoid one-off window events for navigation. Workbench navigation/deep-link behavior should be centralized.
-- Tab state and preview ownership rules are documented in `docs/editor/AGENT_GUIDE.md` until a tracked workbench behavior doc is added.
-
-## Verification
-
-For editor code changes, run the narrow relevant tests first when useful, then finish with:
+Tests are in `editor/src/renderer/test/`, named after the editor or feature.
 
 ```sh
+pnpm -C editor run typecheck
+pnpm -C editor run test '<test-file>'
 pnpm -C editor run check
-pnpm -C editor run test
 ```
 
-Run `pnpm -C editor run build` when main/shared/tooling/build configuration changes. Distribution
-changes additionally follow `BUILD_AND_DISTRIBUTION.md` through stage, package verification, and
-package smoke.
+`check` includes control coverage and the Select rules. Run `pnpm -C editor run build` after changing main, preload or
+build files. For visible changes, try the editor with `pnpm -C editor run dev`.
 
-If UI behavior changes, run the editor app or a narrow UI smoke test when practical. Report any environment limitation explicitly.
+## Read more
+
+Interface:
+
+- [Workbench behavior](workbench/WORKBENCH.md): navigation, tabs, panels, diagnostics, control classes
+- [Persistent editors](workbench/PERSISTENT_EDITOR_HOSTS.md): what survives hiding or moving a tab
+- [Libraries and components](TECH_STACK.md), [localization](LOCALIZATION.md), [thumbnails](IMAGE_THUMBNAIL_CACHE.md)
+- [Project Explorer](project/PROJECT_EXPLORER.md), [Terminal and AI repair](TERMINAL.md),
+  [ComfyUI](comfyui/WORKFLOW_IMPORT.md)
+
+Project: [session](project/ACTIVE_PROJECT_SESSION.md), [saving and recovery](project/PROJECT_SAVE_UNITS_AND_RECOVERY.md),
+[structural commands](project/PROJECT_STRUCTURAL_COMMAND_PERSISTENCE.md),
+[outside changes](project/PROJECT_EXTERNAL_CHANGES_AND_CONFLICTS.md), [files](project/PROJECT_WORKSPACE_FORMAT.md),
+[native worker](project/NATIVE_AUTHORING_WORKER.md), [validation](project/PROJECT_VALIDATION_DIAGNOSTIC_MATRIX.md),
+[source copies for AI agents](project/PROJECT_WORKING_SOURCE_PROJECTION.md),
+[references](project/AUTHORING_DEPENDENCY_GRAPH.md)
+
+Preview and export: [preview and Test playback](preview/PREVIEW_AND_TEST_PLAYBACK.md),
+[preview messages](preview/ENGINE_PREVIEW_COMMUNICATION.md), [Material preview](preview/MATERIAL_PREVIEW_RENDERER.md),
+[export](export/EXPORT_AND_PACKAGING.md), [video plan (#866)](plans/VIDEO_AUTHORING.md)
