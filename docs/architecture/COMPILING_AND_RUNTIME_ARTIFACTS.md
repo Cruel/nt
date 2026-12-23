@@ -23,8 +23,8 @@ A step returns a complete result or none, and stops when its caller cancels.
 `compile_native_compiled_project()` takes one normalized Project and does the following:
 
 1. `native_authoring_messages.cpp` gives each localized Message a number. Text stays a reference to a Message.
-2. `native_authoring_shared.cpp` converts records other than programs, and applies Archetypes. Archetypes
-   themselves are not part of the result.
+2. `native_authoring_shared.cpp` converts records other than programs, and applies their Archetypes. The
+   Archetypes are also kept, for records created while the game runs.
 3. `native_authoring_programs.cpp` converts Rooms and Scenes. Disabled steps and comments are left out.
    `native_authoring_dialogue_interaction.cpp` converts Dialogues, Interactions and Verbs.
 4. `native_authoring_resources.cpp` adds Assets and other resources. The locale tables and rules for plurals and
@@ -47,7 +47,16 @@ instruction for each kind of wait.
 
 `saveContract` identifies what a saved game depends on: declarations of state, programs, the startup Lua, and the
 identity of the resources they use. Project name, translations, display settings and most source file details do
-not change it. A new executable field must change it; a new cosmetic field must not. Test both cases.
+not change it. An old save whose contract differs is not loaded.
+
+`compiled_project_save_contract()` includes the compiled definitions, Stages and programs as a whole, so a new
+field there is included automatically:
+
+- Leave a new field out of the compiled data while it has its default value. Otherwise every existing save stops
+  loading, even in Projects that do not use it. For a field that is always written, remove the default in this
+  function, as it does for model options.
+- Remove a purely cosmetic field in this function.
+- Test that using the field changes the contract, and that an unchanged Project keeps its contract.
 
 ## Assembling
 

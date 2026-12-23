@@ -106,6 +106,18 @@ A malformed record is reported for its own file and does not hide the state of t
 `scoped_authority`, which allows repair and unrelated saves, but never compiling or running the Project. If the
 owner of a problem cannot be determined, all writes are refused.
 
+### Adding a kind of source file
+
+1. Add the folder or file to the discovery in `source_authority.cpp`, so a session notices changes.
+2. In `tools/editor_tool/`, add it to the `discoveryScopes` in `native_cli_daemon.cpp` and to the runtime inputs in
+   `native_cli.cpp` (search for `"scripts"`). Without these, the daemon and the runtime cache can return old results.
+3. Let `ProjectSession` read it and report errors at its path.
+4. Add its revision to every saved result that depends on it, including the clean validation cache.
+5. For Project copies, update `tooling_native_project_bundle.cpp`. For unsaved text in the editor, update
+   `working-source-contract.ts` in `editor/src/shared/project-workspace/`.
+6. Describe it in the [workspace format](../editor/project/PROJECT_WORKSPACE_FORMAT.md).
+7. Test adding, changing, removing and restoring a file, with a running daemon and with `--no-daemon`.
+
 ## Proofs
 
 These proofs are independent. One never stands in for another:

@@ -65,8 +65,9 @@ only a warning.
 
 - Only a recognizer for a specific API may create an exact reference. Never promote a matching string, a comment or
   a computed expression.
-- Known APIs include literal `import`, the module of a Room `hooks.register`, the typed `noveltea.project` lookups,
-  cursor selection, `Text.msg` and Stage mounts in Controllers.
+- The known Lua calls are listed at the end of `analyze_lua()`, each as a `recognize()` call. They include `import`,
+  the `noveltea.project` lookups for Rooms, Characters and Interactables, cursor selection and Stage mounts. To
+  support another function, add it there and to `native_authoring_source_analysis`.
 - Links from a file to a script, stylesheet, template or module mark a resource and preview dependency. They do not
   have the `validation` facet: changing the linked file does not recheck the record that links to it.
 - A stylesheet link that cannot be resolved gives the warning `authoring.rml.external_stylesheet_unresolved`.

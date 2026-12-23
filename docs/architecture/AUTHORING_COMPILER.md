@@ -84,10 +84,8 @@ decoder and the editor. If the field refers to something, also follow
 
 ### Add a kind of source file
 
-1. Add its folder or file to the discovery in `source_authority.cpp`, so changes are noticed.
-2. Let `ProjectSession` read it and report errors at its path.
-3. Add its revision to every saved result that depends on it, or old results will be reused.
-4. Test adding, changing, removing and restoring it.
+Several lists must agree, including one for the daemon. Follow
+[Adding a kind of source file](NATIVE_AUTHORING_CONTRACTS.md#adding-a-kind-of-source-file).
 
 ### Change what a package contains or how a file is prepared
 

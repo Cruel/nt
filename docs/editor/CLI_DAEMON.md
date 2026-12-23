@@ -44,7 +44,7 @@ output. The CLI and the editor do not share a session. They meet only through fi
 
 `validate` can reuse work at three levels:
 
-1. The broker returns a complete earlier result (`prove_exact_validation_result()`). Not on Windows.
+1. The broker returns a complete earlier result (`prove_exact_validation_result()` in `tooling_daemon_broker.cpp`). Not on Windows.
 2. The owner checks only changed records and whatever depends on them, and reuses font, shader, Material
    and portable-source checks (`tooling_native_project_downstream_validation.cpp`,
    `tooling_native_project_shader_validation.cpp`).
