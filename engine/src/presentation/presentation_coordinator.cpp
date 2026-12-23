@@ -430,6 +430,13 @@ std::optional<bool> finite_skippable(const CoordinatedPresentationOperation& ope
     return std::nullopt;
 }
 
+const CinematicVideoFiniteEffect*
+cinematic_effect(const CoordinatedPresentationOperation& operation)
+{
+    const auto* finite = std::get_if<FinitePresentationOperation>(&operation);
+    return finite ? std::get_if<CinematicVideoFiniteEffect>(&finite->effect) : nullptr;
+}
+
 bool staged_motion(const CoordinatedPresentationOperation& operation)
 {
     const auto* finite = std::get_if<FinitePresentationOperation>(&operation);
@@ -789,11 +796,53 @@ Result<void, Diagnostics> PresentationCoordinator::skip(PresentationOperationRef
     return transition_terminal(*record, PresentationOperationCompleted{});
 }
 
+std::optional<CinematicSkipTarget> PresentationCoordinator::cinematic_skip_target() const noexcept
+{
+    const Record* foremost = nullptr;
+    const Record* blocking = nullptr;
+    std::int32_t foremost_order = 0;
+    // Records keep start order, so an equal order replaces the earlier candidate.
+    for (const auto& record : m_records) {
+        const auto* cinematic = cinematic_effect(record.operation);
+        if (!cinematic || terminal(record.lifecycle.state))
+            continue;
+        if (cinematic->presentation.allow_player_controls) {
+            if (!foremost || cinematic->presentation.order >= foremost_order) {
+                foremost = &record;
+                foremost_order = cinematic->presentation.order;
+            }
+        } else if (!std::holds_alternative<NoPresentationCompletion>(
+                       record.lifecycle.metadata.completion)) {
+            blocking = &record;
+        }
+    }
+    const auto* target = foremost ? foremost : blocking;
+    if (!target)
+        return std::nullopt;
+    return CinematicSkipTarget{
+        std::get<PresentationOperationId>(target->lifecycle.metadata.operation),
+        foremost && finite_skippable(target->operation).value_or(false)};
+}
+
 Result<PresentationFastForwardResult, Diagnostics>
 PresentationCoordinator::fast_forward_one(bool defer_causal_audio_settlement)
 {
+    // Cinematics cover the Stage, so their target is resolved before the operations beneath them.
+    if (const auto target = cinematic_skip_target()) {
+        if (!target->skippable)
+            return Result<PresentationFastForwardResult, Diagnostics>::success(
+                {PresentationFastForwardDisposition::StoppedAtNonSkippableOperation,
+                 target->operation});
+        auto skipped =
+            transition_terminal(*find(target->operation), PresentationOperationCompleted{});
+        if (!skipped)
+            return Result<PresentationFastForwardResult, Diagnostics>::failure(
+                std::move(skipped).error());
+        return Result<PresentationFastForwardResult, Diagnostics>::success(
+            {PresentationFastForwardDisposition::CompletedSkippableOperation, target->operation});
+    }
     for (auto& record : m_records) {
-        if (terminal(record.lifecycle.state))
+        if (terminal(record.lifecycle.state) || cinematic_effect(record.operation))
             continue;
         const auto skippable = finite_skippable(record.operation);
         if (!skippable)

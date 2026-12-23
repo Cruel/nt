@@ -3593,7 +3593,7 @@ void Engine::Impl::handle_events()
 #endif
                 .actions = input_action_context(),
                 .shell_screen = m_game_host.system_layouts().current_screen(),
-                .cinematic_active = m_game_host.active_cinematic_frame().has_value(),
+                .cinematic_active = m_game_host.runtime_presentation().cinematic_claims_skip(),
             },
             {.debug =
                  [this, &event] {

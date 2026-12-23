@@ -247,6 +247,81 @@ TEST_CASE("finite skip completes skippable work and stops at non-skippable work"
     CHECK(direct_skip.error().front().code == "presentation.operation_not_skippable");
 }
 
+TEST_CASE("A skip addresses the foremost interactive cinematic only (#892)")
+{
+    PresentationCoordinator coordinator;
+    struct Options {
+        std::int32_t order = 0;
+        bool controls = true;
+        bool skippable = true;
+        bool blocking = false;
+    };
+    const auto movie = [&](std::uint64_t number, Options options) {
+        auto common = finite_common(number);
+        common.skippable = options.skippable;
+        const auto completion =
+            options.blocking ? std::optional{transition(number).completion} : std::nullopt;
+        REQUIRE(coordinator.accept(PresentationOperation{PlayVideoOperation{
+            .common = common,
+            .owner = SessionPresentationOwner{PresentationSessionId::from_number(1)},
+            .video = id<AssetId>("movie"),
+            .presentation = {.allow_player_controls = options.controls, .order = options.order},
+            .completion = completion}}));
+        return PresentationOperationId::from_number(number);
+    };
+    const auto press = [&] {
+        auto result = coordinator.fast_forward_one();
+        REQUIRE(result);
+        return result.value();
+    };
+    using Disposition = PresentationFastForwardDisposition;
+
+    // Finite work beneath the movies was accepted first, but the movies cover it.
+    REQUIRE(coordinator.accept(PresentationOperation{actor(1, "alice")}));
+
+    SECTION("the highest order wins and an equal order goes to the later start")
+    {
+        const auto high = movie(10, {.order = 2});
+        const auto early = movie(11, {});
+        const auto late = movie(12, {});
+        for (const auto expected : {high, late, early}) {
+            const auto pressed = press();
+            CHECK(pressed.disposition == Disposition::CompletedSkippableOperation);
+            CHECK(pressed.operation == PresentationOperationRef{expected});
+        }
+        CHECK_FALSE(coordinator.cinematic_skip_target());
+        CHECK(press().operation ==
+              PresentationOperationRef{PresentationOperationId::from_number(1)});
+    }
+
+    SECTION("a refusing policy consumes the press instead of passing it on")
+    {
+        (void)movie(10, {});
+        const auto front = movie(11, {.order = 1, .skippable = false});
+        CHECK(coordinator.cinematic_skip_target() == CinematicSkipTarget{front, false});
+        const auto pressed = press();
+        CHECK(pressed.disposition == Disposition::StoppedAtNonSkippableOperation);
+        CHECK(pressed.operation == PresentationOperationRef{front});
+    }
+
+    SECTION("an opted-out movie is passed over")
+    {
+        const auto interactive = movie(10, {});
+        (void)movie(11, {.order = 9, .controls = false, .skippable = false});
+        CHECK(press().operation == PresentationOperationRef{interactive});
+        CHECK(press().operation ==
+              PresentationOperationRef{PresentationOperationId::from_number(1)});
+    }
+
+    SECTION("an opted-out movie that blocks Flow still holds the press")
+    {
+        const auto blocking = movie(10, {.controls = false, .skippable = false, .blocking = true});
+        const auto pressed = press();
+        CHECK(pressed.disposition == Disposition::StoppedAtNonSkippableOperation);
+        CHECK(pressed.operation == PresentationOperationRef{blocking});
+    }
+}
+
 TEST_CASE("Room navigation modes preserve exact causal completion and cancellation",
           "[room-navigation]")
 {

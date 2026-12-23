@@ -156,6 +156,11 @@ public:
     void cancel_prepared_published_snapshot_resources() noexcept;
     [[nodiscard]] RuntimePresentationDispatchResult poll_audio();
     [[nodiscard]] RuntimePresentationFastForwardResult fast_forward_one();
+    // True while a deliberate skip belongs to a cinematic, so Space and Enter address it too.
+    [[nodiscard]] bool cinematic_claims_skip() const noexcept
+    {
+        return m_coordinator.cinematic_skip_target().has_value();
+    }
     void snap_audio_filters() noexcept override;
     void terminate(core::PresentationCancellationReason reason) override;
     void begin_replacement(core::PresentationCancellationReason reason);

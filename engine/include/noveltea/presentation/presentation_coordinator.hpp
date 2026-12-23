@@ -85,6 +85,13 @@ struct PresentationFastForwardResult {
     std::optional<PresentationOperationRef> operation;
 };
 
+// The one live cinematic a deliberate skip addresses, even when its policy refuses the skip.
+struct CinematicSkipTarget {
+    PresentationOperationId operation;
+    bool skippable = false;
+    bool operator==(const CinematicSkipTarget&) const = default;
+};
+
 class PresentationCoordinator {
 public:
     PresentationCoordinator(PresentationSnapshotBackendPort* snapshot_backend = nullptr,
@@ -105,6 +112,7 @@ public:
     [[nodiscard]] Result<void, Diagnostics> skip(PresentationOperationRef operation);
     [[nodiscard]] Result<PresentationFastForwardResult, Diagnostics>
     fast_forward_one(bool defer_causal_audio_settlement = false);
+    [[nodiscard]] std::optional<CinematicSkipTarget> cinematic_skip_target() const noexcept;
     void cancel_all(PresentationCancellationReason reason);
 
     [[nodiscard]] Result<void, Diagnostics>
