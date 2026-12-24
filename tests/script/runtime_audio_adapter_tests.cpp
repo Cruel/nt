@@ -169,6 +169,8 @@ public:
         if (desc.bus == AudioBus::Voice && desc.speech_sync)
             speech_levels[voice.id] = 0;
         last_playback = desc;
+        seekable_voices[voice.id] =
+            desc.loop || desc.start_ms || desc.start_normalized_position || desc.seekable;
         return voice;
     }
     void stop(AudioVoiceHandle voice) override { active[voice.id] = false; }
@@ -189,7 +191,7 @@ public:
     bool request_voice_seek(AudioVoiceHandle voice, std::uint64_t time,
                             std::uint64_t generation) override
     {
-        if (!voice_active(voice))
+        if (!voice_active(voice) || !seekable_voices[voice.id])
             return false;
         seek_requests.push_back({voice, time, generation});
         return true;
@@ -204,6 +206,7 @@ public:
         std::uint64_t generation;
     };
     std::vector<SeekRequest> seek_requests;
+    std::unordered_map<std::uint32_t, bool> seekable_voices;
     std::vector<AudioSeekOutcome> seek_outcomes;
     void set_bus_volume(AudioBus, float) override {}
     void set_voice_ducking(const AudioVoiceDuckingSettings& settings) override
@@ -4114,6 +4117,21 @@ TEST_CASE("CinematicVideoPlaybackHost coordinates picture, audio, subtitles, fra
     REQUIRE(looped);
     CHECK(looped.value().position.loop_count == 1);
     CHECK(looped.value().position.time_ms == Catch::Approx(50.0));
+
+    // The voice reaches its natural end while the wrap's seek is pending. The sound must come back
+    // at the live picture position, not one loop later.
+    REQUIRE(host.audio_control(op, identity.get(), std::nullopt, false));
+    host.advance(280.0, false);
+    REQUIRE(host.control({.operation = op}, identity.get(), nullptr).value().position.loop_count ==
+            2);
+    const auto wrap_seek = fake->seek_requests.back();
+    fake->finish_all();
+    host.advance(10.0, false);
+    const auto resumed_seek = fake->seek_requests.back();
+    CHECK(resumed_seek.voice != wrap_seek.voice);
+    CHECK(fake->voice_active(resumed_seek.voice));
+    CHECK(static_cast<double>(resumed_seek.time) ==
+          Catch::Approx(host.position_ms(op).value()).margin(11.0));
 
     // Disable loop and finish naturally -> terminal snapshot recorded and old handle becomes stale.
     StageMotionControl loop_off = StageMotionLoop{false};

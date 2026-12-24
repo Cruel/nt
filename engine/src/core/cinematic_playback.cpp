@@ -324,6 +324,13 @@ void CinematicPlaybackController::mark_audio_seek_settled() noexcept
     m_waiting_audio_seek = false;
 }
 
+void CinematicPlaybackController::mark_audio_seek_lost() noexcept
+{
+    m_waiting_audio_seek = false;
+    if (audio_audible_at_normal_speed() && !m_completed)
+        m_audio_needs_seek = true;
+}
+
 void CinematicPlaybackController::attach_audio(
     std::optional<std::uint64_t> audio_duration_ms) noexcept
 {

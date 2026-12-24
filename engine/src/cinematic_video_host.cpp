@@ -11,6 +11,20 @@
 namespace noveltea {
 namespace {
 
+// Loops, seeks, drift correction and Load all reposition the sound. The backend refuses to seek a
+// voice that was not created seekable.
+AudioTrackDesc soundtrack_desc(const AudioTrackId& track, float volume, bool start_paused)
+{
+    return {.track_id = track,
+            .bus = AudioBus::Music,
+            .volume = volume,
+            .pan = 0.0f,
+            .loop = false,
+            .start_normalized_position = std::nullopt,
+            .start_paused = start_paused,
+            .seekable = true};
+}
+
 core::Diagnostic cinematic_error(std::string code, std::string message)
 {
     return {.code = std::move(code), .message = std::move(message)};
@@ -112,13 +126,7 @@ void CinematicVideoPlaybackHost::sync_instance_audio_after_control(Instance& ins
 
     if ((instance.audio_stopped || !m_audio.track_active(*instance.audio_track)) && !should_pause) {
         const float applied = should_mute ? 0.0F : instance.volume;
-        const AudioTrackDesc desc{.track_id = *instance.audio_track,
-                                  .bus = AudioBus::Music,
-                                  .volume = applied,
-                                  .pan = 0.0f,
-                                  .loop = false,
-                                  .start_normalized_position = std::nullopt,
-                                  .start_paused = false};
+        const auto desc = soundtrack_desc(*instance.audio_track, applied, false);
         if (m_audio.play_track(*instance.audio_track, *instance.audio_lease, desc)) {
             instance.audio_stopped = false;
             instance.audio_paused = false;
@@ -608,13 +616,7 @@ CinematicVideoPlaybackHost::start(const core::CoordinatedOperationDelivery& deli
     const bool start_paused = autoplay_blocked || effect->muted || effect->restored.has_value();
     if (audio_lease) {
         track_id = cinematic_track_id(effect->id);
-        const AudioTrackDesc desc{.track_id = *track_id,
-                                  .bus = AudioBus::Music,
-                                  .volume = applied_volume,
-                                  .pan = 0.0f,
-                                  .loop = false,
-                                  .start_normalized_position = std::nullopt,
-                                  .start_paused = start_paused};
+        const auto desc = soundtrack_desc(*track_id, applied_volume, start_paused);
         if (!m_audio.play_track(*track_id, *audio_lease, desc)) {
             m_runtime_audio.remove_cinematic_audio_mix(effect->id);
             return fail_operation(
@@ -762,6 +764,15 @@ void CinematicVideoPlaybackHost::advance(double gameplay_dt_ms, bool gameplay_pa
         auto& instance = m_instances[index];
         instance.controller.set_gameplay_paused(gameplay_paused);
 
+        // A voice that ends naturally reports no outcome for its pending seek, as when a loop
+        // wraps just before the soundtrack finishes.
+        if (instance.pending_seek_generation != 0 && instance.audio_track &&
+            !instance.audio_stopped && !m_audio.track_active(*instance.audio_track)) {
+            instance.pending_seek_generation = 0;
+            instance.audio_voice.reset();
+            instance.controller.mark_audio_seek_lost();
+        }
+
         core::CinematicAudioObservation audio_obs;
         audio_obs.output_suspended = output_suspended;
         if (instance.audio_track && !instance.audio_stopped) {
@@ -786,13 +797,7 @@ void CinematicVideoPlaybackHost::advance(double gameplay_dt_ms, bool gameplay_pa
                     instance.audio_lease) {
                     const float desired_volume =
                         directive.audio_should_mute ? 0.0F : instance.volume;
-                    const AudioTrackDesc desc{.track_id = *instance.audio_track,
-                                              .bus = AudioBus::Music,
-                                              .volume = desired_volume,
-                                              .pan = 0.0f,
-                                              .loop = false,
-                                              .start_normalized_position = std::nullopt,
-                                              .start_paused = false};
+                    const auto desc = soundtrack_desc(*instance.audio_track, desired_volume, false);
                     if (m_audio.play_track(*instance.audio_track, *instance.audio_lease, desc)) {
                         instance.audio_stopped = false;
                         instance.audio_paused = false;
