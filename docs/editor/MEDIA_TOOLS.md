@@ -110,6 +110,8 @@ the cache key, so old results are prepared again.
   cache reuse, leases, eviction
 - `editor/src/renderer/test/video-import-queue.test.ts`: priorities, cancelling, reopening
 - `editor/src/renderer/test/private-media-tools-distribution.test.ts`: staging and layout
+- `editor/scripts/certify-video-authoring-editor.mjs`: a cold import in the real editor, edits during
+  preparation, reopening, cancelling, and the number of encodes each step costs
 - `scripts/certify-video-package-scenarios.mjs`: real encodes in real packages. See
   [Prepared video playback](../assets/NATIVE_VIDEO.md#checking-a-change).
 - Feature Lab's World Composition has an `opaque-video-animation` check. Its source has sound on purpose, to

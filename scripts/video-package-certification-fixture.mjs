@@ -309,6 +309,11 @@ export async function createVideoCertificationProject(work, label, options = {})
   return { dir, projectFile, roomFile, animationFile, camera };
 }
 
+// Feature Lab packages several videos. These suites certify only this one.
+export function certifiedVideo(manifest) {
+  return manifest.videos.find((video) => video.assetId === 'opaque-colors');
+}
+
 export async function changeVideoSource(dir, filename, mimeType, extension, options = {}) {
   const file = path.join(dir, 'records/assets/opaque-colors.yaml');
   const relative = 'assets/video/' + filename;

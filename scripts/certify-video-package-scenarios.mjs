@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   assertToolExecutable,
+  certifiedVideo,
   changeVideoSource,
   createVideoCertificationProject,
   editYaml,
@@ -125,7 +126,8 @@ try {
       } },
     { label: 'source-revision', sampling: { mode: 'source' }, endpoint: 2000,
       modify: async ({ dir }) => {
-        transcode(dir, 'revised.mp4', 'hflip', ['-c:v', 'mpeg4', '-q:v', '2'], 'source-revision');
+        // The clip is solid color, so the edit rotates the colors to change every frame.
+        transcode(dir, 'revised.mp4', 'colorchannelmixer=rr=0:rb=1:gg=0:gr=1:bb=0:bg=1', ['-c:v', 'mpeg4', '-q:v', '2'], 'source-revision');
         await changeVideoSource(dir, 'revised.mp4', 'video/mp4', '.mp4', { scenario: 'source-revision' });
       } },
     ...['smpte2084', 'arib-std-b67'].map((transfer) => ({
@@ -215,10 +217,10 @@ try {
     const archive = path.join(work, label, 'game.ntpkg');
     runCliPackageExport({ cli, ffmpeg, cwd: repo, projectDir: dir, archivePath: archive, scenario: label, timeout: 120_000 });
     const manifest = JSON.parse(fromZip(archive, 'assets/.prepared-media/manifest.json', 'utf8', label));
-    if (manifest.videos.length !== 1 || manifest.videos[0].representation !== 'opaque-vp9-webm') {
+    const video = certifiedVideo(manifest);
+    if (video?.representation !== 'opaque-vp9-webm') {
       throw phaseError('package', 'missing canonical VP9 representation', { scenario: label });
     }
-    const video = manifest.videos[0];
     const durations = video.samples.map((s) => s.durationMs);
     if (!durations.length || durations.some((v) => !Number.isInteger(v) || v <= 0) ||
         durations.reduce((a, b) => a + b, 0) < endpoint) {
@@ -246,8 +248,9 @@ try {
     throw phaseError('package', 'Changing export locale changed unchanged source video.', { scenario: 'locale-fr' });
   }
   if (found('source') && found('source-revision') &&
-      found('source').preparedIdentity === found('source-revision').preparedIdentity) {
-    throw phaseError('package', 'Edited source reused previous prepared-media identity.', { scenario: 'source-revision' });
+      (found('source').preparedIdentity === found('source-revision').preparedIdentity ||
+       found('source').fullHash === found('source-revision').fullHash)) {
+    throw phaseError('package', 'Edited source reused the previous prepared media.', { scenario: 'source-revision' });
   }
 
   if (requestedScenarios.length === 0) {

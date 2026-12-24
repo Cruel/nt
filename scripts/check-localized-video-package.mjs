@@ -47,7 +47,9 @@ try {
     assert(!paths.includes(source) && !paths.includes(translated));
     const game = JSON.parse(read('game'));
     const logical = game.resources.assets.find((asset) => asset.id === 'opaque-colors');
-    const { videos } = JSON.parse(read('assets/.prepared-media/manifest.json'));
+    const { videos: packaged } = JSON.parse(read('assets/.prepared-media/manifest.json'));
+    // Feature Lab ships other videos too.
+    const videos = packaged.filter(({ assetId }) => ['opaque-colors', 'translated'].includes(assetId));
     const expected = new Set(locales.map((locale) => locale === 'ja' ? 'opaque-colors' : 'translated'));
     assert.deepEqual(videos.map((video) => video.assetId).sort(), [...expected].sort());
     for (const locale of locales) {

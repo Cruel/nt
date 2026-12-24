@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   assertToolExecutable,
+  certifiedVideo,
   changeVideoSource,
   createVideoCertificationProject,
   formatCertificationError,
@@ -92,11 +93,8 @@ try {
   runCliPackageExport({ cli, ffmpeg, cwd: root, projectDir: project, archivePath: archive, scenario: 'alpha', timeout: 180_000 });
 
   const manifest = JSON.parse(fromPackage(archive, 'assets/.prepared-media/manifest.json'));
-  if (manifest.videos.length !== 1) {
-    throw phaseError('package', 'Expected one prepared Video: ' + JSON.stringify(manifest), { scenario: 'alpha' });
-  }
-  const video = manifest.videos[0];
-  const alphaPath = video.alphaWebp?.path;
+  const video = certifiedVideo(manifest);
+  const alphaPath = video?.alphaWebp?.path;
   if (!alphaPath || !alphaPath.endsWith('/alpha.webp') || !video.browserVideo.path.endsWith('/opaque.webm')) {
     throw phaseError('package', 'Compiled transparent video is missing its paired WebP: ' + JSON.stringify(video), {
       scenario: 'alpha',
