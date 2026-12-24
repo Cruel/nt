@@ -94,6 +94,15 @@ private:
     plan_surfaces(std::span<const StageSurfacePass> passes, PlanScope scope) const;
     [[nodiscard]] bool surface_initialized(RenderSurface surface) const noexcept;
     void touch_spatial_view(std::uint16_t view);
+    struct FilteredImage {
+        std::uint16_t texture;
+        Rect uv; // Top-left origin.
+    };
+    // Queues every filter step between the scratch render and the promotion. The Material step
+    // and the vertical step share the first intermediate; no step samples its own target.
+    core::DiagnosticResult<FilteredImage>
+    filter_stage_surface(const StageSurfaceEffect& effect, const StageProducerInterval& interval,
+                         std::uint16_t scratch, RenderSurfaceExtent extent);
     core::Result<RenderSurfaceLease, core::Diagnostics>
     lease_stage_surface(RenderSurfaceExtent extent, bool with_depth, std::uint64_t output_bytes);
     core::Result<void, core::Diagnostics>

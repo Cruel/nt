@@ -26,6 +26,8 @@ if (!blendModes) throw new Error('Missing compositing Blend Mode contract');
 const compositing = attachments.find((r) => r.id === 'compositing');
 if (!(compositing.maximumLocalEdge > 0) || !compositing.childClip?.spaces.length)
   throw new Error('Invalid compositing clip contract');
+if (compositing.blur?.requires !== 'flatten' || !(compositing.blur.maximumRadius > 0))
+  throw new Error('Invalid blur contract');
 const { visualMask } = compositing;
 for (const [values, fallback] of [
   ['channels', 'defaultChannel'],
@@ -111,6 +113,8 @@ ${blendModes.values
 inline constexpr BlendMode default_blend_mode = BlendMode::${blendModes.default};
 // Farthest edge of a node-local clip or group rectangle that keeps subpixel precision.
 inline constexpr float maximum_local_edge = ${compositing.maximumLocalEdge}.0f;
+// Blur radius limit in logical pixels of the group's drawing frame.
+inline constexpr float maximum_blur_radius = ${compositing.blur.maximumRadius}.0f;
 inline constexpr bool canvas_allows_child_clip = ${compositing.childClip.spaces.includes('canvas-2d')};
 inline constexpr bool world_allows_child_clip = ${compositing.childClip.spaces.includes('world-3d')};
 ${maskEnum('VisualMaskChannel', 'visual_mask_channel', visualMask.channels, visualMask.defaultChannel)}

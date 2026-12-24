@@ -13,6 +13,7 @@ export const stageBlendModes = compositingRule.blendModes.values;
 export type StageBlendMode = (typeof stageBlendModes)[number];
 export const defaultStageBlendMode: StageBlendMode = compositingRule.blendModes.default;
 export const visualMaskRules = compositingRule.visualMask;
+export const maximumBlurRadius = compositingRule.blur.maximumRadius;
 export const maximumLocalEdge = compositingRule.maximumLocalEdge;
 /** Row-major rows R, G, B, A over (r, g, b, a, 1). */
 export const identityColorMatrix: readonly number[] = Array.from({ length: 20 }, (_, index) =>
@@ -54,11 +55,13 @@ function clipOnly(node: Node): boolean {
       clip?: unknown;
       colorMatrix?: readonly number[];
       mask?: unknown;
+      blurRadius?: number;
     };
   };
   return (
     compositing?.clip !== undefined &&
     compositing.mask === undefined &&
+    !compositing.blurRadius &&
     (compositing.blendMode ?? defaultStageBlendMode) === defaultStageBlendMode &&
     isIdentityColorMatrix(compositing.colorMatrix)
   );
@@ -194,6 +197,15 @@ export function visualMaskViolation(node: Node): { path: string[]; message: stri
       message: 'A local-space Visual Mask on a flattened group requires flattenBounds.',
     };
   return null;
+}
+
+/** Only a completed group can be blurred, so an ordinary drawable never needs filter passes. */
+export function blurViolation(node: Node): boolean {
+  const { flatten, compositing } = node as {
+    flatten?: boolean;
+    compositing?: { blurRadius?: number };
+  };
+  return !!compositing?.blurRadius && !flatten;
 }
 
 export function attachmentTargetMissing(id: StageNodeAttachmentId, node: Node): boolean {

@@ -544,6 +544,39 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     expect(screen.getByLabelText('Blend Mode')).toBeDisabled();
   });
 
+  it('blurs only a flattened group and drops the radius with it', async () => {
+    const project = createBaseProject('canvas-2d');
+    const { id } = project.stages.hall!.data.nodes[2]!;
+    project.stages.hall!.data.nodes[2] = {
+      id,
+      visualColor: '#ffffff',
+      flatten: true,
+      compositing: { blendMode: 'add' },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: id }));
+    const node = () => useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2];
+    const edit = (value: string) => {
+      const field = screen.getByLabelText('Blur Radius');
+      fireEvent.focus(field);
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+    };
+    edit('12');
+    await waitFor(() => expect(node()?.compositing).toEqual({ blendMode: 'add', blurRadius: 12 }));
+    edit('0');
+    await waitFor(() => expect(node()?.compositing).toEqual({ blendMode: 'add' }));
+    edit('64');
+    await waitFor(() => expect(node()?.compositing?.blurRadius).toBe(64));
+
+    fireEvent.click(screen.getByRole('button', { name: '2D Layering' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Flatten' }));
+    await waitFor(() => expect(node()?.flatten).toBeUndefined());
+    expect(node()?.compositing).toEqual({ blendMode: 'add' });
+    expect(screen.queryByLabelText('Blur Radius')).toBeNull();
+  });
+
   it('keeps gray neutral under saturation and hue and applies tint last', () => {
     const apply = (matrix: number[], [r, g, b]: [number, number, number]) =>
       [0, 5, 10, 15].map(

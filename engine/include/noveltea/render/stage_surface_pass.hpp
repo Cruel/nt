@@ -171,6 +171,15 @@ struct LayoutSurfaceMaterialBatch {
     QuadBatch batch;
 };
 
+// One sampled blur radius. The reserved intermediates may be larger than this scale needs.
+struct StageBlur {
+    std::uint16_t scale = 1; // Raster pixels per filtered texel: 1, 2 or 4.
+    Vec2 radius{};           // Texels of the producer's surface, per axis.
+    // Draws the group with its Material and Color Matrix before filtering, in `viewport`.
+    std::optional<QuadCommand> shade = std::nullopt;
+    Rect viewport{};
+};
+
 // Opt-in cost of a camera feed or filtered group, on top of its scratch render and
 // promotion. Its surfaces count against the effect working set.
 struct StageSurfaceEffect {
@@ -178,6 +187,8 @@ struct StageSurfaceEffect {
     // downsample or upsample step.
     std::uint16_t filter_views = 0;
     std::vector<RenderSurfaceExtent> intermediates;
+    // Empty at a zero radius: the filter work is skipped but its reservation stays.
+    std::optional<StageBlur> blur = std::nullopt;
 };
 
 struct StageSurfacePass {

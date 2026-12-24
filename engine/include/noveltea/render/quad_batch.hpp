@@ -119,6 +119,8 @@ struct QuadCommand {
     // Rows R, G, B, A over straight (r, g, b, a, 1). `color.a` applies after it.
     std::optional<std::array<float, 20>> color_matrix = std::nullopt;
     std::optional<VisualMaskDraw> visual_mask = std::nullopt;
+    // `texture` is a finished premultiplied renderer image, oriented like a surface.
+    bool premultiplied_texture = false;
     // Axis-aligned clip in the batch's logical coordinates. An empty one draws nothing.
     std::optional<Rect> clip = std::nullopt;
 };

@@ -7,9 +7,11 @@ import {
   blendModeAllowed,
   childClipAllowed,
   defaultStageBlendMode,
+  maximumBlurRadius,
   stageBlendModes,
   type StageBlendMode,
 } from '../../../../shared/project-schema/stage-node-attachments';
+import { ScrubNumberField } from './ScrubNumberField';
 import { StageColorMatrixField } from './StageColorMatrixField';
 import { StageRectFields } from './StageRectFields';
 import { StageVisualMaskField } from './StageVisualMaskField';
@@ -82,6 +84,28 @@ export function StageCompositingInspector({
               return onCommit(colorMatrix ? { ...rest, colorMatrix } : rest);
             }}
           />
+          {node.flatten || compositing.blurRadius ? (
+            <div className="space-y-1">
+              <ScrubNumberField
+                label={t('stageInspector.compositing.blurRadius')}
+                ariaLabel={t('stageInspector.compositing.blurRadius')}
+                value={compositing.blurRadius ?? 0}
+                min={0}
+                max={node.flatten ? maximumBlurRadius : 0}
+                step={1}
+                disabled={outputDisabled}
+                onCommit={(blurRadius) => {
+                  const { blurRadius: _old, ...rest } = compositing;
+                  return onCommit(blurRadius > 0 ? { ...rest, blurRadius } : rest);
+                }}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                {node.flatten
+                  ? t('stageInspector.compositing.blurHint')
+                  : t('stageInspector.compositing.blurRequiresFlatten')}
+              </p>
+            </div>
+          ) : null}
           <StageVisualMaskField
             node={node}
             project={project}

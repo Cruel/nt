@@ -340,6 +340,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/render/grid_geometry.hpp
     engine/include/noveltea/render/quad_batch.hpp
     engine/include/noveltea/render/editor_gizmo.hpp
+    engine/include/noveltea/render/stage_blur.hpp
     engine/include/noveltea/render/stage_surface_pass.hpp
     engine/include/noveltea/render/material_parameter_value.hpp
     engine/include/noveltea/render/sprite_resources.hpp

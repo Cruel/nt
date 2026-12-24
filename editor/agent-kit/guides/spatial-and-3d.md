@@ -69,6 +69,9 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   `invert`, and `coverage: threshold` with `cutoff` and `feather`. `invert: true` with an offset and a
   small scale cuts a hole. Like `colorMatrix`, it cannot target a custom fragment shader. A Mesh needs
   `transparent: true` or `alphaMode: blend`; `local` on a `flatten` Node needs `flattenBounds`.
+- `compositing.blurRadius` (0–64) blurs a finished `flatten` group, at most four per output. Color matrix
+  applies before it and mask after it, so a mask keeps a blurred reflection inside its shape. To blur
+  one Visual, put it in a `flatten` parent. Groups flatten at most four levels deep.
 - `compositing.clip: {x, y, width, height}` (`canvas-2d`) cuts the Node's descendants, not the Node or
   its Input Regions. It works on an empty container. If the clip can rotate, also set
   `flatten: true` and `flattenBounds`, or validation at load fails.

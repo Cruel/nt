@@ -51,6 +51,8 @@ inline constexpr std::array<BlendModeRule, 4> blend_modes{{
 inline constexpr BlendMode default_blend_mode = BlendMode::normal;
 // Farthest edge of a node-local clip or group rectangle that keeps subpixel precision.
 inline constexpr float maximum_local_edge = 1048576.0f;
+// Blur radius limit in logical pixels of the group's drawing frame.
+inline constexpr float maximum_blur_radius = 64.0f;
 inline constexpr bool canvas_allows_child_clip = true;
 inline constexpr bool world_allows_child_clip = false;
 enum class VisualMaskChannel : std::uint8_t { r, g, b, a };

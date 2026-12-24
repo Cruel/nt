@@ -588,6 +588,8 @@ struct Compositing {
     std::optional<Rect> clip = std::nullopt;
     std::optional<ColorMatrix> color_matrix = std::nullopt;
     std::optional<VisualMask> mask = std::nullopt;
+    // Logical pixels of the group's drawing frame. Flattened groups only.
+    float blur_radius = 0;
     bool operator==(const Compositing&) const = default;
 };
 
@@ -604,6 +606,8 @@ stage_compositing(std::span<const StageAttachment> attachments) noexcept;
 stage_color_matrix(std::span<const StageAttachment> attachments) noexcept;
 [[nodiscard]] const VisualMask*
 stage_visual_mask(std::span<const StageAttachment> attachments) noexcept;
+
+[[nodiscard]] float stage_blur_radius(std::span<const StageAttachment> attachments) noexcept;
 
 // Rows from (u, v, 1) on the base rectangle, top-left origin, to mask UV. `size` is the base
 // rectangle in Node-local units; `y_up` says which way its Node-local y axis points.

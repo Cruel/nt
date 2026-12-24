@@ -1,6 +1,7 @@
 import { videoDisplaySize, videoVisual, aspectPreservingBounds } from './stage-visual-placement';
 import {
   attachmentTargetMissing,
+  blurViolation,
   attachmentViolations,
   billboardViolation,
   gridMeshViolation,
@@ -703,6 +704,14 @@ export function commitSpatialNodeFieldsPatch(
         delete candidate.compositing;
         patches.push({ op: 'remove', path });
       }
+    } else if (!Object.hasOwn(patch, 'compositing') && blurViolation(candidate)) {
+      // Artwork keeps its other output effects when its group is no longer flattened.
+      const { blurRadius: _blur, ...rest } = node.compositing!;
+      candidate.compositing = rest;
+      patches.push({
+        op: 'remove',
+        path: buildJsonPointer([...pathParts, 'compositing', 'blurRadius']),
+      });
     }
     if (!patches.length) {
       return {

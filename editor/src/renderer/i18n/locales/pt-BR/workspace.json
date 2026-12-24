@@ -626,6 +626,9 @@
       "saturation": "Saturação",
       "hue": "Matiz",
       "tint": "Tonalidade",
+      "blurRadius": "Raio do desfoque",
+      "blurHint": "Desfoca o grupo concluído. Uma máscara ainda recorta o resultado desfocado.",
+      "blurRequiresFlatten": "O desfoque exige achatamento neste nó.",
       "matrix": "Matriz de cor",
       "mask": {
         "title": "Máscara visual",

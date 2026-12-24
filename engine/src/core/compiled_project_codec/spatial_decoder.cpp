@@ -1884,7 +1884,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             result.attachments.emplace_back(std::move(*light));
     if (const auto* item = field(value, "compositing")) {
         const auto p = pointer_child(path, "compositing");
-        if (decoder.object(*item, p, {"blendMode", "clip", "colorMatrix", "mask"})) {
+        if (decoder.object(*item, p, {"blendMode", "clip", "colorMatrix", "mask", "blurRadius"})) {
             Compositing compositing;
             if (const auto* mode = field(*item, "blendMode")) {
                 const auto name = decoder.string(*mode, pointer_child(p, "blendMode"), true);
@@ -1911,6 +1911,8 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             }
             if (const auto* mask = field(*item, "mask"))
                 compositing.mask = decode_visual_mask(decoder, *mask, pointer_child(p, "mask"));
+            if (const auto* radius = field(*item, "blurRadius"))
+                compositing.blur_radius = number(decoder, *radius, pointer_child(p, "blurRadius"));
             result.attachments.emplace_back(std::move(compositing));
         }
     }

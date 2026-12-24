@@ -260,6 +260,8 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                 if (compositing.contains("colorMatrix") &&
                     authoring::is_identity_color_matrix(compositing.at("colorMatrix")))
                     compositing.erase("colorMatrix");
+                if (compositing.contains("blurRadius") && compositing.at("blurRadius") == Json(0))
+                    compositing.erase("blurRadius");
                 if (compositing.contains("mask")) {
                     auto& mask = compositing.at("mask");
                     const auto omit = [&](const char* name, const auto& neutral) {

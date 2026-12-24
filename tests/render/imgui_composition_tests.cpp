@@ -31,6 +31,7 @@
 #include <numbers>
 #include <bit>
 #include <cmath>
+#include <functional>
 #include <fstream>
 #include <ranges>
 #include <string>
@@ -3539,6 +3540,10 @@ struct CanvasRender {
     ColorResources resources = {};
     std::uint64_t surfaces = 0;
     std::vector<noveltea::QuadCommand> composites = {};
+    // Runs on the composed output before it is drawn.
+    std::function<void(noveltea::CanvasOutputComposition&)> inspect = {};
+    // Rewrites the realized output, as a live sample would.
+    std::function<void(noveltea::RealizedStageOutput&)> sample = {};
 
     void operator()(std::vector<CanvasNode> nodes, noveltea::core::Transform view = {})
     {
@@ -3574,7 +3579,12 @@ struct CanvasRender {
             fixture.renderer.draw_direct_canvas(*prepared.value().front(), output.geometry.viewport,
                                                 WorldCompositionPass::Ordinary);
         } else {
-            auto composed = compose_canvas_groups(output);
+            auto live = output;
+            if (sample)
+                sample(live);
+            auto composed = compose_canvas_groups(live);
+            if (inspect)
+                inspect(composed);
             composites.assign(composed.batch.commands().begin(), composed.batch.commands().end());
             REQUIRE(fixture.renderer.draw_stage_surface_passes(composed.passes));
             fixture.renderer.draw_stage_canvas(composed.batch, output.geometry.viewport,
@@ -3910,21 +3920,19 @@ TEST_CASE("Canvas Color Matrix grades straight color once and stays premultiplie
         }
 }
 
-TEST_CASE("Canvas Color Matrix accepts engine fragments and rejects custom ones",
-          "[gpu][spatial][compositing]")
+// Engine2D Material "tone". Any fragment except the system quad counts as authored output code.
+void bind_tone_material(DebugCompositionFixture& fixture,
+                        noveltea::ShaderMaterialProject& materials,
+                        std::string_view fragment_shader)
 {
     using namespace noveltea;
     using namespace noveltea::bgfx_backend;
-    bool custom = false;
-    SECTION("preset fragment") {}
-    SECTION("custom fragment") { custom = true; }
-    DebugCompositionFixture fixture;
-    initialize_blend_fixture(fixture);
     const std::string variant = fixture.renderer.active_shader_variant();
     const auto base = "system:/shaders/bgfx/" + variant + "/quad";
-    fixture.replay_program = BgfxShaderLoader(fixture.assets).load_resolved_program(base);
+    fixture.replay_program = BgfxShaderLoader(fixture.assets)
+                                 .load_resolved_program("system:/shaders/bgfx/" + variant + "/" +
+                                                        std::string(fragment_shader));
     REQUIRE(bgfx::isValid(fixture.replay_program));
-    ShaderMaterialProject materials;
     ShaderDefinition shader;
     shader.id = ShaderId("tone");
     shader.roles = {ShaderRole::Engine2D};
@@ -3932,10 +3940,9 @@ TEST_CASE("Canvas Color Matrix accepts engine fragments and rejects custom ones"
     vertex.stage = noveltea::ShaderStage::Vertex;
     vertex.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".vs.bin")};
     fragment.stage = noveltea::ShaderStage::Fragment;
-    // Any program other than the system quad counts as authored output code.
     fragment.compiled = {ShaderCompiledBinaryRef::trusted_system(
         variant,
-        custom ? "system:/shaders/bgfx/" + variant + "/hotspot_alpha.fs.bin" : base + ".fs.bin")};
+        "system:/shaders/bgfx/" + variant + "/" + std::string(fragment_shader) + ".fs.bin")};
     shader.stages = {std::move(vertex), std::move(fragment)};
     shader.samplers.push_back({.name = "s_texColor"});
     MaterialDefinition material;
@@ -3959,6 +3966,20 @@ TEST_CASE("Canvas Color Matrix accepts engine fragments and rejects custom ones"
     fixture.assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(
         {{{material_request, material_pin->key}, material_pin->lease(material_pin)},
          {{program_request, program_pin->key}, program_pin->lease(program_pin)}}));
+}
+
+TEST_CASE("Canvas Color Matrix accepts engine fragments and rejects custom ones",
+          "[gpu][spatial][compositing]")
+{
+    using namespace noveltea;
+    using namespace noveltea::bgfx_backend;
+    bool custom = false;
+    SECTION("preset fragment") {}
+    SECTION("custom fragment") { custom = true; }
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    ShaderMaterialProject materials;
+    bind_tone_material(fixture, materials, custom ? "hotspot_alpha" : "quad");
 
     const Rect viewport{0, 0, blend_size, blend_size};
     const auto command = [&](bool materialed, bool graded) {
@@ -4561,6 +4582,417 @@ TEST_CASE("World Mesh Material and Visual draws combine every Blend Mode",
     const auto top = bgfx::getCaps()->originBottomLeft ? blend_size - 2 : 1;
     CHECK(fixture.pixels[top * blend_size + blend_size / 2] ==
           std::array<std::uint8_t, 4>{255, 0, 0, 255});
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
+}
+
+namespace {
+// Coverage of the pixel centered at `x + 0.5` by the span [from, to) after a Gaussian of sigma
+// radius / 3 cut off at the radius. Written from the specification, one raster pixel per tap.
+double blurred_span(double x, double from, double to, double radius)
+{
+    double sum = 0, total = 0;
+    for (int offset = -static_cast<int>(radius); offset <= static_cast<int>(radius); ++offset) {
+        const double weight = std::exp(-4.5 * offset * offset / (radius * radius));
+        const double at = x + 0.5 + offset;
+        total += weight;
+        sum += at >= from && at < to ? weight : 0;
+    }
+    return sum / total;
+}
+
+double blurred_rect(double x, double y, noveltea::Rect rect, double radius)
+{
+    return blurred_span(x, rect.x, rect.x + rect.width, radius) *
+           blurred_span(y, rect.y, rect.y + rect.height, radius);
+}
+
+Rgba scaled(Rgba color, double amount)
+{
+    for (auto& channel : color)
+        channel *= amount;
+    return color;
+}
+
+void check_near(const DebugCompositionFixture& fixture, int x, int y, const Rgba& expected,
+                double tolerance)
+{
+    const auto actual = canvas_pixel(fixture, x, y);
+    CAPTURE(x, y, actual[0], actual[1], actual[2], actual[3], expected[0], expected[1], expected[2],
+            expected[3]);
+    for (std::size_t channel = 0; channel < 4; ++channel)
+        CHECK(std::abs(actual[channel] - expected[channel]) <= tolerance);
+}
+
+CanvasNode blurred_group(std::vector<CanvasNode> children, float radius)
+{
+    auto group = canvas_node("group");
+    group.flatten = true;
+    group.attachments.emplace_back(noveltea::core::Compositing{.blur_radius = radius});
+    group.children = std::move(children);
+    return group;
+}
+} // namespace
+
+TEST_CASE("Flatten surface blur keeps its footprint across filter scales and transparent edges",
+          "[gpu][spatial][compositing][blur]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    CanvasRender render{fixture};
+    const Color source{.8f, .4f, .2f, .5f};
+    const Rgba shown{.4, .2, .1, .5};
+    std::vector<StageSurfaceEffect> effects;
+    render.inspect = [&](CanvasOutputComposition& composed) {
+        effects.clear();
+        for (const auto& pass : composed.passes)
+            effects.push_back(pass.effect.value_or(StageSurfaceEffect{}));
+    };
+    const auto check_blur = [&](Rect rect, double radius, double tolerance) {
+        for (int y = 2; y < static_cast<int>(blend_size); y += 9)
+            for (int x = 1; x < static_cast<int>(blend_size); x += 7)
+                check_near(fixture, x, y, scaled(shown, blurred_rect(x, y, rect, radius)),
+                           tolerance);
+    };
+
+    SECTION("each side of both resolution thresholds, off center")
+    {
+        const auto [radius, scale] =
+            GENERATE(std::pair{1.f, 1}, std::pair{8.f, 1}, std::pair{8.25f, 2}, std::pair{16.f, 2},
+                     std::pair{16.25f, 4}, std::pair{40.f, 4});
+        CAPTURE(radius, scale);
+        const Rect rect{18, 37, 44, 20};
+        render({blurred_group({canvas_artwork("child", rect, source)}, radius)});
+        REQUIRE(effects.size() == 1);
+        REQUIRE(effects.front().blur);
+        CHECK(effects.front().blur->scale == scale);
+        CHECK(effects.front().filter_views == 2);
+        REQUIRE(effects.front().intermediates.size() == 2);
+        check_blur(rect, radius, scale == 1 ? .006 : scale == 2 ? .01 : .015);
+        // Nothing is left past the footprint and its last reduced texel.
+        const int reach = static_cast<int>(std::ceil(radius)) + 2 * scale;
+        for (const auto& [x, y] : {std::pair{40, 57 + reach}, {62 + reach, 47}, {40, 36 - reach}})
+            if (x >= 0 && y >= 0 && x < static_cast<int>(blend_size) &&
+                y < static_cast<int>(blend_size))
+                check_pixel(fixture, x, y, {});
+    }
+    SECTION("content just outside the output still spreads into it")
+    {
+        const float radius = GENERATE(8.f, 24.f);
+        const bool nested = GENERATE(false, true);
+        CAPTURE(radius, nested);
+        const Rect rect{-60, 20, 58, 80};
+        auto child = canvas_artwork("child", rect, source);
+        if (nested) {
+            auto inner = canvas_node("inner");
+            inner.flatten = true;
+            inner.children = {child};
+            child = inner;
+        }
+        render({blurred_group({child}, radius)});
+        check_blur(rect, radius, .015);
+        CHECK(canvas_pixel(fixture, 0, 60)[3] > .05);
+    }
+    SECTION("a bounded group cuts its content, then blurs in its own scaled frame")
+    {
+        const float radius = GENERATE(4.f, 6.f);
+        auto group =
+            blurred_group({canvas_artwork("child", {-100, -100, 200, 200}, source)}, radius);
+        group.flatten_bounds = Rect{-10, -8, 20, 16};
+        group.transform = {.position = {64, 60, 0}, .scale = {2, 2, 1}};
+        render({group});
+        // The projected radius picks the scale. Poses can change it, so full size is reserved.
+        CHECK(effects.front().blur->scale == (radius == 4.f ? 1 : 2));
+        CHECK(effects.front().intermediates.front().width >= blend_size);
+        check_blur({44, 44, 40, 32}, 2 * radius, .02);
+    }
+    SECTION("a group Material shades the sharp group once before the blur")
+    {
+        const bool custom = GENERATE(false, true);
+        CAPTURE(custom);
+        ShaderMaterialProject materials;
+        bind_tone_material(fixture, materials, custom ? "premultiplied_quad" : "quad");
+        const Rect rect{18, 37, 44, 20};
+        auto group = blurred_group({canvas_artwork("child", rect, source)}, 8);
+        group.flatten_material =
+            compiled::MaterialApplication{.material = core::MaterialId::create("tone").value()};
+        render({group});
+        CHECK(effects.front().filter_views == 3);
+        REQUIRE(effects.front().blur);
+        CHECK(effects.front().blur->shade->material == noveltea::MaterialId("tone"));
+        CHECK_FALSE(render.composites.front().material.valid());
+        check_blur(rect, 8, .02);
+        fixture.renderer.set_shader_material_project(nullptr);
+        fixture.assets.clear_supplemental_leases_on_owner();
+    }
+    SECTION("a zero radius costs nothing unless its capacity is reserved")
+    {
+        const Rect rect{18, 37, 44, 20};
+        const auto group = blurred_group({canvas_artwork("child", rect, source)}, 0);
+        render({group});
+        CHECK(effects.front().filter_views == 0);
+        CHECK(effects.front().intermediates.empty());
+        CHECK_FALSE(effects.front().blur);
+        const auto sharp = fixture.pixels;
+
+        render.sample = [](RealizedStageOutput& output) {
+            output.groups.front().blur_range = unbounded_stage_blur;
+        };
+        const auto before = fixture.renderer.spatial_render_counters().passes;
+        render({group});
+        // The counter restarts each frame: the reserved draw did no more passes than the plain one.
+        CHECK(fixture.renderer.spatial_render_counters().passes == before);
+        CHECK(effects.front().filter_views == 2);
+        CHECK(effects.front().intermediates.size() == 2);
+        CHECK_FALSE(effects.front().blur);
+        CHECK(fixture.pixels == sharp);
+    }
+    SECTION("the grade runs before the blur, and the mask does not move or leak")
+    {
+        const MaskTexture image;
+        render.resources.image = {image.handle.idx};
+        const bool local = GENERATE(false, true);
+        const float radius = GENERATE(8.f, 20.f);
+        CAPTURE(local, radius);
+        auto group =
+            blurred_group({canvas_artwork("child", {-100, -100, 100, 200}, source)}, radius);
+        group.flatten_bounds = Rect{-32, -16, 64, 32};
+        group.transform.position = {64, 64, 0};
+        auto& effect = std::get<Compositing>(group.attachments.back());
+        effect.color_matrix = grade_matrices.back();
+        // Shows only the lower right quadrant of the group.
+        auto mask = visual_mask(stage_node_registry::VisualMaskChannel::b);
+        mask.coverage = stage_node_registry::VisualMaskCoverage::threshold;
+        mask.cutoff = .9f;
+        if (local)
+            mask.coordinates = stage_node_registry::VisualMaskCoordinates::local;
+        effect.mask = mask;
+        render({group});
+        CHECK(effects.front().filter_views == 3);
+        const auto graded =
+            expected_grade(grade_matrices.back(), {source.r, source.g, source.b, source.a});
+        for (int y = 44; y < 90; y += 5)
+            for (int x = 30; x < 110; x += 5) {
+                const bool visible = x >= 64 && x < 96 && y >= 64 && y < 80;
+                check_near(fixture, x, y,
+                           visible ? scaled(graded, blurred_rect(x, y, {32, 48, 32, 32}, radius))
+                                   : Rgba{},
+                           .015);
+            }
+    }
+}
+
+TEST_CASE("Flatten surface blur demand covers the worst reachable radius",
+          "[render][render-surface][blur]")
+{
+    using namespace noveltea;
+    const RenderSurfaceExtent surface{101, 50};
+    const auto demand = [&](StageBlurRange range, float projection, bool shaded = false) {
+        return stage_blur_demand(surface, range, projection, shaded);
+    };
+    CHECK(stage_blur_scale(8) == 1);
+    CHECK(stage_blur_scale(8.01f) == 2);
+    CHECK(stage_blur_scale(16) == 2);
+    CHECK(stage_blur_scale(16.01f) == 4);
+    const auto none = demand({0, 0}, 1);
+    CHECK(none.views == 2);
+    CHECK(none.effect.intermediates.empty());
+    CHECK(none.bytes == 2 * 101 * 50 * 4);
+    const auto quarter = demand({20, 64}, 1);
+    CHECK(quarter.views == 4);
+    CHECK(quarter.leases == 1);
+    CHECK(quarter.effect.intermediates == std::vector<RenderSurfaceExtent>{{26, 13}, {26, 13}});
+    CHECK(quarter.bytes == 4 * (2 * 101 * 50 + 2 * 26 * 13));
+    // A range that crosses thresholds needs its largest intermediates, not its last ones.
+    CHECK(demand({10, 64}, 1).effect.intermediates.front() == RenderSurfaceExtent{51, 25});
+    for (const auto& full :
+         {demand(unbounded_stage_blur, 1), demand({20, 64}, 0), demand({8, 64}, 1)})
+        CHECK(full.bytes == 4 * 4 * 101 * 50);
+    const auto shaded = demand({20, 20}, 1, true);
+    CHECK(shaded.views == 5);
+    CHECK(shaded.effect.intermediates == std::vector<RenderSurfaceExtent>{surface, {26, 13}});
+}
+
+TEST_CASE("Flatten surface admission limits nesting and blurred groups per output",
+          "[gpu][spatial][compositing][blur]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    const auto admit = [&](std::vector<CanvasNode> nodes) {
+        ColorResources resources;
+        const auto definitions = canvas_definitions(std::move(nodes));
+        const PresentationOwner owner =
+            ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+        StageOccurrences occurrences;
+        REQUIRE(
+            occurrences.recompose(definitions, {{{owner, StageMountSlotId::create("main").value()},
+                                                 definitions.stages.begin()->first}}));
+        StagePresentationBackend backend(resources, [&](Rect viewport) {
+            return fixture.renderer.allocate_stage_surface(viewport);
+        });
+        const auto result =
+            backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              PresentationSnapshotRevision::from_number(1),
+                              {blend_size, blend_size}, [&](const RealizedStageFrame& frame) {
+                                  return fixture.renderer.validate_stage_surface_passes(
+                                      compose_canvas_groups(frame.outputs.front()).passes);
+                              });
+        if (!result)
+            CHECK_FALSE(backend.frame());
+        return result ? std::string{} : result.error().front().code;
+    };
+    const auto artwork = canvas_artwork("child", {10, 10, 60, 60}, {1, 1, 1, 1});
+    const auto nested = [&](int depth) {
+        auto node = artwork;
+        for (int i = 0; i < depth; ++i) {
+            auto group = canvas_node("group-" + std::to_string(i));
+            group.flatten = true;
+            group.children = {std::move(node)};
+            node = std::move(group);
+        }
+        return std::vector{node};
+    };
+    CHECK(admit(nested(4)).empty());
+    CHECK(admit(nested(5)) == "stage.flatten_depth_capacity");
+    const auto blurred = [&](int count, bool last_visible) {
+        std::vector<CanvasNode> nodes;
+        for (int i = 0; i < count; ++i) {
+            auto group = blurred_group({artwork}, 12);
+            group.id = StageNodeId::create("blur-" + std::to_string(i)).value();
+            group.visible = i + 1 < count || last_visible;
+            nodes.push_back(std::move(group));
+        }
+        return nodes;
+    };
+    CHECK(admit(blurred(4, true)).empty());
+    CHECK(admit(blurred(5, true)) == "stage.blur_group_capacity");
+    CHECK(admit(blurred(5, false)).empty());
+}
+
+// Reused by the assembled compositing certification: every contribution in one image, during a
+// transition and after a failed live update.
+TEST_CASE("Flatten surface effects combine once and survive Stage transitions and failed updates",
+          "[gpu][spatial][compositing][blur]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    ShaderMaterialProject materials;
+    bind_tone_material(fixture, materials, "premultiplied_quad");
+    fixture.sprite_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                                   bgfx::copy("\xff\x80\x00\xff", 4));
+    REQUIRE(bgfx::isValid(fixture.sprite_texture));
+    const MaskTexture image;
+    CanvasRender render{fixture};
+    render.resources.image = {image.handle.idx};
+    const Rgba texel{1, 128 / 255.0, 0, 1};
+    const Rgba backdrop{0, 0, .2, 1};
+    const Rect clip{40, 36, 40, 48};
+    constexpr float radius = 12;
+
+    auto group = blurred_group({canvas_artwork("child", {0, 0, 128, 128}, {1, 1, 1, 1})}, radius);
+    group.flatten_bounds = Rect{0, 0, 128, 128};
+    auto& effect = std::get<Compositing>(group.attachments.back());
+    effect.clip = clip;
+    effect.color_matrix = grade_matrices.back();
+    effect.blend_mode = stage_node_registry::BlendMode::add;
+    // Threshold on alpha: a square hole of half size 16 around 64,64.
+    auto mask = visual_mask(stage_node_registry::VisualMaskChannel::a);
+    mask.coverage = stage_node_registry::VisualMaskCoverage::threshold;
+    mask.cutoff = .75f;
+    mask.scale = {.25f, .25f};
+    mask.invert = true;
+    effect.mask = mask;
+    std::vector<StageSurfacePass> passes;
+    QuadBatch batch;
+    render.inspect = [&](CanvasOutputComposition& composed) {
+        REQUIRE(composed.passes.size() == 1);
+        // The authored fragment draws the clipped child.
+        const auto commands = std::get<QuadBatch>(composed.passes.front().content).commands();
+        REQUIRE(commands.size() == 1);
+        auto child = commands.front();
+        child.material = noveltea::MaterialId("tone");
+        child.texture = {fixture.sprite_texture.idx};
+        QuadBatch shaded;
+        shaded.draw(child);
+        composed.passes.front().content = std::move(shaded);
+        passes = composed.passes;
+        batch = composed.batch;
+    };
+    render({canvas_artwork("backdrop", {0, 0, 128, 128}, {0, 0, .2f, 1}), group});
+
+    const auto graded = expected_grade(grade_matrices.back(), texel);
+    const auto expected = [&](int x, int y, double amount) {
+        const bool hole = x >= 48 && x < 80 && y >= 48 && y < 80;
+        Rgba result = backdrop;
+        for (std::size_t channel = 0; channel < 4; ++channel)
+            result[channel] =
+                std::min(1.0, result[channel] + (hole ? 0 : amount) * graded[channel] *
+                                                    blurred_rect(x, y, clip, radius));
+        return result;
+    };
+    const auto check_image = [&](double amount) {
+        for (int y = 14; y < 112; y += 6)
+            for (int x = 16; x < 112; x += 6)
+                check_near(fixture, x, y, expected(x, y, amount), .02);
+    };
+    check_image(1);
+    const auto complete = fixture.pixels;
+
+    const Rect viewport{0, 0, blend_size, blend_size};
+    const auto draw = [&](const QuadBatch& commands) {
+        fixture.renderer.draw_stage_canvas(commands, viewport, WorldCompositionPass::Ordinary);
+        read_blend_pixels(fixture);
+    };
+    // The outgoing endpoint keeps its image while the incoming one renders its own.
+    auto incoming = passes;
+    const auto size = passes.front().target->extent;
+    const Rect surface{0, 0, float(size.width), float(size.height)};
+    for (auto& pass : incoming) {
+        auto target = fixture.renderer.allocate_stage_surface(surface);
+        REQUIRE(target);
+        pass.target = std::move(target).value();
+    }
+    auto endpoints = passes;
+    endpoints.insert(endpoints.end(), incoming.begin(), incoming.end());
+    REQUIRE(fixture.renderer.validate_stage_surface_passes(endpoints));
+    QuadBatch crossfade;
+    for (auto command : batch.commands()) {
+        if (!command.surface_source) {
+            crossfade.draw(command);
+            continue;
+        }
+        command.color.a = .5f;
+        crossfade.draw(command);
+        command.surface_source = incoming.front().target->surface;
+        crossfade.draw(command);
+    }
+    begin_blend_frame(fixture);
+    REQUIRE(fixture.renderer.draw_stage_surface_passes(endpoints));
+    CHECK_FALSE(fixture.renderer.retained_stage_sample());
+    draw(crossfade);
+    check_image(1);
+
+    // A live sample that no longer fits its reservation keeps the finished image.
+    auto broken = passes;
+    broken.front().effect->intermediates.back() = {1, 1};
+    begin_blend_frame(fixture);
+    REQUIRE(fixture.renderer.draw_stage_surface_passes(broken));
+    CHECK(fixture.renderer.retained_stage_sample());
+    draw(batch);
+    CHECK(fixture.pixels == complete);
+    // The same sample on a new image is refused, not published.
+    broken.front().target = fixture.renderer.allocate_stage_surface(surface).value();
+    begin_blend_frame(fixture);
+    const auto refused = fixture.renderer.draw_stage_surface_passes(broken, {}, true);
+    REQUIRE_FALSE(refused);
+    CHECK(refused.error().front().code == "stage.blur_reservation");
+    fixture.renderer.end_frame();
     fixture.renderer.set_shader_material_project(nullptr);
     fixture.assets.clear_supplemental_leases_on_owner();
 }

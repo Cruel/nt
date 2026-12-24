@@ -7,6 +7,7 @@
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/render/sprite_resources.hpp"
+#include "noveltea/render/stage_blur.hpp"
 #include "noveltea/render/stage_surface_pass.hpp"
 #include "noveltea/vrm/spring_bones.hpp"
 
@@ -94,6 +95,11 @@ struct RealizedStageOutput {
         std::optional<std::chrono::microseconds> started_at = std::nullopt;
         std::map<std::string, core::compiled::MaterialParameterValue> controller_parameters = {};
         std::vector<core::StageMotionNodeSamples::MaterialSample> motion_parameters = {};
+        float blur_radius = 0;
+        // Reserved while this group is published, whatever the current radius is.
+        StageBlurRange blur_range = {};
+        // Surface texels per output logical pixel.
+        Vec2 raster_scale{1, 1};
     };
     // Children are evaluated before their enclosing flattened group.
     std::vector<Group> groups = {};

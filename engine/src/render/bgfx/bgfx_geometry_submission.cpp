@@ -245,7 +245,7 @@ bool submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacit
         const auto& command = commands[i];
         if (command.text || command.material.valid() || command.video_alpha_mask ||
             command.video_alpha_required || command.surface_source || command.grid ||
-            command.color_matrix || command.visual_mask) {
+            command.premultiplied_texture || command.color_matrix || command.visual_mask) {
             if (!submit_single(command, get_view(command)) && require_complete)
                 return false;
             ++i;
@@ -1074,6 +1074,25 @@ void GeometrySubmission::submit_promotion(std::uint16_t view, std::uint16_t text
         m_render_host->pass(view).submit(program);
 }
 
+bool GeometrySubmission::submit_stage_blur(std::uint16_t view, std::uint16_t texture, Rect uv,
+                                           const std::array<float, 12>& values)
+{
+    const bgfx::ProgramHandle program{m_stage_blur_program};
+    QuadCommand quad;
+    quad.rect = {0, 0, 1, 1};
+    quad.uv = uv;
+    PreparedQuadGeometry geometry;
+    if (!bgfx::isValid(program) || !prepare_quad_geometry(quad, geometry))
+        return false;
+    bgfx::setUniform(bgfx::UniformHandle{m_stage_blur_uniform}, values.data(), 3);
+    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture},
+                     bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+    bgfx::setScissor(UINT16_MAX);
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+    m_render_host->pass(view).submit_transient(program, geometry.vertices, geometry.indices);
+    return true;
+}
+
 void GeometrySubmission::reset_direct_canvas()
 {
     m_direct_canvas_next_budget = 0;
@@ -1471,6 +1490,8 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_graded_quad_program = shader_loader.load_program(SystemShader::GradedQuad).idx;
     m_graded_world_mesh_program = shader_loader.load_program(SystemShader::GradedWorldMesh).idx;
     m_masked_quad_program = shader_loader.load_program(SystemShader::MaskedQuad).idx;
+    m_stage_blur_program = shader_loader.load_program(SystemShader::StageBlur).idx;
+    m_stage_blur_uniform = bgfx::createUniform("u_stageBlur", bgfx::UniformType::Vec4, 3).idx;
     m_masked_world_mesh_program = shader_loader.load_program(SystemShader::MaskedWorldMesh).idx;
     m_visual_mask_uniform = bgfx::createUniform("u_visualMask", bgfx::UniformType::Vec4, 5).idx;
     m_visual_mask_sampler = bgfx::createUniform("s_visualMask", bgfx::UniformType::Sampler).idx;
@@ -1601,14 +1622,16 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
         bgfx::destroy(bgfx::ProgramHandle{m_video_alpha_program});
     if (bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_premultiplied_quad_program});
-    for (auto program : {m_graded_quad_program, m_graded_world_mesh_program, m_masked_quad_program,
-                         m_masked_world_mesh_program})
+    for (auto program : {m_stage_blur_program, m_graded_quad_program, m_graded_world_mesh_program,
+                         m_masked_quad_program, m_masked_world_mesh_program})
         if (bgfx::isValid(bgfx::ProgramHandle{program}))
             bgfx::destroy(bgfx::ProgramHandle{program});
-    for (auto uniform : {m_color_grade_uniform, m_visual_mask_uniform, m_visual_mask_sampler})
+    for (auto uniform : {m_stage_blur_uniform, m_color_grade_uniform, m_visual_mask_uniform,
+                         m_visual_mask_sampler})
         if (bgfx::isValid(bgfx::UniformHandle{uniform}))
             bgfx::destroy(bgfx::UniformHandle{uniform});
     m_masked_quad_program = m_masked_world_mesh_program = UINT16_MAX;
+    m_stage_blur_program = m_stage_blur_uniform = UINT16_MAX;
     m_visual_mask_uniform = m_visual_mask_sampler = UINT16_MAX;
     m_graded_quad_program = m_graded_world_mesh_program = m_color_grade_uniform = UINT16_MAX;
     if (bgfx::isValid(bgfx::ProgramHandle{m_hotspot_alpha_program}))
@@ -1644,11 +1667,13 @@ bool GeometrySubmission::submit_quad(const QuadCommand& command, std::uint16_t v
     }
     QuadCommand adjusted = command;
     adjusted.color.a *= opacity;
-    if (adjusted.surface_source) {
-        const auto sampled = m_render_host->sampler_texture(*adjusted.surface_source, view);
-        if (!sampled)
-            return false;
-        adjusted.texture = Texture{sampled.value().idx};
+    if (adjusted.surface_source || adjusted.premultiplied_texture) {
+        if (adjusted.surface_source) {
+            const auto sampled = m_render_host->sampler_texture(*adjusted.surface_source, view);
+            if (!sampled)
+                return false;
+            adjusted.texture = Texture{sampled.value().idx};
+        }
         adjusted.uv = RenderHost::surface_uv(adjusted.uv);
         if (adjusted.material.valid())
             return submit_material_quad(adjusted, view, raster_clip);
@@ -1775,6 +1800,7 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
         return false;
     }
 
+    const bool surface = command.surface_source || command.premultiplied_texture;
     if (!hotspot_overlay) {
         const auto mask = command.video_alpha_mask
                               ? bgfx::TextureHandle{command.video_alpha_mask->handle}
@@ -1799,8 +1825,7 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
             bound.program = bgfx::ProgramHandle{effect_quad_program(command, UINT16_MAX)};
             if (!bgfx::isValid(bound.program))
                 return false;
-            const auto values = pack_color_grade(command.color_matrix, false, 1,
-                                                 command.surface_source.has_value());
+            const auto values = pack_color_grade(command.color_matrix, false, 1, surface);
             const bgfx::UniformHandle uniform{m_color_grade_uniform};
             if (prepared) {
                 auto& binding = prepared->renderer_uniforms.emplace_back(
@@ -1825,7 +1850,7 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
                      static_cast<std::uint32_t>(
                          bgfx_sampler_flags(MaterialTextureSampler::ClampLinear))});
             }
-        } else if (system_quad && command.surface_source) {
+        } else if (system_quad && surface) {
             if (!bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}))
                 return false;
             bound.program = bgfx::ProgramHandle{m_premultiplied_quad_program};

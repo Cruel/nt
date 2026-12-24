@@ -558,6 +558,9 @@ TEST_CASE("Group bounds, child clips and Color Matrices enter the Save Contract 
         contract(R"(,"flattenBounds":)" + rect)};
     CHECK(contracts.size() == 4);
 
+    CHECK(contract(R"(,"compositing":{"blurRadius":0})") == baseline);
+    CHECK_FALSE(contracts.contains(contract(R"(,"compositing":{"blurRadius":8})")));
+
     const auto mask = [&](std::string_view fields) {
         return contract(R"(,"compositing":{"mask":{"image":{"kind":"asset","id":"mask"})" +
                         std::string(fields) + "}}");
@@ -603,8 +606,8 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
              {"spatial.color_matrix_custom_fragment", "spatial.visual_mask_custom_fragment",
               "spatial.visual_mask_requires_transparency", "requires flattenBounds",
               "Visual Mask on a Mesh requires a transparent Mesh", "Local bounds must stay within",
-              "Flatten bounds require a flattened group", "A child clip requires a Canvas Stage",
-              "spatial.attachment_conflict"})
+              "Flatten bounds require a flattened group", "Blur requires a flattened group",
+              "A child clip requires a Canvas Stage", "spatial.attachment_conflict"})
             if (result.find(code) != std::string::npos)
                 return std::string(code);
         return result.find("\"valid\":true") != std::string::npos ? std::string("valid") : result;
@@ -646,6 +649,8 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
     CHECK(validate("flatten: true, compositing: {" + mask + "}, children: [{id: child, " +
                    draw("custom", "") + "}]") == "valid");
     CHECK(validate("flatten: true, compositing: {" + local + "}") == "requires flattenBounds");
+    CHECK(validate("flatten: true, compositing: {blurRadius: 12}") == "valid");
+    CHECK(validate(draw("plain", "blurRadius: 12")) == "Blur requires a flattened group");
     CHECK(validate("flatten: true, flattenBounds: {x: 0, 'y': 0, width: 10, height: 10}, "
                    "compositing: {" +
                    local + "}") == "valid");

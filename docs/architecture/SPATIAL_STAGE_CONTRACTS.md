@@ -125,7 +125,8 @@ Shading and material rules are in [ADR 0015](../adr/0015-world3d-lighting-materi
 ## Flattened groups
 
 A Canvas Node with `flatten` draws its children into one image. It may add one Material for the whole
-group. World Nodes cannot flatten.
+group. World Nodes cannot flatten. Groups can nest four deep in one output
+(`stage.flatten_depth_capacity`).
 
 Without `flattenBounds`, the group draws in Stage output coordinates, so its image covers the output.
 `flattenBounds` gives the group its own frame instead:
@@ -140,7 +141,7 @@ Without `flattenBounds`, the group draws in Stage output coordinates, so its ima
 ## Compositing
 
 `compositing` changes how a finished drawable reaches the screen, never its Material. The color matrix
-applies first, then the mask, then opacity, then the Blend Mode.
+applies first, then blur, the mask, opacity, and the Blend Mode.
 
 ### Blend Mode
 
@@ -214,8 +215,23 @@ contrast, saturation, hue and tint controls only calculate this matrix; it is al
 - The image is mandatory: a Stage does not appear until it is loaded, and never unmasked.
 - Direct drawables need no extra surface. Video alpha masks and Input Regions are independent.
 
-Eligibility, the mode list and the mask options come from
-`engine/contracts/stage-node-attachments.json`. Blur and deformation are planned in
+### Blur
+
+`blurRadius` (0–64) softens a finished flattened group. It is a Gaussian with a sigma of a third of the
+radius, cut off at the radius.
+
+- Only a Canvas Node with `flatten` can blur (`spatial.invalid_blur`). The group's Material and color
+  matrix run first, on the sharp image; the mask then cuts the blurred one, so nothing leaks past it.
+- The radius is in the group's drawing frame: Node-local units with `flattenBounds`, so it scales with
+  the Node and the camera, and Stage output units without.
+- `flattenBounds` and child clips cut the content before the blur. The blur itself spreads past them.
+  Clips of ancestors still apply. The mask stays on the unblurred artwork.
+- Content just outside the output still spreads into it.
+- One output can blur four groups at once (`stage.blur_group_capacity`). Radius 0 costs nothing.
+  [Renderer](../rendering/RENDERER.md#blur) has the resolution steps and surface cost.
+
+Eligibility, the mode list, the mask options and the blur limit come from
+`engine/contracts/stage-node-attachments.json`. Deformation is planned in
 [Compositing and grid deformation](../rendering/plans/COMPOSITING_AND_GRID_DEFORMATION.md).
 
 ## Grid mesh
