@@ -477,7 +477,7 @@ jobs:
       - name: Run exact native CTest shard
         env:
           SHARD: ${{ matrix.shard }}
-        run: xvfb-run -a python3 scripts/ci/linux-native-shards.py run "$SHARD"
+        run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" python3 scripts/ci/linux-native-shards.py run "$SHARD"
 
   linux-native-feature-lab:
     name: Linux Debug Feature Lab authored Tests

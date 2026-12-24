@@ -300,7 +300,7 @@ jobs:
           mkdir -p build/reports/coverage/cpp/$COVERAGE_REPORT
           # Independent CTests share an atomic gcov runtime. Keep GPU tests
           # marked RUN_SERIAL and capture/verify dependencies in CMake.
-          xvfb-run -a python3 scripts/ci/linux-native-shards.py --profile coverage run "$COVERAGE_SHARD" \
+          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" python3 scripts/ci/linux-native-shards.py --profile coverage run "$COVERAGE_SHARD" \
             --junit "$GITHUB_WORKSPACE/build/reports/coverage/cpp/$COVERAGE_REPORT/test-results.xml"
 
       - name: Report CTest coverage
@@ -374,7 +374,7 @@ jobs:
           # representative CTests collect instrumented CLI/dependency paths
           # without doing dozens of independent cold Feature Lab validations.
           result=0
-          xvfb-run -a python3 scripts/ci/linux-native-shards.py --profile coverage run "$COVERAGE_SHARD" \
+          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" python3 scripts/ci/linux-native-shards.py --profile coverage run "$COVERAGE_SHARD" \
             --junit "$GITHUB_WORKSPACE/build/reports/coverage/cpp/$COVERAGE_REPORT/test-results.xml" || result=$?
           # This merges snapshots via gcov-tool, then restores the .gcda next
           # to the matching .gcno before gcovr. Live per-test roots remain
