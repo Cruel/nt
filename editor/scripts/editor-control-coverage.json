@@ -538,7 +538,7 @@
     },
     "scenes/SceneEditor.tsx": {
       "onBlur": 1,
-      "onChange": 76,
+      "onChange": 77,
       "onCheckedChange": 23,
       "onClick": 22,
       "onCommit": 7,
