@@ -113,53 +113,54 @@ core::Mat4 shadow_sampling_matrix(const core::CameraMatrices& camera, const bgfx
     return core::multiply(bias, core::multiply(projection, camera.view));
 }
 
-core::Result<std::vector<RenderPassDeclaration>, core::Diagnostics>
-stage_surface_declarations(const RenderHost& host, std::span<const StageSurfacePass> passes,
-                           std::uint16_t offset)
+} // namespace
+
+bool StageSurfaceExecutor::surface_initialized(RenderSurface surface) const noexcept
 {
-    using Result = core::Result<std::vector<RenderPassDeclaration>, core::Diagnostics>;
-    const auto geometry_count = std::ranges::count_if(passes, [](const auto& pass) {
-        return !std::holds_alternative<LayoutSurfaceBatch>(pass.content) && !is_shadow(pass);
+    return std::ranges::find(m_initialized_stage_surfaces, surface) !=
+           m_initialized_stage_surfaces.end();
+}
+
+core::Result<StageSurfaceExecutor::SurfacePlan, core::Diagnostics>
+StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, PlanScope scope) const
+{
+    using Result = core::Result<SurfacePlan, core::Diagnostics>;
+    const bool whole_frame = scope == PlanScope::Frame;
+    SurfacePlan plan;
+    if (!whole_frame) {
+        plan.producers = m_stage_producers;
+        plan.shadow_producers = m_shadow_producer_count;
+    }
+    // Retained revisions stay allocated while their replacement is admitted.
+    plan.effects = m_effect_memory;
+    plan.effects.release_if([&](const auto& allocation) {
+        return allocation.kind == EffectSurfaceAllocation::Kind::Output &&
+               !m_render_host->live(allocation.surface);
     });
-    const auto shadow_count = std::ranges::count_if(passes, is_shadow);
-    const auto panel_count =
-        passes.size() - static_cast<std::size_t>(geometry_count + shadow_count);
-    if (shadow_count > shadow_producer_capacity)
-        return Result::failure({{.code = "stage.shadow_pass_capacity",
-                                 .message = "Shadow producer view budget exhausted"}});
-    if (panel_count > layout_surface_producer_capacity)
+    const auto panels = std::ranges::count_if(passes, [](const auto& pass) {
+        return std::holds_alternative<LayoutSurfaceBatch>(pass.content);
+    });
+    if (panels > layout_surface_producer_capacity)
         return Result::failure({{.code = "stage.layout_surface_pass_capacity",
                                  .message = "LayoutSurface producer reservations are exhausted"}});
-    if (geometry_count > stage_producer_capacity - offset)
-        return Result::failure({{.code = "stage.surface_pass_capacity",
-                                 .message = "Stage surface producer view budget exhausted"}});
-    std::vector<RenderPassDeclaration> declarations;
-    declarations.reserve(passes.size());
-    std::uint16_t next = stage_producer_begin + 2 * offset;
-    std::uint16_t next_shadow = shadow_producer_begin;
-    for (const auto& pass : passes) {
-        if (!pass.target || !host.live(pass.target->surface) || !std::isfinite(pass.viewport.x) ||
-            !std::isfinite(pass.viewport.y) || !std::isfinite(pass.viewport.width) ||
-            !std::isfinite(pass.viewport.height) || pass.viewport.width <= 0 ||
-            pass.viewport.height <= 0)
+    const auto* caps = bgfx::getCaps();
+    const std::uint32_t device_views = caps ? caps->limits.maxViews : 0;
+    plan.declarations.reserve(passes.size());
+    plan.fresh.resize(passes.size());
+    for (std::size_t index = 0; index < passes.size(); ++index) {
+        const auto& pass = passes[index];
+        if (!pass.target || !m_render_host->live(pass.target->surface) ||
+            !std::isfinite(pass.viewport.x) || !std::isfinite(pass.viewport.y) ||
+            !std::isfinite(pass.viewport.width) || !std::isfinite(pass.viewport.height) ||
+            pass.viewport.width <= 0 || pass.viewport.height <= 0)
             return Result::failure({{.code = "stage.surface_stale",
                                      .message = "Stage surface generation is unavailable"}});
+        const auto target = pass.target->surface;
+        const auto extent = pass.target->extent;
         const bool layout = std::holds_alternative<LayoutSurfaceBatch>(pass.content);
         const bool shadow = is_shadow(pass);
-        const auto view = layout ? layout_surface_view_begin : shadow ? next_shadow++ : next;
-        if (!layout && !shadow)
-            next += 2;
-        const auto* caps = bgfx::getCaps();
-        if (!caps || (layout ? layout_surface_view_end : view) >= caps->limits.maxViews)
-            return Result::failure(
-                {{.code = "stage.surface_view_unavailable",
-                  .message = "Stage producer view is not available on this device"}});
-        RenderPassDeclaration declaration{pass.target->surface,
-                                          {},
-                                          view,
-                                          layout   ? layout_surface_view_end
-                                          : shadow ? view
-                                                   : static_cast<std::uint16_t>(view + 1)};
+        const bool world = std::holds_alternative<WorldMeshBatch>(pass.content);
+        RenderPassDeclaration declaration{target, {}, 0, 0};
         const auto collect = [&](const auto& commands) {
             for (const auto& command : commands)
                 if (command.surface_source &&
@@ -172,25 +173,102 @@ stage_surface_declarations(const RenderHost& host, std::span<const StageSurfaceP
         else if (const auto* material = std::get_if<LayoutSurfaceMaterialBatch>(&pass.content))
             collect(material->batch.commands());
         else if (shadow) {
-            if (!host.has_depth(pass.target->surface) ||
-                host.texture_index(pass.target->surface) != UINT16_MAX)
+            if (!m_render_host->has_depth(target) ||
+                m_render_host->texture_index(target) != UINT16_MAX)
                 return Result::failure({{.code = "stage.shadow_depth_required",
                                          .message = "Shadow pass requires a depth-only target"}});
-        } else if (!layout) {
-            if (!host.has_depth(pass.target->surface))
+        } else if (world) {
+            if (!m_render_host->has_depth(target))
                 return Result::failure({{.code = "stage.world_depth_required",
                                          .message = "World Stage pass requires a depth target"}});
-            const auto& world = std::get<WorldMeshBatch>(pass.content);
-            collect(world.commands);
-            for (const auto& map : world.shadow_maps)
+            const auto& mesh = std::get<WorldMeshBatch>(pass.content);
+            collect(mesh.commands);
+            for (const auto& map : mesh.shadow_maps)
                 declaration.inputs.push_back(map.surface);
         }
-        declarations.push_back(std::move(declaration));
-    }
-    return Result::success(std::move(declarations));
-}
 
-} // namespace
+        if (layout || shadow) {
+            if (shadow && plan.shadow_producers >= shadow_producer_capacity)
+                return Result::failure({{.code = "stage.shadow_pass_capacity",
+                                         .message = "Shadow producer view budget exhausted"}});
+            declaration.first_view =
+                layout ? layout_surface_view_begin
+                       : static_cast<std::uint16_t>(shadow_producer_begin + plan.shadow_producers);
+            declaration.final_view = layout ? layout_surface_view_end : declaration.first_view;
+            if (declaration.final_view >= device_views)
+                return Result::failure(
+                    {{.code = "stage.surface_view_unavailable",
+                      .message = "Stage producer view is not available on this device"}});
+            if (shadow)
+                ++plan.shadow_producers;
+            plan.declarations.push_back(std::move(declaration));
+            continue;
+        }
+
+        const auto charge = [&](EffectSurfaceAllocation allocation) {
+            plan.frame_effects.push_back(allocation);
+            return plan.effects.charge(allocation);
+        };
+        if (pass.effect) {
+            auto charged = charge({.kind = EffectSurfaceAllocation::Kind::Output,
+                                   .surface = target,
+                                   .extent = extent,
+                                   .depth = m_render_host->has_depth(target)});
+            if (!charged)
+                return Result::failure({charged.error()});
+        }
+        const auto submitted =
+            whole_frame ? m_stage_surface_submissions.end()
+                        : std::ranges::find_if(m_stage_surface_submissions, [&](const auto& entry) {
+                              return entry.target->surface == target;
+                          });
+        if (submitted != m_stage_surface_submissions.end()) {
+            if (!submitted->success) {
+                if (!surface_initialized(target))
+                    return Result::failure(
+                        {{.code = "stage.surface_submission_failed",
+                          .message = "Stage candidate already failed this frame"}});
+                plan.retained_sample = true;
+            }
+            declaration.first_view = submitted->interval.first_view;
+            declaration.final_view = submitted->interval.final_view;
+        } else if (scope == PlanScope::Preflight && surface_initialized(target)) {
+            // Retained transition endpoints are immutable during admission.
+            declaration.first_view = declaration.final_view = stage_retained_sample_view;
+            declaration.inputs.clear();
+        } else {
+            const std::uint32_t filters = pass.effect ? pass.effect->filter_views : 0;
+            const auto reserved = plan.producers.reserve(2 + filters, device_views);
+            if (!reserved)
+                return Result::failure({reserved.error()});
+            const auto interval = reserved.value();
+            if (pass.effect) {
+                auto charged = charge(
+                    {.kind = EffectSurfaceAllocation::Kind::Scratch,
+                     .scratch_slot = interval.scratch_slot,
+                     .extent = extent,
+                     .samples = world ? RenderHost::world_scratch_samples() : std::uint16_t{1},
+                     .depth = world});
+                std::uint16_t intermediate = 0;
+                for (const auto size : pass.effect->intermediates) {
+                    if (!charged)
+                        break;
+                    charged = charge({.kind = EffectSurfaceAllocation::Kind::Intermediate,
+                                      .scratch_slot = interval.scratch_slot,
+                                      .index = intermediate++,
+                                      .extent = size});
+                }
+                if (!charged)
+                    return Result::failure({charged.error()});
+            }
+            declaration.first_view = interval.first_view;
+            declaration.final_view = interval.final_view;
+            plan.fresh[index] = interval;
+        }
+        plan.declarations.push_back(std::move(declaration));
+    }
+    return Result::success(std::move(plan));
+}
 
 core::Result<void, core::Diagnostics>
 StageSurfaceExecutor::append_shadow_passes(std::vector<StageSurfacePass>& passes, bool preflight)
@@ -357,10 +435,11 @@ StageSurfaceExecutor::validate_stage_surface_passes(std::span<const StageSurface
         !m_geometry.world_mesh_ready())
         return Result::failure({{.code = "stage.world_shader_unavailable",
                                  .message = "Built-in World Stage shaders are unavailable"}});
-    auto declarations = stage_surface_declarations(*m_render_host, passes, 0);
-    if (!declarations)
-        return Result::failure(std::move(declarations).error());
-    auto valid = m_render_host->validate_passes(declarations.value());
+    // The first live frame draws every pass, including both transition endpoints.
+    auto plan = plan_surfaces(passes, PlanScope::Frame);
+    if (!plan)
+        return Result::failure(std::move(plan).error());
+    auto valid = m_render_host->validate_passes(plan.value().declarations);
     return valid ? Result::success() : Result::failure({std::move(valid).error()});
 }
 
@@ -475,35 +554,38 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         !m_geometry.world_mesh_ready())
         return Result::failure({{.code = "stage.world_shader_unavailable",
                                  .message = "Built-in World Stage shaders are unavailable"}});
-    auto planned = stage_surface_declarations(*m_render_host, passes, 0);
-    if (!planned)
-        return Result::failure(std::move(planned).error());
-    std::vector<StageSurfacePass> expanded;
+    const auto scope = preflight ? PlanScope::Preflight : PlanScope::Live;
+    // On live failure keep the last complete images. Nothing has written them yet, so
+    // ordinary consumers can still sample them.
     const auto retain_or_fail = [&](core::Diagnostics errors) {
-        if (!preflight && std::ranges::all_of(passes, [&](const auto& pass) {
+        bgfx::discard();
+        if (preflight || !std::ranges::all_of(passes, [&](const auto& pass) {
                 return std::holds_alternative<LayoutSurfaceBatch>(pass.content) ||
-                       std::ranges::find(m_initialized_stage_surfaces, pass.target->surface) !=
-                           m_initialized_stage_surfaces.end();
-            })) {
-            std::vector<RenderPassDeclaration> retained;
-            for (auto declaration : planned.value()) {
-                if (m_render_host->pass_declared(declaration))
-                    continue;
-                declaration.inputs.clear();
-                declaration.first_view = declaration.final_view = layout_surface_view_end;
+                       is_shadow(pass) ||
+                       (pass.target && surface_initialized(pass.target->surface));
+            }))
+            return Result::failure(std::move(errors));
+        std::vector<RenderPassDeclaration> retained;
+        for (const auto& pass : passes) {
+            if (is_shadow(pass) || !pass.target)
+                continue;
+            RenderPassDeclaration declaration{
+                pass.target->surface, {}, stage_retained_sample_view, stage_retained_sample_view};
+            if (!m_render_host->pass_declared(declaration))
                 retained.push_back(std::move(declaration));
-            }
-            auto declared = m_render_host->declare_passes(retained);
-            if (!declared)
-                return Result::failure({declared.error()});
-            m_retained_stage_sample = true;
-            for (const auto& error : errors)
-                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[stage] %s: %s", error.code.c_str(),
-                            error.message.c_str());
-            return Result::success();
         }
-        return Result::failure(std::move(errors));
+        if (!m_render_host->declare_passes(retained))
+            return Result::failure(std::move(errors));
+        m_retained_stage_sample = true;
+        for (const auto& error : errors)
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[stage] %s: %s", error.code.c_str(),
+                        error.message.c_str());
+        return Result::success();
     };
+    auto planned = plan_surfaces(passes, scope);
+    if (!planned)
+        return retain_or_fail(std::move(planned).error());
+    std::vector<StageSurfacePass> expanded;
     if (std::ranges::any_of(passes, [](const auto& pass) {
             const auto* world = std::get_if<WorldMeshBatch>(&pass.content);
             return world && std::ranges::any_of(world->commands, [](const auto& command) {
@@ -529,29 +611,12 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             return retain_or_fail(std::move(shadows).error());
         }
         passes = expanded;
-        planned = stage_surface_declarations(*m_render_host, passes, 0);
+        planned = plan_surfaces(passes, scope);
         if (!planned)
-            return Result::failure(std::move(planned).error());
+            return retain_or_fail(std::move(planned).error());
     }
-    auto& declarations = planned.value();
-    const auto initialized = [&](RenderSurface surface) {
-        return std::ranges::find(m_initialized_stage_surfaces, surface) !=
-               m_initialized_stage_surfaces.end();
-    };
-    const auto recover = [&](core::Diagnostics errors) {
-        bgfx::discard();
-        if (!preflight && std::ranges::all_of(passes, [&](const auto& pass) {
-                return std::holds_alternative<LayoutSurfaceBatch>(pass.content) ||
-                       is_shadow(pass) || initialized(pass.target->surface);
-            })) {
-            m_retained_stage_sample = true;
-            for (const auto& error : errors)
-                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[stage] %s: %s", error.code.c_str(),
-                            error.message.c_str());
-            return Result::success();
-        }
-        return Result::failure(std::move(errors));
-    };
+    auto& plan = planned.value();
+    const auto& declarations = plan.declarations;
     // Reject oversized candidates before consuming the transient arena. In
     // particular, keep enough headroom for the already published presentation's
     // fullscreen/output composites if this candidate is rejected. Use the
@@ -567,8 +632,8 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             indices += 6 * quads;
         }
     };
-    std::uint16_t needed_slots = 0;
-    for (const auto& pass : passes) {
+    for (std::size_t index = 0; index < passes.size(); ++index) {
+        const auto& pass = passes[index];
         if (const auto* shadow = std::get_if<ShadowDepthBatch>(&pass.content)) {
             for (const auto& command : shadow->commands) {
                 if (command.model)
@@ -579,17 +644,12 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             }
             continue;
         }
-        if (std::holds_alternative<LayoutSurfaceBatch>(pass.content))
+        if (!plan.fresh[index])
             continue;
-        if (std::ranges::any_of(m_stage_surface_submissions,
-                                [&](const auto& submitted) {
-                                    return submitted.target->surface == pass.target->surface;
-                                }) ||
-            (preflight && initialized(pass.target->surface)))
-            continue;
-        ++needed_slots;
-        vertices += 5;
-        indices += 6;
+        // One fullscreen quad for the promotion and for every filter step.
+        const std::uint64_t copies = plan.fresh[index]->final_view - plan.fresh[index]->first_view;
+        vertices += 5 * copies;
+        indices += 6 * copies;
         if (const auto* mesh = std::get_if<WorldMeshBatch>(&pass.content)) {
             for (const auto& command : mesh->commands) {
                 if (command.text) {
@@ -621,33 +681,9 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             }
         }
     }
-    const bool view_exhausted = needed_slots > stage_producer_capacity - m_stage_producer_count;
-    const bool budget_exhausted = !world_transient_capacity(vertices, indices);
-    if (budget_exhausted || view_exhausted) {
-        const core::Diagnostic error{
-            .code = view_exhausted ? "stage.surface_pass_capacity" : "stage.transient_capacity",
-            .message = view_exhausted ? "Stage producer views are queued"
-                                      : "Stage transient geometry budget exhausted"};
-        if (preflight)
-            return Result::failure({error});
-        // Publish retained surface roots for ordinary consumers. Nothing has
-        // been cleared, so the previous sample is still complete.
-        std::vector<RenderPassDeclaration> retained;
-        for (std::size_t index = 0; index < declarations.size(); ++index) {
-            if (is_shadow(passes[index]))
-                continue;
-            auto declaration = declarations[index];
-            if (!m_render_host->pass_declared(declaration)) {
-                declaration.inputs.clear();
-                declaration.first_view = declaration.final_view = layout_surface_view_end;
-                retained.push_back(std::move(declaration));
-            }
-        }
-        const auto declared = m_render_host->declare_passes(retained);
-        if (!declared)
-            return Result::failure({declared.error()});
-        return recover({error});
-    }
+    if (!world_transient_capacity(vertices, indices))
+        return retain_or_fail({{.code = "stage.transient_capacity",
+                                .message = "Stage transient geometry budget exhausted"}});
     struct Promotion {
         std::size_t submission;
         std::uint16_t view;
@@ -659,49 +695,29 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
     std::vector<Promotion> promotions;
     std::vector<std::optional<std::size_t>> submissions(passes.size());
     std::vector<RenderPassDeclaration> new_declarations;
-    for (std::size_t index = 0; index < passes.size(); ++index) {
-        const auto& pass = passes[index];
-        auto& declaration = declarations[index];
-        if (is_shadow(pass)) {
-            if (m_shadow_producer_count >= shadow_producer_capacity)
-                return Result::failure({{.code = "stage.shadow_pass_capacity",
-                                         .message = "Shadow producer views are queued"}});
-            declaration.first_view = declaration.final_view =
-                shadow_producer_begin + m_shadow_producer_count++;
-            m_shadow_submissions.push_back(pass.target);
-        } else if (!std::holds_alternative<LayoutSurfaceBatch>(pass.content)) {
-            const auto found =
-                std::ranges::find_if(m_stage_surface_submissions, [&](const auto& s) {
-                    return s.target->surface == pass.target->surface;
-                });
-            if (found != m_stage_surface_submissions.end()) {
-                declaration.first_view = found->view;
-                declaration.final_view = found->view + 1;
-                if (!found->success && !initialized(pass.target->surface))
-                    return Result::failure(
-                        {{.code = "stage.surface_submission_failed",
-                          .message = "Stage candidate already failed this frame"}});
-                if (!found->success)
-                    m_retained_stage_sample = true;
-            } else if (preflight && initialized(pass.target->surface)) {
-                // Retained transition endpoints are immutable during admission.
-                declaration.first_view = declaration.final_view = layout_surface_view_end;
-                declaration.inputs.clear();
-            } else {
-                declaration.first_view = stage_producer_begin + 2 * m_stage_producer_count++;
-                declaration.final_view = declaration.first_view + 1;
-                submissions[index] = m_stage_surface_submissions.size();
-                m_stage_surface_submissions.push_back({pass.target, declaration.first_view});
-            }
-        }
+    for (const auto& declaration : declarations)
         if (!m_render_host->pass_declared(declaration))
             new_declarations.push_back(declaration);
-    }
     // Register the complete graph before submission. Scratch writes do not
     // change the leased output; only the final promotion view may write it.
     const auto admitted = m_render_host->declare_passes(new_declarations);
     if (!admitted)
-        return Result::failure({admitted.error()});
+        return retain_or_fail({admitted.error()});
+    // From here the reservations belong to this GPU frame, even if a submission fails.
+    m_stage_producers = plan.producers;
+    m_shadow_producer_count = plan.shadow_producers;
+    m_effect_memory = std::move(plan.effects);
+    m_frame_effects.insert(m_frame_effects.end(), plan.frame_effects.begin(),
+                           plan.frame_effects.end());
+    m_retained_stage_sample = plan.retained_sample;
+    for (std::size_t index = 0; index < passes.size(); ++index) {
+        if (is_shadow(passes[index]))
+            m_shadow_submissions.push_back(passes[index].target);
+        if (!plan.fresh[index])
+            continue;
+        submissions[index] = m_stage_surface_submissions.size();
+        m_stage_surface_submissions.push_back({passes[index].target, *plan.fresh[index]});
+    }
     for (std::size_t index = 0; index < passes.size(); ++index) {
         const auto& pass = passes[index];
         const auto view = declarations[index].first_view;
@@ -712,18 +728,18 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             auto rendered = render_layout(*layout, extent,
                                           m_render_host->framebuffer_index(pass.target->surface));
             if (!rendered)
-                return recover(std::move(rendered).error());
+                return retain_or_fail(std::move(rendered).error());
             continue;
         }
         if (!submissions[index])
             continue;
-        const auto slot = static_cast<std::uint16_t>((view - stage_producer_begin) / 2);
         auto scratch = m_render_host->stage_surface_scratch(
-            slot, extent, std::holds_alternative<WorldMeshBatch>(pass.content));
+            plan.fresh[index]->scratch_slot, extent,
+            std::holds_alternative<WorldMeshBatch>(pass.content));
         if (!scratch)
-            return recover({scratch.error()});
+            return retain_or_fail({scratch.error()});
         Promotion promotion{*submissions[index],
-                            static_cast<std::uint16_t>(view + 1),
+                            plan.fresh[index]->final_view,
                             scratch.value().texture,
                             m_render_host->framebuffer_index(pass.target->surface),
                             extent,
@@ -732,8 +748,8 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         copy.rect = {0, 0, 1, 1};
         copy.uv = RenderHost::surface_uv();
         if (!m_geometry.prepare_promotion(copy, promotion.geometry))
-            return recover({{.code = "stage.surface_promotion_failed",
-                             .message = "Stage promotion buffers unavailable"}});
+            return retain_or_fail({{.code = "stage.surface_promotion_failed",
+                                    .message = "Stage promotion buffers unavailable"}});
         promotions.push_back(promotion);
         bgfx::setViewFrameBuffer(view, bgfx::FrameBufferHandle{scratch.value().framebuffer});
         bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
@@ -787,8 +803,8 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             const auto transparent = std::ranges::find_if(
                 ordered, [](const auto& draw) { return draw.pipeline.tier() >= 2; });
             const auto failed = [&] {
-                return recover({{.code = "stage.world_submission_failed",
-                                 .message = "World mesh submission failed"}});
+                return retain_or_fail({{.code = "stage.world_submission_failed",
+                                        .message = "World mesh submission failed"}});
             };
             for (auto it = ordered.begin(); it != transparent; ++it)
                 if (!m_geometry.submit_world_mesh(view, *it->command, *world, false))
@@ -822,12 +838,13 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                         : core::DiagnosticResult<bgfx::TextureHandle>::failure(
                               {"stage.layout_surface_material_invalid", "Missing panel surface"});
                 if (!sampled)
-                    return recover({sampled.error()});
+                    return retain_or_fail({sampled.error()});
                 command.texture = Texture{sampled.value().idx};
                 command.uv = RenderHost::surface_uv(command.uv);
                 if (!m_geometry.submit_material_quad(command, view, clip))
-                    return recover({{.code = "stage.layout_surface_material_failed",
-                                     .message = "LayoutSurface Material submission failed"}});
+                    return retain_or_fail(
+                        {{.code = "stage.layout_surface_material_failed",
+                          .message = "LayoutSurface Material submission failed"}});
             }
             continue;
         }
@@ -835,8 +852,8 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             m_geometry.submit_batch(std::get<QuadBatch>(pass.content), view, 1, clip, true,
                                     StageTextRasterTarget{pass.viewport, extent});
         if (!complete)
-            return recover({{.code = "stage.canvas_submission_failed",
-                             .message = "Canvas surface quad submission failed"}});
+            return retain_or_fail({{.code = "stage.canvas_submission_failed",
+                                    .message = "Canvas surface quad submission failed"}});
     }
     // Queue shadow writes only after all camera scratch submissions succeed.
     // Earlier view IDs execute before the camera draws.
@@ -850,7 +867,7 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         auto context = m_render_host->pass(view);
         auto target = context.set_target(pass.target->surface);
         if (!target)
-            return recover({target.error()});
+            return retain_or_fail({target.error()});
         bgfx::setViewRect(view, 0, 0, extent.width, extent.height);
         bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
         bgfx::setViewClear(view, BGFX_CLEAR_DEPTH, 0, 1.f);
@@ -858,11 +875,11 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         touch_spatial_view(view);
         for (const auto& command : shadow->commands)
             if (!m_geometry.submit_shadow_caster(view, command))
-                return recover({{.code = "stage.shadow_submission_failed",
-                                 .message = "Shadow caster submission failed"}});
+                return retain_or_fail({{.code = "stage.shadow_submission_failed",
+                                        .message = "Shadow caster submission failed"}});
     }
     // No public surface is touched until every fallible critical submission
-    // has completed. Interleaved view pairs make dependency sampling ordered
+    // has completed. Ordered intervals make dependency sampling ordered
     // even though the promotions are queued after all scratch draws.
     const float ortho[16]{2, 0, 0, 0, 0, -2, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1};
     for (const auto& promotion : promotions) {
@@ -875,7 +892,7 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         m_geometry.submit_promotion(view, promotion.texture, &promotion.geometry);
         auto& submission = m_stage_surface_submissions[promotion.submission];
         submission.success = true;
-        if (!initialized(submission.target->surface))
+        if (!surface_initialized(submission.target->surface))
             m_initialized_stage_surfaces.push_back(submission.target->surface);
     }
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
@@ -988,7 +1005,7 @@ void StageSurfaceExecutor::submit_editor_masks(
             std::ranges::any_of(m_stage_surface_submissions, [&](const auto& entry) {
                 return entry.target->surface == pass.target->surface && entry.success;
             });
-        if (!world || !submitted || m_stage_producer_count >= stage_producer_capacity)
+        if (!world || !submitted)
             continue;
         const auto request = std::ranges::find(m_editor_overlays, pass.target->surface,
                                                &EditorWorldOverlayOutput::output);
@@ -1027,11 +1044,15 @@ void StageSurfaceExecutor::submit_editor_masks(
         // WebGL2 cannot attach the runtime write-only depth renderbuffer to
         // the mask framebuffer. Replay the exact admitted output geometry in
         // a single sequential editor view, with alpha-tested depth first.
+        auto producers = m_stage_producers;
+        const auto reserved = producers.reserve(1, bgfx::getCaps()->limits.maxViews);
+        if (!reserved)
+            continue;
         const auto mask = m_render_host->create_editor_mask_surface(pass.target->extent);
         if (!mask)
             continue;
-        const auto view =
-            static_cast<std::uint16_t>(stage_producer_begin + 2 * m_stage_producer_count++);
+        m_stage_producers = producers;
+        const auto view = reserved.value().first_view;
         m_editor_masks.push_back({pass.target->surface, mask.value(), pass.target->extent, false});
         RenderPassDeclaration declaration{mask.value(), {}, view, view};
         for (const auto& command : world->commands)
@@ -1150,8 +1171,7 @@ void StageSurfaceExecutor::submit_editor_gizmo_surfaces(
             std::ranges::any_of(m_stage_surface_submissions, [&](const auto& entry) {
                 return entry.target->surface == pass.target->surface && entry.success;
             });
-        if (!std::holds_alternative<WorldMeshBatch>(pass.content) || !submitted ||
-            m_stage_producer_count >= stage_producer_capacity)
+        if (!std::holds_alternative<WorldMeshBatch>(pass.content) || !submitted)
             continue;
         const auto draw =
             std::ranges::find_if(m_editor_overlapped_gizmos, [&](const EditorGizmoDraw& candidate) {
@@ -1160,13 +1180,17 @@ void StageSurfaceExecutor::submit_editor_gizmo_surfaces(
             });
         if (draw == m_editor_overlapped_gizmos.end())
             continue;
+        auto producers = m_stage_producers;
+        const auto reserved = producers.reserve(2, bgfx::getCaps()->limits.maxViews);
+        if (!reserved)
+            continue;
         const auto allocated = m_render_host->create_color_depth_surface(pass.target->extent);
         if (!allocated)
             continue;
+        m_stage_producers = producers;
         const auto surface = allocated.value();
-        const auto view_base =
-            static_cast<std::uint16_t>(stage_producer_begin + 2 * m_stage_producer_count++);
-        const auto view_foremost = static_cast<std::uint16_t>(view_base + 1);
+        const auto view_base = reserved.value().first_view;
+        const auto view_foremost = reserved.value().final_view;
         RenderPassDeclaration declaration{surface, {}, view_base, view_foremost};
         if (!m_render_host->declare_passes(std::span{&declaration, 1})) {
             (void)m_render_host->release_surface(surface);
@@ -1245,7 +1269,14 @@ void StageSurfaceExecutor::end_frame()
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     release_editor_masks();
 #endif
-    m_stage_producer_count = 0;
+    m_stage_producers = {};
+    // Scratch unused this frame is retired below. Outputs last as long as their lease.
+    m_effect_memory.release_if([this](const auto& allocation) {
+        if (allocation.kind == EffectSurfaceAllocation::Kind::Output)
+            return !m_render_host->live(allocation.surface);
+        return std::ranges::find(m_frame_effects, allocation) == m_frame_effects.end();
+    });
+    m_frame_effects.clear();
     m_shadow_producer_count = 0;
     m_idle_shadow_targets = std::move(m_shadow_submissions);
     m_shadow_submissions.clear();
@@ -1268,7 +1299,9 @@ void StageSurfaceExecutor::shutdown()
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     release_editor_masks();
 #endif
-    m_stage_producer_count = 0;
+    m_stage_producers = {};
+    m_effect_memory = {};
+    m_frame_effects.clear();
     m_shadow_producer_count = 0;
     m_shadow_submissions.clear();
     m_idle_shadow_targets.clear();

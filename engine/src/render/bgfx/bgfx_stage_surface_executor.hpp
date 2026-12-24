@@ -1,6 +1,8 @@
 #pragma once
 
 #include "noveltea/renderer.hpp"
+#include "render/bgfx/render_surface_pool.hpp"
+#include "render/bgfx/stage_producer_schedule.hpp"
 #include <set>
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 #include <array>
@@ -67,6 +69,28 @@ public:
     [[nodiscard]] core::Diagnostics take_diagnostics();
 
 private:
+    // One graph's reservations. Nothing takes effect until the whole graph is admitted.
+    struct SurfacePlan {
+        std::vector<RenderPassDeclaration> declarations;
+        // Set only for passes that need a fresh Stage draw.
+        std::vector<std::optional<StageProducerInterval>> fresh;
+        StageProducerLedger producers;
+        std::uint16_t shadow_producers = 0;
+        EffectWorkingSet effects;
+        std::vector<EffectSurfaceAllocation> frame_effects;
+        // A pass reuses the retained image of a producer that already failed this frame.
+        bool retained_sample = false;
+    };
+    enum class PlanScope : std::uint8_t {
+        // A whole frame that draws every pass, such as both transition endpoints.
+        Frame,
+        // The current GPU frame, on top of what it has already submitted.
+        Preflight,
+        Live
+    };
+    core::Result<SurfacePlan, core::Diagnostics>
+    plan_surfaces(std::span<const StageSurfacePass> passes, PlanScope scope) const;
+    [[nodiscard]] bool surface_initialized(RenderSurface surface) const noexcept;
     void touch_spatial_view(std::uint16_t view);
     core::Result<void, core::Diagnostics>
     append_shadow_passes(std::vector<StageSurfacePass>& passes, bool preflight);
@@ -75,7 +99,7 @@ private:
     const bool& m_initialized;
     const PresentationMetrics& m_presentation;
     const ShaderMaterialProject* const& m_shader_materials;
-    std::uint16_t m_stage_producer_count = 0;
+    StageProducerLedger m_stage_producers;
     std::uint16_t m_shadow_producer_count = 0;
     std::vector<RenderSurfaceLease> m_shadow_submissions;
     // Targets from the previous submitted frame may be reused, but never
@@ -85,12 +109,15 @@ private:
     core::Diagnostics m_shadow_diagnostics;
     struct StageSurfaceSubmission {
         RenderSurfaceLease target;
-        std::uint16_t view;
+        StageProducerInterval interval;
         bool success = false;
     };
     std::vector<StageSurfaceSubmission> m_stage_surface_submissions;
     std::vector<RenderSurface> m_initialized_stage_surfaces;
     bool m_retained_stage_sample = false;
+    // Every effect allocation that exists now, and the ones the current frame uses.
+    EffectWorkingSet m_effect_memory;
+    std::vector<EffectSurfaceAllocation> m_frame_effects;
     struct LayoutSurfaceSubmission {
         std::uint16_t slot;
         RenderSurfaceLease target;

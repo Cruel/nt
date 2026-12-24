@@ -15,14 +15,17 @@ inline constexpr bgfx::ViewId layout_surface_view_begin =
 inline constexpr bgfx::ViewId layout_surface_view_end =
     layout_surface_view_begin +
     layout_surface_producer_capacity * layout_surface_views_per_producer - 1;
-// Each Stage geometry producer owns a scratch render and a promotion view.
-inline constexpr bgfx::ViewId presentation_view_base = layout_surface_view_end + 49;
+// Retained immutable samples are declared here, before every Stage producer, and use no
+// Stage view of their own.
+inline constexpr bgfx::ViewId stage_retained_sample_view = layout_surface_view_end;
+// Stage producers share these views as consecutive intervals of varying length.
+inline constexpr bgfx::ViewId stage_view_capacity = 48;
+inline constexpr bgfx::ViewId stage_producer_begin = layout_surface_view_end + 1;
+inline constexpr bgfx::ViewId presentation_view_base = stage_producer_begin + stage_view_capacity;
 inline constexpr bgfx::ViewId render_view_capacity = 1024;
 // Keep geometry producers before all screen composition consumers and after
 // shadow and LayoutSurface producers, independently of the leased pool size.
 inline constexpr bgfx::ViewId stage_producer_capacity = 24;
-inline constexpr bgfx::ViewId stage_producer_begin =
-    presentation_view_base - 2 * stage_producer_capacity;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 inline constexpr bgfx::ViewId editor_gizmo_view_count = 3;
 #else
@@ -30,7 +33,7 @@ inline constexpr bgfx::ViewId editor_gizmo_view_count = 0;
 #endif
 static_assert(presentation_view_base + 255 + editor_gizmo_view_count < render_view_capacity);
 static_assert(shadow_producer_begin == 216 && layout_surface_view_begin == 232);
-static_assert(layout_surface_view_end < stage_producer_begin);
+static_assert(stage_retained_sample_view == 711 && stage_producer_begin == 712);
 [[nodiscard]] constexpr bgfx::ViewId layout_surface_first_view(std::uint16_t slot) noexcept
 {
     return layout_surface_view_begin + slot * layout_surface_views_per_producer;

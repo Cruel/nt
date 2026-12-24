@@ -1,5 +1,6 @@
 #include "render/bgfx/render_surface_pool.hpp"
 #include "render/bgfx/render_host.hpp"
+#include "render/bgfx/stage_producer_schedule.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -335,4 +336,102 @@ TEST_CASE("Render host groups publish only complete valid dependency plans",
     REQUIRE(frame.declare(pool, replacement, 50));
     CHECK(frame.sample(pool, replacement, 60));
     CHECK(frame.sample(pool, b, 60).error().code == "render_surface.stale");
+}
+
+TEST_CASE("Render surface intervals share one view window without tying slots to views",
+          "[render][render-surface]")
+{
+    // Retained samples sit directly before the Stage window.
+    STATIC_REQUIRE(stage_retained_sample_view == 711);
+    STATIC_REQUIRE(stage_producer_begin == 712);
+    constexpr std::uint32_t device_views = 1024;
+
+    StageProducerLedger mixed;
+    CHECK(mixed.reserve(2, device_views).value() == StageProducerInterval{0, 712, 713});
+    CHECK(mixed.reserve(4, device_views).value() == StageProducerInterval{1, 714, 717});
+    CHECK(mixed.reserve(1, device_views).value() == StageProducerInterval{2, 718, 718});
+    CHECK(mixed.reserve(2, device_views).value() == StageProducerInterval{3, 719, 720});
+    CHECK(mixed.reserve(0, device_views).error().code == "stage.surface_interval_invalid");
+
+    StageProducerLedger producers;
+    for (std::uint16_t i = 0; i < stage_producer_capacity; ++i)
+        REQUIRE(producers.reserve(1, device_views));
+    CHECK(producers.reserve(1, device_views).error().code == "stage.surface_pass_capacity");
+    CHECK(producers.views() == 24);
+
+    StageProducerLedger views;
+    for (int i = 0; i < 11; ++i)
+        REQUIRE(views.reserve(4, device_views));
+    CHECK(views.reserve(5, device_views).error().code == "stage.surface_view_capacity");
+    // The refused interval left room for one that fits exactly.
+    CHECK(views.reserve(4, device_views).value().final_view == ViewPresentationClear - 1);
+    CHECK(views.reserve(1, device_views).error().code == "stage.surface_view_capacity");
+    CHECK(views.producers() == 12);
+
+    // The last view of a long interval must exist, not only its first.
+    StageProducerLedger device;
+    CHECK(device.reserve(4, 715).error().code == "stage.surface_view_unavailable");
+    CHECK(device.reserve(4, 716));
+}
+
+TEST_CASE("Render surface budget admits fused blurs on both transition endpoints",
+          "[render][render-surface]")
+{
+    const auto reserve = [](std::uint32_t blur_views) {
+        StageProducerLedger ledger;
+        std::string error;
+        for (int endpoint = 0; endpoint < 2 && error.empty(); ++endpoint)
+            for (int pass = 0; pass < 5 && error.empty(); ++pass)
+                if (const auto interval = ledger.reserve(pass < 4 ? blur_views : 2, 1024);
+                    !interval)
+                    error = interval.error().code;
+        return std::pair{ledger.views(), error};
+    };
+    CHECK(reserve(4) == std::pair{std::uint16_t{36}, std::string{}});
+    CHECK(reserve(6).second == "stage.surface_view_capacity");
+}
+
+TEST_CASE("Render surface effect memory counts each allocation once up to its ceiling",
+          "[render][render-surface]")
+{
+    using Allocation = EffectSurfaceAllocation;
+    using Kind = Allocation::Kind;
+    constexpr std::uint64_t mib = 1024 * 1024;
+    const Allocation output{
+        .kind = Kind::Output, .surface = {0, 1}, .extent = {1024, 1024}, .depth = true};
+    CHECK(output.bytes() == 8 * mib);
+    auto scratch =
+        Allocation{.kind = Kind::Scratch, .extent = {1024, 1024}, .samples = 4, .depth = true};
+    // Resolve texture, four color samples and four depth samples.
+    CHECK(scratch.bytes() == 36 * mib);
+
+    EffectWorkingSet memory;
+    REQUIRE(memory.charge(output));
+    REQUIRE(memory.charge(output));
+    REQUIRE(memory.charge(scratch));
+    CHECK(memory.bytes() == 44 * mib);
+    // A recycled slot is a new revision, and a resized scratch overlaps the old one.
+    auto revision = output;
+    revision.surface.generation = 2;
+    REQUIRE(memory.charge(revision));
+    scratch.extent = {1024, 512};
+    REQUIRE(memory.charge(scratch));
+    CHECK(memory.bytes() == 70 * mib);
+    memory.release_if([&](const Allocation& entry) { return entry == output; });
+    CHECK(memory.bytes() == 62 * mib);
+
+    Allocation step{.kind = Kind::Intermediate, .extent = {8192, 4096}};
+    EffectWorkingSet full;
+    REQUIRE(full.charge(step));
+    step.index = 1;
+    REQUIRE(full.charge(step));
+    CHECK(full.bytes() == EffectWorkingSet::capacity);
+    step.index = 2;
+    step.extent = {1, 1};
+    CHECK(full.charge(step).error().code == "stage.effect_memory_capacity");
+    CHECK(full.bytes() == EffectWorkingSet::capacity);
+    step.extent = {UINT16_MAX, UINT16_MAX};
+    step.samples = 4;
+    step.depth = true;
+    CHECK_FALSE(EffectWorkingSet{}.charge(step));
 }

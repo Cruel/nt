@@ -221,6 +221,8 @@ public:
     layout_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent);
     [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
     stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent, bool depth);
+    // Samples requested for World scratch targets. Other scratch is single-sampled.
+    [[nodiscard]] static std::uint16_t world_scratch_samples();
     void retire_idle_layout_surface_scratch();
     [[nodiscard]] static Rect surface_uv(Rect logical_uv = {0, 0, 1, 1}) noexcept;
     // Opaque white surface composites can always use resident quad geometry,

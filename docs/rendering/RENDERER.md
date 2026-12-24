@@ -54,7 +54,7 @@ frames. `engine/src/stage_input.cpp` turns pointer input into Stage hits.
 (`bind_snapshot_backend`). Everything that can fail happens before the commit:
 
 1. Build a candidate Stage frame and list its surfaces.
-2. Check surface and view capacity with `validate_stage_surface_passes()`.
+2. Check producer, view and effect memory capacity with `validate_stage_surface_passes()`.
 3. Prepare hidden Layout documents, panel images and the operation's start and end frames.
 4. Reserve Canvas geometry with `admit_direct_canvas()` and capture a replay.
 5. Draw the surfaces into scratch targets.
@@ -110,8 +110,24 @@ bgfx views are fixed ranges, declared in `bgfx_renderer_internal.hpp`:
 | 0–215 | native video conversion |
 | 216–231 | shadows (16) |
 | 232–711 | Layout panels (24, with 20 views each) |
-| 712–759 | Stage producers (24, with 2 views each) |
+| 712–759 | Stage producers (up to 24, sharing 48 views) |
 | 760 and up | world, transitions, UI planes, postprocess, debug |
+
+`StageProducerLedger` (`stage_producer_schedule.hpp`) reserves the Stage range for planning, preflight
+and drawing alike:
+
+- An ordinary producer takes two views: scratch, then promotion. A filtered one sets
+  `StageSurfacePass::effect` and adds one view for every filter, downsample or upsample step.
+- The whole graph is reserved before anything is published. Asking for a surface again in the same frame
+  reuses its interval. The scratch slot belongs to the producer and is not derived from its views.
+- `validate_stage_surface_passes()` charges every pass, including both transition endpoints. Preflight
+  declares images that are already complete at view 711, at no cost.
+- `EffectWorkingSet` limits surfaces with an `effect` to 256 MiB, counting scratch, samples, depth,
+  intermediates and revisions that are still leased. Ordinary surfaces, assets and idle targets are not
+  counted.
+- Each limit has its own error: `stage.surface_pass_capacity` (producers),
+  `stage.surface_view_capacity`, `stage.surface_view_unavailable` (device),
+  `stage.effect_memory_capacity`, `stage.transient_capacity` and `render_surface.pool_exhausted`.
 
 A new pass needs both a free surface and a view range. The build must allow 1,024 views; startup checks
 this. Each RmlUi plane needs one unbroken range.

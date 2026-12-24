@@ -832,6 +832,14 @@ void RenderHost::retire_idle_layout_surface_scratch()
     retire(m_stage_surface_scratch);
 }
 
+std::uint16_t RenderHost::world_scratch_samples()
+{
+    const auto* samples = std::getenv("NOVELTEA_WORLD_MSAA_SAMPLES");
+    if (samples && std::string_view(samples) == "4")
+        return 4;
+    return samples && std::string_view(samples) == "2" ? 2 : 1;
+}
+
 core::DiagnosticResult<RenderSurfaceResource>
 RenderHost::stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent, bool depth)
 {
@@ -845,10 +853,10 @@ RenderHost::stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent
         // Resolve World geometry before promotion. Retained outputs stay single-sampled.
         std::optional<RenderSurfaceResource> resource;
         if (depth) {
-            const auto* samples = std::getenv("NOVELTEA_WORLD_MSAA_SAMPLES");
-            if (samples && std::string_view(samples) == "4")
+            const auto samples = world_scratch_samples();
+            if (samples == 4)
                 resource = allocate_surface_resource(extent, true, BGFX_TEXTURE_RT_MSAA_X4);
-            else if (samples && std::string_view(samples) == "2")
+            else if (samples == 2)
                 resource = allocate_surface_resource(extent, true, BGFX_TEXTURE_RT_MSAA_X2);
         }
         if (!resource)

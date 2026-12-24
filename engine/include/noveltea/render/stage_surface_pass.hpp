@@ -165,12 +165,23 @@ struct LayoutSurfaceMaterialBatch {
     QuadBatch batch;
 };
 
+// Opt-in cost of a camera feed or filtered group, on top of its scratch render and
+// promotion. Its surfaces count against the effect working set.
+struct StageSurfaceEffect {
+    // Views between the scratch render and the promotion, one for every filter,
+    // downsample or upsample step.
+    std::uint16_t filter_views = 0;
+    std::vector<RenderSurfaceExtent> intermediates;
+};
+
 struct StageSurfacePass {
     RenderSurfaceLease target;
     Rect viewport;
     std::variant<QuadBatch, WorldMeshBatch, LayoutSurfaceBatch, LayoutSurfaceMaterialBatch,
                  ShadowDepthBatch>
         content;
+    // Geometry producers only. Ordinary passes leave this empty.
+    std::optional<StageSurfaceEffect> effect = std::nullopt;
 };
 
 } // namespace noveltea

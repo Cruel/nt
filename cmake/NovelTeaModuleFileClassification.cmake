@@ -469,6 +469,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/render/bgfx/bgfx_renderer.cpp
     engine/src/render/bgfx/bgfx_renderer_internal.hpp
     engine/src/render/bgfx/render_surface_pool.hpp
+    engine/src/render/bgfx/stage_producer_schedule.hpp
     engine/src/render/bgfx/render_host.hpp
     engine/src/render/bgfx/render_host.cpp
     engine/src/render/bgfx/editor_asset_profiler_renderer_memory.cpp

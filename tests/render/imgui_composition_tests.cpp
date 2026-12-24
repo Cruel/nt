@@ -2744,3 +2744,195 @@ TEST_CASE("Native ImGui remains visible after presentation clear", "[gpu][imgui]
                                               [&](const auto& pixel) { return pixel != clear; });
     CHECK(visible_pixels > 1000);
 }
+
+TEST_CASE("Render surface executor schedules mixed intervals and retains complete images",
+          "[gpu][render][render-surface]")
+{
+    using namespace noveltea;
+    using namespace noveltea::bgfx_backend;
+    constexpr std::uint16_t size = 32;
+    DebugCompositionFixture fixture;
+    REQUIRE(fixture.platform.initialize(
+        {.title = "Stage intervals", .width = size, .height = size, .vsync = false}));
+    fixture.assets.mount_directory("system",
+                                   std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    const auto handles = fixture.platform.native_window_handles();
+    const auto presentation = make_presentation_metrics(fixture.platform.surface(),
+                                                        {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    auto& renderer = fixture.renderer;
+    REQUIRE(renderer.initialize({.native_display = handles.display,
+                                 .native_window = handles.window,
+                                 .native_window_type = handles.type,
+                                 .presentation = presentation.value(),
+                                 .vsync = false,
+                                 .assets = &fixture.assets}));
+    fixture.color =
+        bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    fixture.readback = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                             BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    fixture.framebuffer = bgfx::createFrameBuffer(1, &fixture.color, false);
+    REQUIRE(bgfx::isValid(fixture.framebuffer));
+    REQUIRE(bgfx::isValid(fixture.readback));
+
+    const Rect viewport{0, 0, size, size};
+    const Color green{0, 1, 0, 1};
+    const Color red{1, 0, 0, 1};
+    const auto colored = [&](Color color, std::optional<StageSurfaceEffect> effect = {},
+                             Rect area = Rect{0, 0, 32, 32}) {
+        QuadBatch batch;
+        batch.draw_colored_quad(area, color);
+        auto target = renderer.allocate_stage_surface(area);
+        REQUIRE(target);
+        return StageSurfacePass{std::move(target).value(), area, std::move(batch), effect};
+    };
+    const auto many = [&](int count, std::uint16_t filter_views) {
+        std::vector<StageSurfacePass> passes;
+        for (int i = 0; i < count; ++i)
+            passes.push_back(colored(green, StageSurfaceEffect{filter_views, {}}));
+        return passes;
+    };
+    const auto begin = [&] {
+        renderer.begin_frame();
+        bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
+        bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+    };
+    const auto finish = [&](const RenderSurfaceLease& surface) {
+        QuadBatch composite;
+        composite.draw({.rect = viewport, .surface_source = surface->surface});
+        renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        renderer.end_frame();
+        bgfx::TextureRegion to;
+        to.init(fixture.readback, 0, 0, size, size);
+        bgfx::TextureRegion from;
+        from.init(fixture.color, 0, 0, size, size);
+        bgfx::blit(0, to, from);
+        fixture.pixels.assign(size * size, {});
+        const auto ready = bgfx::read(to, fixture.pixels.data());
+        for (int i = 0; i < 16 && bgfx::frame() < ready; ++i) {}
+        return fixture.pixels[size * size / 2 + size / 2];
+    };
+    using Pixel = std::array<std::uint8_t, 4>;
+    const auto code = [](const auto& result) {
+        return result ? std::string{} : result.error().front().code;
+    };
+
+    SECTION("nested consumers follow a longer producer and repeats add no work")
+    {
+        std::vector<StageSurfacePass> passes{colored(green)};
+        for (const std::uint16_t filter_views : {2, 0}) {
+            auto pass = colored(red);
+            QuadBatch batch;
+            batch.draw({.rect = viewport, .surface_source = passes.back().target->surface});
+            pass.content = std::move(batch);
+            if (filter_views)
+                pass.effect = StageSurfaceEffect{filter_views, {}};
+            passes.push_back(std::move(pass));
+        }
+        REQUIRE(renderer.validate_stage_surface_passes(passes));
+        begin();
+        const auto before = renderer.spatial_render_counters().passes;
+        REQUIRE(renderer.draw_stage_surface_passes(passes, {}, true));
+        const auto once = renderer.spatial_render_counters();
+        CHECK(once.passes - before == 3);
+        REQUIRE(renderer.draw_stage_surface_passes(passes));
+        CHECK_FALSE(renderer.retained_stage_sample());
+        const auto twice = renderer.spatial_render_counters();
+        CHECK(twice.passes == once.passes);
+        CHECK(twice.color_target_allocations == once.color_target_allocations);
+        CHECK(finish(passes.back().target) == Pixel{0, 255, 0, 255});
+    }
+
+    SECTION("producer, view and transition budgets fail independently")
+    {
+        CHECK(code(renderer.validate_stage_surface_passes(many(24, 0))).empty());
+        CHECK(code(renderer.validate_stage_surface_passes(many(25, 0))) ==
+              "stage.surface_pass_capacity");
+        CHECK(code(renderer.validate_stage_surface_passes(many(12, 2))).empty());
+        CHECK(code(renderer.validate_stage_surface_passes(many(13, 2))) ==
+              "stage.surface_view_capacity");
+        for (const std::uint16_t filter_views : {2, 4}) {
+            std::vector<StageSurfacePass> endpoints;
+            for (int endpoint = 0; endpoint < 2; ++endpoint) {
+                for (auto& blur : many(4, filter_views))
+                    endpoints.push_back(std::move(blur));
+                endpoints.push_back(colored(green));
+            }
+            CHECK(code(renderer.validate_stage_surface_passes(endpoints)) ==
+                  (filter_views == 2 ? "" : "stage.surface_view_capacity"));
+        }
+    }
+
+    SECTION("retained samples cost no views and survive an exhausted live frame")
+    {
+        auto source = many(12, 2);
+        begin();
+        REQUIRE(renderer.draw_stage_surface_passes(source));
+        CHECK(finish(source.back().target) == Pixel{0, 255, 0, 255});
+
+        auto transition = source;
+        for (auto& pass : many(12, 2))
+            transition.push_back(std::move(pass));
+        // Drawing both endpoints needs 96 views. Admission draws only the new one.
+        CHECK(code(renderer.validate_stage_surface_passes(transition)) ==
+              "stage.surface_view_capacity");
+        begin();
+        const auto before = renderer.spatial_render_counters().passes;
+        REQUIRE(renderer.draw_stage_surface_passes(transition, {}, true));
+        CHECK(renderer.spatial_render_counters().passes - before == 12);
+        CHECK(code(renderer.draw_stage_surface_passes(many(1, 0), {}, true)) ==
+              "stage.surface_view_capacity");
+        QuadBatch changed;
+        changed.draw_colored_quad(viewport, red);
+        source.back().content = std::move(changed);
+        REQUIRE(renderer.draw_stage_surface_passes(source));
+        CHECK(renderer.retained_stage_sample());
+        CHECK(finish(source.back().target) == Pixel{0, 255, 0, 255});
+    }
+
+    SECTION("a late submission failure promotes nothing")
+    {
+        std::vector<StageSurfacePass> passes{colored(green, StageSurfaceEffect{2, {}}),
+                                             colored(green)};
+        begin();
+        REQUIRE(renderer.draw_stage_surface_passes(passes));
+        CHECK(finish(passes.front().target) == Pixel{0, 255, 0, 255});
+        QuadBatch changed;
+        changed.draw_colored_quad(viewport, red);
+        passes.front().content = std::move(changed);
+        // A Material panel without a source fails only when it is submitted.
+        QuadBatch incomplete;
+        incomplete.draw_colored_quad(viewport, red);
+        passes.back().content = LayoutSurfaceMaterialBatch{incomplete};
+        begin();
+        REQUIRE(renderer.draw_stage_surface_passes(passes));
+        CHECK(renderer.retained_stage_sample());
+        CHECK(finish(passes.front().target) == Pixel{0, 255, 0, 255});
+
+        auto candidate = passes;
+        for (auto& pass : candidate)
+            pass.target = colored(green).target;
+        begin();
+        CHECK(code(renderer.draw_stage_surface_passes(candidate, {}, true)) ==
+              "stage.layout_surface_material_invalid");
+        CHECK(code(renderer.draw_stage_surface_passes(candidate)) ==
+              "stage.surface_submission_failed");
+        REQUIRE(renderer.draw_stage_surface_passes(passes));
+        CHECK(finish(passes.front().target) == Pixel{0, 255, 0, 255});
+    }
+
+    SECTION("only opt-in surfaces use the effect working set")
+    {
+        // Each output and its scratch take 64 MiB together.
+        const Rect large{0, 0, 4096, 2048};
+        std::vector<StageSurfacePass> passes;
+        for (int i = 0; i < 4; ++i)
+            passes.push_back(colored(green, StageSurfaceEffect{}, large));
+        CHECK(code(renderer.validate_stage_surface_passes(passes)).empty());
+        passes.push_back(colored(green, std::nullopt, large));
+        CHECK(code(renderer.validate_stage_surface_passes(passes)).empty());
+        passes.front().effect->intermediates.push_back({1, 1});
+        CHECK(code(renderer.validate_stage_surface_passes(passes)) ==
+              "stage.effect_memory_capacity");
+    }
+}
