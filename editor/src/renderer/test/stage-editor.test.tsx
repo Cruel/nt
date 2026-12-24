@@ -1389,7 +1389,8 @@ describe('Stage editor viewport command boundary', () => {
     } finally {
       Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
     }
-  }, 15_000);
+    // About a dozen sequential select interactions: 10 to 15 seconds under CI coverage.
+  }, 30_000);
 
   it('attaches a Model and promotes its root transform as one undoable command', async () => {
     const project = createAuthoringProject();
