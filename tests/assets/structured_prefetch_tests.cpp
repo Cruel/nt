@@ -355,7 +355,7 @@ jsoncons::json shader_material_manifest()
         "sprite-shader":{
           "display_name":"Sprite",
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9",
+          "interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de",
           "roles":["engine-2d","postprocess"],
           "role_bindings":{},
           "stages":{
@@ -370,7 +370,7 @@ jsoncons::json shader_material_manifest()
         "layout-shader":{
           "display_name":"Layout",
           "interface_contract":"noveltea.material-preset:rmlui-decorator:1",
-          "interface_fingerprint":"sha256:13861c8862bc8406cc2a3575a6a81e504c8f85943b9fcb5f9b4de8bf075245f8",
+          "interface_fingerprint":"sha256:37a8c2c7376e6990f8eea88cb53906c7bad9fd470f8c062ffafbcda96362a98e",
           "roles":["rmlui-decorator"],
           "role_bindings":{},
           "stages":{
@@ -389,7 +389,7 @@ jsoncons::json shader_material_manifest()
           "uniforms":{},
           "textures":{
             "s_static":{"source":"project:/assets/images/main.png",
-                        "address":"repeat","filter":"nearest"}
+                        "address":"repeat","filter":"nearest","colorSpace":"linear","alphaInterpretation":"straight"}
           }
         },
         "scene-postprocess-material":{
@@ -497,7 +497,9 @@ core::LoadedCompiledPackage package_from_document(jsoncons::json document, std::
             material_manifest["materials"]["text-material"]["textures"]["s_pattern"] =
                 jsoncons::json::object({{"source", "project:/assets/images/main.png"},
                                         {"address", "clamp"},
-                                        {"filter", "linear"}});
+                                        {"filter", "linear"},
+                                        {"colorSpace", "linear"},
+                                        {"alphaInterpretation", "straight"}});
     }
     auto shader_materials = core::decode_shader_material_manifest(material_manifest);
     if (!shader_materials) {
@@ -2411,18 +2413,18 @@ TEST_CASE("Model textures resolve occurrence and asset bindings before slot samp
 TEST_CASE("Authored Engine3D texture requests preserve filtering and color space", "[model]")
 {
     using namespace noveltea;
-    const auto nearest =
-        assets::material_texture_request(ShaderRole::Engine3D, "s_baseColor", "project:/gray.png",
-                                         MaterialTextureSampler::ClampNearest);
-    const auto linear =
-        assets::material_texture_request(ShaderRole::Engine3D, "s_baseColor", "project:/gray.png",
-                                         MaterialTextureSampler::ClampLinear);
-    const auto data =
-        assets::material_texture_request(ShaderRole::Engine3D, "s_normal", "project:/gray.png",
-                                         MaterialTextureSampler::ClampNearest);
-    const auto emissive =
-        assets::material_texture_request(ShaderRole::Engine3D, "s_emissive", "project:/gray.png",
-                                         MaterialTextureSampler::ClampNearest);
+    const auto nearest = assets::material_texture_request(
+        ShaderRole::Engine3D, "s_baseColor", "project:/gray.png",
+        MaterialTextureSampler::ClampNearest, assets::TextureColorSpace::Linear);
+    const auto linear = assets::material_texture_request(
+        ShaderRole::Engine3D, "s_baseColor", "project:/gray.png",
+        MaterialTextureSampler::ClampLinear, assets::TextureColorSpace::Linear);
+    const auto data = assets::material_texture_request(
+        ShaderRole::Engine3D, "s_normal", "project:/gray.png", MaterialTextureSampler::ClampNearest,
+        assets::TextureColorSpace::Linear);
+    const auto emissive = assets::material_texture_request(
+        ShaderRole::Engine3D, "s_emissive", "project:/gray.png",
+        MaterialTextureSampler::ClampNearest, assets::TextureColorSpace::Linear);
     REQUIRE(nearest.model_sampling);
     CHECK(nearest.model_sampling->color_space == assets::TextureColorSpace::Srgb);
     CHECK(nearest.model_sampling->min_filter == core::ModelFilter::Nearest);
@@ -2434,6 +2436,48 @@ TEST_CASE("Authored Engine3D texture requests preserve filtering and color space
           assets::make_texture_cache_key(data, {42}));
     CHECK(assets::make_texture_cache_key(nearest, {42}) ==
           assets::make_texture_cache_key(emissive, {42}));
+}
+
+TEST_CASE("Material texture requests separate uploads only when the texture itself differs",
+          "[material-texture]")
+{
+    using enum MaterialTextureSampler;
+    const auto key = [](ShaderRole role, std::string_view slot, MaterialTextureSampler sampler,
+                        TextureColorSpace color_space) {
+        return assets::make_texture_cache_key(
+            assets::material_texture_request(role, slot, "project:/packed.png", sampler,
+                                             color_space),
+            {42});
+    };
+    const auto linear = key(ShaderRole::Engine2D, "s_mask", ClampLinear, TextureColorSpace::Linear);
+    const auto srgb = key(ShaderRole::Engine2D, "s_mask", ClampLinear, TextureColorSpace::Srgb);
+    CHECK(linear ==
+          key(ShaderRole::Transition, "s_other", RepeatLinear, TextureColorSpace::Linear));
+    CHECK(srgb == key(ShaderRole::Postprocess, "s_other", RepeatLinear, TextureColorSpace::Srgb));
+    CHECK(srgb == key(ShaderRole::Engine3D, "s_baseColor", RepeatLinear, TextureColorSpace::Srgb));
+    CHECK(linear != srgb);
+    // Linear filtering uploads a mip chain; nearest filtering does not.
+    CHECK(linear != key(ShaderRole::Engine2D, "s_mask", ClampNearest, TextureColorSpace::Linear));
+    // Sprites and Materials reach one realization for the same image.
+    CHECK(linear == assets::make_texture_cache_key({.path = "project:/packed.png"}, {42}));
+}
+
+TEST_CASE("Texture overrides keep the slot color space and the image's own mip chain",
+          "[material-texture]")
+{
+    MaterialDefinition material;
+    material.role = ShaderRole::Engine2D;
+    material.textures.push_back({.sampler = "s_art",
+                                 .source = "project:/default.png",
+                                 .filtering = MaterialTextureSampler::RepeatNearest,
+                                 .color_space = TextureColorSpace::Srgb});
+    const auto request = assets::material_texture_override_request(
+        material, "s_art", "project:/fr/art.png", MaterialTextureSampler::ClampLinear);
+    CHECK(request.path == "project:/fr/art.png");
+    CHECK(request.sampler == MaterialTextureSampler::ClampLinear);
+    REQUIRE(request.model_sampling);
+    CHECK(request.model_sampling->color_space == TextureColorSpace::Srgb);
+    CHECK(request.model_sampling->mip_filter == core::ModelMipFilter::Linear);
 }
 
 TEST_CASE("Model material channels select independent color spaces and overrides", "[model]")

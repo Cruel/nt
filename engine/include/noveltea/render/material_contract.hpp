@@ -28,6 +28,9 @@ struct MaterialContractSamplerSlot {
     std::string_view source_ownership;
     MaterialContractPolicyValues address_policy;
     MaterialContractPolicyValues filter_policy;
+    // Author-owned slots only. Empty when the renderer supplies the texture.
+    MaterialContractPolicyValues color_space_policy;
+    MaterialContractPolicyValues alpha_policy;
     std::string_view observation;
 };
 

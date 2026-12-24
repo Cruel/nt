@@ -94,7 +94,8 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
                         return failure<void>("stage.flatten_texture_missing",
                                              "Flatten Material texture has no resident lease");
                     entry.composite.material_texture_overrides.push_back(
-                        {texture.name, resource.value().texture->path});
+                        {texture.name, resource.value().texture->path,
+                         resource.value().texture->sampler});
                     entry.texture_leases.push_back(*resource.value().texture_lease);
                 }
                 for (const auto& parameter : application.parameters) {

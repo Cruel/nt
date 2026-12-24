@@ -77,6 +77,22 @@ The runtime reads a derived `noveltea.shader-materials` document, packaged as `s
 
 Package loading decodes the document strictly. It fails if any Material cannot resolve a program for every variant the package declares.
 
+## Author texture alpha
+
+Author textures reach the shader exactly as stored. To support images that are already premultiplied,
+declare a `vec4` uniform, bind its parameter to `engine.premultiplied_textures`, and convert each color
+texel with the slot's sampler stage:
+
+```glsl
+SAMPLER2D(s_detail, 4);
+uniform vec4 u_premultiplied;
+
+vec4 detail = noveltea_straight_texel(texture2D(s_detail, v_texcoord0), u_premultiplied, 4.0);
+```
+
+The result is straight RGBA whichever `alphaInterpretation` the Material sets. Do not convert numeric
+channels. Every role except `engine-3d` offers this input.
+
 ## Material roles and standard bindings
 
 The roles are `engine-2d`, `active-text`, `rmlui-decorator`, `postprocess`, `hotspot-overlay`, `transition` and `engine-3d`. A Material's role comes from its root preset and cannot be edited.

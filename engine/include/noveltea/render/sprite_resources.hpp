@@ -126,6 +126,8 @@ struct PreparedHotspotResources {
     std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
     std::optional<assets::HotspotMaskAsset> mask;
     std::optional<assets::AssetLease<assets::HotspotMaskAsset>> mask_lease;
+    // Each override slot keeps its source Image's own filtering.
+    std::map<std::string, MaterialTextureSampler> texture_samplers;
 };
 
 struct PreparedRegionHighlight {

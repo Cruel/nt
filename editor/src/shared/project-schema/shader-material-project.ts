@@ -6,6 +6,8 @@ import type { AuthoringProject } from './authoring-project';
 import { materialContractRegistry } from './material-contract-registry.generated';
 import {
   materialTextureAddressValues,
+  materialTextureAlphaValues,
+  materialTextureColorSpaceValues,
   materialTextureFilterValues,
   resolvedMaterialUsesCustomShader,
   resolveMaterialAuthoredOverrides,
@@ -125,6 +127,16 @@ export const runtimeMaterialDefinitionSchema = strict({
       source: z.string().min(1).optional(),
       address: z.enum(materialTextureAddressValues),
       filter: z.enum(materialTextureFilterValues),
+      colorSpace: z.enum(materialTextureColorSpaceValues).optional(),
+      alphaInterpretation: z.enum(materialTextureAlphaValues).optional(),
+    }).superRefine((texture, context) => {
+      for (const field of ['colorSpace', 'alphaInterpretation'] as const)
+        if ((texture[field] === undefined) !== (texture.source === undefined))
+          context.addIssue({
+            code: 'custom',
+            path: [field],
+            message: `Texture ${field} belongs to author-owned slots, which require it.`,
+          });
     }),
   ),
 }).superRefine((material, context) => {
@@ -395,6 +407,12 @@ export async function buildShaderMaterialProject(
         filter: source
           ? runtimeTextureFilter(project, texture.source, texture.filter)
           : texture.filter,
+        ...(source
+          ? {
+              colorSpace: texture.colorSpace,
+              alphaInterpretation: texture.alphaInterpretation,
+            }
+          : {}),
       };
     }
     const parsedMaterial = runtimeMaterialDefinitionSchema.safeParse({

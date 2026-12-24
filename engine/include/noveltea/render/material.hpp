@@ -98,6 +98,17 @@ enum class MaterialTextureSampler {
     RepeatLinear,
 };
 
+enum class TextureColorSpace : std::uint8_t {
+    Linear,
+    Srgb,
+};
+
+// How a texture's stored bytes encode alpha. It never changes the upload.
+enum class TextureAlphaInterpretation : std::uint8_t {
+    Straight,
+    Premultiplied,
+};
+
 enum class PostprocessScope {
     World,
     FullGameViewport,
@@ -113,6 +124,8 @@ struct MaterialTextureAssignment {
     std::string source;
     MaterialTextureSampler filtering = MaterialTextureSampler::ClampLinear;
     bool inherit_filter = false;
+    TextureColorSpace color_space = TextureColorSpace::Linear;
+    TextureAlphaInterpretation alpha = TextureAlphaInterpretation::Straight;
 };
 
 enum class MaterialAlphaMode : std::uint8_t {

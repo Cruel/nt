@@ -174,6 +174,8 @@ Json runtime_material(const Json& project, const Json& effective, const Json& sh
             Json::object({{"address", texture.at("address")}, {"filter", texture.at("filter")}});
         if (texture.contains("source")) {
             entry["source"] = source(project, texture.at("source"));
+            entry["colorSpace"] = texture.at("colorSpace");
+            entry["alphaInterpretation"] = texture.at("alphaInterpretation");
             if (entry.at("filter") == "inherit") {
                 for (const auto& asset : project.at("assets").object_range()) {
                     const auto& data = asset.value().at("data");

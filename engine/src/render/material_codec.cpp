@@ -238,6 +238,8 @@ material_texture_sampler(std::string_view address, std::string_view filter)
         return ShaderInputSemantic::EnginePointerValid;
     if (semantic == "rmlui.media_query_resolution")
         return ShaderInputSemantic::RmlUiMediaQueryResolution;
+    if (semantic == "engine.premultiplied_textures")
+        return ShaderInputSemantic::EnginePremultipliedTextures;
     if (semantic == "engine.hotspot_bounds")
         return ShaderInputSemantic::EngineHotspotBounds;
     if (semantic == "engine.hotspot_hovered")
@@ -1129,6 +1131,65 @@ void parse_material_uniforms(const jsoncons::json& material_json, const ShaderDe
     }
 }
 
+// The renderer supplies its own textures, so only author-owned slots carry an interpretation.
+[[nodiscard]] bool parse_texture_interpretation(const jsoncons::json& texture,
+                                                const std::string& path,
+                                                const MaterialContractSamplerSlot* contract,
+                                                bool renderer_owned, ShaderRole role,
+                                                MaterialTextureAssignment& assignment,
+                                                std::vector<MaterialDiagnostic>& diagnostics)
+{
+    const auto parse = [&](std::string_view field, std::string_view default_value,
+                           std::string_view alternative,
+                           const MaterialContractPolicyValues* policy) -> std::optional<bool> {
+        const auto fail = [&](MaterialDiagnosticCode code, std::string message) {
+            add_diagnostic(diagnostics, code, field_path(path, field), std::move(message));
+            return std::nullopt;
+        };
+        const auto* value = core::json_access::member(texture, field);
+        if (renderer_owned) {
+            if (value)
+                return fail(MaterialDiagnosticCode::UnsupportedSampler,
+                            "material cannot reinterpret a renderer-owned texture");
+            return false;
+        }
+        if (!value)
+            return fail(MaterialDiagnosticCode::MissingRequiredField,
+                        "material texture configuration is missing " + std::string(field));
+        const auto text = core::json_access::get<std::string>(*value);
+        if (!text || (*text != default_value && *text != alternative))
+            return fail(MaterialDiagnosticCode::UnsupportedSampler,
+                        "unsupported material texture " + std::string(field));
+        if (policy && !policy_contains(*policy, *text))
+            return fail(MaterialDiagnosticCode::UnsupportedSampler,
+                        "material texture " + std::string(field) +
+                            " is not permitted by the renderer contract");
+        return *text == alternative;
+    };
+    const auto srgb =
+        parse("colorSpace", "linear", "srgb", contract ? &contract->color_space_policy : nullptr);
+    const auto premultiplied = parse("alphaInterpretation", "straight", "premultiplied",
+                                     contract ? &contract->alpha_policy : nullptr);
+    if (!srgb || !premultiplied)
+        return false;
+    if (*premultiplied) {
+        const auto* role_contract = material_role_contract(to_string(role));
+        if (role_contract == nullptr ||
+            std::ranges::find(role_contract->standard_semantics, "engine.premultiplied_textures",
+                              &MaterialContractStandardSemantic::semantic) ==
+                role_contract->standard_semantics.end()) {
+            add_diagnostic(diagnostics, MaterialDiagnosticCode::UnsupportedSampler,
+                           field_path(path, "alphaInterpretation"),
+                           "material role cannot receive premultiplied author textures");
+            return false;
+        }
+    }
+    assignment.color_space = *srgb ? TextureColorSpace::Srgb : TextureColorSpace::Linear;
+    assignment.alpha = *premultiplied ? TextureAlphaInterpretation::Premultiplied
+                                      : TextureAlphaInterpretation::Straight;
+    return true;
+}
+
 void parse_material_textures(const jsoncons::json& material_json, const ShaderDefinition* shader,
                              MaterialDefinition& material,
                              std::vector<MaterialDiagnostic>& diagnostics)
@@ -1171,7 +1232,8 @@ void parse_material_textures(const jsoncons::json& material_json, const ShaderDe
         bool unknown_field = false;
         for (const auto& field_entry : texture_json.object_range()) {
             const std::string field(field_entry.key());
-            if (field != "source" && field != "address" && field != "filter") {
+            if (field != "source" && field != "address" && field != "filter" &&
+                field != "colorSpace" && field != "alphaInterpretation") {
                 add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidSchema,
                                field_path(path, field),
                                "unknown material texture configuration field: " + field);
@@ -1274,6 +1336,10 @@ void parse_material_textures(const jsoncons::json& material_json, const ShaderDe
         }
         assignment.filtering = *sampler;
         assignment.inherit_filter = *filter == "inherit";
+        if (!parse_texture_interpretation(texture_json, path, contract_sampler,
+                                          renderer_owned || declaration->binding.has_value(),
+                                          material.role, assignment, diagnostics))
+            continue;
         material.textures.push_back(std::move(assignment));
     }
 }

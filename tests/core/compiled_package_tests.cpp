@@ -53,7 +53,7 @@ jsoncons::json shader_manifest()
         "sprite-shader":{
           "display_name":"Sprite",
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9",
+          "interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de",
           "roles":["engine-2d"],
           "role_bindings":{},
           "stages":{
@@ -66,7 +66,7 @@ jsoncons::json shader_manifest()
         "layout-shader":{
           "display_name":"Layout",
           "interface_contract":"noveltea.material-preset:rmlui-decorator:1",
-          "interface_fingerprint":"sha256:13861c8862bc8406cc2a3575a6a81e504c8f85943b9fcb5f9b4de8bf075245f8",
+          "interface_fingerprint":"sha256:37a8c2c7376e6990f8eea88cb53906c7bad9fd470f8c062ffafbcda96362a98e",
           "roles":["rmlui-decorator"],
           "role_bindings":{},
           "stages":{

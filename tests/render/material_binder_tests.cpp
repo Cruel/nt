@@ -360,6 +360,28 @@ TEST_CASE("draw texture sampling applies independent Material address and filter
           MaterialTextureSampler::ClampLinear);
 }
 
+TEST_CASE("premultiplied textures are reported to shaders by sampler stage")
+{
+    using namespace noveltea;
+    MaterialDefinition material;
+    const auto add = [&](std::string name, TextureAlphaInterpretation alpha) {
+        material.textures.push_back(
+            {.sampler = std::move(name), .source = "project:/a.png", .alpha = alpha});
+    };
+    add("s_a", TextureAlphaInterpretation::Premultiplied);
+    add("s_b", TextureAlphaInterpretation::Straight);
+    add("s_c", TextureAlphaInterpretation::Premultiplied);
+    add("s_d", TextureAlphaInterpretation::Premultiplied);
+    const std::vector<ShaderSamplerDeclaration> samplers{
+        {.name = "s_a", .stage = 1},
+        {.name = "s_b", .stage = 2},
+        {.name = "s_c", .stage = 3},
+        {.name = "s_d", .stage = 13},
+    };
+    CHECK(bgfx_backend::premultiplied_texture_stages(material, samplers) ==
+          std::array<float, 4>{10.0f, 0.0f, 0.0f, 2.0f});
+}
+
 TEST_CASE("renderer draw texture resolves the current quad texture or neutral source")
 {
     noveltea::QuadCommand textured;

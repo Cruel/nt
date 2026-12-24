@@ -56,6 +56,12 @@ function expectArray(value, label) {
   return value;
 }
 
+function expectPolicy(value, supported, label) {
+  if (expectArray(value, label).length < 1 || new Set(value).size !== value.length ||
+      value.some((entry) => !supported.includes(entry)))
+    fail(`${label} must list one or more of: ${supported.join(', ')}.`);
+}
+
 function expectObject(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${label} must be an object.`);
   return value;
@@ -181,6 +187,12 @@ function validateRegistry(registry) {
         fail(`${samplerBase}.addressPolicy must contain one to three values.`);
       if (sampler.filterPolicy.length < 1 || sampler.filterPolicy.length > 3)
         fail(`${samplerBase}.filterPolicy must contain one to three values.`);
+      if (sampler.sourceOwnership === 'author') {
+        expectPolicy(sampler.colorSpacePolicy, ['linear', 'srgb'], `${samplerBase}.colorSpacePolicy`);
+        expectPolicy(sampler.alphaPolicy, ['straight', 'premultiplied'], `${samplerBase}.alphaPolicy`);
+      } else if ('colorSpacePolicy' in sampler || 'alphaPolicy' in sampler) {
+        fail(`${samplerBase}: the renderer owns how its own textures are interpreted.`);
+      }
       if (samplerNames.has(sampler.name)) fail(`${base} reuses reserved sampler name '${sampler.name}'.`);
       if (samplerStages.has(sampler.stage)) fail(`${base} reuses reserved sampler stage ${sampler.stage}.`);
       samplerNames.add(sampler.name);
@@ -348,6 +360,8 @@ function generatedCpp(registry) {
       lines.push(`        .source_ownership = ${cppString(sampler.sourceOwnership)},`);
       lines.push(`        .address_policy = ${policyInitializer(sampler.addressPolicy)},`);
       lines.push(`        .filter_policy = ${policyInitializer(sampler.filterPolicy)},`);
+      lines.push(`        .color_space_policy = ${policyInitializer(sampler.colorSpacePolicy ?? [])},`);
+      lines.push(`        .alpha_policy = ${policyInitializer(sampler.alphaPolicy ?? [])},`);
       lines.push(`        .observation = ${cppString(sampler.observation)},`);
       lines.push('    },');
     }

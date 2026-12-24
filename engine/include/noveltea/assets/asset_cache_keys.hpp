@@ -52,7 +52,8 @@ namespace noveltea::assets {
                     std::to_string(static_cast<unsigned>(sampling.mip_filter)) + "-" +
                     std::to_string(static_cast<unsigned>(sampling.color_space));
     } else {
-        identity += std::to_string(static_cast<std::uint32_t>(request.sampler));
+        identity +=
+            std::to_string(static_cast<std::uint32_t>(physical_texture_sampler(request.sampler)));
     }
     if (request.retain_region_mask_coverage)
         identity += "|region-mask";

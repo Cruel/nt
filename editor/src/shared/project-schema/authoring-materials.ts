@@ -27,6 +27,8 @@ import { withSchemaDocumentation } from './schema-documentation';
 
 export const materialTextureAddressValues = ['clamp', 'repeat'] as const;
 export const materialTextureFilterValues = ['inherit', 'nearest', 'linear'] as const;
+export const materialTextureColorSpaceValues = ['linear', 'srgb'] as const;
+export const materialTextureAlphaValues = ['straight', 'premultiplied'] as const;
 export const materialPreviewGeometryValues = [
   'quad',
   'rounded-rect',
@@ -39,6 +41,8 @@ export const materialAlphaModeValues = ['opaque', 'mask', 'blend'] as const;
 export const materialPreviewBackgroundValues = ['transparent', 'checker', 'dark', 'light'] as const;
 export type MaterialTextureAddress = (typeof materialTextureAddressValues)[number];
 export type MaterialTextureFilter = (typeof materialTextureFilterValues)[number];
+export type MaterialTextureColorSpace = (typeof materialTextureColorSpaceValues)[number];
+export type MaterialTextureAlpha = (typeof materialTextureAlphaValues)[number];
 
 export const assetTextureRefSchema = z
   .object({ $ref: z.object({ collection: z.literal('assets'), id: z.string().min(1) }).strict() })
@@ -128,6 +132,8 @@ export const materialTextureDataSchema = withSchemaDocumentation(
         source: materialTextureSourceSchema.optional(),
         address: z.enum(materialTextureAddressValues).optional(),
         filter: z.enum(materialTextureFilterValues).optional(),
+        colorSpace: z.enum(materialTextureColorSpaceValues).optional(),
+        alphaInterpretation: z.enum(materialTextureAlphaValues).optional(),
         binding: z.enum(shaderSamplerBindingValues).nullable().optional(),
         editor: z.object({ label: z.string().optional() }).strict().optional(),
       })
@@ -137,6 +143,8 @@ export const materialTextureDataSchema = withSchemaDocumentation(
           value.source !== undefined ||
           value.address !== undefined ||
           value.filter !== undefined ||
+          value.colorSpace !== undefined ||
+          value.alphaInterpretation !== undefined ||
           value.binding !== undefined ||
           value.editor !== undefined,
         { message: 'Material texture override cannot be empty.' },
@@ -183,6 +191,9 @@ export interface EffectiveMaterialTexture {
   source?: MaterialTextureSource;
   address: MaterialTextureAddress;
   filter: MaterialTextureFilter;
+  /** Absent when the renderer supplies the texture. */
+  colorSpace?: MaterialTextureColorSpace;
+  alphaInterpretation?: MaterialTextureAlpha;
   binding?: ShaderSamplerBinding | null;
   editor?: MaterialTextureData['editor'];
 }
@@ -282,10 +293,91 @@ function presetUniform(
   return preset.uniforms[name] ?? presetStandardUniform(preset, name);
 }
 
+function contractSamplerFor(role: ShaderRole, name: string) {
+  return materialContractRegistry.roles
+    .find((candidate) => candidate.id === role)
+    ?.reservedInterface.samplers.find((candidate) => candidate.name === name);
+}
+
+/** The interpretations an author may choose for a slot; empty when the renderer owns it. */
+export function materialTextureInterpretationPolicy(
+  role: ShaderRole,
+  name: string,
+): {
+  colorSpaces: readonly MaterialTextureColorSpace[];
+  alphas: readonly MaterialTextureAlpha[];
+} {
+  // JSON imports widen the literals; the registry generator checks the allowed values.
+  const sampler = contractSamplerFor(role, name) as
+    | { colorSpacePolicy?: MaterialTextureColorSpace[]; alphaPolicy?: MaterialTextureAlpha[] }
+    | undefined;
+  if (sampler)
+    return { colorSpaces: sampler.colorSpacePolicy ?? [], alphas: sampler.alphaPolicy ?? [] };
+  const readsAlpha = materialContractRegistry.roles
+    .find((candidate) => candidate.id === role)
+    ?.standardSemanticAvailability.some(
+      (entry) => entry.semantic === 'engine.premultiplied_textures',
+    );
+  return {
+    colorSpaces: materialTextureColorSpaceValues,
+    alphas: readsAlpha ? materialTextureAlphaValues : ['straight'],
+  };
+}
+
+function defaultTextureInterpretation(role: ShaderRole, name: string) {
+  const { colorSpaces, alphas } = materialTextureInterpretationPolicy(role, name);
+  return colorSpaces[0] && alphas[0]
+    ? { colorSpace: colorSpaces[0], alphaInterpretation: alphas[0] }
+    : {};
+}
+
+function validateTextureInterpretation(
+  resolved: ResolvedMaterialData,
+  name: string,
+  texture: MaterialTextureData,
+  path: string,
+  diagnostics: MaterialSchemaDiagnostic[],
+) {
+  const policy = materialTextureInterpretationPolicy(resolved.role, name);
+  const rendererBound = texture.binding != null || policy.colorSpaces.length === 0;
+  for (const [field, value, allowed] of [
+    ['colorSpace', texture.colorSpace, policy.colorSpaces],
+    ['alphaInterpretation', texture.alphaInterpretation, policy.alphas],
+  ] as const) {
+    if (value === undefined) continue;
+    if (rendererBound)
+      diagnostics.push(
+        diagnostic(`${path}/${field}`, `Renderer-bound texture '${name}' cannot be reinterpreted.`),
+      );
+    else if (!(allowed as readonly string[]).includes(value))
+      diagnostics.push(
+        diagnostic(
+          `${path}/${field}`,
+          `Texture ${field} '${value}' is not permitted for '${name}' by the '${resolved.role}' renderer contract.`,
+        ),
+      );
+  }
+  if (
+    !rendererBound &&
+    texture.alphaInterpretation === 'premultiplied' &&
+    policy.alphas.includes('premultiplied') &&
+    !Object.values(resolved.parameters).some(
+      (parameter) => parameter.binding === 'engine.premultiplied_textures',
+    )
+  )
+    diagnostics.push(
+      diagnostic(
+        `${path}/alphaInterpretation`,
+        `No parameter is bound to 'engine.premultiplied_textures', so the shader cannot tell that '${name}' is premultiplied.`,
+        'warning',
+      ),
+    );
+}
+
 function defaultSamplerPolicy(
   role: ShaderRole,
   name: string,
-): Pick<EffectiveMaterialTexture, 'address' | 'filter'> {
+): Pick<EffectiveMaterialTexture, 'address' | 'filter' | 'colorSpace' | 'alphaInterpretation'> {
   const sampler = materialContractRegistry.roles
     .find((candidate) => candidate.id === role)
     ?.reservedInterface.samplers.find((candidate) => candidate.name === name);
@@ -295,7 +387,7 @@ function defaultSamplerPolicy(
   const filter = sampler?.filterPolicy.includes('inherit')
     ? 'inherit'
     : ((sampler?.filterPolicy[0] ?? 'linear') as MaterialTextureFilter);
-  return { address, filter };
+  return { address, filter, ...defaultTextureInterpretation(role, name) };
 }
 
 function resolvedFromPreset(preset: MaterialPresetDefinition): ResolvedMaterialData {
@@ -378,7 +470,11 @@ function applyMaterialOverrides(
     provenance[`parameters.${name}`] = source;
   }
   for (const [name, override] of Object.entries(data.textures)) {
-    const inherited = textures[name] ?? { address: 'clamp' as const, filter: 'linear' as const };
+    const inherited = textures[name] ?? {
+      address: 'clamp' as const,
+      filter: 'linear' as const,
+      ...defaultTextureInterpretation(base.role, name),
+    };
     textures[name] = { ...inherited, ...override };
     provenance[`textures.${name}`] = source;
   }
@@ -653,6 +749,13 @@ export function validateMaterialData(
             `Texture filter '${texture.filter}' is not permitted by the '${resolved.role}' renderer contract.`,
           ),
         );
+      validateTextureInterpretation(
+        resolved,
+        name,
+        texture,
+        `${base}/textures/${name}`,
+        diagnostics,
+      );
       if (texture.source)
         validateTextureSource(
           project,
@@ -717,6 +820,13 @@ export function validateMaterialData(
       );
     else {
       const rendererOwned = contractSampler?.sourceOwnership === 'renderer';
+      validateTextureInterpretation(
+        resolved,
+        name,
+        texture,
+        `${base}/textures/${name}`,
+        diagnostics,
+      );
       if (texture.source !== undefined && rendererOwned)
         diagnostics.push(
           diagnostic(

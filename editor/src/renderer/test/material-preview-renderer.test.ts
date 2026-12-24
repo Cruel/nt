@@ -153,6 +153,7 @@ function fakeWebGlContext(
     REPEAT: 0x2901,
     CLAMP_TO_EDGE: 0x812f,
     UNPACK_PREMULTIPLY_ALPHA_WEBGL: 0x9241,
+    SRGB8_ALPHA8: 0x8c43,
     RGBA: 0x1908,
     R8: 0x8229,
     RED: 0x1903,
@@ -578,6 +579,60 @@ describe('Material preview workbench-group renderer', () => {
 
     expect(gl.createBuffer).toHaveBeenCalledTimes(3);
     expect(gl.bufferSubData).toHaveBeenCalledTimes(4);
+  });
+
+  it('uploads author textures as stored and reports their interpretation to the shader', () => {
+    const gl = fakeWebGlContext([{ name: 'u_alpha', type: 0x8b52 }]);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (type) {
+      return type === 'webgl2' ? (gl as unknown as WebGL2RenderingContext) : null;
+    } as typeof HTMLCanvasElement.prototype.getContext);
+    const backend = createWebGlAuthoringBackend({
+      onContextLost: vi.fn(),
+      onContextRestored: vi.fn(),
+    });
+    const image = document.createElement('canvas');
+    const texture = { key: 'packed', image, sampling: 'linear' as const };
+    const slot = { address: 'clamp' as const, filter: 'linear' as const };
+    const frame = backend!.frame(0);
+    frame.beginTarget(32, 32);
+    frame.drawMaterial({
+      resource: {
+        materialId: 'packed',
+        resolved: {
+          role: 'engine-2d',
+          parameters: {},
+          textures: {
+            s_straight: { ...slot, colorSpace: 'linear', alphaInterpretation: 'straight' },
+            s_premultiplied: {
+              ...slot,
+              colorSpace: 'linear',
+              alphaInterpretation: 'premultiplied',
+            },
+            s_color: { ...slot, colorSpace: 'srgb', alphaInterpretation: 'straight' },
+          },
+        },
+        vertexShaderSource: null,
+        fragmentShaderSource: null,
+        textures: { s_straight: texture, s_premultiplied: texture, s_color: texture },
+        derivedInterface: {
+          uniforms: { u_alpha: { type: 'vec4', binding: 'engine.premultiplied_textures' } },
+          samplers: {
+            s_straight: { stage: 4 },
+            s_premultiplied: { stage: 6 },
+            s_color: { stage: 7 },
+          },
+        },
+      },
+      geometry: { kind: 'quad' },
+    });
+
+    const uploads = gl.texImage2D.mock.calls.filter((call) => call.includes(image));
+    expect(uploads.map((call) => call[2])).toEqual([gl.RGBA, gl.SRGB8_ALPHA8]);
+    expect(gl.pixelStorei).not.toHaveBeenCalledWith(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    expect(gl.uniform4fv).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'u_alpha' }),
+      [0, 4, 0, 0],
+    );
   });
 
   it('supplies the compiled quad interface with vertex color and transform', async () => {

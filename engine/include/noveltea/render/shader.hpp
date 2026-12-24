@@ -79,6 +79,7 @@ enum class ShaderInputSemantic {
     EnginePointerPosition,
     EnginePointerValid,
     RmlUiMediaQueryResolution,
+    EnginePremultipliedTextures,
     EngineHotspotBounds,
     EngineHotspotHovered,
     EngineHotspotPressed,
@@ -100,6 +101,8 @@ struct ShaderStandardInputs {
     Vec2 reference_to_world_raster_scale{1.0f, 1.0f};
     Vec2 context_logical_to_raster_scale{1.0f, 1.0f};
     float rmlui_media_query_resolution = 1.0f;
+    // One bit per sampler stage, four stages per component.
+    std::array<float, 4> premultiplied_textures{};
     Vec2 viewport_pixel_dimensions{};
     Vec2 pointer_position{};
     bool pointer_valid = false;

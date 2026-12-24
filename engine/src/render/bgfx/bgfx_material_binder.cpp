@@ -131,6 +131,23 @@ MaterialTextureSampler resolve_draw_texture_sampler(MaterialTextureSampler mater
     return nearest ? MaterialTextureSampler::ClampNearest : MaterialTextureSampler::ClampLinear;
 }
 
+std::array<float, 4>
+premultiplied_texture_stages(const MaterialDefinition& material,
+                             std::span<const ShaderSamplerDeclaration> samplers) noexcept
+{
+    std::array<unsigned, 4> stages{};
+    for (const auto& sampler : samplers) {
+        const auto* assignment = find_texture_assignment(material, sampler.name);
+        if (assignment && assignment->alpha == TextureAlphaInterpretation::Premultiplied &&
+            sampler.stage < 16)
+            stages[sampler.stage / 4] |= 1u << (sampler.stage % 4);
+    }
+    std::array<float, 4> packed{};
+    std::ranges::transform(stages, packed.begin(),
+                           [](unsigned bits) { return static_cast<float>(bits); });
+    return packed;
+}
+
 ResolvedDrawTexture
 resolve_renderer_draw_texture(const QuadCommand* command, bgfx::TextureHandle neutral_texture,
                               const MaterialTextureAssignment* assignment) noexcept
@@ -392,6 +409,8 @@ std::array<float, 4> pack_shader_standard_input(ShaderInputSemantic semantic,
                 0.0f, 0.0f};
     case ShaderInputSemantic::RmlUiMediaQueryResolution:
         return {inputs.rmlui_media_query_resolution, 0.0f, 0.0f, 0.0f};
+    case ShaderInputSemantic::EnginePremultipliedTextures:
+        return inputs.premultiplied_textures;
     case ShaderInputSemantic::EngineViewportPixelDimensions:
         return {inputs.viewport_pixel_dimensions.x, inputs.viewport_pixel_dimensions.y, 0.0f, 0.0f};
     case ShaderInputSemantic::EnginePointerPosition:
@@ -891,14 +910,17 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             if (!bind_uniform(names[i], inputs.text_style_uniforms[i]))
                 return {};
     }
+    auto standard_inputs = inputs.standard_inputs;
+    standard_inputs.premultiplied_textures =
+        premultiplied_texture_stages(material, resolution.samplers);
     for (const auto& uniform : resolution.uniforms) {
         const MaterialUniformAssignment* assignment =
             find_uniform_assignment(material, uniform.name);
         if (uniform.binding) {
             if (transition && assignment)
                 return {};
-            const auto value = pack_shader_standard_input(*uniform.binding, inputs.standard_inputs,
-                                                          inputs.quad_command);
+            const auto value =
+                pack_shader_standard_input(*uniform.binding, standard_inputs, inputs.quad_command);
             if (!bind_uniform(uniform.name, value))
                 return {};
             continue;
@@ -1175,8 +1197,12 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                 : declared_sampler;
         const auto filtering = resolve_draw_texture_sampler(
             declared_sampler, assignment && assignment->inherit_filter, resident_sampler);
-        const auto request = assets::material_texture_request(
-            inputs.role, sampler.name, source, engine_3d ? filtering : resident_sampler);
+        const auto request =
+            occurrence_texture_override
+                ? assets::material_texture_override_request(material, sampler.name, source,
+                                                            occurrence_texture_override->sampler)
+                : assets::material_texture_request(material.role, sampler.name, source,
+                                                   declared_sampler, assignment->color_space);
         const auto texture =
             texture_for_source(request, diagnostics, prepared, inputs.retained_text_binding);
         if (!bgfx::isValid(texture)) {

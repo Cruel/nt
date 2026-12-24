@@ -270,7 +270,8 @@ public:
                         std::move(resolved).error());
                 REQUIRE(resolved.value().texture);
                 REQUIRE(resolved.value().texture_lease);
-                result.texture_bindings.push_back({binding.name, resolved.value().texture->path});
+                result.texture_bindings.push_back({binding.name, resolved.value().texture->path,
+                                                   resolved.value().texture->sampler});
                 result.texture_leases.push_back(*resolved.value().texture_lease);
             }
         return Result<PreparedRegionHighlight, Diagnostics>::success(std::move(result));
@@ -416,9 +417,12 @@ public:
         }
         WorldPreparedHotspotResources result;
         if (const auto* authored =
-                std::get_if<compiled::MaterialHotspotHighlight>(&hotspot.highlight))
+                std::get_if<compiled::MaterialHotspotHighlight>(&hotspot.highlight)) {
             result.material = noveltea::MaterialId(authored->material.text());
-        else
+            for (const auto& texture : authored->material_textures)
+                result.texture_samplers.emplace(texture.name,
+                                                m_textures.at(texture.source.text()).sampler);
+        } else
             result.material =
                 noveltea::MaterialId(std::holds_alternative<AlphaHotspotShape>(hotspot.shape)
                                          ? std::string(builtin_hotspot_alpha_material_id)
@@ -5624,6 +5628,40 @@ TEST_CASE("no-highlight hotspots stay semantic and allocate no overlay resources
     CHECK(resources.hotspot_resolve_calls == 0);
 }
 
+TEST_CASE("Room hotspot Material overrides keep the source Image filtering")
+{
+    FakeWorldResources resources;
+    resources.add_texture("room-image", 17, 1600, 900);
+    resources.add_texture("noise", 24, 4, 4, MaterialTextureSampler::ClampNearest,
+                          "project:/assets/noise.png");
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto snapshot = room_draft();
+    snapshot.background = PresentationBackground{.asset = id<AssetId>("room-image"),
+                                                 .color = std::nullopt,
+                                                 .fit = compiled::BackgroundFit::Cover,
+                                                 .material = std::nullopt};
+    snapshot.publication.hotspots.push_back(
+        {compiled::RoomHotspotRef{id<RoomId>("room"), id<HotspotId>("desk")}, "Desk", true, true,
+         semantic_target("desk"), compiled::NormalizedRect{0.2, 0.3, 0.4, 0.2}, 5,
+         compiled::MaterialHotspotHighlight{
+             id<core::MaterialId>("custom-highlight"), {}, {{"s_noise", id<AssetId>("noise")}}},
+         id<AssetId>("room-image"), 1600, 900, std::nullopt, std::nullopt,
+         PresentationPlane::WorldBackground, 0});
+    snapshot.publication.hotspots.back().material_texture_overrides = {
+        {"s_noise", "project:/assets/noise.png"}};
+
+    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
+    StageInputController controller(backend);
+    (void)controller.handle(
+        {WorldPointerEventKind::MouseMove, {400, 200}, {400, 200}, 0, false, true});
+    const auto highlight = current_highlight(backend, controller);
+    REQUIRE(highlight);
+    REQUIRE(highlight->command.material_texture_overrides.size() == 1);
+    CHECK(highlight->command.material_texture_overrides.front().sampler ==
+          MaterialTextureSampler::ClampNearest);
+}
+
 TEST_CASE("Interactable hotspot overlays inherit placement geometry and authored Material")
 {
     FakeWorldResources resources;
@@ -5632,7 +5670,7 @@ TEST_CASE("Interactable hotspot overlays inherit placement geometry and authored
                                           .height = 200,
                                           .row_stride_bytes = 50,
                                           .occupancy_bits = std::vector<std::uint8_t>(10000, 255)});
-    resources.add_texture("noise", 24, 4, 4, MaterialTextureSampler::ClampLinear,
+    resources.add_texture("noise", 24, 4, 4, MaterialTextureSampler::ClampNearest,
                           "project:/assets/noise.png");
     StagePresentationBackend backend(resources);
     StageOccurrences occurrences;
@@ -5678,6 +5716,8 @@ TEST_CASE("Interactable hotspot overlays inherit placement geometry and authored
     REQUIRE(overlay.material_texture_overrides.size() == 1);
     CHECK(overlay.material_texture_overrides.front().name == "s_noise");
     CHECK(overlay.material_texture_overrides.front().source == "project:/assets/noise.png");
+    CHECK(overlay.material_texture_overrides.front().sampler ==
+          MaterialTextureSampler::ClampNearest);
     REQUIRE(overlay.material_uniform_overrides.size() == 1);
     CHECK(overlay.material_uniform_overrides.front().name == "u_glow");
     CHECK(std::get<float>(overlay.material_uniform_overrides.front().value) ==

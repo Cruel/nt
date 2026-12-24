@@ -37,6 +37,7 @@ export interface AuthoringWebGlMaterialResource {
   fragmentShaderSource: string | null;
   textures: Readonly<Record<string, AuthoringWebGlTextureResource>>;
   derivedInterface?: {
+    samplers?: Readonly<Record<string, { stage: number }>>;
     uniforms: Readonly<
       Record<
         string,

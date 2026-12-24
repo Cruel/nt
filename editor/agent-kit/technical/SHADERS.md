@@ -19,6 +19,11 @@ policies.
   explicitly documents otherwise. For straight-alpha colors, `#include "noveltea_shader.sc"` and
   write `noveltea_premultiply_alpha(color)` (`vec4(rgb * a, a)`) to `gl_FragColor`. Do **not**
   double-premultiply `engine.postprocess_source` (it is already premultiplied).
+- **Author texture interpretation:** Author-owned slots sample stored bytes as `colorSpace: linear` and
+  `alphaInterpretation: straight` by default. Use `srgb` for color artwork that needs linear light, never
+  for masks or packed channels. For `premultiplied` images, bind a `vec4` parameter to
+  `engine.premultiplied_textures` and read the slot through
+  `noveltea_straight_texel(texel, u_name, stage)`.
 - **Reserved renderer inputs:** Renderer-owned samplers and uniforms come from the selected role in
   [`../reference/materials.md`](../reference/materials.md); never override their sources in
   authoring data.

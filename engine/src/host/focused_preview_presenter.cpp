@@ -1800,35 +1800,62 @@ FocusedPreviewPresenter::build_asset_requests(
     }
     if (room && room->snapshot && room->snapshot->stages) {
         core::Diagnostics errors;
-        const auto append_material_textures = [&](const core::compiled::MaterialApplication& app) {
-            const auto* material = find_material(materials, MaterialId(app.material.text()));
-            if (!material || material->role != ShaderRole::Engine3D)
+        const auto append_material_textures = [&](const core::MaterialId& id,
+                                                  const auto& textures) {
+            const auto* material = find_material(materials, MaterialId(id.text()));
+            if (!material)
                 return;
-            for (const auto& override : app.textures) {
+            for (const auto& override : textures) {
                 const auto image = std::ranges::find_if(request.resources, [&](const auto& entry) {
                     return entry.kind == "image" && entry.asset_id == override.source.text();
                 });
                 if (image == request.resources.end())
                     continue;
                 const auto typed = assets::material_texture_override_request(
-                    *material, override.name, image->logical_path);
+                    *material, override.name, image->logical_path,
+                    image->sampling == "nearest" ? MaterialTextureSampler::ClampNearest
+                                                 : MaterialTextureSampler::ClampLinear);
                 result.push_back({.request = typed,
                                   .cache_key = assets::make_texture_cache_key(typed, generation)});
             }
         };
+        const auto append_application =
+            [&](const std::optional<core::compiled::MaterialApplication>& application) {
+                if (application)
+                    append_material_textures(application->material, application->textures);
+            };
         for (const auto& stage : room->snapshot->stages->stages)
-            for (const auto& node : stage.nodes)
+            for (const auto& node : stage.nodes) {
+                append_application(node.flatten_material);
                 for (const auto& attachment : node.attachments) {
-                    if (const auto* mesh = std::get_if<core::Mesh>(&attachment);
-                        mesh && mesh->material)
-                        append_material_textures(*mesh->material);
-                    if (const auto* model = std::get_if<core::Model>(&attachment))
-                        for (const auto& [slot, override] : model->material_overrides) {
-                            (void)slot;
-                            if (override.application)
-                                append_material_textures(*override.application);
-                        }
+                    if (const auto* visual = std::get_if<core::Visual>(&attachment)) {
+                        append_application(visual->material);
+                        for (const auto& track : visual->tracks)
+                            for (const auto& frame : track.frames)
+                                append_application(frame.material);
+                    } else if (const auto* mesh = std::get_if<core::Mesh>(&attachment)) {
+                        append_application(mesh->material);
+                    } else if (const auto* layout = std::get_if<core::LayoutSurface>(&attachment)) {
+                        append_application(layout->material);
+                    } else if (const auto* model = std::get_if<core::Model>(&attachment)) {
+                        for (const auto& [_, override] : model->material_overrides)
+                            append_application(override.application);
+                    } else if (const auto* region = std::get_if<core::InputRegion>(&attachment)) {
+                        if (const auto* highlight =
+                                std::get_if<core::compiled::MaterialHotspotHighlight>(
+                                    &region->highlight))
+                            append_material_textures(highlight->material,
+                                                     highlight->material_textures);
+                    }
                 }
+            }
+        if (const auto& fonts = room->world_catalog.text_fonts) {
+            for (const auto& [_, style] : fonts->config.locale_styles)
+                append_application(style.material);
+            for (const auto& [_, styles] : fonts->config.named_styles)
+                for (const auto& [name, style] : styles)
+                    append_application(style.material);
+        }
         const auto images =
             [&](const core::AssetId& id) -> std::optional<assets::TextureAssetRequest> {
             for (const auto& entry : request.resources)
@@ -2038,7 +2065,8 @@ FocusedPreviewPresenter::build_asset_requests(
             if (assignment.source.empty())
                 continue;
             const auto texture = assets::material_texture_request(
-                material.role, assignment.sampler, assignment.source, assignment.filtering);
+                material.role, assignment.sampler, assignment.source, assignment.filtering,
+                assignment.color_space);
             result.push_back({.request = texture,
                               .cache_key = assets::make_texture_cache_key(texture, generation)});
         }

@@ -33,8 +33,9 @@ the request system, publication or prefetch. Memory ceilings are in
 
 ## Textures
 
-- One texture is cached per path, sampler and source generation. Model textures add their own wrap, filter and
-  color space.
+- One texture is cached per path, mip chain and source generation. Model textures add their own wrap, filter
+  and color space, and sRGB Material slots reuse that realization. Address mode and alpha interpretation
+  belong to the draw, so they never split an upload.
 - A request can also ask for CPU alpha coverage, for `visual-alpha` hit testing. If the texture is already
   loaded, only the missing data is added. The GPU texture is never uploaded twice.
 - Put such needs on the typed request itself. Do not add a separate registry or depend on call order.

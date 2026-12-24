@@ -1764,9 +1764,10 @@ BgfxTypedAssetLoader::finalize_texture_on_owner(PreparedTextureUpload prepared) 
         prepared.region_mask_coverage ? prepared.region_mask_coverage->retained_bytes() : 0u;
     const auto format =
         prepared.request.region_highlight ? bgfx::TextureFormat::R8 : bgfx::TextureFormat::RGBA8;
-    const auto sampler = prepared.request.model_sampling
-                             ? model_texture_sampler_flags(*prepared.request.model_sampling)
-                             : bgfx_sampler_flags(prepared.request.sampler);
+    const auto sampler =
+        prepared.request.model_sampling
+            ? model_texture_sampler_flags(*prepared.request.model_sampling)
+            : bgfx_sampler_flags(assets::physical_texture_sampler(prepared.request.sampler));
     const auto flags =
         sampler | (texture_request_color_space(prepared.request) == assets::TextureColorSpace::Srgb
                        ? BGFX_TEXTURE_SRGB
@@ -1797,7 +1798,8 @@ BgfxTypedAssetLoader::finalize_texture_on_owner(PreparedTextureUpload prepared) 
                                   .path = std::move(prepared.request.path),
                                   .width = prepared.width,
                                   .height = prepared.height,
-                                  .sampler = prepared.request.sampler,
+                                  .sampler =
+                                      assets::physical_texture_sampler(prepared.request.sampler),
                                   .mip_count = prepared.mip_count,
                                   .alpha_coverage = std::move(prepared.alpha_coverage),
                                   .region_mask_coverage = std::move(prepared.region_mask_coverage),

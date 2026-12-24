@@ -32,6 +32,11 @@ struct PackedMaterialUniform {
 resolve_draw_texture_sampler(MaterialTextureSampler material_sampler, bool inherit_filter,
                              MaterialTextureSampler image_sampler) noexcept;
 
+// Packed `engine.premultiplied_textures`: one bit per sampler stage, four per component.
+[[nodiscard]] std::array<float, 4>
+premultiplied_texture_stages(const MaterialDefinition& material,
+                             std::span<const ShaderSamplerDeclaration> samplers) noexcept;
+
 struct ResolvedDrawTexture {
     bgfx::TextureHandle texture = BGFX_INVALID_HANDLE;
     MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;

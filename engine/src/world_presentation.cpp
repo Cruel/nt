@@ -1013,7 +1013,8 @@ AssetWorldPresentationResourceResolver::resolve_region_highlight(
                 return Result::failure(
                     {diagnostic("stage.region_highlight_texture_missing",
                                 "Overlay Material texture is not resident", context)});
-            result.texture_bindings.push_back({texture.name, resolved.value().texture->path});
+            result.texture_bindings.push_back(
+                {texture.name, resolved.value().texture->path, resolved.value().texture->sampler});
             result.texture_leases.push_back(*resolved.value().texture_lease);
         }
     }
@@ -1310,6 +1311,11 @@ AssetWorldPresentationResourceResolver::resolve_hotspot(
         lease->mark_used_on_owner();
         result.material = MaterialId(authored->material.text());
         result.material_lease = *lease;
+        for (const auto& texture : authored->material_textures) {
+            const auto image = m_images.find(texture.source.text());
+            if (image != m_images.end())
+                result.texture_samplers.emplace(texture.name, image->second.sampler);
+        }
     } else {
         result.material = MaterialId(std::string(custom ? builtin_hotspot_custom_material_id
                                                         : builtin_hotspot_alpha_material_id));

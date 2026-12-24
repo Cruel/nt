@@ -351,9 +351,12 @@ runtime_postprocess_stack(const core::CompiledProject& project,
                          : PostprocessScope::FullGameViewport;
         for (const auto& texture : effect.material_textures) {
             const auto* asset = project.find_asset(texture.source);
-            if (asset != nullptr)
-                pass.textures.push_back(
-                    MaterialTextureOverride{texture.name, "project:/" + asset->path});
+            if (asset != nullptr && asset->sampling)
+                pass.textures.push_back(MaterialTextureOverride{
+                    texture.name, "project:/" + asset->path,
+                    *asset->sampling == core::compiled::ImageSampling::Nearest
+                        ? MaterialTextureSampler::ClampNearest
+                        : MaterialTextureSampler::ClampLinear});
         }
         for (const auto& parameter : snapshot.material_parameters) {
             const auto* occurrence =

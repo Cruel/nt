@@ -113,6 +113,7 @@ current.
 - The renderer or export target chooses the shader variant, never a Material.
 - Shaders are source files under `shaders/`, never a Project record or an Asset kind.
 - Every role outputs premultiplied RGBA. Do not premultiply twice.
+- Upload author textures as stored. Only what changes the texture itself may split an upload.
 - Authors never set renderer-owned inputs. Take their names and stages from the registry.
 - Compiler reflection decides which inputs exist. Never parse shader text for them.
 - Compiled paths and fingerprints are derived. Never store them in a Material.

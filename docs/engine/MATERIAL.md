@@ -70,6 +70,29 @@ For custom shader inputs, `type` is the logical authoring/runtime type layered o
 
 Texture overrides separate source ownership from sampling policy. Author-owned slots may contain a `source`, `address` (`clamp` or `repeat`), `filter` (`nearest` or `linear` after runtime lowering), binding metadata, and editor metadata. Renderer-owned slots never accept an authored source, but may store sparse `address`/`filter` policy when their role contract explicitly permits it. A missing `source` therefore means either that the current Material inherits an author-owned source or that the source is renderer-owned; an empty URI is not a valid way to clear a texture. `engine.draw_texture` additionally permits `filter: "inherit"`, which preserves the draw image's nearest/linear sampling while applying the Material's address mode.
 
+### Color space and alpha interpretation
+
+An author-owned slot also says how to read the image's stored bytes. Both fields are sparse and inherit
+like `address` and `filter`:
+
+- `colorSpace`: `linear` (default) returns the stored numbers, which is right for masks, weights and
+  packed channels. `srgb` decodes RGB to linear light when sampling. Alpha is never decoded.
+- `alphaInterpretation`: `straight` (default) or `premultiplied`. It only describes the image: the upload
+  keeps the stored bytes, and the shader receives the setting through `engine.premultiplied_textures`.
+  See [Shader](SHADER.md#author-texture-alpha). A `premultiplied` slot with no parameter bound to that input
+  gets a warning.
+
+The registry's `colorSpacePolicy` and `alphaPolicy` limit built-in slots. Engine3D color slots are always
+sRGB and its data slots always linear, and the transition rule image is linear. Engine3D has no input that
+reports alpha, so its slots only accept `straight`. The renderer interprets its own textures, so
+renderer-owned slots reject both fields.
+
+A per-use texture override replaces only the image. The slot keeps its color space, alpha interpretation
+and address mode. Color space affects sampling only: Canvas and World output stay display-encoded.
+
+Slots share one GPU upload when path, color space and mip chain match. `linear` filtering has a mip chain
+and `nearest` does not. Address mode and alpha interpretation never create another upload.
+
 ## Shader Interface and Reflection
 
 For custom-source Materials, shader compiler reflection is the structural source of truth for uniforms and sampled images. Material authoring data stores logical types, values, bindings, editor metadata, inheritance, and preview configuration; it does not redundantly declare the physical GPU interface.

@@ -122,6 +122,41 @@ void certify(const std::filesystem::path& fixture_root)
                 has(invalid_override.diagnostics, "/data/textures/s_texColor"),
             "Empty texture override is rejected by native refinement");
 
+    const auto resolve_textures = [&](const char* id, const RoomSession& session,
+                                      const char* textures, const char* parameters = "{}") {
+        auto record = Json::parse(session.snapshot().normalized_json);
+        record.at("data")["textures"] = Json::parse(textures);
+        record.at("data")["parameters"] = Json::parse(parameters);
+        require(validate_record("MaterialsRecord", record.to_string()).accepted,
+                "Texture interpretation fields are part of the Material schema");
+        return resolve_material(id, record.to_string(), lookup, fixture.root);
+    };
+    constexpr const char* alpha_input =
+        R"({"u_alpha":{"type":"vec4","binding":"engine.premultiplied_textures"}})";
+    constexpr const char* premultiplied =
+        R"({"s_detail":{"colorSpace":"srgb","alphaInterpretation":"premultiplied"},
+            "s_data":{"address":"repeat"}})";
+    const auto interpreted =
+        resolve_textures("lab-inherited", *material, premultiplied, alpha_input);
+    require(interpreted.accepted, "Custom slots choose color space and alpha interpretation");
+    const auto slots = Json::parse(interpreted.effective_json).at("textures");
+    require(
+        slots.at("s_detail").at("colorSpace") == "srgb" &&
+            slots.at("s_detail").at("alphaInterpretation") == "premultiplied" &&
+            slots.at("s_data").at("colorSpace") == "linear" &&
+            slots.at("s_data").at("alphaInterpretation") == "straight" &&
+            !slots.at("s_texColor").contains("colorSpace"),
+        "Author slots default to linear straight texels; renderer slots have no interpretation");
+    const auto unread = resolve_textures("lab-inherited", *material, premultiplied);
+    require(unread.accepted &&
+                has(unread.diagnostics, "/data/textures/s_detail/alphaInterpretation"),
+            "A shader that cannot see premultiplied alpha is reported as a warning");
+    const auto reinterpreted =
+        resolve_textures("lab-inherited", *material, R"({"s_texColor":{"colorSpace":"srgb"}})");
+    require(!reinterpreted.accepted &&
+                has(reinterpreted.diagnostics, "/data/textures/s_texColor/colorSpace"),
+            "Renderer-owned textures cannot be reinterpreted");
+
     auto project = ProjectSession::open(fixture.root, error);
     require(project != nullptr, error);
     auto inspected = project->inspect_record("materials/lab-inherited");

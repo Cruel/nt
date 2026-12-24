@@ -106,12 +106,10 @@ struct PreparedVideoTextureSample {
     std::uint64_t revision = 0;
 };
 
-enum class TextureColorSpace : std::uint8_t {
-    Linear,
-    Srgb
-};
+using noveltea::TextureColorSpace;
 
-// Explicit Model material-slot policy, independent of the legacy 2D sampler.
+// Explicit realization for glTF Model slots and for every sRGB Material slot.
+// Ordinary linear images use the plain sampler instead.
 struct ModelTextureSampling {
     core::ModelWrap wrap_u = core::ModelWrap::Repeat;
     core::ModelWrap wrap_v = core::ModelWrap::Repeat;
@@ -150,24 +148,32 @@ struct TextureAssetRequest {
     std::optional<ModelTextureSampling> model_sampling = std::nullopt;
 };
 
-// Engine3D color channels require the same sRGB decoding and linear-light
-// mip generation as imported Model textures. Keep data channels and all
-// legacy 2D roles in their existing linear texture realization.
-[[nodiscard]] inline TextureAssetRequest material_texture_request(ShaderRole role,
-                                                                  std::string_view name,
-                                                                  std::string_view source,
-                                                                  MaterialTextureSampler sampler)
+// Material draws pass their own address mode, so only what changes the uploaded
+// texture may distinguish requests. Linear and nearest differ in mip generation.
+[[nodiscard]] constexpr MaterialTextureSampler
+physical_texture_sampler(MaterialTextureSampler sampler) noexcept
 {
-    TextureAssetRequest request{.path = std::string(source), .sampler = sampler};
-    if (role == ShaderRole::Engine3D &&
-        (name == "s_baseColor" || name == "s_emissive" || name == "s_mtoonShade" ||
-         name == "s_mtoonMatcap" || name == "s_mtoonRim")) {
-        const bool repeat = sampler == MaterialTextureSampler::RepeatLinear ||
-                            sampler == MaterialTextureSampler::RepeatNearest;
-        const bool nearest = sampler == MaterialTextureSampler::ClampNearest ||
-                             sampler == MaterialTextureSampler::RepeatNearest;
+    return sampler == MaterialTextureSampler::ClampNearest ||
+                   sampler == MaterialTextureSampler::RepeatNearest
+               ? MaterialTextureSampler::ClampNearest
+               : MaterialTextureSampler::ClampLinear;
+}
+
+// sRGB slots use the same decoding and linear-light mip generation as imported
+// Model textures. The Engine3D color channels are always sRGB.
+[[nodiscard]] inline TextureAssetRequest
+material_texture_request(ShaderRole role, std::string_view name, std::string_view source,
+                         MaterialTextureSampler sampler, TextureColorSpace color_space)
+{
+    TextureAssetRequest request{.path = std::string(source),
+                                .sampler = physical_texture_sampler(sampler)};
+    if (color_space == TextureColorSpace::Srgb ||
+        (role == ShaderRole::Engine3D &&
+         (name == "s_baseColor" || name == "s_emissive" || name == "s_mtoonShade" ||
+          name == "s_mtoonMatcap" || name == "s_mtoonRim"))) {
+        const bool nearest = request.sampler == MaterialTextureSampler::ClampNearest;
         core::PreparedModelTextureSlot slot{};
-        slot.wrap_u = slot.wrap_v = repeat ? core::ModelWrap::Repeat : core::ModelWrap::ClampToEdge;
+        slot.wrap_u = slot.wrap_v = core::ModelWrap::ClampToEdge;
         request.model_sampling =
             model_texture_sampling(slot,
                                    nearest ? core::compiled::ImageSampling::Nearest
@@ -177,16 +183,22 @@ struct TextureAssetRequest {
     return request;
 }
 
+// Outside Engine3D an override keeps the replacement image's own filtering, as
+// its ordinary lease does. Engine3D slots choose their filtering themselves.
 [[nodiscard]] inline TextureAssetRequest
 material_texture_override_request(const MaterialDefinition& material, std::string_view name,
-                                  std::string_view source)
+                                  std::string_view source,
+                                  std::optional<MaterialTextureSampler> image_sampler)
 {
     const auto assignment =
         std::ranges::find(material.textures, name, &MaterialTextureAssignment::sampler);
-    return material_texture_request(material.role, name, source,
-                                    assignment == material.textures.end()
-                                        ? MaterialTextureSampler::ClampLinear
-                                        : assignment->filtering);
+    const bool declared = assignment != material.textures.end();
+    const auto slot_sampler =
+        declared ? assignment->filtering : MaterialTextureSampler::ClampLinear;
+    return material_texture_request(
+        material.role, name, source,
+        material.role == ShaderRole::Engine3D ? slot_sampler : image_sampler.value_or(slot_sampler),
+        declared ? assignment->color_space : TextureColorSpace::Linear);
 }
 
 // Resolve the winning Image Asset first, then combine its physical sampling

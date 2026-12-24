@@ -41,6 +41,9 @@ normal inheritance applies.
 - **2D world:** the fixture image is bound as `engine.draw_texture`, as in the game. Do not invent an
   authored texture or blend override for it.
 
+Author textures upload their stored bytes with the slot's color space, and the shader gets
+`engine.premultiplied_textures`, exactly as in the game.
+
 Add a role's fixture in `material-preview-renderer.ts`. Do not move game state into this renderer to make a
 thumbnail more realistic.
 

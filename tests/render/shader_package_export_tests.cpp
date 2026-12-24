@@ -56,7 +56,7 @@ jsoncons::json make_material_metadata()
         "ui/noise_panel":{
           "display_name":"Packaged RmlUi Noise Panel",
           "interface_contract":"noveltea.material-preset:rmlui-decorator:1",
-          "interface_fingerprint":"sha256:13861c8862bc8406cc2a3575a6a81e504c8f85943b9fcb5f9b4de8bf075245f8",
+          "interface_fingerprint":"sha256:37a8c2c7376e6990f8eea88cb53906c7bad9fd470f8c062ffafbcda96362a98e",
           "roles":["rmlui-decorator"],
           "role_bindings":{},
           "stages":{

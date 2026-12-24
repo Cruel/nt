@@ -507,6 +507,10 @@ if(BUILD_TESTING)
                 --cli "$<TARGET_FILE:noveltea-native-cli>"
                 --source-root "${CMAKE_SOURCE_DIR}" --material-only)
         set_tests_properties(native_cli_focused_material PROPERTIES TIMEOUT 120)
+        add_test(NAME native_cli_material_textures
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/material_textures.py"
+                "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}")
+        set_tests_properties(native_cli_material_textures PROPERTIES TIMEOUT 120)
         add_test(NAME native_cli_spatial_reference_g
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/spatial_reference_g.py"
                 "$<TARGET_FILE:noveltea-native-cli>" "${CMAKE_SOURCE_DIR}"

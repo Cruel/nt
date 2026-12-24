@@ -5,8 +5,10 @@
 #include <jsoncons/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace noveltea::authoring {
@@ -62,6 +64,16 @@ const Json* find_by_id(const Json& items, std::string_view id)
         if (text(&item, "id") == id)
             return &item;
     return nullptr;
+}
+
+// How an author-owned slot reads its texture until a Material says otherwise.
+// The renderer interprets the textures it supplies, so its slots get neither field.
+void add_default_interpretation(Json& texture, const Json* slot)
+{
+    if (slot && text(slot, "sourceOwnership") == "renderer")
+        return;
+    texture["colorSpace"] = slot ? slot->at("colorSpacePolicy").at(0) : Json("linear");
+    texture["alphaInterpretation"] = slot ? slot->at("alphaPolicy").at(0) : Json("straight");
 }
 
 Json shallow_merge(Json lhs, const Json& rhs)
@@ -235,6 +247,7 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
                     value["filter"] = filters.at(0);
                 if (slot.contains("semantic") && text(&slot, "sourceOwnership") == "renderer")
                     value["binding"] = slot.at("semantic");
+                add_default_interpretation(value, &slot);
                 break;
             }
         textures.insert_or_assign(sampler.key(), value);
@@ -291,9 +304,17 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
                                                  shallow_merge(std::move(authored), entry.value()));
         }
         for (const auto& entry : data.at("textures").object_range()) {
-            Json value = textures.contains(entry.key())
-                             ? textures.at(entry.key())
-                             : Json::parse(R"({"address":"clamp","filter":"linear"})");
+            Json value;
+            if (textures.contains(entry.key())) {
+                value = textures.at(entry.key());
+            } else {
+                value = Json::parse(R"({"address":"clamp","filter":"linear"})");
+                const Json* slot = nullptr;
+                for (const auto& candidate : role_samplers.array_range())
+                    if (candidate.at("name") == entry.key())
+                        slot = &candidate;
+                add_default_interpretation(value, slot);
+            }
             textures.insert_or_assign(entry.key(), shallow_merge(std::move(value), entry.value()));
             Json authored = authored_textures.contains(entry.key())
                                 ? authored_textures.at(entry.key())
@@ -380,11 +401,44 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
              (custom && member(&texture, "binding") && !texture.at("binding").is_null())))
             add(result, path + "/source", "material.texture.renderer-owned",
                 "Renderer-bound texture cannot have an authored source.");
+        const bool bound = renderer_owned || (custom && member(&texture, "binding") &&
+                                              !texture.at("binding").is_null());
+        if (bound)
+            for (const auto* field : {"colorSpace", "alphaInterpretation"})
+                if (texture.contains(field))
+                    add(result, path + "/" + field, "material.texture.renderer-owned",
+                        "Renderer-bound texture cannot be reinterpreted.");
+        if (!bound && text(&texture, "alphaInterpretation") == "premultiplied") {
+            const auto is_alpha_input = [](const Json& value) {
+                return value == "engine.premultiplied_textures";
+            };
+            const auto& semantics = role->at("standardSemanticAvailability");
+            if (std::none_of(
+                    semantics.array_range().begin(), semantics.array_range().end(),
+                    [&](const Json& entry) { return is_alpha_input(entry.at("semantic")); }))
+                add(result, path + "/alphaInterpretation", "material.texture.alpha-role",
+                    "Material role cannot receive premultiplied textures.");
+            else if (custom &&
+                     std::none_of(parameters.object_range().begin(),
+                                  parameters.object_range().end(), [&](const auto& parameter) {
+                                      const auto* binding = member(&parameter.value(), "binding");
+                                      return binding && is_alpha_input(*binding);
+                                  }))
+                add(result, path + "/alphaInterpretation", "material.texture.alpha-unread",
+                    "No parameter is bound to 'engine.premultiplied_textures', so the shader "
+                    "cannot tell that this texture is premultiplied.",
+                    "warning");
+        }
         if (sampler && (custom || declared)) {
-            for (const auto* field : {"address", "filter"}) {
-                if (!texture.contains(field))
+            constexpr std::array<std::pair<const char*, const char*>, 4> policies{
+                {{"address", "addressPolicy"},
+                 {"filter", "filterPolicy"},
+                 {"colorSpace", "colorSpacePolicy"},
+                 {"alphaInterpretation", "alphaPolicy"}}};
+            for (const auto& [field, policy] : policies) {
+                if (!texture.contains(field) || !sampler->contains(policy))
                     continue;
-                const auto& allowed = sampler->at(std::string(field) + "Policy");
+                const auto& allowed = sampler->at(policy);
                 if (std::none_of(
                         allowed.array_range().begin(), allowed.array_range().end(),
                         [&](const Json& candidate) { return candidate == texture.at(field); }))

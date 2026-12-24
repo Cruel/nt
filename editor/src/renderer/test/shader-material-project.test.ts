@@ -102,6 +102,80 @@ describe('canonical Material shader lowering', () => {
     });
   });
 
+  it('inherits texture interpretation sparsely and reports the provenance of each slot', () => {
+    const project = createAuthoringProject();
+    const source = { uri: 'project:/assets/images/detail.png' };
+    project.materials.base = {
+      id: 'base',
+      label: 'Base',
+      data: {
+        ...defaultMaterialData('Base', 'engine-2d'),
+        shader: { fragment: { kind: 'project', path: 'shaders/detail.sc' } },
+        parameters: { u_alpha: { type: 'vec4', binding: 'engine.premultiplied_textures' } },
+        textures: { s_detail: { source, colorSpace: 'srgb' }, s_data: { source } },
+      },
+    };
+    project.materials.child = {
+      id: 'child',
+      label: 'Child',
+      data: {
+        ...defaultMaterialData('Child'),
+        base: { kind: 'material', material: { $ref: { collection: 'materials', id: 'base' } } },
+        textures: { s_detail: { alphaInterpretation: 'premultiplied' } },
+      },
+    };
+
+    const child = resolveMaterialData(project, 'child').data!;
+    expect(child.textures.s_detail).toMatchObject({
+      source,
+      colorSpace: 'srgb',
+      alphaInterpretation: 'premultiplied',
+    });
+    expect(child.textures.s_data).toMatchObject({
+      colorSpace: 'linear',
+      alphaInterpretation: 'straight',
+    });
+    expect(child.textures.s_texColor).not.toHaveProperty('colorSpace');
+    expect(child.provenance['textures.s_detail']).toEqual({ kind: 'material', id: 'child' });
+    expect(
+      validateMaterialData(project, 'child', project.materials.child).filter((entry) =>
+        entry.path.includes('/textures/'),
+      ),
+    ).toEqual([]);
+
+    project.materials.base.data.parameters = {};
+    expect(validateMaterialData(project, 'child', project.materials.child)).toContainEqual(
+      expect.objectContaining({
+        severity: 'warning',
+        path: '/materials/child/data/textures/s_detail/alphaInterpretation',
+      }),
+    );
+  });
+
+  it('rejects texture interpretations the slot cannot honor', () => {
+    const project = createAuthoringProject();
+    project.materials.mesh = {
+      id: 'mesh',
+      label: 'Mesh',
+      data: {
+        ...defaultMaterialData('Mesh', 'engine-3d-pbr'),
+        textures: { s_normal: { colorSpace: 'srgb' }, s_baseColor: { colorSpace: 'srgb' } },
+      },
+    };
+    project.materials.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        ...defaultMaterialData('Panel', 'engine-2d'),
+        textures: { s_texColor: { colorSpace: 'srgb' } },
+      },
+    };
+    const paths = (id: string) =>
+      validateMaterialData(project, id, project.materials[id]!).map((entry) => entry.path);
+    expect(paths('mesh')).toEqual(['/materials/mesh/data/textures/s_normal/colorSpace']);
+    expect(paths('panel')).toEqual(['/materials/panel/data/textures/s_texColor/colorSpace']);
+  });
+
   it('lowers ActiveText Materials with only the canonical renderer-owned glyph atlas', async () => {
     const project = createAuthoringProject();
     project.materials.dialogue = {
@@ -197,9 +271,13 @@ describe('canonical Material shader lowering', () => {
         s_rule: { stage: 2, binding: null },
       },
     });
-    expect(built.project.materials.wipe?.textures.s_rule?.source).toBe(
-      'project:/assets/images/noise.png',
-    );
+    expect(built.project.materials.wipe?.textures.s_rule).toEqual({
+      source: 'project:/assets/images/noise.png',
+      address: 'clamp',
+      filter: 'linear',
+      colorSpace: 'linear',
+      alphaInterpretation: 'straight',
+    });
     project.materials.wipe.data.textures.s_source = {
       source: { uri: 'project:/assets/images/noise.png' },
     };

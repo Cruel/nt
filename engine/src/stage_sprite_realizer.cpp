@@ -509,7 +509,8 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
             if (!resolved.value().texture || !resolved.value().texture_lease)
                 return failure<void>("stage.material_texture_missing",
                                      "Sprite Material texture override has no resident lease");
-            sprite.texture_bindings.push_back({texture.name, resolved.value().texture->path});
+            sprite.texture_bindings.push_back(
+                {texture.name, resolved.value().texture->path, resolved.value().texture->sampler});
             sprite.texture_overrides.push_back(*resolved.value().texture_lease);
         }
     }
@@ -637,7 +638,8 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
                             return failure<void>("stage.track_texture_missing",
                                                  "Sprite track material texture is unavailable");
                         prepared_pose.texture_bindings.push_back(
-                            {texture.name, binding.value().texture->path});
+                            {texture.name, binding.value().texture->path,
+                             binding.value().texture->sampler});
                         prepared_pose.texture_overrides.push_back(*binding.value().texture_lease);
                     }
             }

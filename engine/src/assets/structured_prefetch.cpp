@@ -561,6 +561,35 @@ struct StructuredAssetDependencyIndex::Impl {
         output.add(found->second.descriptors);
     }
 
+    // The base image lease supplies dimensions and filtering. A slot whose color
+    // space needs a different upload adds that realization beside it.
+    template<class Textures>
+    void append_material_textures(DescriptorAccumulator& output, const core::MaterialId& material,
+                                  const Textures& textures, core::Diagnostics& diagnostics,
+                                  std::string_view context) const
+    {
+        for (const auto& texture : textures) {
+            append_asset(output, texture.source, core::compiled::AssetKind::Image, diagnostics,
+                         context);
+            append_material_texture_realization(output, material, texture.name, texture.source);
+        }
+    }
+
+    void append_material_texture_realization(DescriptorAccumulator& output,
+                                             const core::MaterialId& material,
+                                             std::string_view slot,
+                                             const core::AssetId& source) const
+    {
+        const auto* definition = package->resources().find_material(material);
+        const auto* image = find_asset(source);
+        if (!definition || !image || !image->sampling)
+            return;
+        const auto typed = material_texture_override_request(
+            *definition, slot, logical_project_path(image->path), image_sampler(*image->sampling));
+        output.add(
+            {.request = typed, .cache_key = make_texture_cache_key(typed, source_generation)});
+    }
+
     void append_text_style_material(DescriptorAccumulator& output,
                                     const core::compiled::ResolvedTypography* style,
                                     core::Diagnostics& diagnostics) const
@@ -568,9 +597,8 @@ struct StructuredAssetDependencyIndex::Impl {
         if (!style || !style->material)
             return;
         append_material(output, style->material->material, diagnostics, "Text Style");
-        for (const auto& texture : style->material->textures)
-            append_asset(output, texture.source, core::compiled::AssetKind::Image, diagnostics,
-                         "Text Style sampler override");
+        append_material_textures(output, style->material->material, style->material->textures,
+                                 diagnostics, "Text Style sampler override");
     }
 
     void append_layout(DescriptorAccumulator& output, const core::LayoutId& id,
@@ -611,9 +639,8 @@ struct StructuredAssetDependencyIndex::Impl {
         if (const auto* material =
                 std::get_if<core::compiled::MaterialHotspotHighlight>(&highlight)) {
             append_material(output, material->material, collection_diagnostics, context);
-            for (const auto& texture : material->material_textures)
-                append_asset(output, texture.source, core::compiled::AssetKind::Image,
-                             collection_diagnostics, context);
+            append_material_textures(output, material->material, material->material_textures,
+                                     collection_diagnostics, context);
         }
     }
 
@@ -759,9 +786,8 @@ struct StructuredAssetDependencyIndex::Impl {
             for (const auto& [slot, application] : materials) {
                 (void)slot;
                 append_material(output, application.material, collection_diagnostics, context);
-                for (const auto& texture : application.textures)
-                    append_asset(output, texture.source, core::compiled::AssetKind::Image,
-                                 collection_diagnostics, context);
+                append_material_textures(output, application.material, application.textures,
+                                         collection_diagnostics, context);
             }
         }
         for (const auto& layer_definition : profile->layers) {
@@ -1045,14 +1071,22 @@ struct StructuredAssetDependencyIndex::Impl {
                 if (effective_material)
                     append_material(output, *effective_material, collection_diagnostics,
                                     "Room initial interactable");
-                for (const auto& texture : interactable->presentation.material_textures)
+                for (const auto& texture : interactable->presentation.material_textures) {
                     append_asset(output, texture.source, core::compiled::AssetKind::Image,
                                  collection_diagnostics,
                                  "Room initial interactable Definition Material texture");
-                for (const auto& texture : placed.declaration->material_textures)
+                    if (effective_material)
+                        append_material_texture_realization(output, *effective_material,
+                                                            texture.name, texture.source);
+                }
+                for (const auto& texture : placed.declaration->material_textures) {
                     append_asset(output, texture.source, core::compiled::AssetKind::Image,
                                  collection_diagnostics,
                                  "Room initial interactable Instance Material texture");
+                    if (effective_material)
+                        append_material_texture_realization(output, *effective_material,
+                                                            texture.name, texture.source);
+                }
                 append_interactable_hotspots(output, placed.instance, *interactable,
                                              collection_diagnostics);
             }
@@ -1192,8 +1226,9 @@ StructuredAssetDependencyIndex StructuredAssetDependencyIndex::build(
             for (const auto& assignment : registered->textures) {
                 if (!static_package_texture(assignment.source))
                     continue;
-                const auto texture = material_texture_request(
-                    material.role, assignment.sampler, assignment.source, assignment.filtering);
+                const auto texture =
+                    material_texture_request(material.role, assignment.sampler, assignment.source,
+                                             assignment.filtering, assignment.color_space);
                 dependencies.add({.request = texture,
                                   .cache_key = make_texture_cache_key(texture, source_generation)});
             }
@@ -1651,31 +1686,20 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
             // realization details such as alpha coverage and owner visibility.
             const auto append_application = [&](const core::compiled::MaterialApplication& material,
                                                 bool authored) {
-                const auto* definition =
-                    m_index.m_impl->package->resources().find_material(material.material);
-                if (definition && definition->role == ShaderRole::Engine3D)
-                    for (const auto& override : material.textures) {
-                        const auto* image = m_index.m_impl->find_asset(override.source);
-                        if (!image || !image->sampling)
-                            continue;
-                        const auto typed = material_texture_override_request(
-                            *definition, override.name, logical_project_path(image->path));
-                        current.add({.request = typed,
-                                     .cache_key = make_texture_cache_key(
-                                         typed, m_index.m_impl->source_generation)});
-                    }
                 if (graph && authored) {
                     demand.insert(material.material);
-                    for (const auto& texture : material.textures)
+                    for (const auto& texture : material.textures) {
                         demand.insert(texture.source);
+                        m_index.m_impl->append_material_texture_realization(
+                            current, material.material, texture.name, texture.source);
+                    }
                     return;
                 }
                 m_index.m_impl->append_material(current, material.material, current_diagnostics,
                                                 "mounted Stage Material");
-                for (const auto& texture : material.textures)
-                    m_index.m_impl->append_asset(
-                        current, texture.source, core::compiled::AssetKind::Image,
-                        current_diagnostics, "mounted Stage Material texture");
+                m_index.m_impl->append_material_textures(current, material.material,
+                                                         material.textures, current_diagnostics,
+                                                         "mounted Stage Material texture");
             };
             for (const auto& stage : snapshot->stages->stages) {
                 const bool authored =
@@ -1727,6 +1751,12 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                 }
                         } else if (const auto* region =
                                        std::get_if<core::InputRegion>(&attachment)) {
+                            if (const auto* highlight =
+                                    std::get_if<core::compiled::MaterialHotspotHighlight>(
+                                        &region->highlight))
+                                m_index.m_impl->append_material_textures(
+                                    current, highlight->material, highlight->material_textures,
+                                    current_diagnostics, "mounted Input Region highlight texture");
                             if (region->admits_input && region->alpha_mask &&
                                 !region->sample_visual_alpha)
                                 m_index.m_impl->append_asset(
@@ -1801,10 +1831,9 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                 continue;
             m_index.m_impl->append_material(current, effect.material, current_diagnostics,
                                             "current postprocess effect");
-            for (const auto& texture : effect.material_textures)
-                m_index.m_impl->append_asset(current, texture.source,
-                                             core::compiled::AssetKind::Image, current_diagnostics,
-                                             "current postprocess Material texture");
+            m_index.m_impl->append_material_textures(current, effect.material,
+                                                     effect.material_textures, current_diagnostics,
+                                                     "current postprocess Material texture");
         }
         for (const auto& audio : snapshot->desired_audio)
             m_index.m_impl->append_audio(current, audio.asset, audio.purpose, current_diagnostics,

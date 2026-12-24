@@ -48,6 +48,7 @@ snap_rmlui_submission_translation(Rml::Vector2f translation,
 struct RmlUiResolvedMaterialTexture {
     std::string source;
     MaterialTextureSampler filtering = MaterialTextureSampler::ClampLinear;
+    TextureColorSpace color_space = TextureColorSpace::Linear;
     bool operator==(const RmlUiResolvedMaterialTexture&) const = default;
 };
 

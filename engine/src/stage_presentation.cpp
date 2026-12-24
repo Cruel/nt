@@ -3829,8 +3829,13 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
         auto command = commands[index];
         command.material = resources.material;
         command.material_texture_overrides.clear();
-        for (const auto& texture : definition.material_texture_overrides)
-            command.material_texture_overrides.push_back({texture.name, texture.source});
+        for (const auto& texture : definition.material_texture_overrides) {
+            const auto sampler = resources.texture_samplers.find(texture.name);
+            command.material_texture_overrides.push_back(
+                {texture.name, texture.source,
+                 sampler != resources.texture_samplers.end() ? std::optional{sampler->second}
+                                                             : std::nullopt});
+        }
         command.material_uniform_overrides.clear();
         for (const auto& parameter : definition.material_parameters) {
             std::optional<ShaderUniformValue> value;

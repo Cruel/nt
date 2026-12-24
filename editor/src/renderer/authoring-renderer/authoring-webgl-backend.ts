@@ -1,4 +1,5 @@
 import { materialContractRegistry } from '../../shared/project-schema/material-contract-registry.generated';
+import type { EffectiveMaterialTexture } from '../../shared/project-schema/authoring-materials';
 import type {
   AuthoringWebGlBackend,
   AuthoringWebGlBackendFactory,
@@ -45,6 +46,18 @@ void main() {
   float alpha = sampled.a * u_tint.a;
   fragColor = vec4(sampled.rgb * u_tint.rgb * u_tint.a, alpha);
 }`;
+
+/** Mirrors `premultiplied_texture_stages`: one bit per compiled stage, four per component. */
+export function premultipliedTextureStages(
+  textures: Record<string, Pick<EffectiveMaterialTexture, 'alphaInterpretation'>>,
+  samplers: Record<string, { stage: number }>,
+): [number, number, number, number] {
+  const stages: [number, number, number, number] = [0, 0, 0, 0];
+  for (const [name, { stage }] of Object.entries(samplers))
+    if (textures[name]?.alphaInterpretation === 'premultiplied' && stage < 16)
+      stages[Math.floor(stage / 4)]! += 2 ** (stage % 4);
+  return stages;
+}
 
 const identityMatrix = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
@@ -391,7 +404,13 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
         policy?.filter ?? 'linear',
         textureResource.sampling,
       );
-      const texture = this.textureFor(textureResource, filtering, true);
+      // Author textures upload their stored bytes, exactly as the runtime does.
+      const texture = this.textureFor(
+        textureResource,
+        filtering,
+        false,
+        policy?.colorSpace === 'srgb',
+      );
       if (!texture) continue;
       gl.activeTexture(gl.TEXTURE0 + textureUnit);
       gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -403,6 +422,18 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
     const reflectedUniforms = resource.derivedInterface?.uniforms ?? {};
     const reflectedNames = new Set(Object.keys(reflectedUniforms));
     for (const [name, declaration] of Object.entries(reflectedUniforms)) {
+      if (declaration.binding === 'engine.premultiplied_textures') {
+        setUniformValue(
+          gl,
+          program,
+          name,
+          premultipliedTextureStages(
+            resource.resolved.textures,
+            resource.derivedInterface?.samplers ?? {},
+          ),
+        );
+        continue;
+      }
       if (declaration.binding) {
         if (
           draw.semanticInputs &&
@@ -582,9 +613,10 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
     resource: AuthoringWebGlTextureResource,
     filtering: TextureSampling,
     premultiplyAlpha: boolean,
+    srgb = false,
   ) {
     const fallbackKey = resource.fallbackColor?.join(',') ?? 'checker';
-    const cacheKey = `${resource.key}:${filtering}:${premultiplyAlpha ? 'premultiplied' : 'straight'}:${fallbackKey}`;
+    const cacheKey = `${resource.key}:${filtering}:${premultiplyAlpha ? 'premultiplied' : 'straight'}:${srgb ? 'srgb' : 'linear'}:${fallbackKey}`;
     const existing = this.textureCache.get(cacheKey);
     if (existing) return existing;
     const gl = this.gl;
@@ -626,7 +658,14 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
         }
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, size, size, 0, gl.RED, gl.UNSIGNED_BYTE, pixels);
     } else if (resource.image) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, resource.image);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        srgb ? gl.SRGB8_ALPHA8 : gl.RGBA,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        resource.image,
+      );
     } else {
       const fallback = resource.fallbackColor
         ? resource.fallbackColor.map((channel) =>
@@ -638,7 +677,17 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
         : new Uint8Array([
             255, 255, 255, 255, 170, 170, 170, 255, 170, 170, 170, 255, 255, 255, 255, 255,
           ]);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 2, 2, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        srgb ? gl.SRGB8_ALPHA8 : gl.RGBA,
+        2,
+        2,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        pixels,
+      );
     }
     this.textureCache.set(cacheKey, texture);
     return texture;

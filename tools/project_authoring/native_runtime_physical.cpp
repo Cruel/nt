@@ -744,6 +744,8 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
                 {{"address", texture.at("address")}, {"filter", texture.at("filter")}});
             if (texture.contains("source")) {
                 const auto& source = texture.at("source");
+                entry["colorSpace"] = texture.at("colorSpace");
+                entry["alphaInterpretation"] = texture.at("alphaInterpretation");
                 if (source.contains("$ref")) {
                     const auto id = source.at("$ref").at("id").as<std::string>();
                     if (!project.at("assets").contains(id))

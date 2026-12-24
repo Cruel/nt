@@ -32,6 +32,7 @@ import {
   materialDataWithBase,
   materialTextureAddressValues,
   materialTextureFilterValues,
+  materialTextureInterpretationPolicy,
   parseMaterialData,
   resolvedMaterialUsesCustomShader,
   resolveMaterialData,
@@ -1034,12 +1035,15 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
                 const rendererBound =
                   declaration.binding != null || rendererOwnedSamplerNames.has(name);
                 const provenance = effective?.provenance[`textures.${name}`];
+                const interpretation = effective
+                  ? materialTextureInterpretationPolicy(effective.role, name)
+                  : { colorSpaces: [], alphas: [] };
                 const source = local?.source ?? current?.source;
                 const refId = source && '$ref' in source ? source.$ref.id : null;
                 return (
                   <div
                     key={name}
-                    className="grid items-center gap-1.5 rounded border p-1.5 @3xl:grid-cols-[140px_minmax(180px,1fr)_100px_100px_auto]"
+                    className="grid items-center gap-1.5 rounded border p-1.5 @3xl:grid-cols-[120px_minmax(120px,1fr)_84px_84px_84px_116px_auto]"
                   >
                     <div>
                       <div className="font-mono text-xs">{name}</div>
@@ -1139,6 +1143,67 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
                         {materialTextureFilterValues.map((filter) => (
                           <SelectItem key={filter} value={filter}>
                             {filter}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Select
+                      items={interpretation.colorSpaces.map((value) => ({
+                        value,
+                        label: t(`materialEditor.colorSpaces.${value}`),
+                      }))}
+                      value={local?.colorSpace ?? current?.colorSpace ?? 'linear'}
+                      disabled={rendererBound || interpretation.colorSpaces.length < 2}
+                      onValueChange={(colorSpace) =>
+                        setTexture(name, {
+                          ...local,
+                          colorSpace: colorSpace as MaterialTextureData['colorSpace'],
+                        })
+                      }
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        className="w-full min-w-0"
+                        aria-label={t('materialEditor.textureColorSpace', { name })}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent align="start">
+                        {interpretation.colorSpaces.map((value) => (
+                          <SelectItem key={value} value={value}>
+                            {t(`materialEditor.colorSpaces.${value}`)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Select
+                      items={interpretation.alphas.map((value) => ({
+                        value,
+                        label: t(`materialEditor.alphaInterpretations.${value}`),
+                      }))}
+                      value={
+                        local?.alphaInterpretation ?? current?.alphaInterpretation ?? 'straight'
+                      }
+                      disabled={rendererBound || interpretation.alphas.length < 2}
+                      onValueChange={(alphaInterpretation) =>
+                        setTexture(name, {
+                          ...local,
+                          alphaInterpretation:
+                            alphaInterpretation as MaterialTextureData['alphaInterpretation'],
+                        })
+                      }
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        className="w-full min-w-0"
+                        aria-label={t('materialEditor.textureAlpha', { name })}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent align="start">
+                        {interpretation.alphas.map((value) => (
+                          <SelectItem key={value} value={value}>
+                            {t(`materialEditor.alphaInterpretations.${value}`)}
                           </SelectItem>
                         ))}
                       </SelectContent>

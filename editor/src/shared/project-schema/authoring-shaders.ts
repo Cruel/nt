@@ -29,6 +29,7 @@ export const shaderInputBindingValues = [
   'engine.pointer_position',
   'engine.pointer_valid',
   'rmlui.media_query_resolution',
+  'engine.premultiplied_textures',
   'engine.hotspot_bounds',
   'engine.hotspot_hovered',
   'engine.hotspot_pressed',

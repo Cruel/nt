@@ -6,6 +6,32 @@ vec4 noveltea_premultiply_alpha(vec4 straight_rgba)
     return vec4(straight_rgba.rgb * straight_rgba.a, straight_rgba.a);
 }
 
+vec4 noveltea_unpremultiply_alpha(vec4 premultiplied_rgba)
+{
+    if (premultiplied_rgba.a <= 0.000001)
+        return vec4_splat(0.0);
+    return vec4(premultiplied_rgba.rgb / premultiplied_rgba.a, premultiplied_rgba.a);
+}
+
+// `premultiplied_textures` is the renderer's `engine.premultiplied_textures` input.
+// Returns 1.0 when the Material declares the texture at `stage` premultiplied.
+float noveltea_texture_is_premultiplied(vec4 premultiplied_textures, float stage)
+{
+    float component = floor(stage * 0.25);
+    vec4 selected = vec4_splat(1.0) -
+        min(abs(vec4(0.0, 1.0, 2.0, 3.0) - vec4_splat(component)), vec4_splat(1.0));
+    float bits = dot(premultiplied_textures, selected);
+    float half_bits = bits / exp2(stage - component * 4.0 + 1.0);
+    return step(0.499, fract(half_bits + 0.001));
+}
+
+// Straight RGBA for a color texel, however its stored bytes encode alpha.
+vec4 noveltea_straight_texel(vec4 texel, vec4 premultiplied_textures, float stage)
+{
+    return noveltea_texture_is_premultiplied(premultiplied_textures, stage) > 0.5
+        ? noveltea_unpremultiply_alpha(texel) : texel;
+}
+
 // A zero range denotes grayscale coverage; positive range denotes signed distance.
 float noveltea_text_coverage(float atlas_value, float sdf_range, float sample_width)
 {

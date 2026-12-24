@@ -138,7 +138,7 @@ TEST_CASE("project shader and material records parse")
         "soft_noise":{
           "display_name":"Soft Noise",
           "interface_contract":"noveltea.material-preset:rmlui-decorator:1",
-          "interface_fingerprint":"sha256:13861c8862bc8406cc2a3575a6a81e504c8f85943b9fcb5f9b4de8bf075245f8",
+          "interface_fingerprint":"sha256:37a8c2c7376e6990f8eea88cb53906c7bad9fd470f8c062ffafbcda96362a98e",
           "stages":{
             "fragment":{
               "source":"project:/shaders/ui/soft_noise.fs.sc",
@@ -171,12 +171,12 @@ TEST_CASE("project shader and material records parse")
           "role":"rmlui-decorator",
           "shader":"soft_noise",
           "uniforms":{"u_amount":0.5,"u_tint":{"r":1.0,"g":1.0,"b":1.0,"a":1.0}},
-          "textures":{"s_noise":{"source":"project:/textures/noise.png","address":"clamp","filter":"linear"}}
+          "textures":{"s_noise":{"source":"project:/textures/noise.png","address":"clamp","filter":"linear","colorSpace":"linear","alphaInterpretation":"straight"}}
         },
         "world/water":{
           "role":"engine-2d",
           "shader":"soft_noise",
-          "textures":{"s_noise":{"source":"project:/textures/water-noise.png","address":"clamp","filter":"linear"}}
+          "textures":{"s_noise":{"source":"project:/textures/water-noise.png","address":"clamp","filter":"linear","colorSpace":"linear","alphaInterpretation":"straight"}}
         }
       }
     })json");
@@ -239,7 +239,7 @@ TEST_CASE("Engine2D renderer sampler accepts source-less independent policy")
       "shaders":{
         "fx":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9",
+          "interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_texColor":{"type":"texture2d","stage":0,"binding":null}},
           "roles":["engine-2d"],
@@ -267,6 +267,75 @@ TEST_CASE("Engine2D renderer sampler accepts source-less independent policy")
     CHECK_FALSE(material->textures[0].inherit_filter);
 }
 
+namespace {
+noveltea::ShaderMaterialProjectParseResult
+parse_texture_slot(std::string_view role, std::string_view sampler, std::string_view texture)
+{
+    auto document = jsoncons::json::parse(R"json({
+      "schema":"noveltea.shader-materials",
+      "shaders":{"fx":{"stages":{"fragment":{"source":"project:/ok.fs.sc"}},"role_bindings":{}}},
+      "materials":{"panel":{"shader":"fx"}}
+    })json");
+    auto& shader = document["shaders"]["fx"];
+    const auto* preset = noveltea::material_preset_contract(
+        role == "engine-3d" ? "engine-3d-pbr" : std::string_view{role});
+    REQUIRE(preset != nullptr);
+    shader["interface_contract"] = std::string(preset->contract_identity);
+    shader["interface_fingerprint"] = std::string(preset->contract_fingerprint);
+    shader["roles"] = jsoncons::json::array({std::string(role)});
+    shader["samplers"][std::string(sampler)] =
+        jsoncons::json::parse(R"({"type":"texture2d","stage":5,"binding":null})");
+    document["materials"]["panel"]["role"] = std::string(role);
+    document["materials"]["panel"]["textures"][std::string(sampler)] =
+        jsoncons::json::parse(texture);
+    return noveltea::parse_shader_material_project_json(document.to_string());
+}
+} // namespace
+
+TEST_CASE("Material texture slots carry color space and alpha interpretation")
+{
+    const auto parsed =
+        parse_texture_slot("engine-2d", "s_detail",
+                           R"({"source":"project:/detail.png","address":"repeat","filter":"nearest",
+            "colorSpace":"srgb","alphaInterpretation":"premultiplied"})");
+    for (const auto& diagnostic : parsed.diagnostics)
+        INFO(diagnostic.path << ": " << diagnostic.message);
+    REQUIRE(parsed.project);
+    const auto& texture = parsed.project->materials.front().textures.front();
+    CHECK(texture.color_space == noveltea::TextureColorSpace::Srgb);
+    CHECK(texture.alpha == noveltea::TextureAlphaInterpretation::Premultiplied);
+    CHECK(texture.filtering == noveltea::MaterialTextureSampler::RepeatNearest);
+}
+
+TEST_CASE("Incompatible Material texture interpretations are rejected with their field")
+{
+    const auto rejects = [](std::string_view role, std::string_view sampler,
+                            std::string_view texture, std::string_view field) {
+        const auto parsed = parse_texture_slot(role, sampler, texture);
+        INFO(role << " " << sampler << " " << texture);
+        CHECK_FALSE(parsed.ok());
+        CHECK(std::ranges::any_of(parsed.diagnostics, [&](const auto& diagnostic) {
+            return diagnostic.path.ends_with("/" + std::string(field));
+        }));
+    };
+    rejects("engine-2d", "s_detail",
+            R"({"source":"project:/a.png","address":"clamp","filter":"linear"})", "colorSpace");
+    rejects("engine-2d", "s_detail",
+            R"({"source":"project:/a.png","address":"clamp","filter":"linear",
+                "colorSpace":"gamma","alphaInterpretation":"straight"})",
+            "colorSpace");
+    rejects("engine-2d", "s_texColor",
+            R"({"address":"clamp","filter":"linear","colorSpace":"srgb"})", "colorSpace");
+    rejects("engine-3d", "s_normal",
+            R"({"source":"project:/a.png","address":"clamp","filter":"linear",
+                "colorSpace":"srgb","alphaInterpretation":"straight"})",
+            "colorSpace");
+    rejects("engine-3d", "s_detail",
+            R"({"source":"project:/a.png","address":"clamp","filter":"linear",
+                "colorSpace":"linear","alphaInterpretation":"premultiplied"})",
+            "alphaInterpretation");
+}
+
 TEST_CASE("retired Material blend and draw-texture compatibility shapes are rejected")
 {
     const auto authored_blend = noveltea::parse_shader_material_project_json(R"json({
@@ -291,7 +360,7 @@ TEST_CASE("retired Material blend and draw-texture compatibility shapes are reje
         }
       },
       "materials":{
-        "bad":{"role":"engine-2d","shader":"fx","textures":{"s_noise":{"source":"$draw.texture","address":"clamp","filter":"linear"}}}
+        "bad":{"role":"engine-2d","shader":"fx","textures":{"s_noise":{"source":"$draw.texture","address":"clamp","filter":"linear","colorSpace":"linear","alphaInterpretation":"straight"}}}
       }
     })json");
     CHECK(has_code(draw_texture_alias, MaterialDiagnosticCode::InvalidTextureSource));
@@ -376,7 +445,7 @@ TEST_CASE("role bindings parse")
       "shaders":{
         "soft_noise":{
           "interface_contract":"noveltea.material-preset:rmlui-decorator:1",
-          "interface_fingerprint":"sha256:13861c8862bc8406cc2a3575a6a81e504c8f85943b9fcb5f9b4de8bf075245f8",
+          "interface_fingerprint":"sha256:37a8c2c7376e6990f8eea88cb53906c7bad9fd470f8c062ffafbcda96362a98e",
           "stages":{"fragment":{"source":"project:/shaders/ui/soft_noise.fs.sc"}},
           "roles":["rmlui-decorator","engine-2d"],
           "role_bindings":{
@@ -593,7 +662,7 @@ TEST_CASE("material validation reports refs values and roles")
       "shaders":{
         "soft_noise":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9",
+          "interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_noise":{"type":"texture2d","stage":3,"binding":null}},
           "roles":["engine-2d"],
@@ -601,7 +670,7 @@ TEST_CASE("material validation reports refs values and roles")
         }
       },
       "materials":{
-        "bad":{"role":"engine-2d","shader":"soft_noise","textures":{"s_noise":{"source":"project://bad.png","address":"clamp","filter":"linear"}}}
+        "bad":{"role":"engine-2d","shader":"soft_noise","textures":{"s_noise":{"source":"project://bad.png","address":"clamp","filter":"linear","colorSpace":"linear","alphaInterpretation":"straight"}}}
       }
     })json"),
                    MaterialDiagnosticCode::InvalidTextureSource));
@@ -610,7 +679,7 @@ TEST_CASE("material validation reports refs values and roles")
       "shaders":{
         "soft_noise":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9",
+          "interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_noise":{"type":"texture2d","stage":3,"binding":null}},
           "roles":["engine-2d"],
@@ -621,7 +690,7 @@ TEST_CASE("material validation reports refs values and roles")
         "bad":{
           "role":"engine-2d",
           "shader":"soft_noise",
-          "textures":{"s_missing":{"source":"project:/textures/noise.png","address":"clamp","filter":"linear"}}
+          "textures":{"s_missing":{"source":"project:/textures/noise.png","address":"clamp","filter":"linear","colorSpace":"linear","alphaInterpretation":"straight"}}
         }
       }
     })json"),
@@ -677,7 +746,7 @@ TEST_CASE("postprocess scope belongs to the effect occurrence and source texture
       "shaders":{
         "fx":{
           "interface_contract":"noveltea.material-preset:postprocess-tint:1",
-          "interface_fingerprint":"sha256:be4687257959764c5f1eaac0b101615349c727a9671bd515c75dd8d923accdf3",
+          "interface_fingerprint":"sha256:ce60650020e025de9f92f131f05782eeba1c2f9754d9132009cc2f8d9e98a875",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_texColor":{"type":"texture2d","stage":0,"binding":null}},
           "roles":["postprocess"],
@@ -712,7 +781,7 @@ TEST_CASE("postprocess scope belongs to the effect occurrence and source texture
       "shaders":{
         "fx":{
           "interface_contract":"noveltea.material-preset:postprocess-tint:1",
-          "interface_fingerprint":"sha256:be4687257959764c5f1eaac0b101615349c727a9671bd515c75dd8d923accdf3",
+          "interface_fingerprint":"sha256:ce60650020e025de9f92f131f05782eeba1c2f9754d9132009cc2f8d9e98a875",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_texColor":{"type":"texture2d","stage":0,"binding":null}},
           "roles":["postprocess"],
@@ -723,7 +792,7 @@ TEST_CASE("postprocess scope belongs to the effect occurrence and source texture
         "bad":{
           "role":"postprocess",
           "shader":"fx",
-          "textures":{"s_texColor":{"source":"project:/textures/source.png","address":"clamp","filter":"linear"}}
+          "textures":{"s_texColor":{"source":"project:/textures/source.png","address":"clamp","filter":"linear","colorSpace":"linear","alphaInterpretation":"straight"}}
         }
       }
     })json"),
@@ -792,7 +861,7 @@ TEST_CASE("RmlUi decorator renderer texture cannot be authored")
       "shaders":{
         "ui/decorator":{
           "interface_contract":"noveltea.material-preset:rmlui-decorator:1",
-          "interface_fingerprint":"sha256:13861c8862bc8406cc2a3575a6a81e504c8f85943b9fcb5f9b4de8bf075245f8",
+          "interface_fingerprint":"sha256:37a8c2c7376e6990f8eea88cb53906c7bad9fd470f8c062ffafbcda96362a98e",
           "stages":{"fragment":{"source":"project:/decorator.fs.sc"}},
           "samplers":{"s_texColor":{"type":"texture2d","stage":0,"binding":null}},
           "roles":["rmlui-decorator"],
@@ -803,7 +872,7 @@ TEST_CASE("RmlUi decorator renderer texture cannot be authored")
         "ui/panel":{
           "role":"rmlui-decorator",
           "shader":"ui/decorator",
-          "textures":{"s_texColor":{"source":"project:/textures/panel.png","address":"clamp","filter":"linear"}}
+          "textures":{"s_texColor":{"source":"project:/textures/panel.png","address":"clamp","filter":"linear","colorSpace":"linear","alphaInterpretation":"straight"}}
         }
       }
     })json");
@@ -946,7 +1015,7 @@ TEST_CASE("packaged shader contract fingerprints must match the runtime registry
         "quad":{
           "display_name":"Quad",
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9",
+          "interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de",
           "stages":{},
           "uniforms":{},
           "samplers":{},
@@ -975,7 +1044,7 @@ TEST_CASE("packaged shader contract fingerprints must match the runtime registry
     CHECK(has_code(empty_fingerprint, MaterialDiagnosticCode::MissingRequiredField));
 
     document["shaders"]["quad"]["interface_fingerprint"] =
-        "sha256:49111ad3e9c928953f510a57100419f761118d42f65bafe1786d56a858ae74b9";
+        "sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de";
     document["shaders"]["quad"]["interface_contract"] = "";
     const auto empty_contract =
         noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(document));
@@ -1118,7 +1187,7 @@ TEST_CASE("material documents reject authored sources for contract-owned hotspot
       "shaders":{
         "hotspot/test":{
           "interface_contract":"noveltea.material-preset:hotspot-overlay-alpha:1",
-          "interface_fingerprint":"sha256:7379c072c2c57ad0d5f3bab480bf6487600acdc80d0ea9e4a3b29c900d5adc1f",
+          "interface_fingerprint":"sha256:7c171e541dbad21afd516d21d0028999ebf0c58e13ffd534fcdc880316ca2513",
           "stages":{"fragment":{"source":"project:/hotspot.fs.sc"}},
           "samplers":{"s_hotspotImage":{"type":"texture2d","stage":0,"binding":null}},
           "roles":["hotspot-overlay"],
@@ -1129,7 +1198,7 @@ TEST_CASE("material documents reject authored sources for contract-owned hotspot
         "hotspot/test":{
           "role":"hotspot-overlay",
           "shader":"hotspot/test",
-          "textures":{"s_hotspotImage":{"source":"project:/image.png","address":"clamp","filter":"inherit"}}
+          "textures":{"s_hotspotImage":{"source":"project:/image.png","address":"clamp","filter":"inherit","colorSpace":"linear","alphaInterpretation":"straight"}}
         }
       }
     })json");

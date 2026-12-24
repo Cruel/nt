@@ -1590,6 +1590,67 @@ TEST_CASE("Prepared Model upload creates shared immutable bgfx handles", "[model
     shutdown(executor);
 }
 
+TEST_CASE("Material slots share one upload unless the texture data differs", "[material-texture]")
+{
+    bgfx::Init init;
+    init.type = bgfx::RendererType::Noop;
+    init.swapChain.width = 0;
+    init.swapChain.height = 0;
+    REQUIRE(bgfx::init(init));
+    struct ShutdownBgfx {
+        ~ShutdownBgfx() { bgfx::shutdown(); }
+    } bgfx_scope;
+    jobs::InlineJobExecutor executor;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(generous_budget());
+    auto probe = std::make_shared<PreparationProbe>();
+    probe->owner_thread = std::this_thread::get_id();
+    {
+        assets::AssetManager manager;
+        manager.mount("project", std::make_shared<RecordingAssetSource>(
+                                     "textures/packed.png", compressible_32_pixel_png(), probe));
+        bgfx_backend::BgfxTypedAssetLoader loader(manager);
+        manager.bind_texture_loader(&loader);
+        REQUIRE(manager.configure_async_requests(executor, residency));
+        const auto acquire = [&](MaterialTextureSampler sampler, TextureColorSpace color_space) {
+            auto result =
+                manager.request_texture(assets::material_texture_request(
+                                            ShaderRole::Engine2D, "s_packed",
+                                            "project:/textures/packed.png", sampler, color_space),
+                                        assets::AssetRequestReason::Demand);
+            REQUIRE(result);
+            auto handle = std::move(result).value();
+            REQUIRE(drive_until(
+                executor, [&] { return handle.state() == assets::AssetRequestState::Ready; }));
+            auto lease = std::move(handle).take_ready();
+            REQUIRE(lease);
+            return std::move(*lease);
+        };
+        const auto gpu_bytes = [&] { return residency->accounting_on_owner().current.gpu_bytes; };
+        constexpr std::uint64_t base = 32 * 32 * 4;
+        constexpr std::uint64_t mipmapped = 5460;
+
+        const auto repeat =
+            acquire(MaterialTextureSampler::RepeatLinear, TextureColorSpace::Linear);
+        const auto clamp = acquire(MaterialTextureSampler::ClampLinear, TextureColorSpace::Linear);
+        CHECK(repeat->handle == clamp->handle);
+        // A later sprite must not inherit the address mode of the first Material.
+        CHECK(clamp->sampler == MaterialTextureSampler::ClampLinear);
+        CHECK(gpu_bytes() == mipmapped);
+
+        const auto srgb = acquire(MaterialTextureSampler::ClampLinear, TextureColorSpace::Srgb);
+        CHECK(srgb->handle != clamp->handle);
+        CHECK(gpu_bytes() == 2 * mipmapped);
+        CHECK(acquire(MaterialTextureSampler::RepeatLinear, TextureColorSpace::Srgb)->handle ==
+              srgb->handle);
+
+        const auto nearest =
+            acquire(MaterialTextureSampler::RepeatNearest, TextureColorSpace::Linear);
+        CHECK(nearest->mip_count == 1);
+        CHECK(gpu_bytes() == 2 * mipmapped + base);
+    }
+    shutdown(executor);
+}
+
 TEST_CASE("Model texture leases share identical sampling and separate incompatible slots",
           "[model]")
 {

@@ -323,6 +323,25 @@ describe('focused Material editor', () => {
     ).toMatchObject({ editorType: 'engine-shader-source' });
   });
 
+  it('offers only the interpretations a built-in 3D slot permits', () => {
+    const project = createAuthoringProject();
+    project.materials.mesh = {
+      id: 'mesh',
+      label: 'Mesh',
+      data: defaultMaterialData('Mesh', 'engine-3d-pbr'),
+    };
+    useProjectStore.getState().loadUnsavedProjectDocument(project);
+
+    render(<MaterialEditor tab={materialTab('mesh')} />);
+
+    const colorSpace = screen.getByRole('combobox', { name: 'Color space of s_baseColor' });
+    expect(colorSpace).toHaveTextContent('sRGB');
+    expect(colorSpace).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Color space of s_normal' })).toHaveTextContent(
+      'Linear',
+    );
+  });
+
   it('shows the renderer-owned Engine2D draw texture as a read-only Renderer Input with policy controls', () => {
     const project = createAuthoringProject();
     project.materials.panel = {

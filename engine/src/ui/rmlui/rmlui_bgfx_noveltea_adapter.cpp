@@ -129,16 +129,6 @@ find_contract_sampler(const MaterialRoleContract& contract, std::string_view nam
     return value.size() >= prefix.size() && value.substr(0, prefix.size()) == prefix;
 }
 
-void premultiply_rgba(std::vector<std::uint8_t>& rgba)
-{
-    for (std::size_t i = 0; i + 3 < rgba.size(); i += 4) {
-        const std::uint32_t alpha = rgba[i + 3];
-        rgba[i + 0] = static_cast<std::uint8_t>((std::uint32_t(rgba[i + 0]) * alpha + 127u) / 255u);
-        rgba[i + 1] = static_cast<std::uint8_t>((std::uint32_t(rgba[i + 1]) * alpha + 127u) / 255u);
-        rgba[i + 2] = static_cast<std::uint8_t>((std::uint32_t(rgba[i + 2]) * alpha + 127u) / 255u);
-    }
-}
-
 void log_program_diagnostic(std::string_view prefix, const ShaderProgramDiagnostic& diagnostic)
 {
     std::fprintf(stderr, "[rmlui] %.*s: %s: %s\n", int(prefix.size()), prefix.data(),
@@ -149,6 +139,7 @@ struct RmlUiDecoratorStandardInputs {
     AxisScale reference_to_world_raster_scale{1.0f, 1.0f};
     AxisScale context_logical_to_raster_scale{1.0f, 1.0f};
     float media_query_resolution = 1.0f;
+    std::array<float, 4> premultiplied_textures{};
     Vec2 viewport_pixel_dimensions{};
 };
 
@@ -172,6 +163,7 @@ bound_uniform_value(const ShaderUniformDeclaration& uniform,
             standard_inputs.context_logical_to_raster_scale.y};
         inputs.rmlui_media_query_resolution = standard_inputs.media_query_resolution;
         inputs.viewport_pixel_dimensions = standard_inputs.viewport_pixel_dimensions;
+        inputs.premultiplied_textures = standard_inputs.premultiplied_textures;
         return bgfx_backend::pack_shader_standard_input(*uniform.binding, inputs);
     }
 
@@ -228,7 +220,8 @@ resolve_rmlui_material_texture(const MaterialTextureAssignment* assignment,
         return std::nullopt;
     return RmlUiResolvedMaterialTexture{
         occurrence != nullptr ? occurrence->source : assignment->source,
-        assignment != nullptr ? assignment->filtering : MaterialTextureSampler::ClampLinear};
+        assignment != nullptr ? assignment->filtering : MaterialTextureSampler::ClampLinear,
+        assignment != nullptr ? assignment->color_space : TextureColorSpace::Linear};
 }
 
 double RmlUiMaterialOccurrenceEpochs::elapsed(std::string_view scope,
@@ -476,6 +469,9 @@ struct BgfxRenderInterface::Adapter final : rmlui_bgfx::ShaderProvider,
             }
         }
 
+        auto draw_inputs = standard_inputs;
+        draw_inputs.premultiplied_textures =
+            bgfx_backend::premultiplied_texture_stages(*material, resolved.program->samplers);
         for (const auto& uniform : resolved.program->uniforms) {
             const MaterialUniformAssignment* assignment =
                 find_uniform_assignment(*material, uniform.name);
@@ -520,7 +516,7 @@ struct BgfxRenderInterface::Adapter final : rmlui_bgfx::ShaderProvider,
             }
             const std::array<float, 4> value = bound_uniform_value(
                 uniform, assignment, occurrence_value ? &*occurrence_value : nullptr, context,
-                standard_inputs);
+                draw_inputs);
             bgfx::setUniform(uniform_handle(uniform.name), value.data());
         }
 
@@ -562,9 +558,8 @@ struct BgfxRenderInterface::Adapter final : rmlui_bgfx::ShaderProvider,
                       "' has no texture source");
                 return false;
             }
-            const MaterialTextureAssignment texture_assignment{sampler.name, effective->source,
-                                                               effective->filtering};
-            const bgfx::TextureHandle texture = texture_for_assignment(texture_assignment, context);
+            const bgfx::TextureHandle texture =
+                texture_for_source(effective->source, effective->color_space, context);
             if (!bgfx::isValid(texture)) {
                 error("RmlUi decorator Material sampler '" + sampler.name +
                       "' texture is unavailable");
@@ -617,32 +612,32 @@ struct BgfxRenderInterface::Adapter final : rmlui_bgfx::ShaderProvider,
     }
 
     bgfx::TextureHandle
-    texture_for_assignment(const MaterialTextureAssignment& assignment,
-                           const rmlui_bgfx::RmlUiMaterialShaderDrawContext& context)
+    texture_for_source(const std::string& source, TextureColorSpace color_space,
+                       const rmlui_bgfx::RmlUiMaterialShaderDrawContext& context)
     {
-        if (!starts_with(assignment.source, "project:/") &&
-            !starts_with(assignment.source, "system:/")) {
+        if (!starts_with(source, "project:/") && !starts_with(source, "system:/")) {
             std::fprintf(stderr, "[rmlui] unsupported material texture source '%s'\n",
-                         assignment.source.c_str());
+                         source.c_str());
             return context.white_texture;
         }
 
-        const std::string key =
-            assignment.source + "|" + std::string(to_string(assignment.filtering));
+        // Each draw supplies its own sampler flags, so they do not split the upload.
+        const bool srgb = color_space == TextureColorSpace::Srgb;
+        const std::string key = source + (srgb ? "|srgb" : "|linear");
         if (const auto found = textures.find(key); found != textures.end())
             return found->second;
 
         rmlui_bgfx::LoadedTexture loaded;
         std::string error_message;
-        if (!load_rgba8(assignment.source.c_str(), loaded, &error_message)) {
+        if (!load_rgba8(source.c_str(), loaded, &error_message)) {
             std::fprintf(stderr, "[rmlui] material texture load failed: %s\n",
                          error_message.c_str());
             return context.white_texture;
         }
-        premultiply_rgba(loaded.rgba8);
         const bgfx::TextureHandle texture = bgfx::createTexture2D(
             uint16_t(loaded.width), uint16_t(loaded.height), false, 1, bgfx::TextureFormat::RGBA8,
-            bgfx_backend::bgfx_sampler_flags(assignment.filtering),
+            bgfx_backend::bgfx_sampler_flags(MaterialTextureSampler::ClampLinear) |
+                (srgb ? BGFX_TEXTURE_SRGB : 0u),
             bgfx::copy(loaded.rgba8.data(), uint32_t(loaded.rgba8.size())));
         if (!bgfx::isValid(texture))
             return context.white_texture;

@@ -723,6 +723,8 @@ std::string_view to_string(ShaderInputSemantic semantic) noexcept
         return "engine.pointer_valid";
     case ShaderInputSemantic::RmlUiMediaQueryResolution:
         return "rmlui.media_query_resolution";
+    case ShaderInputSemantic::EnginePremultipliedTextures:
+        return "engine.premultiplied_textures";
     case ShaderInputSemantic::EngineHotspotBounds:
         return "engine.hotspot_bounds";
     case ShaderInputSemantic::EngineHotspotHovered:

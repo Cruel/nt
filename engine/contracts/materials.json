@@ -47,6 +47,7 @@
         ]
       },
       "standardSemanticAvailability": [
+        { "semantic": "engine.premultiplied_textures", "logicalType": "vec4" },
         { "semantic": "engine.time", "logicalType": "float" },
         { "semantic": "engine.paint_dimensions", "logicalType": "vec2" },
         { "semantic": "engine.reference_to_world_raster_scale", "logicalType": "vec2" },
@@ -99,6 +100,7 @@
         ]
       },
       "standardSemanticAvailability": [
+        { "semantic": "engine.premultiplied_textures", "logicalType": "vec4" },
         { "semantic": "engine.time", "logicalType": "float" },
         { "semantic": "engine.paint_dimensions", "logicalType": "vec2" },
         { "semantic": "engine.reference_to_world_raster_scale", "logicalType": "vec2" },
@@ -144,6 +146,7 @@
         ]
       },
       "standardSemanticAvailability": [
+        { "semantic": "engine.premultiplied_textures", "logicalType": "vec4" },
         { "semantic": "engine.time", "logicalType": "float" },
         { "semantic": "engine.paint_dimensions", "logicalType": "vec2" },
         { "semantic": "engine.context_logical_to_raster_scale", "logicalType": "vec2" },
@@ -185,6 +188,7 @@
         ]
       },
       "standardSemanticAvailability": [
+        { "semantic": "engine.premultiplied_textures", "logicalType": "vec4" },
         { "semantic": "engine.time", "logicalType": "float" },
         { "semantic": "engine.paint_dimensions", "logicalType": "vec2" },
         { "semantic": "engine.viewport_pixel_dimensions", "logicalType": "vec2" },
@@ -236,6 +240,7 @@
         ]
       },
       "standardSemanticAvailability": [
+        { "semantic": "engine.premultiplied_textures", "logicalType": "vec4" },
         { "semantic": "engine.time", "logicalType": "float" },
         { "semantic": "engine.paint_dimensions", "logicalType": "vec2" },
         { "semantic": "engine.reference_to_world_raster_scale", "logicalType": "vec2" },
@@ -325,11 +330,14 @@
             "filterPolicy": [
               "linear"
             ],
+            "colorSpacePolicy": ["linear"],
+            "alphaPolicy": ["straight"],
             "observation": "red-normalized-coverage"
           }
         ]
       },
       "standardSemanticAvailability": [
+        { "semantic": "engine.premultiplied_textures", "logicalType": "vec4" },
         {
           "semantic": "engine.transition_progress",
           "logicalType": "float"
@@ -593,6 +601,8 @@
               "nearest",
               "linear"
             ],
+            "colorSpacePolicy": ["srgb"],
+            "alphaPolicy": ["straight"],
             "observation": "rgba-color"
           },
           {
@@ -609,6 +619,8 @@
               "nearest",
               "linear"
             ],
+            "colorSpacePolicy": ["linear"],
+            "alphaPolicy": ["straight"],
             "observation": "linear-data"
           },
           {
@@ -625,6 +637,8 @@
               "nearest",
               "linear"
             ],
+            "colorSpacePolicy": ["linear"],
+            "alphaPolicy": ["straight"],
             "observation": "normal"
           },
           {
@@ -641,6 +655,8 @@
               "nearest",
               "linear"
             ],
+            "colorSpacePolicy": ["linear"],
+            "alphaPolicy": ["straight"],
             "observation": "linear-data"
           },
           {
@@ -657,6 +673,8 @@
               "nearest",
               "linear"
             ],
+            "colorSpacePolicy": ["srgb"],
+            "alphaPolicy": ["straight"],
             "observation": "rgba-color"
           },
           {
@@ -673,6 +691,8 @@
               "nearest",
               "linear"
             ],
+            "colorSpacePolicy": ["srgb"],
+            "alphaPolicy": ["straight"],
             "observation": "rgba-color"
           },
           {
@@ -689,6 +709,8 @@
               "nearest",
               "linear"
             ],
+            "colorSpacePolicy": ["linear"],
+            "alphaPolicy": ["straight"],
             "observation": "linear-data"
           },
           {
@@ -705,6 +727,8 @@
               "nearest",
               "linear"
             ],
+            "colorSpacePolicy": ["srgb"],
+            "alphaPolicy": ["straight"],
             "observation": "rgba-color"
           },
           {
@@ -721,6 +745,8 @@
               "nearest",
               "linear"
             ],
+            "colorSpacePolicy": ["srgb"],
+            "alphaPolicy": ["straight"],
             "observation": "rgba-color"
           },
           {
@@ -737,6 +763,8 @@
               "nearest",
               "linear"
             ],
+            "colorSpacePolicy": ["linear"],
+            "alphaPolicy": ["straight"],
             "observation": "linear-data"
           },
           {
@@ -753,6 +781,8 @@
               "nearest",
               "linear"
             ],
+            "colorSpacePolicy": ["linear"],
+            "alphaPolicy": ["straight"],
             "observation": "linear-data"
           },
           {

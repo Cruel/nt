@@ -374,9 +374,9 @@ void validate_shader_manifest_shape(Decoder& decoder, const jsoncons::json& root
                 textures && textures->is_object()) {
                 for (const auto& texture : textures->object_range()) {
                     if (texture.value().is_object())
-                        decoder.object(texture.value(),
-                                       Decoder::child(base + "/textures", texture.key()),
-                                       {"source", "address", "filter"});
+                        decoder.object(
+                            texture.value(), Decoder::child(base + "/textures", texture.key()),
+                            {"source", "address", "filter", "colorSpace", "alphaInterpretation"});
                 }
             }
         }
