@@ -4681,7 +4681,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                 // A blurred ancestor can spread off-screen text into view.
                 bool spreads = false;
                 for (const auto* ancestor = &node; ancestor && !spreads;) {
-                    spreads = ancestor->flatten && blurs.at(ancestor->occurrence);
+                    const auto blur = blurs.find(ancestor->occurrence);
+                    spreads = blur != blurs.end() && blur->second;
                     const auto parent = ancestor->parent
                                             ? std::ranges::find(stage.nodes, *ancestor->parent,
                                                                 &MountedStageNode::occurrence)

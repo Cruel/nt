@@ -1518,7 +1518,11 @@ std::optional<StageId> resolve_authored_world_stage(const CompiledProject& proje
                                                     const StageNodeKey& key)
 {
     auto stage_id = resolve_authored_stage(project, state, key);
-    if (stage_id && project.spatial()->stages.at(*stage_id).space != StageSpace::World3D)
+    if (!stage_id)
+        return std::nullopt;
+    const auto& stages = project.spatial()->stages;
+    const auto stage = stages.find(*stage_id);
+    if (stage == stages.end() || stage->second.space != StageSpace::World3D)
         return std::nullopt;
     return stage_id;
 }

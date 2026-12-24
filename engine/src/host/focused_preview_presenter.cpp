@@ -3191,8 +3191,9 @@ FocusedPreviewPresenter::prepare_stage_state(
         if (mount.context_slot) {
             entry.declared = core::StageMountKey{mount_owner, *mount.context_slot};
             // Siblings supply surfaces; their own viewports would cover the focused Stage.
-            if (!mounts.empty()) {
-                auto stage = document.definitions->stages.at(mount.stage);
+            const auto definition = document.definitions->stages.find(mount.stage);
+            if (!mounts.empty() && definition != document.definitions->stages.end()) {
+                auto stage = definition->second;
                 for (auto& output : stage.outputs)
                     if (auto* viewport = std::get_if<core::ViewportOutput>(&output.target))
                         viewport->visible = viewport->admits_input = false;

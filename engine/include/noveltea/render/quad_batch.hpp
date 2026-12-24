@@ -91,7 +91,6 @@ struct DeformationDraw {
     Vec2 offset{};                // Displacement now, at full strength.
     Vec2 reach{};                 // Largest displacement on each axis at any time.
     std::array<float, 3> lever{}; // From (u, v, 1) across the artwork. Strength is its square.
-    bool operator==(const DeformationDraw&) const = default;
 };
 
 struct QuadCommand {

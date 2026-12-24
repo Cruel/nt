@@ -285,7 +285,8 @@ prepare_canvas(RealizedStageOutput& realized, const core::MountedStage& stage,
             if (!surfaces)
                 return failure<void>("stage.surface_allocator_unavailable",
                                      "Flatten requires a color surface allocator");
-            const auto depth = group ? depths.at(*group) + 1 : 1;
+            const auto outer_depth = group ? depths.find(*group) : depths.end();
+            const auto depth = outer_depth == depths.end() ? 1 : outer_depth->second + 1;
             if (depth > maximum_flatten_depth)
                 return failure<void>("stage.flatten_depth_capacity",
                                      "Canvas groups can flatten at most four levels deep");
@@ -300,8 +301,10 @@ prepare_canvas(RealizedStageOutput& realized, const core::MountedStage& stage,
                                      "One output can blur at most four Canvas groups");
             // Content outside the output still spreads into it, through every blurred ancestor
             // that shares this frame.
+            const auto outer_reach =
+                group && !node.flatten_bounds ? reaches.find(*group) : reaches.end();
             const float reach =
-                range.maximum + (group && !node.flatten_bounds ? reaches.at(*group) : 0.0f);
+                range.maximum + (outer_reach == reaches.end() ? 0.0f : outer_reach->second);
             reaches.emplace(node.occurrence, node.flatten_bounds ? 0.0f : reach);
             const auto area = group_surface_area(realized.geometry, node.occurrence, reach);
             auto surface = surfaces(area);
@@ -811,7 +814,9 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
                               : frame.shared_bounds ? *frame.shared_bounds
                                                     : output.geometry.viewport;
         const Rect extent{left, top, right - left, bottom - top};
-        const Rect drawn = intersection(extent, inflated(viewport, reaches.at(group->node)));
+        const auto reach = reaches.find(group->node);
+        const Rect drawn =
+            intersection(extent, inflated(viewport, reach == reaches.end() ? 0.0f : reach->second));
         if (empty(drawn))
             continue;
         // Explicit bounds are used verbatim, so the mapping never depends on this frame's camera.

@@ -2126,7 +2126,7 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
             const auto values = pack_deformation(command);
             const auto weights = command.deformation->weighted
                                      ? bgfx::TextureHandle{command.deformation->weights.handle}
-                                     : bgfx::TextureHandle{BGFX_INVALID_HANDLE};
+                                     : bgfx::TextureHandle{bgfx::kInvalidHandle};
             if (!prepared)
                 set_deformation(values, weights);
             else {
