@@ -649,6 +649,8 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
     OWNER,
   ],
   [/^\/(?:stages|compositions)\/\*\/data\/nodes\/\*\/inputRegions(?:\/|$)/, OWNER],
+  // #907: texture interpretation changes only its owning Material.
+  [/^\/materials\/\*\/data\/textures\/\*\/(?:colorSpace|alphaInterpretation)$/, OWNER],
   // #908: Blend Modes change only the drawing of their owning Stage, Composition or Room.
   [
     /^\/(?:(?:stages|compositions)\/\*\/data|rooms\/\*\/data\/stages\/\*\/inline)\/nodes\/\*\/compositing\/blendMode$/,
@@ -1956,7 +1958,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     layouts: '6907146b',
     localization: '3cedd4cb',
     maps: '2d104694',
-    materials: '8211211e',
+    materials: '42b3dc3d',
     'motion-tracks': '66e7771e',
     prefetchHints: 'b985056c',
     profileProperties: '7610ba84',
