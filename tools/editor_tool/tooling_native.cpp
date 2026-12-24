@@ -427,11 +427,9 @@ Result<HeadlessRuntimeInput, Diagnostics> make_headless_running_game_input(
         entries.push_back(Json::object({{"path", path}, {"size", 0}}));
         files.push_back({path, 0, std::nullopt});
     };
-    for (const auto& video : prepared_media.videos) {
-        add_prepared_media(video.browser_video.path);
-        if (video.alpha_webp)
-            add_prepared_media(video.alpha_webp->path);
-    }
+    for (const auto& video : prepared_media.videos)
+        for (const auto& path : video.file_paths())
+            add_prepared_media(path);
 
     if (export_paths)
         for (const auto& path : *export_paths)
@@ -863,24 +861,16 @@ Result<void, Diagnostics> certify_compiled_export(const Json& project,
     std::set<std::string> export_paths;
     for (const auto& entry : options.file_entries)
         export_paths.insert(entry.package_path);
-    for (const auto& video : prepared_media.videos) {
-        const auto& path = video.browser_video.path;
-        if (!export_paths.contains(path))
-            return Result<void, Diagnostics>::failure(
-                {{.code = "export.missing_prepared_media",
-                  .message = "Prepared video file is absent from export inventory.",
-                  .source_path = path}});
-        if (video.alpha_webp) {
-            const auto& alpha_path = video.alpha_webp->path;
-            if (!export_paths.contains(alpha_path))
-                return Result<void, Diagnostics>::failure(
-                    {{.code = "export.missing_prepared_media",
-                      .message = "Prepared video alpha file is absent from export inventory.",
-                      .source_path = alpha_path}});
-        }
-    }
     for (const auto& entry : options.text_entries)
         export_paths.insert(entry.package_path);
+    for (const auto& video : prepared_media.videos) {
+        for (const auto& path : video.file_paths())
+            if (!export_paths.contains(path))
+                return Result<void, Diagnostics>::failure(
+                    {{.code = "export.missing_prepared_media",
+                      .message = "Prepared video file is absent from export inventory.",
+                      .source_path = path}});
+    }
     auto input = make_headless_running_game_input(
         project, std::move(shader_material_metadata), {}, options.shader_variants,
         std::move(prepared_media), &export_paths);

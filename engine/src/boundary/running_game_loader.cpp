@@ -456,17 +456,9 @@ make_loose_project_load_input(core::CompiledProject project,
     }
     // Play stages the same prepared media catalog and private video streams
     // that a packaged player would load from the ZIP inventory.
-    for (const auto& video : prepared_media.videos) {
-        add_file(video.browser_video.path);
-        if (video.alpha_webp)
-            add_file(video.alpha_webp->path);
-        if (video.mask_alpha_webp)
-            add_file(video.mask_alpha_webp->path);
-        if (video.cinematic_audio)
-            add_file(video.cinematic_audio->path);
-        for (const auto& subtitle : video.cinematic_subtitles)
-            add_file(subtitle.path);
-    }
+    for (const auto& video : prepared_media.videos)
+        for (auto& path : video.file_paths())
+            add_file(std::move(path));
     if (shader_materials) {
         std::vector<std::string> variants;
         for (const auto& shader : shader_materials->shaders) {

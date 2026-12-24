@@ -222,6 +222,20 @@ void collect_hotspot_material_ids(const CompiledProject& project,
 
 } // namespace
 
+std::vector<std::string> PreparedVideo::file_paths() const
+{
+    std::vector<std::string> paths{browser_video.path};
+    if (alpha_webp)
+        paths.push_back(alpha_webp->path);
+    if (mask_alpha_webp)
+        paths.push_back(mask_alpha_webp->path);
+    if (cinematic_audio)
+        paths.push_back(cinematic_audio->path);
+    for (const auto& subtitle : cinematic_subtitles)
+        paths.push_back(subtitle.path);
+    return paths;
+}
+
 const compiled::AssetResource*
 PreparedResourceRegistries::find_asset(const AssetId& id) const noexcept
 {
@@ -498,15 +512,8 @@ Result<void, Diagnostics> LoadedCompiledPackage::install_prepared_video(Prepared
             m_manifest.entries.push_back({path, 0, std::nullopt});
         }
     };
-    ensure_entry(video.browser_video.path);
-    if (video.alpha_webp)
-        ensure_entry(video.alpha_webp->path);
-    if (video.mask_alpha_webp)
-        ensure_entry(video.mask_alpha_webp->path);
-    if (video.cinematic_audio)
-        ensure_entry(video.cinematic_audio->path);
-    for (const auto& subtitle : video.cinematic_subtitles)
-        ensure_entry(subtitle.path);
+    for (const auto& path : video.file_paths())
+        ensure_entry(path);
     std::erase_if(m_placeholder_videos,
                   [&](const auto& entry) { return entry.asset == video.asset; });
     const auto existing = std::ranges::find_if(
@@ -730,15 +737,8 @@ Result<LoadedCompiledPackage, Diagnostics> assemble_compiled_package(
         if (!required_videos.contains(prepared.asset))
             add_assembly_error(diagnostics, "runtime_package.unexpected_prepared_video",
                                "Unselected Video Asset: " + prepared.asset.text(), pointer);
-        media_paths.insert(prepared.browser_video.path);
-        if (prepared.alpha_webp)
-            media_paths.insert(prepared.alpha_webp->path);
-        if (prepared.mask_alpha_webp)
-            media_paths.insert(prepared.mask_alpha_webp->path);
-        if (prepared.cinematic_audio)
-            media_paths.insert(prepared.cinematic_audio->path);
-        for (const auto& subtitle : prepared.cinematic_subtitles)
-            media_paths.insert(subtitle.path);
+        for (auto& path : prepared.file_paths())
+            media_paths.insert(std::move(path));
         if (!prepared_video_assets.insert(prepared.asset).second)
             add_assembly_error(diagnostics, "runtime_package.duplicate_prepared_video",
                                "Prepared media contains a duplicate Video Asset entry.", pointer);

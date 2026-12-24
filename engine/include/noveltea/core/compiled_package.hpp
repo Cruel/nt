@@ -150,6 +150,8 @@ struct PreparedVideo {
                 return &track;
         return nullptr;
     }
+    // Every private package file this video needs. Inventories must use this list.
+    [[nodiscard]] std::vector<std::string> file_paths() const;
     bool operator==(const PreparedVideo&) const = default;
 };
 
