@@ -182,6 +182,57 @@ TEST_CASE("Light Motion Track channels seek and blend without premature clamping
     }
 }
 
+TEST_CASE("Stage parameter channels interpolate, blend and oscillate by canonical path",
+          "[motion-track][compositing]")
+{
+    using P = MotionProperty;
+    using XY = std::array<double, 2>;
+    const MotionChannel cutoff{{}, P::StageParameter, "compositing.mask.cutoff"};
+    auto motion = track({100, MotionKeyframes{cutoff, {{0, .2}, {100, .6}}}});
+    REQUIRE(validate_motion_track(motion));
+    for (const auto time : {50, 100, 0, 50}) {
+        const auto sampled = evaluate_motion_track(motion, time);
+        REQUIRE(sampled);
+        CHECK(std::get<double>(sampled.value().channels.at(cutoff).value) ==
+              Approx(.2 + .004 * time));
+    }
+    // Replacement values stay inside the domain. Additive ones are deltas.
+    auto& frames = std::get<MotionKeyframes>(motion.root.body).frames;
+    frames.back().value = 1.5;
+    CHECK_FALSE(validate_motion_track(motion));
+    motion.blend = MotionBlend::Additive;
+    CHECK(validate_motion_track(motion));
+    frames.back().value = XY{1, 1};
+    CHECK_FALSE(validate_motion_track(motion));
+
+    const MotionChannel anchor{{}, P::StageParameter, "deformation.sway.anchor"};
+    motion = track({100, MotionKeyframes{anchor, {{0, XY{0, 0}}, {100, XY{1, .5}}}}});
+    REQUIRE(validate_motion_track(motion));
+    const auto sampled = evaluate_motion_track(motion, 50);
+    REQUIRE(sampled);
+    CHECK(std::get<XY>(sampled.value().channels.at(anchor).value) == XY{.5, .25});
+
+    for (const auto* path : {"", "compositing.blendMode", "compositing.colorMatrix",
+                             "compositing.mask.invert", "deformation.sway.clock", "sway.phase"}) {
+        CAPTURE(path);
+        CHECK_FALSE(validate_motion_track(
+            track({100, MotionKeyframes{{{}, P::StageParameter, path}, {{0, 0.}, {100, 0.}}}})));
+    }
+
+    MotionOscillate wave{{}, MotionOscillationKind::Parameter, 4, 1000};
+    wave.parameter = "compositing.blurRadius";
+    motion = track({1000, wave});
+    REQUIRE(validate_motion_track(motion));
+    const MotionChannel blur{{}, P::StageParameter, "compositing.blurRadius"};
+    const auto crest = evaluate_motion_track(motion, 250);
+    REQUIRE(crest);
+    CHECK(std::get<double>(crest.value().channels.at(blur).value) == Approx(4));
+    for (const auto* path : {"", "deformation.sway.anchor", "compositing.blendMode"}) {
+        wave.parameter = path;
+        CHECK_FALSE(validate_motion_track(track({1000, wave})));
+    }
+}
+
 TEST_CASE("Motion stagger offsets ordered targets without changing the source channel",
           "[motion-track]")
 {

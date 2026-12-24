@@ -1981,6 +1981,70 @@ RuntimeCommandGateway::mounted_stage(const core::StageMountKey& key) const
         found ? std::optional{*found} : std::nullopt);
 }
 
+const core::MountedStageNode*
+RuntimeCommandGateway::unique_gameplay_stage_node(const core::StageId& stage,
+                                                  const core::StageNodeAddress& address,
+                                                  std::optional<core::StageSpace> space) const
+{
+    if (!m_services || !core::valid_stage_node_address(address))
+        return nullptr;
+    const auto& snapshot = m_services->controller_stage_snapshot();
+    const core::MountedStageNode* target = nullptr;
+    for (const auto& mounted : snapshot.stages) {
+        if (mounted.stage != stage || (space && mounted.space != *space) ||
+            !m_state.presentation_owner_is_active(mounted.key.owner) ||
+            !require_gameplay_owner(m_project, m_state, mounted.key.owner) ||
+            (snapshot.activity && snapshot.activity->mount == mounted.key))
+            continue;
+        const auto node = std::ranges::find(mounted.nodes, core::StageNodeKey{mounted.key, address},
+                                            &core::MountedStageNode::key);
+        if (node == mounted.nodes.end() || node->transient)
+            continue;
+        if (target)
+            return nullptr;
+        target = &*node;
+    }
+    if (!target)
+        return nullptr;
+    if (std::holds_alternative<core::ContinuousStagePresentationOwner>(target->key.mount.owner))
+        for (const auto& flow : m_state.flow_stack()) {
+            const auto* scene = std::get_if<core::SceneFrame>(&flow);
+            const auto* definition = scene ? m_project.find_scene(scene->scene) : nullptr;
+            if (definition &&
+                !std::holds_alternative<core::compiled::InheritedSceneStage>(definition->stage))
+                return nullptr;
+        }
+    return target;
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::set_stage_parameters(const core::StageId& stage, core::StageNodePath path,
+                                            core::StageParameterOverride patch)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const auto* target =
+        core::valid_stage_parameters(patch, stage_node_registry::ParameterWriter::lua)
+            ? unique_gameplay_stage_node(stage, {{}, std::move(path)}, std::nullopt)
+            : nullptr;
+    if (!target)
+        return Result::failure(
+            gateway_error("spatial.invalid_parameter_target",
+                          "Parameter target must be a unique mounted gameplay Stage Node"));
+    auto candidate = m_state;
+    for (const auto& pending : m_commands.pending())
+        if (const auto* earlier = std::get_if<SetStageParametersCommand>(&pending.payload);
+            earlier && earlier->occurrence == target->occurrence && earlier->key == target->key) {
+            auto changed =
+                candidate.set_stage_node_parameters(m_project, earlier->key, earlier->patch);
+            if (!changed)
+                return changed;
+        }
+    auto checked = candidate.set_stage_node_parameters(m_project, target->key, patch);
+    if (!checked)
+        return checked;
+    return enqueue(SetStageParametersCommand{target->occurrence, target->key, std::move(patch)});
+}
+
 core::Result<void, core::Diagnostics>
 RuntimeCommandGateway::set_stage_light(const core::StageId& stage, core::StageNodePath path,
                                        core::LightOverride patch)
@@ -1992,35 +2056,11 @@ RuntimeCommandGateway::set_stage_light(const core::StageId& stage, core::StageNo
                           "Light target must be a unique mounted gameplay Stage Node"));
     };
     const core::StageNodeAddress address{{}, std::move(path)};
-    if (!m_services || !core::valid_stage_node_address(address) ||
-        !core::valid_light_override(patch))
+    if (!core::valid_light_override(patch))
         return bad();
-    const auto& snapshot = m_services->controller_stage_snapshot();
-    const core::MountedStageNode* target = nullptr;
-    for (const auto& mounted : snapshot.stages) {
-        if (mounted.stage != stage || mounted.space != core::StageSpace::World3D ||
-            !m_state.presentation_owner_is_active(mounted.key.owner) ||
-            !require_gameplay_owner(m_project, m_state, mounted.key.owner) ||
-            (snapshot.activity && snapshot.activity->mount == mounted.key))
-            continue;
-        const auto node = std::ranges::find(mounted.nodes, core::StageNodeKey{mounted.key, address},
-                                            &core::MountedStageNode::key);
-        if (node == mounted.nodes.end() || node->transient)
-            continue;
-        if (target)
-            return bad();
-        target = &*node;
-    }
+    const auto* target = unique_gameplay_stage_node(stage, address, core::StageSpace::World3D);
     if (!target)
         return bad();
-    if (std::holds_alternative<core::ContinuousStagePresentationOwner>(target->key.mount.owner))
-        for (const auto& flow : m_state.flow_stack()) {
-            const auto* scene = std::get_if<core::SceneFrame>(&flow);
-            const auto* definition = scene ? m_project.find_scene(scene->scene) : nullptr;
-            if (definition &&
-                !std::holds_alternative<core::compiled::InheritedSceneStage>(definition->stage))
-                return bad();
-        }
     auto candidate = m_state;
     for (const auto& pending : m_commands.pending())
         if (const auto* light = std::get_if<SetStageLightCommand>(&pending.payload);

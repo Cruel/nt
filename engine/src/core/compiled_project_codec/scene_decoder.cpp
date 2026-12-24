@@ -2645,7 +2645,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         return SceneInstruction{
             ModelPlaybackInstruction{std::move(*id), std::move(condition), std::move(*cmd)}};
     }
-    if (*kind == "set-stage-light") {
+    const bool stage_parameters = *kind == "set-stage-parameters";
+    if (*kind == "set-stage-light" || stage_parameters) {
         SCENE_FIELDS("owner", "target", "patch");
         const auto* owner_value = decoder.member(value, "owner", pointer);
         const auto* target = decoder.member(value, "target", pointer);
@@ -2657,9 +2658,10 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         const auto patch_path = pointer_child(pointer, "patch");
         if (!owner || !target || !patch ||
             !decoder.object(*target, target_path, {"slotId", "address"}) ||
-            !decoder.object(*patch, patch_path,
-                            {"enabled", "color", "groundColor", "intensity", "range",
-                             "innerConeAngleDeg", "outerConeAngleDeg"}))
+            (!stage_parameters &&
+             !decoder.object(*patch, patch_path,
+                             {"enabled", "color", "groundColor", "intensity", "range",
+                              "innerConeAngleDeg", "outerConeAngleDeg"})))
             return std::nullopt;
         const auto* slot_value = decoder.member(*target, "slotId", target_path);
         const auto* address_value = decoder.member(*target, "address", target_path);
@@ -2687,8 +2689,39 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
             return std::nullopt;
         StageNodeAddress address{std::move(*instance_paths), std::move(*terminal_path)};
         if (!valid_stage_node_address(address)) {
-            decoder.error(k_code_type, "Invalid Light target address.", address_path);
+            decoder.error(k_code_type, "Invalid Stage Node target address.", address_path);
             return std::nullopt;
+        }
+        if (stage_parameters) {
+            if (!patch->is_object()) {
+                decoder.error(k_code_type, "Expected an object of Stage parameters.", patch_path);
+                return std::nullopt;
+            }
+            StageParameterOverride values;
+            for (const auto& item : patch->object_range()) {
+                const std::string name(item.key());
+                const auto p = pointer_child(patch_path, name);
+                std::optional<StageParameterValue> parsed;
+                if (item.value().is_array() && item.value().size() == 2) {
+                    const auto x = decoder.finite_number(item.value()[0], p);
+                    const auto y = decoder.finite_number(item.value()[1], p);
+                    if (x && y)
+                        parsed = std::array<double, 2>{*x, *y};
+                } else if (const auto number = decoder.finite_number(item.value(), p))
+                    parsed = *number;
+                if (!parsed || !valid_stage_parameter(
+                                   name, *parsed, stage_node_registry::ParameterWriter::scene)) {
+                    decoder.error(k_code_type,
+                                  "Unknown Stage parameter or value outside its domain.", p);
+                    return std::nullopt;
+                }
+                values.emplace(name, *parsed);
+            }
+            return SceneInstruction{SetStageParametersInstruction{std::move(*id),
+                                                                  std::move(condition),
+                                                                  *owner,
+                                                                  {*slot, std::move(address)},
+                                                                  std::move(values)}};
         }
         LightOverride fields;
         const auto color = [&](const char* name, std::optional<Color>& output) {

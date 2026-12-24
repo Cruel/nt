@@ -5598,6 +5598,50 @@ TEST_CASE("Flatten surface blur keeps its footprint across filter scales and tra
     }
 }
 
+TEST_CASE("A blur writer reserves its filter before the radius leaves zero",
+          "[gpu][spatial][compositing][blur]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    ColorResources resources;
+    const auto definitions = canvas_definitions(
+        {blurred_group({canvas_artwork("child", {18, 37, 44, 20}, {1, 1, 1, 1})}, 0)});
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    const StageMountKey mount{owner, StageMountSlotId::create("main").value()};
+    const StageNodeKey key{mount, {{}, {StageNodeId::create("group").value()}}};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {{mount, definitions.stages.begin()->first}}));
+    StagePresentationBackend backend(resources, [&](Rect viewport) {
+        return fixture.renderer.allocate_stage_surface(viewport);
+    });
+    std::uint64_t revision = 0;
+    const auto blur = [&](std::optional<double> radius) {
+        StageParameterState desired;
+        if (radius)
+            desired[key] = {{std::string{stage_blur_parameter}, *radius}};
+        REQUIRE(occurrences.bind_desired_parameters(desired));
+        REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                  PresentationSnapshotRevision::from_number(++revision),
+                                  {blend_size, blend_size}, [&](const RealizedStageFrame& frame) {
+                                      return fixture.renderer.validate_stage_surface_passes(
+                                          compose_canvas_groups(frame.outputs.front()).passes);
+                                  }));
+        const auto& output = backend.frame()->outputs.front();
+        return compose_canvas_groups(output).passes.front().effect.value_or(StageSurfaceEffect{});
+    };
+    CHECK(blur({}).intermediates.empty());
+    const auto idle = blur(0);
+    CHECK_FALSE(idle.blur);
+    const auto active = blur(64);
+    CHECK(active.blur);
+    CHECK_FALSE(idle.intermediates.empty());
+    CHECK(active.intermediates == idle.intermediates);
+    CHECK(active.filter_views == idle.filter_views);
+}
+
 TEST_CASE("Flatten surface blur demand covers the worst reachable radius",
           "[render][render-surface][blur]")
 {

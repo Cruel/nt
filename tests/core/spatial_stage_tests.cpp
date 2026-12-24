@@ -4108,7 +4108,7 @@ TEST_CASE("Stage parameters resolve one address each and refuse the rest", "[spa
     CHECK(error({"deformation", "bend", {}, "amplitude"}) == Error::unknown_address);
     CHECK(error({"compositing", {}, {}, "blendMode"}) == Error::unknown_address);
     CHECK(error({"deformation", "sway", "r", "amplitude"}) == Error::invalid_influence);
-    CHECK(error({"deformation", "sway", {}, "amplitude"}, Writer::motionTrack) ==
+    CHECK(error({"deformation", "sway", {}, "amplitude"}, Writer::reactiveDriver) ==
           Error::unsupported_writer);
 
     // The struct defaults repeat the contract's, which the Save Contract omits.
@@ -4190,6 +4190,169 @@ TEST_CASE("Blur requires a flattened group and a bounded radius", "[spatial][com
     for (const float radius : {-1.f, 64.5f, std::numeric_limits<float>::quiet_NaN()})
         CHECK(code(radius, true) == "spatial.invalid_blur");
     CHECK(code(1, false) == "spatial.invalid_blur");
+}
+
+TEST_CASE("Stage parameters layer desired, replace, finite and additive values in order",
+          "[spatial][compositing][motion-track]")
+{
+    const std::string blur{stage_blur_parameter}, cutoff = "compositing.mask.cutoff",
+                                                  amplitude = "deformation.sway.amplitude",
+                                                  direction = "deformation.sway.direction";
+    auto group = node("group");
+    group.flatten = true;
+    group.flatten_bounds = Rect{0, 0, 10, 10};
+    group.grid_mesh = GridMesh{.columns = 4, .rows = 4};
+    group.attachments.emplace_back(Compositing{
+        .mask = VisualMask{.source = AssetId::create("mask").value(),
+                           .coordinates = stage_node_registry::VisualMaskCoordinates::local},
+        .blur_radius = 3});
+    group.attachments.emplace_back(Deformation{.behavior = SwayDeformation{.amplitude = 2}});
+    auto plain = node("plain");
+    plain.attachments.emplace_back(filled({0, 0, 10, 10}));
+    CanvasFixture fixture;
+    REQUIRE(fixture.admit({group, plain}).empty());
+    const auto key = fixture.key("group");
+    const auto bind = [&](StageNodeKey target, StageParameterOverride patch) {
+        const auto result = fixture.occurrences.bind_desired_parameters({{target, patch}});
+        return result ? std::string{} : result.error().front().code;
+    };
+    const auto occurrence = fixture.occurrences.resolve(key)->occurrence;
+    StageEvaluationSamples samples;
+    const auto frame = [&] {
+        const auto& snapshot = fixture.occurrences.snapshot();
+        auto result = evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                             {0, 0, 100, 100}, snapshot.desired, samples);
+        REQUIRE(result);
+        return result.value().groups.at(occurrence);
+    };
+    CHECK(frame().blur_radius == 3);
+    // Zero is a value of its own, not the absence of one.
+    REQUIRE(bind(key, {{blur, 0.}, {cutoff, 0.}}).empty());
+    CHECK(frame().blur_radius == 0);
+    CHECK(frame().visual_mask->cutoff == 0);
+
+    samples.parameter_motion_replace[occurrence][blur] = 20.;
+    CHECK(frame().blur_radius == 20);
+    samples.parameter_motion_finite[occurrence][blur] = 10.;
+    CHECK(frame().blur_radius == 10);
+    samples.parameter_motion_additive[occurrence][blur] = 4.;
+    samples.parameter_motion_additive[occurrence][amplitude] = 5.;
+    CHECK(frame().blur_radius == 14);
+    CHECK(std::get<SwayDeformation>(frame().deformation->behavior).amplitude == 7);
+    // Blended results return to their domain. A canceled direction keeps the value below it.
+    samples.parameter_motion_additive[occurrence][blur] = 100.;
+    samples.parameter_motion_additive[occurrence][cutoff] = -1.;
+    samples.parameter_motion_additive[occurrence][direction] = std::array<double, 2>{-1, 0};
+    CHECK(frame().blur_radius == 64);
+    CHECK(frame().visual_mask->cutoff == 0);
+    CHECK(std::get<SwayDeformation>(frame().deformation->behavior).direction == Vec2{1, 0});
+    samples = {};
+    CHECK(frame().blur_radius == 0);
+    REQUIRE(bind(key, {}).empty());
+    CHECK(frame().blur_radius == 3);
+
+    CHECK_FALSE(bind(key, {{blur, 65.}}).empty());
+    CHECK_FALSE(bind(key, {{"compositing.mask.scale", std::array<double, 2>{1, 0}}}).empty());
+    CHECK_FALSE(bind(key, {{cutoff, std::array<double, 2>{0, 0}}}).empty());
+    CHECK_FALSE(bind(key, {{"compositing.blendMode", 1.}}).empty());
+    CHECK_FALSE(bind(fixture.key("plain"), {{blur, 1.}}).empty());
+    CHECK_FALSE(bind(fixture.key("plain"), {{amplitude, 1.}}).empty());
+    CHECK(frame().blur_radius == 3);
+}
+
+TEST_CASE("World plane Sway follows saved and animated parameters",
+          "[spatial][world][deformation][motion-track]")
+{
+    const std::string amplitude = "deformation.sway.amplitude";
+    const auto stage_id = id<StageId>("world");
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Perspective3D{}});
+    auto banner = node("banner");
+    banner.transform.position.z = -5;
+    banner.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane});
+    banner.attachments.emplace_back(Deformation{.behavior = SwayDeformation{.amplitude = 2}});
+    banner.grid_mesh = GridMesh{.columns = 4, .rows = 4};
+    SpatialDefinitions source;
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::World3D,
+                                          {camera, banner},
+                                          {{address({"camera"}), ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const auto mounted = mount(shell(), "main", "world");
+    REQUIRE(occurrences.recompose(source, {mounted}));
+    const StageNodeKey key{mounted.key, address({"banner"})};
+    const auto occurrence = occurrences.resolve(key)->occurrence;
+    StageEvaluationSamples samples;
+    const auto sway = [&] {
+        const auto& snapshot = occurrences.snapshot();
+        auto frame = evaluate_world_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                           {0, 0, 100, 100}, snapshot.desired, samples);
+        REQUIRE(frame);
+        REQUIRE(frame.value().draws.size() == 1);
+        REQUIRE(frame.value().draws.front().deformation);
+        return std::get<SwayDeformation>(frame.value().draws.front().deformation->behavior)
+            .amplitude;
+    };
+    CHECK(sway() == 2);
+    REQUIRE(occurrences.bind_desired_parameters({{key, {{amplitude, 0.}}}}));
+    CHECK(sway() == 0);
+    samples.parameter_motion_replace[occurrence][amplitude] = 3.;
+    samples.parameter_motion_additive[occurrence][amplitude] = 1.;
+    CHECK(sway() == 4);
+}
+
+TEST_CASE("Every live blur writer is known before the revision is realized",
+          "[spatial][compositing][blur][motion-track]")
+{
+    auto group = node("group");
+    group.flatten = true;
+    auto still = group;
+    still.id = id<StageNodeId>("still");
+    CanvasFixture fixture;
+    const auto writers = [&] {
+        const auto& snapshot = fixture.occurrences.snapshot();
+        auto result = stage_blur_writers(snapshot, snapshot.stages.front());
+        REQUIRE(result);
+        return result.value().size();
+    };
+    REQUIRE(fixture.admit({group, still}).empty());
+    CHECK(writers() == 0);
+    fixture.occurrences.bind_blur_reservations({fixture.key("group")});
+    CHECK(writers() == 1);
+    // The next projection starts without the reservation.
+    REQUIRE(fixture.admit({group, still}).empty());
+    CHECK(writers() == 0);
+    // A saved zero can rise again without another revision having to find capacity.
+    REQUIRE(fixture.occurrences.bind_desired_parameters(
+        {{fixture.key("group"), {{std::string{stage_blur_parameter}, 0.}}}}));
+    CHECK(writers() == 1);
+
+    MotionOscillate wave{{}, MotionOscillationKind::Parameter, 8, 1000};
+    wave.parameter = stage_blur_parameter;
+    still.ambient_motion = MotionTrack{.id = id<MotionTrackId>("pulse"),
+                                       .duration_ms = 1000,
+                                       .root = {1000, wave},
+                                       .loop = MotionTrackLoop::Loop,
+                                       .blend = MotionBlend::Additive};
+    CanvasFixture pulsing;
+    REQUIRE(pulsing.admit({group, still}).empty());
+    const auto& snapshot = pulsing.occurrences.snapshot();
+    const auto& stage = snapshot.stages.front();
+    const auto occurrence = pulsing.occurrences.resolve(pulsing.key("still"))->occurrence;
+    const auto reserved = stage_blur_writers(snapshot, stage);
+    REQUIRE(reserved);
+    CHECK(reserved.value() == std::set{occurrence});
+    const auto scrub = [&](double elapsed) {
+        const auto sampled = sample_static_stage_motion(snapshot, stage, elapsed);
+        REQUIRE(sampled);
+        auto frame = evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 100, 100},
+                                            snapshot.desired, sampled.value().eval);
+        REQUIRE(frame);
+        return frame.value().groups.at(occurrence).blur_radius;
+    };
+    CHECK(scrub(250) == Approx(8));
+    CHECK(scrub(750) == 0);
+    CHECK(scrub(250) == Approx(8));
 }
 
 TEST_CASE("Child clips intersect along ancestors and never touch the owner or its input",

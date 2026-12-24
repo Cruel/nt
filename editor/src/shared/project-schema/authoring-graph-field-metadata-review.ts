@@ -1966,7 +1966,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: 'cfab318d',
-    scenes: 'd5db257e',
+    scenes: 'bf28cdf3',
     schema: '63fb9bb9',
     scripts: 'ed763f32',
     sessionStages: '664fb502',

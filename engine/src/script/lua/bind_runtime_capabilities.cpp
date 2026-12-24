@@ -991,6 +991,62 @@ core::Result<core::LightOverride, core::Diagnostics> parse_light_patch(const sol
     return Result::success(result);
 }
 
+// Keys are canonical paths. Pairs are `{ x = ..., y = ... }`.
+core::Result<core::StageParameterOverride, core::Diagnostics>
+parse_stage_parameter_patch(const sol::table& table)
+{
+    using Result = core::Result<core::StageParameterOverride, core::Diagnostics>;
+    const auto bad = [] {
+        return Result::failure(
+            invalid("spatial.invalid_parameter_patch", "Invalid Stage parameter patch"));
+    };
+    core::StageParameterOverride result;
+    for (const auto& [key, value] : table) {
+        if (key.get_type() != sol::type::string)
+            return bad();
+        const auto path = key.as<std::string>();
+        core::StageParameterValue parsed;
+        if (value.get_type() == sol::type::number)
+            parsed = value.as<double>();
+        else if (value.get_type() == sol::type::table) {
+            const auto pair = value.as<sol::table>();
+            std::size_t fields = 0;
+            for (const auto& entry : pair) {
+                (void)entry;
+                ++fields;
+            }
+            const auto x = table_option<double>(pair, "x"), y = table_option<double>(pair, "y");
+            if (!x || !y || fields != 2)
+                return bad();
+            parsed = std::array<double, 2>{*x, *y};
+        } else
+            return bad();
+        if (!core::valid_stage_parameter(path, parsed, stage_node_registry::ParameterWriter::lua))
+            return bad();
+        result.emplace(path, parsed);
+    }
+    return Result::success(std::move(result));
+}
+
+// Slash-separated Stage Node IDs from the Stage root.
+std::optional<core::StageNodePath> parse_stage_node_path(std::string_view text)
+{
+    core::StageNodePath path;
+    while (!text.empty()) {
+        const auto slash = text.find('/');
+        auto id = core::StageNodeId::create(std::string(text.substr(0, slash)));
+        if (!id || path.size() >= core::max_stage_node_depth)
+            return std::nullopt;
+        path.push_back(std::move(id).value());
+        if (slash == std::string_view::npos)
+            break;
+        text.remove_prefix(slash + 1);
+        if (text.empty())
+            return std::nullopt;
+    }
+    return path;
+}
+
 core::Result<core::MaterialParameterBinding, core::Diagnostics>
 parse_material_parameter_binding(const sol::table& binding)
 {
@@ -2935,26 +2991,36 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 return mutation(view, Result::failure(stage.error()));
             if (!parsed)
                 return mutation(view, Result::failure(parsed.error()));
-            core::StageNodePath path;
-            std::string_view remaining = node_path;
-            while (!remaining.empty()) {
-                const auto slash = remaining.find('/');
-                auto id = core::StageNodeId::create(std::string(remaining.substr(0, slash)));
-                if (!id || path.size() >= core::max_stage_node_depth)
-                    return mutation(view, Result::failure(invalid("spatial.invalid_light_target",
-                                                                  "Invalid node path")));
-                path.push_back(std::move(id).value());
-                if (slash == std::string_view::npos)
-                    break;
-                remaining.remove_prefix(slash + 1);
-                if (remaining.empty())
-                    return mutation(view, Result::failure(invalid("spatial.invalid_light_target",
-                                                                  "Invalid node path")));
-            }
+            auto path = parse_stage_node_path(node_path);
+            if (!path)
+                return mutation(view, Result::failure(invalid("spatial.invalid_light_target",
+                                                              "Invalid node path")));
             return mutation(
                 view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
-                    return caps.set_stage_light(*stage.value_if(), std::move(path),
+                    return caps.set_stage_light(*stage.value_if(), std::move(*path),
                                                 *parsed.value_if());
+                }));
+        });
+    stages.set_function(
+        "set_parameters",
+        [binding](std::string stage_name, std::string node_path, sol::table patch,
+                  sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            auto stage = parse_id<core::StageId>(std::move(stage_name));
+            auto parsed = parse_stage_parameter_patch(patch);
+            auto path = parse_stage_node_path(node_path);
+            if (!stage)
+                return mutation(view, Result::failure(stage.error()));
+            if (!parsed)
+                return mutation(view, Result::failure(parsed.error()));
+            if (!path)
+                return mutation(view, Result::failure(invalid("spatial.invalid_parameter_target",
+                                                              "Invalid node path")));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.set_stage_parameters(*stage.value_if(), std::move(*path),
+                                                     std::move(*parsed.value_if()));
                 }));
         });
     noveltea["stages"] = stages;

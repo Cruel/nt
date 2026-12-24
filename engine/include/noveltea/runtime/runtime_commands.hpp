@@ -303,6 +303,12 @@ struct ApplyModelPlaybackCommand {
     core::compiled::ModelPlaybackCommand command;
     bool operator==(const ApplyModelPlaybackCommand&) const = default;
 };
+struct SetStageParametersCommand {
+    core::StageOccurrenceId occurrence;
+    core::StageNodeKey key;
+    core::StageParameterOverride patch;
+    bool operator==(const SetStageParametersCommand&) const = default;
+};
 struct SetStageLightCommand {
     core::StageOccurrenceId occurrence;
     core::StageNodeKey key;
@@ -325,7 +331,8 @@ using DeferredRuntimeCommandPayload = std::variant<
     RemoveDesiredAudioPurposeCommand, UpsertDesiredAudioFilterCommand,
     RemoveDesiredAudioFilterCommand, UpsertMountedLayoutCommand, RemoveMountedLayoutCommand,
     SetReservedLayoutCommand, SetStageNodeTransformCommand, UpsertMountedStageCommand,
-    RemoveMountedStageCommand, ApplyModelPlaybackCommand, SetStageLightCommand>;
+    RemoveMountedStageCommand, ApplyModelPlaybackCommand, SetStageLightCommand,
+    SetStageParametersCommand>;
 
 struct DeferredRuntimeCommand {
     RuntimeCommandSequence sequence;

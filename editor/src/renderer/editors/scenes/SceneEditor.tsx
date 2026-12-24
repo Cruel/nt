@@ -187,6 +187,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
       | 'stage-motion'
       | 'set-composition-inputs'
       | 'set-stage-light'
+      | 'set-stage-parameters'
       | 'model-playback'
       | 'play-video'
       | 'transition-group';
@@ -204,6 +205,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
     step.type === 'stage-motion' ||
     step.type === 'set-composition-inputs' ||
     step.type === 'set-stage-light' ||
+    step.type === 'set-stage-parameters' ||
     step.type === 'model-playback' ||
     step.type === 'play-video' ||
     step.type === 'transition-group'

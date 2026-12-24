@@ -119,6 +119,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "spatial.activity-scope",
                                                    "spatial.light-bounds",
                                                    "spatial.light-patch",
+                                                   "spatial.parameter-patch",
                                                    "spatial.surface-output",
                                                    "layout.contract-input",
                                                    "layout.state-shape",
@@ -1323,6 +1324,26 @@ class Validator {
                     value->at("outerConeAngleDeg").as<double>())
                 issue(errors, path + "/innerConeAngleDeg", "semantic." + id,
                       "Inner cone must not exceed outer cone.");
+        } else if (id == "spatial.parameter-patch") {
+            namespace registry = noveltea::stage_node_registry;
+            if (!value || !value->is_object())
+                return;
+            for (const auto& item : value->object_range()) {
+                std::vector<double> components;
+                if (item.value().is_array())
+                    for (const auto& number : item.value().array_range())
+                        components.push_back(number.is_number()
+                                                 ? number.as<double>()
+                                                 : std::numeric_limits<double>::quiet_NaN());
+                else if (item.value().is_number())
+                    components.push_back(item.value().as<double>());
+                const auto found = registry::resolve_parameter_path(
+                    std::string(item.key()), registry::ParameterWriter::scene);
+                if (!found.descriptor ||
+                    !registry::parameter_accepts(*found.descriptor, components))
+                    issue(errors, path + "/" + pointer_token(std::string(item.key())),
+                          "semantic." + id, "Unknown Stage parameter or value outside its domain.");
+            }
         } else if (id == "spatial.light-bounds") {
             if (!value || !value->is_object())
                 return;

@@ -2898,6 +2898,75 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const jsonco
     return result;
 }
 
+// Members of a Stage Node record that hold parameter overrides, keyed by the path inside the
+// attachment.
+constexpr std::array<std::string_view, 2> k_parameter_attachments{"compositing", "deformation"};
+
+void encode_stage_parameters(jsoncons::json& record, const StageParameterOverride& parameters)
+{
+    for (const auto attachment : k_parameter_attachments) {
+        jsoncons::json member = jsoncons::json::object();
+        for (const auto& [path, value] : parameters) {
+            if (!path.starts_with(attachment) || path.size() <= attachment.size() ||
+                path[attachment.size()] != '.')
+                continue;
+            member.insert_or_assign(
+                path.substr(attachment.size() + 1),
+                std::visit(
+                    [](const auto& v) {
+                        if constexpr (std::is_same_v<std::decay_t<decltype(v)>, double>)
+                            return jsoncons::json(v);
+                        else {
+                            jsoncons::json pair = jsoncons::json::array();
+                            pair.push_back(v[0]);
+                            pair.push_back(v[1]);
+                            return pair;
+                        }
+                    },
+                    value));
+        }
+        if (!member.empty())
+            record.insert_or_assign(std::string(attachment), std::move(member));
+    }
+}
+
+std::optional<StageParameterOverride>
+decode_stage_parameters(Decoder& d, const jsoncons::json& record, const std::string& path)
+{
+    StageParameterOverride result;
+    for (const auto attachment : k_parameter_attachments) {
+        const std::string name(attachment);
+        const auto* member = json_access::member(record, name.c_str());
+        if (!member)
+            continue;
+        const auto member_path = child(path, name);
+        if (!member->is_object() || member->empty()) {
+            d.error(k_value, "Expected a non-empty parameter override.", member_path);
+            return std::nullopt;
+        }
+        for (const auto& item : member->object_range()) {
+            const std::string parameter(item.key());
+            const auto item_path = child(member_path, parameter);
+            std::optional<StageParameterValue> value;
+            if (item.value().is_array() && item.value().size() == 2) {
+                const auto x = d.finite_number(item.value()[0], item_path);
+                const auto y = d.finite_number(item.value()[1], item_path);
+                if (x && y)
+                    value = std::array<double, 2>{*x, *y};
+            } else if (const auto number = d.finite_number(item.value(), item_path))
+                value = *number;
+            const auto canonical = name + "." + parameter;
+            if (!value || !valid_stage_parameter(canonical, *value,
+                                                 stage_node_registry::ParameterWriter::authored)) {
+                d.error(k_value, "Unknown parameter or value outside its domain.", item_path);
+                return std::nullopt;
+            }
+            result.emplace(canonical, *value);
+        }
+    }
+    return result;
+}
+
 jsoncons::json encode_light_override(const LightOverride& value)
 {
     jsoncons::json result = jsoncons::json::object();
@@ -3208,6 +3277,8 @@ jsoncons::json encode_stage_nodes(const SaveState& save)
         keys.insert(key);
     for (const auto& [key, value] : save.controlled_playback)
         keys.insert(key);
+    for (const auto& [key, value] : save.stage_parameters)
+        keys.insert(key);
     for (const auto& [key, value] : save.stage_lights)
         keys.insert(key);
     for (const auto& [key, value] : save.stage_features)
@@ -3251,6 +3322,9 @@ jsoncons::json encode_stage_nodes(const SaveState& save)
             record.insert_or_assign("modelPlayback", encode_model_playback(playback->second));
         if (const auto light = save.stage_lights.find(key); light != save.stage_lights.end())
             record.insert_or_assign("light", encode_light_override(light->second));
+        if (const auto parameters = save.stage_parameters.find(key);
+            parameters != save.stage_parameters.end())
+            encode_stage_parameters(record, parameters->second);
         if (phase != save.model_motion_phases.end()) {
             jsoncons::json encoded = encode_stage_motion(
                 BoundStageNodeMotion{phase->second.track, true, phase->second.playback_rate});
@@ -3271,6 +3345,7 @@ struct SavedStageRecords {
     SavedModelPlaybackState playback;
     SavedStageCompositionInputs inputs;
     SavedStageLightState lights;
+    SavedStageParameterState parameters;
     SavedControlledStagePlayback controlled;
 };
 
@@ -3292,7 +3367,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         if (!d.object(entry, path,
                       {"owner", "slot", "address", "transform", "feature", "motion",
                        "modelPlayback", "modelMotionPhase", "compositionInputs", "light",
-                       "controlledPlayback"}))
+                       "compositing", "deformation", "controlledPlayback"}))
             return std::nullopt;
         const auto* owner_value = d.member(entry, "owner", path);
         const auto* slot_value = d.member(entry, "slot", path);
@@ -3304,6 +3379,10 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         const auto* playback_value = json_access::member(entry, "modelPlayback");
         const auto* phase_value = json_access::member(entry, "modelMotionPhase");
         const auto* light_value = json_access::member(entry, "light");
+        const bool has_parameters =
+            std::ranges::any_of(k_parameter_attachments, [&](std::string_view attachment) {
+                return entry.is_object() && entry.contains(attachment);
+            });
         const auto* composition_inputs_value = d.member(entry, "compositionInputs", path);
         if (!owner_value || !slot_value || !address_value || !transform_value || !feature_value ||
             !motion_value || !composition_inputs_value)
@@ -3316,7 +3395,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         SavedStageNodeKey key{std::move(*owner), std::move(*slot), std::move(*address)};
         if (!keys.insert(key).second ||
             (transform_value->is_null() && feature_value->is_null() && motion_value->is_null() &&
-             !controlled && !playback_value && !phase_value && !light_value &&
+             !controlled && !playback_value && !phase_value && !light_value && !has_parameters &&
              composition_inputs_value->is_null())) {
             d.error(k_value, "Duplicate or empty saved Stage Node record.", path);
             return std::nullopt;
@@ -3332,6 +3411,12 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
             if (!light)
                 return std::nullopt;
             result.lights.emplace(key, *light);
+        }
+        if (has_parameters) {
+            auto parameters = decode_stage_parameters(d, entry, path);
+            if (!parameters)
+                return std::nullopt;
+            result.parameters.emplace(key, std::move(*parameters));
         }
         if (!feature_value->is_null()) {
             auto feature =
@@ -4246,6 +4331,7 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                                     std::move(*presented_text),
                                     std::move(*active_choice),
                                     std::move(stage_records->lights),
+                                    std::move(stage_records->parameters),
                                     std::move(stage_records->controlled),
                                     std::move(*cinematics)};
 }

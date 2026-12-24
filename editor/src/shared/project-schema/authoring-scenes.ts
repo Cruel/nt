@@ -61,6 +61,7 @@ import { isUniformValueCompatible, shaderUniformValueSchema } from './authoring-
 import {
   stageMountOptionsShape,
   spatialLightPatchSchema,
+  stageParameterPatchSchema,
   validateModelPlaybackCommand,
   modelAuthoritativeGazeSchema,
   modelIkCommandIntentSchema,
@@ -98,6 +99,7 @@ export const sceneStepTypeValues = [
   'stage-motion',
   'set-composition-inputs',
   'set-stage-light',
+  'set-stage-parameters',
   'stage-playback',
   'video-playback',
   'model-playback',
@@ -702,6 +704,13 @@ const setStageLightStepSchema = strict({
   target: stageMotionTargetSchema,
   patch: spatialLightPatchSchema,
 });
+const setStageParametersStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('set-stage-parameters'),
+  owner: z.enum(scenePresentationOwnerValues),
+  target: stageMotionTargetSchema,
+  patch: stageParameterPatchSchema,
+});
 const stageMotionStepSchema = z.discriminatedUnion('mode', [
   strict({
     ...commonRuntimeStep,
@@ -835,6 +844,7 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   stageMotionStepSchema,
   setCompositionInputsStepSchema,
   setStageLightStepSchema,
+  setStageParametersStepSchema,
   strict({
     ...commonRuntimeStep,
     type: z.literal('stage-playback'),
@@ -1174,6 +1184,14 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         owner: 'active-room',
         target: { slotId: 'default', address: { compositionInstances: [], terminal: ['light'] } },
         patch: { enabled: true },
+      };
+    case 'set-stage-parameters':
+      return {
+        ...common,
+        type,
+        owner: 'active-room',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
+        patch: {},
       };
     case 'stage-playback':
       return {

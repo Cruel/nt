@@ -93,17 +93,18 @@ struct ParameterDescriptor {
     std::uint32_t writers;
 };
 inline constexpr double unbounded_parameter = std::numeric_limits<double>::max();
-inline constexpr std::array<ParameterDescriptor, 10> parameters{{
-    {"compositing", "", "mask.offset", ParameterType::vector2, "mask-coordinates", {0.0, 0.0}, -1048576.0, 1048576.0, false, false, 0u, 1u},
-    {"compositing", "", "mask.scale", ParameterType::vector2, "ratio", {1.0, 1.0}, 0.0, 1048576.0, true, false, 0u, 1u},
-    {"compositing", "", "mask.rotation", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 1u},
-    {"compositing", "", "mask.cutoff", ParameterType::number, "ratio", {0.5}, 0.0, 1.0, false, false, 0u, 1u},
-    {"compositing", "", "mask.feather", ParameterType::number, "ratio", {0.0}, 0.0, 1.0, false, false, 0u, 1u},
-    {"deformation", "sway", "direction", ParameterType::vector2, "direction", {1.0, 0.0}, -1048576.0, 1048576.0, false, true, 0u, 1u},
-    {"deformation", "sway", "amplitude", ParameterType::number, "local", {0.0}, 0.0, 1048576.0, false, false, 0u, 1u},
-    {"deformation", "sway", "frequency", ParameterType::number, "hertz", {0.5}, 0.0, 60.0, false, false, 0u, 1u},
-    {"deformation", "sway", "phase", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 1u},
-    {"deformation", "sway", "anchor", ParameterType::vector2, "artwork", {0.5, 0.0}, 0.0, 1.0, false, false, 0u, 1u},
+inline constexpr std::array<ParameterDescriptor, 11> parameters{{
+    {"compositing", "", "blurRadius", ParameterType::number, "logical-pixels", {0.0}, 0.0, 64.0, false, false, 0u, 31u},
+    {"compositing", "", "mask.offset", ParameterType::vector2, "mask-coordinates", {0.0, 0.0}, -1048576.0, 1048576.0, false, false, 0u, 31u},
+    {"compositing", "", "mask.scale", ParameterType::vector2, "ratio", {1.0, 1.0}, 0.0, 1048576.0, true, false, 0u, 31u},
+    {"compositing", "", "mask.rotation", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 31u},
+    {"compositing", "", "mask.cutoff", ParameterType::number, "ratio", {0.5}, 0.0, 1.0, false, false, 0u, 31u},
+    {"compositing", "", "mask.feather", ParameterType::number, "ratio", {0.0}, 0.0, 1.0, false, false, 0u, 31u},
+    {"deformation", "sway", "direction", ParameterType::vector2, "direction", {1.0, 0.0}, -1048576.0, 1048576.0, false, true, 0u, 31u},
+    {"deformation", "sway", "amplitude", ParameterType::number, "local", {0.0}, 0.0, 1048576.0, false, false, 0u, 31u},
+    {"deformation", "sway", "frequency", ParameterType::number, "hertz", {0.5}, 0.0, 60.0, false, false, 0u, 31u},
+    {"deformation", "sway", "phase", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 31u},
+    {"deformation", "sway", "anchor", ParameterType::vector2, "artwork", {0.5, 0.0}, 0.0, 1.0, false, false, 0u, 31u},
 }};
 // Names one numeric control. Leave behavior or influence empty where they do not apply.
 struct ParameterAddress {
@@ -134,6 +135,33 @@ inline constexpr ParameterLookup resolve_parameter(const ParameterAddress& addre
         if (!(item.writers & (1u << static_cast<unsigned>(writer))))
             return {nullptr, ParameterError::unsupported_writer};
         return {&item, ParameterError::none};
+    }
+    return {};
+}
+// A canonical path joins the present address parts with dots, attachment first.
+inline constexpr ParameterLookup resolve_parameter_path(std::string_view path,
+                                                        ParameterWriter writer) noexcept
+{
+    const auto take = [](std::string_view& rest, std::string_view part) {
+        if (rest.size() <= part.size() || !rest.starts_with(part) || rest[part.size()] != '.')
+            return false;
+        rest.remove_prefix(part.size() + 1);
+        return true;
+    };
+    for (const auto& item : parameters) {
+        auto rest = path;
+        if (!take(rest, item.attachment) || (!item.behavior.empty() && !take(rest, item.behavior)))
+            continue;
+        std::string_view influence;
+        if (item.influences)
+            for (const auto slot : parameter_influences)
+                if (take(rest, slot)) {
+                    influence = slot;
+                    break;
+                }
+        if (rest == item.parameter)
+            return resolve_parameter({item.attachment, item.behavior, influence, item.parameter},
+                                     writer);
     }
     return {};
 }

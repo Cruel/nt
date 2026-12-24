@@ -230,7 +230,8 @@ radius, cut off at the radius.
 - `flattenBounds` and child clips cut the content before the blur. The blur itself spreads past them.
   Clips of ancestors still apply. The mask stays on the unblurred artwork.
 - Content just outside the output still spreads into it.
-- One output can blur four groups at once (`stage.blur_group_capacity`). Radius 0 costs nothing.
+- One output can blur four groups at once (`stage.blur_group_capacity`). Radius 0 costs nothing
+  unless something may [raise it at run time](#attachment-parameters).
   [Renderer](../rendering/RENDERER.md#blur) has the resolution steps and surface cost.
 
 Eligibility, the mode list, the mask options and the blur limit come from
@@ -282,8 +283,28 @@ Number and vector settings that may change at runtime are declared once, in the 
 `parameters.descriptors`: attachment, behavior, path inside the attachment, type, unit, range, default
 and permitted writers. An address is attachment, behavior, an optional influence channel, and
 parameter. The Inspector, both validators, the decoder and Save Contract defaults all read these
-descriptors. The mask's offset, scale, rotation, cutoff and feather, and every sway number, use them.
-Only `authored` may write today.
+descriptors. The blur radius, the mask's offset, scale, rotation, cutoff and feather, and every sway
+number, use them.
+
+Run-time writers all name a parameter by its canonical path, which joins the address parts with dots:
+`compositing.blurRadius`, `compositing.mask.cutoff`, `deformation.sway.amplitude`. Vectors are `[x, y]`,
+or `{x=, y=}` in Lua.
+
+- **Composition binding:** the path is the binding target. Each occurrence gets its own value.
+- **Motion Track:** a `stageParameter` keyframe lane, or an `oscillate` segment of kind `parameter`.
+- **Scene and Lua:** `set-stage-parameters` and `noveltea.stages.set_parameters` merge a sparse patch
+  into the saved override. An empty patch clears it. Zero is a value, not an absence.
+
+A Node must already carry the setting: a mask for `mask.*`, sway for `sway.*`, `flatten` for blur.
+Anything else is refused before publication, as is a value outside its range. Values apply in this
+order: authored or bound, saved override, replacing tracks, finite operations, additive tracks. Blends
+may leave the range on the way; the result is clamped back into it. A committing operation saves the
+clamped value, so playing and skipping end the same.
+
+A group whose blur can change while shown reserves filter surfaces for the full 0–64 range, even at
+radius 0, and counts toward the four blurred groups. Writers are a bound or saved radius, an ambient
+track, and a running finite operation. Capacity is therefore refused when the revision is published,
+never in the middle of a tween.
 
 ## Grid mesh
 
@@ -383,7 +404,11 @@ style.
 The save stores desired state per Node, in `stageNodes`, keyed by the durable key:
 
 - a row has `owner`, `slot`, `address`, `transform`, `feature`, `motion` and `compositionInputs`, plus
-  optional `light`, `modelPlayback`, `modelMotionPhase` and `controlledPlayback`. At least one value must be set.
+  optional `light`, `compositing`, `deformation`, `modelPlayback`, `modelMotionPhase` and
+  `controlledPlayback`. At least one value must be set.
+- `compositing` and `deformation` hold saved parameter overrides, keyed by the path inside the
+  attachment, such as `{"mask.cutoff": 0.2}`. Empty objects, unknown paths and Nodes that cannot carry
+  the parameter are rejected.
 - After restore, a key missing from a mounted owner is dropped with a diagnostic. Keys of an owner
   that is not mounted are kept.
 - Unknown keys and older row shapes are rejected.

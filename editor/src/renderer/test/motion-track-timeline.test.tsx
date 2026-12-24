@@ -111,6 +111,45 @@ describe('canonical Motion Track edits', () => {
     ).toThrow();
   });
 
+  it('checks Stage parameter lanes and oscillation against their descriptors', () => {
+    const track = createInlineTrack('effect', ['group']);
+    const root = track.root;
+    if (root.type !== 'keyframes') throw new Error('Expected keyframes');
+    const lane = (parameter: string | undefined, value: number | [number, number]) => ({
+      ...track,
+      root: {
+        ...root,
+        property: 'stageParameter' as const,
+        parameter,
+        frames: [{ timeMs: 0, value }],
+      },
+    });
+    expect(normalizeTrack(lane('compositing.blurRadius', 12))).toBeDefined();
+    expect(normalizeTrack(lane('deformation.sway.anchor', [0, 1]))).toBeDefined();
+    expect(() => normalizeTrack(lane('compositing.blurRadius', 65))).toThrow(/range/);
+    expect(
+      normalizeTrack({ ...lane('compositing.blurRadius', -5), blend: 'additive' }),
+    ).toMatchObject({ blend: 'additive' });
+    expect(() => normalizeTrack(lane('compositing.blurRadius', [1, 1]))).toThrow();
+    expect(() => normalizeTrack(lane('compositing.blendMode', 0))).toThrow();
+    expect(() => normalizeTrack(lane(undefined, 0))).toThrow();
+    const wave = (parameter?: string) => ({
+      ...track,
+      root: {
+        type: 'oscillate' as const,
+        target: ['group'],
+        kind: 'parameter' as const,
+        amplitude: 2,
+        periodMs: 1000,
+        durationMs: root.durationMs,
+        ...(parameter ? { parameter } : {}),
+      },
+    });
+    expect(normalizeTrack(wave('deformation.sway.amplitude'))).toBeDefined();
+    expect(() => normalizeTrack(wave('deformation.sway.anchor'))).toThrow();
+    expect(() => normalizeTrack(wave())).toThrow();
+  });
+
   it('retimes a frame in sorted order and rejects collisions without mutating the track', () => {
     const track = createInlineTrack('move', ['hero']);
     const root = track.root;

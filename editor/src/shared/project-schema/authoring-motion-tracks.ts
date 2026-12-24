@@ -65,6 +65,7 @@ const keyframeShape = strict({
     'opacity',
     'textReveal',
     'materialParameter',
+    'stageParameter',
     'lightColor',
     'lightGroundColor',
     'lightIntensity',
@@ -98,7 +99,9 @@ const oscillate = strict({
   type: z.literal('oscillate'),
   durationMs: timeMs,
   target,
-  kind: z.enum(['horizontal', 'vertical', 'scale']),
+  kind: z.enum(['horizontal', 'vertical', 'scale', 'parameter']),
+  /** Canonical Stage parameter path, for the `parameter` kind only. */
+  parameter: z.string().min(1).optional(),
   amplitude: finite,
   periodMs: timeMs.min(1),
   phaseOffsetMs: timeMs.optional(),

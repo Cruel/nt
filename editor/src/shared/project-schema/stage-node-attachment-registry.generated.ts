@@ -57,9 +57,30 @@ export const stageNodeParameterContract = {
     'reactive-driver',
     'stage-controller',
   ],
-  units: ['artwork', 'degrees', 'direction', 'hertz', 'local', 'mask-coordinates', 'ratio'],
+  units: [
+    'artwork',
+    'degrees',
+    'direction',
+    'hertz',
+    'local',
+    'logical-pixels',
+    'mask-coordinates',
+    'ratio',
+  ],
   influences: ['r', 'g', 'b', 'a'],
   descriptors: [
+    {
+      attachment: 'compositing',
+      parameter: 'blurRadius',
+      type: 'number',
+      unit: 'logical-pixels',
+      domain: {
+        minimum: 0,
+        maximum: 64,
+      },
+      default: 0,
+      writers: ['authored', 'composition-input', 'motion-track', 'scene', 'lua'],
+    },
     {
       attachment: 'compositing',
       parameter: 'mask.offset',
@@ -70,7 +91,7 @@ export const stageNodeParameterContract = {
         maximum: 1048576,
       },
       default: [0, 0],
-      writers: ['authored'],
+      writers: ['authored', 'composition-input', 'motion-track', 'scene', 'lua'],
     },
     {
       attachment: 'compositing',
@@ -82,7 +103,7 @@ export const stageNodeParameterContract = {
         maximum: 1048576,
       },
       default: [1, 1],
-      writers: ['authored'],
+      writers: ['authored', 'composition-input', 'motion-track', 'scene', 'lua'],
     },
     {
       attachment: 'compositing',
@@ -91,7 +112,7 @@ export const stageNodeParameterContract = {
       unit: 'degrees',
       domain: {},
       default: 0,
-      writers: ['authored'],
+      writers: ['authored', 'composition-input', 'motion-track', 'scene', 'lua'],
     },
     {
       attachment: 'compositing',
@@ -103,7 +124,7 @@ export const stageNodeParameterContract = {
         maximum: 1,
       },
       default: 0.5,
-      writers: ['authored'],
+      writers: ['authored', 'composition-input', 'motion-track', 'scene', 'lua'],
     },
     {
       attachment: 'compositing',
@@ -115,7 +136,7 @@ export const stageNodeParameterContract = {
         maximum: 1,
       },
       default: 0,
-      writers: ['authored'],
+      writers: ['authored', 'composition-input', 'motion-track', 'scene', 'lua'],
     },
     {
       attachment: 'deformation',
@@ -129,7 +150,7 @@ export const stageNodeParameterContract = {
         nonzero: true,
       },
       default: [1, 0],
-      writers: ['authored'],
+      writers: ['authored', 'composition-input', 'motion-track', 'scene', 'lua'],
     },
     {
       attachment: 'deformation',
@@ -142,7 +163,7 @@ export const stageNodeParameterContract = {
         maximum: 1048576,
       },
       default: 0,
-      writers: ['authored'],
+      writers: ['authored', 'composition-input', 'motion-track', 'scene', 'lua'],
     },
     {
       attachment: 'deformation',
@@ -155,7 +176,7 @@ export const stageNodeParameterContract = {
         maximum: 60,
       },
       default: 0.5,
-      writers: ['authored'],
+      writers: ['authored', 'composition-input', 'motion-track', 'scene', 'lua'],
     },
     {
       attachment: 'deformation',
@@ -165,7 +186,7 @@ export const stageNodeParameterContract = {
       unit: 'degrees',
       domain: {},
       default: 0,
-      writers: ['authored'],
+      writers: ['authored', 'composition-input', 'motion-track', 'scene', 'lua'],
     },
     {
       attachment: 'deformation',
@@ -178,7 +199,7 @@ export const stageNodeParameterContract = {
         maximum: 1,
       },
       default: [0.5, 0],
-      writers: ['authored'],
+      writers: ['authored', 'composition-input', 'motion-track', 'scene', 'lua'],
     },
   ],
 } as const;

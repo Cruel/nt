@@ -545,7 +545,7 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
             result["clipAsset"] = ref(step.at("clipAsset"), "asset");
         if (json_access::value_or(result, "fadeMs", 0u) == 0)
             result.erase("fadeMs");
-    } else if (type == "set-stage-light") {
+    } else if (type == "set-stage-light" || type == "set-stage-parameters") {
         result.merge_or_update(
             static_cast<const Json&>(fields(step, {"owner", "target", "patch"})));
     } else if (type == "set-composition-inputs") {

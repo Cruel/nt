@@ -13,7 +13,9 @@ For a new attachment only:
 
 1. Add it to `engine/contracts/stage-node-attachments.json`: allowed spaces, conflicts and requirements.
 2. Declare number and vector settings that may change at runtime under `parameters.descriptors` there.
-   Range checks, Inspector fields and Save Contract defaults then follow. See
+   Range checks, Inspector fields, Save Contract defaults, bindings, Motion Tracks, Scene patches,
+   Lua and saves then follow, once `stage_parameter()` and `set_stage_parameter()`
+   (`spatial_stage.cpp`) can read and write the value. See
    [Attachment parameters](../architecture/SPATIAL_STAGE_CONTRACTS.md#attachment-parameters).
 3. Run `node scripts/contracts/generate-stage-node-attachments.mjs`. It writes the C++ and TypeScript
    registries. Never edit those by hand.

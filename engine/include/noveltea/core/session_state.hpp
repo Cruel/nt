@@ -173,6 +173,9 @@ protected:
     ShellPresentationScopeId m_shell_presentation_scope;
     StageDesiredState m_stage_desired;
     StageLightState m_stage_lights;
+    StageParameterState m_stage_parameters;
+    // Disposable: groups a running finite operation may blur. Never saved.
+    std::set<StageNodeKey> m_stage_blur_reservations;
     std::set<StageId> m_continuous_stages;
     std::optional<RoomVisitInstanceId> m_continuous_reset;
     StageFeatureState m_stage_features;
@@ -423,6 +426,20 @@ public:
     {
         return m_stage_motion;
     }
+    [[nodiscard]] const StageParameterState& stage_parameter_state() const noexcept
+    {
+        return m_stage_parameters;
+    }
+    // Merges a sparse patch. An empty patch clears every override of the Node.
+    [[nodiscard]] Result<void, Diagnostics>
+    set_stage_node_parameters(const CompiledProject& project, StageNodeKey key,
+                              const StageParameterOverride& patch);
+    [[nodiscard]] const std::set<StageNodeKey>& stage_blur_reservations() const noexcept
+    {
+        return m_stage_blur_reservations;
+    }
+    void reserve_stage_blur(StageNodeKey key) { m_stage_blur_reservations.insert(std::move(key)); }
+    void release_stage_blur_reservations() noexcept { m_stage_blur_reservations.clear(); }
     [[nodiscard]] const StageLightState& stage_light_state() const noexcept
     {
         return m_stage_lights;

@@ -9029,6 +9029,177 @@ TEST_CASE("Runtime Lua Light writes merge in order and survive Save Load", "[lig
     CHECK(restored.begin()->second == expected);
 }
 
+TEST_CASE("Runtime Lua Stage parameter writes merge, survive Save Load and keep explicit zeros",
+          "[compositing][deformation]")
+{
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        document["stages"].push_back(noveltea::core::json_access::parse(R"({
+          "id":"effects","space":"canvas-2d","nodes":[
+            {"id":"group","flatten":true,"flattenBounds":{"x":0,"y":0,"width":10,"height":10},
+             "gridMesh":{"columns":4,"rows":4},"compositing":{"blurRadius":8},
+             "deformation":{"kind":"sway","amplitude":5}},
+            {"id":"plain"}
+          ]
+        })")
+                                         .value());
+        document["sessionStages"] = noveltea::core::json_access::parse(R"([
+          {"slotId":"effects","stage":{"kind":"stage","id":"effects"}}
+        ])")
+                                        .value();
+    });
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    REQUIRE(execute_session_lua(fixture, R"(
+        local set = noveltea.stages.set_parameters
+        assert(set('effects', 'group', {['compositing.blurRadius']=20}))
+        assert(set('effects', 'group', {['compositing.blurRadius']=0,
+                                        ['deformation.sway.anchor']={x=0.5, y=1}}))
+        for _, patch in ipairs({
+            {['compositing.blurRadius']=65},
+            {['compositing.blurRadius']={x=1, y=1}},
+            {['compositing.mask.cutoff']=0.5},
+            {['compositing.blendMode']=1},
+            {['deformation.sway.anchor']={x=1}},
+        }) do
+            local ok, err = set('effects', 'group', patch)
+            assert(not ok and err ~= nil)
+        end
+        assert(not set('effects', 'plain', {['compositing.blurRadius']=1}))
+    )",
+                                "stage-parameter-write"));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    const core::StageParameterOverride expected{
+        {"compositing.blurRadius", 0.}, {"deformation.sway.anchor", std::array<double, 2>{.5, 1}}};
+    const auto& written = fixture.session->presentation_state().stage_parameter_state();
+    REQUIRE(written.size() == 1);
+    CHECK(written.begin()->second == expected);
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    REQUIRE(execute_session_lua(fixture,
+                                "assert(noveltea.stages.set_parameters('effects', 'group', {}))",
+                                "stage-parameter-clear"));
+    REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
+    CHECK(fixture.session->presentation_state().stage_parameter_state().empty());
+    commit_load_candidate(fixture, slot);
+    const auto& restored = fixture.session->presentation_state().stage_parameter_state();
+    REQUIRE(restored.size() == 1);
+    CHECK(restored.begin()->second == expected);
+}
+
+TEST_CASE("Finite Stage parameter Motion commits clamp on semantic skip and replay",
+          "[compositing][motion-track]")
+{
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        document["stages"].push_back(noveltea::core::json_access::parse(R"({
+          "id":"effects","space":"canvas-2d","nodes":[
+            {"id":"group","flatten":true,"flattenBounds":{"x":0,"y":0,"width":10,"height":10},
+             "gridMesh":{"columns":4,"rows":4},"deformation":{"kind":"sway","amplitude":4}}
+          ]
+        })")
+                                         .value());
+        document["roomStageMounts"]["start"].push_back(noveltea::core::json_access::parse(R"(
+          {"slotId":"effects","stage":{"kind":"stage","id":"effects"}}
+        )")
+                                                           .value());
+        document["motionTracks"] = noveltea::core::json_access::parse(R"([
+          {"id":"soften","durationMs":1000,"loop":"once","blend":"additive",
+           "root":{"type":"parallel","durationMs":1000,"children":[
+             {"type":"keyframes","durationMs":1000,"target":"self","property":"stageParameter",
+              "parameter":"deformation.sway.amplitude",
+              "frames":[{"timeMs":0,"value":0},{"timeMs":1000,"value":-5}]},
+             {"type":"keyframes","durationMs":1000,"target":"self","property":"stageParameter",
+              "parameter":"compositing.blurRadius",
+              "frames":[{"timeMs":0,"value":0},{"timeMs":1000,"value":100}]}
+           ]}}
+        ])")
+                                       .value();
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["stage"] = jsoncons::json::object(
+            {{"kind", "staged-room"},
+             {"room", jsoncons::json::object({{"kind", "room"}, {"id", "start"}})}});
+        const auto motion = noveltea::core::json_access::parse(R"({
+            "id":"soften-group","kind":"stage-motion","mode":"once","owner":"invocation",
+            "target":{"slotId":"effects","address":{"compositionInstances":[],"terminal":["group"]}},
+            "track":{"kind":"record","id":"soften"},"persistence":"commit",
+            "await":true,"skippable":true,"playbackRate":1,"clock":"gameplay"
+        })")
+                                .value();
+        const auto line = [](const char* id) {
+            return jsoncons::json(jsoncons::json::object(
+                {{"id", id},
+                 {"kind", "show-text"},
+                 {"autosaveSafePoint", true},
+                 {"speaker", nullptr},
+                 {"text",
+                  jsoncons::json::object(
+                      {{"markup", "plain"},
+                       {"source", jsoncons::json::object({{"kind", "inline"}, {"text", id}})}})},
+                 {"wait", "input"}}));
+        };
+        opening["program"]["events"] = scene_events(jsoncons::json::array(
+            {line("first"),
+             jsoncons::json::object({{"id", "delay"},
+                                     {"kind", "wait-duration"},
+                                     {"durationMs", 1000},
+                                     {"skippable", true}}),
+             motion,
+             jsoncons::json::object(
+                 {{"id", "barrier"}, {"kind", "wait-input"}, {"skippable", false}}),
+             line("second")}));
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
+        document["flowPrediction"] = nullptr;
+    });
+    const auto check = [](const auto& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    const auto settle = [&](std::uint64_t id) {
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        for (unsigned tick = 0; tick < 16 && !history.find(id); ++tick)
+            check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+        REQUIRE(history.find(id));
+    };
+    const auto terminal_patch = [](const TypedRuntimeSession& session) {
+        const auto& parameters = session.presentation_state().stage_parameter_state();
+        REQUIRE(parameters.size() == 1);
+        return parameters.begin()->second;
+    };
+    check(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
+    settle(1);
+    CHECK(fixture.session->presentation_state().stage_parameter_state().empty());
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    check(dispatch_settled(*fixture.session, core::FastForwardInput{}));
+    const auto terminal = terminal_patch(*fixture.session);
+    // Skip lands on the same constrained values that the last played sample would show.
+    CHECK(terminal == core::StageParameterOverride{{"compositing.blurRadius", 64.},
+                                                   {"deformation.sway.amplitude", 0.}});
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    settle(2);
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
+    const auto* target = fixture.session->rollback_target(core::RollbackInput{1});
+    REQUIRE(target);
+    ScriptRuntime replay_runtime;
+    REQUIRE(replay_runtime.initialize({&fixture.sources}));
+    REQUIRE(
+        replay_runtime.execute("function key_label() return 'Key' end", "parameter-motion-replay"));
+    prepare_project_scripts(replay_runtime, fixture.project);
+    RecordingScriptPort replay_scripts{replay_runtime};
+    FakePresentationRuntime replay_presentation;
+    auto rewound = fixture.session->prepare_rollback_candidate(target->id, replay_scripts,
+                                                               replay_presentation, fixture.saves);
+    REQUIRE(rewound);
+    check(rewound.value()->publish_initial_state());
+    CHECK(rewound.value()->presentation_state().stage_parameter_state().empty());
+    check(dispatch_settled(*rewound.value(), core::ReplayPlaybackInput{}));
+    check(dispatch_settled(*rewound.value(), core::ContinueInput{}));
+    check(dispatch_settled(*rewound.value(), core::FastForwardInput{}));
+    CHECK(terminal_patch(*rewound.value()) == terminal);
+    check(dispatch_settled(*rewound.value(), core::EndPlaybackInput{}));
+    commit_load_candidate(fixture, slot);
+    CHECK(terminal_patch(*fixture.session) == terminal);
+}
+
 TEST_CASE("Finite Light Motion commits clamp on semantic skip and replay",
           "[lighting][motion-track]")
 {

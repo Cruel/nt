@@ -1,3 +1,8 @@
+import {
+  resolveStageParameterPath,
+  stageNodeParameterPaths,
+  stageParameterPaths,
+} from '../../../shared/project-schema/stage-node-attachments';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   registerSpeculativeGesture,
@@ -57,6 +62,31 @@ function parameterDefault(kind: string): Frame['value'] {
     default:
       return 1;
   }
+}
+const noNodes: readonly StageNodeData[] = [];
+const TimelineNodes = createContext<readonly StageNodeData[]>([]);
+/** The Stage parameters of a target. A node outside this owner may carry any of them. */
+function targetParameters(nodes: readonly StageNodeData[], target: Target): string[] {
+  let found: StageNodeData | undefined;
+  let level = nodes;
+  for (const id of target === 'self' ? [] : target) {
+    found = level.find((node) => node.id === id);
+    level = found?.children ?? [];
+  }
+  return found
+    ? stageNodeParameterPaths(found, 'motion-track')
+    : stageParameterPaths('motion-track');
+}
+const isNumericParameter = (path: string) => {
+  const found = resolveStageParameterPath(path, 'motion-track');
+  return typeof found !== 'string' && found.type === 'number';
+};
+function stageParameterDefault(path: string): Frame['value'] {
+  const found = resolveStageParameterPath(path, 'motion-track');
+  if (typeof found === 'string') throw new Error('Unknown Stage parameter.');
+  return typeof found.default === 'number'
+    ? found.default
+    : [found.default[0] ?? 0, found.default[1] ?? 0];
 }
 const TimelineError = createContext<(message: string) => void>(() => undefined);
 const TimelineRange = createContext<TimelineView>({ start: 0, end: 1000, sample: null });
@@ -121,7 +151,7 @@ function ScheduledLane({
   const left = (time: number) => `${((time - start) / span) * 100}%`;
   const label =
     segment.type === 'oscillate'
-      ? `${targetName(target)} · ${segment.kind} oscillation`
+      ? `${targetName(target)} · ${segment.parameter ?? segment.kind} oscillation`
       : `${targetName(target)}${segment.modelMorph || segment.modelNode ? ` / ${segment.modelMorph ?? segment.modelNode}` : ''} · ${segment.property}${segment.parameter ? ` / ${segment.parameter}` : ''}`;
   return (
     <div className="grid grid-cols-[minmax(100px,1fr)_3fr] items-center gap-3" title={label}>
@@ -265,7 +295,9 @@ function leaf(target: Target): MotionSegmentData {
 function appendChild(segment: MotionSegmentData, targets: Target[]): MotionSegmentData {
   if (!('children' in segment)) return segment;
   for (const target of targets.length ? targets : ['self' as const]) {
-    for (const property of properties.filter((item) => item !== 'materialParameter')) {
+    for (const property of properties.filter(
+      (item) => item !== 'materialParameter' && item !== 'stageParameter',
+    )) {
       const child: MotionSegmentData = {
         type: 'keyframes',
         target,
@@ -460,6 +492,7 @@ function SegmentRows({
 }) {
   const [selectedTime, setSelectedTime] = useState<number | null>(null);
   const { sample } = useContext(TimelineRange);
+  const nodes = useContext(TimelineNodes);
   const selected =
     segment.type === 'keyframes'
       ? segment.frames.findIndex((frame) => frame.timeMs === selectedTime)
@@ -588,20 +621,56 @@ function SegmentRows({
                 change((old) => {
                   if (old.type !== 'keyframes') return old;
                   const property = value as typeof old.property;
+                  const stageParameter =
+                    property === 'stageParameter'
+                      ? targetParameters(nodes, displayTarget ?? old.target)[0]
+                      : undefined;
+                  if (property === 'stageParameter' && !stageParameter)
+                    throw new Error('This node has no Compositing or Deformation parameter.');
                   const { parameter: _parameter, modelMorph: _morph, ...rest } = old;
                   return {
                     ...rest,
                     property,
                     ...(property === 'model-morph-weight' ? { modelMorph: old.modelMorph } : {}),
                     ...(property === 'materialParameter' ? { parameter: 'value' } : {}),
+                    ...(stageParameter ? { parameter: stageParameter } : {}),
                     frames: old.frames.map((item) => ({
                       ...item,
-                      value: initialFrameValue(property),
+                      value: stageParameter
+                        ? stageParameterDefault(stageParameter)
+                        : initialFrameValue(property),
                     })),
                   };
                 })
               }
             />
+            {segment.property === 'stageParameter' && (
+              <Choice
+                label="Stage parameter"
+                value={segment.parameter ?? ''}
+                options={[
+                  ...new Set([
+                    ...targetParameters(nodes, displayTarget ?? segment.target),
+                    ...(segment.parameter ? [segment.parameter] : []),
+                  ]),
+                ]}
+                disabled={disabled}
+                onValue={(parameter) =>
+                  change((old) =>
+                    old.type === 'keyframes'
+                      ? {
+                          ...old,
+                          parameter,
+                          frames: old.frames.map((item) => ({
+                            ...item,
+                            value: stageParameterDefault(parameter),
+                          })),
+                        }
+                      : old,
+                  )
+                }
+              />
+            )}
             {segment.property === 'materialParameter' && (
               <>
                 <Field
@@ -744,10 +813,39 @@ function SegmentRows({
           <Choice
             label="Oscillation"
             value={segment.kind}
-            options={['horizontal', 'vertical', 'scale']}
+            options={['horizontal', 'vertical', 'scale', 'parameter']}
             disabled={disabled}
-            onValue={(value) => change((old) => ({ ...old, kind: value as typeof segment.kind }))}
+            onValue={(value) =>
+              change((old) => {
+                if (old.type !== 'oscillate') return old;
+                const { parameter: _parameter, ...rest } = old;
+                const kind = value as typeof segment.kind;
+                if (kind !== 'parameter') return { ...rest, kind };
+                const parameter = targetParameters(nodes, displayTarget ?? old.target).find(
+                  isNumericParameter,
+                );
+                if (!parameter)
+                  throw new Error('This node has no Compositing or Deformation parameter.');
+                return { ...rest, kind, parameter, space: 'local' };
+              })
+            }
           />
+          {segment.kind === 'parameter' && (
+            <Choice
+              label="Stage parameter"
+              value={segment.parameter ?? ''}
+              options={[
+                ...new Set([
+                  ...targetParameters(nodes, displayTarget ?? segment.target).filter(
+                    isNumericParameter,
+                  ),
+                  ...(segment.parameter ? [segment.parameter] : []),
+                ]),
+              ]}
+              disabled={disabled}
+              onValue={(parameter) => change((old) => ({ ...old, parameter }))}
+            />
+          )}
           {(['amplitude', 'periodMs', 'phaseOffsetMs'] as const).map((field) => (
             <Field
               key={field}
@@ -1167,98 +1265,100 @@ export function MotionTrackTimeline({
     );
   return (
     <TimelineError.Provider value={onError}>
-      <TimelineRange.Provider value={preset ? { start: 0, end: duration, sample: null } : view}>
-        <section
-          aria-label="Motion Track timeline"
-          className={`${preset ? 'min-h-0 flex-1' : 'h-full min-h-0'} overflow-auto border-t text-xs`}
-        >
-          {!preset && (
-            <FocusedPreviewPlayhead
-              lease={lease ?? null}
-              generation={generation}
-              durationMs={previewDurationMs ?? (duration || 1000)}
-              autoPlay={autoPlay}
-              neutralLabel={!liveModelAudition && nodes.some((node) => !!node.model)}
-              initialSampleTimeMs={initialSampleTimeMs}
-              onError={onError}
-              onViewChange={setView}
-              onPlayingChange={onPlayingChange}
-            />
-          )}
-          <div className="flex min-h-12">
-            <aside className="w-40 shrink-0 space-y-1 border-r p-2">
-              <h2 className="font-medium">Motion Tracks</h2>
-              {!preset && (
-                <button
-                  type="button"
-                  className={action}
-                  disabled={!edit || busy || !targets.length}
-                  onClick={() => {
-                    setSelectedPreset(null);
-                    const id = uniqueSpatialId(
-                      'motion',
-                      tracks.map((track) => track.id),
-                    );
-                    commit('Create Motion Track', () => [
-                      ...tracks,
-                      createInlineTrack(id, targets[0]!),
-                    ]);
-                    setSelected(id);
-                  }}
-                >
-                  Add track
-                </button>
-              )}
-              {tracks.map((track) => (
-                <button
-                  type="button"
-                  key={track.id}
-                  aria-pressed={!referenced && current?.id === track.id}
-                  className="block w-full truncate rounded px-2 py-1 text-left aria-pressed:bg-accent"
-                  onClick={() => {
-                    setSelected(track.id);
-                    setSelectedPreset(null);
-                    setMarkerName(null);
-                  }}
-                >
-                  {track.id}
-                </button>
-              ))}
-              {!preset &&
-                project &&
-                presetIds.map((id) => {
-                  const record = project['motion-tracks'][id]!;
-                  return (
-                    <div key={id} className="space-y-1 border-t pt-1">
-                      <button
-                        type="button"
-                        className="block w-full truncate text-left aria-pressed:bg-accent"
-                        aria-pressed={selectedPreset === id}
-                        onClick={() => {
-                          setSelectedPreset(id);
-                          setMarkerName(null);
-                        }}
-                      >
-                        {record.label} · read-only
-                      </button>
-                      <div className="text-muted-foreground">
-                        {record.data.durationMs} ms · {record.data.root.type}
+      <TimelineNodes.Provider value={nodes ?? noNodes}>
+        <TimelineRange.Provider value={preset ? { start: 0, end: duration, sample: null } : view}>
+          <section
+            aria-label="Motion Track timeline"
+            className={`${preset ? 'min-h-0 flex-1' : 'h-full min-h-0'} overflow-auto border-t text-xs`}
+          >
+            {!preset && (
+              <FocusedPreviewPlayhead
+                lease={lease ?? null}
+                generation={generation}
+                durationMs={previewDurationMs ?? (duration || 1000)}
+                autoPlay={autoPlay}
+                neutralLabel={!liveModelAudition && nodes.some((node) => !!node.model)}
+                initialSampleTimeMs={initialSampleTimeMs}
+                onError={onError}
+                onViewChange={setView}
+                onPlayingChange={onPlayingChange}
+              />
+            )}
+            <div className="flex min-h-12">
+              <aside className="w-40 shrink-0 space-y-1 border-r p-2">
+                <h2 className="font-medium">Motion Tracks</h2>
+                {!preset && (
+                  <button
+                    type="button"
+                    className={action}
+                    disabled={!edit || busy || !targets.length}
+                    onClick={() => {
+                      setSelectedPreset(null);
+                      const id = uniqueSpatialId(
+                        'motion',
+                        tracks.map((track) => track.id),
+                      );
+                      commit('Create Motion Track', () => [
+                        ...tracks,
+                        createInlineTrack(id, targets[0]!),
+                      ]);
+                      setSelected(id);
+                    }}
+                  >
+                    Add track
+                  </button>
+                )}
+                {tracks.map((track) => (
+                  <button
+                    type="button"
+                    key={track.id}
+                    aria-pressed={!referenced && current?.id === track.id}
+                    className="block w-full truncate rounded px-2 py-1 text-left aria-pressed:bg-accent"
+                    onClick={() => {
+                      setSelected(track.id);
+                      setSelectedPreset(null);
+                      setMarkerName(null);
+                    }}
+                  >
+                    {track.id}
+                  </button>
+                ))}
+                {!preset &&
+                  project &&
+                  presetIds.map((id) => {
+                    const record = project['motion-tracks'][id]!;
+                    return (
+                      <div key={id} className="space-y-1 border-t pt-1">
+                        <button
+                          type="button"
+                          className="block w-full truncate text-left aria-pressed:bg-accent"
+                          aria-pressed={selectedPreset === id}
+                          onClick={() => {
+                            setSelectedPreset(id);
+                            setMarkerName(null);
+                          }}
+                        >
+                          {record.label} · read-only
+                        </button>
+                        <div className="text-muted-foreground">
+                          {record.data.durationMs} ms · {record.data.root.type}
+                        </div>
+                        <button
+                          type="button"
+                          className={action}
+                          onClick={() => openTab(buildMotionTrackDetailTab(id, record.label))}
+                        >
+                          Open preset
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        className={action}
-                        onClick={() => openTab(buildMotionTrackDetailTab(id, record.label))}
-                      >
-                        Open preset
-                      </button>
-                    </div>
-                  );
-                })}
-            </aside>
-            {details}
-          </div>
-        </section>
-      </TimelineRange.Provider>
+                    );
+                  })}
+              </aside>
+              {details}
+            </div>
+          </section>
+        </TimelineRange.Provider>
+      </TimelineNodes.Provider>
     </TimelineError.Provider>
   );
 }

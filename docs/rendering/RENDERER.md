@@ -140,7 +140,9 @@ always use `normal`.
   is proven. Groups in a bounded frame always reserve full size, because a pose or camera can shrink
   their projected radius.
 - `Group::blur_range` is what stays reserved and `blur_radius` is the current sample. A zero sample skips
-  the filter work and keeps the reservation.
+  the filter work and keeps the reservation. `stage_blur_writers()` names the groups that something
+  may blur while the revision is shown; they reserve `unbounded_stage_blur`. A blur motion on a group
+  without that reservation fails at its start (`stage.motion_blur_unreserved`).
 
 ### Deformation
 

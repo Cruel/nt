@@ -11,7 +11,9 @@ import {
   maximumBlurRadius,
   stageBlendModes,
   resolveStageParameter,
+  resolveStageParameterPath,
   stageParameterAccepts,
+  stageParameterPaths,
   visualMaskRules,
   visualMaskViolation,
 } from './stage-node-attachments';
@@ -149,6 +151,32 @@ export const spatialLightPatchSchema = nativeOperation(
           path: ['innerConeAngleDeg'],
           message: 'Inner cone must not exceed outer cone.',
         });
+    }),
+);
+/** Sparse values keyed by canonical parameter path. An empty patch clears saved overrides. */
+export const stageParameterPatchSchema = nativeOperation(
+  'spatial.parameter-patch',
+  z
+    .object(
+      Object.fromEntries(
+        stageParameterPaths('scene').map((path) => {
+          const found = resolveStageParameterPath(path, 'scene');
+          if (typeof found === 'string') throw new Error(`Stage parameter ${path}: ${found}`);
+          return [path, (found.type === 'number' ? finite : z.tuple([finite, finite])).optional()];
+        }),
+      ),
+    )
+    .strict()
+    .superRefine((patch, ctx) => {
+      for (const [path, value] of Object.entries(patch)) {
+        const found = resolveStageParameterPath(path, 'scene');
+        if (
+          value !== undefined &&
+          typeof found !== 'string' &&
+          !stageParameterAccepts(found, value)
+        )
+          ctx.addIssue({ code: 'custom', path: [path], message: 'Value is outside its domain.' });
+      }
     }),
 );
 const lightCommon = {

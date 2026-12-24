@@ -12,6 +12,7 @@
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "noveltea/core/stage_node_key.hpp"
+#include "noveltea/core/stage_parameter.hpp"
 
 #include <array>
 #include <functional>
@@ -634,6 +635,20 @@ using StageAttachment =
 
 [[nodiscard]] StageBlendMode
 stage_blend_mode(std::span<const StageAttachment> attachments) noexcept;
+// Reads one Compositing or Deformation value. Empty when the Node cannot carry that parameter. A
+// flattened group accepts blur even without a Compositing attachment.
+[[nodiscard]] std::optional<StageParameterValue>
+stage_parameter(std::span<const StageAttachment> attachments, bool flatten,
+                std::string_view path) noexcept;
+// Writes a checked value. False when the target or the value does not fit.
+[[nodiscard]] bool set_stage_parameter(std::vector<StageAttachment>& attachments, bool flatten,
+                                       std::string_view path, const StageParameterValue& value);
+[[nodiscard]] bool supports_motion_channel(std::span<const StageAttachment> attachments,
+                                           bool flatten, const MotionChannel& channel) noexcept;
+[[nodiscard]] bool apply_stage_parameters(std::vector<StageAttachment>& attachments, bool flatten,
+                                          const StageParameterOverride& patch);
+void apply_stage_parameters(VisualMask& mask, const StageParameterOverride& values);
+void apply_stage_parameters(Deformation& deformation, const StageParameterOverride& values);
 [[nodiscard]] const Compositing*
 stage_compositing(std::span<const StageAttachment> attachments) noexcept;
 // Empty for an absent or identity matrix, so a neutral grade costs nothing.
@@ -961,6 +976,9 @@ struct MountedStageNode {
     // Presentation-local occurrence: its synthetic address is never a durable target.
     bool transient = false;
     LightOverride desired_light = {};
+    StageParameterOverride desired_parameters = {};
+    // A runtime writer may raise the blur later, so its whole legal range stays reserved.
+    bool reserve_blur = false;
     bool anchor = false;
 };
 
@@ -1229,6 +1247,10 @@ struct CanvasGroupFrame {
     std::optional<Rect> clip = std::nullopt;
     // Bounded ancestor whose frame is shared, when this group has no bounds of its own.
     std::optional<Rect> shared_bounds = std::nullopt;
+    // Sampled Compositing and Deformation of the finished group.
+    float blur_radius = 0;
+    std::optional<VisualMask> visual_mask = std::nullopt;
+    std::optional<Deformation> deformation = std::nullopt;
 };
 
 struct CanvasInputTarget {
@@ -1441,6 +1463,12 @@ struct StageEvaluationSamples {
     LightMotionSamples light_motion_finite = {};
     LightMotionSamples light_motion_additive = {};
     std::map<StageOccurrenceId, LightOverride> light_source_desired = {};
+    using StageParameterSamples = std::map<StageOccurrenceId, StageParameterOverride>;
+    StageParameterSamples parameter_motion_replace = {};
+    StageParameterSamples parameter_motion_finite = {};
+    StageParameterSamples parameter_motion_additive = {};
+    // Commit predecessors. They stand in for the committed desired values.
+    StageParameterSamples parameter_source_desired = {};
     using ModelMorphMotionSamples = std::map<StageOccurrenceId, std::map<std::string, double>>;
     ModelMorphMotionSamples model_morph_motion_replace = {};
     ModelMorphMotionSamples model_morph_motion_finite = {};
@@ -1460,6 +1488,11 @@ struct StageEvaluationSamples {
     // Pointer gaze is a render-only world point sampled from a live viewport.
     std::map<StageMountKey, Vec3> model_pointer_targets = {};
 };
+
+// Absolute values of every parameter that something overrides, after the desired, replace, finite
+// and additive layers. Each result is inside its domain.
+[[nodiscard]] StageParameterOverride
+evaluate_stage_parameters(const MountedStageNode& node, const StageEvaluationSamples& samples);
 
 // Evaluate the presentation channels without mutating the authored or desired Light.
 [[nodiscard]] Light evaluate_sampled_light(Light light, StageOccurrenceId occurrence,
@@ -1795,6 +1828,10 @@ public:
     [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
     bind_desired(const StageDesiredState& desired);
     [[nodiscard]] Result<void, Diagnostics> bind_desired_lights(const StageLightState& desired);
+    [[nodiscard]] Result<void, Diagnostics>
+    bind_desired_parameters(const StageParameterState& desired);
+    // Groups that a running finite operation may blur.
+    void bind_blur_reservations(const std::set<StageNodeKey>& nodes);
     void bind_mesh_material_parameter(const StageNodeKey& key, const MaterialId& material,
                                       compiled::MaterialApplicationParameterOverride parameter,
                                       MaterialClockPolicy clock);

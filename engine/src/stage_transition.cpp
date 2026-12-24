@@ -458,7 +458,7 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
             channel.property != core::MotionProperty::Scale &&
             channel.property != core::MotionProperty::Pivot &&
             channel.property != core::MotionProperty::ModelMorphWeight &&
-            !core::is_light_motion_property(channel.property))
+            !core::is_attachment_motion_property(channel.property))
             continue;
         const auto occ = stage_detail::resolve_motion_target_occurrence(current_stage, binding_node,
                                                                         track_kind, channel.target);
@@ -467,6 +467,21 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
         const auto* current_node = node(current_stage, *occ);
         if (!current_node)
             continue;
+        if (channel.property == core::MotionProperty::StageParameter) {
+            const auto* previous =
+                source_frame ? core::mounted_stage_node(*source_frame->snapshot, current_node->key)
+                             : nullptr;
+            auto& desired = evaluation.parameter_source_desired
+                                .try_emplace(*occ, current_node->desired_parameters)
+                                .first->second;
+            const auto source = previous ? previous->desired_parameters.find(channel.parameter)
+                                         : core::StageParameterOverride::const_iterator{};
+            if (previous && source != previous->desired_parameters.end())
+                desired.insert_or_assign(channel.parameter, source->second);
+            else
+                desired.erase(channel.parameter);
+            continue;
+        }
         if (core::is_light_motion_property(channel.property)) {
             const auto* previous =
                 source_frame ? core::mounted_stage_node(*source_frame->snapshot, current_node->key)
@@ -1225,6 +1240,28 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                     !aligned) {
                     preparation_failure = std::move(aligned).error();
                     return std::nullopt;
+                }
+                // Filter surfaces are admitted with the revision, never while a sample draws.
+                const auto channels = core::motion_track_channels(value.track);
+                if (!channels) {
+                    preparation_failure = channels.error();
+                    return std::nullopt;
+                }
+                for (const auto& channel : channels.value()) {
+                    if (channel.parameter != core::stage_blur_parameter)
+                        continue;
+                    const auto occurrence = core::resolve_motion_target_occurrence(
+                        stage, target_node->occurrence, value.track_kind, channel.target);
+                    for (const auto& output : target->outputs)
+                        for (const auto& group : output.groups)
+                            if (occurrence == group.node &&
+                                group.blur_range.maximum < unbounded_stage_blur.maximum) {
+                                preparation_failure = core::Diagnostics{
+                                    diagnostic("stage.motion_blur_unreserved",
+                                               "Blur motion needs a Stage revision that reserved "
+                                               "its filter surfaces")};
+                                return std::nullopt;
+                            }
                 }
                 StageMotionEffect effect{*selected,
                                          target_node->key,
@@ -2249,6 +2286,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             output.geometry.projection = geometry.value().projection;
             output.geometry.camera_world = geometry.value().camera_world;
             output.geometry.groups = std::move(geometry.value().groups);
+            stage_detail::refresh_canvas_groups(output, &current->ambient_samples);
             output.geometry.evaluated_nodes = std::move(geometry.value().evaluated_nodes);
         }
         {
@@ -2286,6 +2324,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 output.geometry.projection = evaluated.value().projection;
                 output.geometry.camera_world = evaluated.value().camera_world;
                 output.geometry.groups = std::move(evaluated.value().groups);
+                stage_detail::refresh_canvas_groups(output, &merged_samples);
                 output.geometry.evaluated_nodes = std::move(evaluated.value().evaluated_nodes);
             }
         }

@@ -92,6 +92,13 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   `[0.5, 0]` is the top center), `clock: gameplay|unscaled`, and
   `influence: {image: weight-asset, channel: r}`, where black stays still and white moves fully.
   Custom fragment shaders work; custom vertex shaders do not.
+- Blur radius, mask `offset|scale|rotation|cutoff|feather` and every sway number can change at run time.
+  Name them by path, such as `compositing.blurRadius`, `compositing.mask.cutoff` or
+  `deformation.sway.amplitude`: as a Composition binding target, in a Motion Track
+  (`property: stageParameter, parameter: <path>`, or `type: oscillate, kind: parameter`), in a
+  `set-stage-parameters` Scene step, or with `noveltea.stages.set_parameters(stage, node, patch)`. The
+  Node must already have the mask, sway or `flatten`. An animated blur counts toward the four blurred
+  groups even at radius 0.
 
 ## Visuals, Input Regions, and picking
 

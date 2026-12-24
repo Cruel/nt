@@ -59,6 +59,7 @@ import {
   deformationSchemaFor,
   spatialLightSchema,
   spatialLightPatchSchema,
+  stageParameterPatchSchema,
   spatialToneMappingSchema,
   validateModelPlaybackCommand,
 } from './authoring-spatial';
@@ -2274,6 +2275,19 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       }),
     }),
     patch: spatialLightPatchSchema,
+  }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('set-stage-parameters'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    patch: stageParameterPatchSchema,
   }),
   strict({
     ...sceneInstructionCommon,

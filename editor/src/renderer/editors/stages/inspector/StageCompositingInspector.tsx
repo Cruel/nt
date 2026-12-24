@@ -7,12 +7,11 @@ import {
   blendModeAllowed,
   childClipAllowed,
   defaultStageBlendMode,
-  maximumBlurRadius,
   stageBlendModes,
   type StageBlendMode,
 } from '../../../../shared/project-schema/stage-node-attachments';
-import { ScrubNumberField } from './ScrubNumberField';
 import { StageColorMatrixField } from './StageColorMatrixField';
+import { StageParameterField } from './StageParameterField';
 import { StageRectFields } from './StageRectFields';
 import { StageVisualMaskField } from './StageVisualMaskField';
 import type { SiblingOutput } from '../stage-room-contexts';
@@ -91,17 +90,19 @@ export function StageCompositingInspector({
           />
           {node.flatten || compositing.blurRadius ? (
             <div className="space-y-1">
-              <ScrubNumberField
+              <StageParameterField
+                address={{ attachment: 'compositing', parameter: 'blurRadius' }}
                 label={t('stageInspector.compositing.blurRadius')}
-                ariaLabel={t('stageInspector.compositing.blurRadius')}
-                value={compositing.blurRadius ?? 0}
-                min={0}
-                max={node.flatten ? maximumBlurRadius : 0}
-                step={1}
+                value={compositing.blurRadius}
                 disabled={outputDisabled}
                 onCommit={(blurRadius) => {
                   const { blurRadius: _old, ...rest } = compositing;
-                  return onCommit(blurRadius > 0 ? { ...rest, blurRadius } : rest);
+                  // Without Flatten, a leftover radius can only be removed.
+                  return onCommit(
+                    node.flatten && typeof blurRadius === 'number' && blurRadius > 0
+                      ? { ...rest, blurRadius }
+                      : rest,
+                  );
                 }}
               />
               <p className="text-[11px] text-muted-foreground">
