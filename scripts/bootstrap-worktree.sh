@@ -5,6 +5,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
 
+# CMake configure runs schema generators that import workspace packages.
+if command -v pnpm >/dev/null 2>&1; then
+    echo "[bootstrap] Installing workspace JS dependencies..."
+    pnpm install --frozen-lockfile --prefer-offline
+else
+    echo "[bootstrap] pnpm not found; skipping JS dependency install" >&2
+fi
+
 if [[ "$(uname -s)" == "Linux" ]]; then
     if [[ -z "${VCPKG_ROOT:-}" && -d "$HOME/dev/vcpkg" ]]; then
         export VCPKG_ROOT="$HOME/dev/vcpkg"
@@ -44,11 +52,4 @@ if [[ "$(uname -s)" == "Linux" ]]; then
     else
         echo "[bootstrap] build/linux-debug/compile_commands.json already present; skipping CMake configure"
     fi
-fi
-
-if command -v pnpm >/dev/null 2>&1; then
-    echo "[bootstrap] Installing workspace JS dependencies..."
-    pnpm install --frozen-lockfile --prefer-offline
-else
-    echo "[bootstrap] pnpm not found; skipping JS dependency install" >&2
 fi
