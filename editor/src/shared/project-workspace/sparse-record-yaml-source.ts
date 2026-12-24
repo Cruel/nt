@@ -336,7 +336,7 @@ const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
       'set-layout': 0,
     }),
     [`${eventDefaults}.speaker`]: null,
-    [`${eventDefaults}.wait`]: 'input',
+    [`${eventDefaults}.wait`]: byVariant('type', { 'show-text': 'input' }),
     [`${eventDefaults}.audioSource`]: 'embedded',
     [`${eventDefaults}.audioAsset`]: null,
     [`${eventDefaults}.volume`]: 1,

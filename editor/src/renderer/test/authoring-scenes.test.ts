@@ -8,6 +8,7 @@ import {
   sceneDataSchema,
   sceneDialogueRef,
   sceneStepDataSchema,
+  sceneStepTypeValues,
   sceneVariableRef,
   validateSceneData,
 } from '../../shared/project-schema/authoring-scenes';
@@ -27,6 +28,19 @@ import {
 import { sceneRecordSchema } from '../../shared/project-schema/authoring-records';
 
 describe('authoring scenes', () => {
+  it.each(sceneStepTypeValues)('reopens a saved default %s Event', (type) => {
+    const record = {
+      id: 'scene',
+      label: 'Scene',
+      data: { ...defaultSceneData('Scene'), events: [defaultSceneStep(type, 'event')] },
+    };
+    const reopened = sceneRecordSchema.safeParse(
+      decodeSparseRecordYaml('scenes', encodeSparseRecordYaml('scenes', record)),
+    );
+    expect(reopened.error?.issues ?? []).toEqual([]);
+    expect(reopened.data).toMatchObject(sceneRecordSchema.parse(record));
+  });
+
   nativeIt('preserves Voice speaker and opt-out through YAML and compiled lowering', () => {
     const project = createAuthoringProject();
     project.characters.hero = { id: 'hero', label: 'Hero', data: defaultCharacterData('Hero') };
