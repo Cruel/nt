@@ -841,10 +841,9 @@ SourceAuthority::Capture SourceAuthority::capture(const std::set<std::string>* h
                     const auto& decoded = result.sources.at(record)->yaml.value();
                     const auto revision = result.revisions.at(record);
                     if (const auto prior = baseline_.find(record);
-                        prior != baseline_.end() && prior->second == revision) {
-                        if (const auto known = asset_references_.find(record);
-                            known != asset_references_.end())
-                            result.asset_references.emplace(record, known->second);
+                        prior != baseline_.end() && prior->second == revision &&
+                        asset_references_.contains(record)) {
+                        result.asset_references.emplace(record, asset_references_.at(record));
                         if (const auto invalid = std::find_if(
                                 invalid_sources_.begin(), invalid_sources_.end(),
                                 [&](const InvalidSource& source) { return source.path == record; });
@@ -1134,6 +1133,8 @@ bool SourceAuthority::acknowledge_own_write(std::string_view relative_path,
         const auto previous = baseline_.find(path);
         if (previous == baseline_.end() || previous->second != resident_revision) {
             baseline_.insert_or_assign(path, std::move(resident_revision));
+            // The next scan sees this revision as already known, so it must reread the references.
+            asset_references_.erase(path);
             ++revision_generation_;
         }
         hinted_paths_.insert(path);
@@ -1417,6 +1418,11 @@ SourceObservation SourceAuthority::observe()
             if (revision == prior)
                 continue;
             revision_map_changed = true;
+            // An own write is acknowledged by content, but opaque Assets are scanned by metadata.
+            if (revision.starts_with("physical:") && prior != "absent" &&
+                !prior.starts_with("physical:") &&
+                source_revision_matches(read_exact_bytes(root_ / path), prior))
+                continue;
             if (revision == "absent")
                 observation.delta.removed.push_back(path);
             else if (prior == "absent")

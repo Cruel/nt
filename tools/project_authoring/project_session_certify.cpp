@@ -2187,6 +2187,26 @@ void structural_record_roundtrip(const std::filesystem::path& fixture)
                 read(temp.root / "assets/native-structural/published-record.bin") == asset_bytes,
             "Native Asset record and binary publication commit atomically: " +
                 import_accepted.error);
+    const auto observes_asset_source = [&](const std::string& path) {
+        const auto observed = project->observe_sources();
+        const auto revisions = project->verified_source_revisions();
+        return !observed.delta_revisions.contains(path) && revisions && revisions->contains(path) &&
+               revisions->at(path) != "absent";
+    };
+    require(observes_asset_source("assets/native-structural/published-record.bin"),
+            "The editor's own Asset import must observe its file without reporting it as changed");
+    write(temp.root / "assets/native-structural/relinked-record.bin", asset_bytes);
+    const auto relinked = project->patch(
+        project->snapshot().working_revision,
+        {{RoomPatch::Operation::Replace, "/assets/native-published-asset/data/source/path",
+          "\"assets/native-structural/relinked-record.bin\""}});
+    require(relinked.accepted, "Native Asset relink: " + relinked.error);
+    const auto relink_saved =
+        project->save_owners(relinked.snapshot.working_revision, {"assets/native-published-asset"},
+                             false, TransactionDecision::KeepComments);
+    require(relink_saved.accepted && project->observe_sources().delta_revisions.contains(
+                                         "assets/native-structural/relinked-record.bin"),
+            "The editor's own Asset relink must observe the new file: " + relink_saved.error);
     const auto source = read(old_file);
     copied.at("id") = "board-stock-renamed";
     const auto structural = project->patch(

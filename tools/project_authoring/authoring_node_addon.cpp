@@ -397,8 +397,16 @@ Json observation_json(Session& session, const SourceObservation& observed)
     result["changed"] = json_array(observed.delta.changed);
     result["removed"] = json_array(observed.delta.removed);
     result["revisions"] = Json::object();
-    for (const auto& [path, revision] : observed.delta_revisions)
+    for (const auto& [path, revision] : observed.delta_revisions) {
         result["revisions"][path] = revision;
+        if (!revision.starts_with("physical:"))
+            continue;
+        // Scans identify opaque Assets by metadata. The editor accepts only exact content.
+        std::ifstream input(session.root / path, std::ios::binary);
+        const std::string bytes{std::istreambuf_iterator<char>(input), {}};
+        if (input.is_open() && !input.bad())
+            result["revisions"][path] = noveltea::authoring::exact_source_revision(bytes);
+    }
     result["watchPaths"] = json_array(observed.watch_paths);
     result["invalidSources"] = Json::array();
     for (const auto& invalid : observed.invalid_sources) {
