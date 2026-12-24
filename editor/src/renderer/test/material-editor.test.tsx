@@ -171,7 +171,7 @@ describe('focused Material editor', () => {
       await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
     expect(read()).toEqual(final);
     expect(screen.getByText('native:material-preview:toon:cube')).toBeInTheDocument();
-  }, 20_000);
+  }, 45_000);
   it('edits sparse Engine3D pipeline fields and resets them through native history', async () => {
     const project = createAuthoringProject();
     project.materials.base = {

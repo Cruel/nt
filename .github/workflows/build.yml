@@ -313,6 +313,9 @@ jobs:
     env:
       # Debug C++ objects previously evicted almost the entire useful working set.
       CCACHE_MAXSIZE: 1536M
+      # The largest test sources need over 4 GiB each. Ninja's default of six at once exhausts
+      # the 16 GiB runner whenever the compiler cache is cold.
+      CMAKE_BUILD_PARALLEL_LEVEL: "3"
 
     steps:
       - name: Checkout
