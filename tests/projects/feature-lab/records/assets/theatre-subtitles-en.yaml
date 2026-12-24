@@ -1,0 +1,11 @@
+id: theatre-subtitles-en
+label: Theatre subtitles (English)
+data:
+  kind: text
+  source:
+    type: project-file
+    path: assets/subtitles/theatre-en.srt
+  aliases: []
+  mimeType: application/x-subrip
+  extension: .srt
+  imageMetadata: null

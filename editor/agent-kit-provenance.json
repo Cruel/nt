@@ -51,7 +51,7 @@
       ]
     },
     "guides/audio-and-video.md": {
-      "reviewed": "2026-12-21",
+      "reviewed": "2026-12-24",
       "strategy": "Invariant-first agent guide covering desired vs. transient audio, smooth Voice Ducking, intro/loop markers, Disposable seeking, Audio Filters, Speech Signal, silent Stage/Animation Video, and shipped synchronized Cinematic Playback.",
       "sources": [
         {
@@ -83,7 +83,7 @@
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.presentation",
-          "sha256": "0666c85d30fd1e86233f0c536f4babc29c9d6d932740cd90e72ec7c856661c69"
+          "sha256": "7c5863db939055081959a635c43877cf95fede162534d36d47f8bec781fc2156"
         },
         {
           "input": "engine/contracts/lua-api.json#types.AudioFilterBus",
@@ -115,7 +115,7 @@
         },
         {
           "input": "engine/contracts/lua-api.json#types.StagePlaybackHandle",
-          "sha256": "a95ea6c9b982621a7c14183cc7fe896cc2dfd7c656b1225816bb729e1772b72c"
+          "sha256": "428fee9a3de6a2d9e64acb484dc11225e5a10a0662cf1dc3127f717e9408d1c1"
         },
         {
           "input": "engine/contracts/lua-api.json#types.StagePlaybackOptions",
@@ -124,7 +124,7 @@
       ]
     },
     "guides/authored-tests.md": {
-      "reviewed": "2026-12-21",
+      "reviewed": "2026-12-24",
       "strategy": "Invariant-first authored-Test guide delegating exact input/expectation vocabularies to generated reference while covering zero-duration settle, isolated player state, ui-click addressing, --verify-spatial, and simulated-outcome limits.",
       "sources": [
         {
@@ -208,7 +208,7 @@
       ]
     },
     "guides/project-model.md": {
-      "reviewed": "2026-12-21",
+      "reviewed": "2026-12-24",
       "strategy": "Invariant-first guide for Project ownership, stable identity, Definitions/Instances/occurrences, file-backed Script Modules, Archetypes/Traits/Properties, four-way state separation (Profile vs. Save vs. Rollback vs. Disposable), and distribution notices.",
       "sources": [
         {
@@ -236,7 +236,7 @@
         },
         {
           "input": "editor/src/shared/project-workspace/sparse-record-yaml-source.ts",
-          "sha256": "a9eb0089b23853b78f6a692382c1b28f2f2afff970f9dd24854188a393632326"
+          "sha256": "64b9f9200058e6a631e3ecd83287b3347996a399331713d0de3c3a17826cd763"
         }
       ]
     },
@@ -358,7 +358,7 @@
       ]
     },
     "guides/story-and-vn.md": {
-      "reviewed": "2026-12-21",
+      "reviewed": "2026-12-24",
       "strategy": "Invariant-first guide for Characters, Dialogues, retained Dialogue Windows, Scenes, Player Profiles, Rollback/Rollforward, VN playback loop, voiceLocale, and Input Actions.",
       "sources": [
         {
@@ -388,7 +388,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-scenes.ts",
-          "sha256": "ffc7d99c98124bf480342290b92bde11b79d46b8d0f9506723f935338cb7fb22"
+          "sha256": "c546fb44b7c8179ee2a002365387957f24b3d6b17e07b6b036c19e06f7ecee78"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.profile",
@@ -459,7 +459,7 @@
       ]
     },
     "technical/LUA.md": {
-      "reviewed": "2026-12-21",
+      "reviewed": "2026-12-24",
       "strategy": "Document Lua 5.5.0 sandbox, Script Module lifecycle, and capability-profile semantics; exact signatures live in generated reference/lua-api.md and types/noveltea.lua.",
       "sources": [
         {
@@ -478,7 +478,7 @@
         },
         {
           "input": "engine/contracts/lua-api.json#internalHelpers",
-          "sha256": "2b12bee25e691c63d44584b1c9f9b9c47c0a8d26860f79f62115e545b3ee56b7"
+          "sha256": "7f9407e2ed2d349676ad7b40a0734c633cc81b84f91d71e8cd4c74c55e5f5cba"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.models",
@@ -842,7 +842,7 @@
       ]
     },
     "workflows/AUTHORING.md": {
-      "reviewed": "2026-12-21",
+      "reviewed": "2026-12-24",
       "strategy": "Concise coding-agent operating procedure for file-first editing, typography.yaml, CLI/transaction routing, validation, spatial verification, and localization workflows.",
       "sources": [
         {
@@ -856,7 +856,7 @@
       "watches": [
         {
           "input": "editor/src/shared/project-workspace/",
-          "sha256": "985dff606ed9865c75013b2ea5351669d6e21c3e388aebf336ad88cdb7e1f089"
+          "sha256": "e9182c3fc8d38c936f85b10fb118052a902e45571bdb696f21d5ad653d014f97"
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",

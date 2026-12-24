@@ -1,0 +1,5 @@
+id: theatre-layer-result
+label: Theatre Layer Result
+data:
+  type: string
+  value: pending

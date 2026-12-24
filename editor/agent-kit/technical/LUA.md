@@ -79,7 +79,7 @@ Several presentation APIs also accept an author-chosen stable `instance` ID. Reu
 Most typed NovelTea calls return `(ok, err)` for mutations or `(value, err)` for queries (with `nil, nil` for legitimate absence where supported). Key exceptions:
 
 - `Game.prop` and `noveltea.properties.get*` return `(value, present, err)` so an explicitly present `nil` value is distinguishable from an unset Property.
-- `noveltea.presentation.play_video` and `play_video_and_wait` return `(ok, err, outcome)` where `outcome` is `'completed'`, `'failed'`, or `'started'`. Playback failure surfaces a warning diagnostic and resolves the caller safely without faulting the session.
+- `noveltea.presentation.play_video` and `play_video_and_wait` return `(ok, err, outcome)` where `outcome` is `'completed'`, `'skipped'`, `'stopped'`, `'replaced'`, `'cancelled'`, `'failed'`, or `'started'` with `wait = false`. Playback failure surfaces a warning diagnostic and resolves the caller safely without faulting the session.
 - `Game.ui.*` and `Game.shell.*` are Layout-event helpers returning plain success booleans (or a direct state table for `Game.shell.state()`).
 
 Runtime scalar values accepted by Property setters are exactly `nil`, boolean, finite number/integer, or string. Tables/functions/userdata are not generic persisted runtime values.
@@ -118,7 +118,7 @@ the slot and the `ModelCommand` options to `noveltea.models.command`.
 - **Stage and Room resolution drafts:** `RoomComposition` hooks mutate only the admitted draft for derived visibility, position, Light, and humanoid intent. Derived values are recomputed and never persisted. Set both branches of conditional visibility so repeated resolution is independent of prior draft state.
 - **Layout Mount context and State Slots:** `Game.mount_context()` returns the exact occurrence handle only during a realized Layout event. Persisted `null` uses `mount.null`. State Slots belong to the engine and expire with their scope (`visit`, `room`, `flow`, `session`); signals and Slot mutations carrying a retired occurrence token are rejected as stale.
 - **Managed localization lowering:** Direct `Text.tr`, `Text.msg`, `Text.plural`, and `Text.select` calls are lowered at compile time to internal `Text.__message`. `Text.msg_ref` accepts only opaque typed Message references and rejects arbitrary strings.
-- **Internal helpers:** Do not author against underscore-prefixed helpers (`audio._play`, `audio._stop`, `noveltea.presentation._play_motion`, `noveltea.presentation._play_video`, `noveltea.presentation._last_video_outcome`), `Text.__message`, or `__noveltea_traceback`. They are classified in [`reference/lua-api.md#internal-helpers`](../reference/lua-api.md#internal-helpers).
+- **Internal helpers:** Do not author against underscore-prefixed helpers (`audio._play`, `audio._stop`, `noveltea.presentation._play_motion`, `noveltea.presentation._play_video`, `noveltea.presentation._last_video_outcome`, `noveltea.presentation._last_playback_wait_outcome`, `noveltea.presentation._attach_stage_playback_wrappers`), `Text.__message`, or `__noveltea_traceback`. They are classified in [`reference/lua-api.md#internal-helpers`](../reference/lua-api.md#internal-helpers).
 
 ## Yielding rules
 

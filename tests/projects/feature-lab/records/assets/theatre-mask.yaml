@@ -1,0 +1,16 @@
+id: theatre-mask
+label: Theatre circular mask
+data:
+  kind: image
+  source:
+    type: project-file
+    path: assets/images/theatre-mask.png
+  aliases: []
+  sampling: linear
+  mimeType: image/png
+  extension: .png
+  imageMetadata:
+    width: 320
+    height: 180
+    hasAlpha: false
+    orientation: 1

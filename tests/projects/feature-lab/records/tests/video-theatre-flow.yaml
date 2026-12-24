@@ -1,0 +1,99 @@
+id: video-theatre-flow
+label: Video and cinematics flow
+data:
+  displayName: Video and cinematics flow
+  steps:
+    - id: start
+      label: Start fresh
+      input: tick
+    - id: route
+      label: Enter the automation router
+      input: navigate
+      navigate:
+        exitId: inventory-workbench-test-entry
+    - id: enter
+      label: Enter the theatre
+      input: navigate
+      navigate:
+        exitId: video-theatre-test-entry
+      expectations:
+        - id: room
+          type: current-room
+          operator: eq
+          currentRoom:
+            roomId: video-theatre
+    - id: choose-movie
+      label: Watch the movie
+      input: scene-choice
+      sceneChoice:
+        optionId: movie
+      expectations:
+        - id: movie-complete
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: theatre-movie-result
+            value: completed
+    - id: save
+      label: Save after the movie
+      input: save
+      saveSlot:
+        slotId: slot-0
+    - id: dub-read
+      label: Finish reading the caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: dub
+      label: Play the separate dub
+      input: continue
+    - id: load
+      label: Return to the saved caption
+      input: load
+      saveSlot:
+        slotId: slot-0
+      expectations:
+        - id: movie-result-restored
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: theatre-movie-result
+            value: completed
+    - id: dub-again-read
+      label: Finish reading the caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: dub-again
+      label: Play the separate dub again
+      input: continue
+    - id: hub-read
+      label: Finish reading the caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: hub
+      label: Return to the choices
+      input: continue
+    - id: finish
+      label: Finish
+      input: scene-choice
+      sceneChoice:
+        optionId: finish
+    - id: leave-read
+      label: Finish reading the caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: leave
+      label: Release to exploration
+      input: continue
+  finalExpectations:
+    - id: released
+      type: active-flow
+      operator: absent
+      activeFlow:
+        kind: scene
+        flowId: ""

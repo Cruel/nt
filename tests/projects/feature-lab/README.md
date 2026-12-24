@@ -123,6 +123,14 @@ still requires manual acceptance. The source can be regenerated with FFmpeg lavf
 (red/lime/blue, 96×64, 30 fps, one second each), a three-input video concat, and a three-second `sine`
 input encoded as MPEG-4/AAC; update its Asset byte-size/hash if regenerated.
 
+The `video-theatre` station places one Video Asset twice in a Room, without an Animation. The right screen
+adds a trim, half speed and a circular mask. Its Scene controls both from Events and Lua, plays the movie
+with its own sound or a separate dub, and overlaps two movies. The English movie is four seconds
+(red, green, blue, yellow; 440 Hz) and the French one six (cyan, magenta, orange, purple; 660 Hz), so a
+wrong locale is obvious. `video-theatre-flow` and `video-theatre-french-flow` cover completion, the dub,
+saves and locale. The placement and overlap branches need a player
+([#948](https://github.com/Cruel/nt/issues/948)).
+
 The World & Interaction expansion adds two focused stations. `room-lifecycle` exercises source/Exit/target rejection, ordered lifecycle program/Script Hook phases, entry context, child Dialogue flow, and authored transition behavior; `room-lifecycle-flow` and `room-lifecycle-child-flow` are its semantic witnesses. `world-composition` exercises background fit cycling, presentation-space bounds/views, multiple occurrences of one gameplay identity, fallback/explicit placements, a placement-attached Layout, conditional composition, cross-plane order, and authored plus runtime Environment lifetime; `world-composition-flow` verifies the authoritative state changes. The existing `rooms-interactions` station also distinguishes guard-vetoed navigation from directed Room Change. Inventory behaviors that still lack a normal authored invocation path are kept explicitly `blocked` rather than narrowed: `no-room-boundary`, full transition-precedence selection including an explicit request, occurrence Location plus independent visibility/eligibility mutation, dynamic/no-presentation placement precedence, and named camera-view/Focus selection.
 
 The Dialogue & Presentation pilot uses an ordinary Room lifecycle to start a real Dialogue with staged Character presentation, a normal-to-smile expression change, timed flash and notification-sound cues, spoken voice playback, a real runtime Dialogue choice, and a choice effect that mutates authoritative global state. Its semantic Test covers opening/continuation/branch state, while its UI Test advances semantically to the behavior under test and then clicks the real RmlUi choice. The pilot intentionally does not add another GPU/readback fixture: existing focused runtime UI/rendering readback coverage already protects composition mechanics, while these pilot checks exercise the authored-project presentation path manually without adding a redundant GPU golden. Real reference media improve manual perceptual verification but do not by themselves justify another composition-mechanics fixture.

@@ -52,6 +52,7 @@
     {"id":"save-and-resume","roomId":"save-and-resume"},
     { "id": "presentation-effects", "roomId": "presentation-effects" },
     { "id": "sound-desk", "roomId": "sound-desk" },
+    { "id": "video-theatre", "roomId": "video-theatre" },
     {
       "id": "home",
       "roomId": "feature-lab-home"
@@ -166,6 +167,24 @@
   ],
   "visualCheckpoints": [],
   "assetRequirements": [
+    {
+      "id": "theatre-video",
+      "purpose": "Short English and French movies with different colors and lengths, embedded tones, separate dubs, subtitles and a circular mask, so that a wrong language, sound or mask is obvious.",
+      "source": "synthetic",
+      "properties": {
+        "kind": "video"
+      },
+      "realizations": [
+        {
+          "assetId": "theatre-movie",
+          "quality": "reference"
+        },
+        {
+          "assetId": "theatre-movie-fr",
+          "quality": "reference"
+        }
+      ]
+    },
     {"id":"practical-fox","purpose":"Pinned upstream GLB with three skeletal clips.","source":"curated","properties":{"kind":"model"},"realizations":[{"assetId":"lab-fox","quality":"reference"}]},
     {"id":"practical-vrm","purpose":"Pinned upstream VRM 1.0 avatars and shared VRMA animation.","source":"curated","properties":{"kind":"model"},"realizations":[{"assetId":"lab-constraint-twist","quality":"reference"},{"assetId":"lab-seed-san","quality":"reference"},{"assetId":"lab-idle-talking","quality":"reference"}]},
     { "id": "opaque-colors", "purpose": "Original synthetic 96x64 red/green/blue video with a 440 Hz embedded tone. The tone proves generic Animation audio removal; color boundaries expose range, clock, and stable-registration behavior.", "source": "synthetic", "properties": { "kind": "video" }, "realizations": [{ "assetId": "opaque-colors", "quality": "reference" }] },
@@ -585,6 +604,122 @@
         { "id": "rmlui-decorator-material", "title": "Decorator geometry and clipping", "action": "Inspect blue WorldOverlay box, resize and change UI scale; child exceeds overflow-hidden parent.", "expected": "Ordinary shader() Material uses renderer-owned geometry/texture and clips at the parent with premultiplied blending. No authored source replaces its reserved texture.", "verification": "visual", "status": "ready", "created": "2026-10-04T06:27:26Z", "modified": "2026-10-04T06:27:26Z", "assetRequirements": [], "automation": [] },
         { "id": "postprocess-scopes", "title": "Scoped replacement and stacking", "action": "Continue World grade, Full grade, Stack, ordered inversion after/before tint, then clear. Resize to bars and compare UI/world.", "expected": "Same grade identity moves scope; only full-game affects admitted UI, neither bars. World second effect stacks independently; reorder the noncommuting full-game tint/inversion pair to see order change. Clearing world retains full-game; clear restores original and owner end cleans remaining effects.", "verification": "visual", "status": "ready", "created": "2026-10-04T06:27:26Z", "modified": "2026-10-04T06:27:26Z", "assetRequirements": ["pilot-room-backdrop"], "automation": [] },
         { "id": "parameter-tween", "title": "Occurrence parameter tween/replace/skip", "action": "Launch the Materials & Engine2D station; Continue into the blue tween, then replace it with the warm tween and use Fast Forward.", "expected": "The occurrence parameter has one semantic identity: replacement supersedes the prior finite operation and skip settles the logical warm target rather than a transient interpolation value.", "verification": "semantic", "status": "ready", "created": "2026-10-04T06:27:26Z", "modified": "2026-10-04T10:15:00Z", "assetRequirements": [], "automation": [{ "kind": "ui-test", "id": "materials-engine2d-ui" }] }
+      ]
+    },
+    {
+      "id": "video-theatre",
+      "categoryId": "dialogue-presentation",
+      "title": "Video & Cinematics",
+      "description": "Direct Video Asset placements with a trim and a mask, playback control from a Scene and Lua, localized movies with sound and subtitles, overlapping movies, skipping and saving.",
+      "status": "ready",
+      "created": "2026-12-24T06:00:00Z",
+      "modified": "2026-12-24T06:00:00Z",
+      "launch": {
+        "entry": "video-theatre"
+      },
+      "checks": [
+        {
+          "id": "direct-placement",
+          "title": "Two placements share one Video Asset",
+          "action": "Watch both screens before choosing anything.",
+          "expected": "The left screen loops red, green, blue and yellow, one second each. The right screen shows only green and blue inside a circle, two seconds each. Neither makes a sound, and Music keeps playing.",
+          "status": "ready",
+          "verification": "visual",
+          "created": "2026-12-24T06:00:00Z",
+          "modified": "2026-12-24T06:00:00Z",
+          "assetRequirements": [
+            "theatre-video"
+          ],
+          "automation": []
+        },
+        {
+          "id": "scene-and-lua-control",
+          "title": "A Scene and Lua each control one placement",
+          "action": "Choose Control the two placements. Save on the first caption, continue, then load.",
+          "expected": "The left screen freezes on blue in English and keeps that picture after loading. Lua replays the right screen once, at normal speed, without moving the left one.",
+          "status": "ready",
+          "verification": "visual",
+          "created": "2026-12-24T06:00:00Z",
+          "modified": "2026-12-24T06:00:00Z",
+          "assetRequirements": [
+            "theatre-video"
+          ],
+          "automation": []
+        },
+        {
+          "id": "localized-movie",
+          "title": "A movie follows the current language",
+          "action": "Choose Watch a movie in my language in English. Set the language to French and watch again.",
+          "expected": "English shows red, green, blue and yellow for four seconds with a low tone. French shows cyan, magenta, orange and purple for six seconds with a higher tone. The subtitles match the language and end with the picture. Music pauses and then resumes.",
+          "status": "ready",
+          "verification": "visual",
+          "created": "2026-12-24T06:00:00Z",
+          "modified": "2026-12-24T06:00:00Z",
+          "assetRequirements": [
+            "theatre-video"
+          ],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "video-theatre-flow"
+            },
+            {
+              "kind": "semantic-test",
+              "id": "video-theatre-french-flow"
+            }
+          ]
+        },
+        {
+          "id": "separate-dub",
+          "title": "A separate dub replaces the embedded sound",
+          "action": "Continue after the first movie.",
+          "expected": "The same picture plays in a smaller frame with a pulsing tone. Music is quieter during the movie and returns to its full level afterwards.",
+          "status": "ready",
+          "verification": "visual",
+          "created": "2026-12-24T06:00:00Z",
+          "modified": "2026-12-24T06:00:00Z",
+          "assetRequirements": [
+            "theatre-video"
+          ],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "video-theatre-flow"
+            },
+            {
+              "kind": "semantic-test",
+              "id": "video-theatre-french-flow"
+            }
+          ]
+        },
+        {
+          "id": "skip-movie",
+          "title": "A deliberate skip ends the movie",
+          "action": "Press Space or click while a full-screen movie plays.",
+          "expected": "Picture, sound and subtitles stop together, the next caption appears and Music resumes.",
+          "status": "ready",
+          "verification": "visual",
+          "created": "2026-12-24T06:00:00Z",
+          "modified": "2026-12-24T06:00:00Z",
+          "assetRequirements": [
+            "theatre-video"
+          ],
+          "automation": []
+        },
+        {
+          "id": "overlapping-movies",
+          "title": "Overlapping movies keep their own state",
+          "action": "Choose Overlap two movies. Save on the caption, press Space, then load.",
+          "expected": "The small movie is in front and paused on its reveal picture. The large one loops behind it with sound. Space ends only the small one. Loading brings back both, in the same order, with the small one still paused.",
+          "status": "ready",
+          "verification": "visual",
+          "created": "2026-12-24T06:00:00Z",
+          "modified": "2026-12-24T06:00:00Z",
+          "assetRequirements": [
+            "theatre-video"
+          ],
+          "automation": []
+        }
       ]
     },
     {

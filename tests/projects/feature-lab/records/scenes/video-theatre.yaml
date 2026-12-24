@@ -1,0 +1,228 @@
+id: video-theatre
+label: Video and Cinematics
+data:
+  displayName: Video and Cinematics
+  stage:
+    kind: inherited
+  events:
+    - id: music
+      type: run-lua
+      source: assert(audio.set_music('music-loop', {gain=0.3}))
+      mayYield: false
+    - id: hub
+      type: choice
+      prompt: Two placements share one Video Asset. The left loops the whole clip. The right loops a trimmed excerpt at half speed inside a circular mask. Neither makes a sound. What do you want to check?
+      options:
+        - id: placements
+          label: Control the two placements
+          condition: always
+          targetStepId: scene-seek
+        - id: movie
+          label: Watch a movie in my language
+          condition: always
+          targetStepId: movie
+        - id: overlap
+          label: Overlap two movies
+          condition: always
+          targetStepId: backdrop
+        - id: finish
+          label: Finish
+          condition: always
+          targetStepId: finished
+    - id: scene-seek
+      type: stage-playback
+      owner: active-room
+      target:
+        slotId: default
+        address:
+          compositionInstances: []
+          terminal: [
+            screen-left
+            ]
+      command: {
+          action: seek-marker,
+          marker: reveal
+        }
+    - id: scene-freeze
+      type: stage-playback
+      owner: active-room
+      target:
+        slotId: default
+        address:
+          compositionInstances: []
+          terminal: [
+            screen-left
+            ]
+      command: {
+          action: pause
+        }
+    - id: frozen
+      autosaveSafePoint: true
+      type: show-text
+      text: The left screen is frozen on its reveal marker while the right keeps looping. Save and load here. The left must return paused on the same picture. Continue to direct the right one from Lua.
+    - id: lua-control
+      type: run-lua
+      mayYield: true
+      source: |-
+        local function handle(node)
+          return assert(noveltea.presentation.stage_playback('default', {terminal = {node}}))
+        end
+        local left, right = handle('screen-left'), handle('screen-right')
+        local frozen = assert(left:status())
+        assert(right:set_loop(false))
+        assert(right:set_speed(1))
+        assert(right:restart())
+        assert(right:on('marker', function()
+          local count = Game.prop('theatre-marker-count')
+          assert(Game.set_prop('theatre-marker-count', count + 1))
+        end, {marker = 'reveal'}))
+        local ok, err, outcome = right:wait_for_completion()
+        assert(ok, err)
+        assert(assert(left:status()).position_ms == frozen.position_ms, 'The left screen moved.')
+        assert(Game.set_prop('theatre-stage-result', outcome .. ':' .. math.floor(frozen.position_ms)))
+    - id: controlled
+      autosaveSafePoint: true
+      type: show-text
+      text: Lua replayed the right screen once and counted its reveal marker. The left never moved.
+    - id: placements-done
+      type: conditional-branch
+      branches: []
+      fallbackStepId: hub
+    - id: movie
+      type: run-lua
+      mayYield: true
+      source: |-
+        local ok, err, outcome = noveltea.presentation.play_video_and_wait('theatre-movie', {background_audio_mix = 'pause'})
+        assert(ok, err)
+        assert(Game.set_prop('theatre-movie-result', outcome))
+    - id: movie-ended
+      autosaveSafePoint: true
+      type: show-text
+      text: Music resumed when the movie ended. Continue to hear a separate dub over the same picture, inside a smaller frame.
+    - id: dubbed
+      type: play-video
+      video: theatre-movie
+      audioSource: external
+      audioAsset: theatre-dub
+      backgroundAudioMix: duck
+      targetRect: {
+          x: 0.25,
+          "y": 0.2,
+          width: 0.5,
+          height: 0.5
+        }
+      background: null
+    - id: dubbed-ended
+      autosaveSafePoint: true
+      type: show-text
+      text: The dub replaced the embedded sound, and Music returned to its full level.
+    - id: movies-done
+      type: conditional-branch
+      branches: []
+      fallbackStepId: hub
+    - id: backdrop
+      type: play-video
+      owner: active-room
+      video: theatre-movie
+      backgroundAudioMix: duck
+      waitForCompletion: false
+      targetRect: {
+          x: 0.05,
+          "y": 0.05,
+          width: 0.6,
+          height: 0.6
+        }
+      background: null
+      allowPlayerControls: false
+      volume: 0.5
+    - id: backdrop-loop
+      type: video-playback
+      eventId: backdrop
+      command: {
+          action: set-loop,
+          loop: true
+        }
+    - id: inset
+      type: play-video
+      owner: active-room
+      video: theatre-movie
+      audioSource: external
+      audioAsset: theatre-dub
+      backgroundAudioMix: continue
+      waitForCompletion: false
+      targetRect: {
+          x: 0.5,
+          "y": 0.35,
+          width: 0.4,
+          height: 0.4
+        }
+      background: null
+      order: 1
+    - id: inset-loop
+      type: video-playback
+      eventId: inset
+      command: {
+          action: set-loop,
+          loop: true
+        }
+    - id: inset-seek
+      type: video-playback
+      eventId: inset
+      command: {
+          action: seek-marker,
+          marker: reveal
+        }
+    - id: inset-pause
+      type: video-playback
+      eventId: inset
+      command: {
+          action: pause
+        }
+    - id: backdrop-marker
+      type: wait
+      waitKind: playback
+      target: {
+          kind: video-event,
+          eventId: backdrop
+        }
+      wait: {
+          kind: marker,
+          marker: reveal,
+          skippable: true
+        }
+      skippable: true
+    - id: layered
+      autosaveSafePoint: true
+      type: show-text
+      text: The large movie loops with sound behind the smaller one, which is paused on its reveal marker. Music stays ducked. Save, continue, then load. Both movies must return in the same order, with the small one still paused. Press Space to skip only the small one.
+    - id: inspect-layers
+      type: run-lua
+      mayYield: false
+      source: |-
+        local movies = noveltea.presentation
+        local backdrop = assert(movies.video_playback({event = 'backdrop'}))
+        local back = assert(backdrop:status())
+        assert(back.loop)
+        local inset = movies.video_playback({event = 'inset'})
+        if inset then
+          local front = assert(inset:status())
+          assert(front.loop and front.state == 'paused', front.state)
+          assert(Game.set_prop('theatre-layer-result', math.floor(front.position_ms) .. '/' .. math.floor(front.duration_ms) .. ':' .. back.state))
+          assert(inset:stop())
+        else
+          assert(Game.set_prop('theatre-layer-result', 'skipped:' .. back.state))
+        end
+        assert(back.volume == 0.5)
+    - id: layers-checked
+      autosaveSafePoint: true
+      type: show-text
+      text: The small movie is gone and the large one keeps playing.
+    - id: overlap-done
+      type: conditional-branch
+      branches: []
+      fallbackStepId: hub
+    - id: finished
+      type: show-text
+      text: Leaving the theatre ends every remaining movie and restores Music. Continue to finish.
+  terminal:
+    kind: release-to-exploration

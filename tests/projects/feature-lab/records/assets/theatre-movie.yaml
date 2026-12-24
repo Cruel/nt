@@ -1,0 +1,24 @@
+id: theatre-movie
+label: Theatre movie (English, 4 seconds)
+data:
+  kind: video
+  source:
+    type: project-file
+    path: assets/video/theatre-en.mp4
+  aliases: []
+  mimeType: video/mp4
+  extension: .mp4
+  imageMetadata: null
+  videoSubtitles:
+    - locale: en
+      asset: theatre-subtitles-en
+    - locale: fr
+      asset: theatre-subtitles-fr
+  videoMarkers:
+    - id: reveal
+      timeMs: 2000
+  videoMarkerOverrides:
+    - locale: fr
+      markers:
+        - id: reveal
+          timeMs: 4500

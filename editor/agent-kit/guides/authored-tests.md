@@ -65,6 +65,9 @@ current vocabulary is generated directly from the workspace schemas:
 - **Modal Stage Activities:** In headless `noveltea test run`, Stage Activity outcome steps inject
   a simulated outcome and execute **zero Stage Controller Lua**. They prove flow integration around
   the Activity, not controller logic, input handling, or transient rendering.
+- **Video playback:** Movies and Stage videos finish at once, with no playback clock. `stage-playback`
+  and `video-playback` Events, playback waits, and the matching Lua calls fail with
+  `playback.unavailable`. Check them in a player.
 - **Audio & rendering:** Semantic audio expectations do not decode audio binaries or instantiate
   voices; static `noveltea render` does not simulate gameplay. Use live runtime verification or
   visual inspection when controller Lua, decoded DSP/loop timing, or rendered pixels are the

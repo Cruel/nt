@@ -1,0 +1,5 @@
+id: theatre-movie-result
+label: Theatre Movie Result
+data:
+  type: string
+  value: pending

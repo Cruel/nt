@@ -1,0 +1,79 @@
+id: video-theatre
+label: Video and Cinematics
+data:
+  displayName: Video and Cinematics
+  stages:
+    - inline:
+        nodes:
+          - id: camera
+            camera:
+              projection: canvas-2d
+              referenceSize: [
+                1920,
+                1080
+                ]
+              zoom: 1
+              containment: {
+                  x: 0,
+                  "y": 0,
+                  width: 1920,
+                  height: 1080
+                }
+          - id: background-color
+            plane: world-background
+            visualColor: "#151827"
+            bounds: {
+                x: 0,
+                "y": 0,
+                width: 1920,
+                height: 1080
+              }
+          - id: screen-left
+            plane: world-overlay
+            painterOrder: 20
+            bounds: {
+                x: 220,
+                "y": 120,
+                width: 640,
+                height: 360
+              }
+            visual:
+              kind: video
+              video: theatre-movie
+              startMs: 0
+              endMs: null
+              autoplay: true
+              speed: 1
+              loop: true
+          - id: screen-right
+            plane: world-overlay
+            painterOrder: 20
+            bounds: {
+                x: 1060,
+                "y": 120,
+                width: 640,
+                height: 360
+              }
+            visual:
+              kind: video
+              video: theatre-movie
+              startMs: 1000
+              endMs: 3000
+              autoplay: true
+              speed: 0.5
+              loop: true
+              transparency:
+                mode: external-mask
+                mask: theatre-mask
+              filtering: nearest
+  description: Follow the Scene captions. Reopen Feature Lab for acceptance instructions.
+  lifecycle:
+    afterEnter:
+      - id: begin
+        kind: call-scene
+        scene: video-theatre
+  exits:
+    - id: leave
+      label: Leave the theatre
+      direction: west
+      target: feature-lab-home

@@ -1,0 +1,11 @@
+id: theatre-movie-fr
+label: Theatre movie (French, 6 seconds)
+data:
+  kind: video
+  source:
+    type: project-file
+    path: assets/video/theatre-fr.mp4
+  aliases: []
+  mimeType: video/mp4
+  extension: .mp4
+  imageMetadata: null

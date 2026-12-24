@@ -1,0 +1,11 @@
+id: theatre-dub
+label: Theatre dub (English)
+data:
+  kind: audio
+  source:
+    type: project-file
+    path: assets/audio/theatre-dub-en.mp3
+  aliases: []
+  mimeType: audio/mpeg
+  extension: .mp3
+  imageMetadata: null

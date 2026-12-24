@@ -91,9 +91,17 @@ placing a looping visual never unexpectedly starts an audio track:
   and timeline markers. Still strictly silent.
 - **Explicit Stage playback controls:** Obtain a live handle via
   `noveltea.presentation.stage_playback(...)` to control direct video or raster Animation playback
-  at runtime (see [`../reference/lua-api.md`](../reference/lua-api.md)). Only playback explicitly
+  at runtime (see [`../reference/lua-api.md`](../reference/lua-api.md)). Scenes use the
+  `stage-playback` Event with a `slotId` and node `address`. To control the Current Room's own
+  playback with `owner: active-room`, the Scene needs an `inherited` Stage: `staged-room` mounts a
+  separate copy and hides the Room's. Only playback explicitly
   controlled by Scene or Lua persists across Save/Load/Rollback; ambient autoplay may restart and
   Lua handles must be re-acquired after Hydration.
+- **Waiting:** A `stage-playback` command, a `wait` Event with `waitKind: "playback"`, and Lua
+  `wait_for_*` can wait for completion (looping off), a loop (looping on), a position, or a named
+  marker. The outcome is `completed`, `skipped`, `stopped`, `replaced`, `cancelled` or `failed`; a
+  Scene continues after all of them. A command that would make a wait impossible is refused.
+- **Callbacks:** `:on(event, callback)` must not yield and is never saved.
 - **Shipped synchronized Cinematic Playback:**
   - **Prepared media:** Video pictures stay video-only (`opaque.webm` + optional `alpha.webp`).
     Only Video Assets used cinematically (Scene `play-video` or Lua cinematic playback) extract a
@@ -109,14 +117,17 @@ placing a looping visual never unexpectedly starts an audio track:
   - **Authoring & Lua API:** Scene Event `play-video` defaults to `owner: "invocation"`,
     `waitForCompletion: true`, `audioSource: "embedded"`, `volume: 1`, `muted: false`,
     `backgroundAudioMix: "pause"`. Lua exposes `noveltea.presentation.play_video`,
-    `play_video_and_wait` (returning `(ok, err, outcome)` where `outcome` is `"completed"`,
-    `"failed"`, or `"started"`), `set_video_volume`, and `set_video_muted`.
+    `play_video_and_wait` (returning `(ok, err, outcome)`; `outcome` is a wait outcome from above, or
+    `"started"` with `wait = false`), `set_video_volume`, and `set_video_muted`.
   - **Overlapping movies:** Several movies may play at once, including the same Video Asset. `order`
     (default `0`) draws higher values in front; equal values put the later start in front. `owner`
     decides when a movie stops: Scene `"invocation"` (default), `"active-room"` or
     `"runtime-session"`; Lua `"scene"` (default), `"current-room"`, `"room"` or `"session"`. A skip
     addresses only the foremost movie with `allowPlayerControls: true` (Lua
     `allow_player_controls`), and its skip policy is final. Set it to `false` for a background movie.
+  - **Controlling a movie:** The Scene `video-playback` Event names an earlier `play-video` Event by
+    `eventId`. Lua uses the handle from `noveltea.presentation.video_playback(...)`. Both offer the
+    Stage playback commands, plus volume and mute.
   - **Background audio mixing:** Precedence across concurrent cinematics is
     **`Pause > Duck > Continue`**. Holds are released on completion, cancel, owner teardown, or
     failure; `reset()` restores gains immediately.

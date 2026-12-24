@@ -135,14 +135,14 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
     assert suite["runtimeCache"]["status"] == "miss", suite["runtimeCache"]
     assert suite["runtimeCache"]["published"] is True
     counts = suite["native"]["report"]["counts"]
-    assert counts == {"total": 44, "passed": 44, "failed": 0, "blocked": 0, "error": 0}, (
+    assert counts == {"total": 46, "passed": 46, "failed": 0, "blocked": 0, "error": 0}, (
         counts, [(entry["id"], entry["status"]) for entry in
                  suite["native"]["report"]["entries"] if entry["status"] != "passed"])
-    print(f"Cold Feature Lab authored suite: 44/44 passed ({time.monotonic() - phase_start:.2f}s).",
+    print(f"Cold Feature Lab authored suite: 46/46 passed ({time.monotonic() - phase_start:.2f}s).",
           flush=True)
     first = current()
     entries = {entry["id"]: entry for entry in catalog()["entries"]}
-    assert len(entries) == 44 and all(entry["status"] == "runnable" for entry in entries.values())
+    assert len(entries) == 46 and all(entry["status"] == "runnable" for entry in entries.values())
     assert "vn-player-loop-flow" in entries
     # A package command must independently bootstrap cold authoring and
     # physical Shader/Media preparation; a prior Test run must not be required.
@@ -170,8 +170,12 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
         str(inverted),
     ], capture_output=True, text=True, timeout=120)
     assert transform.returncode == 0, transform.stderr[-2000:]
+    def opaque_colors(archive):
+        manifest = json.loads(archive.read("assets/.prepared-media/manifest.json"))
+        return next(v for v in manifest["videos"] if v["assetId"] == "opaque-colors")
+
     with ZipFile(cold_package) as archive:
-        old_video_entry = json.loads(archive.read("assets/.prepared-media/manifest.json"))["videos"][0]
+        old_video_entry = opaque_colors(archive)
         old_video = archive.read(old_video_entry["browserVideo"]["path"])
     old_generation = (package_cold_project / ".noveltea/cache/runtime/current").read_text()
     os.replace(inverted, video)
@@ -181,7 +185,7 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
     assert changed["success"] and changed["runtimeCache"]["status"] == "stale", changed
     assert (package_cold_project / ".noveltea/cache/runtime/current").read_text() != old_generation
     with ZipFile(cold_package) as archive:
-        new_video_entry = json.loads(archive.read("assets/.prepared-media/manifest.json"))["videos"][0]
+        new_video_entry = opaque_colors(archive)
         assert new_video_entry["contentHash"] != old_video_entry["contentHash"]
         assert archive.read(new_video_entry["browserVideo"]["path"]) != old_video
         assert "assets/video/opaque-colors.mp4" not in archive.namelist()
@@ -390,5 +394,5 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
                   "--allow-localization-warnings", exit_code=None, timeout=220)
     assert not failure["success"] and failure["exitCode"] != 0 and failure["diagnostics"]
     assert hashlib.sha256(package.read_bytes()).hexdigest() == old_hash
-    print("Cold relocated native Feature Lab: 44/44, all Test forms, ZIP readback, "
+    print("Cold relocated native Feature Lab: 46/46, all Test forms, ZIP readback, "
           "profile overrides and failed-output preservation passed.")

@@ -3,3 +3,13 @@ ui-pattern:
   origin: ai
   review: needs-review
   sourceFingerprint: fnv1a:ecfefeb37b02a0df67014ef9f7e899c3
+theatre-dub:
+  asset: theatre-dub-fr
+  origin: ai
+  review: needs-review
+  sourceFingerprint: fnv1a:6d779f51cec9234dae854d8731d2c621
+theatre-movie:
+  asset: theatre-movie-fr
+  origin: ai
+  review: needs-review
+  sourceFingerprint: fnv1a:4f57ed6c4a36df3852b5a1aadd4fbc1c

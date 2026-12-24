@@ -74,6 +74,10 @@ without RuntimeUI. Do not mix them with `ui-click` or `ui-element` in one Test.
 `stage-activity-outcome` supplies the result of a [Stage Activity](SCENE.md#stage-activity). The
 Controller's Lua does not run in headless Tests.
 
+Headless Tests finish movies and Stage videos at once. They have no playback clock, so a `stage-playback` or
+`video-playback` Event, a marker wait or the matching Lua call fails with `playback.unavailable`
+([#948](https://github.com/Cruel/nt/issues/948)). Check those in a player.
+
 ### Headless player-loop tests
 
 Every execution owns an isolated in-memory player profile, settings and save slots.

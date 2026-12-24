@@ -520,6 +520,10 @@ data:
       label: Scene Director
       direction: northeast
       target: scene-director
+    - id: video-theatre-test-entry
+      label: Video & Cinematics (automation entry)
+      direction: custom
+      target: video-theatre
     - id: return-home
       label: Return to Feature Lab home
       direction: west

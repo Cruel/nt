@@ -1,0 +1,11 @@
+id: theatre-subtitles-fr
+label: Theatre subtitles (French)
+data:
+  kind: text
+  source:
+    type: project-file
+    path: assets/subtitles/theatre-fr.vtt
+  aliases: []
+  mimeType: text/vtt
+  extension: .vtt
+  imageMetadata: null
