@@ -4100,7 +4100,7 @@ TEST_CASE("Stage parameters resolve one address each and refuse the rest", "[spa
             .descriptor->default_value;
     };
     const SwayDeformation sway;
-    const VisualMask mask{.image = AssetId::create("mask").value()};
+    const VisualMask mask{.source = AssetId::create("mask").value()};
     using Pair = std::array<double, 2>;
     CHECK(expected("deformation", "sway", "direction") == Pair{sway.direction.x, sway.direction.y});
     CHECK(expected("deformation", "sway", "amplitude") == Pair{sway.amplitude});
