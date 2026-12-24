@@ -172,7 +172,14 @@ resolve_canvas_frames(const MountedStage& stage, std::span<const Mat4> projected
     clips.reserve(stage.nodes.size());
     for (std::size_t i = 0; i < stage.nodes.size(); ++i) {
         const auto& node = stage.nodes[i];
-        auto scope = node.parent ? scopes.at(*node.parent) : Scope{};
+        Scope scope;
+        if (node.parent) {
+            const auto parent = scopes.find(*node.parent);
+            if (parent == scopes.end())
+                return Output::failure({{.code = "spatial.missing_parent",
+                                         .message = "Canvas node precedes its parent"}});
+            scope = parent->second;
+        }
         if (node.flatten) {
             CanvasGroupFrame group{.clip = scope.clip};
             if (node.flatten_bounds) {

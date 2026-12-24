@@ -87,7 +87,7 @@
       "evidence": "src/renderer/test/map-editor-buffering.test.tsx"
     },
     "materials": {
-      "disposition": "native shader fields and semantic material edits, including coupled MToon pipeline parameters and texture slots",
+      "disposition": "native shader fields and semantic material edits, including coupled MToon pipeline parameters and texture slots; texture color-space and alpha interpretation",
       "evidence": "src/renderer/test/material-editor.test.tsx"
     },
     "placeholder": {
@@ -127,8 +127,8 @@
       "evidence": "src/renderer/test/engine-shader-source-editor.test.tsx"
     },
     "stages": {
-      "disposition": "read-only preview preparation status, local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead, timeline and Model clip audition; speculative timeline retiming and field drafts with atomic native owner-scoped CommandBus commits including Model Node lanes; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; Model attachment, root ownership, texture/clip/node override and tracked region edits through native owner-scoped commands; speculative native transform with explicit CommandBus release; local Stage Node reference search and viewport picking into automatically committed valid gaze and IK edits",
-      "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx, src/renderer/test/motion-track-timeline.test.tsx, src/renderer/test/stage-node-selector.test.tsx, src/renderer/test/stage-surface-output-inspectors.test.tsx, src/renderer/test/stage-core-attachment-inspectors.test.tsx, src/renderer/test/room-preview-pooling.test.tsx"
+      "disposition": "read-only preview preparation status, local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead, timeline and Model clip audition; speculative timeline retiming and field drafts with atomic native owner-scoped CommandBus commits including Model Node lanes; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; Model attachment, root ownership, texture/clip/node override and tracked region edits through native owner-scoped commands; speculative native transform with explicit CommandBus release; local Stage Node reference search and viewport picking into automatically committed valid gaze and IK edits; Compositing, Grid Mesh and flatten-bounds edits through native owner-scoped commands; resident preview-only video transport, preview loading status and dismissible errors",
+      "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx, src/renderer/test/motion-track-timeline.test.tsx, src/renderer/test/stage-node-selector.test.tsx, src/renderer/test/stage-surface-output-inspectors.test.tsx, src/renderer/test/stage-core-attachment-inspectors.test.tsx, src/renderer/test/room-preview-pooling.test.tsx, src/renderer/test/stage-node-inspector.test.tsx, src/renderer/test/stage-visual-video.test.tsx"
     },
     "tests": {
       "disposition": "native test fields and semantic step edits",
@@ -372,7 +372,7 @@
       "onClick": 12,
       "onReset": 1,
       "onSetPath": 1,
-      "onValueChange": 7
+      "onValueChange": 9
     },
     "materials/MaterialsLibraryEditor.tsx": {
       "onChange": 1,
@@ -686,10 +686,10 @@
     "stages/inspector/StageTransformInspector.tsx": {
       "onChange": 4,
       "onCheckedChange": 2,
-      "onClick": 4,
+      "onClick": 3,
       "onCommit": 13,
-      "onScrub": 13,
-      "onScrubCancel": 13
+      "onScrub": 12,
+      "onScrubCancel": 12
     },
     "stages/inspector/StageVisualInspector.tsx": {
       "onBlur": 1,
@@ -773,8 +773,8 @@
       "onChangeAxis": 1,
       "onChangeOrientation": 1,
       "onChangeSnap": 1,
-      "onClick": 9,
-      "onCommit": 8,
+      "onClick": 11,
+      "onCommit": 9,
       "onCommitLayering": 1,
       "onCommitPatch": 1,
       "onCommitTransform": 1,
@@ -788,13 +788,17 @@
       "onFrameNode": 1,
       "onLayoutChanged": 2,
       "onLease": 1,
+      "onLoadingChange": 1,
       "onOpenChange": 1,
+      "onPendingVideosChange": 1,
       "onPlayingChange": 1,
+      "onPositionChange": 1,
       "onRegion": 1,
-      "onRemove": 14,
+      "onRemove": 15,
       "onRenamed": 1,
       "onResetView": 1,
       "onResize": 3,
+      "onScrubStart": 1,
       "onSelectNode": 2,
       "onSelectNodes": 1,
       "onSelectTool": 1,
@@ -869,7 +873,7 @@
     },
     "stages/StageVideoTransport.tsx": {
       "onChange": 1,
-      "onClick": 4
+      "onClick": 3
     },
     "stages/StageViewportToolbar.tsx": {
       "onChange": 2,
@@ -949,6 +953,25 @@
       "onCommit": 2,
       "onDelete": 2,
       "onValueChange": 3
+    },
+    "stages/inspector/StageColorMatrixField.tsx": {
+      "onClick": 1,
+      "onCommit": 3,
+      "onValueChange": 1
+    },
+    "stages/inspector/StageCompositingInspector.tsx": {
+      "onChange": 1,
+      "onClick": 1,
+      "onCommit": 3
+    },
+    "stages/inspector/StageGridMeshField.tsx": {
+      "onClick": 2,
+      "onCommit": 1,
+      "onScrub": 1,
+      "onScrubCancel": 1
+    },
+    "stages/inspector/StageRectFields.tsx": {
+      "onCommit": 1
     }
   }
 }

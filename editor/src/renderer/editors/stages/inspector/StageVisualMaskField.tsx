@@ -75,9 +75,7 @@ export function StageVisualMaskField({
         aria-label={t(`stageInspector.compositing.mask.${key}`)}
         value={current}
         disabled={disabled}
-        onChange={(event) =>
-          void patch({ [key]: event.currentTarget.value } as Partial<MaskData>)
-        }
+        onChange={(event) => void patch({ [key]: event.currentTarget.value } as Partial<MaskData>)}
         className={selectClass}
       >
         {options.map((option) => (

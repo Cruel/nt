@@ -77,7 +77,6 @@ struct VisualMaskDraw {
     bool invert = false;
     float cutoff = 0.5f;
     float feather = 0;
-    bool operator==(const VisualMaskDraw&) const = default;
 };
 
 struct QuadCommand {

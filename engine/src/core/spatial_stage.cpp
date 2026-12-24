@@ -2950,8 +2950,13 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                                               "Stage output has no mounted Camera");
             StageOutputSnapshot snapshot{mount.key, camera->second, output.target};
             if (const auto* surface = std::get_if<SurfaceOutput>(&output.target))
-                for (const auto& address : surface->exclude)
-                    snapshot.excluded.push_back(keys.at(StageNodeKey{mount.key, address}));
+                for (const auto& address : surface->exclude) {
+                    const auto excluded = keys.find(StageNodeKey{mount.key, address});
+                    if (excluded == keys.end())
+                        return fail<StageOccurrences>("spatial.missing_surface_exclusion",
+                                                      "Stage output excludes an unmounted node");
+                    snapshot.excluded.push_back(excluded->second);
+                }
             next.outputs.push_back(std::move(snapshot));
         }
         next.stages.push_back(std::move(mounted));
