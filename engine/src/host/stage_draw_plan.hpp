@@ -80,6 +80,8 @@ make_stage_draw_plan(std::span<const RealizedStageOutput> outputs, Size referenc
                     overlay.blend_mode = stage_node_registry::default_blend_mode;
                     overlay.color_matrix.reset();
                     overlay.visual_mask.reset();
+                    // The highlight marks the region that takes input.
+                    overlay.deformation.reset();
                     overlay.hotspot_overlay = highlight->command;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
                     overlay.editor_occurrence.reset();

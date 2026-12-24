@@ -3780,15 +3780,17 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
                 deformation["influence"]["image"] =
                     reference(deformation.at("influence").at("image"), "asset");
             const bool flattened = node.contains("flatten") && node.at("flatten").as<bool>();
+            const auto& owner = !flattened && node.contains("mesh") ? node.at("mesh") : node;
             const auto* field = flattened ? "flattenMaterialApplication" : "materialApplication";
-            if (node.contains(field) &&
-                authored_material_pipeline(project,
-                                           node.at(field).at("material").at("id").as<std::string>())
+            if (owner.contains(field) &&
+                authored_material_pipeline(
+                    project, owner.at(field).at("material").at("id").as<std::string>())
                     .custom_geometry)
                 throw NativeCompileDiagnostic(
                     path + "/deformation", "spatial.deformation_custom_vertex",
                     "Deformation moves vertices itself, so the Material cannot have a custom "
-                    "vertex or varying shader. Flatten a parent group and deform that instead.");
+                    "vertex or varying shader. On Canvas, flatten a parent group and deform that "
+                    "instead.");
         }
         const bool graded =
             node.contains("compositing") && node.at("compositing").contains("colorMatrix") &&

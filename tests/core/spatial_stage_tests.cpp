@@ -4020,7 +4020,17 @@ TEST_CASE("Deformation needs a grid, a stable group rectangle and values inside 
     };
     const auto unchanged = [](auto&) {};
     CHECK(code(swaying(unchanged)).empty());
-    CHECK(code(swaying(unchanged), StageSpace::World3D) == "spatial.attachment_conflict");
+    CHECK(code(swaying(unchanged), StageSpace::World3D) == "spatial.grid_mesh_ineligible");
+    auto plane = swaying(unchanged);
+    plane.attachments.front() = Mesh{.primitive = MeshPrimitive::Plane};
+    CHECK(code(plane, StageSpace::World3D).empty());
+    auto panel = plane;
+    panel.attachments.emplace_back(
+        LayoutSurface{.layout = LayoutId::create("panel").value(),
+                      .surface = RenderSurfaceId::create("panel").value()});
+    CHECK(code(panel, StageSpace::World3D) == "spatial.attachment_conflict");
+    plane.attachments.front() = Mesh{};
+    CHECK_FALSE(code(plane, StageSpace::World3D).empty());
     auto bare = swaying(unchanged);
     bare.grid_mesh.reset();
     CHECK(code(bare) == "spatial.deformation_requires_grid");
@@ -4074,6 +4084,14 @@ TEST_CASE("Sway holds its anchor line still and peaks at the farthest edge",
     for (const float u : {0.f, 1.f})
         for (const float v : {0.f, 1.f})
             CHECK(strength(held, u, v) <= 1.0001f);
+
+    // On a World plane the same angle points up instead of down the artwork.
+    const auto raised = sample_deformation(leaf, {10, 20}, 1000, true);
+    CHECK(raised.offset.x == Catch::Approx(.3f));
+    CHECK(raised.offset.y == Catch::Approx(-.2f));
+    CHECK(strength(raised, 1, 1) == Catch::Approx(0).margin(1e-6));
+    CHECK(strength(raised, 0, 0) == Catch::Approx(1));
+    CHECK(strength(held, 0, 0) < .5f);
 }
 
 TEST_CASE("Stage parameters resolve one address each and refuse the rest", "[spatial][parameters]")

@@ -463,6 +463,7 @@ export function availableStageNodeAttachments(space: string | undefined, node: N
       ) &&
       (!active.includes(rule) || rule.cardinality === 'multi') &&
       allowedForAdd(space, rule, active, billboard) &&
+      (!('requiresGridMesh' in rule) || gridMeshEligible(space, node)) &&
       pairingAllowed(rule, node, true),
   );
   const isCommon = (rule: Rule) =>

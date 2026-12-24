@@ -478,6 +478,27 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     expect(node()).not.toHaveProperty('compositing');
   });
 
+  it('drops the Sway of a World plane that becomes a box', async () => {
+    const project = createBaseProject('world-3d');
+    const { id } = project.stages.hall!.data.nodes[2]!;
+    project.stages.hall!.data.nodes[2] = {
+      id,
+      mesh: { primitive: 'plane', size: [1, 1, 1] },
+      gridMesh: { columns: 8, rows: 8 },
+      deformation: { kind: 'sway', amplitude: 0.1 },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: id }));
+    const node = () => useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2];
+    expect(screen.getByLabelText('Deformation Clock')).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText('Primitive'), { target: { value: 'box' } });
+    await waitFor(() => expect(node()?.mesh?.primitive).toBe('box'));
+    expect(node()).not.toHaveProperty('gridMesh');
+    expect(node()).not.toHaveProperty('deformation');
+  });
+
   it('edits Sway inside its contract domain and picks an influence channel', async () => {
     const project = createBaseProject('canvas-2d');
     const { id } = project.stages.hall!.data.nodes[2]!;

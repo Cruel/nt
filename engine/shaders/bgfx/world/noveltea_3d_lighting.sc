@@ -4,8 +4,17 @@
 #if BGFX_SHADER_TYPE_VERTEX
 uniform mat4 u_worldTransform;
 uniform mat4 u_normalMatrix;
+
+// Stage 15 has one owner per program: a deformed plane is never skinned.
+#ifdef NOVELTEA_DEFORM_WORLD
+#define NOVELTEA_DEFORM_WEIGHTS
+#include "noveltea_deformation.sc"
+// xy: one grid interval in artwork UV. zw: plane size in local metres.
+uniform highp vec4 u_deformGrid;
+#else
 uniform vec4 u_skinParams;
 SAMPLER2D(s_skinMatrices, 15);
+#endif
 
 highp vec3 noveltea_safe_direction(highp vec3 v, highp vec3 fallback)
 {
@@ -20,6 +29,51 @@ highp vec3 noveltea_safe_tangent(highp vec3 t, highp vec3 n)
         noveltea_safe_direction(axis - n * dot(n, axis), vec3(0.0, 0.0, 1.0)));
 }
 
+struct NtWorldVertex
+{
+    highp vec3 localPosition;
+    highp vec3 position;
+    highp vec3 normal;
+    highp vec4 tangent;
+};
+
+// `n` and `t` are the unit Node-local frame at `localPosition`.
+NtWorldVertex noveltea_3d_to_world(highp vec3 localPosition, highp vec3 n, highp vec3 t,
+                                   highp float handedness)
+{
+    NtWorldVertex result;
+    result.localPosition = localPosition;
+    result.position = mul(u_worldTransform, vec4(localPosition, 1.0)).xyz;
+    result.normal = noveltea_safe_direction(mul(u_normalMatrix, vec4(n, 0.0)).xyz, n);
+    highp vec3 tangent = mul(u_worldTransform, vec4(t, 0.0)).xyz;
+    tangent = noveltea_safe_tangent(tangent, result.normal);
+    vec3 x = mul(u_worldTransform, vec4(1.0, 0.0, 0.0, 0.0)).xyz;
+    vec3 y = mul(u_worldTransform, vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+    vec3 z = mul(u_worldTransform, vec4(0.0, 0.0, 1.0, 0.0)).xyz;
+    result.tangent = vec4(tangent, handedness * (dot(cross(x, y), z) < 0.0 ? -1.0 : 1.0));
+    return result;
+}
+
+#ifdef NOVELTEA_DEFORM_WORLD
+// Slopes come from the neighboring grid points, one-sided at the borders. They are per metre, so
+// the degeneracy threshold does not depend on the plane's size or density.
+NtWorldVertex noveltea_3d_deformed_vertex(highp vec3 pos, highp vec3 normal, highp vec4 tangent,
+                                          highp vec2 texcoord)
+{
+    highp vec2 uv = noveltea_artwork_uv(texcoord);
+    highp vec2 lo = max(uv - u_deformGrid.xy, vec2_splat(0.0));
+    highp vec2 hi = min(uv + u_deformGrid.xy, vec2_splat(1.0));
+    highp vec2 run = (hi - lo) * u_deformGrid.zw;
+    highp vec3 right = tangent.xyz + (noveltea_displacement(vec2(hi.x, uv.y))
+                                      - noveltea_displacement(vec2(lo.x, uv.y))) / run.x;
+    // Artwork V points down.
+    highp vec3 up = cross(normal, tangent.xyz)
+        - (noveltea_displacement(vec2(uv.x, hi.y)) - noveltea_displacement(vec2(uv.x, lo.y))) / run.y;
+    highp vec3 n = noveltea_safe_direction(cross(right, up), normal);
+    return noveltea_3d_to_world(pos + noveltea_displacement(uv), n, noveltea_safe_tangent(right, n),
+                                tangent.w);
+}
+#else
 struct NtSkinRows
 {
     highp vec4 x;
@@ -56,18 +110,9 @@ highp vec3 noveltea_skin_position(NtSkinRows rows, highp vec3 position)
     return vec3(dot(rows.x, p), dot(rows.y, p), dot(rows.z, p));
 }
 
-struct NtWorldVertex
-{
-    highp vec3 localPosition;
-    highp vec3 position;
-    highp vec3 normal;
-    highp vec4 tangent;
-};
-
 NtWorldVertex noveltea_3d_world_vertex(vec3 pos, vec3 normal, vec4 tangent,
                                       vec4 indices, vec4 weights)
 {
-    NtWorldVertex result;
     NtSkinRows skin = noveltea_skin_rows(indices, weights);
     highp vec3 sx = vec3(skin.x.x, skin.y.x, skin.z.x);
     highp vec3 sy = vec3(skin.x.y, skin.y.y, skin.z.y);
@@ -78,17 +123,9 @@ NtWorldVertex noveltea_3d_world_vertex(vec3 pos, vec3 normal, vec4 tangent,
     n = noveltea_safe_direction(n, noveltea_safe_direction(normal, vec3(0.0, 0.0, 1.0)));
     highp vec3 st = sx * tangent.x + sy * tangent.y + sz * tangent.z;
     st = noveltea_safe_tangent(st, n);
-    result.localPosition = noveltea_skin_position(skin, pos);
-    result.position = mul(u_worldTransform, vec4(result.localPosition, 1.0)).xyz;
-    result.normal = noveltea_safe_direction(mul(u_normalMatrix, vec4(n, 0.0)).xyz, n);
-    highp vec3 t = mul(u_worldTransform, vec4(st, 0.0)).xyz;
-    t = noveltea_safe_tangent(t, result.normal);
-    vec3 x = mul(u_worldTransform, vec4(1.0, 0.0, 0.0, 0.0)).xyz;
-    vec3 y = mul(u_worldTransform, vec4(0.0, 1.0, 0.0, 0.0)).xyz;
-    vec3 z = mul(u_worldTransform, vec4(0.0, 0.0, 1.0, 0.0)).xyz;
-    result.tangent = vec4(t, tangent.w * (dot(cross(x, y), z) < 0.0 ? -1.0 : 1.0));
-    return result;
+    return noveltea_3d_to_world(noveltea_skin_position(skin, pos), n, st, tangent.w);
 }
+#endif
 #else
 #include "noveltea_color_grade.sc"
 #define NOVELTEA_VISUAL_MASK_3D

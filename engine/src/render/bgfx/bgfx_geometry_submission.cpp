@@ -464,6 +464,8 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
         return resolve_visual_mask(resolved.visual_mask, view) &&
                submit_world_mesh(view, resolved, batch, outline);
     }
+    if (reject_world_draw(command))
+        return false;
     const auto pipeline = world_material_pipeline(m_shader_materials, command);
     if (pipeline.mtoon && !NOVELTEA_ENABLE_MODEL_VRM)
         return false;
@@ -629,10 +631,22 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                 state |= core::model_transform_mirrored(command.world) ? BGFX_STATE_CULL_CW
                                                                        : BGFX_STATE_CULL_CCW;
             }
-            if (!submit_indexed_world_mesh(
-                    *m_render_host, view, command,
-                    outline ? m_mtoon_outline_program : bound.value().program.idx,
-                    m_world_surface_program, m_white_texture, m_sampler, state, true))
+            auto program = outline ? m_mtoon_outline_program : bound.value().program.idx;
+            if (command.deformation) {
+                auto resolved = resolve_material_shader_program(
+                    *m_shader_materials, binding.material,
+                    m_render_host->shader_program_cache->active_variant());
+                if (!resolved.program)
+                    return false;
+                program = outline
+                              ? deformed_system_program("deformed_engine_3d_mtoon_outline",
+                                                        "engine_3d_mtoon_outline")
+                              : deformed_world_program("deformed_engine_3d",
+                                                       std::move(resolved.program->fragment.path));
+            }
+            if (!submit_indexed_world_mesh(*m_render_host, view, command, program,
+                                           m_world_surface_program, m_white_texture, m_sampler,
+                                           state, true))
                 return false;
             if (outline)
                 m_render_host->record_mtoon_outline();
@@ -645,16 +659,27 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
         if (!m_render_host->material_binder ||
             !m_render_host->material_binder->bind_unmaterialed_world_mesh(command, texture))
             return false;
-        if (!m_render_host->bind_model_skin(nullptr, {m_white_texture}))
+        if (command.deformation ? !set_world_deformation(command, false)
+                                : !m_render_host->bind_model_skin(nullptr, {m_white_texture}))
             return false;
-        return submit_indexed_world_mesh(*m_render_host, view, command, m_engine_3d_unlit_program,
+        const auto program = command.deformation
+                                 ? deformed_system_program("deformed_engine_3d", "engine_3d_unlit")
+                                 : m_engine_3d_unlit_program;
+        return submit_indexed_world_mesh(*m_render_host, view, command, program,
                                          m_world_surface_program, m_white_texture, m_sampler,
                                          std::nullopt, true);
     }
     const auto submit = [&](const WorldMeshCommand& draw) {
+        if (draw.deformation && !set_world_deformation(draw, draw.surface_source.has_value()))
+            return false;
         if (!draw.color_matrix && !draw.visual_mask)
-            return submit_indexed_world_mesh(*m_render_host, view, draw, m_world_mesh_program,
-                                             m_world_surface_program, m_white_texture, m_sampler);
+            return submit_indexed_world_mesh(
+                *m_render_host, view, draw,
+                draw.deformation ? deformed_system_program("deformed_world_mesh", "world_mesh")
+                                 : m_world_mesh_program,
+                draw.deformation ? deformed_system_program("deformed_world_mesh", "world_surface")
+                                 : m_world_surface_program,
+                m_white_texture, m_sampler);
         set_color_grade(draw.color_matrix, !command.transparent, draw.surface_source.has_value());
         bgfx::setTexture(1, bgfx::UniformHandle{m_video_alpha_sampler},
                          bgfx::TextureHandle{m_white_texture});
@@ -662,8 +687,12 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
             !set_visual_mask(*draw.visual_mask,
                              draw.surface_source ? RenderHost::surface_uv(draw.uv) : draw.uv))
             return false;
-        const auto program =
-            draw.visual_mask ? m_masked_world_mesh_program : m_graded_world_mesh_program;
+        auto program = draw.visual_mask ? m_masked_world_mesh_program : m_graded_world_mesh_program;
+        if (draw.deformation)
+            program =
+                draw.visual_mask
+                    ? deformed_system_program("deformed_masked_world_mesh", "masked_world_mesh")
+                    : deformed_system_program("deformed_world_mesh", "graded_world_mesh");
         return submit_indexed_world_mesh(*m_render_host, view, draw, program, program,
                                          m_white_texture, m_sampler);
     };
@@ -769,6 +798,76 @@ void GeometrySubmission::set_deformation(const std::array<float, 16>& values,
     if (bgfx::isValid(weights))
         bgfx::setTexture(canvas_deform_weights_stage, bgfx::UniformHandle{m_deformation_sampler},
                          weights, bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+}
+
+const EffectRejection* GeometrySubmission::reject_world_draw(const WorldMeshCommand& command) const
+{
+    const auto* caps = bgfx::getCaps();
+    if (!caps)
+        return &world_sampler_limit;
+    const std::string_view variant = m_render_host->shader_program_cache
+                                         ? m_render_host->shader_program_cache->active_variant()
+                                         : std::string_view{};
+    if (command.deformation) {
+        if (!command.grid || !std::holds_alternative<Rect>(command.shape))
+            return &deformation_grid_missing;
+        if (command.deformation->weighted &&
+            (!command.deformation->weights.valid() ||
+             !bgfx::isValid(bgfx::TextureHandle{command.deformation->weights.handle})))
+            return &deformation_weights_missing;
+        // World programs always sample the influence, so even an unweighted draw needs it.
+        if (!supports_deformation_weights(*caps))
+            return &deformation_weights_unsupported;
+        if (command.material_binding &&
+            !(m_shader_materials &&
+              material_accepts_deformation(*m_shader_materials, command.material_binding->material,
+                                           variant, true)))
+            return &world_deformation_custom_vertex;
+    }
+    // Most devices have sixteen, the portable ceiling, so they skip resolving the Material.
+    if (caps->limits.maxTextureSamplers <= world_vertex_data_stage &&
+        caps->limits.maxTextureSamplers <
+            required_world_samplers(command, m_shader_materials, variant))
+        return &world_sampler_limit;
+    return nullptr;
+}
+
+bool GeometrySubmission::set_world_deformation(const WorldMeshCommand& command,
+                                               bool samples_surface) const
+{
+    const auto values = pack_world_deformation(
+        command, samples_surface ? RenderHost::surface_uv(command.uv) : command.uv);
+    if (!values || !bgfx::isValid(bgfx::UniformHandle{m_deformation_grid_uniform}))
+        return false;
+    set_deformation(values->deform, bgfx::TextureHandle{command.deformation->weighted
+                                                            ? command.deformation->weights.handle
+                                                            : m_white_texture});
+    bgfx::setUniform(bgfx::UniformHandle{m_deformation_grid_uniform}, values->grid.data());
+    return true;
+}
+
+std::uint16_t GeometrySubmission::deformed_world_program(std::string_view vertex,
+                                                         std::string fragment) const
+{
+    if (!m_render_host->shader_program_cache)
+        return UINT16_MAX;
+    ShaderProgramResolution resolution;
+    resolution.key.variant = m_render_host->shader_program_cache->active_variant();
+    resolution.vertex.path =
+        "system:/shaders/bgfx/" + resolution.key.variant + "/" + std::string(vertex) + ".vs.bin";
+    resolution.fragment.path = std::move(fragment);
+    return m_render_host->shader_program_cache->load_program(resolution).idx;
+}
+
+std::uint16_t GeometrySubmission::deformed_system_program(std::string_view vertex,
+                                                          std::string_view fragment) const
+{
+    if (!m_render_host->shader_program_cache)
+        return UINT16_MAX;
+    return deformed_world_program(
+        vertex, "system:/shaders/bgfx/" +
+                    std::string(m_render_host->shader_program_cache->active_variant()) + "/" +
+                    std::string(fragment) + ".fs.bin");
 }
 
 std::uint16_t GeometrySubmission::deformed_program(const DeformationDraw& draw,
@@ -896,7 +995,13 @@ bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMes
     }
     if (!shadow_ready())
         return false;
-    const auto program = mask ? m_shadow_mask_program : m_shadow_opaque_program;
+    auto program = mask ? m_shadow_mask_program : m_shadow_opaque_program;
+    if (command.deformation) {
+        if (reject_world_draw(command))
+            return false;
+        program =
+            deformed_system_program("deformed_world_mesh", mask ? "shadow_mask" : "shadow_opaque");
+    }
     if (mask) {
         // The Material binder resolved the same alpha inputs used by the
         // color pass. Transfer only those inputs: binding its entire packet
@@ -926,8 +1031,10 @@ bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMes
     if (!double_sided)
         state |=
             engine_3d_transform_mirrored(command.world) ? BGFX_STATE_CULL_CCW : BGFX_STATE_CULL_CW;
-    if (!m_render_host->bind_model_skin(command.model ? &*command.model : nullptr,
-                                        {m_white_texture}))
+    // Depth ignores the surface image, so its vertices carry the plain UVs.
+    if (command.deformation ? !set_world_deformation(command, false)
+                            : !m_render_host->bind_model_skin(
+                                  command.model ? &*command.model : nullptr, {m_white_texture}))
         return false;
     if (command.model) {
 #if NOVELTEA_ENABLE_MODEL_3D
@@ -1005,8 +1112,19 @@ bool GeometrySubmission::submit_editor_outline_geometry(std::uint16_t view,
         return false;
 #endif
     }
-    return submit_indexed_world_mesh(*m_render_host, view, command, m_editor_mask_program,
-                                     m_editor_mask_program, m_white_texture, m_sampler, state);
+    auto program = m_editor_mask_program;
+    if (command.deformation) {
+        if (reject_world_draw(command) ||
+            !set_world_deformation(command, command.surface_source.has_value()))
+            return false;
+        program = deformed_world_program(
+            "deformed_world_mesh",
+            "system:/editor-viewport/shaders/bgfx/" +
+                std::string(m_render_host->shader_program_cache->active_variant()) +
+                "/editor_outline_mask.fs.bin");
+    }
+    return submit_indexed_world_mesh(*m_render_host, view, command, program, program,
+                                     m_white_texture, m_sampler, state);
 }
 
 bool GeometrySubmission::submit_editor_outline_depth(std::uint16_t view,
@@ -1619,6 +1737,7 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_visual_mask_sampler = bgfx::createUniform("s_visualMask", bgfx::UniformType::Sampler).idx;
     m_deformation_uniform = bgfx::createUniform("u_deform", bgfx::UniformType::Vec4, 4).idx;
     m_deformation_sampler = bgfx::createUniform("s_deformWeights", bgfx::UniformType::Sampler).idx;
+    m_deformation_grid_uniform = bgfx::createUniform("u_deformGrid", bgfx::UniformType::Vec4).idx;
     m_color_grade_uniform = bgfx::createUniform("u_colorGrade", bgfx::UniformType::Vec4, 6).idx;
     m_hotspot_alpha_program = shader_loader.load_program(SystemShader::HotspotAlpha).idx;
     m_hotspot_custom_program = shader_loader.load_program(SystemShader::HotspotCustom).idx;
@@ -1750,14 +1869,15 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
                          m_masked_quad_program, m_masked_world_mesh_program})
         if (bgfx::isValid(bgfx::ProgramHandle{program}))
             bgfx::destroy(bgfx::ProgramHandle{program});
-    for (auto uniform : {m_stage_blur_uniform, m_color_grade_uniform, m_visual_mask_uniform,
-                         m_visual_mask_sampler, m_deformation_uniform, m_deformation_sampler})
+    for (auto uniform :
+         {m_stage_blur_uniform, m_color_grade_uniform, m_visual_mask_uniform, m_visual_mask_sampler,
+          m_deformation_uniform, m_deformation_sampler, m_deformation_grid_uniform})
         if (bgfx::isValid(bgfx::UniformHandle{uniform}))
             bgfx::destroy(bgfx::UniformHandle{uniform});
     m_masked_quad_program = m_masked_world_mesh_program = UINT16_MAX;
     m_stage_blur_program = m_stage_blur_uniform = UINT16_MAX;
     m_visual_mask_uniform = m_visual_mask_sampler = UINT16_MAX;
-    m_deformation_uniform = m_deformation_sampler = UINT16_MAX;
+    m_deformation_uniform = m_deformation_sampler = m_deformation_grid_uniform = UINT16_MAX;
     m_graded_quad_program = m_graded_world_mesh_program = m_color_grade_uniform = UINT16_MAX;
     if (bgfx::isValid(bgfx::ProgramHandle{m_hotspot_alpha_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_hotspot_alpha_program});

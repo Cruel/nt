@@ -700,6 +700,27 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
     CHECK(mesh("") == "Visual Mask on a Mesh requires a transparent Mesh");
     CHECK(mesh(", transparent: true") == "valid");
 
+    // A World Mesh owns its Material, so its vertex shader counts too.
+    write(project.root / "shaders/bend-world.sc",
+          "$input a_position, a_normal, a_tangent, a_texcoord0, a_color0, a_indices, a_weight\n"
+          "$output v_texcoord0, v_color0, v_worldPos, v_worldNormal, v_worldTangent\n"
+          "#include <bgfx_shader.sh>\nvoid main() { gl_Position = mul(u_modelViewProj, "
+          "vec4(a_position, 1.0)); v_texcoord0 = a_texcoord0; v_color0 = a_color0 + a_indices * "
+          "a_weight; "
+          "v_worldPos = a_position; v_worldNormal = a_normal; v_worldTangent = a_tangent; }\n");
+    write(project.root / "records/materials/bent-world.yaml",
+          "id: bent-world\nlabel: Bent World\ndata:\n  base: {kind: preset, preset: "
+          "engine-3d-unlit}\n"
+          "  shader: {vertex: {kind: project, path: shaders/bend-world.sc}}\n");
+    const auto swaying_mesh = [&](std::string_view fields) {
+        return validate("mesh: {" + std::string(fields) + "}, " + sway(", amplitude: 0.1"),
+                        "world-3d");
+    };
+    CHECK(swaying_mesh("primitive: plane") == "valid");
+    CHECK(swaying_mesh("primitive: box") != "valid");
+    CHECK(swaying_mesh("primitive: plane, materialApplication: {material: bent-world}") ==
+          "spatial.deformation_custom_vertex");
+
     CHECK(validate("compositing: {clip: {x: 0, 'y': 0, width: 10, height: 10}}") == "valid");
     CHECK(validate("compositing: {clip: {x: 0, 'y': 0, width: 10, height: 10}, blendMode: add}") ==
           "spatial.attachment_conflict");

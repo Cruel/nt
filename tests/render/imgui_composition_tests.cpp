@@ -16,6 +16,7 @@
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "platform/sdl/sdl_platform.hpp"
+#include "render/bgfx/bgfx_material_binder.hpp"
 #include "render/bgfx/bgfx_geometry_submission.hpp"
 #include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
@@ -3645,7 +3646,9 @@ constexpr noveltea::Color empty_color{0, 0, 0, 0};
 namespace {
 // Lends the renderer a blended Engine3D Material whose base color has half alpha.
 void bind_blend_pbr(DebugCompositionFixture& fixture, noveltea::ShaderMaterialProject& materials,
-                    const std::string& preset = "pbr")
+                    const std::string& preset = "pbr",
+                    noveltea::MaterialAlphaMode alpha_mode = noveltea::MaterialAlphaMode::Blend,
+                    bgfx::TextureHandle base_color = BGFX_INVALID_HANDLE)
 {
     using namespace noveltea;
     using namespace noveltea::bgfx_backend;
@@ -3711,7 +3714,8 @@ void bind_blend_pbr(DebugCompositionFixture& fixture, noveltea::ShaderMaterialPr
     material.id = material_id;
     material.role = ShaderRole::Engine3D;
     material.shader = shader.id;
-    material.alpha_mode = MaterialAlphaMode::Blend;
+    material.alpha_mode = alpha_mode;
+    material.alpha_cutoff = .25f;
     // Compiled Materials repeat the contract filter of every renderer-owned sampler.
     material.textures = {{.sampler = "s_visualMask", .source = {}},
                          {.sampler = "s_shadowMap0",
@@ -3720,6 +3724,11 @@ void bind_blend_pbr(DebugCompositionFixture& fixture, noveltea::ShaderMaterialPr
                          {.sampler = "s_skinMatrices",
                           .source = {},
                           .filtering = MaterialTextureSampler::ClampNearest}};
+    const auto base_request = assets::material_texture_request(
+        ShaderRole::Engine3D, "s_baseColor", "project:/base.png",
+        MaterialTextureSampler::ClampLinear, TextureColorSpace::Srgb);
+    if (bgfx::isValid(base_color))
+        material.textures.push_back({.sampler = "s_baseColor", .source = base_request.path});
     materials.shaders.push_back(std::move(shader));
     materials.materials.push_back(std::move(material));
     fixture.renderer.set_shader_material_project(&materials);
@@ -3734,9 +3743,18 @@ void bind_blend_pbr(DebugCompositionFixture& fixture, noveltea::ShaderMaterialPr
     auto program_pin = std::make_shared<ReplayAssetPins<assets::ShaderProgramAsset>>();
     program_pin->value.handle = fixture.replay_program.idx;
     program_pin->key = assets::make_shader_program_cache_key(program_request, generation);
-    fixture.assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(
-        {{{material_request, material_pin->key}, material_pin->lease(material_pin)},
-         {{program_request, program_pin->key}, program_pin->lease(program_pin)}}));
+    std::vector<assets::StructuredAssetLeaseRecord> records;
+    records.push_back({{material_request, material_pin->key}, material_pin->lease(material_pin)});
+    records.push_back({{program_request, program_pin->key}, program_pin->lease(program_pin)});
+    if (bgfx::isValid(base_color)) {
+        auto base_pin = std::make_shared<ReplayAssetPins<assets::TextureAsset>>();
+        base_pin->value = {
+            .handle = base_color.idx, .path = base_request.path, .width = 64, .height = 64};
+        base_pin->key = assets::make_texture_cache_key(base_request, generation);
+        records.push_back({{base_request, base_pin->key}, base_pin->lease(base_pin)});
+    }
+    fixture.assets.set_supplemental_leases_on_owner(
+        assets::StructuredAssetLeaseSet(std::move(records)));
 }
 } // namespace
 
@@ -3950,8 +3968,7 @@ void bind_tone_material(DebugCompositionFixture& fixture,
     ShaderStageDefinition vertex, fragment;
     vertex.stage = noveltea::ShaderStage::Vertex;
     vertex.compiled = {ShaderCompiledBinaryRef::trusted_system(
-        variant,
-        "system:/shaders/bgfx/" + variant + "/" + std::string(vertex_shader) + ".vs.bin")};
+        variant, "system:/shaders/bgfx/" + variant + "/" + std::string(vertex_shader) + ".vs.bin")};
     fragment.stage = noveltea::ShaderStage::Fragment;
     fragment.compiled = {ShaderCompiledBinaryRef::trusted_system(
         variant,
@@ -4750,6 +4767,380 @@ TEST_CASE("Weighted deformation needs sixteen samplers and vertex texture access
     // The GL profiles guarantee access that the backend does not report.
     caps.rendererType = bgfx::RendererType::OpenGLES;
     CHECK(GeometrySubmission::supports_deformation_weights(caps));
+}
+
+TEST_CASE("World Sway keeps one shape in every shading path, with its mask, shadows and outline",
+          "[gpu][spatial][deformation][mtoon]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using Influence = stage_node_registry::InfluenceChannel;
+    const bool mirrored = GENERATE(false, true);
+    const bool masked = GENERATE(false, true);
+    std::string preset;
+    bool primitive_mesh = true, surface_source = false, shadows = false, outline = false;
+#if NOVELTEA_ENABLE_MODEL_VRM
+    // Every sampler stage is in use: base, MToon, mask, three shadow maps and the weights.
+    SECTION("MToon with three shadow maps")
+    {
+        preset = "mtoon";
+        shadows = true;
+    }
+    SECTION("MToon outline")
+    {
+        preset = "mtoon";
+        shadows = outline = true;
+    }
+#endif
+    SECTION("primitive Mesh") {}
+    SECTION("display Mesh") { primitive_mesh = false; }
+    SECTION("live surface") { surface_source = true; }
+    SECTION("PBR") { preset = "pbr"; }
+    SECTION("PBR with three shadow maps")
+    {
+        preset = "pbr";
+        shadows = true;
+    }
+    SECTION("toon with three shadow maps")
+    {
+        preset = "toon";
+        shadows = true;
+    }
+    CAPTURE(preset, shadows, mirrored, masked);
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    const MaskTexture image;
+    // Red moves fully, green halfway and blue not at all.
+    fixture.sprite_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                                   bgfx::copy("\xff\x80\x00\xff", 4));
+    REQUIRE(bgfx::isValid(fixture.sprite_texture));
+    ShaderMaterialProject materials;
+    if (!preset.empty())
+        bind_blend_pbr(fixture, materials, preset);
+    const Rect viewport{0, 0, blend_size, blend_size};
+    const auto camera =
+        camera_matrices(CameraProjection{Orthographic3D{4, 0.1f, 100}}, identity_matrix, viewport);
+    REQUIRE(camera);
+    WorldMeshBatch mesh{*camera, {}};
+    mesh.tone_mapping = ToneMapping::None;
+    std::optional<StageSurfacePass> producer;
+    if (surface_source) {
+        auto lease = fixture.renderer.allocate_stage_surface(viewport);
+        REQUIRE(lease);
+        QuadBatch content;
+        content.draw_colored_quad(viewport, {.8f, .3f, .1f, .5f});
+        producer = StageSurfacePass{std::move(lease).value(), viewport, std::move(content)};
+    }
+    constexpr float width = .8f, still_left = 1.f, left = -1.6f;
+    const auto place = [&](float x) -> WorldMeshCommand& {
+        auto& command =
+            mesh.commands.emplace_back(WorldMeshCommand{.shape = Rect{x, -1, width, 2},
+                                                        .color = {.8f, .3f, .1f, .5f},
+                                                        .transparent = true,
+                                                        .surface_source = std::nullopt});
+        command.world[14] = -3;
+        if (mirrored)
+            command.world[0] = -1;
+        command.grid = GridSize{4, 32};
+        command.primitive_mesh = primitive_mesh;
+        if (producer) {
+            command.color = {1, 1, 1, 1};
+            command.surface_source = producer->target->surface;
+        }
+        if (!preset.empty()) {
+            command.color = {1, 1, 1, 1};
+            command.material_binding.emplace().material = noveltea::MaterialId("blend-pbr");
+            command.shadows.receive = shadows;
+        }
+        if (outline) {
+            // Turned away, so only the hull shows.
+            command.world[0] = -command.world[0];
+            command.world[10] = -1;
+            command.material_binding->material_uniform_overrides = {
+                {"u_mtoonPipeline", std::array<float, 4>{0, 0, 1, .05f}},
+                {"u_mtoonOutlineColor", std::array<float, 4>{0, 0, 1, 0}}};
+        }
+        return command;
+    };
+    place(still_left);
+    auto& swaying = place(left);
+    swaying.deformation = DeformationDraw{.weighted = true,
+                                          .weights = {fixture.sprite_texture.idx},
+                                          .channel = Influence::g,
+                                          .offset = {1, 0},
+                                          .reach = {1, 0},
+                                          .lever = {0, 1, 0}};
+    if (masked)
+        swaying.visual_mask = VisualMaskDraw{.texture = {image.handle.idx},
+                                             .u = {1, 0, 0},
+                                             .v = {0, 1, 0},
+                                             .channel = stage_node_registry::VisualMaskChannel::b};
+    if (shadows) {
+        for (std::uint64_t light = 1; light <= 3; ++light) {
+            Light sun;
+            sun.kind = LightKind::Directional;
+            sun.cast_shadows = true;
+            sun.shadow_resolution = 64;
+            sun.shadow_extent = 8;
+            mesh.lighting.direct.push_back(
+                {StageOccurrenceId::from_number(light), sun, {.05f, .05f, .05f}, {}, {0, 0, -1}});
+        }
+        WorldMeshCommand caster{
+            .shape = Rect{-2, -2, .1f, .1f}, .color = {0, 0, 0, 1}, .surface_source = std::nullopt};
+        caster.world[14] = -6;
+        caster.shadows.cast = true;
+        mesh.commands.push_back(std::move(caster));
+    }
+    const auto surface = fixture.renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(surface);
+    std::vector<StageSurfacePass> passes;
+    if (producer)
+        passes.push_back(*producer);
+    passes.push_back({surface.value(), viewport, mesh});
+    REQUIRE(fixture.renderer.validate_stage_surface_passes(passes));
+    begin_blend_frame(fixture);
+    const auto outlines = fixture.renderer.spatial_render_counters().mtoon_outline_submissions;
+    REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+    CHECK(fixture.renderer.spatial_render_counters().mtoon_outline_submissions - outlines ==
+          (outline ? 2u : 0u));
+    QuadBatch composite;
+    composite.draw({.rect = viewport, .surface_source = surface.value()->surface});
+    fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+    read_blend_pixels(fixture);
+    const auto column = [&](float x) {
+        return static_cast<int>(((mirrored != outline ? -x : x) + 2) * 32);
+    };
+    for (const float v : {.2f, .45f, .55f, .9f}) {
+        const int y = 32 + static_cast<int>(v * 64);
+        const float moved = left + width * v * v * 128 / 255;
+        for (const float u : {.2f, .8f}) {
+            CAPTURE(u, v);
+            auto expected = canvas_pixel(fixture, column(still_left + u * width), y);
+            CHECK(expected[3] > .4);
+            CHECK(expected[0] + expected[1] + expected[2] > .1);
+            if (masked)
+                for (auto& value : expected)
+                    value *=
+                        mask_channels[2][static_cast<std::size_t>(v > .5f) * 2 + (u > .5f)] / 255.0;
+            check_pixel(fixture, column(moved + u * width), y, expected);
+        }
+        check_pixel(fixture, column(moved - .1f), y, {});
+        check_pixel(fixture, column(moved + width + .1f), y, {});
+    }
+
+    const auto rejection = [&](auto change) {
+        auto invalid = passes;
+        change(std::get<WorldMeshBatch>(invalid.back().content).commands[1]);
+        const auto result = fixture.renderer.validate_stage_surface_passes(invalid);
+        return result ? std::string{} : result.error().front().code;
+    };
+    CHECK(rejection([](auto& command) { command.deformation->weights = {}; }) ==
+          "stage.deformation_weights_missing");
+    CHECK(rejection([](auto& command) { command.grid.reset(); }) ==
+          "stage.deformation_grid_missing");
+    CHECK(rejection([](auto& command) { command.shape = InputBox{{0, 0, 0}, {1, 1, 1}}; }) ==
+          "stage.deformation_grid_missing");
+    if (!preset.empty()) {
+        auto& vertex = materials.shaders.front().stages.front();
+        vertex.compiled = {noveltea::ShaderCompiledBinaryRef::trusted_system(
+            fixture.renderer.active_shader_variant(), std::string("system:/shaders/bgfx/") +
+                                                          fixture.renderer.active_shader_variant() +
+                                                          "/world_mesh.vs.bin")};
+        CHECK(rejection([](auto&) {}) == "stage.deformation_custom_vertex");
+    }
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
+}
+
+TEST_CASE("World Sway casts its displaced shape beside skinned Models",
+          "[gpu][spatial][deformation][shadow]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    using Influence = stage_node_registry::InfluenceChannel;
+    bool seen = false, spot = false, cutout = false, blended = false;
+    SECTION("in the camera") { seen = true; }
+    SECTION("directional shadow") {}
+    SECTION("spot shadow") { spot = true; }
+    SECTION("alpha-tested shadow") { cutout = true; }
+    SECTION("blended planes never cast") { blended = true; }
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    fixture.sprite_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                                   bgfx::copy("\xff\x80\x00\xff", 4));
+    REQUIRE(bgfx::isValid(fixture.sprite_texture));
+    struct Resources {
+        bgfx::VertexBufferHandle vertices;
+        bgfx::IndexBufferHandle indices;
+        bgfx::TextureHandle cutout;
+        ~Resources()
+        {
+            bgfx::destroy(vertices);
+            bgfx::destroy(indices);
+            bgfx::destroy(cutout);
+        }
+    };
+    std::vector<PreparedModelVertex> quad(4);
+    for (std::size_t i = 0; i < quad.size(); ++i) {
+        quad[i].position = {i == 1 || i == 2 ? .5f : 0.f, i > 1 ? 1.f : 0.f, 0};
+        quad[i].normal = {0, 0, 1};
+    }
+    const std::uint16_t indices[]{0, 1, 2, 0, 2, 3};
+    // Opaque on the left half of the artwork only.
+    std::vector<std::uint8_t> texels(64 * 64 * 4, 255);
+    for (std::size_t i = 0; i < 64 * 64; ++i)
+        texels[i * 4 + 3] = i % 64 < 32 ? 255 : 0;
+    const Resources resources{
+        bgfx::createVertexBuffer(
+            bgfx::copy(quad.data(), static_cast<std::uint32_t>(quad.size() * sizeof(quad[0]))),
+            engine_3d_vertex_layout()),
+        bgfx::createIndexBuffer(bgfx::copy(indices, sizeof(indices))),
+        bgfx::createTexture2D(
+            64, 64, false, 1, bgfx::TextureFormat::RGBA8, 0,
+            bgfx::copy(texels.data(), static_cast<std::uint32_t>(texels.size())))};
+    REQUIRE(bgfx::isValid(resources.vertices));
+    REQUIRE(bgfx::isValid(resources.indices));
+    REQUIRE(bgfx::isValid(resources.cutout));
+    ShaderMaterialProject materials;
+    bind_blend_pbr(fixture, materials, "pbr",
+                   cutout ? MaterialAlphaMode::Mask : MaterialAlphaMode::Opaque, resources.cutout);
+    const Rect viewport{0, 0, blend_size, blend_size};
+    const auto camera =
+        camera_matrices(CameraProjection{Orthographic3D{4, 0.1f, 100}}, identity_matrix, viewport);
+    REQUIRE(camera);
+    WorldMeshBatch mesh{*camera, {}};
+    mesh.tone_mapping = ToneMapping::None;
+    WorldMeshCommand receiver{.shape = Rect{-2, -2, 4, 4},
+                              .uv = {0, 0, .25f, 1},
+                              .color = {1, 1, 1, 1},
+                              .surface_source = std::nullopt};
+    receiver.world[14] = -3;
+    receiver.primitive_mesh = true;
+    receiver.material_binding.emplace().material = noveltea::MaterialId("blend-pbr");
+    receiver.shadows.receive = !seen;
+    mesh.commands.push_back(receiver);
+    // Behind the camera only the shadow shows. A spot doubles the casters' size on the receiver.
+    const auto add = [&](WorldMeshCommand command) {
+        command.color = {1, 1, 1, 1};
+        command.world[14] = seen ? -2.f : 2.f;
+        if (spot)
+            command.world[0] = command.world[5] = .5f;
+        command.shadows.cast = !seen;
+        mesh.commands.push_back(std::move(command));
+    };
+    const auto swaying = [&](float x, float width, float offset, Influence channel) {
+        WorldMeshCommand command{.shape = Rect{x, -1, width, 2}, .surface_source = std::nullopt};
+        command.grid = GridSize{4, 32};
+        command.primitive_mesh = true;
+        command.transparent = blended;
+        if (cutout)
+            command.material_binding.emplace().material = noveltea::MaterialId("blend-pbr");
+        command.deformation = DeformationDraw{.weighted = true,
+                                              .weights = {fixture.sprite_texture.idx},
+                                              .channel = channel,
+                                              .offset = {offset / width, 0},
+                                              .reach = {offset / width, 0},
+                                              .lever = {0, 1, 0}};
+        add(std::move(command));
+    };
+    const auto skinned = [&](std::uint64_t occurrence, float y, float shift) {
+        WorldMeshCommand command{.shape = InputBox{{0, 0, 0}, {.5f, 1, .1f}},
+                                 .surface_source = std::nullopt};
+        command.model = ModelDrawBuffers{resources.vertices.idx,
+                                         resources.indices.idx,
+                                         ModelAlphaMode::Opaque,
+                                         .5f,
+                                         true,
+                                         {0, 0, 1, 1},
+                                         0};
+        command.model->occurrence = occurrence;
+        command.model->skin = 0;
+        auto joint = identity_matrix;
+        joint[12] = shift;
+        joint[13] = y;
+        command.model->skin_matrices =
+            std::make_shared<const std::vector<Mat4>>(std::vector<Mat4>{joint});
+        add(std::move(command));
+    };
+    // Both kinds own stage 15 in turn, each with its own data.
+    swaying(-1.8f, .8f, .6f, Influence::r);
+    skinned(1, .3f, .2f);
+    swaying(.9f, .6f, .6f, Influence::g);
+    skinned(2, -1.3f, -.1f);
+    if (!seen) {
+        Light light;
+        light.kind = spot ? LightKind::Spot : LightKind::Directional;
+        light.cast_shadows = true;
+        light.shadow_resolution = 1024;
+        light.shadow_extent = 4;
+        light.shadow_far = 50;
+        light.range = 100;
+        light.inner_cone_angle_deg = light.outer_cone_angle_deg = 40;
+        const float radiance = spot ? 100.f : 1.f;
+        mesh.lighting.direct.push_back({StageOccurrenceId::from_number(9),
+                                        light,
+                                        {radiance, radiance, radiance},
+                                        {0, 0, spot ? 7.f : 5.f},
+                                        {0, 0, -1}});
+    }
+    const auto surface = fixture.renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(surface);
+    StageSurfacePass pass{surface.value(), viewport, mesh};
+    REQUIRE(fixture.renderer.validate_stage_surface_passes(std::span(&pass, 1)));
+    begin_blend_frame(fixture);
+    REQUIRE(fixture.renderer.draw_stage_surface_passes(std::span(&pass, 1)));
+    QuadBatch composite;
+    composite.draw({.rect = viewport, .surface_source = pass.target->surface});
+    fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+    read_blend_pixels(fixture);
+    const auto red = [&](float x, float y) {
+        return canvas_pixel(fixture, static_cast<int>((x + 2) * 32),
+                            static_cast<int>((2 - y) * 32))[0];
+    };
+    const double open = red(-1.9f, 1.9f);
+    const auto covers = [&](float x, float y) { return std::abs(red(x, y) - open) > .1; };
+    for (const float y : {.8f, 0.f, -.9f}) {
+        const float v = (1 - y) / 2;
+        for (const auto [x, width, offset] :
+             {std::array{-1.8f, .8f, .6f}, std::array{.9f, .6f, .6f * 128 / 255}}) {
+            const float moved = x + offset * v * v;
+            CAPTURE(x, y);
+            CHECK_FALSE(covers(moved - .1f, y));
+            CHECK(covers(moved + .1f, y) == !blended);
+            CHECK(covers(moved + width - .1f, y) == (!blended && !cutout));
+            CHECK_FALSE(covers(moved + width + .1f, y));
+        }
+    }
+    for (const auto [x, y] : {std::array{.2f, .3f}, std::array{-.1f, -1.3f}}) {
+        CAPTURE(x, y);
+        CHECK_FALSE(covers(x - .08f, y + .5f));
+        CHECK(covers(x + .1f, y + .5f));
+        CHECK(covers(x + .4f, y + .5f));
+        CHECK_FALSE(covers(x + .58f, y + .5f));
+    }
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
+}
+
+TEST_CASE("World draws ask for the samplers their programs declare", "[render][deformation]")
+{
+    using namespace noveltea;
+    using bgfx_backend::required_world_samplers;
+    WorldMeshCommand plane{.shape = Rect{0, 0, 1, 1}, .surface_source = std::nullopt};
+    CHECK(required_world_samplers(plane, nullptr, "glsl-330") < 15);
+    plane.visual_mask.emplace();
+    CHECK(required_world_samplers(plane, nullptr, "glsl-330") == 12);
+    // No shadow is involved in any of these.
+    auto swaying = plane;
+    swaying.deformation.emplace();
+    CHECK(required_world_samplers(swaying, nullptr, "glsl-330") == 16);
+    auto shaded = plane;
+    shaded.primitive_mesh = true;
+    CHECK(required_world_samplers(shaded, nullptr, "glsl-330") == 16);
+    auto model = plane;
+    model.model = ModelDrawBuffers{};
+    CHECK(required_world_samplers(model, nullptr, "glsl-330") == 16);
 }
 
 TEST_CASE("World Visual Masks cover every engine shading path with and without shadows",

@@ -22,6 +22,10 @@ set(NOVELTEA_SHADER_PROGRAMS
     deformed_quad vs_deformed_quad.sc fs_quad.sc
     weighted_quad vs_weighted_quad.sc fs_quad.sc
     masked_world_mesh world/vs_masked_mesh.sc world/fs_masked_mesh.sc
+    deformed_world_mesh world/vs_deformed_mesh.sc fs_quad.sc
+    deformed_masked_world_mesh world/vs_deformed_masked_mesh.sc world/fs_masked_mesh.sc
+    deformed_engine_3d world/vs_deformed_engine_3d.sc world/fs_engine_3d_unlit.sc
+    deformed_engine_3d_mtoon_outline world/vs_deformed_engine_3d_mtoon_outline.sc world/fs_engine_3d_mtoon_outline.sc
     hotspot_alpha vs_quad.sc fs_hotspot_alpha.sc
     hotspot_custom vs_quad.sc fs_hotspot_custom.sc
     postprocess_tint vs_postprocess_tint.sc fs_postprocess_tint.sc

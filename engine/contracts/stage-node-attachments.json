@@ -428,14 +428,19 @@
         "deformation"
       ],
       "spaces": [
-        "canvas-2d"
+        "canvas-2d",
+        "world-3d"
       ],
       "cardinality": "singleton",
       "group": "",
-      "conflicts": [],
+      "conflicts": [
+        "model",
+        "layoutSurface"
+      ],
       "requires": [],
       "requiresAny": [
         "visual",
+        "mesh",
         "flatten"
       ],
       "autoPairRequires": [],

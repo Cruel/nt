@@ -139,7 +139,8 @@ samplers at stages 12–14 avoid dynamic sampler indexing. Texture stages 0–4 
 base-color, metallic-roughness, normal, occlusion and emissive slots; custom samplers use 5–10
 except for the MToon preset's shade, shading-shift, matcap, rim, outline-width and UV-mask
 samplers at 5–10. Stage 11 is the renderer-owned Visual Mask, `s_visualMask`. The Material contract registry defines their authoritative names and semantics.
-Stage 15 is renderer-owned for the vertex-stage `s_skinMatrices` RGBA32F point/clamp atlas.
+Stage 15 is renderer-owned for vertex data: the `s_skinMatrices` RGBA32F point/clamp atlas, or the
+`s_deformWeights` RGBA8 linear/clamp influence of a deformed plane. No program declares both.
 `u_skinParams.xyz` specifies the texel-centered palette row, inverse atlas width (1/768),
 and whether skinning is active. This reservation is independent of 2D video alpha.
 The registry certifies which reserved uniforms and samplers are optional or disabled for each preset.

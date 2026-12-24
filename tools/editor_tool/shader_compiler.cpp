@@ -518,7 +518,8 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
             if (role.id == "engine-3d" && input.register_index == 15 &&
                 (input.name != "s_skinMatrices" || stage != ShaderStage::Vertex)) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
-                                        "Engine3D stage 15 is reserved for vertex skin matrices.");
+                                        "Engine3D stage 15 is reserved for vertex skin matrices and "
+                                        "deformation weights.");
                 valid = false;
             }
             if (reserved_predefined || reserved_renderer_uniform) {

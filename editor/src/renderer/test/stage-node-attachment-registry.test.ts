@@ -363,6 +363,33 @@ describe('Stage Node attachment registry', () => {
       expect(parse({ ...visual, deformation: { ...deformation, ...invalid } })).toBe(false);
   });
 
+  it('admits deformation on gridded World planes only', () => {
+    const parse = (node: object) =>
+      stageDataSchema.safeParse({
+        kind: 'stage',
+        space: 'world-3d',
+        nodes: [{ id: 'node', ...node }],
+      }).success;
+    const gridMesh = { columns: 4, rows: 4 };
+    const deformation = { kind: 'sway', amplitude: 0.1 };
+    const plane = { mesh: { primitive: 'plane', size: [1, 1, 1] } };
+    const box = { mesh: { primitive: 'box', size: [1, 1, 1] } };
+    expect(parse({ ...plane, gridMesh, deformation })).toBe(true);
+    expect(parse({ ...plane, deformation })).toBe(false);
+    expect(parse({ ...box, gridMesh, deformation })).toBe(false);
+    const layoutSurface = { layout: { $ref: { collection: 'layouts', id: 'panel' } } };
+    expect(
+      attachmentViolations('world-3d', { ...plane, gridMesh, deformation, layoutSurface }),
+    ).toContain('deformation');
+    const offered = (node: object) => {
+      const { common, advanced } = availableStageNodeAttachments('world-3d', node);
+      return [...common, ...advanced].includes('deformation');
+    };
+    expect(offered(plane)).toBe(true);
+    expect(offered(box)).toBe(false);
+    expect(offered({ ...plane, layoutSurface })).toBe(false);
+  });
+
   it('resolves one address per numeric control and refuses the rest', () => {
     const sway = { attachment: 'deformation', behavior: 'sway' };
     const direction = resolveStageParameter({ ...sway, parameter: 'direction' }, 'authored');

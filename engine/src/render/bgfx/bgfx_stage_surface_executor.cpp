@@ -359,7 +359,8 @@ StageSurfaceExecutor::append_shadow_passes(std::vector<StageSurfacePass>& passes
                 continue;
             }
         }
-        if (!caps || caps->limits.maxTextureSamplers < 15 || !m_geometry.shadow_ready()) {
+        if (!caps || caps->limits.maxTextureSamplers <= world_vertex_data_stage ||
+            !m_geometry.shadow_ready()) {
             warn("stage.shadow_unavailable", "Shadow rendering is unavailable on this device");
             continue;
         }
@@ -470,10 +471,13 @@ StageSurfaceExecutor::validate_stage_surface_passes(std::span<const StageSurface
                 check(command, command.material.valid() ? &command.material : nullptr, false);
             }
         else if (const auto* world = std::get_if<WorldMeshBatch>(&pass.content))
-            for (const auto& command : world->commands)
+            for (const auto& command : world->commands) {
+                if (!rejected)
+                    rejected = m_geometry.reject_world_draw(command);
                 check(command,
                       command.material_binding ? &command.material_binding->material : nullptr,
                       true);
+            }
         if (pass.effect && pass.effect->blur && pass.effect->blur->shade) {
             const auto& shade = *pass.effect->blur->shade;
             check(shade, shade.material.valid() ? &shade.material : nullptr, false);

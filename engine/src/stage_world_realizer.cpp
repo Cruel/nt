@@ -617,6 +617,10 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                            : mesh ? mesh->surface
                                   : std::nullopt,
                            output);
+        if (draw.deformation && command.grid)
+            if (const auto* plane = std::get_if<Rect>(&shape))
+                command.deformation = deformation_draw(output, draw.node, *draw.deformation,
+                                                       {plane->width, plane->height}, true, motion);
         if (draw.visual_mask)
             mask_world_draw(command, output, draw.node, *draw.visual_mask, shape);
         commands.push_back(std::move(command));

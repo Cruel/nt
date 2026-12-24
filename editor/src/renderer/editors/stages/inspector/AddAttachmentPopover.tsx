@@ -248,7 +248,7 @@ export function AddAttachmentPopover({
         };
       case 'deformation':
         return {
-          deformation: { kind: 'sway', amplitude: 10 },
+          deformation: { kind: 'sway', amplitude: world ? 0.1 : 10 },
           gridMesh: node.gridMesh ?? { ...stageNodeGridMeshRules.suggested[1] },
           ...(node.flatten && !node.flattenBounds
             ? {

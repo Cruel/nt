@@ -172,7 +172,7 @@ function validateRegistry(registry) {
     }
 
     const samplerNames = new Set();
-    const samplerStages = new Set();
+    const samplerStages = new Map();
     for (const [samplerIndex, sampler] of reserved.samplers.entries()) {
       const samplerBase = `${base}.reservedInterface.samplers[${samplerIndex}]`;
       expectString(sampler.name, `${samplerBase}.name`);
@@ -194,9 +194,18 @@ function validateRegistry(registry) {
         fail(`${samplerBase}: the renderer owns how its own textures are interpreted.`);
       }
       if (samplerNames.has(sampler.name)) fail(`${base} reuses reserved sampler name '${sampler.name}'.`);
-      if (samplerStages.has(sampler.stage)) fail(`${base} reuses reserved sampler stage ${sampler.stage}.`);
+      // Renderer samplers may share a stage only when no program can declare both.
+      const occupant = samplerStages.get(sampler.stage);
+      if ('alternativeTo' in sampler) {
+        if (
+          occupant?.name !== sampler.alternativeTo ||
+          occupant.sourceOwnership !== 'renderer' ||
+          sampler.sourceOwnership !== 'renderer'
+        )
+          fail(`${samplerBase}.alternativeTo must name an earlier renderer sampler at the same stage.`);
+      } else if (occupant) fail(`${base} reuses reserved sampler stage ${sampler.stage}.`);
       samplerNames.add(sampler.name);
-      samplerStages.add(sampler.stage);
+      samplerStages.set(sampler.stage, sampler);
     }
   }
 

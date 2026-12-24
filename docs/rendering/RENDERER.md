@@ -114,7 +114,7 @@ always use `normal`.
 - A Visual Mask on Canvas uses `masked_quad`, which also grades. Unlit World draws use
   `masked_world_mesh`. Engine3D fragments test `u_visualMask` first, so unmasked draws never fetch.
 - `pack_visual_mask()` maps the UVs the vertices carry, after surface orientation, to mask UVs. Local
-  World masks use the position instead.
+  World masks use the position instead, except on a deformed plane, where the mask moves with the artwork.
 - A live mask names its surface in `VisualMaskDraw::surface`. `resolve_visual_mask()` swaps in the texture and
   applies `RenderHost::surface_uv()` once, so authored rows stay top-left on every backend. The surface
   counts as an input of the draw for ordering.
@@ -153,6 +153,18 @@ always use `normal`.
 - `reject_deformation()` runs before anything is drawn. Codes: `stage.deformation_custom_vertex`,
   `stage.deformation_grid_missing`, `stage.deformation_weights_missing` and
   `stage.deformation_weights_unsupported`.
+- A World plane carries the same data in `WorldMeshCommand::deformation`. `pack_world_deformation()` turns
+  it into local metres. The camera, MToon outline, shadow and editor selection passes all bind it through
+  `deformed_*` vertex programs, which share `noveltea_displacement()` with Canvas. World programs
+  always sample the influence, so an unweighted draw binds white.
+- Engine3D stage 15 holds `s_skinMatrices` or `s_deformWeights`, never both. A deformed draw must not
+  call `bind_model_skin()`, or the identity matrices would replace its weights.
+- Lit planes rebuild their normal and tangent from the neighboring grid points, one-sided at the borders,
+  and fall back to the flat frame where the surface folds to nothing.
+- `reject_world_draw()` is the World version of the check. It also refuses a program that declares more
+  samplers than the device has (`stage.world_sampler_limit`), with or without shadows.
+- World planes are not culled by the renderer, so displacement needs no extra bounds.
+  `canonical_interactable_visible()` is a gameplay rule and uses the flat shape.
 - `RealizedStageFrame` keeps one clock start per Stage occurrence, so every output samples one time.
 
 ## Surfaces and views
