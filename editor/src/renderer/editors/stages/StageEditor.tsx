@@ -1323,7 +1323,8 @@ export function StageEditor({
                   nodes={stage.data.nodes}
                   inputs={stage.data.kind === 'composition' ? stage.data.inputs : undefined}
                   edit={edit}
-                  lease={timelineCollapsed && !modelAudition ? null : lease}
+                  // The video transport owns the preview clock while the timeline is hidden.
+                  lease={edit && hasVideo && timelineCollapsed && !modelAudition ? null : lease}
                   generation={residentGeneration}
                   previewDurationMs={modelAudition ? audition?.durationMs : undefined}
                   autoPlay={!!modelAudition && !layeredAudition}
