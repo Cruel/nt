@@ -400,7 +400,18 @@ public:
     resize(Size viewport, bool raster_changed = false, const Admission& admit = {},
            bool current_only = false, std::optional<bool> workspace_viewport = std::nullopt);
     void realize(const core::RuntimeClockUpdate& clock);
+    struct RipplePointerState {
+        Vec2 reference_position{};
+        bool admitted = true;
+        bool capture_active = false;
+        bool explicit_preview = false;
+        bool operator==(const RipplePointerState&) const = default;
+    };
     void set_model_pointer(std::optional<Vec2> pointer) noexcept { m_model_pointer = pointer; }
+    void set_ripple_pointer(std::optional<RipplePointerState> pointer) noexcept
+    {
+        m_ripple_pointer = pointer;
+    }
     // One live host sample, after ActiveText advances. Never publishes a new
     // Stage snapshot or changes occurrence identity.
     void sample_character_speech(const core::RuntimeClockUpdate& clock,
@@ -508,6 +519,8 @@ private:
     // Color and depth allocators for one output, honoring the size its producer chose.
     [[nodiscard]] std::pair<SurfaceAllocator, SurfaceAllocator>
     output_allocators(const core::StageOutputSnapshot& output) const;
+    [[nodiscard]] std::map<core::StageOccurrenceId, Vec2>
+    resolve_ripple_pointers(const RealizedStageFrame& frame) const;
     void rebuild_batches(RealizedStageFrame& frame, bool sample_media = true);
     void
     retire_unreferenced_streams(const std::vector<std::shared_ptr<RealizedStageFrame>>& retired);
@@ -521,6 +534,7 @@ private:
     std::optional<core::PresentationSnapshotRevision> m_revision;
     std::optional<core::RuntimeClockUpdate> m_clock;
     std::optional<Vec2> m_model_pointer;
+    std::optional<RipplePointerState> m_ripple_pointer;
     std::map<core::StageOccurrenceId, core::StageControllerSample> m_controller_samples;
     std::vector<RealizedStageOutput> m_input_sample;
     std::shared_ptr<const RealizedStageFrame> m_input_sample_resources;

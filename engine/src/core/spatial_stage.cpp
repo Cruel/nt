@@ -1922,14 +1922,55 @@ static DeformationSample sample_displacement_map(const DisplacementMapDeformatio
     return result;
 }
 
+static DeformationSample sample_interactive_ripple(const InteractiveRippleDeformation& ripple,
+                                                   Vec2 size, double seconds, bool y_up,
+                                                   std::optional<Vec2> pointer_uv) noexcept
+{
+    DeformationSample result{};
+    if (!(ripple.amplitude > 0) || !(ripple.radius > 0))
+        return result;
+    // Conservative reach stays valid even when pointer mode is currently neutral, so enclosing
+    // flattened groups do not resize as the pointer enters or leaves the drawable.
+    if (!y_up)
+        result.reach = {ripple.amplitude / size.x, ripple.amplitude / size.y};
+    std::optional<Vec2> center;
+    if (ripple.center_mode == RippleCenterMode::pointer) {
+        if (pointer_uv && pointer_uv->x >= 0 && pointer_uv->x <= 1 && pointer_uv->y >= 0 &&
+            pointer_uv->y <= 1)
+            center = *pointer_uv;
+    } else {
+        center = ripple.center;
+    }
+    if (!center)
+        return result;
+    const double cycles = std::fmod(double{ripple.phase}, 360.0) / 360.0 -
+                          std::fmod(seconds * ripple.speed / ripple.wavelength, 1.0);
+    CurveSample curve{};
+    curve.kind = CurveSample::Kind::Ripple;
+    if (y_up) {
+        curve.axes[2] = {0, 0, ripple.amplitude};
+    } else {
+        curve.axes[0] = {ripple.amplitude / size.x, 0, 0};
+        curve.axes[1] = {0, ripple.amplitude / size.y, 0};
+    }
+    curve.rows[0] = {size.x, 0, -center->x * size.x};
+    curve.rows[1] = {0, size.y, -center->y * size.y};
+    curve.angle = 1.0f / ripple.radius;
+    curve.falloff = static_cast<float>(2 * std::numbers::pi / ripple.wavelength);
+    curve.phase = static_cast<float>(cycles * 2 * std::numbers::pi);
+    result.curve = curve;
+    return result;
+}
+
 bool deformation_moves(const Deformation& deformation) noexcept
 {
     return std::holds_alternative<SwayDeformation>(deformation.behavior) ||
-           std::holds_alternative<WaveDeformation>(deformation.behavior);
+           std::holds_alternative<WaveDeformation>(deformation.behavior) ||
+           std::holds_alternative<InteractiveRippleDeformation>(deformation.behavior);
 }
 
 DeformationSample sample_deformation(const Deformation& deformation, Vec2 size, double seconds,
-                                     bool y_up) noexcept
+                                     bool y_up, std::optional<Vec2> pointer_uv) noexcept
 {
     if (!(size.x > 0) || !(size.y > 0))
         return {};
@@ -1944,6 +1985,8 @@ DeformationSample sample_deformation(const Deformation& deformation, Vec2 size, 
         return sample_expand(*expand, deformation.influence, size, y_up);
     if (const auto* map = std::get_if<DisplacementMapDeformation>(&deformation.behavior))
         return sample_displacement_map(*map, size, y_up);
+    if (const auto* ripple = std::get_if<InteractiveRippleDeformation>(&deformation.behavior))
+        return sample_interactive_ripple(*ripple, size, seconds, y_up, pointer_uv);
     const auto& sway = std::get<SwayDeformation>(deformation.behavior);
     const double length = std::hypot(double{sway.direction.x}, double{sway.direction.y});
     if (!(length > 0))
@@ -2069,6 +2112,21 @@ bool visit_deformation_parameter(DeformationT& deformation, std::string_view pat
             return visit(map->uv_scale);
         if (path == "deformation.displacementMap.uvRotation")
             return visit(map->uv_rotation);
+        return false;
+    }
+    if (auto* ripple = std::get_if<InteractiveRippleDeformation>(&deformation.behavior)) {
+        if (path == "deformation.interactiveRipple.center")
+            return visit(ripple->center);
+        if (path == "deformation.interactiveRipple.radius")
+            return visit(ripple->radius);
+        if (path == "deformation.interactiveRipple.amplitude")
+            return visit(ripple->amplitude);
+        if (path == "deformation.interactiveRipple.wavelength")
+            return visit(ripple->wavelength);
+        if (path == "deformation.interactiveRipple.speed")
+            return visit(ripple->speed);
+        if (path == "deformation.interactiveRipple.phase")
+            return visit(ripple->phase);
         return false;
     }
     auto* sway = std::get_if<SwayDeformation>(&deformation.behavior);
@@ -2286,6 +2344,13 @@ static bool valid_deformation(const Deformation& deformation) noexcept
                accepts("uvOffset", {map->uv_offset.x, map->uv_offset.y}) &&
                accepts("uvScale", {map->uv_scale.x, map->uv_scale.y}) &&
                accepts("uvRotation", {map->uv_rotation});
+    if (const auto* ripple = std::get_if<InteractiveRippleDeformation>(&deformation.behavior))
+        return static_cast<std::size_t>(ripple->center_mode) <
+                   stage_node_registry::ripple_center_mode.size() &&
+               accepts("center", {ripple->center.x, ripple->center.y}) &&
+               accepts("radius", {ripple->radius}) && accepts("amplitude", {ripple->amplitude}) &&
+               accepts("wavelength", {ripple->wavelength}) && accepts("speed", {ripple->speed}) &&
+               accepts("phase", {ripple->phase});
     const auto& sway = std::get<SwayDeformation>(deformation.behavior);
     return accepts("direction", {sway.direction.x, sway.direction.y}) &&
            accepts("amplitude", {sway.amplitude}) && accepts("frequency", {sway.frequency}) &&
@@ -7036,6 +7101,75 @@ compiled::AnimationVisual* mounted_motion_visual(StageSnapshot& stages,
                                                  const MotionOperationTarget& target)
 {
     return mounted_motion_visual_impl(stages, target);
+}
+
+namespace {
+bool is_pointer_ripple(const std::optional<Deformation>& deformation) noexcept
+{
+    if (!deformation)
+        return false;
+    const auto* ripple = std::get_if<InteractiveRippleDeformation>(&deformation->behavior);
+    return ripple && ripple->center_mode == RippleCenterMode::pointer;
+}
+} // namespace
+
+std::map<StageOccurrenceId, Vec2>
+resolve_ripple_pointer_uvs(std::span<const RipplePointerOutput> outputs,
+                           std::optional<Vec2> pointer, bool admitted, bool capture_active)
+{
+    std::map<StageOccurrenceId, Vec2> result;
+    if (!pointer || !admitted || capture_active || !std::isfinite(pointer->x) ||
+        !std::isfinite(pointer->y))
+        return result;
+    // The topmost eligible input-admitting viewport containing the pointer owns pointer authority.
+    // Display-only outputs never acquire authority, and an admitted viewport miss never selects a
+    // lower camera.
+    for (auto it = outputs.rbegin(); it != outputs.rend(); ++it) {
+        if (!it->admits_input || !it->viewport.contains(*pointer))
+            continue;
+        if (it->world) {
+            const auto& world = *it->world;
+            const auto ray =
+                camera_ray(world.projection, world.camera_world, world.viewport, *pointer);
+            if (ray) {
+                for (const auto& draw : world.draws) {
+                    if (!is_pointer_ripple(draw.deformation))
+                        continue;
+                    const auto* plane = std::get_if<Rect>(&draw.shape);
+                    if (!plane)
+                        continue;
+                    if (const auto hit = intersect_rectangle(*ray, draw.world, *plane);
+                        hit && hit->uv)
+                        result.emplace(draw.node, *hit->uv);
+                }
+            }
+        } else if (it->canvas) {
+            const auto& canvas = *it->canvas;
+            for (const auto& sprite : canvas.sprites) {
+                if (!is_pointer_ripple(sprite.deformation))
+                    continue;
+                if (const auto inverse = inverse_affine(sprite.projected)) {
+                    const auto local = transform_point(*inverse, {pointer->x, pointer->y, 0});
+                    const auto& b = sprite.visual.bounds;
+                    if (b.width > 0 && b.height > 0 && b.contains({local.x, local.y}))
+                        result.emplace(sprite.node,
+                                       Vec2{(local.x - b.x) / b.width, (local.y - b.y) / b.height});
+                }
+            }
+            for (const auto& [node, group] : canvas.groups) {
+                if (!is_pointer_ripple(group.deformation) || !group.frame_inverse || !group.bounds)
+                    continue;
+                const auto local =
+                    transform_point(*group.frame_inverse, {pointer->x, pointer->y, 0});
+                const auto& b = *group.bounds;
+                if (b.width > 0 && b.height > 0 && b.contains({local.x, local.y}))
+                    result.emplace(node,
+                                   Vec2{(local.x - b.x) / b.width, (local.y - b.y) / b.height});
+            }
+        }
+        break;
+    }
+    return result;
 }
 
 } // namespace noveltea::core

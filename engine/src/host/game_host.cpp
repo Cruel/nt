@@ -2210,6 +2210,11 @@ GameHost::compose_controller_transients(std::shared_ptr<const core::StageSnapsho
     return m_stage_controllers ? m_stage_controllers->compose_transients(std::move(base)) : base;
 }
 
+bool GameHost::stage_controller_capture_active() const noexcept
+{
+    return m_stage_controllers && m_stage_controllers->capture_active();
+}
+
 bool GameHost::has_stage_controller_cursor_requests() const noexcept
 {
     return m_stage_controllers && m_stage_controllers->has_cursor_requests() &&

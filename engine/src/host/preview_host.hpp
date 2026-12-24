@@ -212,6 +212,10 @@ public:
     {
         return m_focused_presenter->controller_playing();
     }
+    [[nodiscard]] bool focused_controller_capture_active() const noexcept
+    {
+        return m_focused_presenter->focused_controller_capture_active();
+    }
     [[nodiscard]] auto inspect_focused_controller(core::StageOccurrenceId occurrence) const noexcept
     {
         return m_focused_presenter->inspect_controller(occurrence);

@@ -247,7 +247,8 @@ target is the grid's target: a Canvas Visual, the finished image of a flattened 
 
 One Node has one behavior. `sway` swings the drawable along one direction and grows away from an
 anchor. The others are [Weighted transform](#weighted-transform),
-[Bend, wave and expand](#bend-wave-and-expand) and [Displacement map](#displacement-map).
+[Bend, wave and expand](#bend-wave-and-expand), [Displacement map](#displacement-map) and
+[Interactive ripple](#interactive-ripple).
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -368,6 +369,36 @@ and may lie outside it, from -16 to 16.
 - Outside the image its edge color continues.
 - It takes no `clock`, and `influence` takes no `channel`. Animate `uvOffset` to scroll the field.
 - Everything else listed for `sway` applies.
+
+### Interactive ripple
+
+`interactiveRipple` evaluates one stateless analytic radial disturbance around an authored point or
+the pointer, with no persistent simulation state. It takes the same optional `influence` and `clock`
+as `sway`.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `centerMode` | `parameter` | `parameter` uses `center`; `pointer` tracks the resolved local pointer |
+| `center` | `[0.5, 0.5]` | Ripple center in artwork fractions (y down), from -16 to 16. Preserved independently of `centerMode` |
+| `radius` | `100` | Outer falloff radius in Node-local units, at least 0. Movement is zero at and beyond `radius` |
+| `amplitude` | `0` | Peak displacement in Node-local units |
+| `wavelength` | `100` | Length of one cycle, at least 0.001 |
+| `speed` | `0` | Radial travel per second. Negative runs inward, `0` holds the shape that `phase` gives |
+| `phase` | `0` | Phase offset in degrees |
+| `clock` | `gameplay` | As for `sway` |
+
+- On Canvas, points move radially within the plane. On a World plane, points move toward the front
+  (`+Z`), with corrected lighting, silhouettes, shadows and MToon outlines through the shared
+  displacement evaluator.
+- In `pointer` mode, the topmost eligible input-admitting viewport containing the pointer resolves
+  one undeformed local artwork UV per occurrence (via inverse Canvas projection or World plane ray
+  intersection without a new depth or visual-occlusion query). That local point is reused across all
+  other cameras, live feeds, shadows and outlines.
+- Display-only cameras and surface outputs never acquire pointer authority. An admitted viewport
+  miss never falls through to a lower camera. Blocking UI, active capture, an absent or departed
+  pointer, a pointer outside the drawable, or a static scrub without an explicit preview pointer all
+  produce neutral output.
+- Input Regions, visual-alpha picking, Replay and gameplay signals remain independent of the effect.
 
 ### Attachment parameters
 

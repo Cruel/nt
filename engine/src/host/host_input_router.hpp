@@ -251,6 +251,7 @@ public:
     // The host also synchronizes at publication/frame boundaries without physical input.
     [[nodiscard]] std::vector<HostInputActionEvent>
     synchronize_actions(const HostActionRoutingContext& context);
+    [[nodiscard]] bool gesture_captured() const noexcept { return m_gesture_captured; }
     void reset() noexcept;
 
 private:

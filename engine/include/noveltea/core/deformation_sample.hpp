@@ -28,13 +28,18 @@ struct CurveSample {
         // sin(row 0) moves along axis 0.
         Wave,
         // rows: map UV. Axes: movement for the full signed red, green and blue.
-        Map
+        Map,
+        // rows: local x and y offset from the ripple center. Axes 0 and 1 move radially in-plane
+        // on Canvas; axis 2 moves toward the front on World planes. `angle` is 1 / radius,
+        // `falloff` is 2 * pi / wavelength, and `phase` is the phase in radians.
+        Ripple
     };
     Kind kind = Kind::Bend;
     std::array<std::array<float, 3>, 3> axes{};
     std::array<std::array<float, 3>, 2> rows{};
-    float angle = 0;              // Radians at the farthest point.
-    float falloff = 1;            // Exponent of the distance.
+    float angle = 0;              // Radians at the farthest point, or 1 / radius for Ripple.
+    float falloff = 1;            // Exponent of the distance, or 2 * pi / wavelength for Ripple.
+    float phase = 0;              // Radians for Ripple.
     bool alpha_influence = false; // The map's alpha scales its own movement.
     bool operator==(const CurveSample&) const = default;
 };

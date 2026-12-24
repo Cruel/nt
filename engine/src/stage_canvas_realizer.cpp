@@ -107,11 +107,16 @@ DeformationDraw deformation_draw(const RealizedStageOutput& output, core::StageO
                                  const StageMotionNodeSamples* motion)
 {
     double seconds = 0;
-    if (motion)
+    std::optional<Vec2> pointer_uv;
+    if (motion) {
         if (const auto found = motion->deformation_seconds.find(node);
             found != motion->deformation_seconds.end())
             seconds = found->second;
-    const auto sample = core::sample_deformation(deformation, size, seconds, y_up);
+        if (const auto found = motion->deformation_pointer_uv.find(node);
+            found != motion->deformation_pointer_uv.end())
+            pointer_uv = found->second;
+    }
+    const auto sample = core::sample_deformation(deformation, size, seconds, y_up, pointer_uv);
     DeformationDraw draw{.offset = sample.offset,
                          .reach = sample.reach,
                          .lever = sample.lever,

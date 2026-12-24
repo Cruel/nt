@@ -4161,6 +4161,144 @@ TEST_CASE("Only a wave keeps time, and every kind leaves picking on the flat art
     CHECK_FALSE(backend.pick({60, 20}));
 }
 
+TEST_CASE("Interactive Ripple shares one pointer sample across cameras, live feeds and shadows "
+          "without moving hits",
+          "[spatial][stage-backend][deformation]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    resources.add_texture("sprite", 7, 32, 32);
+    std::uint64_t generation = 0;
+    const auto lease = [&](std::uint32_t width, std::uint32_t height) {
+        ++generation;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{
+                {static_cast<std::uint16_t>(generation), generation},
+                {static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height)}}));
+    };
+    const auto allocate = [&](Rect viewport) {
+        return lease(static_cast<std::uint32_t>(viewport.width),
+                     static_cast<std::uint32_t>(viewport.height));
+    };
+    StagePresentationBackend backend(
+        resources, allocate, allocate, [&](const StageSurfaceSize& size, bool) {
+            const auto extent = resolve_stage_surface_extent(size, 200, 100, 8192).value();
+            return lease(extent.width, extent.height);
+        });
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+
+    // World Stage with two viewport cameras (one admitting, one display-only) + a live surface
+    // feed. One pointer sample on the admitting viewport must drive all three identically.
+    const StageNode main_cam{.id = id<StageNodeId>("main-cam"),
+                             .transform = {.position = {0, 0, 5}},
+                             .attachments = {Camera{Orthographic3D{2, 0.1f, 100}}}};
+    const StageNode side_cam{.id = id<StageNodeId>("side-cam"),
+                             .transform = {.position = {0.25f, 0, 5}},
+                             .attachments = {Camera{Orthographic3D{2, 0.1f, 100}}}};
+    const StageNode feed_cam{.id = id<StageNodeId>("feed-cam"),
+                             .transform = {.position = {-0.25f, 0, 5}},
+                             .attachments = {Camera{Orthographic3D{2, 0.1f, 100}}}};
+    StageNode plane{.id = id<StageNodeId>("plane"), .grid_mesh = GridMesh{8, 8}};
+    plane.attachments = {Mesh{.primitive = MeshPrimitive::Plane, .size = {1, 1, 1}},
+                         InputRegion{.id = id<InputRegionId>("hit"),
+                                     .shape = Rect{-0.5f, -0.5f, 1, 1},
+                                     .target = semantic_target("plane")},
+                         Deformation{.behavior = InteractiveRippleDeformation{
+                                         .center_mode = RippleCenterMode::pointer,
+                                         .center = {0.2f, 0.8f},
+                                         .radius = 0.5f,
+                                         .amplitude = 0.25f,
+                                         .wavelength = 0.4f,
+                                         .phase = 90}}};
+    const auto stage_id = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(
+        stage_id, Stage{stage_id,
+                        StageSpace::World3D,
+                        {main_cam, side_cam, feed_cam, plane},
+                        {{{{}, {main_cam.id}},
+                          ViewportOutput{.bounds = Rect{0, 0, 0.5f, 1}, .admits_input = true}},
+                         {{{}, {side_cam.id}},
+                          ViewportOutput{.bounds = Rect{0.5f, 0, 0.5f, 1}, .admits_input = false}},
+                         {{{}, {feed_cam.id}},
+                          SurfaceOutput{.surface = id<RenderSurfaceId>("monitor"),
+                                        .size = StageSurfaceExtent{64, 64}}}}});
+    StageOccurrences occurrences;
+    REQUIRE(
+        occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage_id}}));
+    const auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(1), {200, 100}));
+
+    const auto tick = [&](std::optional<StagePresentationBackend::RipplePointerState> pointer,
+                          std::chrono::microseconds time = 1s) {
+        backend.set_ripple_pointer(pointer);
+        RuntimeClockUpdate clock;
+        clock.gameplay_time = time;
+        backend.realize(clock);
+    };
+    const auto output_curve = [&](std::size_t index) -> std::optional<CurveSample> {
+        const auto& batch =
+            std::get<WorldMeshBatch>(backend.frame()->outputs[index].world->pass.content);
+        REQUIRE_FALSE(batch.commands.empty());
+        REQUIRE(batch.commands.front().deformation);
+        return batch.commands.front().deformation->curve;
+    };
+
+    // Absent pointer -> neutral across all outputs.
+    tick(std::nullopt);
+    REQUIRE(backend.frame()->outputs.size() == 3);
+    for (std::size_t i = 0; i < 3; ++i)
+        CHECK_FALSE(output_curve(i).has_value());
+
+    // Pointer inside display-only camera (x=150, y=50) never acquires authority.
+    tick(StagePresentationBackend::RipplePointerState{.reference_position = {150, 50}});
+    for (std::size_t i = 0; i < 3; ++i)
+        CHECK_FALSE(output_curve(i).has_value());
+
+    // Pointer inside admitting viewport at (62.5, 37.5) -> local UV (0.75, 0.25) shared by all 3!
+    tick(StagePresentationBackend::RipplePointerState{.reference_position = {62.5f, 37.5f}});
+    const auto shared_curve = output_curve(0);
+    REQUIRE(shared_curve);
+    CHECK(shared_curve->kind == CurveSample::Kind::Ripple);
+    CHECK(shared_curve->rows[0][2] == Catch::Approx(-0.75f).margin(1e-4));
+    CHECK(shared_curve->rows[1][2] == Catch::Approx(-0.25f).margin(1e-4));
+    CHECK(output_curve(1) == shared_curve);
+    CHECK(output_curve(2) == shared_curve);
+
+    // Input Region picking stays on the undeformed plane regardless of the ripple.
+    CHECK(backend.pick({50, 50}));
+    CHECK_FALSE(backend.pick({90, 50}));
+
+    // Blocking UI and active capture suppress pointer authority -> neutral.
+    tick(StagePresentationBackend::RipplePointerState{.reference_position = {62.5f, 37.5f},
+                                                      .admitted = false});
+    CHECK_FALSE(output_curve(0).has_value());
+    tick(StagePresentationBackend::RipplePointerState{.reference_position = {62.5f, 37.5f},
+                                                      .capture_active = true});
+    CHECK_FALSE(output_curve(0).has_value());
+
+    // Departing pointer leaves no persistent impulse.
+    tick(StagePresentationBackend::RipplePointerState{.reference_position = {62.5f, 37.5f}});
+    REQUIRE(output_curve(0).has_value());
+    tick(std::nullopt, 2s);
+    CHECK_FALSE(output_curve(0).has_value());
+
+    // Static scrub without explicit preview pointer is neutral; with explicit_preview it evaluates.
+    RuntimePresentationSnapshot preview_snapshot;
+    preview_snapshot.revision = PresentationSnapshotRevision::from_number(2);
+    preview_snapshot.stages = snapshot;
+    auto scrubbed = backend.prepare_replacement(resources, preview_snapshot, {200, 100}, {}, 1000);
+    REQUIRE(scrubbed);
+    backend.adopt_replacement(*scrubbed.value());
+    tick(StagePresentationBackend::RipplePointerState{.reference_position = {62.5f, 37.5f},
+                                                      .explicit_preview = false});
+    CHECK_FALSE(output_curve(0).has_value());
+    tick(StagePresentationBackend::RipplePointerState{.reference_position = {62.5f, 37.5f},
+                                                      .explicit_preview = true});
+    CHECK(output_curve(0) == shared_curve);
+}
+
 TEST_CASE("World plane Sway moves in local metres and keeps a local mask on its artwork",
           "[spatial][stage-backend][deformation]")
 {

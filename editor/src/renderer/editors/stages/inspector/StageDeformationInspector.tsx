@@ -56,6 +56,14 @@ function startingDeformation(
       return image
         ? { kind, influence: { image }, amplitude: world ? [0.1, 0.1] : [10, 10] }
         : null;
+    case 'interactiveRipple':
+      return {
+        kind,
+        radius: world ? 1 : 100,
+        amplitude: world ? 0.1 : 10,
+        wavelength: world ? 0.5 : 50,
+        ...influence,
+      };
   }
 }
 
@@ -271,13 +279,41 @@ function MovedFields({ project, deformation, disabled, onCommit }: EditorProps<M
   const channels = deformationRules.influence;
   return (
     <>
+      {deformation.kind === 'interactiveRipple' ? (
+        <label className="flex items-center justify-between gap-2">
+          <span className="text-[11px] text-muted-foreground">
+            {t('stageInspector.deformation.interactiveRipple.centerMode')}
+          </span>
+          <select
+            aria-label={t('stageInspector.deformation.interactiveRipple.centerMode')}
+            value={deformation.centerMode ?? deformationRules.ripple.defaultCenterMode}
+            disabled={disabled}
+            onChange={(event) =>
+              void onCommit({
+                ...deformation,
+                centerMode: event.currentTarget
+                  .value as (typeof deformationRules.ripple.centerModes)[number],
+              })
+            }
+            className={selectClass}
+          >
+            {deformationRules.ripple.centerModes.map((mode) => (
+              <option key={mode} value={mode}>
+                {t(`stageInspector.deformation.interactiveRipple.centerModes.${mode}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       <ParameterFields
         kind={deformation.kind}
         values={deformation}
         disabled={disabled}
         onChange={(parameter, next) => onCommit({ ...deformation, [parameter]: next })}
       />
-      {deformation.kind === 'sway' || deformation.kind === 'wave' ? (
+      {deformation.kind === 'sway' ||
+      deformation.kind === 'wave' ||
+      deformation.kind === 'interactiveRipple' ? (
         <label className="flex items-center justify-between gap-2">
           <span className="text-[11px] text-muted-foreground">
             {t('stageInspector.deformation.clock')}

@@ -172,6 +172,7 @@ public:
     [[nodiscard]] std::shared_ptr<const core::StageSnapshot>
     compose_controller_transients(std::shared_ptr<const core::StageSnapshot> base) const;
     [[nodiscard]] bool has_stage_controller_cursor_requests() const noexcept;
+    [[nodiscard]] bool stage_controller_capture_active() const noexcept;
     [[nodiscard]] std::optional<core::StageControllerCursorSelection>
     stage_controller_cursor(Vec2 normalized_pointer,
                             const std::optional<core::SpatialHitResult>& hit) const;

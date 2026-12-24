@@ -400,6 +400,18 @@ describe('Stage Node attachment registry', () => {
         uvScale: [2, 0.5],
         uvRotation: 45,
       },
+      {
+        kind: 'interactiveRipple',
+        centerMode: 'pointer',
+        center: [0.25, 0.75],
+        radius: 50,
+        amplitude: 8,
+        wavelength: 40,
+        speed: 12,
+        phase: 90,
+        clock: 'unscaled',
+        influence,
+      },
     ];
     for (const value of accepted) expect(parse({ ...visual, deformation: value })).toBe(true);
     const refused = [
@@ -417,6 +429,10 @@ describe('Stage Node attachment registry', () => {
       { kind: 'displacementMap', influence: image, channels: ['r', 'g'] },
       { kind: 'displacementMap', influence: image, channels: ['r', 'g', 'a'] },
       { kind: 'displacementMap', influence: image, uvScale: [0, 1] },
+      { kind: 'interactiveRipple', centerMode: 'world' },
+      { kind: 'interactiveRipple', radius: -1 },
+      { kind: 'interactiveRipple', amplitude: -1 },
+      { kind: 'interactiveRipple', wavelength: 0 },
     ];
     for (const value of refused) expect(parse({ ...visual, deformation: value })).toBe(false);
   });
@@ -500,6 +516,7 @@ describe('Stage Node attachment registry', () => {
       ['wave', 6],
       ['expand', 3],
       ['displacementMap', 5],
+      ['interactiveRipple', 6],
     ] as const)
       expect(eligible({ deformation: { kind } })).toHaveLength(count);
     // Only the slots that a Node carries take values, each at its own four addresses.

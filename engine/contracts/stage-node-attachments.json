@@ -449,8 +449,9 @@
         "drawable"
       ],
       "requiresGridMesh": true,
-      "behaviors": ["sway", "weightedTransform", "bend", "wave", "expand", "displacementMap"],
+      "behaviors": ["sway", "weightedTransform", "bend", "wave", "expand", "displacementMap", "interactiveRipple"],
       "displacement": { "channels": ["r", "g", "b"], "defaultChannels": ["r", "g", "b"] },
+      "ripple": { "centerModes": ["parameter", "pointer"], "defaultCenterMode": "parameter" },
       "clocks": ["gameplay", "unscaled"],
       "defaultClock": "gameplay",
       "influence": {
@@ -1012,6 +1013,102 @@
         "attachment": "deformation",
         "behavior": "displacementMap",
         "parameter": "uvRotation",
+        "type": "number",
+        "unit": "degrees",
+        "domain": {},
+        "default": 0,
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
+      },
+      {
+        "attachment": "deformation",
+        "behavior": "interactiveRipple",
+        "parameter": "center",
+        "type": "vector2",
+        "unit": "artwork",
+        "domain": { "minimum": -16, "maximum": 16 },
+        "default": [0.5, 0.5],
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
+      },
+      {
+        "attachment": "deformation",
+        "behavior": "interactiveRipple",
+        "parameter": "radius",
+        "type": "number",
+        "unit": "local",
+        "domain": { "minimum": 0, "maximum": 1048576 },
+        "default": 100,
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
+      },
+      {
+        "attachment": "deformation",
+        "behavior": "interactiveRipple",
+        "parameter": "amplitude",
+        "type": "number",
+        "unit": "local",
+        "domain": { "minimum": 0, "maximum": 1048576 },
+        "default": 0,
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
+      },
+      {
+        "attachment": "deformation",
+        "behavior": "interactiveRipple",
+        "parameter": "wavelength",
+        "type": "number",
+        "unit": "local",
+        "domain": { "minimum": 0.001, "maximum": 1048576 },
+        "default": 100,
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
+      },
+      {
+        "attachment": "deformation",
+        "behavior": "interactiveRipple",
+        "parameter": "speed",
+        "type": "number",
+        "unit": "local-per-second",
+        "domain": { "minimum": -1048576, "maximum": 1048576 },
+        "default": 0,
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
+      },
+      {
+        "attachment": "deformation",
+        "behavior": "interactiveRipple",
+        "parameter": "phase",
         "type": "number",
         "unit": "degrees",
         "domain": {},

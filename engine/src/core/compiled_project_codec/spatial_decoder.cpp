@@ -331,6 +331,22 @@ std::optional<Deformation> decode_deformation(Decoder& decoder, const Json& valu
         optional_number(decoder, value, path, "strength", expand.strength);
         break;
     }
+    case stage_node_registry::DeformationBehavior::interactiveRipple: {
+        if (!decoder.object(value, path,
+                            {"kind", "centerMode", "center", "radius", "amplitude", "wavelength",
+                             "speed", "phase", "clock", "influence"}))
+            return std::nullopt;
+        auto& ripple = result.behavior.emplace<InteractiveRippleDeformation>();
+        enum_field(decoder, value, path, "centerMode", stage_node_registry::ripple_center_mode,
+                   ripple.center_mode);
+        pair_field(decoder, value, path, "center", ripple.center);
+        optional_number(decoder, value, path, "radius", ripple.radius);
+        optional_number(decoder, value, path, "amplitude", ripple.amplitude);
+        optional_number(decoder, value, path, "wavelength", ripple.wavelength);
+        optional_number(decoder, value, path, "speed", ripple.speed);
+        optional_number(decoder, value, path, "phase", ripple.phase);
+        break;
+    }
     default: {
         if (!decoder.object(value, path,
                             {"kind", "direction", "amplitude", "frequency", "phase", "anchor",

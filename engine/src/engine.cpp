@@ -4172,6 +4172,23 @@ void Engine::Impl::realize_layouts_and_bind_ui()
     const auto model_pointer = m_pointer_valid ? std::optional{m_pointer_position} : std::nullopt;
     m_stage_presentation.set_model_pointer(model_pointer);
     m_focused_stage.set_model_pointer(model_pointer);
+    if (m_pointer_valid) {
+        m_stage_presentation.set_ripple_pointer(StagePresentationBackend::RipplePointerState{
+            .reference_position = m_pointer_position,
+            .admitted = m_stage_hotspots.pointer_admitted(),
+            .capture_active = m_stage_hotspots.capture_active() ||
+                              m_game_host.stage_controller_capture_active() ||
+                              m_input_router.gesture_captured()});
+        m_focused_stage.set_ripple_pointer(StagePresentationBackend::RipplePointerState{
+            .reference_position = m_pointer_position,
+            .admitted = m_focused_stage_input.pointer_admitted(),
+            .capture_active = m_focused_stage_input.capture_active() ||
+                              m_preview_host.focused_controller_capture_active() ||
+                              m_input_router.gesture_captured()});
+    } else {
+        m_stage_presentation.set_ripple_pointer(std::nullopt);
+        m_focused_stage.set_ripple_pointer(std::nullopt);
+    }
     m_stage_presentation.realize(clocks);
     append_runtime_diagnostics(m_stage_presentation.take_diagnostics());
     append_runtime_diagnostics(m_renderer.take_stage_diagnostics());

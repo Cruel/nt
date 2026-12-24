@@ -388,6 +388,8 @@ void pack_deformation_draw(const DeformationDraw& draw, const std::array<float, 
             values[12 + static_cast<std::size_t>(draw.channel)] = 1;
             values[19] = curve.angle;
             values[23] = curve.falloff;
+            if (curve.kind == core::CurveSample::Kind::Ripple)
+                values[11] = curve.phase;
         }
         return;
     }

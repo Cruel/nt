@@ -710,6 +710,19 @@
         "uvScale": "Escala do mapa",
         "uvRotation": "Rotação do mapa"
       },
+      "interactiveRipple": {
+        "centerMode": "Origem do centro",
+        "centerModes": {
+          "parameter": "Parâmetro",
+          "pointer": "Ponteiro"
+        },
+        "center": "Centro da ondulação",
+        "radius": "Raio",
+        "amplitude": "Amplitude",
+        "wavelength": "Comprimento de onda",
+        "speed": "Velocidade",
+        "phase": "Fase"
+      },
       "kind": "Tipo de deformação",
       "kinds": {
         "sway": "Balanço",
@@ -717,7 +730,8 @@
         "bend": "Curvar",
         "wave": "Onda",
         "expand": "Expandir",
-        "displacementMap": "Mapa de deslocamento"
+        "displacementMap": "Mapa de deslocamento",
+        "interactiveRipple": "Ondulação interativa"
       },
       "influenceFirst": "Escolha primeiro uma imagem de influência",
       "clock": "Relógio da deformação",

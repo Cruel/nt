@@ -106,6 +106,10 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   - `displacementMap`: requires `influence: {image}`. Each color moves by 2 × value − 1: `amplitude` for x
     and y, `depth` toward the front. Optional `channels: [r, g, b]`, `alphaInfluence`, `uvOffset`,
     `uvScale`, `uvRotation`.
+  - `interactiveRipple`: one stateless radial ripple with `centerMode` (`parameter` or `pointer`), `center`,
+    `radius`, `amplitude`, `wavelength`, `speed`, `phase`, `clock`, and optional `influence`. In `pointer`
+    mode the topmost eligible input-admitting viewport resolves one local point per occurrence and shares it
+    across cameras, live feeds, shadows and outlines.
   - `tilt: 90` moves toward the front instead of within the plane, so use it in World3D only.
 - Blur radius, mask `offset|scale|rotation|cutoff|feather` and every deformation number can change at run time.
   Name them by path, such as `compositing.blurRadius`, `compositing.mask.cutoff` or

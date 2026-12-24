@@ -684,11 +684,25 @@ struct DisplacementMapDeformation {
     bool operator==(const DisplacementMapDeformation&) const = default;
 };
 
+using RippleCenterMode = stage_node_registry::RippleCenterMode;
+
+// One stateless analytic radial disturbance around an authored or pointer-driven center.
+struct InteractiveRippleDeformation {
+    RippleCenterMode center_mode = stage_node_registry::default_ripple_center_mode;
+    Vec2 center{.5f, .5f};  // Fractions of the artwork, y down. Used in parameter mode.
+    float radius = 100;     // Node-local units. Zero draws the flat shape.
+    float amplitude = 0;    // Node-local units.
+    float wavelength = 100; // Node-local units.
+    float speed = 0;        // Node-local units per second.
+    float phase = 0;        // Degrees.
+    bool operator==(const InteractiveRippleDeformation&) const = default;
+};
+
 // Moves the vertices of the Node's grid while drawing. Picking and visual alpha never see it. On a
 // flattened Node it targets the completed group.
 struct Deformation {
     std::variant<SwayDeformation, WeightedTransformDeformation, BendDeformation, WaveDeformation,
-                 ExpandDeformation, DisplacementMapDeformation>
+                 ExpandDeformation, DisplacementMapDeformation, InteractiveRippleDeformation>
         behavior;
     LayoutClockDomain clock = LayoutClockDomain::Gameplay;
     std::optional<DeformationInfluence> influence = std::nullopt;
@@ -740,8 +754,10 @@ struct DeformationSample {
 // Whether the shape changes on its own while time passes.
 [[nodiscard]] bool deformation_moves(const Deformation& deformation) noexcept;
 // `y_up` says which way the Node-local y axis, and so an authored direction, points.
-[[nodiscard]] DeformationSample sample_deformation(const Deformation& deformation, Vec2 size,
-                                                   double seconds, bool y_up = false) noexcept;
+// `pointer_uv` is the resolved local artwork UV (y down) for pointer-driven ripples.
+[[nodiscard]] DeformationSample
+sample_deformation(const Deformation& deformation, Vec2 size, double seconds, bool y_up = false,
+                   std::optional<Vec2> pointer_uv = std::nullopt) noexcept;
 
 // Rows from (u, v, 1) on the base rectangle, top-left origin, to mask UV. `size` is the base
 // rectangle in Node-local units; `y_up` says which way its Node-local y axis points.
@@ -1688,6 +1704,21 @@ using SpatialClickabilityFrame = std::variant<CanvasStageOutputFrame, WorldStage
 
 [[nodiscard]] bool stage_output_miss_passes(const StageSnapshot& snapshot,
                                             const StageMountKey& stage);
+
+struct RipplePointerOutput {
+    StageMountKey stage;
+    Rect viewport;
+    bool admits_input = false;
+    const CanvasStageOutputFrame* canvas = nullptr;
+    const WorldStageOutputFrame* world = nullptr;
+};
+
+// Resolves one local artwork UV per occurrence from the topmost eligible input-admitting viewport.
+// Display-only outputs never acquire authority, and an admitted viewport miss never falls through.
+[[nodiscard]] std::map<StageOccurrenceId, Vec2>
+resolve_ripple_pointer_uvs(std::span<const RipplePointerOutput> outputs,
+                           std::optional<Vec2> pointer, bool admitted = true,
+                           bool capture_active = false);
 
 struct StageStackInputOutput {
     const StageMountKey& stage;

@@ -710,6 +710,19 @@
         "uvScale": "⟦Map Scale⟧",
         "uvRotation": "⟦Map Rotation⟧"
       },
+      "interactiveRipple": {
+        "centerMode": "⟦Center Source⟧",
+        "centerModes": {
+          "parameter": "⟦Parameter⟧",
+          "pointer": "⟦Pointer⟧"
+        },
+        "center": "⟦Ripple Center⟧",
+        "radius": "⟦Radius⟧",
+        "amplitude": "⟦Amplitude⟧",
+        "wavelength": "⟦Wavelength⟧",
+        "speed": "⟦Speed⟧",
+        "phase": "⟦Phase⟧"
+      },
       "kind": "⟦Deformation Kind⟧",
       "kinds": {
         "sway": "⟦Sway⟧",
@@ -717,7 +730,8 @@
         "bend": "⟦Bend⟧",
         "wave": "⟦Wave⟧",
         "expand": "⟦Expand⟧",
-        "displacementMap": "⟦Displacement Map⟧"
+        "displacementMap": "⟦Displacement Map⟧",
+        "interactiveRipple": "⟦Interactive Ripple⟧"
       },
       "influenceFirst": "⟦Choose an influence image first⟧",
       "clock": "⟦Deformation Clock⟧",

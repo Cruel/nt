@@ -29,6 +29,8 @@ struct StageMotionNodeSamples {
     std::map<StageOccurrenceId, ViewportOscillation> viewport_oscillation = {};
     // Seconds since each deformation started, shared by every output that draws the occurrence.
     std::map<StageOccurrenceId, double> deformation_seconds = {};
+    // Resolved undeformed artwork UV (y down) per occurrence for pointer-driven ripples.
+    std::map<StageOccurrenceId, Vec2> deformation_pointer_uv = {};
 };
 
 [[nodiscard]] Result<std::optional<std::pair<MotionTrack, MotionTrackRefKind>>, Diagnostics>

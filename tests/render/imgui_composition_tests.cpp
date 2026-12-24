@@ -4940,6 +4940,36 @@ TEST_CASE("Canvas curves and maps move gridded artwork where geometry says",
         draw({24, 56, 40, 40}, influenced(breath, Influence::g));
         box(24, 56 - 10 * strength, 64 + 20 * strength, 96);
     }
+    SECTION("interactive ripple")
+    {
+        const auto channel = GENERATE(std::optional<Influence>{}, std::optional{Influence::g},
+                                      std::optional{Influence::b});
+        // Center at middle of 64x64 quad ({32, 32, 64, 64} -> center (64, 64)).
+        // At radius=32, wavelength=64, phase=0, amplitude=16:
+        // dist=16 (quarter wavelength) has t=0.5, env=0.5, sin(pi/2)=1 -> moves +8 radially.
+        // Outside radius (edges at dist=32) stays fixed at (32..96).
+        const InteractiveRippleDeformation ripple{.center_mode = RippleCenterMode::parameter,
+                                                  .center = {.5f, .5f},
+                                                  .radius = 64,
+                                                  .amplitude = 16,
+                                                  .wavelength = 128,
+                                                  .phase = 0};
+        draw({32, 32, 64, 64},
+             channel ? influenced(ripple, *channel) : Deformation{.behavior = ripple});
+        // Right edge is dist=32 -> t=0.5, env=0.5, sin(pi/2)=1 -> moves +8 * weight outward.
+        const float edge_shift = 8.f * (!channel                   ? 1.f
+                                        : *channel == Influence::g ? 128.f / 255.f
+                                                                   : 0.f);
+        at(96 + edge_shift - 2, 64, shown);
+        at(96 + edge_shift + 3, 64, {});
+        at(32 - edge_shift + 2, 64, shown);
+        at(32 - edge_shift - 3, 64, {});
+        // Pointer mode with no pointer draws the flat undeformed box.
+        auto pointer_ripple = ripple;
+        pointer_ripple.center_mode = RippleCenterMode::pointer;
+        draw({32, 32, 64, 64}, Deformation{.behavior = pointer_ripple});
+        box(32, 32, 96, 96);
+    }
     SECTION("displacement map")
     {
         const auto map = [&](DisplacementMapDeformation value) {

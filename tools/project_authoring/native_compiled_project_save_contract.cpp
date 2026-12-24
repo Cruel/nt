@@ -320,6 +320,11 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                     if (!field_or(deformation, "alphaInfluence", false))
                         deformation.erase("alphaInfluence");
                 }
+                if (kind == "interactiveRipple" &&
+                    field_or(deformation, "centerMode", "") ==
+                        registry::ripple_center_mode[static_cast<std::size_t>(
+                            registry::default_ripple_center_mode)])
+                    deformation.erase("centerMode");
                 // A behavior left at its defaults is what a Node without the attachment does.
                 if (deformation.size() == 1 && !kind.empty())
                     node.erase("deformation");

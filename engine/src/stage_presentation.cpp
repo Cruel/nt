@@ -1965,6 +1965,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             return Result::failure(std::move(prepared).error());
     }
     spring_pass.commit(*candidate);
+    candidate->ambient_samples.deformation_pointer_uv = resolve_ripple_pointers(*candidate);
     rebuild_batches(*candidate, false);
     return Result::success(std::move(candidate));
 }
@@ -2036,6 +2037,29 @@ StagePresentationBackend::output_allocators(const core::StageOutputSnapshot& out
     return {allocate(false), allocate(true)};
 }
 
+std::map<core::StageOccurrenceId, Vec2>
+StagePresentationBackend::resolve_ripple_pointers(const RealizedStageFrame& frame) const
+{
+    if (!m_ripple_pointer)
+        return {};
+    if (m_fixed_sample && !m_ripple_pointer->explicit_preview)
+        return {};
+    std::vector<core::RipplePointerOutput> outputs;
+    outputs.reserve(frame.outputs.size());
+    for (const auto& output : frame.outputs) {
+        outputs.push_back(core::RipplePointerOutput{
+            .stage = output.geometry.stage,
+            .viewport = output.geometry.viewport,
+            .admits_input = !output.surface && output.geometry.admits_input,
+            .canvas = output.world ? nullptr : &output.geometry,
+            .world = output.world ? &output.world->geometry : nullptr,
+        });
+    }
+    return core::resolve_ripple_pointer_uvs(outputs, m_ripple_pointer->reference_position,
+                                            m_ripple_pointer->admitted,
+                                            m_ripple_pointer->capture_active);
+}
+
 void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool sample_media)
 {
     frame.ambient_samples.evaluated_material_parameters.clear();
@@ -2046,11 +2070,12 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
             });
         });
     });
-    const StageMotionNodeSamples* motion = frame.ambient_motions.empty() &&
-                                                   frame.deformation_clocks.empty() &&
-                                                   frame.ambient_samples.eval.controllers.empty()
-                                               ? nullptr
-                                               : &frame.ambient_samples;
+    const StageMotionNodeSamples* motion =
+        frame.ambient_motions.empty() && frame.deformation_clocks.empty() &&
+                frame.ambient_samples.deformation_pointer_uv.empty() &&
+                frame.ambient_samples.eval.controllers.empty()
+            ? nullptr
+            : &frame.ambient_samples;
     for (auto& output : frame.outputs) {
         output.material_readback.reset();
         if (controllers)
@@ -2759,6 +2784,7 @@ core::Result<void, core::Diagnostics> StagePresentationBackend::reconcile_focuse
         sampler.m_character_audition = m_character_audition;
         sampler.m_character_audition_live = m_character_audition_live;
         sampler.m_model_pointer = m_model_pointer;
+        sampler.m_ripple_pointer = m_ripple_pointer;
         sampler.m_controller_samples = m_controller_samples;
         sampler.m_frames.emplace(snapshot.revision, candidate_frame);
         sampler.m_snapshots.emplace(snapshot.revision, snapshot);
@@ -3035,14 +3061,24 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
     // A resident video seek may finish asynchronously. Keep sampling the
     // fixed clock until the selected frame is ready, never the host clock.
     if (m_fixed_sample) {
-        const auto* current = frame();
+        const auto found = m_revision ? m_frames.find(*m_revision) : m_frames.end();
+        auto* current = found != m_frames.end() ? found->second.get() : nullptr;
         if (!current || !m_clock ||
             fixed_sprite_sample_ready(
                 current->sprites,
                 static_cast<std::uint64_t>(
                     std::chrono::duration_cast<std::chrono::milliseconds>(m_clock->gameplay_time)
-                        .count())))
+                        .count()))) {
+            if (current) {
+                auto ripple_uvs = resolve_ripple_pointers(*current);
+                if (ripple_uvs != current->ambient_samples.deformation_pointer_uv) {
+                    current->ambient_samples.deformation_pointer_uv = std::move(ripple_uvs);
+                    rebuild_batches(*current, false);
+                    ++m_clock_batch_rebuilds;
+                }
+            }
             return;
+        }
     }
     auto clock = m_fixed_sample ? *m_clock : live_clock;
     // Edit auditions use the host's unscaled clock. Explicit Live Play/Pause
@@ -3270,6 +3306,11 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                     frame->ambient_samples = std::move(previous_samples);
                 }
             }
+        }
+        auto ripple_uvs = resolve_ripple_pointers(*frame);
+        if (ripple_uvs != frame->ambient_samples.deformation_pointer_uv) {
+            frame->ambient_samples.deformation_pointer_uv = std::move(ripple_uvs);
+            changed = true;
         }
         if (changed) {
             rebuild_batches(*frame);

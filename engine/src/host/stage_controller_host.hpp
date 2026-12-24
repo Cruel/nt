@@ -112,6 +112,7 @@ public:
                   const std::optional<core::SpatialHitResult>& hit, bool gameplay_paused,
                   const runtime::RuntimeCapabilityIssuer& issuer,
                   const core::StageEvaluationSamples& base, bool read_only = false);
+    [[nodiscard]] bool capture_active() const noexcept { return m_capture.has_value(); }
     void clear_input(bool gameplay_only = false) noexcept;
     void set_locale(std::string_view locale);
     // Borrowed only for the duration of a single host advance or input dispatch.

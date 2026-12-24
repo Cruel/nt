@@ -242,6 +242,7 @@ const behaviorPair = (behavior: string, parameter: string) => {
   return z.tuple([component, component]).optional();
 };
 const displacementChannel = z.enum(deformationRules.displacement.channels);
+const rippleCenterMode = z.enum(deformationRules.ripple.centerModes).optional();
 const deformationClock = z.enum(deformationRules.clocks).optional();
 const influenceSchemaFor = <T extends z.ZodType>(asset: T) =>
   z
@@ -337,6 +338,20 @@ export const deformationSchemaFor = <T extends z.ZodType>(asset: T) =>
         uvOffset: behaviorPair('displacementMap', 'uvOffset'),
         uvScale: behaviorPair('displacementMap', 'uvScale'),
         uvRotation: behaviorNumber('displacementMap', 'uvRotation'),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal('interactiveRipple'),
+        centerMode: rippleCenterMode,
+        center: behaviorPair('interactiveRipple', 'center'),
+        radius: behaviorNumber('interactiveRipple', 'radius'),
+        amplitude: behaviorNumber('interactiveRipple', 'amplitude'),
+        wavelength: behaviorNumber('interactiveRipple', 'wavelength'),
+        speed: behaviorNumber('interactiveRipple', 'speed'),
+        phase: behaviorNumber('interactiveRipple', 'phase'),
+        clock: deformationClock,
+        influence: influenceSchemaFor(asset),
       })
       .strict(),
   ]);

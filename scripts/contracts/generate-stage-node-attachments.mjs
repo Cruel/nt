@@ -62,7 +62,8 @@ if (
   deformation.displacement.defaultChannels.length !== 3 ||
   !deformation.displacement.defaultChannels.every((id) =>
     deformation.displacement.channels.includes(id),
-  )
+  ) ||
+  !deformation.ripple?.centerModes?.includes(deformation.ripple.defaultCenterMode)
 )
   throw new Error('Invalid deformation contract');
 
@@ -183,6 +184,7 @@ ${maskEnum('VisualMaskCoverage', 'visual_mask_coverage', visualMask.coverage, vi
 inline constexpr bool visual_mask_requires_transparent_mesh = ${Boolean(visualMask.requiresTransparentMesh)};
 ${maskEnum('DeformationBehavior', 'deformation_behavior', deformation.behaviors, deformation.behaviors[0])}
 ${maskEnum('InfluenceChannel', 'influence_channel', deformation.influence.channels, deformation.influence.defaultChannel)}
+${maskEnum('RippleCenterMode', 'ripple_center_mode', deformation.ripple.centerModes, deformation.ripple.defaultCenterMode)}
 // Signed colors a Displacement Map may read, and the ones that move x, y and z by default.
 inline constexpr std::array<std::string_view, ${deformation.displacement.channels.length}> displacement_channel{{${deformation.displacement.channels.map((v) => `"${v}"`).join(', ')}}};
 inline constexpr std::array<std::uint8_t, 3> default_displacement_channels{{${deformation.displacement.defaultChannels.map((v) => deformation.displacement.channels.indexOf(v)).join(', ')}}};

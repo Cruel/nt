@@ -663,6 +663,22 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
         depth: -2,
       }),
     );
+
+    choose('Deformation Kind', 'interactiveRipple');
+    await waitFor(() =>
+      expect(deformation()).toMatchObject({
+        kind: 'interactiveRipple',
+        radius: 1,
+        amplitude: 0.1,
+        wavelength: 0.5,
+      }),
+    );
+    choose('Center Source', 'pointer');
+    await waitFor(() => expect(deformation()).toMatchObject({ centerMode: 'pointer' }));
+    choose('Deformation Clock', 'unscaled');
+    await waitFor(() => expect(deformation()).toMatchObject({ clock: 'unscaled' }));
+    enter('Phase', '90');
+    await waitFor(() => expect(deformation()).toMatchObject({ phase: 90 }));
   });
 
   it('edits a Visual Mask and offers Node coordinates only to bounded groups', async () => {

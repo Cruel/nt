@@ -4193,6 +4193,15 @@ Vec3 curve_displacement(const DeformationSample& sample, Vec2 size, float u, flo
                                            row(0) * curve.angle);
         amounts = {row(0) * (std::cos(angle) - 1) - row(1) * std::sin(angle),
                    row(0) * std::sin(angle) + row(1) * (std::cos(angle) - 1)};
+    } else if (curve.kind == CurveSample::Kind::Ripple) {
+        const double dx = row(0), dy = row(1);
+        const double dist = std::hypot(dx, dy);
+        const double t = std::clamp(1.0 - dist * curve.angle, 0.0, 1.0);
+        const double env = t * t * (3.0 - 2.0 * t);
+        const double w = std::sin(dist * curve.falloff + curve.phase) * env;
+        const double rx = dist > 1e-5 ? dx / dist : 0.0;
+        const double ry = dist > 1e-5 ? dy / dist : 0.0;
+        amounts = {rx * w, ry * w, w};
     } else {
         for (std::size_t i = 0; i < 3; ++i)
             amounts[i] = (2 * color[i] - 1) * (curve.alpha_influence ? color[3] : 1);
@@ -4399,11 +4408,12 @@ TEST_CASE("Every deformation parameter is addressable and checked against its co
           "[spatial][deformation]")
 {
     namespace registry = stage_node_registry;
-    const std::array<Deformation, 4> behaviors{
+    const std::array<Deformation, 5> behaviors{
         Deformation{.behavior = BendDeformation{}}, Deformation{.behavior = WaveDeformation{}},
         Deformation{.behavior = ExpandDeformation{}},
         Deformation{.behavior = DisplacementMapDeformation{},
-                    .influence = DeformationInfluence{AssetId::create("field").value()}}};
+                    .influence = DeformationInfluence{AssetId::create("field").value()}},
+        Deformation{.behavior = InteractiveRippleDeformation{}}};
     for (const auto& deformation : behaviors) {
         const auto kind = registry::deformation_behavior[deformation.behavior.index()];
         auto value = node("shape");
@@ -4454,6 +4464,228 @@ TEST_CASE("Every deformation parameter is addressable and checked against its co
     const auto missing = validate_stage_node(map, StageSpace::World3D);
     REQUIRE_FALSE(missing);
     CHECK(missing.error().front().code == "spatial.deformation_requires_influence");
+}
+
+TEST_CASE("Interactive Ripple evaluates radial Canvas and out-of-plane World curves and honors "
+          "center modes",
+          "[spatial][deformation]")
+{
+    const Vec2 size{40, 20};
+    const auto ripple = [&](InteractiveRippleDeformation value, double seconds = 0,
+                            bool y_up = false, std::optional<Vec2> pointer_uv = std::nullopt) {
+        return sample_deformation(Deformation{.behavior = value}, size, seconds, y_up, pointer_uv);
+    };
+
+    // Parameter mode: Canvas moves radially within radius and stops outside it.
+    const InteractiveRippleDeformation authored{
+        .center_mode = RippleCenterMode::parameter,
+        .center = {.5f, .5f},
+        .radius = 20,
+        .amplitude = 4,
+        .wavelength = 40,
+        .speed = 10,
+        .phase = 0,
+    };
+    const auto canvas_sample = ripple(authored, 0, false);
+    REQUIRE(canvas_sample.curve);
+    CHECK(canvas_sample.curve->kind == CurveSample::Kind::Ripple);
+    CHECK(canvas_sample.reach.x == Catch::Approx(4.f / 40.f));
+    CHECK(canvas_sample.reach.y == Catch::Approx(4.f / 20.f));
+    check_reach(canvas_sample, size);
+    // At center (dist=0) -> 0; at 10 units right (u=0.75, v=0.5): t=0.5, env=0.5, sin(pi/2)=1 -> +2
+    check_curve(canvas_sample, size, {.5f, .5f}, {});
+    check_curve(canvas_sample, size, {.75f, .5f}, {2, 0, 0});
+    check_curve(canvas_sample, size, {.25f, .5f}, {-2, 0, 0});
+    check_curve(canvas_sample, size, {.5f, 1.f}, {0, 2, 0});
+    // Outside radius (dist=20 at u=1, v=0.5) -> 0.
+    check_curve(canvas_sample, size, {1.f, .5f}, {});
+
+    // World3D moves out of the plane (+Z) and preserves smooth peak at center when phase=90.
+    auto world_authored = authored;
+    world_authored.phase = 90;
+    const auto world_sample = ripple(world_authored, 0, true);
+    REQUIRE(world_sample.curve);
+    CHECK(world_sample.reach == Vec2{});
+    check_curve(world_sample, size, {.5f, .5f}, {0, 0, 4});
+    check_curve(world_sample, size, {1.f, .5f}, {});
+
+    // Clock advances phase radially; 4 seconds at speed 10 / wavelength 40 repeats identically.
+    const auto advanced = ripple(authored, 1.0, false);
+    const auto repeated = ripple(authored, 4.0, false);
+    CHECK(advanced.curve->phase != Catch::Approx(canvas_sample.curve->phase));
+    CHECK(repeated.curve->phase == Catch::Approx(canvas_sample.curve->phase).margin(1e-5));
+
+    // Zero amplitude or zero radius draws flat.
+    auto zero_radius = authored;
+    zero_radius.radius = 0;
+    CHECK_FALSE(ripple(zero_radius).curve.has_value());
+    CHECK(ripple(zero_radius).reach == Vec2{});
+
+    // Pointer mode: neutral without pointer or outside [0, 1]^2, active inside, preserving reach.
+    auto pointer_mode = authored;
+    pointer_mode.center_mode = RippleCenterMode::pointer;
+    const auto absent = ripple(pointer_mode, 0, false, std::nullopt);
+    CHECK_FALSE(absent.curve.has_value());
+    CHECK(absent.reach == canvas_sample.reach);
+    CHECK_FALSE(ripple(pointer_mode, 0, false, Vec2{-0.01f, 0.5f}).curve.has_value());
+    CHECK_FALSE(ripple(pointer_mode, 0, false, Vec2{0.5f, 1.01f}).curve.has_value());
+    const auto hovered = ripple(pointer_mode, 0, false, Vec2{0.25f, 0.5f});
+    REQUIRE(hovered.curve);
+    check_curve(hovered, size, {.25f, .5f}, {});
+    check_curve(hovered, size, {.5f, .5f}, {2, 0, 0});
+    // Parameter mode ignores pointer_uv independently.
+    const auto param_with_pointer = ripple(authored, 0, false, Vec2{0.25f, 0.5f});
+    CHECK(param_with_pointer.curve == canvas_sample.curve);
+}
+
+TEST_CASE("Interactive Ripple pointer resolution respects topmost admitting viewport, transforms, "
+          "blocking UI and capture",
+          "[spatial][deformation]")
+{
+    const auto make_ripple = [](RippleCenterMode mode) {
+        return Deformation{.behavior = InteractiveRippleDeformation{
+                               .center_mode = mode, .radius = 20, .amplitude = 4}};
+    };
+
+    // Transformed Canvas sprite: translated (20, 10), rotated 90 deg clockwise, scaled (2, 1),
+    // bounds {0, 0, 20, 20}. Local (u, v) -> (20 - 20*v, 10 + 40*u).
+    const StageMountKey mount{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                              id<StageMountSlotId>("c")};
+    const StageOccurrenceId cam_occ = StageOccurrenceId::from_number(1);
+    const StageOccurrenceId canvas_occ = StageOccurrenceId::from_number(10);
+    const StageOccurrenceId group_occ = StageOccurrenceId::from_number(11);
+    const StageOccurrenceId param_occ = StageOccurrenceId::from_number(12);
+    Transform xform{};
+    xform.position = {70, 20, 0};
+    xform.rotation = {0, 0, 90};
+    xform.scale = {2, 1, 1};
+    const auto projected = local_matrix(xform).value();
+    CanvasSpriteDraw sprite{.node = canvas_occ,
+                            .attachment_index = 0,
+                            .visual = Visual{.bounds = {0, 0, 20, 20}},
+                            .corners = {},
+                            .canvas = {},
+                            .projected = projected,
+                            .deformation = make_ripple(RippleCenterMode::pointer)};
+    // Parameter-mode sprite must not be included in pointer resolution.
+    CanvasSpriteDraw param_sprite = sprite;
+    param_sprite.node = param_occ;
+    param_sprite.deformation = make_ripple(RippleCenterMode::parameter);
+
+    // Flattened group with flattenBounds.
+    CanvasGroupFrame group;
+    group.frame = identity_matrix;
+    group.frame_inverse = identity_matrix;
+    group.bounds = Rect{60, 60, 20, 20};
+    group.deformation = make_ripple(RippleCenterMode::pointer);
+
+    CanvasStageOutputFrame canvas_top{
+        .stage = mount,
+        .camera = cam_occ,
+        .viewport = {0, 0, 100, 100},
+        .admits_input = true,
+        .sprites = {sprite, param_sprite},
+        .regions = {},
+    };
+    canvas_top.groups.emplace(group_occ, group);
+
+    // Lower overlapping Canvas viewport containing a sprite at (5, 5) to (15, 15) where top misses.
+    CanvasSpriteDraw low_sprite{.node = canvas_occ,
+                                .attachment_index = 0,
+                                .visual = Visual{.bounds = {5, 5, 10, 10}},
+                                .corners = {},
+                                .canvas = {},
+                                .projected = identity_matrix,
+                                .deformation = make_ripple(RippleCenterMode::pointer)};
+    CanvasStageOutputFrame canvas_low{
+        .stage = mount,
+        .camera = cam_occ,
+        .viewport = {0, 0, 100, 100},
+        .admits_input = true,
+        .sprites = {low_sprite},
+        .regions = {},
+    };
+
+    // Display-only output on top must never acquire authority or block lower admitting viewport.
+    CanvasStageOutputFrame display_only = canvas_low;
+    display_only.admits_input = false;
+
+    const std::array stack{
+        RipplePointerOutput{canvas_low.stage, canvas_low.viewport, true, &canvas_low, nullptr},
+        RipplePointerOutput{canvas_top.stage, canvas_top.viewport, true, &canvas_top, nullptr},
+        RipplePointerOutput{display_only.stage, display_only.viewport, false, &display_only,
+                            nullptr}};
+
+    // Pointer hits transformed sprite at local (10, 5) -> UV (0.5, 0.25).
+    const auto transformed_point = transform_point(projected, {10, 5, 0});
+    const auto hit_top =
+        resolve_ripple_pointer_uvs(stack, Vec2{transformed_point.x, transformed_point.y});
+    REQUIRE(hit_top.size() == 1);
+    REQUIRE(hit_top.contains(canvas_occ));
+    CHECK(hit_top.at(canvas_occ).x == Catch::Approx(0.5f).margin(1e-4));
+    CHECK(hit_top.at(canvas_occ).y == Catch::Approx(0.25f).margin(1e-4));
+    CHECK_FALSE(hit_top.contains(param_occ));
+
+    // Flattened group hit at (65, 75) -> local UV (0.25, 0.75).
+    const auto hit_group = resolve_ripple_pointer_uvs(stack, Vec2{65, 75});
+    REQUIRE(hit_group.contains(group_occ));
+    CHECK(hit_group.at(group_occ).x == Catch::Approx(0.25f).margin(1e-4));
+    CHECK(hit_group.at(group_occ).y == Catch::Approx(0.75f).margin(1e-4));
+
+    // Pointer at (10, 10) misses in canvas_top; MUST NOT fall through to canvas_low!
+    CHECK(resolve_ripple_pointer_uvs(stack, Vec2{10, 10}).empty());
+
+    // Display-only output alone never acquires authority.
+    const std::array display_only_stack{RipplePointerOutput{
+        display_only.stage, display_only.viewport, false, &display_only, nullptr}};
+    CHECK(resolve_ripple_pointer_uvs(display_only_stack, Vec2{10, 10}).empty());
+
+    // Blocking UI (admitted=false), active capture, and absent pointer all yield neutral.
+    CHECK(resolve_ripple_pointer_uvs(stack, Vec2{transformed_point.x, transformed_point.y}, false,
+                                     false)
+              .empty());
+    CHECK(resolve_ripple_pointer_uvs(stack, Vec2{transformed_point.x, transformed_point.y}, true,
+                                     true)
+              .empty());
+    CHECK(resolve_ripple_pointer_uvs(stack, std::nullopt, true, false).empty());
+
+    // World3D undeformed plane ray intersection.
+    const StageOccurrenceId world_occ = StageOccurrenceId::from_number(20);
+    Transform cam_xform{};
+    cam_xform.position = {0, 0, 5};
+    WorldDraw plane_draw{.node = world_occ,
+                         .attachment_index = 0,
+                         .attachment = Mesh{.primitive = MeshPrimitive::Plane},
+                         .world = identity_matrix,
+                         .shape = Rect{-0.5f, -0.5f, 1.f, 1.f},
+                         .transparent = false,
+                         .deformation = make_ripple(RippleCenterMode::pointer)};
+    WorldStageOutputFrame world_out{
+        .stage = mount,
+        .camera = cam_occ,
+        .viewport = {0, 0, 100, 100},
+        .admits_input = true,
+        .projection = Orthographic3D{2, 0.1f, 100.f},
+        .camera_world = local_matrix(cam_xform).value(),
+        .matrices = {},
+        .draws = {plane_draw},
+        .regions = {},
+    };
+
+    const std::array world_stack{
+        RipplePointerOutput{world_out.stage, world_out.viewport, true, nullptr, &world_out}};
+    // Viewport center (50, 50) hits plane center (u=0.5, v=0.5).
+    const auto world_center = resolve_ripple_pointer_uvs(world_stack, Vec2{50, 50});
+    REQUIRE(world_center.contains(world_occ));
+    CHECK(world_center.at(world_occ).x == Catch::Approx(0.5f).margin(1e-4));
+    CHECK(world_center.at(world_occ).y == Catch::Approx(0.5f).margin(1e-4));
+    // Quarter right & up: x=62.5 (world x=+0.25 -> u=0.75), y=37.5 (world y=+0.25 -> v=0.25).
+    const auto world_q = resolve_ripple_pointer_uvs(world_stack, Vec2{62.5f, 37.5f});
+    REQUIRE(world_q.contains(world_occ));
+    CHECK(world_q.at(world_occ).x == Catch::Approx(0.75f).margin(1e-4));
+    CHECK(world_q.at(world_occ).y == Catch::Approx(0.25f).margin(1e-4));
+    // Outside plane (x=90 -> world x=+0.8 > 0.5) -> neutral.
+    CHECK(resolve_ripple_pointer_uvs(world_stack, Vec2{90, 50}).empty());
 }
 
 TEST_CASE("Weighted transform slots own separate, checked addresses",

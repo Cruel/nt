@@ -23,6 +23,11 @@ public:
     {
         return m_capture && !m_capture->canceled;
     }
+    [[nodiscard]] bool pointer_admitted() const noexcept
+    {
+        return m_pointer_valid && m_pointer_admitted;
+    }
+    [[nodiscard]] bool capture_active() const noexcept { return m_capture.has_value(); }
     [[nodiscard]] WorldHotspotDebugObservation debug_observation() const;
     void target_completed();
     void presentation_changed();

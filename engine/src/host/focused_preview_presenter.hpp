@@ -139,6 +139,10 @@ public:
     {
         return m_controller_host ? m_controller_host->inspect(occurrence) : std::nullopt;
     }
+    [[nodiscard]] bool focused_controller_capture_active() const noexcept
+    {
+        return m_controller_host && m_controller_host->capture_active();
+    }
     [[nodiscard]] bool route_controller_key(core::StageControllerKey key, bool down);
     [[nodiscard]] bool route_controller_pointer(const WorldPointerEvent& event,
                                                 const std::optional<core::SpatialHitResult>& hit);

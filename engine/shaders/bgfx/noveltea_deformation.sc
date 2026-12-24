@@ -2,14 +2,14 @@
 #define NOVELTEA_DEFORMATION_SC
 
 // [0]: texcoord to artwork UV, scale xy and offset zw. [1].w selects the behavior: 0 sway, 1 weighted
-// transform, 2 bend, 3 wave, 4 displacement map.
+// transform, 2 bend, 3 wave, 4 displacement map, 5 interactive ripple.
 // Sway [1]: xyz displacement at full strength. [2]: lever row over (u, v, 1). [3]: influence
 // channel selector.
 // Weighted transform: [1] and [2]: xyz of the whole artwork's right and down edges. [3]: slots in
 // use. [4..6] and [7..9]: right and down displacement of the RGBA slots over u, v and 1.
 // The others: [1], [2] and [6]: xyz axes. [4] and [5]: rows over (u, v, 1), see CurveSample. [3]:
-// influence channel selector. [4].w: bend angle. [5].w: bend falloff. [2].w: 1 when a map's alpha
-// scales its movement.
+// influence channel selector. [4].w: bend angle or ripple 1/radius. [5].w: bend falloff or ripple
+// 2*pi/wavelength. [2].w: 1 when a map's alpha scales its movement, or ripple phase in radians.
 uniform highp vec4 u_deform[10];
 
 #ifdef NOVELTEA_DEFORM_WEIGHTS
@@ -27,7 +27,7 @@ highp vec3 noveltea_displacement(highp vec2 uv)
     highp float behavior = u_deform[1].w;
     highp vec3 place = vec3(uv, 1.0);
 #ifdef NOVELTEA_DEFORM_WEIGHTS
-    if (behavior > 3.5)
+    if (behavior > 3.5 && behavior < 4.5)
     {
         highp vec4 map = texture2DLod(
             s_deformWeights, vec2(dot(u_deform[4].xyz, place), dot(u_deform[5].xyz, place)), 0.0);
@@ -41,6 +41,16 @@ highp vec3 noveltea_displacement(highp vec2 uv)
     highp vec4 weights = u_deform[3];
 #endif
     highp float total = dot(weights, vec4_splat(1.0));
+    if (behavior > 4.5)
+    {
+        highp vec2 delta = vec2(dot(u_deform[4].xyz, place), dot(u_deform[5].xyz, place));
+        highp float dist = length(delta);
+        highp float t = clamp(1.0 - dist * u_deform[4].w, 0.0, 1.0);
+        highp float env = t * t * (3.0 - 2.0 * t);
+        highp float w = sin(dist * u_deform[5].w + u_deform[2].w) * env * total;
+        highp vec2 radial = dist > 1e-5 ? delta / dist : vec2(0.0, 0.0);
+        return (u_deform[1].xyz * radial.x + u_deform[2].xyz * radial.y + u_deform[6].xyz) * w;
+    }
     if (behavior > 2.5)
         return u_deform[1].xyz * (sin(dot(u_deform[4].xyz, place)) * total);
     if (behavior > 1.5)
