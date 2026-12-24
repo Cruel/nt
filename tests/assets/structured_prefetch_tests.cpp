@@ -2565,6 +2565,26 @@ TEST_CASE("Model geometry participates in mounted readiness and speculative pref
     verify(descriptors);
 }
 
+TEST_CASE("An upcoming cinematic does not report a prediction problem",
+          "[flow-prediction][structured-prefetch][video]")
+{
+    auto document = read_comprehensive_project();
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                {"id", "movie"},
+                                {"kind", "video"},
+                                {"path", "assets/movie.mp4"}}));
+    auto package = package_from_document(std::move(document), "cinematic-prediction.json");
+    const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42});
+    runtime::FlowPredictionProjection projection;
+    projection.entries.push_back(
+        {.dependency = core::compiled::FlowPredictionAssetDependency{id<core::AssetId>("movie")},
+         .provenance = {.root_kind = runtime::FlowPredictionRootKind::FlowExecution}});
+    const auto plan = assets::resolve_flow_prediction(index, projection);
+    CHECK(plan.diagnostics.empty());
+    CHECK(plan.candidates.empty());
+}
+
 TEST_CASE("Declared VRMA library is admitted only while playing and has no Model texture demands",
           "[model][vrm][assets][structured-prefetch]")
 {

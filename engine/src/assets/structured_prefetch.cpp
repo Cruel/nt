@@ -1971,6 +1971,10 @@ PrefetchPlan resolve_flow_prediction(const StructuredAssetDependencyIndex& index
             continue;
         }
 
+        // The cinematic host prepares its own movies.
+        if (asset->kind == core::compiled::AssetKind::Video)
+            continue;
+
         std::optional<StructuredAssetRequestDescriptor> descriptor;
         if (asset->kind == core::compiled::AssetKind::Image)
             descriptor = texture_descriptor(*asset, index.m_impl->source_generation);
