@@ -421,7 +421,8 @@
       "reactiveDrivers": "Drivers reativos",
       "motion": "Movimento",
       "flatten": "Achatar",
-      "compositing": "Composição de cores"
+      "compositing": "Composição de cores",
+      "deformation": "Deformação"
     },
     "summary": {
       "image": "Imagem: {{id}}",
@@ -508,6 +509,7 @@
       "editVisual": "Editar visual do nó do palco",
       "editMesh": "Editar malha do nó do palco",
       "editCompositing": "Editar composição de cores",
+      "editDeformation": "Editar deformação",
       "editCamera": "Editar câmera do nó do palco",
       "editLight": "Editar luz do nó do palco",
       "editLayoutSurface": "Editar superfície de layout do nó do palco",
@@ -654,6 +656,23 @@
           "threshold": "Limiar"
         }
       }
+    },
+    "deformation": {
+      "sway": {
+        "direction": "Direção",
+        "amplitude": "Amplitude",
+        "frequency": "Frequência",
+        "phase": "Fase",
+        "anchor": "Âncora"
+      },
+      "clock": "Relógio da deformação",
+      "clocks": {
+        "gameplay": "Jogo",
+        "unscaled": "Sem escala"
+      },
+      "influence": "Imagem de influência",
+      "fullStrength": "Intensidade total",
+      "channel": "Canal de influência"
     },
     "canvasLayout": {
       "layout": "Layout",
@@ -2995,8 +3014,14 @@
     "attribute": "Atributo",
     "predefinedUniform": "Uniforme predefinido",
     "rendererUniform": "Uniforme do renderizador",
-    "colorSpaces": { "linear": "Linear", "srgb": "sRGB" },
-    "alphaInterpretations": { "straight": "Alfa direto", "premultiplied": "Pré-multiplicado" },
+    "colorSpaces": {
+      "linear": "Linear",
+      "srgb": "sRGB"
+    },
+    "alphaInterpretations": {
+      "straight": "Alfa direto",
+      "premultiplied": "Pré-multiplicado"
+    },
     "textureColorSpace": "Espaço de cor de {{name}}",
     "textureAlpha": "Alfa de {{name}}",
     "samplerStage": "estágio {{stage}}",

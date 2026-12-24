@@ -591,9 +591,36 @@ struct Compositing {
     bool operator==(const Compositing&) const = default;
 };
 
+// Optional per-vertex strength, read from one linear channel stretched over the artwork.
+struct DeformationInfluence {
+    AssetId image;
+    stage_node_registry::InfluenceChannel channel = stage_node_registry::default_influence_channel;
+    bool operator==(const DeformationInfluence&) const = default;
+};
+
+// Bends artwork back and forth like a stem. The line through `anchor` along `direction` stays
+// still, and the farthest edge from it moves by the whole amplitude.
+struct SwayDeformation {
+    Vec2 direction{1, 0};  // Node-local. Only its angle counts.
+    float amplitude = 0;   // Node-local units.
+    float frequency = .5f; // Hertz.
+    float phase = 0;       // Degrees.
+    Vec2 anchor{.5f, 0};   // Fractions of the artwork, y down.
+    bool operator==(const SwayDeformation&) const = default;
+};
+
+// Moves the vertices of the Node's grid while drawing. Picking and visual alpha never see it. On a
+// flattened Node it targets the completed group.
+struct Deformation {
+    std::variant<SwayDeformation> behavior;
+    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    std::optional<DeformationInfluence> influence = std::nullopt;
+    bool operator==(const Deformation&) const = default;
+};
+
 using StageAttachment =
     std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText, DropSurface,
-                 StageControllerAttachment, Model, Light, Compositing>;
+                 StageControllerAttachment, Model, Light, Compositing, Deformation>;
 
 [[nodiscard]] StageBlendMode
 stage_blend_mode(std::span<const StageAttachment> attachments) noexcept;
@@ -604,6 +631,19 @@ stage_compositing(std::span<const StageAttachment> attachments) noexcept;
 stage_color_matrix(std::span<const StageAttachment> attachments) noexcept;
 [[nodiscard]] const VisualMask*
 stage_visual_mask(std::span<const StageAttachment> attachments) noexcept;
+
+[[nodiscard]] const Deformation*
+stage_deformation(std::span<const StageAttachment> attachments) noexcept;
+
+// A deformation at one moment, as fractions of a y-down artwork rectangle.
+struct DeformationSample {
+    Vec2 offset;                // Displacement now, at full strength.
+    Vec2 reach;                 // Largest displacement on each axis at any time.
+    std::array<float, 3> lever; // From (u, v, 1) to -1..1. Strength is its square.
+    bool operator==(const DeformationSample&) const = default;
+};
+[[nodiscard]] DeformationSample sample_deformation(const Deformation& deformation, Vec2 size,
+                                                   double seconds) noexcept;
 
 // Rows from (u, v, 1) on the base rectangle, top-left origin, to mask UV. `size` is the base
 // rectangle in Node-local units; `y_up` says which way its Node-local y axis points.
@@ -1130,6 +1170,7 @@ struct CanvasSpriteDraw {
     std::optional<GridMesh> grid_mesh = std::nullopt;
     std::optional<ColorMatrix> color_matrix = std::nullopt;
     std::optional<VisualMask> visual_mask = std::nullopt;
+    std::optional<Deformation> deformation = std::nullopt;
     // Intersected ancestor clips in the coordinates of the enclosing group frame.
     std::optional<Rect> clip = std::nullopt;
 };

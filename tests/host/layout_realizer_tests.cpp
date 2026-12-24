@@ -3428,7 +3428,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                 jsoncons::json::object(
                     {{"interface_contract", "noveltea.material-preset:engine-2d:1"},
                      {"interface_fingerprint",
-                      "sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c"},
+                      "sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714"},
                      {"stages",
                       jsoncons::json::object(
                           {{"vertex",
@@ -3936,7 +3936,7 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
                 jsoncons::json::object(
                     {{"interface_contract", "noveltea.material-preset:engine-2d:1"},
                      {"interface_fingerprint",
-                      "sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c"},
+                      "sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714"},
                      {"stages",
                       jsoncons::json::object(
                           {{"vertex",

@@ -1443,6 +1443,50 @@ class Validator {
                             issue(errors, location + "/compositing/mask", "semantic." + id,
                                   "A Visual Mask on a Mesh requires a transparent Mesh.");
                     }
+                    for (const auto& item : registry::parameters) {
+                        const auto attachment = std::string(item.attachment);
+                        if (!node.contains(attachment) || !node.at(attachment).is_object())
+                            continue;
+                        const Json* value = &node.at(attachment);
+                        if (!item.behavior.empty() &&
+                            !(value->contains("kind") && value->at("kind") == item.behavior))
+                            continue;
+                        auto pointer = location + "/" + attachment;
+                        for (std::string_view path = item.parameter; value && !path.empty();) {
+                            const auto dot = path.find('.');
+                            const auto key = std::string(path.substr(0, dot));
+                            path = dot == path.npos ? std::string_view{} : path.substr(dot + 1);
+                            pointer += "/" + key;
+                            value = value->is_object() && value->contains(key) ? &value->at(key)
+                                                                               : nullptr;
+                        }
+                        if (!value)
+                            continue;
+                        std::vector<double> components;
+                        const auto add = [&](const Json& number) {
+                            components.push_back(number.is_number()
+                                                     ? number.as<double>()
+                                                     : std::numeric_limits<double>::quiet_NaN());
+                        };
+                        if (value->is_array())
+                            for (const auto& number : value->array_range())
+                                add(number);
+                        else
+                            add(*value);
+                        if (!registry::parameter_accepts(item, components))
+                            issue(errors, pointer, "semantic." + id,
+                                  "Stage parameter " + std::string(item.parameter) +
+                                      " is outside its domain.");
+                    }
+                    if (node.contains("deformation")) {
+                        if (!node.contains("gridMesh"))
+                            issue(errors, location + "/deformation", "semantic." + id,
+                                  "Deformation requires gridMesh.");
+                        if (counts[static_cast<unsigned>(A::flatten)] &&
+                            !node.contains("flattenBounds"))
+                            issue(errors, location + "/deformation", "semantic." + id,
+                                  "Deformation of a flattened group requires flattenBounds.");
+                    }
                     bool billboard = false;
                     if (node.contains("transform") && node.at("transform").is_object()) {
                         const auto& transform = node.at("transform");

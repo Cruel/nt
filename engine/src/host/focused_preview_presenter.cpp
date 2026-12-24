@@ -3209,6 +3209,9 @@ FocusedPreviewPresenter::prepare_stage_state(
                 } else if (const auto* compositing = std::get_if<core::Compositing>(&attachment)) {
                     if (compositing->mask)
                         require_image(compositing->mask->image, false);
+                } else if (const auto* deformation = std::get_if<core::Deformation>(&attachment)) {
+                    if (deformation->influence)
+                        require_image(deformation->influence->image, false);
                 } else if (const auto* mesh = std::get_if<core::Mesh>(&attachment)) {
                     if (mesh->texture)
                         require_image(*mesh->texture, visual_alpha);

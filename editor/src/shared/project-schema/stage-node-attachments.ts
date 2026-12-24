@@ -1,6 +1,7 @@
 import {
   stageNodeAttachmentRegistry,
   stageNodeGridMeshRules,
+  stageNodeParameterContract,
   stageNodeSpaceRules,
 } from './stage-node-attachment-registry.generated';
 
@@ -14,6 +15,80 @@ export type StageBlendMode = (typeof stageBlendModes)[number];
 export const defaultStageBlendMode: StageBlendMode = compositingRule.blendModes.default;
 export const visualMaskRules = compositingRule.visualMask;
 export const maximumLocalEdge = compositingRule.maximumLocalEdge;
+export const deformationRules = stageNodeAttachmentRegistry.find(
+  (rule) => rule.id === 'deformation',
+)!;
+
+export type StageParameterWriter = (typeof stageNodeParameterContract.writers)[number];
+export type StageParameterUnit = (typeof stageNodeParameterContract.units)[number];
+/** Names one numeric control. `parameter` is also its path inside the attachment. */
+export interface StageParameterAddress {
+  attachment: string;
+  behavior?: string;
+  influence?: string;
+  parameter: string;
+}
+export interface StageParameterDescriptor {
+  attachment: string;
+  behavior?: string;
+  parameter: string;
+  type: 'number' | 'vector2';
+  unit: StageParameterUnit;
+  domain: { minimum?: number; exclusiveMinimum?: number; maximum?: number; nonzero?: boolean };
+  default: number | readonly number[];
+  influences?: readonly string[];
+  writers: readonly StageParameterWriter[];
+}
+export type StageParameterError = 'unknown-address' | 'invalid-influence' | 'unsupported-writer';
+
+const parameterDescriptors: readonly StageParameterDescriptor[] =
+  stageNodeParameterContract.descriptors;
+
+/** Every control of an attachment that one writer may change, for Inspector and binding choices. */
+export function stageParameters(
+  attachment: string,
+  behavior: string | undefined,
+  writer: StageParameterWriter,
+): StageParameterDescriptor[] {
+  return parameterDescriptors.filter(
+    (item) =>
+      item.attachment === attachment && item.behavior === behavior && item.writers.includes(writer),
+  );
+}
+
+export function resolveStageParameter(
+  address: StageParameterAddress,
+  writer: StageParameterWriter,
+): StageParameterDescriptor | StageParameterError {
+  const found = parameterDescriptors.find(
+    (item) =>
+      item.attachment === address.attachment &&
+      item.behavior === address.behavior &&
+      item.parameter === address.parameter,
+  );
+  if (!found) return 'unknown-address';
+  const slots = found.influences ?? [];
+  if (slots.length ? !slots.includes(address.influence ?? '') : address.influence !== undefined)
+    return 'invalid-influence';
+  return found.writers.includes(writer) ? found : 'unsupported-writer';
+}
+
+export function stageParameterAccepts(
+  { type, domain }: StageParameterDescriptor,
+  value: number | readonly number[],
+): boolean {
+  const components = typeof value === 'number' ? [value] : value;
+  const { minimum = -Infinity, exclusiveMinimum = -Infinity, maximum = Infinity } = domain;
+  return (
+    (typeof value === 'number') === (type === 'number') &&
+    components.length === (type === 'number' ? 1 : 2) &&
+    components.every(
+      (item) =>
+        Number.isFinite(item) && item >= minimum && item > exclusiveMinimum && item <= maximum,
+    ) &&
+    (!domain.nonzero || components.some((item) => item !== 0))
+  );
+}
 /** Row-major rows R, G, B, A over (r, g, b, a, 1). */
 export const identityColorMatrix: readonly number[] = Array.from({ length: 20 }, (_, index) =>
   index % 6 === 0 ? 1 : 0,
@@ -193,6 +268,20 @@ export function visualMaskViolation(node: Node): { path: string[]; message: stri
       path: ['compositing', 'mask', 'coordinates'],
       message: 'A local-space Visual Mask on a flattened group requires flattenBounds.',
     };
+  return null;
+}
+
+export function deformationViolation(node: Node): string | null {
+  const { deformation, gridMesh, flatten, flattenBounds } = node as {
+    deformation?: unknown;
+    gridMesh?: unknown;
+    flatten?: boolean;
+    flattenBounds?: unknown;
+  };
+  if (deformation === undefined) return null;
+  if (gridMesh === undefined) return 'Deformation requires gridMesh.';
+  if (flatten && flattenBounds === undefined)
+    return 'Deformation of a flattened group requires flattenBounds.';
   return null;
 }
 

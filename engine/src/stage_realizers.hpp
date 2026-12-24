@@ -101,8 +101,12 @@ void bind_stage_surface(Command& command, const std::optional<core::StageSurface
 }
 
 [[nodiscard]] core::Result<void, core::Diagnostics>
-prepare_visual_masks(RealizedStageOutput& output, const core::MountedStage& stage,
-                     SpriteResourceResolver& resources);
+prepare_effect_images(RealizedStageOutput& output, const core::MountedStage& stage,
+                      SpriteResourceResolver& resources);
+[[nodiscard]] DeformationDraw canvas_deformation(const RealizedStageOutput& output,
+                                                 core::StageOccurrenceId node,
+                                                 const core::Deformation& deformation, Vec2 size,
+                                                 const StageMotionNodeSamples* motion);
 // `bounds` is the Node-local base rectangle and `fit` the part of it that the artwork covers.
 [[nodiscard]] VisualMaskDraw canvas_visual_mask(const RealizedStageOutput& output,
                                                 core::StageOccurrenceId node,

@@ -80,6 +80,19 @@ struct VisualMaskDraw {
     bool operator==(const VisualMaskDraw&) const = default;
 };
 
+// A vertex displacement ready to bind, as fractions of the drawn quad so it follows every later
+// transform of its corners. Input keeps using the corners.
+struct DeformationDraw {
+    // Weighted draws without a valid texture are rejected, never drawn at full strength.
+    bool weighted = false;
+    Texture weights{};
+    stage_node_registry::InfluenceChannel channel = stage_node_registry::default_influence_channel;
+    Vec2 offset{};                // Displacement now, at full strength.
+    Vec2 reach{};                 // Largest displacement on each axis at any time.
+    std::array<float, 3> lever{}; // From (u, v, 1) across the artwork. Strength is its square.
+    bool operator==(const DeformationDraw&) const = default;
+};
+
 struct QuadCommand {
     Rect rect{};
     Rect uv{0.0f, 0.0f, 1.0f, 1.0f};
@@ -119,6 +132,8 @@ struct QuadCommand {
     // Rows R, G, B, A over straight (r, g, b, a, 1). `color.a` applies after it.
     std::optional<std::array<float, 20>> color_matrix = std::nullopt;
     std::optional<VisualMaskDraw> visual_mask = std::nullopt;
+    // Needs `grid`.
+    std::optional<DeformationDraw> deformation = std::nullopt;
     // Axis-aligned clip in the batch's logical coordinates. An empty one draws nothing.
     std::optional<Rect> clip = std::nullopt;
 };

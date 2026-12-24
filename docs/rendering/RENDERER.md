@@ -119,6 +119,19 @@ always use `normal`.
   `stage.color_matrix_custom_fragment` or `stage.visual_mask_custom_fragment` before anything is drawn.
   A mask without a resident image fails with `stage.visual_mask_missing`.
 
+### Deformation
+
+- The displacement travels in `QuadCommand::deformation` as fractions of the drawn quad. The quad's
+  corners stay undeformed, so transitions and group frames may move them afterwards.
+- `deformed_program()` pairs the fragment already chosen, built-in or custom, with `vs_deformed_quad` or
+  `vs_weighted_quad`. Undeformed draws keep their programs and never fetch weights.
+- Weights are the vertex sampler `s_deformWeights` at stage 15: linear, clamped, mip 0. They need 16
+  samplers and vertex texture access (`supports_deformation_weights()`).
+- `reject_deformation()` runs before anything is drawn. Codes: `stage.deformation_custom_vertex`,
+  `stage.deformation_grid_missing`, `stage.deformation_weights_missing` and
+  `stage.deformation_weights_unsupported`.
+- `RealizedStageFrame` keeps one clock start per Stage occurrence, so every output samples one time.
+
 ## Surfaces and views
 
 - A `RenderSurface` is a lease with a generation number. The pool holds 32. A released surface cannot be

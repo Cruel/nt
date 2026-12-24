@@ -54,7 +54,7 @@ noveltea::ShaderMaterialProject make_source_project(const std::filesystem::path&
       "shaders":{
         "sample_effect":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c",
+          "interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714",
           "stages":{
             "vertex":{"source":"project:/shaders/sample.vs.sc"},
             "fragment":{"source":"project:/shaders/sample.fs.sc"}
@@ -209,7 +209,7 @@ TEST_CASE("shader compiler compiles source_text through generated temporary sour
       "shaders":{
         "inline_effect":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c",
+          "interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714",
           "stages":{"fragment":{"source_text":"#include <bgfx_shader.sh>\nvoid main() { gl_FragColor = vec4(1.0); }\n"}},
           "roles":["engine-2d"],
           "role_bindings":{}
@@ -262,7 +262,7 @@ TEST_CASE("shader compiler reports missing source diagnostics without an externa
     const auto parsed = noveltea::parse_shader_material_project_json(R"json({
       "schema":"noveltea.shader-materials",
       "shaders":{
-        "missing_source":{"interface_contract":"noveltea.material-preset:engine-2d:1","interface_fingerprint":"sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c","stages":{"fragment":{"source":"project:/shaders/missing.fs.sc"}},"roles":["engine-2d"],"role_bindings":{}}
+        "missing_source":{"interface_contract":"noveltea.material-preset:engine-2d:1","interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714","stages":{"fragment":{"source":"project:/shaders/missing.fs.sc"}},"roles":["engine-2d"],"role_bindings":{}}
       },
       "materials":{}
     })json");

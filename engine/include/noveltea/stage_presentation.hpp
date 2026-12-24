@@ -94,6 +94,8 @@ struct RealizedStageOutput {
         std::optional<std::chrono::microseconds> started_at = std::nullopt;
         std::map<std::string, core::compiled::MaterialParameterValue> controller_parameters = {};
         std::vector<core::StageMotionNodeSamples::MaterialSample> motion_parameters = {};
+        std::optional<core::Deformation> deformation = std::nullopt;
+        Vec2 deformation_size{};
     };
     // Children are evaluated before their enclosing flattened group.
     std::vector<Group> groups = {};
@@ -105,6 +107,8 @@ struct RealizedStageOutput {
     StageSurfaceLeases stage_surfaces = {};
     // Resident mask images of every masked Node, including hidden ones.
     std::map<core::StageOccurrenceId, PreparedSpriteVisual> visual_masks = {};
+    // The same for deformation influences.
+    std::map<core::StageOccurrenceId, PreparedSpriteVisual> deformation_weights = {};
     bool input_transforms_sampled = false;
     struct MotionSample {
         std::optional<core::AnimationMotionId> motion;
@@ -177,6 +181,12 @@ struct RealizedStageFrame {
         core::PreparedMotionTrack prepared;
     };
     std::map<core::StageOccurrenceId, AmbientMotion> ambient_motions = {};
+    // Disposable clocks of mounted deformations, hidden ones included.
+    struct DeformationClock {
+        core::LayoutClockDomain clock = core::LayoutClockDomain::Gameplay;
+        std::optional<std::chrono::microseconds> started_at = std::nullopt;
+    };
+    std::map<core::StageOccurrenceId, DeformationClock> deformation_clocks = {};
     // Detached editor-only clip clocks. Runtime poses always come from the
     // authoritative StageSnapshot playback state, never this preview state.
     struct FocusedModelPlayback {

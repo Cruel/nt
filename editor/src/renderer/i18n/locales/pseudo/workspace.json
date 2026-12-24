@@ -421,7 +421,8 @@
       "reactiveDrivers": "⟦Reactive Drivers⟧",
       "motion": "⟦Motion⟧",
       "flatten": "⟦Flatten⟧",
-      "compositing": "⟦Compositing⟧"
+      "compositing": "⟦Compositing⟧",
+      "deformation": "⟦Deformation⟧"
     },
     "summary": {
       "image": "⟦Image: {{id}}⟧",
@@ -508,6 +509,7 @@
       "editVisual": "⟦Edit Stage node visual⟧",
       "editMesh": "⟦Edit Stage node mesh⟧",
       "editCompositing": "⟦Edit Compositing⟧",
+      "editDeformation": "⟦Edit Deformation⟧",
       "editCamera": "⟦Edit Stage node camera⟧",
       "editLight": "⟦Edit Stage node light⟧",
       "editLayoutSurface": "⟦Edit Stage node layout surface⟧",
@@ -654,6 +656,23 @@
           "threshold": "⟦Threshold⟧"
         }
       }
+    },
+    "deformation": {
+      "sway": {
+        "direction": "⟦Direction⟧",
+        "amplitude": "⟦Amplitude⟧",
+        "frequency": "⟦Frequency⟧",
+        "phase": "⟦Phase⟧",
+        "anchor": "⟦Anchor⟧"
+      },
+      "clock": "⟦Deformation Clock⟧",
+      "clocks": {
+        "gameplay": "⟦Gameplay⟧",
+        "unscaled": "⟦Unscaled⟧"
+      },
+      "influence": "⟦Influence Image⟧",
+      "fullStrength": "⟦Full strength⟧",
+      "channel": "⟦Influence Channel⟧"
     },
     "canvasLayout": {
       "layout": "⟦Layout⟧",
@@ -2948,8 +2967,14 @@
     "attribute": "⟦Attribute⟧",
     "predefinedUniform": "⟦Predefined uniform⟧",
     "rendererUniform": "⟦Renderer uniform⟧",
-    "colorSpaces": { "linear": "⟦Linear⟧", "srgb": "⟦sRGB⟧" },
-    "alphaInterpretations": { "straight": "⟦Straight alpha⟧", "premultiplied": "⟦Premultiplied⟧" },
+    "colorSpaces": {
+      "linear": "⟦Linear⟧",
+      "srgb": "⟦sRGB⟧"
+    },
+    "alphaInterpretations": {
+      "straight": "⟦Straight alpha⟧",
+      "premultiplied": "⟦Premultiplied⟧"
+    },
     "textureColorSpace": "⟦Color space of {{name}}⟧",
     "textureAlpha": "⟦Alpha of {{name}}⟧",
     "samplerStage": "⟦stage {{stage}}⟧",

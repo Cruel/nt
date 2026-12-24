@@ -35,6 +35,16 @@ inline constexpr EffectRejection visual_mask_missing{"stage.visual_mask_missing"
                                                      "Visual Mask image is not resident"};
 inline constexpr EffectRejection visual_mask_sampler_limit{
     "stage.visual_mask_sampler_limit", "Visual Mask requires a device with 15 texture samplers"};
+inline constexpr EffectRejection deformation_custom_vertex{
+    "stage.deformation_custom_vertex",
+    "Deformation cannot process a custom vertex shader. Flatten the node and deform the group."};
+inline constexpr EffectRejection deformation_grid_missing{"stage.deformation_grid_missing",
+                                                          "Deformation requires a grid"};
+inline constexpr EffectRejection deformation_weights_missing{
+    "stage.deformation_weights_missing", "Deformation influence image is not resident"};
+inline constexpr EffectRejection deformation_weights_unsupported{
+    "stage.deformation_weights_unsupported",
+    "Weighted deformation requires 16 texture samplers and filtered RGBA8 vertex textures"};
 inline constexpr EffectRejection color_matrix_custom_fragment{
     "stage.color_matrix_custom_fragment",
     "Color Matrix cannot process a custom fragment shader. Flatten the node and grade the group."};
@@ -89,6 +99,9 @@ public:
                            bool outline);
     // Automatic grading runs only inside an engine fragment.
     [[nodiscard]] static bool supports_visual_mask() noexcept;
+    [[nodiscard]] static bool supports_deformation_weights(const bgfx::Caps& caps) noexcept;
+    // Null when the command's deformation, if any, can be drawn.
+    [[nodiscard]] const EffectRejection* reject_deformation(const QuadCommand&) const;
     [[nodiscard]] bool accepts_fragment_effects(const MaterialId&, bool world) const;
     bool shadow_ready() const noexcept;
     bool submit_shadow_caster(std::uint16_t view, const WorldMeshCommand&);
@@ -150,8 +163,12 @@ private:
                      std::optional<StageTextRasterTarget> target);
     // False when the mask image is not resident; the draw must then be dropped.
     [[nodiscard]] bool set_visual_mask(const VisualMaskDraw&, Rect uv) const;
+    void set_deformation(const std::array<float, 16>& values, bgfx::TextureHandle weights) const;
+    // The same fragment stage behind the engine's displacing vertex stage.
+    [[nodiscard]] std::uint16_t deformed_program(const DeformationDraw&,
+                                                 ShaderProgramResolution resolution) const;
     [[nodiscard]] std::uint16_t effect_quad_program(const QuadCommand&,
-                                                    std::uint16_t ordinary) const noexcept;
+                                                    std::uint16_t ordinary) const;
     void set_color_grade(const std::optional<core::ColorMatrix>&, bool keep_alpha,
                          bool premultiplied_source) const;
     bool submit_default_quad(const QuadCommand&, std::uint16_t view,
@@ -210,6 +227,8 @@ private:
     uint16_t m_masked_world_mesh_program = UINT16_MAX;
     uint16_t m_visual_mask_uniform = UINT16_MAX;
     uint16_t m_visual_mask_sampler = UINT16_MAX;
+    uint16_t m_deformation_uniform = UINT16_MAX;
+    uint16_t m_deformation_sampler = UINT16_MAX;
     uint16_t m_hotspot_alpha_program = UINT16_MAX;
     uint16_t m_hotspot_custom_program = UINT16_MAX;
     uint16_t m_checker_texture = UINT16_MAX;

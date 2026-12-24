@@ -100,7 +100,12 @@ pack_shader_standard_input(ShaderInputSemantic semantic, const ShaderStandardInp
                                                      bool keep_alpha, float opacity,
                                                      bool premultiplied_source) noexcept;
 inline constexpr std::uint8_t canvas_visual_mask_stage = 14;
+inline constexpr std::uint8_t canvas_deform_weights_stage = 15;
 inline constexpr std::uint8_t world_visual_mask_stage = 11;
+// Whether the Material keeps the engine's Canvas vertex stage, which a deformation replaces.
+[[nodiscard]] bool material_accepts_deformation(const ShaderMaterialProject& project,
+                                                const MaterialId& material,
+                                                std::string_view variant);
 // Packs `u_visualMask`. `uv` is the rectangle the vertices carry, after any surface orientation.
 // `world` is set when the fragment sees World positions instead of Node-local ones.
 [[nodiscard]] std::array<float, 20> pack_visual_mask(const std::optional<VisualMaskDraw>& mask,

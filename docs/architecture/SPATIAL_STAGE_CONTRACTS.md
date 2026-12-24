@@ -215,8 +215,53 @@ contrast, saturation, hue and tint controls only calculate this matrix; it is al
 - Direct drawables need no extra surface. Video alpha masks and Input Regions are independent.
 
 Eligibility, the mode list and the mask options come from
-`engine/contracts/stage-node-attachments.json`. Blur and deformation are planned in
+`engine/contracts/stage-node-attachments.json`. Blur is planned in
 [Compositing and grid deformation](../rendering/plans/COMPOSITING_AND_GRID_DEFORMATION.md).
+
+## Deformation
+
+`deformation` bends what a Canvas Node draws, and leaves its Material alone. It moves the vertices of the
+Node's [grid mesh](#grid-mesh), so a `gridMesh` is required (`spatial.deformation_requires_grid`). The
+target is the grid's target: a Canvas Visual, or the finished image of a flattened group. World planes
+are planned.
+
+`sway` is the only behavior. It swings the drawable along one direction and grows away from an anchor:
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `kind` | required | `sway` |
+| `direction` | `[1, 0]` | Direction in the Node's own space, y down. Only the angle counts |
+| `amplitude` | `0` | Farthest movement, in Node-local units. `0` draws the flat shape |
+| `frequency` | `0.5` | Swings per second. `0` holds the shape that `phase` gives |
+| `phase` | `0` | Start of the swing, in degrees |
+| `anchor` | `[0.5, 0]` | Resting point on the drawable, from top left `[0, 0]` to bottom right `[1, 1]` |
+| `clock` | `gameplay` | `gameplay` stops while the game is paused, `unscaled` does not |
+| `influence` | none | `image` and `channel` (`r`): 0 holds a point still, 1 moves it fully |
+
+- The line through the anchor along the direction stays still. Movement grows with the square of the
+  distance from it and reaches the amplitude at the farthest corner.
+- Movement happens in the Node's space, before its transform, its parents' and the camera. Influence
+  uses whole-drawable coordinates, so `sourceUv` does not move it.
+- A flattened group needs `flattenBounds` (`spatial.deformation_requires_bounds`), so the camera cannot
+  change its shape.
+- One influence image per Node, read as linear data with linear filtering at full size. Pack up to four
+  weights into its channels. It is mandatory, like a mask image.
+- A custom fragment shader works. A custom vertex or varying stage does not
+  (`spatial.deformation_custom_vertex`); deform a flattened parent instead.
+- The swing starts when the Stage is mounted. Saving keeps it going; loading or mounting again restarts
+  it. Every output of one mount shows the same moment.
+- Input Regions, `sampleVisualAlpha` and highlights keep the flat shape.
+- Direct Visuals need no extra surface. Enclosing groups make room for the full movement; explicit
+  `flattenBounds` still cut.
+
+### Attachment parameters
+
+Number and vector settings that may change at runtime are declared once, in the contract's
+`parameters.descriptors`: attachment, behavior, path inside the attachment, type, unit, range, default
+and permitted writers. An address is attachment, behavior, an optional influence channel, and
+parameter. The Inspector, both validators, the decoder and Save Contract defaults all read these
+descriptors. The mask's offset, scale, rotation, cutoff and feather, and every sway number, use them.
+Only `authored` may write today.
 
 ## Grid mesh
 

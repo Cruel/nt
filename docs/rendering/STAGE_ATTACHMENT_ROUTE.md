@@ -12,7 +12,10 @@ a [Reactive Driver](../architecture/SPATIAL_STAGE_CONTRACTS.md#reactive-drivers)
 For a new attachment only:
 
 1. Add it to `engine/contracts/stage-node-attachments.json`: allowed spaces, conflicts and requirements.
-2. Run `node scripts/contracts/generate-stage-node-attachments.mjs`. It writes the C++ and TypeScript
+2. Declare number and vector settings that may change at runtime under `parameters.descriptors` there.
+   Range checks, Inspector fields and Save Contract defaults then follow. See
+   [Attachment parameters](../architecture/SPATIAL_STAGE_CONTRACTS.md#attachment-parameters).
+3. Run `node scripts/contracts/generate-stage-node-attachments.mjs`. It writes the C++ and TypeScript
    registries. Never edit those by hand.
 
 ## 2. Authoring

@@ -21,6 +21,7 @@ import {
   SquareDashedMousePointer,
   Sun,
   Type,
+  Waves,
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -99,6 +100,7 @@ import { StageLightInspector } from './inspector/StageLightInspector';
 import { StageLayoutSurfaceInspector } from './inspector/StageLayoutSurfaceInspector';
 import { StageCanvasLayoutInspector } from './inspector/StageCanvasLayoutInspector';
 import { StageCompositingInspector } from './inspector/StageCompositingInspector';
+import { StageDeformationInspector } from './inspector/StageDeformationInspector';
 import { AddAttachmentPopover } from './inspector/AddAttachmentPopover';
 import { StageMultiSelectInspector } from './inspector/StageMultiSelectInspector';
 import { StageTextInspector } from './StageTextInspector';
@@ -2105,6 +2107,56 @@ export function StageEditor({
                               node.compositing,
                               nextCompositing,
                               t('stageInspector.commands.editCompositing'),
+                            );
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ??
+                                    t('stageAttachments.rejected')),
+                            );
+                            return result.ok;
+                          } catch (reason: unknown) {
+                            setError(reason instanceof Error ? reason.message : String(reason));
+                            return false;
+                          }
+                        }}
+                      />
+                    </InspectorSection>
+                  )}
+
+                  {node.deformation && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.deformation')}
+                      icon={<Waves className="size-3.5 text-teal-400" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { deformation: undefined },
+                                'stageInspector.attachments.deformation',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.deformation'),
+                      })}
+                    >
+                      <StageDeformationInspector
+                        key={`deformation:${selection.key}`}
+                        project={project}
+                        deformation={node.deformation}
+                        disabled={nodeReadOnly}
+                        onCommit={async (nextDeformation) => {
+                          if (nodeReadOnly) return false;
+                          try {
+                            const result = await commitSpatialNodeField(
+                              collection,
+                              stageId,
+                              nodePath,
+                              'deformation',
+                              node.deformation,
+                              nextDeformation,
+                              t('stageInspector.commands.editDeformation'),
                             );
                             setError(
                               result.ok

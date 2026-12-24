@@ -3,32 +3,36 @@
 // clang-format off
 #include <array>
 #include <cstdint>
+#include <limits>
+#include <span>
 #include <string_view>
 
 namespace noveltea::stage_node_registry {
-enum class Attachment { visual, mesh, model, text, camera, light, layoutSurface, canvasLayout, composition, inputRegions, dropSurface, controller, reactiveDrivers, motion, flatten, compositing };
+enum class Attachment { visual, mesh, model, text, camera, light, layoutSurface, canvasLayout, composition, inputRegions, dropSurface, controller, reactiveDrivers, motion, flatten, compositing, deformation };
 struct Rule {
     std::string_view id;
     bool canvas, world, multi, billboard, primary;
     std::uint32_t conflicts, requires_mask, requires_any;
+    bool requires_grid_mesh;
 };
-inline constexpr std::array<Rule, 16> rules{{
-    {"visual", true, true, false, true, true, 270, 0, 0},
-    {"mesh", false, true, false, true, true, 397, 0, 0},
-    {"model", false, true, false, true, true, 49547, 0, 0},
-    {"text", true, true, false, true, true, 391, 0, 0},
-    {"camera", true, true, false, false, false, 256, 0, 0},
-    {"light", false, true, false, true, false, 256, 0, 0},
-    {"layoutSurface", false, true, false, true, false, 33024, 2, 0},
-    {"canvasLayout", true, false, false, true, false, 270, 0, 0},
-    {"composition", true, true, false, true, false, 255, 0, 0},
-    {"inputRegions", true, true, true, true, false, 0, 0, 0},
-    {"dropSurface", true, true, false, false, false, 0, 0, 0},
-    {"controller", true, true, false, true, false, 0, 0, 0},
-    {"reactiveDrivers", true, true, true, true, false, 0, 0, 0},
-    {"motion", true, true, false, true, false, 0, 0, 0},
-    {"flatten", true, false, false, true, false, 4, 0, 0},
-    {"compositing", true, true, false, true, false, 68, 0, 16387},
+inline constexpr std::array<Rule, 17> rules{{
+    {"visual", true, true, false, true, true, 270, 0, 0, false},
+    {"mesh", false, true, false, true, true, 397, 0, 0, false},
+    {"model", false, true, false, true, true, 49547, 0, 0, false},
+    {"text", true, true, false, true, true, 391, 0, 0, false},
+    {"camera", true, true, false, false, false, 256, 0, 0, false},
+    {"light", false, true, false, true, false, 256, 0, 0, false},
+    {"layoutSurface", false, true, false, true, false, 33024, 2, 0, false},
+    {"canvasLayout", true, false, false, true, false, 270, 0, 0, false},
+    {"composition", true, true, false, true, false, 255, 0, 0, false},
+    {"inputRegions", true, true, true, true, false, 0, 0, 0, false},
+    {"dropSurface", true, true, false, false, false, 0, 0, 0, false},
+    {"controller", true, true, false, true, false, 0, 0, 0, false},
+    {"reactiveDrivers", true, true, true, true, false, 0, 0, 0, false},
+    {"motion", true, true, false, true, false, 0, 0, 0, false},
+    {"flatten", true, false, false, true, false, 4, 0, 0, false},
+    {"compositing", true, true, false, true, false, 68, 0, 16387, false},
+    {"deformation", true, false, false, true, false, 0, 0, 16385, true},
 }};
 inline constexpr bool canvas_allows_billboard = false;
 inline constexpr bool world_allows_billboard = true;
@@ -63,6 +67,89 @@ enum class VisualMaskCoverage : std::uint8_t { continuous, threshold };
 inline constexpr std::array<std::string_view, 2> visual_mask_coverage{{"continuous", "threshold"}};
 inline constexpr VisualMaskCoverage default_visual_mask_coverage = VisualMaskCoverage::continuous;
 inline constexpr bool visual_mask_requires_transparent_mesh = true;
+enum class DeformationBehavior : std::uint8_t { sway };
+inline constexpr std::array<std::string_view, 1> deformation_behavior{{"sway"}};
+inline constexpr DeformationBehavior default_deformation_behavior = DeformationBehavior::sway;
+enum class InfluenceChannel : std::uint8_t { r, g, b, a };
+inline constexpr std::array<std::string_view, 4> influence_channel{{"r", "g", "b", "a"}};
+inline constexpr InfluenceChannel default_influence_channel = InfluenceChannel::r;
+inline constexpr std::array<std::string_view, 2> deformation_clock{{"gameplay", "unscaled"}};
+inline constexpr std::string_view default_deformation_clock = "gameplay";
+enum class ParameterType : std::uint8_t { number, vector2 };
+enum class ParameterWriter : std::uint8_t { authored, compositionInput, motionTrack, scene, lua, reactiveDriver, stageController };
+inline constexpr std::array<std::string_view, 4> parameter_influences{{"r", "g", "b", "a"}};
+struct ParameterDescriptor {
+    // The parameter is also its path inside the attachment.
+    std::string_view attachment, behavior, parameter;
+    ParameterType type;
+    std::string_view unit;
+    std::array<double, 2> default_value;
+    double minimum, maximum;
+    bool exclusive_minimum, nonzero;
+    // Bits in parameter_influences order. Zero means the parameter takes no influence slot.
+    std::uint32_t influences;
+    std::uint32_t writers;
+};
+inline constexpr double unbounded_parameter = std::numeric_limits<double>::max();
+inline constexpr std::array<ParameterDescriptor, 10> parameters{{
+    {"compositing", "", "mask.offset", ParameterType::vector2, "mask-coordinates", {0.0, 0.0}, -1048576.0, 1048576.0, false, false, 0u, 1u},
+    {"compositing", "", "mask.scale", ParameterType::vector2, "ratio", {1.0, 1.0}, 0.0, 1048576.0, true, false, 0u, 1u},
+    {"compositing", "", "mask.rotation", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 1u},
+    {"compositing", "", "mask.cutoff", ParameterType::number, "ratio", {0.5}, 0.0, 1.0, false, false, 0u, 1u},
+    {"compositing", "", "mask.feather", ParameterType::number, "ratio", {0.0}, 0.0, 1.0, false, false, 0u, 1u},
+    {"deformation", "sway", "direction", ParameterType::vector2, "direction", {1.0, 0.0}, -1048576.0, 1048576.0, false, true, 0u, 1u},
+    {"deformation", "sway", "amplitude", ParameterType::number, "local", {0.0}, 0.0, 1048576.0, false, false, 0u, 1u},
+    {"deformation", "sway", "frequency", ParameterType::number, "hertz", {0.5}, 0.0, 60.0, false, false, 0u, 1u},
+    {"deformation", "sway", "phase", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 1u},
+    {"deformation", "sway", "anchor", ParameterType::vector2, "artwork", {0.5, 0.0}, 0.0, 1.0, false, false, 0u, 1u},
+}};
+// Names one numeric control. Leave behavior or influence empty where they do not apply.
+struct ParameterAddress {
+    std::string_view attachment, behavior, influence, parameter;
+};
+enum class ParameterError : std::uint8_t { none, unknown_address, invalid_influence, unsupported_writer };
+struct ParameterLookup {
+    const ParameterDescriptor* descriptor = nullptr;
+    ParameterError error = ParameterError::unknown_address;
+};
+inline constexpr ParameterLookup resolve_parameter(const ParameterAddress& address,
+                                                   ParameterWriter writer) noexcept
+{
+    for (const auto& item : parameters) {
+        if (item.attachment != address.attachment || item.behavior != address.behavior ||
+            item.parameter != address.parameter)
+            continue;
+        if (address.influence.empty() != (item.influences == 0))
+            return {nullptr, ParameterError::invalid_influence};
+        if (item.influences) {
+            unsigned slot = 0;
+            while (slot < parameter_influences.size() &&
+                   parameter_influences[slot] != address.influence)
+                ++slot;
+            if (slot == parameter_influences.size() || !(item.influences & (1u << slot)))
+                return {nullptr, ParameterError::invalid_influence};
+        }
+        if (!(item.writers & (1u << static_cast<unsigned>(writer))))
+            return {nullptr, ParameterError::unsupported_writer};
+        return {&item, ParameterError::none};
+    }
+    return {};
+}
+inline constexpr bool parameter_accepts(const ParameterDescriptor& item,
+                                        std::span<const double> value) noexcept
+{
+    if (value.size() != (item.type == ParameterType::vector2 ? 2u : 1u))
+        return false;
+    bool zero = true;
+    for (const double component : value) {
+        // Written so that NaN fails.
+        if (!(component >= item.minimum && component <= item.maximum) ||
+            (item.exclusive_minimum && component == item.minimum))
+            return false;
+        zero = zero && component == 0;
+    }
+    return !item.nonzero || !zero;
+}
 inline constexpr bool blend_mode_requires_transparent_mesh(BlendMode mode) noexcept
 {
     return blend_modes[static_cast<unsigned>(mode)].requires_transparent_mesh;

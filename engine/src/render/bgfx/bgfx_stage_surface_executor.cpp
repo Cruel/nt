@@ -455,8 +455,11 @@ StageSurfaceExecutor::validate_stage_surface_passes(std::span<const StageSurface
                 rejected = &visual_mask_sampler_limit;
         };
         if (const auto* quads = std::get_if<QuadBatch>(&pass.content))
-            for (const auto& command : quads->commands())
+            for (const auto& command : quads->commands()) {
+                if (!rejected)
+                    rejected = m_geometry.reject_deformation(command);
                 check(command, command.material.valid() ? &command.material : nullptr, false);
+            }
         else if (const auto* world = std::get_if<WorldMeshBatch>(&pass.content))
             for (const auto& command : world->commands)
                 check(command,

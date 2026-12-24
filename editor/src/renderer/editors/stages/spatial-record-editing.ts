@@ -331,6 +331,7 @@ export function commitSpatialNodeField<
     | 'mesh'
     | 'light'
     | 'compositing'
+    | 'deformation'
     | 'inputRegion'
     | 'inputRegions',
 >(
@@ -686,6 +687,14 @@ export function commitSpatialNodeFieldsPatch(
           patches.push(...nativeFieldJsonPatches(toJsonValue(current), serialized, pointer));
         }
       }
+    }
+    if (
+      node.deformation !== undefined &&
+      !Object.hasOwn(patch, 'deformation') &&
+      attachmentTargetMissing('deformation', candidate)
+    ) {
+      delete candidate.deformation;
+      patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'deformation']) });
     }
     // Output effects have no meaning without a drawable or flattened target, so they leave with it.
     // A child clip needs no target and stays.

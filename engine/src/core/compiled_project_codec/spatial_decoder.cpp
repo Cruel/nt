@@ -159,6 +159,80 @@ std::optional<Id> reference_field(Decoder& decoder, const Json& value, const std
     return item ? decode_reference<Id>(decoder, *item, pointer_child(path, key), kind)
                 : std::nullopt;
 }
+template<class Target>
+void enum_field(Decoder& decoder, const Json& value, const std::string& path, const char* key,
+                const auto& names, Target& target)
+{
+    const auto* item = field(value, key);
+    if (!item)
+        return;
+    const auto name = decoder.string(*item, pointer_child(path, key), true);
+    const auto found = name ? std::ranges::find(names, *name) : names.end();
+    if (found != names.end())
+        target = static_cast<Target>(found - names.begin());
+    else if (name)
+        decoder.error(k_code_enum, "Unknown option.", pointer_child(path, key));
+}
+void pair_field(Decoder& decoder, const Json& value, const std::string& path, const char* key,
+                Vec2& target)
+{
+    const auto* item = field(value, key);
+    if (!item)
+        return;
+    const auto p = pointer_child(path, key);
+    if (!item->is_array() || item->size() != 2)
+        decoder.error(k_code_type, "Expected two numbers.", p);
+    else
+        target = {number(decoder, item->at(0), pointer_index(p, 0)),
+                  number(decoder, item->at(1), pointer_index(p, 1))};
+}
+void optional_number(Decoder& decoder, const Json& value, const std::string& path, const char* key,
+                     float& target)
+{
+    if (const auto* item = field(value, key))
+        target = number(decoder, *item, pointer_child(path, key));
+}
+std::optional<Deformation> decode_deformation(Decoder& decoder, const Json& value,
+                                              const std::string& path)
+{
+    // A single behavior exists, so its fields are the only ones.
+    if (!decoder.object(value, path,
+                        {"kind", "direction", "amplitude", "frequency", "phase", "anchor", "clock",
+                         "influence"}))
+        return std::nullopt;
+    if (!field(value, "kind")) {
+        decoder.error(k_code_missing, "Deformation requires a kind.", pointer_child(path, "kind"));
+        return std::nullopt;
+    }
+    auto kind = stage_node_registry::default_deformation_behavior;
+    enum_field(decoder, value, path, "kind", stage_node_registry::deformation_behavior, kind);
+    Deformation result;
+    auto& sway = std::get<SwayDeformation>(result.behavior);
+    pair_field(decoder, value, path, "direction", sway.direction);
+    optional_number(decoder, value, path, "amplitude", sway.amplitude);
+    optional_number(decoder, value, path, "frequency", sway.frequency);
+    optional_number(decoder, value, path, "phase", sway.phase);
+    pair_field(decoder, value, path, "anchor", sway.anchor);
+    if (const auto* clock = field(value, "clock"))
+        if (const auto decoded = decoder.enumeration<LayoutClockDomain>(
+                *clock, pointer_child(path, "clock"),
+                {{"gameplay", LayoutClockDomain::Gameplay},
+                 {"unscaled", LayoutClockDomain::UnscaledPresentation}}))
+            result.clock = *decoded;
+    if (const auto* influence = field(value, "influence")) {
+        const auto p = pointer_child(path, "influence");
+        if (!decoder.object(*influence, p, {"image", "channel"}))
+            return std::nullopt;
+        auto image = reference_field<AssetId>(decoder, *influence, p, "image", "asset", true);
+        if (!image)
+            return std::nullopt;
+        DeformationInfluence weights{.image = std::move(*image)};
+        enum_field(decoder, *influence, p, "channel", stage_node_registry::influence_channel,
+                   weights.channel);
+        result.influence = std::move(weights);
+    }
+    return result;
+}
 std::optional<VisualMask> decode_visual_mask(Decoder& decoder, const Json& value,
                                              const std::string& path)
 {
@@ -171,39 +245,16 @@ std::optional<VisualMask> decode_visual_mask(Decoder& decoder, const Json& value
         return std::nullopt;
     VisualMask mask{.image = std::move(*image)};
     const auto choice = [&](const char* key, const auto& names, auto& target) {
-        const auto* item = field(value, key);
-        if (!item)
-            return;
-        const auto name = decoder.string(*item, pointer_child(path, key), true);
-        const auto found = name ? std::ranges::find(names, *name) : names.end();
-        if (found != names.end())
-            target = static_cast<std::remove_reference_t<decltype(target)>>(found - names.begin());
-        else if (name)
-            decoder.error(k_code_enum, "Unknown Visual Mask option.", pointer_child(path, key));
+        enum_field(decoder, value, path, key, names, target);
     };
     choice("channel", stage_node_registry::visual_mask_channel, mask.channel);
     choice("coordinates", stage_node_registry::visual_mask_coordinates, mask.coordinates);
     choice("coverage", stage_node_registry::visual_mask_coverage, mask.coverage);
-    const auto pair = [&](const char* key, Vec2& target) {
-        const auto* item = field(value, key);
-        if (!item)
-            return;
-        const auto p = pointer_child(path, key);
-        if (!item->is_array() || item->size() != 2)
-            decoder.error(k_code_type, "Expected two numbers.", p);
-        else
-            target = {number(decoder, item->at(0), pointer_index(p, 0)),
-                      number(decoder, item->at(1), pointer_index(p, 1))};
-    };
-    pair("offset", mask.offset);
-    pair("scale", mask.scale);
-    const auto scalar = [&](const char* key, float& target) {
-        if (const auto* item = field(value, key))
-            target = number(decoder, *item, pointer_child(path, key));
-    };
-    scalar("rotation", mask.rotation);
-    scalar("cutoff", mask.cutoff);
-    scalar("feather", mask.feather);
+    pair_field(decoder, value, path, "offset", mask.offset);
+    pair_field(decoder, value, path, "scale", mask.scale);
+    optional_number(decoder, value, path, "rotation", mask.rotation);
+    optional_number(decoder, value, path, "cutoff", mask.cutoff);
+    optional_number(decoder, value, path, "feather", mask.feather);
     if (const auto* invert = field(value, "invert"))
         mask.invert = decoder.boolean(*invert, pointer_child(path, "invert")).value_or(false);
     return mask;
@@ -1859,6 +1910,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "model",
                          "light",
                          "compositing",
+                         "deformation",
                          "camera",
                          "inputRegion",
                          "inputRegions",
@@ -1914,6 +1966,10 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             result.attachments.emplace_back(std::move(compositing));
         }
     }
+    if (const auto* item = field(value, "deformation"))
+        if (auto deformation =
+                decode_deformation(decoder, *item, pointer_child(path, "deformation")))
+            result.attachments.emplace_back(std::move(*deformation));
     if (const auto* item = field(value, "controller"))
         if (auto decoded = stage_controller(decoder, *item, pointer_child(path, "controller")))
             result.attachments.emplace_back(std::move(*decoded));

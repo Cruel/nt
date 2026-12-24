@@ -647,6 +647,13 @@
       "onClick": 2,
       "onCommit": 1
     },
+    "stages/inspector/StageDeformationInspector.tsx": {
+      "onChange": 3,
+      "onCommit": 1
+    },
+    "stages/inspector/StageImageSelect.tsx": {
+      "onChange": 1
+    },
     "stages/inspector/StageLayoutSurfaceInspector.tsx": {
       "onBlur": 1,
       "onChange": 3
@@ -678,6 +685,9 @@
       "onClick": 5,
       "onCommit": 7,
       "onError": 1
+    },
+    "stages/inspector/StageParameterField.tsx": {
+      "onCommit": 1
     },
     "stages/inspector/StageSurfaceSourceFields.tsx": {
       "onChange": 1,

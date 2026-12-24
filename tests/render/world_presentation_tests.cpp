@@ -3844,6 +3844,103 @@ TEST_CASE("Authored Canvas regions dispatch direct Features and nested Compositi
     CHECK_FALSE(activate({75, 50}));
 }
 
+TEST_CASE("Sway shares one clock across outputs and leaves picking on the flat artwork",
+          "[spatial][stage-backend][deformation]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    resources.add_texture("sprite", 7, 20, 20);
+    StagePresentationBackend backend(resources);
+    auto snapshot = base_snapshot();
+    snapshot.current_room = id<RoomId>("room");
+    const compiled::ResolvedHotspotTarget exit =
+        compiled::RoomExitRef{*snapshot.current_room, id<RoomExitId>("north")};
+    const StageNode camera{.id = id<StageNodeId>("camera"),
+                           .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
+    const auto swaying = [&](const char* name, LayoutClockDomain clock) {
+        StageNode node{.id = id<StageNodeId>(name),
+                       .attachments = {
+                           Visual{.source = compiled::ImageVisual{id<AssetId>("sprite")},
+                                  .bounds = Rect{10, 10, 20, 20}},
+                           InputRegion{.id = id<InputRegionId>(name),
+                                       .shape = Rect{10, 10, 20, 20},
+                                       .target = exit},
+                           Deformation{.behavior = SwayDeformation{.amplitude = 10, .frequency = 1},
+                                       .clock = clock}}};
+        node.grid_mesh = GridMesh{4, 4};
+        return node;
+    };
+    const auto stage_id = id<StageId>("canvas");
+    const Stage stage{
+        stage_id,
+        StageSpace::Canvas2D,
+        {camera, swaying("hair", LayoutClockDomain::Gameplay),
+         swaying("menu", LayoutClockDomain::UnscaledPresentation)},
+        {{{{}, {camera.id}}, ViewportOutput{}}, {{{}, {camera.id}}, ViewportOutput{}}}};
+    const auto owner =
+        CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1), *snapshot.current_room};
+    StageOccurrences occurrences;
+    const auto publish = [&](bool mounted) {
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(stage_id, stage);
+        std::vector<StageMount> mounts;
+        if (mounted)
+            mounts.push_back({{owner, id<StageMountSlotId>("stage")}, stage_id});
+        REQUIRE(occurrences.recompose(definitions, mounts));
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        snapshot.revision =
+            PresentationSnapshotRevision::from_number(snapshot.revision.number() + 1);
+        REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    };
+    const auto tick = [&](std::chrono::microseconds gameplay, std::chrono::microseconds unscaled) {
+        RuntimeClockUpdate clock;
+        clock.gameplay_time = gameplay;
+        clock.unscaled_presentation_time = unscaled;
+        backend.realize(clock);
+    };
+    const auto offset = [&](std::size_t output, std::size_t draw) {
+        const auto& command = backend.frame()->outputs[output].batch.commands()[draw];
+        REQUIRE(command.deformation);
+        // Artwork corners never move, so neither does input.
+        REQUIRE(command.affine_corners);
+        CHECK((*command.affine_corners)[2].x == Catch::Approx(30));
+        return command.deformation->offset.x;
+    };
+    const auto check = [&](float hair, float menu) {
+        for (const std::size_t output : {0u, 1u}) {
+            CAPTURE(output);
+            CHECK(offset(output, 0) == Catch::Approx(hair).margin(1e-5));
+            CHECK(offset(output, 1) == Catch::Approx(menu).margin(1e-5));
+        }
+        CHECK(backend.pick({28, 28}));
+        CHECK_FALSE(backend.pick({35, 28}));
+    };
+    publish(true);
+    tick(5s, 9s);
+    check(0, 0);
+    // A paused game freezes the first and not the second.
+    tick(5s, 9s + 250ms);
+    check(0, .5f);
+    tick(5s + 250ms, 9s + 750ms);
+    check(.5f, -.5f);
+    // An ordinary publication keeps the phase. Removing and mounting again starts over.
+    publish(true);
+    check(.5f, -.5f);
+    publish(false);
+    publish(true);
+    tick(20s, 20s);
+    check(0, 0);
+
+    for (const std::uint64_t time : {250u, 750u, 250u}) {
+        CAPTURE(time);
+        auto candidate = backend.prepare_replacement(resources, snapshot, {100, 100}, {}, time);
+        REQUIRE(candidate);
+        const auto& command = candidate.value()->frame()->outputs.front().batch.commands().front();
+        REQUIRE(command.deformation);
+        CHECK(command.deformation->offset.x == Catch::Approx(time == 250 ? .5f : -.5f));
+    }
+}
+
 TEST_CASE("Reactive drivers move Canvas parent, child and camera draws without moving live input",
           "[spatial][stage-backend][reactive-driver]")
 {

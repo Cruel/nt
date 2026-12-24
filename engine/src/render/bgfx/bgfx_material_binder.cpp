@@ -322,6 +322,22 @@ bool material_accepts_fragment_effects(const ShaderMaterialProject& project,
            });
 }
 
+bool material_accepts_deformation(const ShaderMaterialProject& project, const MaterialId& material,
+                                  std::string_view variant)
+{
+    const auto resolved = resolve_material_shader_program(project, material, variant);
+    if (!resolved.program)
+        return false;
+    const std::string_view path = resolved.program->vertex.path;
+    if (path.starts_with("system:/shaders/bgfx/"))
+        return path.ends_with("/quad.vs.bin");
+    const auto* vertex = find_shader(project, resolved.program->key.vertex_shader);
+    return vertex && std::ranges::any_of(vertex->stages, [](const auto& stage) {
+               return stage.stage == noveltea::ShaderStage::Vertex &&
+                      stage.source.path == "engine:/vs_quad.sc";
+           });
+}
+
 Engine3DMaterialInputs pack_world_material_inputs(const WorldMeshBatch& batch,
                                                   const WorldMeshCommand& command) noexcept
 {

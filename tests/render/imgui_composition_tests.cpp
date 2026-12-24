@@ -16,6 +16,7 @@
 #include "noveltea/presentation/presentation_operation_requests.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "platform/sdl/sdl_platform.hpp"
+#include "render/bgfx/bgfx_geometry_submission.hpp"
 #include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
 #include "render/bgfx/bgfx_world_mesh.hpp"
@@ -3487,6 +3488,7 @@ namespace {
 struct ColorResources final : noveltea::SpriteResourceResolver {
     std::optional<noveltea::core::MaterialId> material;
     noveltea::Texture image{};
+    noveltea::Texture weights{};
     noveltea::core::Result<noveltea::PreparedSpriteVisual, noveltea::core::Diagnostics>
     resolve(std::optional<noveltea::core::AssetId> asset,
             std::optional<noveltea::core::MaterialId> requested, std::string_view) override
@@ -3495,7 +3497,8 @@ struct ColorResources final : noveltea::SpriteResourceResolver {
         if (requested)
             prepared.material = noveltea::MaterialId(requested->text());
         if (asset && image.valid())
-            prepared.texture = noveltea::assets::TextureAsset{.handle = image.handle};
+            prepared.texture = noveltea::assets::TextureAsset{
+                .handle = asset->text() == "weights" ? weights.handle : image.handle};
         return noveltea::core::Result<noveltea::PreparedSpriteVisual,
                                       noveltea::core::Diagnostics>::success(std::move(prepared));
     }
@@ -3910,14 +3913,15 @@ TEST_CASE("Canvas Color Matrix grades straight color once and stays premultiplie
         }
 }
 
-TEST_CASE("Canvas Color Matrix accepts engine fragments and rejects custom ones",
-          "[gpu][spatial][compositing]")
+TEST_CASE("Canvas effects accept engine shader stages and reject custom ones",
+          "[gpu][spatial][compositing][deformation]")
 {
     using namespace noveltea;
     using namespace noveltea::bgfx_backend;
-    bool custom = false;
+    bool custom = false, custom_vertex = false;
     SECTION("preset fragment") {}
     SECTION("custom fragment") { custom = true; }
+    SECTION("custom vertex") { custom_vertex = true; }
     DebugCompositionFixture fixture;
     initialize_blend_fixture(fixture);
     const std::string variant = fixture.renderer.active_shader_variant();
@@ -3930,12 +3934,14 @@ TEST_CASE("Canvas Color Matrix accepts engine fragments and rejects custom ones"
     shader.roles = {ShaderRole::Engine2D};
     ShaderStageDefinition vertex, fragment;
     vertex.stage = noveltea::ShaderStage::Vertex;
-    vertex.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".vs.bin")};
+    vertex.compiled = {ShaderCompiledBinaryRef::trusted_system(
+        variant, custom_vertex ? "system:/shaders/bgfx/" + variant + "/video_alpha.vs.bin"
+                               : base + ".vs.bin")};
     fragment.stage = noveltea::ShaderStage::Fragment;
     // Any program other than the system quad counts as authored output code.
     fragment.compiled = {ShaderCompiledBinaryRef::trusted_system(
-        variant,
-        custom ? "system:/shaders/bgfx/" + variant + "/hotspot_alpha.fs.bin" : base + ".fs.bin")};
+        variant, custom ? "system:/shaders/bgfx/" + variant + "/premultiplied_quad.fs.bin"
+                        : base + ".fs.bin")};
     shader.stages = {std::move(vertex), std::move(fragment)};
     shader.samplers.push_back({.name = "s_texColor"});
     MaterialDefinition material;
@@ -4012,6 +4018,25 @@ TEST_CASE("Canvas Color Matrix accepts engine fragments and rejects custom ones"
     CHECK(direct(masked) == "stage.visual_mask_missing");
     CHECK(offscreen(masked) == "stage.visual_mask_missing");
 
+    // Deformation replaces the vertex stage only, so a custom fragment keeps shading.
+    auto swaying = command(true, false);
+    swaying.grid = GridSize{4, 4};
+    swaying.deformation = DeformationDraw{.weighted = true,
+                                          .weights = {fixture.sprite_texture.idx},
+                                          .offset = {.25f, 0},
+                                          .lever = {0, 1, 0}};
+    const std::string sway_expected = custom_vertex ? "stage.deformation_custom_vertex" : "";
+    CHECK(offscreen(swaying) == sway_expected);
+    const auto shaded_sway = swaying;
+    swaying.material = {};
+    CHECK(offscreen(swaying).empty());
+    swaying.deformation->weights = {};
+    CHECK(offscreen(swaying) == "stage.deformation_weights_missing");
+    swaying.deformation->weighted = false;
+    CHECK(offscreen(swaying).empty());
+    swaying.grid.reset();
+    CHECK(offscreen(swaying) == "stage.deformation_grid_missing");
+
     // The engine composite of a custom-shaded group stays gradable.
     QuadCommand composite = command(false, true);
     const auto child = fixture.renderer.allocate_stage_surface(viewport);
@@ -4022,18 +4047,23 @@ TEST_CASE("Canvas Color Matrix accepts engine fragments and rejects custom ones"
     graded.draw(composite);
     CHECK(fixture.renderer.validate_stage_surface_passes(std::vector<StageSurfacePass>{
         {child.value(), viewport, shaded}, {surface.value(), viewport, graded}}));
-    if (!custom) {
-        const std::vector<StageSurfacePass> passes{{surface.value(), viewport, [&] {
-                                                        QuadBatch batch;
-                                                        batch.draw(command(true, true));
-                                                        return batch;
-                                                    }()}};
+    if (!custom_vertex) {
+        QuadBatch batch;
+        batch.draw(custom ? shaded_sway : command(true, true));
+        const std::vector<StageSurfacePass> passes{{surface.value(), viewport, batch}};
         REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
         QuadBatch final;
         final.draw({.rect = viewport, .surface_source = surface.value()->surface});
         fixture.renderer.draw_stage_canvas(final, viewport, WorldCompositionPass::Ordinary);
         read_blend_pixels(fixture);
-        check_pixel(fixture, 64, 64, expected_grade(grade_matrices.front(), {.8, .3, .1, 1}));
+        if (custom) {
+            // The bottom rows moved right by almost a quarter of the surface.
+            check_pixel(fixture, 20, 122, {});
+            check_pixel(fixture, 40, 122, {.8, .3, .1, 1});
+            check_pixel(fixture, 4, 4, {.8, .3, .1, 1});
+        } else {
+            check_pixel(fixture, 64, 64, expected_grade(grade_matrices.front(), {.8, .3, .1, 1}));
+        }
     }
     fixture.renderer.set_shader_material_project(nullptr);
     fixture.assets.clear_supplemental_leases_on_owner();
@@ -4306,6 +4336,144 @@ TEST_CASE("Canvas Visual Masks follow the artwork, cut moving holes and need no 
                 check_pixel(fixture, static_cast<int>(80 - camera), 56, {});
         }
     }
+}
+
+TEST_CASE("Canvas Sway moves gridded artwork by its weights, mask and group frame",
+          "[gpu][spatial][deformation]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using Influence = stage_node_registry::InfluenceChannel;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    const MaskTexture image;
+    // Red moves fully, green halfway and blue not at all.
+    fixture.sprite_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                                   bgfx::copy("\xff\x80\x00\xff", 4));
+    REQUIRE(bgfx::isValid(fixture.sprite_texture));
+    CanvasRender render{fixture};
+    render.resources.image = {image.handle.idx};
+    render.resources.weights = {fixture.sprite_texture.idx};
+    const Color source{.8f, .4f, .2f, .5f};
+    const Rgba shown{.4, .2, .1, .5};
+    // Held at its peak, so the bottom edge sits a whole amplitude to the right.
+    const auto peak = [](float amplitude, std::optional<Influence> channel = std::nullopt) {
+        Deformation result{
+            .behavior = SwayDeformation{.amplitude = amplitude, .frequency = 0, .phase = 90}};
+        if (channel)
+            result.influence = {.image = AssetId::create("weights").value(), .channel = *channel};
+        return result;
+    };
+    const auto swaying = [&](std::string id, Rect bounds, const Deformation& deformation) {
+        auto node = canvas_artwork(std::move(id), bounds, source);
+        node.grid_mesh = GridMesh{4, 32};
+        node.attachments.emplace_back(deformation);
+        return node;
+    };
+    // Samples just inside and outside both moved edges of one row.
+    const auto check_row = [&](int y, float left, float right, const Rgba& first,
+                               const Rgba& last) {
+        check_pixel(fixture, static_cast<int>(left) - 3, y, {});
+        check_pixel(fixture, static_cast<int>(left) + 3, y, first);
+        check_pixel(fixture, static_cast<int>(right) - 3, y, last);
+        check_pixel(fixture, static_cast<int>(right) + 3, y, {});
+    };
+    const Rect tall{24, 16, 64, 96};
+    const auto moved = [](float y, float amplitude) {
+        const float v = (y + .5f - 16) / 96;
+        return amplitude * v * v;
+    };
+
+    SECTION("influence channels scale the displacement and ignore cropping")
+    {
+        const auto [channel, factor] =
+            GENERATE(table<std::optional<Influence>, float>({{std::nullopt, 1.f},
+                                                             {Influence::r, 1.f},
+                                                             {Influence::g, 128 / 255.f},
+                                                             {Influence::b, 0.f}}));
+        CAPTURE(factor);
+        auto node = swaying("hair", tall, peak(24, channel));
+        std::get<core::Visual>(node.attachments.front()).source_uv = {.25f, .5f, .5f, .25f};
+        render({node});
+        CHECK(render.surfaces == 0);
+        for (const int y : {18, 64, 108}) {
+            const float shift = moved(static_cast<float>(y), 24 * factor);
+            check_row(y, 24 + shift, 88 + shift, shown, shown);
+        }
+    }
+    SECTION("a mask and a weight texture keep their own samplers")
+    {
+        auto node = swaying("hair", tall, peak(24, Influence::g));
+        // Blue is dark in the weight texture and varies in the mask.
+        node.attachments.emplace_back(
+            Compositing{.mask = visual_mask(stage_node_registry::VisualMaskChannel::b)});
+        render({node});
+        CHECK(render.surfaces == 0);
+        const auto covered = [&](int value) {
+            auto result = shown;
+            for (auto& component : result)
+                component *= value / 255.0;
+            return result;
+        };
+        const float shift = moved(100, 24 * 128 / 255.f);
+        check_row(100, 24 + shift, 88 + shift, covered(191), covered(255));
+        check_row(18, 24, 88, covered(64), covered(128));
+    }
+    SECTION("a group moves in its own frame, whatever the camera does")
+    {
+        const bool weighted = GENERATE(false, true);
+        auto group = canvas_node("group");
+        group.flatten = true;
+        group.flatten_bounds = Rect{-16, -32, 32, 64};
+        group.grid_mesh = GridMesh{4, 32};
+        group.transform.position = {64, 64, 0};
+        group.attachments.emplace_back(
+            peak(12, weighted ? std::optional{Influence::r} : std::nullopt));
+        group.children = {canvas_artwork("child", {-100, -100, 200, 200}, source)};
+        for (const float camera : {0.f, 30.f}) {
+            CAPTURE(weighted, camera);
+            render({group}, {.position = {camera, 0, 0}});
+            CHECK(render.surfaces == 1);
+            check_row(34, 48 - camera, 80 - camera, shown, shown);
+            // One row above the bottom edge: 12 * (62.5 / 64)^2.
+            check_row(94, 59.4f - camera, 91.4f - camera, shown, shown);
+        }
+    }
+    SECTION("an enclosing group captures the moved artwork, and its clip still cuts it")
+    {
+        const bool clipped = GENERATE(false, true);
+        auto parent = canvas_node("parent");
+        parent.flatten = true;
+        parent.children = {swaying("hair", tall, peak(24))};
+        if (clipped)
+            parent.attachments.emplace_back(Compositing{.clip = Rect{0, 0, 100, 128}});
+        render({parent});
+        const float shift = moved(108, 24);
+        if (clipped)
+            check_row(108, 24 + shift, 100, shown, shown);
+        else
+            check_row(108, 24 + shift, 88 + shift, shown, shown);
+    }
+}
+
+TEST_CASE("Weighted deformation needs sixteen samplers and vertex texture access",
+          "[render][deformation]")
+{
+    using noveltea::bgfx_backend::GeometrySubmission;
+    bgfx::Caps caps{};
+    caps.rendererType = bgfx::RendererType::Metal;
+    caps.limits.maxTextureSamplers = 16;
+    caps.formats[bgfx::TextureFormat::RGBA8] =
+        BGFX_CAPS_FORMAT_TEXTURE_2D | BGFX_CAPS_FORMAT_TEXTURE_VERTEX;
+    CHECK(GeometrySubmission::supports_deformation_weights(caps));
+    caps.limits.maxTextureSamplers = 15;
+    CHECK_FALSE(GeometrySubmission::supports_deformation_weights(caps));
+    caps.limits.maxTextureSamplers = 16;
+    caps.formats[bgfx::TextureFormat::RGBA8] = BGFX_CAPS_FORMAT_TEXTURE_2D;
+    CHECK_FALSE(GeometrySubmission::supports_deformation_weights(caps));
+    // The GL profiles guarantee access that the backend does not report.
+    caps.rendererType = bgfx::RendererType::OpenGLES;
+    CHECK(GeometrySubmission::supports_deformation_weights(caps));
 }
 
 TEST_CASE("World Visual Masks cover every engine shading path with and without shadows",
