@@ -13,9 +13,17 @@ Read the area guide first: follow `docs/OVERVIEW.md` to the guide for the area y
 Keep context small:
 
 - Work in slices: read what one slice needs, edit, compile, then start the next. Do not read the whole feature before the first edit.
-- Locate symbols first (CodeGraph with exact names, or `grep -n`), then read only the functions involved, about 150 lines at a time. Do not batch wide reads of several files.
+- Locate symbols first with `grep -n`, then read only the functions involved, about 150 lines at a time. Do not batch wide reads of several files.
 - When output is too large and gets saved to a file, search it or narrow the command. Do not page through it.
 - For multi-slice work, keep a short notes file outside the repository with decisions, `file:symbol` locations and remaining steps. After a compaction, continue from it instead of exploring again.
+- Limit search and test output to the matches or failures you need.
+- Review with `git diff --stat` first, then one file at a time. Do not reprint the full diff.
+
+Avoid late surprises:
+
+- Run a focused test after the first slice, not only at the end.
+- Format touched files before the final build, so formatting does not trigger another rebuild.
+- Put unrelated bug fixes in separate commits. If one is large, open an issue instead.
 
 Use /tdd where possible, at pre-agreed seams.
 

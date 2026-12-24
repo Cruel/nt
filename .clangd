@@ -1,0 +1,9 @@
+CompileFlags:
+  CompilationDatabase: build/linux-debug
+Index:
+  Background: Build
+---
+If:
+  PathMatch: (^|.*/)(refs|rmlui-bgfx|build|node_modules)/.*
+Index:
+  Background: Skip

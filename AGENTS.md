@@ -68,7 +68,7 @@ Comment only what the code cannot show: an invariant, a lifetime or timing assum
 
 - Only the root task may delegate. Subagents must not start other agents.
 - If the user prohibits subagents, do every step yourself, including reviews. This overrides skills that say to delegate.
-- Default to none. Delegate only independent, bounded work that saves more than it costs to explain.
+- Default to none for edits. Read-only exploration subagents are encouraged for cross-cutting lookups; otherwise delegate only independent, bounded work that saves more than it costs to explain.
 - Planning, architecture, integration and final judgment stay in the root task.
 - Use one writer per slice, and do not verify files another agent is editing.
 - Ask for short reports: files inspected and changed, findings, risks, checks run or skipped, and next action.
