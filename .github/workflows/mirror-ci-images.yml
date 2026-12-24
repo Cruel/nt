@@ -1,0 +1,41 @@
+name: Mirror CI images
+
+# Copies pinned container images to GHCR, because anonymous pulls from public
+# registries are rate limited on shared runner IPs. To change an image, push the
+# new pin here first, then update its user in build.yml once this has passed.
+
+on:
+  push:
+    paths: ['.github/workflows/mirror-ci-images.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  mirror:
+    name: Mirror Debian 12 Node image
+    if: github.repository == 'Cruel/nt'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE: public.ecr.aws/docker/library/node
+      TARGET: ghcr.io/cruel/nt-ci-node
+      TAG: 24.18.0-bookworm
+      # linux/amd64 manifest of the Docker Official Image.
+      DIGEST: sha256:4e9cb555d708e0829c9d93e5eeae9dfab0617b832ca436a690680e0fca735ef5
+    steps:
+      - name: Copy the pinned image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          if skopeo inspect --raw "docker://$TARGET@$DIGEST" >/dev/null 2>&1; then
+            echo "$TARGET@$DIGEST is already mirrored"
+            exit 0
+          fi
+          skopeo copy --preserve-digests --retry-times 5 \
+            "docker://$SOURCE@$DIGEST" "docker://$TARGET:$TAG"
+          skopeo inspect --raw "docker://$TARGET@$DIGEST" >/dev/null
