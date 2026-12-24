@@ -1740,14 +1740,14 @@ const Deformation* stage_deformation(std::span<const StageAttachment> attachment
     return nullptr;
 }
 
-DeformationSample sample_deformation(const Deformation& deformation, Vec2 size,
-                                     double seconds) noexcept
+DeformationSample sample_deformation(const Deformation& deformation, Vec2 size, double seconds,
+                                     bool y_up) noexcept
 {
     const auto& sway = std::get<SwayDeformation>(deformation.behavior);
     const double length = std::hypot(double{sway.direction.x}, double{sway.direction.y});
     if (!(length > 0) || !(size.x > 0) || !(size.y > 0))
         return {};
-    const double dx = sway.direction.x / length, dy = sway.direction.y / length;
+    const double dx = sway.direction.x / length, dy = (y_up ? -1 : 1) * sway.direction.y / length;
     // Distance from the still line, in local units so the angle survives a non-square artwork.
     const double a = -dy * size.x, b = dx * size.y;
     const double c = -a * sway.anchor.x - b * sway.anchor.y;
@@ -4956,6 +4956,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                                                   {s.x / 2, s.y / 2, s.z / 2}}};
                 append_draw(i, *mesh, shape, mesh->transparent || panel.has_value(), {});
                 frame.draws.back().grid_mesh = node.grid_mesh;
+                if (const auto* deformation = stage_deformation(node.attachments);
+                    deformation && !panel)
+                    frame.draws.back().deformation = *deformation;
                 // Omitted Material is the legacy unlit Mesh path. The Engine3D
                 // realization supplies effective slot shading when available.
                 frame.draws.back().shadows = mesh_shadow_participation(

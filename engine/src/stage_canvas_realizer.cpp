@@ -102,16 +102,16 @@ core::Result<void, core::Diagnostics> prepare_effect_images(RealizedStageOutput&
     return Result::success();
 }
 
-DeformationDraw canvas_deformation(const RealizedStageOutput& output, core::StageOccurrenceId node,
-                                   const core::Deformation& deformation, Vec2 size,
-                                   const StageMotionNodeSamples* motion)
+DeformationDraw deformation_draw(const RealizedStageOutput& output, core::StageOccurrenceId node,
+                                 const core::Deformation& deformation, Vec2 size, bool y_up,
+                                 const StageMotionNodeSamples* motion)
 {
     double seconds = 0;
     if (motion)
         if (const auto found = motion->deformation_seconds.find(node);
             found != motion->deformation_seconds.end())
             seconds = found->second;
-    const auto sample = core::sample_deformation(deformation, size, seconds);
+    const auto sample = core::sample_deformation(deformation, size, seconds, y_up);
     DeformationDraw draw{.offset = sample.offset, .reach = sample.reach, .lever = sample.lever};
     if (deformation.influence) {
         draw.weighted = true;
@@ -173,7 +173,7 @@ static VisualMaskDraw canvas_visual_mask(const RealizedStageOutput& output,
 
 static VisualMaskDraw world_visual_mask(const RealizedStageOutput& output,
                                         core::StageOccurrenceId node, const core::VisualMask& mask,
-                                        const core::WorldPrimitive& shape)
+                                        const core::WorldPrimitive& shape, bool deformed)
 {
     Rect bounds;
     if (const auto* rect = std::get_if<Rect>(&shape))
@@ -184,7 +184,10 @@ static VisualMaskDraw world_visual_mask(const RealizedStageOutput& output,
                   box.maximum.y - box.minimum.y};
     }
     auto rows = core::visual_mask_rows(mask, {bounds.width, bounds.height}, true);
-    const bool local = mask.coordinates == stage_node_registry::VisualMaskCoordinates::local;
+    // A moving vertex would slide under a mask looked up by position, so a deformed plane keeps the
+    // rows over its artwork, which spans the same rectangle.
+    const bool local =
+        mask.coordinates == stage_node_registry::VisualMaskCoordinates::local && !deformed;
     if (local)
         for (auto* row : {&rows.u, &rows.v}) {
             // Node-local y points up; the base rectangle starts at its top edge.
@@ -229,7 +232,8 @@ void mask_world_draw(WorldMeshCommand& command, const RealizedStageOutput& outpu
                      const core::WorldPrimitive& shape)
 {
     if (!missing_mask(output, mask)) {
-        command.visual_mask = world_visual_mask(output, node, mask, shape);
+        command.visual_mask =
+            world_visual_mask(output, node, mask, shape, command.deformation.has_value());
         return;
     }
     command.material_binding.reset();
@@ -523,8 +527,8 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTe
 {
     for (auto& group : output.groups) {
         if (group.deformation)
-            group.composite.deformation = canvas_deformation(output, group.node, *group.deformation,
-                                                             group.deformation_size, motion);
+            group.composite.deformation = deformation_draw(output, group.node, *group.deformation,
+                                                           group.deformation_size, false, motion);
         group.controller_parameters.clear();
         group.motion_parameters.clear();
         if (motion && group.application)
@@ -557,10 +561,10 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTe
                              sprite.resource.video_content_rect.value_or(Rect{0, 0, 1, 1}));
         if (draw.deformation) {
             const auto fit = sprite.resource.video_content_rect.value_or(Rect{0, 0, 1, 1});
-            command.deformation = canvas_deformation(
+            command.deformation = deformation_draw(
                 output, draw.node, *draw.deformation,
                 {draw.visual.bounds.width * fit.width, draw.visual.bounds.height * fit.height},
-                motion);
+                false, motion);
         }
         output.input_transforms_sampled |= output.geometry.admits_input && command.affine_corners &&
                                            *command.affine_corners != draw.corners;

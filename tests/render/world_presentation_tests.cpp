@@ -4052,6 +4052,69 @@ TEST_CASE("Sway shares one clock across outputs and leaves picking on the flat a
     }
 }
 
+TEST_CASE("World plane Sway moves in local metres and keeps a local mask on its artwork",
+          "[spatial][stage-backend][deformation]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    resources.add_texture("plane", 7, 20, 20);
+    std::uint32_t generation = 0;
+    StagePresentationBackend backend(resources, {}, [&](Rect viewport) {
+        ++generation;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{static_cast<std::uint16_t>(generation), generation},
+                                      {static_cast<std::uint16_t>(viewport.width),
+                                       static_cast<std::uint16_t>(viewport.height)}}));
+    });
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Orthographic3D{4, 1, 20}});
+    StageNode plane{.id = id<StageNodeId>("plane")};
+    plane.transform.position = {0, 0, -4};
+    plane.grid_mesh = GridMesh{4, 8};
+    plane.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane,
+                                        .texture = id<AssetId>("plane"),
+                                        .transparent = true,
+                                        .size = {1, 2, 1}});
+    plane.attachments.emplace_back(Compositing{
+        .mask = VisualMask{.source = id<AssetId>("plane"),
+                           .coordinates = stage_node_registry::VisualMaskCoordinates::local}});
+    plane.attachments.emplace_back(Deformation{
+        .behavior = SwayDeformation{.direction = {3, 4}, .amplitude = .5f, .frequency = 1}});
+    plane.attachments.emplace_back(InputRegion{.id = id<InputRegionId>("hit"),
+                                               .shape = Rect{-.5f, -1, 1, 2},
+                                               .target = semantic_target("plane")});
+    const auto stage_id = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {camera, plane},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(
+        occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("world")}, stage_id}}));
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              PresentationSnapshotRevision::from_number(1), {100, 100}));
+    RuntimeClockUpdate clock;
+    backend.realize(clock);
+    clock.gameplay_time = 250ms;
+    backend.realize(clock);
+    const auto& output = backend.frame()->outputs.front();
+    REQUIRE(output.world);
+    const auto& command = std::get<WorldMeshBatch>(output.world->pass.content).commands.front();
+    REQUIRE(command.deformation);
+    // (.3, .4) metres up and to the right on a 1 x 2 metre plane whose artwork runs down.
+    CHECK(command.deformation->offset.x == Catch::Approx(.3f));
+    CHECK(command.deformation->offset.y == Catch::Approx(-.2f));
+    CHECK(std::get<Rect>(command.shape) == Rect{-.5f, -1, 1, 2});
+    REQUIRE(command.visual_mask);
+    CHECK_FALSE(command.visual_mask->from_position);
+    CHECK(backend.pick({60, 70}));
+    CHECK_FALSE(backend.pick({66, 70}));
+}
+
 TEST_CASE("Reactive drivers move Canvas parent, child and camera draws without moving live input",
           "[spatial][stage-backend][reactive-driver]")
 {

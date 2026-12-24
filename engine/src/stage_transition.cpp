@@ -617,10 +617,10 @@ std::vector<Draw> rebuild_canvas_items(const RealizedStageFrame& frame,
                 sprite.resource.video_content_rect.value_or(Rect{0, 0, 1, 1}));
         if (draw.deformation) {
             const auto fit = sprite.resource.video_content_rect.value_or(Rect{0, 0, 1, 1});
-            command.deformation = stage_detail::canvas_deformation(
+            command.deformation = stage_detail::deformation_draw(
                 output, draw.node, *draw.deformation,
                 {draw.visual.bounds.width * fit.width, draw.visual.bounds.height * fit.height},
-                &samples);
+                false, &samples);
         }
         auto sprite_draw = draw;
         if (command.affine_corners)

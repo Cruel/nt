@@ -653,8 +653,9 @@ struct DeformationSample {
     std::array<float, 3> lever; // From (u, v, 1) to -1..1. Strength is its square.
     bool operator==(const DeformationSample&) const = default;
 };
+// `y_up` says which way the Node-local y axis, and so an authored direction, points.
 [[nodiscard]] DeformationSample sample_deformation(const Deformation& deformation, Vec2 size,
-                                                   double seconds) noexcept;
+                                                   double seconds, bool y_up = false) noexcept;
 
 // Rows from (u, v, 1) on the base rectangle, top-left origin, to mask UV. `size` is the base
 // rectangle in Node-local units; `y_up` says which way its Node-local y axis points.
@@ -1521,6 +1522,8 @@ struct WorldDraw {
     std::optional<ColorMatrix> color_matrix = std::nullopt;
     std::optional<GridMesh> grid_mesh = std::nullopt;
     std::optional<VisualMask> visual_mask = std::nullopt;
+    // Planes only. `shape` stays undeformed for picking and gameplay visibility.
+    std::optional<Deformation> deformation = std::nullopt;
 };
 
 struct WorldInputTarget {

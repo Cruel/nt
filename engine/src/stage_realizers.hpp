@@ -125,10 +125,11 @@ void bind_stage_surface(Command& command, const std::optional<core::StageSurface
 [[nodiscard]] core::Result<void, core::Diagnostics>
 prepare_effect_images(RealizedStageOutput& output, const core::MountedStage& stage,
                       SpriteResourceResolver& resources);
-[[nodiscard]] DeformationDraw canvas_deformation(const RealizedStageOutput& output,
-                                                 core::StageOccurrenceId node,
-                                                 const core::Deformation& deformation, Vec2 size,
-                                                 const StageMotionNodeSamples* motion);
+// `y_up` says which way the Node-local y axis points. The result is always y down.
+[[nodiscard]] DeformationDraw deformation_draw(const RealizedStageOutput& output,
+                                               core::StageOccurrenceId node,
+                                               const core::Deformation& deformation, Vec2 size,
+                                               bool y_up, const StageMotionNodeSamples* motion);
 // `bounds` is the Node-local base rectangle and `fit` the part of it that the artwork covers.
 void mask_canvas_draw(QuadCommand& command, const RealizedStageOutput& output,
                       core::StageOccurrenceId node, const core::VisualMask& mask, Rect bounds,

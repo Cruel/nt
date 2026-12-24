@@ -387,8 +387,12 @@ export function commitSpatialNodeField<
         : before === undefined
           ? [{ op: 'add' as const, path, value: nextValue }]
           : nativeFieldJsonPatches(toJsonValue(before), nextValue, path);
-    if (orphanedGridMesh)
+    if (orphanedGridMesh) {
       patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'gridMesh']) });
+      // Nothing is left to deform, for example after a plane became a box.
+      if (node.deformation !== undefined && field !== 'deformation')
+        patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'deformation']) });
+    }
     if (pairedTransform) {
       if (
         field !== 'model' ||
@@ -738,6 +742,11 @@ export function commitSpatialNodeFieldsPatch(
     if (patch.gridMesh === undefined && withoutOrphanedGridMesh(space, candidate) !== candidate) {
       delete candidate.gridMesh;
       patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'gridMesh']) });
+      // Nothing is left to deform, for example after a plane became a box.
+      if (candidate.deformation !== undefined && !Object.hasOwn(patch, 'deformation')) {
+        delete candidate.deformation;
+        patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'deformation']) });
+      }
     }
     const gridMesh = gridMeshViolation(space, candidate);
     if (gridMesh) throw new Error(gridMesh);

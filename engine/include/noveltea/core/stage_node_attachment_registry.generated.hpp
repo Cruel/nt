@@ -18,11 +18,11 @@ struct Rule {
 inline constexpr std::array<Rule, 17> rules{{
     {"visual", true, true, false, true, true, 270, 0, 0, false},
     {"mesh", false, true, false, true, true, 397, 0, 0, false},
-    {"model", false, true, false, true, true, 49547, 0, 0, false},
+    {"model", false, true, false, true, true, 115083, 0, 0, false},
     {"text", true, true, false, true, true, 391, 0, 0, false},
     {"camera", true, true, false, false, false, 256, 0, 0, false},
     {"light", false, true, false, true, false, 256, 0, 0, false},
-    {"layoutSurface", false, true, false, true, false, 33024, 2, 0, false},
+    {"layoutSurface", false, true, false, true, false, 98560, 2, 0, false},
     {"canvasLayout", true, false, false, true, false, 270, 0, 0, false},
     {"composition", true, true, false, true, false, 255, 0, 0, false},
     {"inputRegions", true, true, true, true, false, 0, 0, 0, false},
@@ -32,7 +32,7 @@ inline constexpr std::array<Rule, 17> rules{{
     {"motion", true, true, false, true, false, 0, 0, 0, false},
     {"flatten", true, false, false, true, false, 4, 0, 0, false},
     {"compositing", true, true, false, true, false, 68, 0, 16387, false},
-    {"deformation", true, false, false, true, false, 0, 0, 16385, true},
+    {"deformation", true, true, false, true, false, 68, 0, 16387, true},
 }};
 inline constexpr bool canvas_allows_billboard = false;
 inline constexpr bool world_allows_billboard = true;

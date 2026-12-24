@@ -102,10 +102,16 @@ pack_shader_standard_input(ShaderInputSemantic semantic, const ShaderStandardInp
 inline constexpr std::uint8_t canvas_visual_mask_stage = 14;
 inline constexpr std::uint8_t canvas_deform_weights_stage = 15;
 inline constexpr std::uint8_t world_visual_mask_stage = 11;
-// Whether the Material keeps the engine's Canvas vertex stage, which a deformation replaces.
+// Skin matrices or deformation weights. No program declares both.
+inline constexpr std::uint8_t world_vertex_data_stage = 15;
+// Whether the Material keeps the engine's vertex stage, which a deformation replaces.
 [[nodiscard]] bool material_accepts_deformation(const ShaderMaterialProject& project,
                                                 const MaterialId& material,
-                                                std::string_view variant);
+                                                std::string_view variant, bool world = false);
+// One more than the highest sampler stage the command's camera programs declare.
+[[nodiscard]] std::uint32_t required_world_samplers(const WorldMeshCommand& command,
+                                                    const ShaderMaterialProject* project,
+                                                    std::string_view variant);
 // Packs `u_visualMask`. `uv` is the rectangle the vertices carry, after any surface orientation.
 // `world` is set when the fragment sees World positions instead of Node-local ones.
 [[nodiscard]] std::array<float, 20> pack_visual_mask(const std::optional<VisualMaskDraw>& mask,
@@ -116,6 +122,15 @@ inline constexpr std::uint8_t world_visual_mask_stage = 11;
                                                      const MaterialId& material,
                                                      std::string_view variant, bool world);
 
+struct WorldDeformationInputs {
+    std::array<float, 16> deform{}; // `u_deform`
+    std::array<float, 4> grid{};    // `u_deformGrid`
+};
+// Local metres, y up. `uv` is the rectangle the vertices carry, after any surface orientation.
+// Empty unless the command deforms a gridded plane.
+[[nodiscard]] std::optional<WorldDeformationInputs>
+pack_world_deformation(const WorldMeshCommand& command, Rect uv) noexcept;
+
 struct Engine3DMaterialInputs {
     core::Mat4 world_transform = core::identity_matrix;
     std::array<float, 4> uv_transform{0, 0, 1, 1};
@@ -124,6 +139,9 @@ struct Engine3DMaterialInputs {
     std::array<float, 24> color_grade{};
     std::array<float, 20> visual_mask{};
     bgfx::TextureHandle visual_mask_texture = BGFX_INVALID_HANDLE;
+    // Replaces skinning at sampler stage 15. Without weights the neutral texture binds there.
+    std::optional<WorldDeformationInputs> deformation = std::nullopt;
+    bgfx::TextureHandle deformation_weights = BGFX_INVALID_HANDLE;
     std::array<float, 4> hemi_sky{};
     std::array<float, 4> hemi_ground{};
     std::array<float, 32> light_pos_type{};

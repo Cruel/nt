@@ -239,18 +239,18 @@ Eligibility, the mode list, the mask options and the blur limit come from
 
 ## Deformation
 
-`deformation` bends what a Canvas Node draws, and leaves its Material alone. It moves the vertices of the
+`deformation` bends what a Node draws, and leaves its Material alone. It moves the vertices of the
 Node's [grid mesh](#grid-mesh), so a `gridMesh` is required (`spatial.deformation_requires_grid`). The
-target is the grid's target: a Canvas Visual, or the finished image of a flattened group. World planes
-are planned.
+target is the grid's target: a Canvas Visual, the finished image of a flattened group, or a World
+`plane` Mesh. Boxes, World Visuals, Models and Layout Surfaces cannot deform.
 
 `sway` is the only behavior. It swings the drawable along one direction and grows away from an anchor:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `kind` | required | `sway` |
-| `direction` | `[1, 0]` | Direction in the Node's own space, y down. Only the angle counts |
-| `amplitude` | `0` | Farthest movement, in Node-local units. `0` draws the flat shape |
+| `direction` | `[1, 0]` | Direction in the Node's own space: y down on Canvas, y up in World3D. Only the angle counts |
+| `amplitude` | `0` | Farthest movement, in Node-local units, which are metres in World3D. `0` draws the flat shape |
 | `frequency` | `0.5` | Swings per second. `0` holds the shape that `phase` gives |
 | `phase` | `0` | Start of the swing, in degrees |
 | `anchor` | `[0.5, 0]` | Resting point on the drawable, from top left `[0, 0]` to bottom right `[1, 1]` |
@@ -266,7 +266,10 @@ are planned.
 - One influence image per Node, read as linear data with linear filtering at full size. Pack up to four
   weights into its channels. It is mandatory, like a mask image.
 - A custom fragment shader works. A custom vertex or varying stage does not
-  (`spatial.deformation_custom_vertex`); deform a flattened parent instead.
+  (`spatial.deformation_custom_vertex`); deform a flattened parent instead, or use the
+  engine's vertex shader in World3D.
+- On a World plane, every camera, shadow and MToon outline uses the moved shape. Opaque and alpha-tested
+  planes cast it; blended planes cast no shadow. A Visual Mask moves with the artwork.
 - The swing starts when the Stage is mounted. Saving keeps it going; loading or mounting again restarts
   it. Every output of one mount shows the same moment.
 - Input Regions, `sampleVisualAlpha` and highlights keep the flat shape.

@@ -323,19 +323,60 @@ bool material_accepts_fragment_effects(const ShaderMaterialProject& project,
 }
 
 bool material_accepts_deformation(const ShaderMaterialProject& project, const MaterialId& material,
-                                  std::string_view variant)
+                                  std::string_view variant, bool world)
 {
     const auto resolved = resolve_material_shader_program(project, material, variant);
     if (!resolved.program)
         return false;
     const std::string_view path = resolved.program->vertex.path;
     if (path.starts_with("system:/shaders/bgfx/"))
-        return path.ends_with("/quad.vs.bin");
+        return world ? path.substr(path.rfind('/') + 1).starts_with("engine_3d_")
+                     : path.ends_with("/quad.vs.bin");
     const auto* vertex = find_shader(project, resolved.program->key.vertex_shader);
-    return vertex && std::ranges::any_of(vertex->stages, [](const auto& stage) {
-               return stage.stage == noveltea::ShaderStage::Vertex &&
-                      stage.source.path == "engine:/vs_quad.sc";
+    const std::string_view source = world ? "engine:/world/vs_engine_3d.sc" : "engine:/vs_quad.sc";
+    return vertex && std::ranges::any_of(vertex->stages, [&](const auto& stage) {
+               return stage.stage == noveltea::ShaderStage::Vertex && stage.source.path == source;
            });
+}
+
+std::uint32_t required_world_samplers(const WorldMeshCommand& command,
+                                      const ShaderMaterialProject* project,
+                                      std::string_view variant)
+{
+    // Engine vertex programs read skin matrices or weights at the last stage, with or without
+    // shadows.
+    if (command.model || command.deformation ||
+        (command.primitive_mesh && !command.material_binding && !command.surface_source))
+        return world_vertex_data_stage + 1;
+    if (command.hotspot_overlay || command.text)
+        return 1;
+    std::uint32_t required = command.visual_mask ? world_visual_mask_stage + 1 : 1;
+    if (command.material_binding && project) {
+        const auto resolved =
+            resolve_material_shader_program(*project, command.material_binding->material, variant);
+        if (resolved.program)
+            for (const auto& sampler : resolved.program->samplers)
+                required = std::max(required, std::uint32_t{sampler.stage} + 1);
+    }
+    return required;
+}
+
+std::optional<WorldDeformationInputs> pack_world_deformation(const WorldMeshCommand& command,
+                                                             Rect uv) noexcept
+{
+    const auto* plane = std::get_if<Rect>(&command.shape);
+    if (!command.deformation || !command.grid || !plane)
+        return std::nullopt;
+    const auto& draw = *command.deformation;
+    const float width = uv.width != 0 ? uv.width : 1, height = uv.height != 0 ? uv.height : 1;
+    WorldDeformationInputs result{
+        .deform = {1 / width, 1 / height, -uv.x / width, -uv.y / height,
+                   draw.offset.x * plane->width, -draw.offset.y * plane->height},
+        .grid = {1.f / static_cast<float>((*command.grid)[0]),
+                 1.f / static_cast<float>((*command.grid)[1]), plane->width, plane->height}};
+    std::ranges::copy(draw.lever, result.deform.begin() + 8);
+    result.deform[12 + static_cast<std::size_t>(draw.channel)] = 1;
+    return result;
 }
 
 Engine3DMaterialInputs pack_world_material_inputs(const WorldMeshBatch& batch,
@@ -348,6 +389,9 @@ Engine3DMaterialInputs pack_world_material_inputs(const WorldMeshBatch& batch,
     result.visual_mask = pack_visual_mask(command.visual_mask, command.uv, &command.world);
     if (command.visual_mask)
         result.visual_mask_texture = {command.visual_mask->texture.handle};
+    result.deformation = pack_world_deformation(command, command.uv);
+    if (command.deformation)
+        result.deformation_weights = {command.deformation->weights.handle};
     result.mtoon_elapsed_seconds = batch.mtoon_time(command);
     if (command.model) {
         result.skin_params = command.model->skin_params;
@@ -1006,7 +1050,9 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             facing};
         if (!bind_renderer("u_worldTransform", world.world_transform) ||
             !bind_renderer("u_normalMatrix", normal) ||
-            !bind_renderer("u_skinParams", world.skin_params) ||
+            (world.deformation ? !bind_renderer("u_deform", world.deformation->deform) ||
+                                     !bind_renderer("u_deformGrid", world.deformation->grid)
+                               : !bind_renderer("u_skinParams", world.skin_params)) ||
             !bind_renderer("u_uvTransform", world.uv_transform) ||
             !bind_renderer("u_uvRotation", world.uv_rotation) ||
             !bind_renderer("u_alphaParams", alpha) ||
@@ -1100,6 +1146,14 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             return {};
     }
 
+    const bool deformed = engine_3d && inputs.engine_3d->deformation.has_value();
+    if (deformed) {
+        const auto weights = inputs.engine_3d->deformation_weights;
+        if (!bind_texture(world_vertex_data_stage, "s_deformWeights",
+                          bgfx::isValid(weights) ? weights : m_neutral_draw_texture,
+                          bgfx_sampler_flags(MaterialTextureSampler::ClampLinear)))
+            return {};
+    }
     for (const auto& sampler : resolution.samplers) {
         const auto surface = std::ranges::find_if(
             inputs.surface_samplers, [&](const auto& entry) { return entry.name == sampler.name; });
@@ -1107,6 +1161,9 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             const auto* slot = find_contract_sampler(inputs.role, sampler.name);
             if (slot && slot->source_ownership == "renderer") {
                 if (slot->semantic == "engine.skinMatrices") {
+                    // The deformed vertex program replaced the one that declares it.
+                    if (deformed)
+                        continue;
                     const auto& world = *inputs.engine_3d;
                     const auto texture = bgfx::isValid(world.skin_texture) ? world.skin_texture
                                                                            : m_neutral_draw_texture;

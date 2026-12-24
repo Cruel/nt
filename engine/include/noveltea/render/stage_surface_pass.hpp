@@ -76,6 +76,8 @@ struct WorldMeshCommand {
     bool primitive_mesh = false;
     // Subdivides a planar shape. Boxes and Models ignore it.
     std::optional<GridSize> grid = std::nullopt;
+    // Planes with a `grid` only. Every camera, shadow and outline pass draws the same shape.
+    std::optional<DeformationDraw> deformation = std::nullopt;
     core::WorldShadowParticipation shadows{};
     core::LayoutClockDomain mtoon_clock = core::LayoutClockDomain::Gameplay;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

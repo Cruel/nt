@@ -73,6 +73,7 @@ describe('Material contract registry projection', () => {
       s_visualMask: 11,
       s_shadowMap0: 12,
       s_skinMatrices: 15,
+      s_deformWeights: 15,
     });
     for (const role of materialContractRegistry.roles)
       expect(Math.max(...role.reservedInterface.samplers.map(({ stage }) => stage))).toBeLessThan(
@@ -136,6 +137,7 @@ describe('Material contract registry projection', () => {
       ['s_shadowMap1', 13],
       ['s_shadowMap2', 14],
       ['s_skinMatrices', 15],
+      ['s_deformWeights', 15],
     ]);
     expect(role?.reservedInterface.rendererUniforms).toContainEqual(
       expect.objectContaining({ name: 'u_lightPosType', arraySize: 8, stage: 'fragment' }),
