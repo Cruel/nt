@@ -6423,25 +6423,29 @@ TEST_CASE("GameHost saves, loads and rolls back an asynchronous movie behind dia
         host.runtime_presentation().bind_mandatory_asset_gate(&gate);
         return core::Result<void, core::Diagnostics>::success();
     };
-    auto loaded = host.load_compiled_project({.logical_path = "project:/rain.json",
-                                              .runtime_locale = "en",
-                                              .load_title_screen = false,
-                                              .stop_runtime_after_load = false,
-                                              .allow_deferred_videos = true},
-                                             hooks);
-    INFO((loaded ? std::string{}
-                 : loaded.error().front().code + ": " + loaded.error().front().message));
-    REQUIRE(loaded);
+    const auto start_session = [&] {
+        auto loaded = host.load_compiled_project({.logical_path = "project:/rain.json",
+                                                  .runtime_locale = "en",
+                                                  .load_title_screen = false,
+                                                  .stop_runtime_after_load = false,
+                                                  .allow_deferred_videos = true},
+                                                 hooks);
+        INFO((loaded ? std::string{}
+                     : loaded.error().front().code + ": " + loaded.error().front().message));
+        REQUIRE(loaded);
+    };
+    start_session();
     const auto movie = core::AssetId::create("rain-movie").value();
-    REQUIRE(host.running_game()->install_placeholder_video({.asset = movie,
-                                                            .width = 160,
-                                                            .height = 90,
-                                                            .duration_ms = 500,
-                                                            .samples = {{.duration_ms = 100},
-                                                                        {.duration_ms = 100},
-                                                                        {.duration_ms = 100},
-                                                                        {.duration_ms = 100},
-                                                                        {.duration_ms = 100}}}));
+    const core::PlaceholderVideo stand_in{.asset = movie,
+                                          .width = 160,
+                                          .height = 90,
+                                          .duration_ms = 500,
+                                          .samples = {{.duration_ms = 100},
+                                                      {.duration_ms = 100},
+                                                      {.duration_ms = 100},
+                                                      {.duration_ms = 100},
+                                                      {.duration_ms = 100}}};
+    REQUIRE(host.running_game()->install_placeholder_video(stand_in));
 
     core::Diagnostics problems;
     const auto settle = [&] {
@@ -6517,6 +6521,23 @@ TEST_CASE("GameHost saves, loads and rolls back an asynchronous movie behind dia
     REQUIRE(rewound);
     CHECK(rewound.value().position.identity != before_rejection.value().position.identity);
     CHECK(rewound.value().position.loop);
+
+    // A new session loads the save before its movie is available. Load waits for exactly that
+    // movie, then resumes it at the saved moment.
+    start_session();
+    settle();
+    REQUIRE(gate.deferred_videos_on_owner().empty());
+    send(core::LoadRuntimeInput{slot});
+    CHECK(gate.deferred_videos_on_owner() == std::vector{movie});
+    CHECK_FALSE(status());
+    REQUIRE(host.running_game()->install_placeholder_video(stand_in));
+    REQUIRE(gate.notify_prepared_video_installed_on_owner(movie));
+    settle();
+    const auto arrived = status();
+    REQUIRE(arrived);
+    CHECK(arrived.value().position.loop);
+    CHECK(arrived.value().position.loop_count == 2);
+    CHECK(std::abs(arrived.value().position.time_ms - live.value().position.time_ms) <= 100.0);
 
     host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
     host.shutdown();
