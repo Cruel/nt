@@ -4,7 +4,7 @@ interface ImageRef {
   $ref: { collection: 'assets'; id: string };
 }
 
-/** Picks one Image Asset, or none. */
+/** Picks one Image Asset, or none where `emptyLabel` names that choice. */
 export function StageImageSelect({
   label,
   emptyLabel,
@@ -14,7 +14,7 @@ export function StageImageSelect({
   onChange,
 }: {
   label: string;
-  emptyLabel: string;
+  emptyLabel?: string;
   project: AuthoringProject | null | undefined;
   value: ImageRef | undefined;
   disabled: boolean;
@@ -36,7 +36,7 @@ export function StageImageSelect({
       }}
       className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
     >
-      <option value="">{emptyLabel}</option>
+      {emptyLabel === undefined && value ? null : <option value="">{emptyLabel}</option>}
       {images.map((record) => (
         <option key={record.id} value={record.id}>
           {record.label}

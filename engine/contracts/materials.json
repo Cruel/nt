@@ -500,7 +500,7 @@
             "name": "u_deform",
             "physicalType": "vec4",
             "semantic": "engine.world3d.deform",
-            "arraySize": 4,
+            "arraySize": 10,
             "stage": "vertex"
           },
           {

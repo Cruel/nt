@@ -165,7 +165,7 @@ function validateRegistry(registry) {
         if (!['vertex', 'fragment'].includes(uniform.stage))
           fail(`${base}: Engine3D renderer uniform '${uniform.name}' requires a stage.`);
         if (!Number.isInteger(uniform.arraySize) || uniform.arraySize < 1 ||
-            uniform.arraySize > (uniform.physicalType === 'mat4' ? 4 : 8) ||
+            uniform.arraySize > (uniform.physicalType === 'mat4' ? 4 : 12) ||
             !['vec4', 'mat4'].includes(uniform.physicalType))
           fail(`${base}: Engine3D renderer uniform '${uniform.name}' has an invalid physical ABI.`);
       }

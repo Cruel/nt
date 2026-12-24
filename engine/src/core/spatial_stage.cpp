@@ -1750,9 +1750,51 @@ const Deformation* stage_deformation(std::span<const StageAttachment> attachment
     return nullptr;
 }
 
+static DeformationSample sample_weighted_transform(const WeightedTransformDeformation& deformation,
+                                                   Vec2 size, bool y_up) noexcept
+{
+    DeformationSample result{};
+    if (!(size.x > 0) || !(size.y > 0))
+        return result;
+    auto& sample = result.transform.emplace();
+    const double w = size.x, h = size.y, up = y_up ? -1 : 1;
+    for (std::size_t i = 0; i < deformation.slots.size(); ++i) {
+        if (!deformation.slots[i])
+            continue;
+        const auto& slot = *deformation.slots[i];
+        const double angle = std::fmod(double{slot.rotation}, 360.0) * std::numbers::pi / 180;
+        const double c = std::cos(angle), s = std::sin(angle);
+        // Scale, then rotate about the pivot in Node-local units, then subtract the rest point.
+        const double xu = c * slot.scale.x - 1, xv = -up * s * slot.scale.y * h / w;
+        const double yu = up * s * slot.scale.x * w / h, yv = c * slot.scale.y - 1;
+        const auto rest = [&](double u, double v, double moved) {
+            return moved - u * slot.pivot.x - v * slot.pivot.y;
+        };
+        const std::array x{xu, xv, rest(xu, xv, slot.translation.x / w)};
+        const std::array y{yu, yv, rest(yu, yv, up * slot.translation.y / h)};
+        sample.slots[i] = 1;
+        for (std::size_t row = 0; row < 3; ++row) {
+            sample.x[row][i] = static_cast<float>(x[row]);
+            sample.y[row][i] = static_cast<float>(y[row]);
+        }
+        sample.mirrored |= slot.scale.x * slot.scale.y < 0;
+        // An affine displacement is largest at a corner, and blending never exceeds its slots.
+        const auto farthest = [](const auto& row) {
+            return static_cast<float>(
+                std::max({std::abs(row[2]), std::abs(row[0] + row[2]), std::abs(row[1] + row[2]),
+                          std::abs(row[0] + row[1] + row[2])}));
+        };
+        result.reach.x = std::max(result.reach.x, farthest(x));
+        result.reach.y = std::max(result.reach.y, farthest(y));
+    }
+    return result;
+}
+
 DeformationSample sample_deformation(const Deformation& deformation, Vec2 size, double seconds,
                                      bool y_up) noexcept
 {
+    if (const auto* weighted = std::get_if<WeightedTransformDeformation>(&deformation.behavior))
+        return sample_weighted_transform(*weighted, size, y_up);
     const auto& sway = std::get<SwayDeformation>(deformation.behavior);
     const double length = std::hypot(double{sway.direction.x}, double{sway.direction.y});
     if (!(length > 0) || !(size.x > 0) || !(size.y > 0))
@@ -1775,11 +1817,11 @@ DeformationSample sample_deformation(const Deformation& deformation, Vec2 size, 
 }
 
 static bool accepts_parameter(std::string_view attachment, std::string_view behavior,
-                              std::string_view parameter,
-                              std::initializer_list<double> value) noexcept
+                              std::string_view parameter, std::initializer_list<double> value,
+                              std::string_view influence = {}) noexcept
 {
     namespace registry = stage_node_registry;
-    const auto found = registry::resolve_parameter({attachment, behavior, {}, parameter},
+    const auto found = registry::resolve_parameter({attachment, behavior, influence, parameter},
                                                    registry::ParameterWriter::authored);
     return found.descriptor &&
            registry::parameter_accepts(*found.descriptor, {value.begin(), value.size()});
@@ -1806,6 +1848,30 @@ bool visit_mask_parameter(MaskT& mask, std::string_view path, Visitor&& visit)
 template<class DeformationT, class Visitor>
 bool visit_deformation_parameter(DeformationT& deformation, std::string_view path, Visitor&& visit)
 {
+    if (auto* weighted = std::get_if<WeightedTransformDeformation>(&deformation.behavior)) {
+        constexpr std::string_view prefix = "deformation.weightedTransform.";
+        if (!path.starts_with(prefix) || path.size() < prefix.size() + 2 ||
+            path[prefix.size() + 1] != '.')
+            return false;
+        const auto influence = std::ranges::find(stage_node_registry::parameter_influences,
+                                                 path.substr(prefix.size(), 1));
+        if (influence == stage_node_registry::parameter_influences.end())
+            return false;
+        auto& slot = weighted->slots[static_cast<std::size_t>(
+            influence - stage_node_registry::parameter_influences.begin())];
+        if (!slot)
+            return false;
+        path.remove_prefix(prefix.size() + 2);
+        if (path == "pivot")
+            return visit(slot->pivot);
+        if (path == "translation")
+            return visit(slot->translation);
+        if (path == "scale")
+            return visit(slot->scale);
+        if (path == "rotation")
+            return visit(slot->rotation);
+        return false;
+    }
     auto* sway = std::get_if<SwayDeformation>(&deformation.behavior);
     if (!sway)
         return false;
@@ -1970,6 +2036,24 @@ static bool valid_visual_mask(const VisualMask& mask) noexcept
 
 static bool valid_deformation(const Deformation& deformation) noexcept
 {
+    if (const auto* weighted = std::get_if<WeightedTransformDeformation>(&deformation.behavior)) {
+        for (std::size_t i = 0; i < weighted->slots.size(); ++i) {
+            if (!weighted->slots[i])
+                continue;
+            const auto& slot = *weighted->slots[i];
+            const auto accepts = [&](std::string_view parameter,
+                                     std::initializer_list<double> value) {
+                return accepts_parameter("deformation", "weightedTransform", parameter, value,
+                                         stage_node_registry::parameter_influences[i]);
+            };
+            if (!accepts("pivot", {slot.pivot.x, slot.pivot.y}) ||
+                !accepts("translation", {slot.translation.x, slot.translation.y}) ||
+                !accepts("scale", {slot.scale.x, slot.scale.y}) ||
+                !accepts("rotation", {slot.rotation}))
+                return false;
+        }
+        return true;
+    }
     const auto& sway = std::get<SwayDeformation>(deformation.behavior);
     const auto accepts = [](std::string_view parameter, std::initializer_list<double> value) {
         return accepts_parameter("deformation", "sway", parameter, value);
@@ -2098,6 +2182,10 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             if (!valid_deformation(*deformation))
                 return fail<void>("spatial.invalid_deformation",
                                   "Deformation has a parameter outside its domain");
+            if (std::holds_alternative<WeightedTransformDeformation>(deformation->behavior) &&
+                !deformation->influence)
+                return fail<void>("spatial.deformation_requires_influence",
+                                  "A weighted transform requires an influence image");
             if (!node.grid_mesh)
                 return fail<void>("spatial.deformation_requires_grid",
                                   "Deformation requires a gridMesh");

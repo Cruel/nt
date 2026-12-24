@@ -34,13 +34,24 @@ template<class T> T field_or(const Json& object, std::string_view key, T fallbac
 
 // Removes a numeric control that repeats the default in the parameter contract.
 void omit_default_parameter(Json& node,
-                            const noveltea::stage_node_registry::ParameterDescriptor& item)
+                            const noveltea::stage_node_registry::ParameterDescriptor& item,
+                            std::string_view influence = {})
 {
+    if (item.influences && influence.empty()) {
+        for (const auto slot : noveltea::stage_node_registry::parameter_influences)
+            omit_default_parameter(node, item, slot);
+        return;
+    }
     if (!node.contains(item.attachment))
         return;
     Json* owner = &node.at(item.attachment);
     if (!item.behavior.empty() && field_or(*owner, "kind", std::string{}) != item.behavior)
         return;
+    if (!influence.empty()) {
+        if (!owner->contains(influence))
+            return;
+        owner = &owner->at(influence);
+    }
     std::string_view name = item.parameter;
     for (auto dot = name.find('.'); dot != name.npos; dot = name.find('.')) {
         const auto key = name.substr(0, dot);
@@ -294,7 +305,15 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                             registry::default_influence_channel)])
                     deformation.at("influence").erase("channel");
                 // Sway without amplitude is what a Node without the attachment does.
-                if (deformation.size() == 1 && field_or(deformation, "kind", "") == "sway")
+                const auto kind = field_or(deformation, "kind", "");
+                if (deformation.size() == 1 && kind == "sway")
+                    node.erase("deformation");
+                // So is a weighted transform whose slots all rest. A resting slot beside a moving
+                // one stays, because its weight still counts toward the sum.
+                else if (kind == "weightedTransform" &&
+                         std::ranges::none_of(registry::parameter_influences, [&](auto slot) {
+                             return deformation.contains(slot) && !deformation.at(slot).empty();
+                         }))
                     node.erase("deformation");
             }
             if (node.contains("compositing")) {

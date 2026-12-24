@@ -1481,36 +1481,49 @@ class Validator {
                         const auto attachment = std::string(item.attachment);
                         if (!node.contains(attachment) || !node.at(attachment).is_object())
                             continue;
-                        const Json* value = &node.at(attachment);
+                        const Json* owner = &node.at(attachment);
                         if (!item.behavior.empty() &&
-                            !(value->contains("kind") && value->at("kind") == item.behavior))
+                            !(owner->contains("kind") && owner->at("kind") == item.behavior))
                             continue;
-                        auto pointer = location + "/" + attachment;
-                        for (std::string_view path = item.parameter; value && !path.empty();) {
-                            const auto dot = path.find('.');
-                            const auto key = std::string(path.substr(0, dot));
-                            path = dot == path.npos ? std::string_view{} : path.substr(dot + 1);
-                            pointer += "/" + key;
-                            value = value->is_object() && value->contains(key) ? &value->at(key)
-                                                                               : nullptr;
-                        }
-                        if (!value)
-                            continue;
-                        std::vector<double> components;
-                        const auto add = [&](const Json& number) {
-                            components.push_back(number.is_number()
-                                                     ? number.as<double>()
-                                                     : std::numeric_limits<double>::quiet_NaN());
+                        const auto check = [&](std::string_view influence) {
+                            auto pointer = location + "/" + attachment;
+                            const Json* value = owner;
+                            const auto enter = [&](std::string_view key) {
+                                pointer += "/" + std::string(key);
+                                value = value->is_object() && value->contains(key) ? &value->at(key)
+                                                                                   : nullptr;
+                            };
+                            if (!influence.empty())
+                                enter(influence);
+                            for (std::string_view path = item.parameter; value && !path.empty();) {
+                                const auto dot = path.find('.');
+                                const auto key = path.substr(0, dot);
+                                path = dot == path.npos ? std::string_view{} : path.substr(dot + 1);
+                                enter(key);
+                            }
+                            if (!value)
+                                return;
+                            std::vector<double> components;
+                            const auto add = [&](const Json& number) {
+                                components.push_back(
+                                    number.is_number() ? number.as<double>()
+                                                       : std::numeric_limits<double>::quiet_NaN());
+                            };
+                            if (value->is_array())
+                                for (const auto& number : value->array_range())
+                                    add(number);
+                            else
+                                add(*value);
+                            if (!registry::parameter_accepts(item, components))
+                                issue(errors, pointer, "semantic." + id,
+                                      "Stage parameter " + std::string(item.parameter) +
+                                          " is outside its domain.");
                         };
-                        if (value->is_array())
-                            for (const auto& number : value->array_range())
-                                add(number);
+                        if (!item.influences)
+                            check({});
                         else
-                            add(*value);
-                        if (!registry::parameter_accepts(item, components))
-                            issue(errors, pointer, "semantic." + id,
-                                  "Stage parameter " + std::string(item.parameter) +
-                                      " is outside its domain.");
+                            for (const auto influence : registry::parameter_influences)
+                                check(influence);
                     }
                     if (node.contains("deformation")) {
                         if (!node.contains("gridMesh"))

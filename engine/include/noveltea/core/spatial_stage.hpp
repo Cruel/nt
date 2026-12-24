@@ -13,6 +13,7 @@
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 #include "noveltea/core/stage_parameter.hpp"
+#include "noveltea/core/weighted_transform.hpp"
 
 #include <array>
 #include <functional>
@@ -620,10 +621,26 @@ struct SwayDeformation {
     bool operator==(const SwayDeformation&) const = default;
 };
 
+// One planar transform about its own pivot.
+struct WeightedTransformSlot {
+    Vec2 pivot{.5f, .5f}; // Fractions of the artwork, y down.
+    Vec2 translation{};   // Node-local units.
+    Vec2 scale{1, 1};     // Negative mirrors.
+    float rotation = 0;   // Degrees, in the direction the Node itself turns.
+    bool operator==(const WeightedTransformSlot&) const = default;
+};
+
+// Independent transforms of the rest shape, weighted by the R, G, B and A of the influence image.
+// It has no motion of its own, so the clock and the influence channel do not apply.
+struct WeightedTransformDeformation {
+    std::array<std::optional<WeightedTransformSlot>, 4> slots;
+    bool operator==(const WeightedTransformDeformation&) const = default;
+};
+
 // Moves the vertices of the Node's grid while drawing. Picking and visual alpha never see it. On a
 // flattened Node it targets the completed group.
 struct Deformation {
-    std::variant<SwayDeformation> behavior;
+    std::variant<SwayDeformation, WeightedTransformDeformation> behavior;
     LayoutClockDomain clock = LayoutClockDomain::Gameplay;
     std::optional<DeformationInfluence> influence = std::nullopt;
     bool operator==(const Deformation&) const = default;
@@ -666,6 +683,8 @@ struct DeformationSample {
     Vec2 offset;                // Displacement now, at full strength.
     Vec2 reach;                 // Largest displacement on each axis at any time.
     std::array<float, 3> lever; // From (u, v, 1) to -1..1. Strength is its square.
+    // Replaces `offset` and `lever`.
+    std::optional<WeightedTransformSample> transform = std::nullopt;
     bool operator==(const DeformationSample&) const = default;
 };
 // `y_up` says which way the Node-local y axis, and so an authored direction, points.

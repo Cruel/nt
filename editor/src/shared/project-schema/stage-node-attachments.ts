@@ -115,14 +115,17 @@ export function stageNodeParameterPaths(
   node: {
     flatten?: boolean;
     compositing?: { mask?: unknown };
-    deformation?: { kind?: string };
+    deformation?: { kind?: string; r?: unknown; g?: unknown; b?: unknown; a?: unknown };
   },
   writer: StageParameterWriter,
 ): string[] {
   return stageParameterPaths(writer).filter((path) => {
     if (path === 'compositing.blurRadius') return node.flatten === true;
     if (path.startsWith('compositing.mask.')) return node.compositing?.mask !== undefined;
-    return path.startsWith(`deformation.${node.deformation?.kind}.`);
+    const { deformation } = node;
+    if (!deformation || !path.startsWith(`deformation.${deformation.kind}.`)) return false;
+    if (deformation.kind !== 'weightedTransform') return true;
+    return deformation[path.split('.')[2] as 'r' | 'g' | 'b' | 'a'] !== undefined;
   });
 }
 

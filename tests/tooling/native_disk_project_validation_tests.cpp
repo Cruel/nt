@@ -587,6 +587,21 @@ TEST_CASE("Group bounds, child clips and Color Matrices enter the Save Contract 
     CHECK(weighted("") != baseline);
     CHECK(weighted(R"(,"channel":"r")") == weighted(""));
     CHECK(weighted(R"(,"channel":"g")") != weighted(""));
+
+    const auto slots = [&](std::string_view fields) {
+        return contract(R"(,"deformation":{"kind":"weightedTransform","influence":{"image":)"
+                        R"({"kind":"asset","id":"weights"}})" +
+                        std::string(fields) + "}");
+    };
+    CHECK(slots("") == baseline);
+    CHECK(slots(R"(,"r":{},"a":{"pivot":[0.5,0.5],"translation":[0,0],"scale":[1,1],)"
+                R"("rotation":0})") == baseline);
+    const auto turned = slots(R"(,"r":{"rotation":5})");
+    CHECK(turned != baseline);
+    CHECK(slots(R"(,"r":{"rotation":5,"scale":[1,1]})") == turned);
+    // The same number on another slot, or a resting slot that shares the weight, differs.
+    CHECK(slots(R"(,"g":{"rotation":5})") != turned);
+    CHECK(slots(R"(,"r":{"rotation":5},"g":{})") != turned);
 }
 
 TEST_CASE("native project validation bounds local rectangles and refuses to grade custom shaders",
@@ -692,6 +707,20 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
     CHECK(validate("flatten: true, " + sway("")) == "requires flattenBounds");
     CHECK(validate(visual + sway(", direction: [0, 0]")) == "is outside its domain");
     CHECK(validate(visual + sway(", anchor: [0, 1.5]")) != "valid");
+    const auto slots = [&](std::string_view fields) {
+        return validate(visual +
+                        "gridMesh: {columns: 4, rows: 4}, deformation: "
+                        "{kind: weightedTransform" +
+                        std::string(fields) + "}");
+    };
+    const std::string weights = ", influence: {image: cursor-marked}";
+    CHECK(slots(weights + ", r: {rotation: 5}, a: {scale: [-1, 2], pivot: [0, 1.5]}") == "valid");
+    CHECK(slots(", r: {rotation: 5}") != "valid");
+    CHECK(slots(", influence: {image: absent}, r: {}") != "valid");
+    CHECK(slots(", influence: {image: cursor-marked, channel: g}") != "valid");
+    CHECK(slots(weights + ", clock: unscaled") != "valid");
+    CHECK(slots(weights + ", x: {}") != "valid");
+    CHECK(slots(weights + ", g: {scale: [1, 2000]}") != "valid");
     const auto mesh = [&](std::string_view fields) {
         return validate("mesh: {primitive: plane" + std::string(fields) + "}, compositing: {" +
                             mask + "}",

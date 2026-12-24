@@ -2445,6 +2445,16 @@ nativeIt('round-trips group bounds, child clips and Color Matrices in the Save C
   expect(sway({ amplitude: 4 })).not.toBe(plain);
   expect(sway({ ...still, amplitude: 4 })).toBe(sway({ amplitude: 4 }));
   expect(sway({ frequency: 0 })).not.toBe(plain);
+
+  const influence = { image: { kind: 'asset', id: 'mask' } };
+  const weighted = (slots: object) =>
+    contract({ ...grid, deformation: { kind: 'weightedTransform', influence, ...slots } });
+  const rest = { pivot: [0.5, 0.5], translation: [0, 0], scale: [1, 1], rotation: 0 };
+  expect(weighted({ r: {}, b: rest })).toBe(plain);
+  const turned = weighted({ r: { rotation: 5 } });
+  expect(turned).not.toBe(plain);
+  expect(weighted({ r: { ...rest, rotation: 5 } })).toBe(turned);
+  expect(weighted({ g: { rotation: 5 } })).not.toBe(turned);
 });
 
 nativeIt('omits absent Stage parameter writers and accepts typed ones in the Save Contract', () => {

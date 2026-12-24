@@ -3648,7 +3648,8 @@ namespace {
 void bind_blend_pbr(DebugCompositionFixture& fixture, noveltea::ShaderMaterialProject& materials,
                     const std::string& preset = "pbr",
                     noveltea::MaterialAlphaMode alpha_mode = noveltea::MaterialAlphaMode::Blend,
-                    bgfx::TextureHandle base_color = BGFX_INVALID_HANDLE)
+                    bgfx::TextureHandle base_color = BGFX_INVALID_HANDLE,
+                    bgfx::TextureHandle normal_map = BGFX_INVALID_HANDLE)
 {
     using namespace noveltea;
     using namespace noveltea::bgfx_backend;
@@ -3729,6 +3730,11 @@ void bind_blend_pbr(DebugCompositionFixture& fixture, noveltea::ShaderMaterialPr
         MaterialTextureSampler::ClampLinear, TextureColorSpace::Srgb);
     if (bgfx::isValid(base_color))
         material.textures.push_back({.sampler = "s_baseColor", .source = base_request.path});
+    const auto normal_request = assets::material_texture_request(
+        ShaderRole::Engine3D, "s_normal", "project:/normal.png",
+        MaterialTextureSampler::ClampLinear, TextureColorSpace::Linear);
+    if (bgfx::isValid(normal_map))
+        material.textures.push_back({.sampler = "s_normal", .source = normal_request.path});
     materials.shaders.push_back(std::move(shader));
     materials.materials.push_back(std::move(material));
     fixture.renderer.set_shader_material_project(&materials);
@@ -3746,12 +3752,14 @@ void bind_blend_pbr(DebugCompositionFixture& fixture, noveltea::ShaderMaterialPr
     std::vector<assets::StructuredAssetLeaseRecord> records;
     records.push_back({{material_request, material_pin->key}, material_pin->lease(material_pin)});
     records.push_back({{program_request, program_pin->key}, program_pin->lease(program_pin)});
-    if (bgfx::isValid(base_color)) {
-        auto base_pin = std::make_shared<ReplayAssetPins<assets::TextureAsset>>();
-        base_pin->value = {
-            .handle = base_color.idx, .path = base_request.path, .width = 64, .height = 64};
-        base_pin->key = assets::make_texture_cache_key(base_request, generation);
-        records.push_back({{base_request, base_pin->key}, base_pin->lease(base_pin)});
+    for (const auto& [request, handle] :
+         {std::pair{base_request, base_color}, std::pair{normal_request, normal_map}}) {
+        if (!bgfx::isValid(handle))
+            continue;
+        auto pin = std::make_shared<ReplayAssetPins<assets::TextureAsset>>();
+        pin->value = {.handle = handle.idx, .path = request.path, .width = 64, .height = 64};
+        pin->key = assets::make_texture_cache_key(request, generation);
+        records.push_back({{request, pin->key}, pin->lease(pin)});
     }
     fixture.assets.set_supplemental_leases_on_owner(
         assets::StructuredAssetLeaseSet(std::move(records)));
@@ -4747,6 +4755,226 @@ TEST_CASE("Canvas Sway moves gridded artwork by its weights, mask and group fram
         else
             check_row(108, 24 + shift, 88 + shift, shown, shown);
     }
+}
+
+TEST_CASE("A Canvas weighted transform blends its slots from the rest shape",
+          "[gpu][spatial][deformation]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    CanvasRender render{fixture};
+    const auto upload = [&](std::uint16_t width, std::vector<std::uint8_t> texels) {
+        fixture.sprite_texture = bgfx::createTexture2D(
+            width, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+            bgfx::copy(texels.data(), static_cast<std::uint32_t>(texels.size())));
+        REQUIRE(bgfx::isValid(fixture.sprite_texture));
+        render.resources.image = render.resources.weights = {fixture.sprite_texture.idx};
+    };
+    const Color source{.8f, .4f, .2f, .5f};
+    const Rgba shown{.4, .2, .1, .5};
+    const auto moving = [&](WeightedTransformDeformation slots) {
+        auto node = canvas_artwork("face", {24, 16, 64, 64}, source);
+        node.grid_mesh = GridMesh{16, 16};
+        node.attachments.emplace_back(Deformation{
+            .behavior = std::move(slots),
+            .influence = DeformationInfluence{.image = AssetId::create("weights").value()}});
+        return node;
+    };
+    const auto check_box = [&](float left, float top, float right, float bottom) {
+        const auto at = [&](float x, float y, const Rgba& expected) {
+            check_pixel(fixture, static_cast<int>(x), static_cast<int>(y), expected);
+        };
+        const float x = (left + right) / 2, y = (top + bottom) / 2;
+        at(left - 3, y, {});
+        at(left + 3, y, shown);
+        at(right - 3, y, shown);
+        at(right + 3, y, {});
+        at(x, top - 3, {});
+        at(x, top + 3, shown);
+        at(x, bottom - 3, shown);
+        at(x, bottom + 3, {});
+    };
+    SECTION("totals below, at and above one")
+    {
+        // Alpha is always full here and has no slot, so it takes no part in the sum.
+        const auto [r, g] = GENERATE(table<int, int>(
+            {{0, 0}, {255, 0}, {0, 255}, {64, 64}, {128, 32}, {128, 127}, {255, 255}, {255, 128}}));
+        CAPTURE(r, g);
+        upload(1, {static_cast<std::uint8_t>(r), static_cast<std::uint8_t>(g), 0, 255});
+        WeightedTransformDeformation slots;
+        slots.slots[0] = WeightedTransformSlot{.translation = {30, 0}};
+        slots.slots[1] = WeightedTransformSlot{.translation = {0, 40}};
+        render({moving(slots)});
+        CHECK(render.surfaces == 0);
+        const float total = std::max(1.f, static_cast<float>(r + g) / 255);
+        const float x = 24 + 30 * static_cast<float>(r) / 255 / total;
+        const float y = 16 + 40 * static_cast<float>(g) / 255 / total;
+        check_box(x, y, x + 64, y + 64);
+    }
+    SECTION("an unweighted edge rests while the other edge moves")
+    {
+        upload(2, {0, 0, 0, 255, 255, 0, 0, 255});
+        WeightedTransformDeformation slots;
+        slots.slots[0] = WeightedTransformSlot{.translation = {30, 0}};
+        render({moving(slots)});
+        check_box(24, 16, 118, 80);
+    }
+    SECTION("an enclosing group captures a slot that leaves the artwork")
+    {
+        upload(1, {0, 0, 255, 255});
+        WeightedTransformDeformation slots;
+        // Halves the artwork about its top left corner, then moves it.
+        slots.slots[2] =
+            WeightedTransformSlot{.pivot = {0, 0}, .translation = {60, 70}, .scale = {.5f, .5f}};
+        auto parent = canvas_node("parent");
+        parent.flatten = true;
+        parent.children = {moving(slots)};
+        render({parent});
+        check_box(84, 86, 116, 118);
+    }
+}
+
+TEST_CASE("A World weighted transform looks like the same transform of the whole plane",
+          "[gpu][spatial][deformation][shadow]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    const float mirror = GENERATE(1.f, -1.f);
+    const bool turned = GENERATE(false, true);
+    const bool double_sided = GENERATE(false, true);
+    bool shadow = false, outline = false;
+    SECTION("lit with a normal map") {}
+    SECTION("shadow") { shadow = true; }
+#if NOVELTEA_ENABLE_MODEL_VRM
+    SECTION("MToon outline") { outline = true; }
+#endif
+    CAPTURE(mirror, turned, double_sided);
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    fixture.sprite_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                                   bgfx::copy("\xff\x00\x00\xff", 4));
+    REQUIRE(bgfx::isValid(fixture.sprite_texture));
+    struct Texture2D {
+        bgfx::TextureHandle handle;
+        ~Texture2D() { bgfx::destroy(handle); }
+    };
+    // Leans along both tangent axes, so a wrong axis or handedness changes the light.
+    const Texture2D normal_map{bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                                     bgfx::copy("\xc0\xa8\xdc\xff", 4))};
+    REQUIRE(bgfx::isValid(normal_map.handle));
+    ShaderMaterialProject materials;
+    bind_blend_pbr(fixture, materials, outline ? "mtoon" : "pbr", MaterialAlphaMode::Opaque,
+                   BGFX_INVALID_HANDLE, normal_map.handle);
+    materials.materials.front().double_sided = double_sided;
+    const Rect viewport{0, 0, blend_size, blend_size};
+    const auto camera =
+        camera_matrices(CameraProjection{Orthographic3D{4, 0.1f, 100}}, identity_matrix, viewport);
+    REQUIRE(camera);
+    constexpr float angle = 30, width = 1.2f, height = 1.6f;
+    const Vec2 move{.4f, .3f}, scale{mirror * .8f, 1.3f};
+    const auto draw = [&](bool weighted) {
+        WorldMeshBatch mesh{*camera, {}};
+        mesh.tone_mapping = ToneMapping::None;
+        Light light;
+        light.kind = LightKind::Directional;
+        light.cast_shadows = shadow;
+        light.shadow_resolution = 1024;
+        light.shadow_extent = 4;
+        light.shadow_far = 50;
+        const Vec3 direction = shadow ? Vec3{0, 0, -1} : Vec3{-.48f, -.36f, -.8f};
+        mesh.lighting.direct.push_back(
+            {StageOccurrenceId::from_number(9), light, {1, 1, 1}, {0, 0, 5}, direction});
+        const auto material = [](WorldMeshCommand& command) {
+            command.color = {1, 1, 1, 1};
+            command.primitive_mesh = true;
+            command.material_binding.emplace().material = noveltea::MaterialId("blend-pbr");
+        };
+        if (shadow) {
+            auto& receiver = mesh.commands.emplace_back(
+                WorldMeshCommand{.shape = Rect{-2, -2, 4, 4}, .surface_source = std::nullopt});
+            material(receiver);
+            receiver.shadows.receive = true;
+            receiver.world[14] = -3;
+        }
+        WorldMeshCommand plane{.shape = Rect{-width / 2, -height / 2, width, height},
+                               .surface_source = std::nullopt};
+        material(plane);
+        plane.grid = GridSize{8, 8};
+        // A caster behind the camera shows only its shadow.
+        plane.world[14] = shadow ? 2.f : -2.f;
+        plane.shadows.cast = shadow;
+        plane.shadows.receive = false;
+        if (turned)
+            plane.world[0] = plane.world[10] = -1;
+        if (outline)
+            plane.material_binding->material_uniform_overrides = {
+                {"u_mtoonPipeline", std::array<float, 4>{0, 0, 1, .05f}},
+                {"u_mtoonOutlineColor", std::array<float, 4>{0, 0, 1, 0}}};
+        if (weighted) {
+            WeightedTransformDeformation slots;
+            slots.slots[0] =
+                WeightedTransformSlot{.translation = move, .scale = scale, .rotation = angle};
+            // Never weighted here, so it must not show.
+            slots.slots[1] = WeightedTransformSlot{.translation = {5, 5}};
+            const auto sample =
+                sample_deformation(Deformation{.behavior = slots}, {width, height}, 0, true);
+            plane.deformation = DeformationDraw{.weighted = true,
+                                                .weights = {fixture.sprite_texture.idx},
+                                                .reach = sample.reach,
+                                                .transform = sample.transform};
+        } else {
+            const float c = std::cos(angle * std::numbers::pi_v<float> / 180);
+            const float s = std::sin(angle * std::numbers::pi_v<float> / 180);
+            auto local = identity_matrix;
+            local[0] = c * scale.x;
+            local[1] = s * scale.x;
+            local[4] = -s * scale.y;
+            local[5] = c * scale.y;
+            local[12] = move.x;
+            local[13] = move.y;
+            plane.world = multiply(plane.world, local);
+        }
+        mesh.commands.push_back(std::move(plane));
+        const auto surface = fixture.renderer.allocate_stage_surface(viewport, true);
+        REQUIRE(surface);
+        StageSurfacePass pass{surface.value(), viewport, mesh};
+        REQUIRE(fixture.renderer.validate_stage_surface_passes(std::span(&pass, 1)));
+        begin_blend_frame(fixture);
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(std::span(&pass, 1)));
+        QuadBatch composite;
+        composite.draw({.rect = viewport, .surface_source = pass.target->surface});
+        fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        read_blend_pixels(fixture);
+        std::vector<Rgba> pixels;
+        for (int y = 0; y < blend_size; ++y)
+            for (int x = 0; x < blend_size; ++x)
+                pixels.push_back(canvas_pixel(fixture, x, y));
+        return pixels;
+    };
+    const auto expected = draw(false), actual = draw(true);
+    const auto differs = [](const Rgba& a, const Rgba& b) {
+        double worst = 0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            worst = std::max(worst, std::abs(a[i] - b[i]));
+        return worst > 3 / 255.0;
+    };
+    std::size_t covered = 0, wrong = 0;
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        covered += differs(expected[i], expected.front());
+        wrong += differs(expected[i], actual[i]);
+    }
+    CAPTURE(covered);
+    // Single-sided planes show and cast from the front only. The hull shows from behind.
+    if (!turned || double_sided || outline)
+        CHECK(covered > 1500);
+    else
+        CHECK(covered == 0);
+    // Rasterization may round some of the edge differently.
+    CHECK(wrong < 40);
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
 }
 
 TEST_CASE("Weighted deformation needs sixteen samplers and vertex texture access",

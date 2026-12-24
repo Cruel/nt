@@ -4052,6 +4052,52 @@ TEST_CASE("Sway shares one clock across outputs and leaves picking on the flat a
     }
 }
 
+TEST_CASE("Weighted transforms leave picking on the flat artwork and need no steady frames",
+          "[spatial][stage-backend][deformation]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("sprite", 7, 20, 20);
+    resources.add_texture("weights", 8, 4, 4);
+    StagePresentationBackend backend(resources);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    const StageNode camera{.id = id<StageNodeId>("camera"),
+                           .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
+    WeightedTransformDeformation slots;
+    slots.slots[1] = WeightedTransformSlot{.translation = {40, 0}};
+    StageNode face{.id = id<StageNodeId>("face"), .grid_mesh = GridMesh{4, 4}};
+    face.attachments = {
+        Visual{.source = compiled::ImageVisual{id<AssetId>("sprite")},
+               .bounds = Rect{10, 10, 20, 20}},
+        InputRegion{.id = id<InputRegionId>("hit"),
+                    .shape = Rect{10, 10, 20, 20},
+                    .target = semantic_target("face")},
+        Deformation{.behavior = slots,
+                    .influence = DeformationInfluence{.image = id<AssetId>("weights")}}};
+    const auto stage_id = id<StageId>("canvas");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, face},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(
+        occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("canvas")}, stage_id}}));
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              PresentationSnapshotRevision::from_number(1), {100, 100}));
+    backend.realize(RuntimeClockUpdate{});
+    CHECK(backend.frame()->deformation_clocks.empty());
+    const auto& command = backend.frame()->outputs.front().batch.commands().front();
+    REQUIRE(command.deformation);
+    CHECK(command.deformation->weighted);
+    CHECK(command.deformation->weights.handle == 8);
+    REQUIRE(command.deformation->transform);
+    CHECK(command.deformation->transform->x[2][1] == Catch::Approx(2));
+    CHECK(command.deformation->reach.x == Catch::Approx(2));
+    CHECK(backend.pick({20, 20}));
+    CHECK_FALSE(backend.pick({60, 20}));
+}
+
 TEST_CASE("World plane Sway moves in local metres and keeps a local mask on its artwork",
           "[spatial][stage-backend][deformation]")
 {

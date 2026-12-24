@@ -674,6 +674,18 @@
         "phase": "⟦Phase⟧",
         "anchor": "⟦Anchor⟧"
       },
+      "weightedTransform": {
+        "pivot": "⟦Pivot⟧",
+        "translation": "⟦Translation⟧",
+        "scale": "⟦Scale⟧",
+        "rotation": "⟦Rotation⟧"
+      },
+      "kind": "⟦Deformation Kind⟧",
+      "kinds": {
+        "sway": "⟦Sway⟧",
+        "weightedTransform": "⟦Weighted Transform⟧"
+      },
+      "influenceFirst": "⟦Choose an influence image first⟧",
       "clock": "⟦Deformation Clock⟧",
       "clocks": {
         "gameplay": "⟦Gameplay⟧",

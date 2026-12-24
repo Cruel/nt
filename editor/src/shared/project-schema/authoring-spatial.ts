@@ -201,16 +201,27 @@ export const stageSurfaceSourceSchema = z
     flipY: z.boolean().optional(),
   })
   .strict();
-function stageParameter(attachment: string, behavior: string | undefined, parameter: string) {
-  const found = resolveStageParameter({ attachment, behavior, parameter }, 'authored');
+function stageParameter(
+  attachment: string,
+  behavior: string | undefined,
+  parameter: string,
+  influence?: string,
+) {
+  const found = resolveStageParameter({ attachment, behavior, influence, parameter }, 'authored');
   if (typeof found === 'string') throw new Error(`Stage parameter ${parameter}: ${found}`);
   return found;
 }
-function parameterComponent(attachment: string, behavior: string | undefined, parameter: string) {
+function parameterComponent(
+  attachment: string,
+  behavior: string | undefined,
+  parameter: string,
+  influence?: string,
+) {
   const { minimum, exclusiveMinimum, maximum } = stageParameter(
     attachment,
     behavior,
     parameter,
+    influence,
   ).domain;
   let schema = finite;
   if (minimum !== undefined) schema = schema.min(minimum);
@@ -229,25 +240,52 @@ const swayPair = (parameter: string) => {
   const component = parameterComponent('deformation', 'sway', parameter);
   return z.tuple([component, component]).optional();
 };
-export const deformationSchemaFor = <T extends z.ZodType>(asset: T) =>
-  z
+const transformSlot = (influence: string) => {
+  const component = (parameter: string) =>
+    parameterComponent('deformation', 'weightedTransform', parameter, influence);
+  const pair = (parameter: string) =>
+    z.tuple([component(parameter), component(parameter)]).optional();
+  return z
     .object({
-      kind: z.literal('sway'),
-      direction: swayPair('direction'),
-      amplitude: swayNumber('amplitude'),
-      frequency: swayNumber('frequency'),
-      phase: swayNumber('phase'),
-      anchor: swayPair('anchor'),
-      clock: z.enum(deformationRules.clocks).optional(),
-      influence: z
-        .object({
-          image: asset,
-          channel: z.enum(deformationRules.influence.channels).optional(),
-        })
-        .strict()
-        .optional(),
+      pivot: pair('pivot'),
+      translation: pair('translation'),
+      scale: pair('scale'),
+      rotation: component('rotation').optional(),
     })
-    .strict();
+    .strict()
+    .optional();
+};
+export const deformationSchemaFor = <T extends z.ZodType>(asset: T) =>
+  z.discriminatedUnion('kind', [
+    z
+      .object({
+        kind: z.literal('sway'),
+        direction: swayPair('direction'),
+        amplitude: swayNumber('amplitude'),
+        frequency: swayNumber('frequency'),
+        phase: swayNumber('phase'),
+        anchor: swayPair('anchor'),
+        clock: z.enum(deformationRules.clocks).optional(),
+        influence: z
+          .object({
+            image: asset,
+            channel: z.enum(deformationRules.influence.channels).optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal('weightedTransform'),
+        influence: z.object({ image: asset }).strict(),
+        r: transformSlot('r'),
+        g: transformSlot('g'),
+        b: transformSlot('b'),
+        a: transformSlot('a'),
+      })
+      .strict(),
+  ]);
 export const compositingSchemaFor = <T extends z.ZodType>(asset: T) =>
   z
     .object({

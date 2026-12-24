@@ -361,6 +361,29 @@ std::uint32_t required_world_samplers(const WorldMeshCommand& command,
     return required;
 }
 
+void pack_deformation_draw(const DeformationDraw& draw, const std::array<float, 3>& right,
+                           const std::array<float, 3>& down, DeformationUniform& values) noexcept
+{
+    const auto at = [&](std::size_t row) {
+        return values.begin() + static_cast<std::ptrdiff_t>(row * 4);
+    };
+    if (!draw.transform) {
+        for (std::size_t i = 0; i < 3; ++i)
+            values[4 + i] = draw.offset.x * right[i] + draw.offset.y * down[i];
+        std::ranges::copy(draw.lever, at(2));
+        values[12 + static_cast<std::size_t>(draw.channel)] = 1;
+        return;
+    }
+    std::ranges::copy(right, at(1));
+    values[7] = 1;
+    std::ranges::copy(down, at(2));
+    std::ranges::copy(draw.transform->slots, at(3));
+    for (std::size_t row = 0; row < 3; ++row) {
+        std::ranges::copy(draw.transform->x[row], at(4 + row));
+        std::ranges::copy(draw.transform->y[row], at(7 + row));
+    }
+}
+
 std::optional<WorldDeformationInputs> pack_world_deformation(const WorldMeshCommand& command,
                                                              Rect uv) noexcept
 {
@@ -369,14 +392,35 @@ std::optional<WorldDeformationInputs> pack_world_deformation(const WorldMeshComm
         return std::nullopt;
     const auto& draw = *command.deformation;
     const float width = uv.width != 0 ? uv.width : 1, height = uv.height != 0 ? uv.height : 1;
-    WorldDeformationInputs result{
-        .deform = {1 / width, 1 / height, -uv.x / width, -uv.y / height,
-                   draw.offset.x * plane->width, -draw.offset.y * plane->height},
-        .grid = {1.f / static_cast<float>((*command.grid)[0]),
-                 1.f / static_cast<float>((*command.grid)[1]), plane->width, plane->height}};
-    std::ranges::copy(draw.lever, result.deform.begin() + 8);
-    result.deform[12 + static_cast<std::size_t>(draw.channel)] = 1;
+    WorldDeformationInputs result{.deform = {1 / width, 1 / height, -uv.x / width, -uv.y / height},
+                                  .grid = {1.f / static_cast<float>((*command.grid)[0]),
+                                           1.f / static_cast<float>((*command.grid)[1]),
+                                           plane->width, plane->height}};
+    pack_deformation_draw(draw, {plane->width, 0, 0}, {0, -plane->height, 0}, result.deform);
     return result;
+}
+
+std::optional<bool> mirrored_plane_front(const WorldMeshCommand& command,
+                                         const core::CameraMatrices& camera) noexcept
+{
+    const auto* plane = std::get_if<Rect>(&command.shape);
+    if (!plane || !command.deformation || !command.deformation->transform ||
+        !command.deformation->transform->mirrored)
+        return std::nullopt;
+    const auto clip = core::multiply(core::multiply(camera.projection, camera.view), command.world);
+    // Counter-clockwise corners of the flat front. The homogeneous determinant keeps its sign for
+    // corners behind a perspective camera.
+    const auto corner = [&](float x, float y) {
+        const auto row = [&](std::size_t i) {
+            return double{clip[i]} * x + double{clip[4 + i]} * y + double{clip[12 + i]};
+        };
+        return std::array{row(0), row(1), row(3)};
+    };
+    const auto a = corner(plane->x, plane->y), b = corner(plane->x + plane->width, plane->y),
+               c = corner(plane->x + plane->width, plane->y + plane->height);
+    const double turn = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) +
+                        a[2] * (b[0] * c[1] - b[1] * c[0]);
+    return (turn > 0) != engine_3d_transform_mirrored(command.world);
 }
 
 Engine3DMaterialInputs pack_world_material_inputs(const WorldMeshBatch& batch,
@@ -392,6 +436,7 @@ Engine3DMaterialInputs pack_world_material_inputs(const WorldMeshBatch& batch,
     result.deformation = pack_world_deformation(command, command.uv);
     if (command.deformation)
         result.deformation_weights = {command.deformation->weights.handle};
+    result.mirrored_front = mirrored_plane_front(command, batch.camera);
     result.mtoon_elapsed_seconds = batch.mtoon_time(command);
     if (command.model) {
         result.skin_params = command.model->skin_params;
@@ -1042,7 +1087,9 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
         const auto normal = engine_3d_normal_matrix(world.world_transform);
         const bool double_sided =
             inputs.model_slot ? inputs.model_slot->double_sided : material.double_sided;
-        const float facing = engine_3d_face_orientation(double_sided, world.world_transform);
+        const float facing = world.mirrored_front
+                                 ? (*world.mirrored_front ? 2.f : -2.f)
+                                 : engine_3d_face_orientation(double_sided, world.world_transform);
         const std::array<float, 4> alpha{
             inputs.model_slot ? static_cast<float>(inputs.model_slot->alpha_mode)
                               : static_cast<float>(material.alpha_mode),

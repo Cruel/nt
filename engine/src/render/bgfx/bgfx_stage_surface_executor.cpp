@@ -1084,7 +1084,7 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         context.set_camera(shadow->camera);
         touch_spatial_view(view);
         for (const auto& command : shadow->commands)
-            if (!m_geometry.submit_shadow_caster(view, command))
+            if (!m_geometry.submit_shadow_caster(view, command, shadow->camera))
                 return retain_or_fail({{.code = "stage.shadow_submission_failed",
                                         .message = "Shadow caster submission failed"}});
     }

@@ -112,7 +112,10 @@ DeformationDraw deformation_draw(const RealizedStageOutput& output, core::StageO
             found != motion->deformation_seconds.end())
             seconds = found->second;
     const auto sample = core::sample_deformation(deformation, size, seconds, y_up);
-    DeformationDraw draw{.offset = sample.offset, .reach = sample.reach, .lever = sample.lever};
+    DeformationDraw draw{.offset = sample.offset,
+                         .reach = sample.reach,
+                         .lever = sample.lever,
+                         .transform = sample.transform};
     if (deformation.influence) {
         draw.weighted = true;
         draw.channel = deformation.influence->channel;

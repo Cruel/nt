@@ -195,20 +195,56 @@ void optional_number(Decoder& decoder, const Json& value, const std::string& pat
     if (const auto* item = field(value, key))
         target = number(decoder, *item, pointer_child(path, key));
 }
+std::optional<Deformation> decode_weighted_transform(Decoder& decoder, const Json& value,
+                                                     const std::string& path)
+{
+    if (!decoder.object(value, path, {"kind", "influence", "r", "g", "b", "a"}))
+        return std::nullopt;
+    const auto* influence = field(value, "influence");
+    const auto p = pointer_child(path, "influence");
+    if (!influence) {
+        decoder.error(k_code_missing, "A weighted transform requires an influence image.", p);
+        return std::nullopt;
+    }
+    // The four slots own the channels, so none is selected here.
+    if (!decoder.object(*influence, p, {"image"}))
+        return std::nullopt;
+    auto image = reference_field<AssetId>(decoder, *influence, p, "image", "asset", true);
+    if (!image)
+        return std::nullopt;
+    WeightedTransformDeformation behavior;
+    for (std::size_t i = 0; i < behavior.slots.size(); ++i) {
+        const std::string key(stage_node_registry::parameter_influences[i]);
+        const auto* item = field(value, key.c_str());
+        if (!item)
+            continue;
+        const auto slot_path = pointer_child(path, key);
+        if (!decoder.object(*item, slot_path, {"pivot", "translation", "scale", "rotation"}))
+            return std::nullopt;
+        auto& slot = behavior.slots[i].emplace();
+        pair_field(decoder, *item, slot_path, "pivot", slot.pivot);
+        pair_field(decoder, *item, slot_path, "translation", slot.translation);
+        pair_field(decoder, *item, slot_path, "scale", slot.scale);
+        optional_number(decoder, *item, slot_path, "rotation", slot.rotation);
+    }
+    return Deformation{.behavior = std::move(behavior),
+                       .influence = DeformationInfluence{.image = std::move(*image)}};
+}
 std::optional<Deformation> decode_deformation(Decoder& decoder, const Json& value,
                                               const std::string& path)
 {
-    // A single behavior exists, so its fields are the only ones.
-    if (!decoder.object(value, path,
-                        {"kind", "direction", "amplitude", "frequency", "phase", "anchor", "clock",
-                         "influence"}))
-        return std::nullopt;
-    if (!field(value, "kind")) {
+    if (value.is_object() && !field(value, "kind")) {
         decoder.error(k_code_missing, "Deformation requires a kind.", pointer_child(path, "kind"));
         return std::nullopt;
     }
     auto kind = stage_node_registry::default_deformation_behavior;
     enum_field(decoder, value, path, "kind", stage_node_registry::deformation_behavior, kind);
+    if (kind == stage_node_registry::DeformationBehavior::weightedTransform)
+        return decode_weighted_transform(decoder, value, path);
+    if (!decoder.object(value, path,
+                        {"kind", "direction", "amplitude", "frequency", "phase", "anchor", "clock",
+                         "influence"}))
+        return std::nullopt;
     Deformation result;
     auto& sway = std::get<SwayDeformation>(result.behavior);
     pair_field(decoder, value, path, "direction", sway.direction);

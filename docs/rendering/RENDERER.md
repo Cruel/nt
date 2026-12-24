@@ -165,7 +165,12 @@ always use `normal`.
   and fall back to the flat frame where the surface folds to nothing.
 - `reject_world_draw()` is the World version of the check. It also refuses a program that declares more
   samplers than the device has (`stage.world_sampler_limit`), with or without shadows.
-- World planes are not culled by the renderer, so displacement needs no extra bounds.
+- A weighted transform packs its slots into the same `u_deform` array, and `u_deform[1].w` selects it.
+  It stays in the plane, so the normal is kept and only the tangent frame follows.
+- Mirrored slots turn over the winding of only a part of a plane, which face culling cannot follow.
+  `mirrored_plane_front()` decides once per camera or light which side shows, and those draws disable
+  culling. `u_alphaParams.w` of ±2 tells the lighting the same answer.
+- World planes are not frustum-culled, so displacement needs no extra bounds.
   `canonical_interactable_visible()` is a gameplay rule and uses the flat shape.
 - `RealizedStageFrame` keeps one clock start per Stage occurrence, so every output samples one time.
 

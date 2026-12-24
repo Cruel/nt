@@ -122,10 +122,21 @@ inline constexpr std::uint8_t world_vertex_data_stage = 15;
                                                      const MaterialId& material,
                                                      std::string_view variant, bool world);
 
+inline constexpr std::uint16_t deformation_uniform_count = 10;
+using DeformationUniform = std::array<float, deformation_uniform_count * std::size_t{4}>;
+// Fills everything after the artwork UV row. `right` and `down` are the edges of the whole artwork.
+void pack_deformation_draw(const DeformationDraw& draw, const std::array<float, 3>& right,
+                           const std::array<float, 3>& down, DeformationUniform& values) noexcept;
+
 struct WorldDeformationInputs {
-    std::array<float, 16> deform{}; // `u_deform`
-    std::array<float, 4> grid{};    // `u_deformGrid`
+    DeformationUniform deform{}; // `u_deform`
+    std::array<float, 4> grid{}; // `u_deformGrid`
 };
+// Mirrored slots turn over the winding of only a part of a plane, so face culling cannot tell its
+// sides apart. All of it stays coplanar, so this answers once whether the front shows. Empty for
+// every other draw, which keeps ordinary culling.
+[[nodiscard]] std::optional<bool> mirrored_plane_front(const WorldMeshCommand& command,
+                                                       const core::CameraMatrices& camera) noexcept;
 // Local metres, y up. `uv` is the rectangle the vertices carry, after any surface orientation.
 // Empty unless the command deforms a gridded plane.
 [[nodiscard]] std::optional<WorldDeformationInputs>
@@ -142,6 +153,7 @@ struct Engine3DMaterialInputs {
     // Replaces skinning at sampler stage 15. Without weights the neutral texture binds there.
     std::optional<WorldDeformationInputs> deformation = std::nullopt;
     bgfx::TextureHandle deformation_weights = BGFX_INVALID_HANDLE;
+    std::optional<bool> mirrored_front = std::nullopt; // From mirrored_plane_front().
     std::array<float, 4> hemi_sky{};
     std::array<float, 4> hemi_ground{};
     std::array<float, 32> light_pos_type{};

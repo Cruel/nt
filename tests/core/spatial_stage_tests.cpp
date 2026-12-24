@@ -4094,6 +4094,168 @@ TEST_CASE("Sway holds its anchor line still and peaks at the farthest edge",
     CHECK(strength(held, 0, 0) < .5f);
 }
 
+namespace {
+// The published blend, evaluated on one artwork point. Returns the displacement in artwork UV.
+Vec2 weighted_displacement(const DeformationSample& sample, float u, float v,
+                           std::array<float, 4> weights)
+{
+    const auto& transform = *sample.transform;
+    float total = 0;
+    for (std::size_t i = 0; i < 4; ++i)
+        total += weights[i] *= transform.slots[i];
+    Vec2 result{};
+    for (std::size_t i = 0; i < 4; ++i) {
+        const float weight = weights[i] / std::max(total, 1.f);
+        result.x += weight * (transform.x[0][i] * u + transform.x[1][i] * v + transform.x[2][i]);
+        result.y += weight * (transform.y[0][i] * u + transform.y[1][i] * v + transform.y[2][i]);
+    }
+    return result;
+}
+} // namespace
+
+TEST_CASE("Weighted transforms blend independent displacements of one rest point",
+          "[spatial][deformation]")
+{
+    const Vec2 size{40, 20};
+    WeightedTransformDeformation slots;
+    slots.slots[0] = WeightedTransformSlot{.translation = {8, -4}};
+    slots.slots[1] = WeightedTransformSlot{.pivot = {0, 1}, .rotation = 90};
+    slots.slots[2] = WeightedTransformSlot{.pivot = {.25f, .5f}, .scale = {-1, 2}};
+    const auto sample = sample_deformation(Deformation{.behavior = slots}, size, 0);
+    REQUIRE(sample.transform);
+    CHECK(sample.transform->mirrored);
+    const auto check = [&](Vec2 point, std::array<float, 4> weights, Vec2 local) {
+        const auto moved = weighted_displacement(sample, point.x, point.y, weights);
+        CAPTURE(point.x, point.y, weights);
+        CHECK(moved.x * size.x == Catch::Approx(local.x).margin(1e-4));
+        CHECK(moved.y * size.y == Catch::Approx(local.y).margin(1e-4));
+    };
+    // Each channel alone is its own full transform about its own pivot.
+    check({1, 0}, {1, 0, 0, 0}, {8, -4});
+    // (40, -20) from the bottom left corner turns clockwise on Canvas to (20, 40).
+    check({1, 0}, {0, 1, 0, 0}, {-20, 60});
+    check({0, 1}, {0, 1, 0, 0}, {0, 0});
+    // The mirror about x = 10 sends 40 to -20, and doubles the 10 units above the pivot.
+    check({1, 0}, {0, 0, 1, 0}, {-60, -10});
+    check({.25f, .5f}, {0, 0, 1, 0}, {0, 0});
+    // No weight rests. An absent slot counts for nothing, even at full weight.
+    check({1, 0}, {}, {0, 0});
+    check({1, 0}, {0, 0, 0, 1}, {0, 0});
+    check({1, 0}, {1, 0, 0, 1}, {8, -4});
+    // Below and at one the rest keeps the remainder; above one the sum is normalized.
+    check({1, 0}, {.25f, .25f, 0, 0}, {-3, 14});
+    check({1, 0}, {.5f, .25f, 0, 0}, {-1, 13});
+    check({1, 0}, {.5f, .5f, 0, 0}, {-6, 28});
+    check({1, 0}, {.75f, .25f, 0, 0}, {1, 12});
+    check({1, 0}, {1, 1, 0, 0}, {-6, 28});
+    check({1, 0}, {1, .25f, 0, 0}, {2.4f, 8.8f});
+    check({1, 0}, {1, 1, 1, 1}, {-24, 46.f / 3});
+    for (const float u : {0.f, .3f, 1.f})
+        for (const float v : {0.f, .7f, 1.f})
+            for (const auto weights :
+                 {std::array{1.f, 0.f, 0.f, 0.f}, std::array{0.f, 1.f, 0.f, 0.f},
+                  std::array{.2f, .1f, .9f, 1.f}, std::array{1.f, 1.f, 1.f, 1.f}}) {
+                const auto moved = weighted_displacement(sample, u, v, weights);
+                CHECK(std::abs(moved.x) <= sample.reach.x + 1e-5f);
+                CHECK(std::abs(moved.y) <= sample.reach.y + 1e-5f);
+            }
+
+    // A World plane in metres shows the same picture once its y axis points up.
+    auto world = slots;
+    world.slots[0]->translation = {.8f, .4f};
+    world.slots[1]->rotation = -90;
+    const auto raised = sample_deformation(Deformation{.behavior = world}, {4, 2}, 0, true);
+    for (const float u : {0.f, .4f, 1.f})
+        for (const float v : {0.f, 1.f}) {
+            const std::array weights{.3f, .8f, .2f, 0.f};
+            const auto a = weighted_displacement(sample, u, v, weights);
+            const auto b = weighted_displacement(raised, u, v, weights);
+            CHECK(a.x == Catch::Approx(b.x).margin(1e-5));
+            CHECK(a.y == Catch::Approx(b.y).margin(1e-5));
+        }
+}
+
+TEST_CASE("Weighted transform slots own separate, checked addresses",
+          "[spatial][deformation][parameters]")
+{
+    using Writer = stage_node_registry::ParameterWriter;
+    WeightedTransformDeformation slots;
+    slots.slots[0].emplace();
+    slots.slots[1].emplace();
+    slots.slots[3].emplace();
+    auto jaw = node("face");
+    jaw.attachments.emplace_back(filled({0, 0, 10, 20}));
+    jaw.attachments.emplace_back(Deformation{.behavior = slots});
+    jaw.grid_mesh = GridMesh{4, 8};
+    const auto code = [](const StageNode& value) {
+        const auto result = validate_stage_node(value, StageSpace::Canvas2D);
+        return result ? std::string{} : result.error().front().code;
+    };
+    CHECK(code(jaw) == "spatial.deformation_requires_influence");
+    std::get<Deformation>(jaw.attachments.back()).influence =
+        DeformationInfluence{.image = AssetId::create("weights").value()};
+    CHECK(code(jaw).empty());
+    auto wrong = jaw;
+    std::get<WeightedTransformDeformation>(std::get<Deformation>(wrong.attachments.back()).behavior)
+        .slots[3]
+        ->pivot.x = 17;
+    CHECK(code(wrong) == "spatial.invalid_deformation");
+
+    const std::string prefix = "deformation.weightedTransform.";
+    std::map<std::string, StageParameterValue> written;
+    double next = 2;
+    for (const auto* slot : {"r", "g", "a"})
+        for (const auto* parameter : {"pivot", "translation", "scale", "rotation"}) {
+            const auto path = prefix + slot + "." + parameter;
+            const StageParameterValue value =
+                parameter == std::string_view("rotation")
+                    ? StageParameterValue{next}
+                    : StageParameterValue{std::array{next, next + .5}};
+            next += 1;
+            CAPTURE(path);
+            for (const auto writer :
+                 {Writer::compositionInput, Writer::motionTrack, Writer::scene, Writer::lua})
+                CHECK(valid_stage_parameter(path, value, writer));
+            REQUIRE(set_stage_parameter(jaw.attachments, false, path, value));
+            written.emplace(path, value);
+        }
+    for (const auto& [path, value] : written) {
+        CAPTURE(path);
+        CHECK(stage_parameter(jaw.attachments, false, path) == value);
+    }
+    // An absent slot, a wrong selector and a missing one name nothing on this Node.
+    for (const auto* path : {"b.rotation", "x.rotation", "rotation", "r", "r.", "rg.rotation",
+                             "r.speed", ".rotation"}) {
+        CAPTURE(path);
+        CHECK_FALSE(stage_parameter(jaw.attachments, false, prefix + path));
+        CHECK_FALSE(set_stage_parameter(jaw.attachments, false, prefix + path, 1.));
+    }
+    CHECK_FALSE(stage_parameter(jaw.attachments, false, "deformation.sway.amplitude"));
+    CHECK_FALSE(set_stage_parameter(jaw.attachments, false, prefix + "r.scale",
+                                    std::array<double, 2>{1, 1025}));
+
+    using Error = stage_node_registry::ParameterError;
+    const auto error = [](std::string_view influence) {
+        return stage_node_registry::resolve_parameter(
+                   {"deformation", "weightedTransform", influence, "scale"}, Writer::authored)
+            .error;
+    };
+    CHECK(error("a") == Error::none);
+    CHECK(error("") == Error::invalid_influence);
+    CHECK(error("x") == Error::invalid_influence);
+    const WeightedTransformSlot rest;
+    const auto fallback = [](std::string_view parameter) {
+        return stage_node_registry::resolve_parameter(
+                   {"deformation", "weightedTransform", "r", parameter}, Writer::authored)
+            .descriptor->default_value;
+    };
+    using Pair = std::array<double, 2>;
+    CHECK(fallback("pivot") == Pair{rest.pivot.x, rest.pivot.y});
+    CHECK(fallback("translation") == Pair{rest.translation.x, rest.translation.y});
+    CHECK(fallback("scale") == Pair{rest.scale.x, rest.scale.y});
+    CHECK(fallback("rotation") == Pair{rest.rotation});
+}
+
 TEST_CASE("Stage parameters resolve one address each and refuse the rest", "[spatial][parameters]")
 {
     namespace registry = stage_node_registry;

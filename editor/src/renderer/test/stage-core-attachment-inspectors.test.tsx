@@ -511,8 +511,11 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     admitNativeRendererCommandFixture(project);
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: id }));
-    const deformation = () =>
-      useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.deformation;
+    const deformation = () => {
+      const value =
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.deformation;
+      return value?.kind === 'sway' ? value : undefined;
+    };
     const enter = (label: string, value: string) => {
       const input = screen.getByLabelText(label);
       fireEvent.focus(input);
@@ -534,6 +537,65 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     await waitFor(() => expect(deformation()?.influence).toEqual({ image, channel: 'b' }));
     fireEvent.change(screen.getByLabelText('Influence Image'), { target: { value: '' } });
     await waitFor(() => expect(deformation()?.influence).toBeUndefined());
+  });
+
+  it('articulates four slots of one weight image and keeps their values apart', async () => {
+    const project = createBaseProject('canvas-2d');
+    const { id } = project.stages.hall!.data.nodes[2]!;
+    project.stages.hall!.data.nodes[2] = {
+      id,
+      visualColor: '#ffffff',
+      gridMesh: { columns: 8, rows: 8 },
+      deformation: { kind: 'sway', amplitude: 10 },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: id }));
+    const deformation = () =>
+      useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.deformation;
+    const enter = (label: string, value: string) => {
+      const input = screen.getByLabelText(label);
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value } });
+      fireEvent.blur(input);
+    };
+    const image = { $ref: { collection: 'assets', id: 'tex' } };
+    const influence = { image };
+    // Without weights the behavior has nothing to blend.
+    expect(screen.getByRole('option', { name: 'Weighted Transform' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Influence Image'), { target: { value: 'tex' } });
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: 'Weighted Transform' })).toBeEnabled(),
+    );
+    fireEvent.change(screen.getByLabelText('Deformation Kind'), {
+      target: { value: 'weightedTransform' },
+    });
+    await waitFor(() =>
+      expect(deformation()).toEqual({ kind: 'weightedTransform', influence, r: {} }),
+    );
+    expect(screen.queryByLabelText('Deformation Clock')).toBeNull();
+    expect(screen.queryByLabelText('Influence Channel')).toBeNull();
+    expect(screen.queryByLabelText('B Rotation')).toBeNull();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Blue' }));
+    await waitFor(() => expect(deformation()).toMatchObject({ b: {} }));
+    enter('R Rotation', '15');
+    await waitFor(() => expect(deformation()).toMatchObject({ r: { rotation: 15 }, b: {} }));
+    enter('B Scale X', '-1');
+    await waitFor(() => expect(deformation()).toMatchObject({ b: { scale: [-1, 1] } }));
+    enter('B Pivot Y', '1');
+    await waitFor(() =>
+      expect(deformation()).toEqual({
+        kind: 'weightedTransform',
+        influence,
+        r: { rotation: 15 },
+        b: { scale: [-1, 1], pivot: [0.5, 1] },
+      }),
+    );
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Red' }));
+    await waitFor(() => expect(deformation()).not.toHaveProperty('r'));
+    fireEvent.change(screen.getByLabelText('Deformation Kind'), { target: { value: 'sway' } });
+    await waitFor(() => expect(deformation()).toEqual({ kind: 'sway', influence }));
   });
 
   it('edits a Visual Mask and offers Node coordinates only to bounded groups', async () => {

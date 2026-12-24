@@ -674,6 +674,18 @@
         "phase": "Fase",
         "anchor": "Âncora"
       },
+      "weightedTransform": {
+        "pivot": "Pivô",
+        "translation": "Translação",
+        "scale": "Escala",
+        "rotation": "Rotação"
+      },
+      "kind": "Tipo de deformação",
+      "kinds": {
+        "sway": "Balanço",
+        "weightedTransform": "Transformação ponderada"
+      },
+      "influenceFirst": "Escolha primeiro uma imagem de influência",
       "clock": "Relógio da deformação",
       "clocks": {
         "gameplay": "Jogo",

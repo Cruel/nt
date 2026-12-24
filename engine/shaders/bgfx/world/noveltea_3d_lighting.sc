@@ -69,9 +69,19 @@ NtWorldVertex noveltea_3d_deformed_vertex(highp vec3 pos, highp vec3 normal, hig
     // Artwork V points down.
     highp vec3 up = cross(normal, tangent.xyz)
         - (noveltea_displacement(vec2(uv.x, hi.y)) - noveltea_displacement(vec2(uv.x, lo.y))) / run.y;
-    highp vec3 n = noveltea_safe_direction(cross(right, up), normal);
+    highp vec3 facing = cross(right, up);
+    highp float handedness = tangent.w;
+    // A planar transform never leaves the plane. Mirrored artwork turns over its tangent frame, not
+    // the side that faces the light.
+    if (u_deform[1].w > 0.5)
+    {
+        if (dot(facing, normal) < 0.0)
+            handedness = -handedness;
+        facing = normal;
+    }
+    highp vec3 n = noveltea_safe_direction(facing, normal);
     return noveltea_3d_to_world(pos + noveltea_displacement(uv), n, noveltea_safe_tangent(right, n),
-                                tangent.w);
+                                handedness);
 }
 #else
 struct NtSkinRows
@@ -169,9 +179,12 @@ vec4 noveltea_3d_output(vec3 rgb, float alpha)
 
 #if !defined(NOVELTEA_3D_UNLIT)
 // bgfx defaults to clockwise front faces; the binder supplies the expected
-// facing sign for double-sided geometry, including mirrored transforms.
+// facing sign for double-sided geometry, including mirrored transforms. A magnitude of two states
+// the visible side outright, for planes whose winding varies.
 highp vec3 noveltea_3d_face_normal(highp vec3 normal, bool frontFacing)
 {
+    if (abs(u_alphaParams.w) > 1.5)
+        return u_alphaParams.w > 0.0 ? normal : -normal;
     if (u_alphaParams.w != 0.0 && frontFacing != (u_alphaParams.w > 0.0))
         return -normal;
     return normal;

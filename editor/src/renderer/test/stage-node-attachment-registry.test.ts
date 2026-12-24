@@ -364,6 +364,24 @@ describe('Stage Node attachment registry', () => {
       { influence: { ...influence, channel: 'x' } },
     ])
       expect(parse({ ...visual, deformation: { ...deformation, ...invalid } })).toBe(false);
+
+    const weighted = { kind: 'weightedTransform', influence: { image: influence.image } };
+    const slot = { pivot: [0, 1], translation: [4, -4], scale: [-1, 2], rotation: 400 };
+    expect(parse({ ...visual, deformation: { ...weighted, r: slot, g: {}, b: {}, a: slot } })).toBe(
+      true,
+    );
+    for (const invalid of [
+      { influence: undefined },
+      { influence },
+      { clock: 'unscaled' },
+      { amplitude: 1 },
+      { x: {} },
+      { r: { pivot: [0, 17] } },
+      { r: { scale: 1 } },
+      { r: { rotation: '5' } },
+      { r: { speed: 1 } },
+    ])
+      expect(parse({ ...visual, deformation: { ...weighted, ...invalid } })).toBe(false);
   });
 
   it('admits deformation on gridded World planes only', () => {
@@ -440,6 +458,26 @@ describe('Stage Node attachment registry', () => {
     expect(eligible({ flatten: true })).toEqual(['compositing.blurRadius']);
     expect(eligible({ compositing: { mask: {} } })).toHaveLength(5);
     expect(eligible({ deformation: { kind: 'sway' } })).toHaveLength(5);
+    // Only the slots that a Node carries take values, each at its own four addresses.
+    const slot = (name: string) =>
+      ['pivot', 'translation', 'scale', 'rotation'].map(
+        (parameter) => `deformation.weightedTransform.${name}.${parameter}`,
+      );
+    expect(eligible({ deformation: { kind: 'weightedTransform', r: {}, a: {} } }).sort()).toEqual(
+      [...slot('r'), ...slot('a')].sort(),
+    );
+    for (const path of ['b', 'x', ''].map((name) => `deformation.weightedTransform.${name}`))
+      expect(resolveStageParameterPath(`${path}.speed`, 'lua')).toBe('unknown-address');
+    const scale = {
+      attachment: 'deformation',
+      behavior: 'weightedTransform',
+      parameter: 'scale',
+    };
+    expect(resolveStageParameter({ ...scale, influence: 'a' }, 'scene')).toMatchObject({
+      unit: 'ratio',
+    });
+    expect(resolveStageParameter({ ...scale, influence: 'x' }, 'scene')).toBe('invalid-influence');
+    expect(resolveStageParameter(scale, 'scene')).toBe('invalid-influence');
   });
 
   it('admits one grid mesh on each registered host and rejects every other drawable', () => {

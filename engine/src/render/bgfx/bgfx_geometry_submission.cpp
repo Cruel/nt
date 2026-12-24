@@ -40,7 +40,7 @@ public:
         std::optional<core::ColorMatrix> color_matrix;
         std::optional<std::array<float, 20>> visual_mask;
         bgfx::TextureHandle visual_mask_texture = BGFX_INVALID_HANDLE;
-        std::optional<std::array<float, 16>> deformation;
+        std::optional<DeformationUniform> deformation;
         bgfx::TextureHandle deformation_weights = BGFX_INVALID_HANDLE;
         std::optional<Rect> clip;
     };
@@ -119,22 +119,18 @@ void write_quad_vertices(const QuadCommand& command, float opacity, QuadVertex* 
     }
 }
 
-std::array<float, 16> pack_deformation(const QuadCommand& command)
+DeformationUniform pack_deformation(const QuadCommand& command)
 {
     const auto& draw = *command.deformation;
     QuadVertex corners[4];
     write_quad_vertices(command, 1, corners);
     const Rect& uv = command.uv;
     const float width = uv.width != 0 ? uv.width : 1, height = uv.height != 0 ? uv.height : 1;
-    std::array<float, 16> result{1 / width, 1 / height, -uv.x / width, -uv.y / height};
-    const auto along = [&](float QuadVertex::*axis) {
-        return draw.offset.x * (corners[1].*axis - corners[0].*axis) +
-               draw.offset.y * (corners[3].*axis - corners[0].*axis);
+    DeformationUniform result{1 / width, 1 / height, -uv.x / width, -uv.y / height};
+    const auto edge = [&](std::size_t to) {
+        return std::array{corners[to].x - corners[0].x, corners[to].y - corners[0].y, 0.f};
     };
-    result[4] = along(&QuadVertex::x);
-    result[5] = along(&QuadVertex::y);
-    std::ranges::copy(draw.lever, result.begin() + 8);
-    result[12 + static_cast<std::size_t>(draw.channel)] = 1;
+    pack_deformation_draw(draw, edge(1), edge(3), result);
     return result;
 }
 
@@ -618,8 +614,13 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                         diagnostic.message.c_str());
             if (!bound || !bound.value().ok || !bound.value().pipeline_state)
                 return false;
-            prepared.bind();
+            constexpr auto cull = BGFX_STATE_CULL_CW | BGFX_STATE_CULL_CCW;
             auto state = *bound.value().pipeline_state;
+            // The hull shows only its back, a single-sided surface only its front.
+            if (world.mirrored_front && (outline || (state & cull)) &&
+                *world.mirrored_front == outline)
+                return true;
+            prepared.bind();
             if (state & BGFX_STATE_BLEND_MASK)
                 state = (state & ~BGFX_STATE_BLEND_MASK) | stage_blend_state(command.blend_mode);
             if (pipeline.transparent_with_z_write)
@@ -627,10 +628,12 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
             if (outline) {
                 // The hull belongs to the drawable, so it combines the same way.
                 state = (state & ~BGFX_STATE_BLEND_MASK) | stage_blend_state(command.blend_mode);
-                state &= ~(BGFX_STATE_CULL_CW | BGFX_STATE_CULL_CCW);
+                state &= ~cull;
                 state |= core::model_transform_mirrored(command.world) ? BGFX_STATE_CULL_CW
                                                                        : BGFX_STATE_CULL_CCW;
             }
+            if (world.mirrored_front)
+                state &= ~cull;
             auto program = outline ? m_mtoon_outline_program : bound.value().program.idx;
             if (command.deformation) {
                 auto resolved = resolve_material_shader_program(
@@ -791,10 +794,11 @@ const EffectRejection* GeometrySubmission::reject_deformation(const QuadCommand&
     return nullptr;
 }
 
-void GeometrySubmission::set_deformation(const std::array<float, 16>& values,
+void GeometrySubmission::set_deformation(const DeformationUniform& values,
                                          bgfx::TextureHandle weights) const
 {
-    bgfx::setUniform(bgfx::UniformHandle{m_deformation_uniform}, values.data(), 4);
+    bgfx::setUniform(bgfx::UniformHandle{m_deformation_uniform}, values.data(),
+                     deformation_uniform_count);
     if (bgfx::isValid(weights))
         bgfx::setTexture(canvas_deform_weights_stage, bgfx::UniformHandle{m_deformation_sampler},
                          weights, bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
@@ -918,7 +922,8 @@ bool GeometrySubmission::shadow_ready() const noexcept
            });
 }
 
-bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMeshCommand& command)
+bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMeshCommand& command,
+                                              const core::CameraMatrices& light)
 {
     if (!command.shadows.cast || command.transparent || command.text || command.hotspot_overlay)
         return true;
@@ -992,6 +997,11 @@ bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMes
             if (!bound || !bound.value().ok)
                 return false;
         }
+    }
+    if (const auto front = mirrored_plane_front(command, light); front && !double_sided) {
+        if (!*front)
+            return true;
+        double_sided = true;
     }
     if (!shadow_ready())
         return false;
@@ -1735,7 +1745,8 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_masked_world_mesh_program = shader_loader.load_program(SystemShader::MaskedWorldMesh).idx;
     m_visual_mask_uniform = bgfx::createUniform("u_visualMask", bgfx::UniformType::Vec4, 5).idx;
     m_visual_mask_sampler = bgfx::createUniform("s_visualMask", bgfx::UniformType::Sampler).idx;
-    m_deformation_uniform = bgfx::createUniform("u_deform", bgfx::UniformType::Vec4, 4).idx;
+    m_deformation_uniform =
+        bgfx::createUniform("u_deform", bgfx::UniformType::Vec4, deformation_uniform_count).idx;
     m_deformation_sampler = bgfx::createUniform("s_deformWeights", bgfx::UniformType::Sampler).idx;
     m_deformation_grid_uniform = bgfx::createUniform("u_deformGrid", bgfx::UniformType::Vec4).idx;
     m_color_grade_uniform = bgfx::createUniform("u_colorGrade", bgfx::UniformType::Vec4, 6).idx;
@@ -2132,7 +2143,8 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
             else {
                 auto& binding = prepared->renderer_uniforms.emplace_back(
                     PreparedMaterialBindings::RendererUniform{
-                        .handle = bgfx::UniformHandle{m_deformation_uniform}, .count = 4});
+                        .handle = bgfx::UniformHandle{m_deformation_uniform},
+                        .count = deformation_uniform_count});
                 std::ranges::copy(values, binding.value.begin());
                 if (bgfx::isValid(weights))
                     prepared->samplers.push_back(

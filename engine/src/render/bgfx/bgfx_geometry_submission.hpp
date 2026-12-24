@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/renderer.hpp"
+#include "render/bgfx/bgfx_material_binder.hpp"
 #include <bgfx/bgfx.h>
 #include <set>
 
@@ -112,7 +113,8 @@ public:
     [[nodiscard]] const EffectRejection* reject_world_draw(const WorldMeshCommand&) const;
     [[nodiscard]] bool accepts_fragment_effects(const MaterialId&, bool world) const;
     bool shadow_ready() const noexcept;
-    bool submit_shadow_caster(std::uint16_t view, const WorldMeshCommand&);
+    bool submit_shadow_caster(std::uint16_t view, const WorldMeshCommand&,
+                              const core::CameraMatrices& light);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     [[nodiscard]] bool editor_outline_ready() const noexcept;
     bool submit_editor_outline_depth(std::uint16_t view, const WorldMeshCommand&);
@@ -178,7 +180,7 @@ private:
                                            std::uint16_t view) const;
     // False when the mask image is not resident; the draw must then be dropped.
     [[nodiscard]] bool set_visual_mask(const VisualMaskDraw&, Rect uv) const;
-    void set_deformation(const std::array<float, 16>& values, bgfx::TextureHandle weights) const;
+    void set_deformation(const DeformationUniform& values, bgfx::TextureHandle weights) const;
     // Binds what every deformed World vertex program reads. Never pair it with `bind_model_skin`.
     // `samples_surface` when the vertices carry surface-oriented UVs.
     [[nodiscard]] bool set_world_deformation(const WorldMeshCommand&, bool samples_surface) const;

@@ -245,7 +245,8 @@ Node's [grid mesh](#grid-mesh), so a `gridMesh` is required (`spatial.deformatio
 target is the grid's target: a Canvas Visual, the finished image of a flattened group, or a World
 `plane` Mesh. Boxes, World Visuals, Models and Layout Surfaces cannot deform.
 
-`sway` is the only behavior. It swings the drawable along one direction and grows away from an anchor:
+`sway` swings the drawable along one direction and grows away from an anchor. For the other behavior,
+see [Weighted transform](#weighted-transform).
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -277,17 +278,50 @@ target is the grid's target: a Canvas Visual, the finished image of a flattened 
 - Direct Visuals need no extra surface. Enclosing groups make room for the full movement; explicit
   `flattenBounds` still cut.
 
+### Weighted transform
+
+`weightedTransform` moves up to four parts of one drawing on their own, such as a brow, a cheek, a lip
+and a jaw. The influence image is required (`spatial.deformation_requires_influence`), and its channels
+`r`, `g`, `b` and `a` are the weights of the slots of the same name:
+
+```yaml
+deformation:
+  kind: weightedTransform
+  influence: { image: face-weights }
+  r: { pivot: [0.3, 0.2], rotation: 8 }
+  g: { translation: [0, 6], scale: [1, 1.1] }
+```
+
+| Slot field | Default | Meaning |
+| --- | --- | --- |
+| `pivot` | `[0.5, 0.5]` | Fixed point, from top left `[0, 0]` to bottom right `[1, 1]`. May lie outside, from -16 to 16 |
+| `translation` | `[0, 0]` | Movement in Node-local units: y down on Canvas, y up in World3D |
+| `scale` | `[1, 1]` | From -1024 to 1024. A negative value mirrors |
+| `rotation` | `0` | Degrees, in the direction the Node itself turns |
+
+- Each slot scales, then turns, then moves. It always starts from the undeformed point, so slots never
+  build on each other and their order does not matter.
+- The movements are blended by weight. Below a sum of one, the rest of the weight keeps the point at
+  home. Above one, the weights are divided by their sum. A point without weight stays still.
+- Only slots that are present count. An image without an alpha channel reads as full alpha, which is
+  harmless unless there is an `a` slot. An empty slot (`b: {}`) does count, and holds its area still.
+- It has no movement of its own, so it takes no `clock`, and `influence` takes no `channel`. Animate the
+  slot parameters instead.
+- The drawing stays in its plane. A mirrored slot on a lit World plane keeps facing the same way, and
+  its normal map is mirrored with it.
+- Everything else listed for `sway` applies: grid, bounds, Materials, shadows, outlines and picking.
+
 ### Attachment parameters
 
 Number and vector settings that may change at runtime are declared once, in the contract's
 `parameters.descriptors`: attachment, behavior, path inside the attachment, type, unit, range, default
 and permitted writers. An address is attachment, behavior, an optional influence channel, and
 parameter. The Inspector, both validators, the decoder and Save Contract defaults all read these
-descriptors. The blur radius, the mask's offset, scale, rotation, cutoff and feather, and every sway
-number, use them.
+descriptors. The blur radius, the mask's offset, scale, rotation, cutoff and feather, every sway
+number, and every weighted transform slot number use them.
 
 Run-time writers all name a parameter by its canonical path, which joins the address parts with dots:
-`compositing.blurRadius`, `compositing.mask.cutoff`, `deformation.sway.amplitude`. Vectors are `[x, y]`,
+`compositing.blurRadius`, `compositing.mask.cutoff`, `deformation.sway.amplitude`, `deformation.weightedTransform.r.rotation`. Vectors are `[x, y]`,
 or `{x=, y=}` in Lua.
 
 - **Composition binding:** the path is the binding target. Each occurrence gets its own value.
@@ -295,7 +329,8 @@ or `{x=, y=}` in Lua.
 - **Scene and Lua:** `set-stage-parameters` and `noveltea.stages.set_parameters` merge a sparse patch
   into the saved override. An empty patch clears it. Zero is a value, not an absence.
 
-A Node must already carry the setting: a mask for `mask.*`, sway for `sway.*`, `flatten` for blur.
+A Node must already carry the setting: a mask for `mask.*`, sway for `sway.*`, the
+same slot for `weightedTransform.*`, `flatten` for blur.
 Anything else is refused before publication, as is a value outside its range. Values apply in this
 order: authored or bound, saved override, replacing tracks, finite operations, additive tracks. Blends
 may leave the range on the way; the result is clamped back into it. A committing operation saves the

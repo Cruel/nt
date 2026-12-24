@@ -297,6 +297,11 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
           "[compositing][deformation][save]")
 {
     const auto project = load_fixture("minimal.json", [](jsoncons::json& document) {
+        document["resources"]["assets"].push_back(noveltea::core::json_access::parse(R"({
+            "aliases":[],"id":"weights","kind":"image","path":"assets/images/weights.png",
+            "sampling":"linear","width":4,"height":4
+        })")
+                                                      .value());
         document["stages"].push_back(noveltea::core::json_access::parse(R"({
             "id":"effect-stage","space":"canvas-2d","nodes":[
                 {"id":"group","flatten":true,
@@ -304,6 +309,12 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
                  "gridMesh":{"columns":4,"rows":4},
                  "compositing":{"blurRadius":8},
                  "deformation":{"kind":"sway","amplitude":5}},
+                {"id":"jaw","flatten":true,
+                 "flattenBounds":{"x":0,"y":0,"width":10,"height":10},
+                 "gridMesh":{"columns":4,"rows":4},
+                 "deformation":{"kind":"weightedTransform",
+                                "influence":{"image":{"kind":"asset","id":"weights"}},
+                                "r":{"rotation":3},"g":{"pivot":[0,1]}}},
                 {"id":"plain"}
             ]
         })")
@@ -327,6 +338,19 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
     CHECK_FALSE(state.set_stage_node_parameters(project, key, {{"compositing.mask.cutoff", .5}}));
     CHECK_FALSE(state.set_stage_node_parameters(project, plain, {{"compositing.blurRadius", 1.}}));
     const auto expected = state.stage_parameter_state().at(key);
+    // Two slots keep their own values. The slots that the Node lacks take none.
+    const StageNodeKey jaw{mount, {{}, {id<StageNodeId>("jaw")}}};
+    REQUIRE(state.set_stage_node_parameters(
+        project, jaw,
+        {{"deformation.weightedTransform.r.rotation", 0.},
+         {"deformation.weightedTransform.g.rotation", 20.},
+         {"deformation.weightedTransform.g.scale", std::array<double, 2>{-1, 1}}}));
+    CHECK_FALSE(state.set_stage_node_parameters(
+        project, jaw, {{"deformation.weightedTransform.b.rotation", 1.}}));
+    CHECK_FALSE(state.set_stage_node_parameters(project, jaw,
+                                                {{"deformation.weightedTransform.rotation", 1.}}));
+    const auto expected_jaw = state.stage_parameter_state().at(jaw);
+    CHECK(expected_jaw.size() == 3);
     CHECK(expected.size() == 3);
 
     auto snapshot = make_save_state(project, state);
@@ -334,7 +358,11 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
     auto encoded = encode_save_state(project, snapshot.value());
     REQUIRE(encoded);
     const auto& records = encoded.value()["presentation"]["stageNodes"];
-    REQUIRE(records.size() == 1);
+    REQUIRE(records.size() == 2);
+    CHECK(records[1]["deformation"] == json_access::parse(R"({"weightedTransform.g.rotation":20,)"
+                                                          R"("weightedTransform.g.scale":[-1,1],)"
+                                                          R"("weightedTransform.r.rotation":0})")
+                                           .value());
     CHECK(records[0]["compositing"] == json_access::parse(R"({"blurRadius":0})").value());
     CHECK(records[0]["deformation"] ==
           json_access::parse(R"({"sway.amplitude":0,"sway.anchor":[0.5,1]})").value());
@@ -344,8 +372,9 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
     REQUIRE(decoded);
     auto restored = test_support::restore_session(project, decoded.value());
     REQUIRE(restored);
-    REQUIRE(restored.value().stage_parameter_state().size() == 1);
+    REQUIRE(restored.value().stage_parameter_state().size() == 2);
     CHECK(restored.value().stage_parameter_state().begin()->second == expected);
+    CHECK(restored.value().stage_parameter_state().rbegin()->second == expected_jaw);
 
     const auto rejected = [&](const char* member, const char* patch) {
         auto changed = encoded.value();
@@ -362,11 +391,14 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
     CHECK(rejected("compositing", R"({"mask.cutoff":0.5})"));
     CHECK(rejected("deformation", R"({"sway.anchor":1})"));
     CHECK(rejected("deformation", R"({"speed":1})"));
+    CHECK(rejected("deformation", R"({"weightedTransform.r.rotation":1})"));
+    CHECK(rejected("deformation", R"({"weightedTransform.x.rotation":1})"));
     auto moved = encoded.value();
     moved["presentation"]["stageNodes"][0]["address"]["terminal"] =
         jsoncons::json::array({"plain"});
     CHECK_FALSE(decode_save_state(project, moved, "ineligible-parameters.json"));
     REQUIRE(state.set_stage_node_parameters(project, key, {}));
+    REQUIRE(state.set_stage_node_parameters(project, jaw, {}));
     CHECK(state.stage_parameter_state().empty());
 }
 

@@ -224,6 +224,55 @@ TEST_CASE("Composition Light bindings are occurrence-local and kind-checked",
     CHECK_FALSE(occurrences.recompose(definitions, {mount}));
 }
 
+TEST_CASE("Composition inputs articulate the slots of each occurrence on their own",
+          "[composition][deformation]")
+{
+    SpatialDefinitions definitions;
+    const auto component = id<CompositionId>("face");
+    WeightedTransformDeformation slots;
+    slots.slots[0].emplace();
+    slots.slots[1].emplace().rotation = 4;
+    StageNode leaf{.id = id<StageNodeId>("layer"), .grid_mesh = GridMesh{4, 4}};
+    leaf.attachments.emplace_back(
+        Visual{.source = compiled::BackgroundColorSource{"#ffffff"}, .bounds = Rect{0, 0, 9, 9}});
+    leaf.attachments.emplace_back(
+        Deformation{.behavior = slots, .influence = DeformationInfluence{id<AssetId>("weights")}});
+    leaf.bindings = {{"deformation.weightedTransform.r.rotation", "brow"},
+                     {"deformation.weightedTransform.g.translation", "jaw"}};
+    Composition composition{component, {leaf}};
+    composition.contract.inputs.emplace("brow",
+                                        CompositionInput{{CompositionInputKind::Number}, 0.});
+    composition.contract.inputs.emplace("jaw",
+                                        CompositionInput{{CompositionInputKind::Vec2}, Vec2{1, 2}});
+    definitions.compositions.emplace(component, composition);
+    StageNode first{.id = id<StageNodeId>("first"), .composition = component};
+    first.inputs.emplace("brow", 12.);
+    StageNode second{.id = id<StageNodeId>("second"), .composition = component};
+    second.inputs.emplace("jaw", Vec2{0, 7});
+    const auto stage = id<StageId>("stage");
+    definitions.stages.emplace(stage, Stage{stage, StageSpace::Canvas2D, {first, second}, {}});
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           stage};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto& nodes = occurrences.snapshot().stages.front().nodes;
+    REQUIRE(nodes.size() == 4);
+    const auto slot = [&](std::size_t node, std::size_t index) {
+        return *std::get<WeightedTransformDeformation>(
+                    stage_deformation(nodes[node].attachments)->behavior)
+                    .slots[index];
+    };
+    CHECK(slot(1, 0) == WeightedTransformSlot{.rotation = 12});
+    CHECK(slot(1, 1) == WeightedTransformSlot{.translation = {1, 2}, .rotation = 4});
+    CHECK(slot(3, 0) == WeightedTransformSlot{});
+    CHECK(slot(3, 1) == WeightedTransformSlot{.translation = {0, 7}, .rotation = 4});
+
+    definitions.compositions.at(component).nodes.front().bindings = {
+        {"deformation.weightedTransform.b.rotation", "brow"}};
+    CHECK_FALSE(occurrences.recompose(definitions, {mount}));
+}
+
 TEST_CASE("Composition Stage parameter bindings are occurrence-local and descriptor-checked",
           "[composition][compositing]")
 {
