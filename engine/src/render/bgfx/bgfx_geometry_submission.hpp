@@ -164,9 +164,6 @@ private:
                         bool require_complete, bool explicit_clip,
                         std::optional<StageTextRasterTarget> target = std::nullopt,
                         std::optional<QuadClipMap> clip_map = std::nullopt);
-    bool submit_quad(const QuadCommand&, std::uint16_t view, float opacity,
-                     std::optional<RasterScissor> clip, bool require_complete, bool explicit_clip,
-                     std::optional<StageTextRasterTarget> target);
     // Binds a live mask to its texture for `view`. False when it cannot be sampled there; the
     // draw must then be dropped.
     [[nodiscard]] bool resolve_visual_mask(std::optional<VisualMaskDraw>&,
