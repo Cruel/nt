@@ -234,7 +234,7 @@ TEST_CASE("Composition inputs articulate the slots of each occurrence on their o
     slots.slots[1].emplace().rotation = 4;
     StageNode leaf{.id = id<StageNodeId>("layer"), .grid_mesh = GridMesh{4, 4}};
     leaf.attachments.emplace_back(
-        Visual{.source = compiled::BackgroundColorSource{"#ffffff"}, .bounds = Rect{0, 0, 9, 9}});
+        Visual{.source = std::nullopt, .color = Color{1, 1, 1, 1}, .bounds = Rect{0, 0, 9, 9}});
     leaf.attachments.emplace_back(
         Deformation{.behavior = slots, .influence = DeformationInfluence{id<AssetId>("weights")}});
     leaf.bindings = {{"deformation.weightedTransform.r.rotation", "brow"},
