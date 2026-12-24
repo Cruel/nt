@@ -335,6 +335,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/platform/input_event.hpp
     engine/include/noveltea/platform/window_event.hpp
     engine/include/noveltea/preview_bridge.hpp
+    engine/include/noveltea/render/grid_geometry.hpp
     engine/include/noveltea/render/quad_batch.hpp
     engine/include/noveltea/render/editor_gizmo.hpp
     engine/include/noveltea/render/stage_surface_pass.hpp

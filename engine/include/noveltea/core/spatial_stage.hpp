@@ -609,10 +609,10 @@ input_region_highlight_owner(const InputRegion& region,
 [[nodiscard]] std::optional<compiled::Visual>
 input_region_highlight_source(const StageAttachment& attachment);
 
-struct CanvasGridMesh {
+struct GridMesh {
     std::uint16_t columns = 1;
     std::uint16_t rows = 1;
-    bool operator==(const CanvasGridMesh&) const = default;
+    bool operator==(const GridMesh&) const = default;
 };
 
 struct StageNodeMotionBinding {
@@ -638,7 +638,7 @@ struct StageNode {
     bool visible = true;
     std::optional<Rect> canvas_bounds = std::nullopt;
     bool flatten = false;
-    std::optional<CanvasGridMesh> grid_mesh = std::nullopt;
+    std::optional<GridMesh> grid_mesh = std::nullopt;
     std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
     std::optional<MotionTrack> ambient_motion = std::nullopt;
     CompositionInputs inputs = {};
@@ -798,7 +798,7 @@ struct MountedStageNode {
     bool visible = true;
     std::optional<Rect> canvas_bounds = std::nullopt;
     bool flatten = false;
-    std::optional<CanvasGridMesh> grid_mesh = std::nullopt;
+    std::optional<GridMesh> grid_mesh = std::nullopt;
     std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
     std::optional<MotionTrack> ambient_motion = std::nullopt;
     std::optional<CompositionId> composition = std::nullopt;
@@ -1023,6 +1023,7 @@ struct CanvasSpriteDraw {
     std::optional<StageText> text = std::nullopt;
     bool text_culled = false;
     StageBlendMode blend_mode = stage_node_registry::default_blend_mode;
+    std::optional<GridMesh> grid_mesh = std::nullopt;
 };
 
 struct CanvasInputTarget {
@@ -1312,6 +1313,7 @@ struct WorldDraw {
     bool text_culled = false;
     WorldShadowParticipation shadows = {};
     StageBlendMode blend_mode = stage_node_registry::default_blend_mode;
+    std::optional<GridMesh> grid_mesh = std::nullopt;
 };
 
 struct WorldInputTarget {

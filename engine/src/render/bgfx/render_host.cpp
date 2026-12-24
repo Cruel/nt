@@ -227,6 +227,51 @@ std::optional<DirectCanvasArena::Slice> DirectCanvasArena::take(std::uint32_t qu
     return std::nullopt;
 }
 
+bool DirectGridArena::reserve(std::span<const GridSize> grids, const bgfx::VertexLayout& layout)
+{
+    std::vector<GridSize> budget;
+    for (const auto& slice : m_slices)
+        budget.push_back(slice.size);
+    const auto reserved = budget.size();
+    cover_grids(budget, grids);
+    const auto missing = std::span(budget).subspan(reserved);
+    if (missing.empty())
+        return true;
+    std::uint64_t vertices = 0, indices = 0;
+    for (const auto& grid : missing) {
+        const auto demand = grid_demand(grid);
+        if (!demand)
+            return false;
+        vertices += demand->vertices;
+        indices += demand->indices;
+    }
+    if (vertices > UINT32_MAX || indices > UINT32_MAX ||
+        bgfx::getAvailTransientVertexBuffer(static_cast<std::uint32_t>(vertices), layout) <
+            vertices ||
+        bgfx::getAvailTransientIndexBuffer(static_cast<std::uint32_t>(indices)) < indices)
+        return false;
+    for (const auto& grid : missing) {
+        const auto demand = *grid_demand(grid);
+        Slice slice{.size = grid, .vertices = {}, .indices = {}};
+        if (!RenderPassContext::allocate_transient(layout, demand.vertices, demand.indices,
+                                                   slice.vertices, slice.indices))
+            return false;
+        m_slices.push_back(slice);
+    }
+    return true;
+}
+
+const DirectGridArena::Slice* DirectGridArena::take(GridSize size)
+{
+    const auto found = std::ranges::find_if(
+        m_slices, [&](const auto& slice) { return !slice.used && slice.size == size; });
+    if (found == m_slices.end())
+        return nullptr;
+    found->used = true;
+    m_taken.push_back(static_cast<std::size_t>(found - m_slices.begin()));
+    return &*found;
+}
+
 void RenderPassContext::set_camera(const core::CameraMatrices& camera) const
 {
     const auto* caps = bgfx::getCaps();
@@ -1001,6 +1046,7 @@ void RenderHost::reset(bool vsync, IntegerSize size, void* native_window)
 std::uint32_t RenderHost::frame()
 {
     direct_canvas.reset();
+    direct_grids.reset();
     direct_stage_text.reset();
     m_bgfx_frame = bgfx::frame();
     std::erase_if(m_idle_stage_surfaces, [&](const auto& item) {

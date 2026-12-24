@@ -13,6 +13,9 @@ class RenderHost;
 morph_model_vertices(const core::PreparedModelPrimitive&,
                      const std::map<std::uint32_t, float>& weights);
 
+// Shared by admission and submission. Invalid grids have no demand.
+[[nodiscard]] std::optional<GeometryDemand> world_mesh_demand(const WorldMeshCommand&);
+
 // Indexed World geometry owns its vertex format, index generation and depth/blend state.
 bool submit_indexed_world_mesh(RenderHost&, bgfx::ViewId, const WorldMeshCommand&,
                                std::uint16_t mesh_program, std::uint16_t surface_program,

@@ -23,6 +23,7 @@
 
 #include <bgfx/bgfx.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <noveltea/core/json_access.hpp>
 
 #include <algorithm>
@@ -201,7 +202,7 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
         nested.children.push_back(std::move(sprite));
         StageNode group{.id = StageNodeId::create("group").value()};
         group.flatten = true;
-        group.grid_mesh = CanvasGridMesh{4, 3};
+        group.grid_mesh = GridMesh{4, 3};
         group.children.push_back(std::move(nested));
         upper.nodes.back() = std::move(group);
     }
@@ -344,7 +345,7 @@ TEST_CASE("Canvas Stage outputs retain painter order, clip and quad merging", "[
                 if (fail_material)
                     invalid.material = noveltea::MaterialId("missing-material");
                 else
-                    invalid.grid = std::array<std::uint16_t, 2>{0, 1};
+                    invalid.video_alpha_required = true;
                 std::get<QuadBatch>(composed.passes.back().content).draw(std::move(invalid));
                 REQUIRE(fixture.renderer.validate_stage_surface_passes(composed.passes));
                 return fixture.renderer.draw_stage_surface_passes(composed.passes, {}, true);
@@ -1872,6 +1873,23 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     {
         authored_material = mirrored = true;
     }
+    std::optional<GridSize> plane_grid;
+    SECTION("subdivided planes keep depth order, color and blending") { plane_grid = {16, 9}; }
+    SECTION("subdivided Engine3D plane preserves lighting")
+    {
+        authored_material = true;
+        plane_grid = {254, 254};
+    }
+    SECTION("subdivided mirrored Engine3D plane preserves outward lighting")
+    {
+        authored_material = mirrored = true;
+        plane_grid = {255, 254};
+    }
+    SECTION("subdivided plane still receives a directional shadow")
+    {
+        authored_material = directional = shadow = true;
+        plane_grid = {16, 9};
+    }
     const auto camera = camera_matrices(projection, identity_matrix, viewport);
     REQUIRE(camera);
     const auto at = [](float z) {
@@ -2131,6 +2149,9 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
     }
     const auto color_only = fixture.renderer.allocate_stage_surface(viewport);
     REQUIRE(color_only);
+    if (plane_grid)
+        for (auto& command : mesh.commands)
+            command.grid = plane_grid;
     StageSurfacePass pass{color_only.value(), viewport, mesh};
     CHECK_FALSE(fixture.renderer.validate_stage_surface_passes(std::span(&pass, 1)));
     const auto depth = fixture.renderer.allocate_stage_surface(viewport, true);
@@ -2314,6 +2335,200 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
 }
 
 #if NOVELTEA_ENABLE_MODEL_VRM
+TEST_CASE("Grid meshes match ordinary Canvas and World draws up to the 16-bit limit",
+          "[gpu][spatial][grid-mesh]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    constexpr std::uint16_t size = 128;
+    const Rect viewport{0, 0, size, size};
+    DebugCompositionFixture fixture;
+    REQUIRE(fixture.platform.initialize(
+        {.title = "Grid mesh", .width = size, .height = size, .vsync = false}));
+    fixture.assets.mount_directory("system",
+                                   std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    const auto handles = fixture.platform.native_window_handles();
+    const auto presentation = make_presentation_metrics(fixture.platform.surface(),
+                                                        {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    REQUIRE(fixture.renderer.initialize({.native_display = handles.display,
+                                         .native_window = handles.window,
+                                         .native_window_type = handles.type,
+                                         .presentation = presentation.value(),
+                                         .vsync = false,
+                                         .assets = &fixture.assets}));
+    fixture.color =
+        bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    fixture.readback = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                             BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    fixture.framebuffer = bgfx::createFrameBuffer(1, &fixture.color, false);
+    REQUIRE(bgfx::isValid(fixture.framebuffer));
+    // Four distinct texels expose any swapped, mirrored or uncropped UV.
+    const std::uint32_t texels[]{0xff0000ff, 0xff00ff00, 0xffff0000, 0xffffffff};
+    fixture.sprite_texture =
+        bgfx::createTexture2D(2, 2, false, 1, bgfx::TextureFormat::RGBA8, BGFX_SAMPLER_POINT,
+                              bgfx::copy(texels, sizeof(texels)));
+    REQUIRE(bgfx::isValid(fixture.sprite_texture));
+    auto depth = fixture.renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(depth);
+
+    const auto capture = [&](const auto& draw) {
+        fixture.renderer.begin_frame();
+        bgfx::setViewFrameBuffer(ViewWorldTargetContent, fixture.framebuffer);
+        bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x000000ff);
+        draw();
+        fixture.renderer.end_frame();
+        bgfx::TextureRegion dst, src;
+        dst.init(fixture.readback, 0, 0, size, size);
+        src.init(fixture.color, 0, 0, size, size);
+        bgfx::blit(0, dst, src);
+        std::vector<std::array<std::uint8_t, 4>> pixels(size * size);
+        const auto ready = bgfx::read(dst, pixels.data());
+        for (unsigned frame = 0; frame < 16 && fixture.renderer.last_submitted_bgfx_frame() < ready;
+             ++frame)
+            fixture.renderer.end_frame();
+        REQUIRE(fixture.renderer.last_submitted_bgfx_frame() >= ready);
+        return pixels;
+    };
+    const auto same = [](const auto& a, const auto& b) {
+        // Independently interpolated edges may round one texel boundary differently.
+        std::size_t different = 0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            for (std::size_t channel = 0; channel < 4; ++channel)
+                if (std::abs(int(a[i][channel]) - int(b[i][channel])) > 1) {
+                    ++different;
+                    break;
+                }
+        return different <= 2 * size;
+    };
+    const std::array<std::uint8_t, 4> black{0, 0, 0, 255};
+    // Render-target readback keeps the device's own row order.
+    const std::size_t corner =
+        bgfx::getCaps()->originBottomLeft ? size - 1u : std::size_t{size} * size - 1;
+
+    QuadCommand artwork{.rect = viewport, .uv = {.25f, .25f, .5f, .5f}};
+    artwork.texture = Texture{fixture.sprite_texture.idx};
+    artwork.texture_sampler = MaterialTextureSampler::ClampNearest;
+    const auto screen = [&](const QuadCommand& command) {
+        return capture([&] {
+            QuadBatch batch;
+            batch.draw(command);
+            const QuadBatch* batches[]{&batch};
+            REQUIRE(fixture.renderer.admit_direct_canvas(batches, 1));
+            auto prepared = fixture.renderer.prepare_direct_canvas(batches);
+            REQUIRE(prepared);
+            fixture.renderer.draw_direct_canvas(*prepared.value().front(), viewport,
+                                                WorldCompositionPass::Ordinary);
+        });
+    };
+
+    SECTION("direct Canvas Visual")
+    {
+        const auto ordinary = screen(artwork);
+        REQUIRE(ordinary[corner] == std::array<std::uint8_t, 4>{255, 255, 255, 255});
+        for (const auto grid : {GridSize{1, 1}, GridSize{7, 3}, GridSize{254, 254},
+                                GridSize{255, 254}, GridSize{254, 255}}) {
+            CAPTURE(grid[0], grid[1]);
+            auto subdivided = artwork;
+            subdivided.grid = grid;
+            const auto pixels = screen(subdivided);
+            // Only the last two triangles cover the bottom-right pixel.
+            CHECK(pixels[corner] == ordinary[corner]);
+            CHECK(std::ranges::find(pixels, black) == pixels.end());
+            CHECK(same(pixels, ordinary));
+        }
+    }
+    SECTION("direct Canvas refuses invalid and oversized demand without consuming geometry")
+    {
+        fixture.renderer.begin_frame();
+        const auto layout = engine_3d_vertex_layout();
+        QuadBatch committed;
+        committed.draw(artwork);
+        const QuadBatch* committed_batches[]{&committed};
+        REQUIRE(fixture.renderer.admit_direct_canvas(committed_batches, 8));
+        const auto capacity = bgfx::getAvailTransientVertexBuffer(UINT32_MAX / 128, layout);
+        auto subdivided = artwork;
+        subdivided.grid = {255, 255};
+        QuadBatch invalid;
+        invalid.draw(subdivided);
+        const QuadBatch* invalid_batches[]{&invalid};
+        auto result = fixture.renderer.admit_direct_canvas(invalid_batches, 1);
+        REQUIRE_FALSE(result);
+        CHECK(result.error().front().code == "stage.direct_canvas_geometry_invalid");
+        const std::vector<GridSize> exhausting(8, GridSize{254, 254});
+        result = fixture.renderer.admit_direct_canvas(committed_batches, 1, nullptr, 0, exhausting);
+        REQUIRE_FALSE(result);
+        CHECK(result.error().front().code == "stage.transient_capacity");
+        CHECK(bgfx::getAvailTransientVertexBuffer(UINT32_MAX / 128, layout) == capacity);
+        CHECK(fixture.renderer.prepare_direct_canvas(committed_batches));
+        fixture.renderer.end_frame();
+    }
+    SECTION("World plane")
+    {
+        const auto camera = camera_matrices(Perspective3D{60, .1f, 100}, identity_matrix, viewport);
+        REQUIRE(camera);
+        WorldMeshCommand plane{.shape = Rect{-1, -1, 2, 2},
+                               .uv = {.25f, .25f, .5f, .5f},
+                               .texture = Texture{fixture.sprite_texture.idx},
+                               .texture_sampler = MaterialTextureSampler::ClampNearest,
+                               .surface_source = std::nullopt};
+        plane.world[14] = -1.5f;
+        plane.primitive_mesh = true;
+        const bool mirrored = GENERATE(false, true);
+        if (mirrored)
+            plane.world[0] = -1;
+        QuadBatch composite;
+        composite.draw({.rect = viewport, .surface_source = depth.value()->surface});
+        const auto world = [&](const WorldMeshCommand& command) {
+            return capture([&] {
+                WorldMeshBatch mesh{*camera, {command}};
+                StageSurfacePass pass{depth.value(), viewport, mesh};
+                REQUIRE(fixture.renderer.draw_stage_surface_passes(std::span(&pass, 1)));
+                fixture.renderer.draw_stage_canvas(composite, viewport,
+                                                   WorldCompositionPass::Ordinary);
+            });
+        };
+        const auto ordinary = world(plane);
+        REQUIRE(ordinary[corner] != black);
+        auto subdivided = plane;
+        subdivided.grid = {255, 254};
+        const auto pixels = world(subdivided);
+        CHECK(pixels[corner] == ordinary[corner]);
+        CHECK(same(pixels, ordinary));
+
+        const auto refuse = [&](std::vector<WorldMeshCommand> commands, std::string_view code) {
+            fixture.renderer.begin_frame();
+            const auto capacity =
+                bgfx::getAvailTransientVertexBuffer(UINT32_MAX / 128, engine_3d_vertex_layout());
+            // Preflight reuses an already drawn target, so offer a new candidate.
+            auto candidate = fixture.renderer.allocate_stage_surface(viewport, true);
+            REQUIRE(candidate);
+            StageSurfacePass pass{candidate.value(), viewport,
+                                  WorldMeshBatch{*camera, std::move(commands)}};
+            const auto result =
+                fixture.renderer.draw_stage_surface_passes(std::span(&pass, 1), {}, true);
+            REQUIRE_FALSE(result);
+            CHECK(result.error().front().code == code);
+            CHECK(bgfx::getAvailTransientVertexBuffer(UINT32_MAX / 128,
+                                                      engine_3d_vertex_layout()) == capacity);
+            fixture.renderer.end_frame();
+        };
+        refuse(std::vector(8, subdivided), "stage.transient_capacity");
+        subdivided.grid = {255, 255};
+        refuse({subdivided}, "stage.grid_mesh_invalid");
+        // The refused candidates left the committed image in place.
+        const auto retained = capture([&] {
+            subdivided.grid = {255, 255};
+            StageSurfacePass pass{depth.value(), viewport, WorldMeshBatch{*camera, {subdivided}}};
+            REQUIRE(fixture.renderer.draw_stage_surface_passes(std::span(&pass, 1)));
+            CHECK(fixture.renderer.retained_stage_sample());
+            fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        });
+        CHECK(same(retained, ordinary));
+    }
+}
+
 TEST_CASE("MToon hull uses the surface deformation and submits only when enabled",
           "[gpu][spatial][model-render][mtoon]")
 {

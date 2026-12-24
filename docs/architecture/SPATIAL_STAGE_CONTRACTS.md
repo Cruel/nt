@@ -124,8 +124,8 @@ Shading and material rules are in [ADR 0015](../adr/0015-world3d-lighting-materi
 
 ## Flattened groups
 
-A Canvas Node with `flatten` draws its children into one image. It may add a grid mesh (at most 65,536
-vertices) and one Material for the whole group. World Nodes cannot flatten.
+A Canvas Node with `flatten` draws its children into one image. It may add one Material for the whole
+group. World Nodes cannot flatten.
 
 ## Compositing
 
@@ -145,6 +145,24 @@ vertices) and one Material for the whole group. World Nodes cannot flatten.
 Eligibility and the mode list come from `engine/contracts/stage-node-attachments.json`. Masks, blur,
 grading and deformation are planned in
 [Compositing and grid deformation](../rendering/plans/COMPOSITING_AND_GRID_DEFORMATION.md).
+
+## Grid mesh
+
+The single `gridMesh` field subdivides what a Node draws, without changing how it looks:
+
+- **Canvas Visual:** the artwork itself. No isolation or extra surface.
+- **Canvas Node with `flatten`:** the group's result, even when the Node also has a Visual.
+- **World plane:** a `plane` Mesh, with or without a Material or Layout panel.
+
+Nothing else may have one. The hosts, limits and suggested sizes are in
+`engine/contracts/stage-node-attachments.json`. Each axis takes 1 to 255 cells, and
+`(columns + 1) × (rows + 1)` may not pass 65,535, because indices are 16-bit and WebGL2 reserves
+`0xffff`. So 255 × 254 fits and 255 × 255 does not.
+
+Grid coordinates cover the whole drawable and ignore source cropping, atlas placement and the camera.
+Input Regions and picking always use the flat shape. Geometry is transient, and a frame that needs more
+than is available is refused with `stage.transient_capacity`. Several large World planes, or one with
+shadows or an outline, can reach that limit.
 
 ## Input Regions
 

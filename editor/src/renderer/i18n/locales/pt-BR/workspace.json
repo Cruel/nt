@@ -464,6 +464,7 @@
       "addGridMesh": "Adicionar malha de grade",
       "gridCols": "Cols",
       "gridRows": "Linhas",
+      "gridSuggested": "Subdivisões sugeridas",
       "flattenMaterial": "Material de achatamento",
       "noMaterial": "Nenhum"
     },

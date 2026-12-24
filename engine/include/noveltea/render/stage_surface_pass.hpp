@@ -72,6 +72,8 @@ struct WorldMeshCommand {
     // Material identity and its uniform/texture overrides, not quad geometry.
     std::optional<QuadCommand> material_binding = std::nullopt;
     bool primitive_mesh = false;
+    // Subdivides a planar shape. Boxes and Models ignore it.
+    std::optional<GridSize> grid = std::nullopt;
     core::WorldShadowParticipation shadows{};
     core::LayoutClockDomain mtoon_clock = core::LayoutClockDomain::Gameplay;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

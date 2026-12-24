@@ -573,6 +573,8 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
         bind_layout_surface(command, draw, sprite, panels, materials, clock, motion, readback);
         if (const auto* mesh = std::get_if<core::Mesh>(&draw.attachment)) {
             command.primitive_mesh = !draw.layout_surface;
+            if (draw.grid_mesh)
+                command.grid = GridSize{draw.grid_mesh->columns, draw.grid_mesh->rows};
             command.shadows = draw.shadows;
             if (mesh->material && !draw.layout_surface) {
                 auto& binding = command.material_binding.emplace();

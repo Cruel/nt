@@ -168,7 +168,8 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     admit_direct_canvas(std::span<const QuadBatch* const> batches, std::size_t quad_budget,
                         const QuadBatch* binding_samples = nullptr,
-                        std::size_t text_quad_budget = 0);
+                        std::size_t text_quad_budget = 0,
+                        std::span<const GridSize> grid_budget = {});
     [[nodiscard]] core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
     prepare_direct_canvas(std::span<const QuadBatch* const> batches);
     // CPU-only, replayable sample. Resolves bindings once and pins their assets.
@@ -183,7 +184,8 @@ public:
     void draw_direct_world_overlay(const PreparedDirectCanvasBatch& batch, std::uint16_t view);
     // Only committed demand is renewed immediately after bgfx::frame(), ahead
     // of other consumers in the next frame.
-    void set_direct_canvas_next_budget(std::size_t quads, std::size_t text_quads = 0) noexcept;
+    void set_direct_canvas_next_budget(std::size_t quads, std::size_t text_quads = 0,
+                                       std::vector<GridSize> grids = {}) noexcept;
     [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
     allocate_stage_surface(Rect logical_viewport, bool with_depth = false);
     [[nodiscard]] core::Result<void, core::Diagnostics> draw_stage_surface_passes(

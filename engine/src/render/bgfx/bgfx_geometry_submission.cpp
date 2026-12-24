@@ -48,6 +48,7 @@ public:
         const RetainedDirectCanvasBatch::Draw* binding = nullptr;
         DirectCanvasArena::Slice geometry{};
         std::optional<PreparedStageTextDraw> text = std::nullopt;
+        std::optional<PreparedQuadGeometry> grid = std::nullopt;
     };
     RetainedDirectCanvasBatchLease retained;
     std::uint32_t frame = 0;
@@ -123,58 +124,23 @@ bgfx::VertexLayout quad_vertex_layout()
     return layout;
 }
 
-bool set_quad_buffers(const QuadCommand& command)
+void write_grid_geometry(const QuadCommand& command, bgfx::TransientVertexBuffer& tvb,
+                         bgfx::TransientIndexBuffer& tib)
 {
-    constexpr uint16_t indices[] = {0, 1, 2, 0, 2, 3};
-    const auto layout = quad_vertex_layout();
-    bgfx::TransientVertexBuffer tvb;
-    bgfx::TransientIndexBuffer tib;
-    if (command.grid) {
-        const std::uint32_t columns = (*command.grid)[0], rows = (*command.grid)[1];
-        const std::uint64_t count = (std::uint64_t{columns} + 1) * (std::uint64_t{rows} + 1);
-        if (!columns || !rows || count > 65536 ||
-            !RenderPassContext::allocate_transient(layout, static_cast<std::uint32_t>(count),
-                                                   columns * rows * 6, tvb, tib))
-            return false;
-        QuadVertex corners[4];
-        write_quad_vertices(command, 1.0f, corners);
-        auto* vertices = reinterpret_cast<QuadVertex*>(tvb.data);
-        auto* grid_indices = reinterpret_cast<std::uint16_t*>(tib.data);
-        for (std::uint32_t y = 0; y <= rows; ++y)
-            for (std::uint32_t x = 0; x <= columns; ++x) {
-                const float u = static_cast<float>(x) / columns, v = static_cast<float>(y) / rows;
-                const auto blend = [&](float QuadVertex::*field) {
-                    return std::lerp(std::lerp(corners[0].*field, corners[1].*field, u),
-                                     std::lerp(corners[3].*field, corners[2].*field, u), v);
-                };
-                vertices[y * (columns + 1) + x] = {blend(&QuadVertex::x), blend(&QuadVertex::y),
-                                                   blend(&QuadVertex::u), blend(&QuadVertex::v),
-                                                   corners[0].r,          corners[0].g,
-                                                   corners[0].b,          corners[0].a};
-            }
-        std::size_t index = 0;
-        for (std::uint32_t y = 0; y < rows; ++y)
-            for (std::uint32_t x = 0; x < columns; ++x) {
-                const auto a = static_cast<std::uint16_t>(y * (columns + 1) + x);
-                const auto b = static_cast<std::uint16_t>(a + 1);
-                const auto d = static_cast<std::uint16_t>(a + columns + 1);
-                const auto c = static_cast<std::uint16_t>(d + 1);
-                for (auto vertex : {a, b, c, a, c, d})
-                    grid_indices[index++] = vertex;
-            }
-        RenderPassContext::bind_transient(tvb, tib);
-        return true;
-    }
-    if (!RenderPassContext::allocate_transient(layout, 4, 6, tvb, tib)) {
-        return false;
-    }
-    QuadVertex vertices[4];
-    write_quad_vertices(command, 1.0f, vertices);
-    std::memcpy(tvb.data, vertices, sizeof(vertices));
-    std::memcpy(tib.data, indices, sizeof(indices));
-
-    RenderPassContext::bind_transient(tvb, tib);
-    return true;
+    QuadVertex corners[4];
+    write_quad_vertices(command, 1.0f, corners);
+    auto* vertices = reinterpret_cast<QuadVertex*>(tvb.data);
+    write_grid_vertices(*command.grid, [&](std::size_t index, float u, float v) {
+        const auto blend = [&](float QuadVertex::*field) {
+            return std::lerp(std::lerp(corners[0].*field, corners[1].*field, u),
+                             std::lerp(corners[3].*field, corners[2].*field, u), v);
+        };
+        vertices[index] = {blend(&QuadVertex::x), blend(&QuadVertex::y), blend(&QuadVertex::u),
+                           blend(&QuadVertex::v), corners[0].r,          corners[0].g,
+                           corners[0].b,          corners[0].a};
+    });
+    write_grid_indices(*command.grid, {0, 1, 2, 0, 2, 3},
+                       reinterpret_cast<std::uint16_t*>(tib.data));
 }
 
 struct QuadRunKey {
@@ -340,6 +306,53 @@ bool GeometrySubmission::submit_ordered(const QuadBatch& batch, float opacity, G
             m_render_host->record_merge(merged);
         },
         clip, m_white_texture, m_sampler, m_quad_program, require_complete);
+}
+
+bool GeometrySubmission::set_quad_buffers(const QuadCommand& command)
+{
+    constexpr uint16_t indices[] = {0, 1, 2, 0, 2, 3};
+    const auto layout = quad_vertex_layout();
+    bgfx::TransientVertexBuffer tvb;
+    bgfx::TransientIndexBuffer tib;
+    if (command.grid) {
+        const auto demand = grid_demand(*command.grid);
+        if (!demand)
+            return false;
+        if (const auto* reserved =
+                m_reserved_grids ? m_render_host->direct_grids.take(*command.grid) : nullptr) {
+            tvb = reserved->vertices;
+            tib = reserved->indices;
+        } else if (!RenderPassContext::allocate_transient(layout, demand->vertices, demand->indices,
+                                                          tvb, tib))
+            return false;
+        write_grid_geometry(command, tvb, tib);
+        RenderPassContext::bind_transient(tvb, tib);
+        return true;
+    }
+    if (!RenderPassContext::allocate_transient(layout, 4, 6, tvb, tib)) {
+        return false;
+    }
+    QuadVertex vertices[4];
+    write_quad_vertices(command, 1.0f, vertices);
+    std::memcpy(tvb.data, vertices, sizeof(vertices));
+    std::memcpy(tib.data, indices, sizeof(indices));
+
+    RenderPassContext::bind_transient(tvb, tib);
+    return true;
+}
+
+void GeometrySubmission::submit_screen_batch(const QuadBatch& batch, std::uint16_t view,
+                                             float opacity, std::optional<RasterScissor> clip)
+{
+    m_reserved_grids = true;
+    submit_batch(batch, view, opacity, clip);
+    m_reserved_grids = false;
+}
+
+std::uint64_t GeometrySubmission::canvas_grid_admission_vertices(std::uint32_t vertices)
+{
+    const std::uint64_t world = engine_3d_vertex_layout().getStride();
+    return (std::uint64_t{vertices} * quad_vertex_layout().getStride() + world - 1) / world;
 }
 
 void GeometrySubmission::submit_layers(const QuadBatch& batch, QuadLayerViews views, float opacity,
@@ -939,6 +952,8 @@ void GeometrySubmission::reset_direct_canvas()
 {
     m_direct_canvas_next_budget = 0;
     m_direct_text_next_budget = 0;
+    m_direct_grid_next_budget.clear();
+    m_render_host->direct_grids.reset();
     m_render_host->direct_canvas.reset();
     m_render_host->direct_stage_text.reset();
 }
@@ -964,9 +979,9 @@ GeometrySubmission::retain_direct_canvas(std::span<const QuadBatch* const> batch
         packet->commands = *batch;
         for (std::uint32_t i = 0; i < commands.size(); ++i) {
             const auto& command = commands[i];
-            if (command.surface_source || command.grid)
+            if (command.surface_source || (command.grid && !grid_demand(*command.grid)))
                 return reject("stage.direct_canvas_geometry_invalid",
-                              "Direct Canvas requires ordinary quads");
+                              "Direct Canvas requires artwork quads or valid grids");
             if (command.video_alpha_required && !command.video_alpha_mask)
                 return reject("stage.canvas_material_unavailable",
                               "Direct Canvas video alpha binding unavailable");
@@ -1006,10 +1021,10 @@ GeometrySubmission::retain_direct_canvas(std::span<const QuadBatch* const> batch
                     (masked && !bgfx::isValid(bgfx::UniformHandle{m_video_alpha_sampler})))
                     return reject("stage.canvas_material_unavailable",
                                   "Direct Canvas built-in binding unavailable");
-                if (!masked && !packet->draws.empty()) {
+                if (!masked && !command.grid && !packet->draws.empty()) {
                     auto& last = packet->draws.back();
-                    if (!last.text && !last.material && !bgfx::isValid(last.mask) &&
-                        last.program.idx == draw.program.idx &&
+                    if (!last.text && !commands[last.first].grid && !last.material &&
+                        !bgfx::isValid(last.mask) && last.program.idx == draw.program.idx &&
                         last.texture.idx == draw.texture.idx && last.sampler == draw.sampler &&
                         last.blend_mode == draw.blend_mode && last.count < 2048) {
                         ++last.count;
@@ -1057,15 +1072,20 @@ GeometrySubmission::prepare_direct_canvas(std::span<const RetainedDirectCanvasBa
         bgfx_backend::DirectCanvasArena& text;
         std::size_t canvas_cursor = canvas.cursor();
         std::size_t text_cursor = text.cursor();
+        bgfx_backend::DirectGridArena& grids;
+        std::size_t grid_cursor = grids.cursor();
         bool complete = false;
         ~PreparationReservation()
         {
             if (!complete) {
                 canvas.rewind(canvas_cursor);
                 text.rewind(text_cursor);
+                grids.rewind(grid_cursor);
             }
         }
-    } reservation{m_render_host->direct_canvas, m_render_host->direct_stage_text};
+    } reservation{.canvas = m_render_host->direct_canvas,
+                  .text = m_render_host->direct_stage_text,
+                  .grids = m_render_host->direct_grids};
     std::vector<DirectCanvasBatchLease> result;
     result.reserve(batches.size());
     for (const auto& retained : batches) {
@@ -1082,6 +1102,16 @@ GeometrySubmission::prepare_direct_canvas(std::span<const RetainedDirectCanvasBa
                     return reject("stage.text_submission_failed",
                                   "Stage Text geometry or Material binding unavailable");
                 packet->draws.push_back({&draw, {}, std::move(prepared)});
+                continue;
+            }
+            if (commands[draw.first].grid) {
+                const auto* slice = m_render_host->direct_grids.take(*commands[draw.first].grid);
+                if (!slice)
+                    return reject("stage.transient_capacity",
+                                  "Direct Canvas reserved grid exhausted");
+                PreparedQuadGeometry geometry{slice->vertices, slice->indices};
+                write_grid_geometry(commands[draw.first], geometry.vertices, geometry.indices);
+                packet->draws.push_back({.binding = &draw, .grid = geometry});
                 continue;
             }
             auto first = draw.first;
@@ -1115,7 +1145,8 @@ GeometrySubmission::prepare_direct_canvas(std::span<const RetainedDirectCanvasBa
 core::Result<void, core::Diagnostics>
 GeometrySubmission::admit_direct_canvas(std::span<const QuadBatch* const> batches,
                                         std::size_t quad_budget, const QuadBatch* binding_samples,
-                                        std::size_t text_quad_budget)
+                                        std::size_t text_quad_budget,
+                                        std::span<const GridSize> grid_budget)
 {
     using Result = core::Result<void, core::Diagnostics>;
     auto prepared = retain_direct_canvas(batches);
@@ -1133,6 +1164,15 @@ GeometrySubmission::admit_direct_canvas(std::span<const QuadBatch* const> batche
     if (!m_render_host->direct_canvas.reserve(std::max(quad_budget, count), quad_vertex_layout()))
         return Result::failure({{.code = "stage.transient_capacity",
                                  .message = "Direct Canvas geometry reservation unavailable"}});
+    std::vector<GridSize> grids;
+    for (const auto* batch : batches)
+        for (const auto& command : batch->commands())
+            if (command.grid)
+                grids.push_back(*command.grid);
+    cover_grids(grids, grid_budget);
+    if (!m_render_host->direct_grids.reserve(grids, quad_vertex_layout()))
+        return Result::failure({{.code = "stage.transient_capacity",
+                                 .message = "Canvas grid geometry reservation unavailable"}});
     std::size_t text_quads = 0;
     for (const auto* batch : batches)
         for (const auto& command : batch->commands())
@@ -1166,6 +1206,8 @@ void GeometrySubmission::renew_direct_canvas_reservation()
     if (m_direct_canvas_next_budget &&
         !m_render_host->direct_canvas.reserve(m_direct_canvas_next_budget, quad_vertex_layout()))
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Committed direct Canvas reservation lost");
+    if (!m_render_host->direct_grids.reserve(m_direct_grid_next_budget, quad_vertex_layout()))
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Committed Canvas grid reservation lost");
     if (m_direct_text_next_budget && !m_render_host->direct_stage_text.reserve(
                                          m_direct_text_next_budget, active_text_vertex_layout()))
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Committed direct Stage Text reservation lost");
@@ -1185,8 +1227,12 @@ void GeometrySubmission::submit_direct_canvas(const PreparedDirectCanvasBatch& b
         }
         const auto& draw = *submission.binding;
         const auto& slice = submission.geometry;
-        bgfx::setVertexBuffer(0, &slice.vertices, slice.first_quad * 4, slice.quads * 4);
-        bgfx::setIndexBuffer(&slice.indices, slice.first_quad * 6, slice.quads * 6);
+        if (submission.grid) {
+            RenderPassContext::bind_transient(submission.grid->vertices, submission.grid->indices);
+        } else {
+            bgfx::setVertexBuffer(0, &slice.vertices, slice.first_quad * 4, slice.quads * 4);
+            bgfx::setIndexBuffer(&slice.indices, slice.first_quad * 6, slice.quads * 6);
+        }
         if (draw.material)
             draw.material->bind();
         else {
@@ -1205,7 +1251,7 @@ void GeometrySubmission::submit_direct_canvas(const PreparedDirectCanvasBatch& b
         else
             bgfx::setScissor(UINT16_MAX);
         m_render_host->record_view(view);
-        m_render_host->record_merge(slice.quads - 1);
+        m_render_host->record_merge(submission.grid ? 0 : slice.quads - 1);
         m_render_host->pass(view).submit(draw.program);
     }
 }

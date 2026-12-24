@@ -1,5 +1,6 @@
 import {
   stageNodeAttachmentRegistry,
+  stageNodeGridMeshRules,
   stageNodeSpaceRules,
 } from './stage-node-attachment-registry.generated';
 
@@ -138,6 +139,47 @@ export function attachmentTargetMissing(id: StageNodeAttachmentId, node: Node): 
       rules.filter((candidate) => present(node, candidate)),
     )
   );
+}
+
+/** Whether the Node has a drawable that its single `gridMesh` can subdivide. */
+export function gridMeshEligible(space: string | undefined, node: Node): boolean {
+  const mesh = (node as { mesh?: { primitive?: string } }).mesh;
+  return stageNodeGridMeshRules.hosts.some((host) => {
+    const rule = rulesById.get(host.attachment);
+    return (
+      rule !== undefined &&
+      present(node, rule) &&
+      (!space || host.space === space) &&
+      (!('meshPrimitive' in host) || mesh?.primitive === host.meshPrimitive)
+    );
+  });
+}
+
+export function gridMeshFits({ columns, rows }: { columns: number; rows: number }): boolean {
+  const { maxCellsPerAxis, maxVertices } = stageNodeGridMeshRules;
+  return (
+    [columns, rows].every(
+      (axis) => Number.isInteger(axis) && axis >= 1 && axis <= maxCellsPerAxis,
+    ) && (columns + 1) * (rows + 1) <= maxVertices
+  );
+}
+
+export function gridMeshViolation(space: string | undefined, node: Node): string | null {
+  const grid = (node as { gridMesh?: { columns: number; rows: number } }).gridMesh;
+  if (grid === undefined) return null;
+  if (!gridMeshEligible(space, node))
+    return 'Grid mesh requires a Canvas Visual, a flattened group, or a World plane.';
+  if (!gridMeshFits(grid))
+    return `Grid mesh allows at most ${stageNodeGridMeshRules.maxVertices} vertices.`;
+  return null;
+}
+
+/** Removes a grid mesh that an edit left without a drawable to subdivide. */
+export function withoutOrphanedGridMesh<T extends Node>(space: string | undefined, node: T): T {
+  if (!('gridMesh' in node) || gridMeshEligible(space, node)) return node;
+  const next = { ...node };
+  delete (next as { gridMesh?: unknown }).gridMesh;
+  return next;
 }
 
 export function inferStageNodeEditorContext(node: Node): StageNodeEditorContext {

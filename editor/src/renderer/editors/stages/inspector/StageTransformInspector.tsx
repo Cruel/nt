@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Layers, Move3d } from 'lucide-react';
+import { Grid3x3, Layers, Move3d } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
@@ -9,9 +9,11 @@ import type { AuthoringProject } from '../../../../shared/project-schema/authori
 import { emptyMaterialApplication } from '../../../../shared/project-schema/authoring-material-applications';
 import { resolveMaterialData } from '../../../../shared/project-schema/authoring-materials';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
+import { gridMeshEligible } from '../../../../shared/project-schema/stage-node-attachments';
 import type { StageSpace } from '../stage-node-presets';
 import { InspectorSection } from './InspectorSection';
 import { ScrubNumberField } from './ScrubNumberField';
+import { StageGridMeshField } from './StageGridMeshField';
 import { VecField, type Vec3Tuple } from './VecField';
 
 type TransformData = NonNullable<StageNodeData['transform']>;
@@ -153,6 +155,17 @@ export function StageTransformInspector({
         (record) => resolveMaterialData(project, record.id).data?.role === 'engine-2d',
       )
     : [];
+
+  const gridMeshField =
+    node.gridMesh || gridMeshEligible(space, node) ? (
+      <StageGridMeshField
+        value={node.gridMesh}
+        disabled={disabled}
+        onScrub={transientScrub ? (next) => scrubNodeField('gridMesh', next) : undefined}
+        onScrubCancel={cancelScrub}
+        onCommit={(gridMesh) => commitLayering({ gridMesh })}
+      />
+    ) : null;
 
   return (
     <div className="space-y-1">
@@ -453,7 +466,6 @@ export function StageTransformInspector({
                     ? { flatten: true }
                     : {
                         flatten: undefined,
-                        gridMesh: undefined,
                         flattenMaterialApplication: undefined,
                       },
                 )
@@ -461,94 +473,10 @@ export function StageTransformInspector({
             />
           </div>
 
+          {gridMeshField}
+
           {node.flatten ? (
             <div className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-muted-foreground">
-                    {t('stageInspector.layering2d.gridMesh')}
-                  </span>
-                  {node.gridMesh ? (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      disabled={disabled}
-                      onClick={() => void onCommitLayering({ gridMesh: undefined })}
-                    >
-                      {t('stageInspector.layering2d.clear')}
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={disabled}
-                      onClick={() => void onCommitLayering({ gridMesh: { columns: 8, rows: 8 } })}
-                    >
-                      {t('stageInspector.layering2d.addGridMesh')}
-                    </Button>
-                  )}
-                </div>
-                {node.gridMesh ? (
-                  <div className="grid grid-cols-2 gap-1">
-                    <ScrubNumberField
-                      label={t('stageInspector.layering2d.gridCols')}
-                      ariaLabel={t('stageInspector.layering2d.gridCols')}
-                      value={node.gridMesh.columns}
-                      min={1}
-                      max={65535}
-                      step={1}
-                      precision={0}
-                      disabled={disabled}
-                      onScrub={
-                        transientScrub
-                          ? (columns) =>
-                              scrubNodeField('gridMesh', {
-                                ...node.gridMesh!,
-                                columns: Math.max(1, Math.trunc(columns)),
-                              })
-                          : undefined
-                      }
-                      onScrubCancel={cancelScrub}
-                      onCommit={(columns) =>
-                        commitLayering({
-                          gridMesh: {
-                            ...node.gridMesh!,
-                            columns: Math.max(1, Math.trunc(columns)),
-                          },
-                        })
-                      }
-                    />
-                    <ScrubNumberField
-                      label={t('stageInspector.layering2d.gridRows')}
-                      ariaLabel={t('stageInspector.layering2d.gridRows')}
-                      value={node.gridMesh.rows}
-                      min={1}
-                      max={65535}
-                      step={1}
-                      precision={0}
-                      disabled={disabled}
-                      onScrub={
-                        transientScrub
-                          ? (rows) =>
-                              scrubNodeField('gridMesh', {
-                                ...node.gridMesh!,
-                                rows: Math.max(1, Math.trunc(rows)),
-                              })
-                          : undefined
-                      }
-                      onScrubCancel={cancelScrub}
-                      onCommit={(rows) =>
-                        commitLayering({
-                          gridMesh: { ...node.gridMesh!, rows: Math.max(1, Math.trunc(rows)) },
-                        })
-                      }
-                    />
-                  </div>
-                ) : null}
-              </div>
-
               {project ? (
                 <div className="space-y-1">
                   <label className="block space-y-1">
@@ -595,6 +523,14 @@ export function StageTransformInspector({
               ) : null}
             </div>
           ) : null}
+        </InspectorSection>
+      ) : gridMeshField ? (
+        <InspectorSection
+          title={t('stageInspector.layering2d.gridMesh')}
+          icon={<Grid3x3 className="size-3.5 text-muted-foreground" aria-hidden="true" />}
+          defaultOpen
+        >
+          {gridMeshField}
         </InspectorSection>
       ) : null}
     </div>

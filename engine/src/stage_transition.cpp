@@ -1573,25 +1573,30 @@ DirectCanvasDemand StageTransitionBackend::direct_canvas_demand(
     for (const auto* frame : frames) {
         demand.add_frame(*frame);
         for (const auto& output : frame->outputs) {
-            if (!direct_canvas_output(output))
+            if (output.world || output.surface)
                 continue;
+            const bool direct = direct_canvas_output(output);
             const auto add_blend = [&](const auto& revisions) {
                 for (const auto key : {revisions.source, revisions.target})
                     if (const auto* endpoint = resolve(key))
                         if (const auto* match = matching_output(*endpoint, output);
-                            match && !match->world)
-                            demand.add_output(*endpoint, *match);
+                            match && !match->world) {
+                            if (direct)
+                                demand.add_output(*endpoint, *match);
+                            else
+                                demand.add_grids(*endpoint, *match);
+                        }
             };
             for (const auto& active : m_active) {
                 if (std::holds_alternative<NodeBlend>(active.effect))
                     add_blend(active.common.revisions);
-                else if (std::holds_alternative<CameraFlash>(active.effect))
+                else if (direct && std::holds_alternative<CameraFlash>(active.effect))
                     demand.add_quads(1);
             }
             if (pending_node &&
                 std::holds_alternative<core::StageNodeBlendKind>(pending_node->effect))
                 add_blend(finite->common.revisions);
-            if (pending_camera &&
+            if (direct && pending_camera &&
                 std::holds_alternative<core::CameraFlashEffect>(pending_camera->effect))
                 demand.add_quads(1);
         }

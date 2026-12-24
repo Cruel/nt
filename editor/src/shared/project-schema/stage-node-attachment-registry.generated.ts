@@ -9,6 +9,44 @@ export const stageNodeSpaceRules = {
   },
 } as const;
 
+export const stageNodeGridMeshRules = {
+  maxCellsPerAxis: 255,
+  maxVertices: 65535,
+  hosts: [
+    {
+      attachment: 'flatten',
+      space: 'canvas-2d',
+    },
+    {
+      attachment: 'visual',
+      space: 'canvas-2d',
+    },
+    {
+      attachment: 'mesh',
+      space: 'world-3d',
+      meshPrimitive: 'plane',
+    },
+  ],
+  suggested: [
+    {
+      columns: 4,
+      rows: 4,
+    },
+    {
+      columns: 8,
+      rows: 8,
+    },
+    {
+      columns: 16,
+      rows: 16,
+    },
+    {
+      columns: 32,
+      rows: 32,
+    },
+  ],
+} as const;
+
 export const stageNodeAttachmentRegistry = [
   {
     id: 'visual',

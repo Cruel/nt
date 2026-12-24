@@ -3501,6 +3501,90 @@ TEST_CASE("Material applications respect effective Stage space", "[spatial]")
     }
 }
 
+TEST_CASE("One grid mesh subdivides a Canvas Visual, group result or World plane",
+          "[spatial][grid-mesh]")
+{
+    auto visual = node("visual");
+    visual.attachments.emplace_back(Visual{.source = std::nullopt,
+                                           .material = std::nullopt,
+                                           .color = Color{1, 1, 1, 1},
+                                           .bounds = {0, 0, 10, 10}});
+    auto group = node("group");
+    group.flatten = true;
+    auto plane = node("plane");
+    plane.transform.position = {0, 0, -4};
+    plane.attachments.emplace_back(
+        Mesh{.primitive = MeshPrimitive::Plane, .material = std::nullopt, .size = {2, 2, 1}});
+    for (auto* host : {&visual, &group, &plane}) {
+        const auto space = host == &plane ? StageSpace::World3D : StageSpace::Canvas2D;
+        const auto other = host == &plane ? StageSpace::Canvas2D : StageSpace::World3D;
+        CAPTURE(host->id.text());
+        for (const auto grid : {GridMesh{1, 1}, GridMesh{3, 9}, GridMesh{254, 254},
+                                GridMesh{255, 254}, GridMesh{254, 255}}) {
+            host->grid_mesh = grid;
+            CHECK(validate_stage_node(*host, space));
+            CHECK(validate_stage_node(*host));
+            CHECK_FALSE(validate_stage_node(*host, other));
+        }
+        for (const auto grid : {GridMesh{255, 255}, GridMesh{256, 1}, GridMesh{1, 256},
+                                GridMesh{0, 1}, GridMesh{1, 0}}) {
+            host->grid_mesh = grid;
+            const auto checked = validate_stage_node(*host, space);
+            REQUIRE_FALSE(checked);
+            CHECK(checked.error().front().code == "spatial.invalid_grid_mesh");
+        }
+        host->grid_mesh = GridMesh{4, 3};
+    }
+    auto box = plane;
+    std::get<Mesh>(box.attachments.front()).primitive = MeshPrimitive::Box;
+    auto empty = node("empty");
+    empty.grid_mesh = GridMesh{4, 3};
+    for (const auto* ineligible : {&box, &empty}) {
+        const auto checked = validate_stage_node(*ineligible);
+        REQUIRE_FALSE(checked);
+        CHECK(checked.error().front().code == "spatial.grid_mesh_ineligible");
+    }
+
+    // A Visual that also flattens gives its grid to the group result.
+    auto both = visual;
+    both.id = id<StageNodeId>("both");
+    both.flatten = true;
+    const auto evaluate = [](StageSpace space, StageNode camera, std::vector<StageNode> nodes) {
+        SpatialDefinitions source;
+        const auto stage_id = id<StageId>("grid");
+        nodes.insert(nodes.begin(), std::move(camera));
+        source.stages.emplace(
+            stage_id,
+            Stage{stage_id, space, std::move(nodes), {{address({"camera"}), ViewportOutput{}}}});
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(source, {mount(shell(), "main", "grid")}));
+        return occurrences.snapshot();
+    };
+    auto canvas_camera = node("camera");
+    canvas_camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    const auto canvas = evaluate(StageSpace::Canvas2D, canvas_camera, {visual, both});
+    const auto sprites = evaluate_canvas_output(canvas.stages.front(), canvas.outputs.front(),
+                                                {0, 0, 100, 100}, canvas.desired);
+    REQUIRE(sprites);
+    REQUIRE(sprites.value().sprites.size() == 2);
+    CHECK(sprites.value().sprites[0].grid_mesh == visual.grid_mesh);
+    CHECK_FALSE(sprites.value().sprites[1].grid_mesh);
+
+    plane.attachments.emplace_back(
+        InputRegion{.id = id<InputRegionId>("click"), .shape = Rect{-1, -1, 2, 2}});
+    auto world_camera = node("camera");
+    world_camera.attachments.emplace_back(Camera{Perspective3D{60, .1f, 100}});
+    const auto world = evaluate(StageSpace::World3D, world_camera, {plane});
+    const auto draws =
+        evaluate_world_output(world.stages.front(), world.outputs.front(), {0, 0, 100, 100},
+                              world.desired, StageEvaluationSamples{});
+    REQUIRE(draws);
+    REQUIRE(draws.value().draws.size() == 1);
+    CHECK(draws.value().draws.front().grid_mesh == plane.grid_mesh);
+    CHECK(std::get<Rect>(draws.value().draws.front().shape) == Rect{-1, -1, 2, 2});
+    CHECK(pick_world_output(draws.value(), {50, 50}, [](auto, const auto&, auto) { return 1.f; }));
+}
+
 TEST_CASE("Canvas group flatten survives Composition mounting and shares resource closure",
           "[spatial]")
 {
@@ -3510,7 +3594,7 @@ TEST_CASE("Canvas group flatten survives Composition mounting and shares resourc
     const auto overridden = id<AssetId>("override-texture");
     auto& group = source.compositions.at(id<CompositionId>("outer")).nodes.front();
     group.flatten = true;
-    group.grid_mesh = CanvasGridMesh{4, 8};
+    group.grid_mesh = GridMesh{4, 8};
     group.flatten_material = compiled::MaterialApplication{material, {}, {{"sampler", overridden}}};
     const std::vector mounts{mount(shell(), "main", "canvas")};
     const FeatureResources resources{{material, {inherited}}, {inherited, {}}, {overridden, {}}};
@@ -3531,9 +3615,9 @@ TEST_CASE("Canvas group flatten survives Composition mounting and shares resourc
     CHECK(mounted->flatten_material == group.flatten_material);
     CHECK_FALSE(FeatureContractGraph::compile(source, {}));
     CHECK_FALSE(validate_stage_node(group, StageSpace::World3D));
-    group.grid_mesh = CanvasGridMesh{256, 256};
+    group.grid_mesh = GridMesh{256, 256};
     CHECK_FALSE(validate_stage_node(group, StageSpace::Canvas2D));
-    group.grid_mesh = CanvasGridMesh{0, 1};
+    group.grid_mesh = GridMesh{0, 1};
     CHECK_FALSE(validate_stage_node(group));
     group.grid_mesh.reset();
     group.flatten = false;

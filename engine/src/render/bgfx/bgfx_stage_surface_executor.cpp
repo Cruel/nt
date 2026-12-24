@@ -582,6 +582,20 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                         error.message.c_str());
         return Result::success();
     };
+    // Refuse a malformed grid before any surface, view or transient changes.
+    if (std::ranges::any_of(passes, [](const auto& pass) {
+            if (const auto* world = std::get_if<WorldMeshBatch>(&pass.content))
+                return !std::ranges::all_of(world->commands, [](const auto& command) {
+                    return world_mesh_demand(command).has_value();
+                });
+            const auto* material = std::get_if<LayoutSurfaceMaterialBatch>(&pass.content);
+            const auto* batch = material ? &material->batch : std::get_if<QuadBatch>(&pass.content);
+            return batch && !std::ranges::all_of(batch->commands(), [](const auto& command) {
+                       return !command.grid || grid_demand(*command.grid);
+                   });
+        }))
+        return retain_or_fail({{.code = "stage.grid_mesh_invalid",
+                                .message = "Stage grid subdivisions are out of range"}});
     auto planned = plan_surfaces(passes, scope);
     if (!planned)
         return retain_or_fail(std::move(planned).error());
@@ -638,9 +652,9 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             for (const auto& command : shadow->commands) {
                 if (command.model)
                     continue;
-                const bool box = std::holds_alternative<core::InputBox>(command.shape);
-                vertices += box ? 25 : 5;
-                indices += box ? 36 : 6;
+                const auto demand = world_mesh_demand(command).value_or(GeometryDemand{});
+                vertices += demand.vertices + 1;
+                indices += demand.indices;
             }
             continue;
         }
@@ -658,11 +672,11 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                 }
                 if (command.model)
                     continue;
-                const bool box = std::holds_alternative<core::InputBox>(command.shape);
-                const auto count =
+                const auto demand = world_mesh_demand(command).value_or(GeometryDemand{});
+                const std::uint64_t count =
                     world_material_pipeline(m_shader_materials, command).outline ? 2 : 1;
-                vertices += count * (box ? 25 : 5);
-                indices += count * (box ? 36 : 6);
+                vertices += count * (demand.vertices + 1);
+                indices += count * demand.indices;
             }
         } else {
             const auto* material = std::get_if<LayoutSurfaceMaterialBatch>(&pass.content);
@@ -671,9 +685,10 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                 if (command.text) {
                     account_text(*command.text);
                 } else if (command.grid) {
-                    const auto [columns, rows] = *command.grid;
-                    vertices += (std::uint64_t(columns) + 1) * (std::uint64_t(rows) + 1) + 1;
-                    indices += std::uint64_t(columns) * rows * 6;
+                    const auto demand = grid_demand(*command.grid).value_or(GeometryDemand{});
+                    vertices +=
+                        GeometrySubmission::canvas_grid_admission_vertices(demand.vertices) + 1;
+                    indices += demand.indices;
                 } else {
                     vertices += 5;
                     indices += 6;
@@ -1030,10 +1045,10 @@ void StageSurfaceExecutor::submit_editor_masks(
         std::uint64_t indices = 96 + 6 * RenderSurfacePool::capacity;
         for (const auto& command : world->commands) {
             const bool outlined = target_for(command) != request->targets.end();
-            const unsigned draws = 1 + (outlined ? 2 : 0);
-            const bool box = std::holds_alternative<core::InputBox>(command.shape);
-            vertices += draws * (box ? 25 : 5);
-            indices += draws * (box ? 36 : 6);
+            const std::uint64_t draws = 1 + (outlined ? 2 : 0);
+            const auto demand = world_mesh_demand(command).value_or(GeometryDemand{});
+            vertices += draws * (demand.vertices + 1);
+            indices += draws * demand.indices;
         }
         vertices += 4 * request->bounds.size();
         indices += 4 * request->bounds.size();

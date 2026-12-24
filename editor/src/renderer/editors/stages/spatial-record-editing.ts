@@ -3,6 +3,8 @@ import {
   attachmentTargetMissing,
   attachmentViolations,
   billboardViolation,
+  gridMeshViolation,
+  withoutOrphanedGridMesh,
 } from '../../../shared/project-schema/stage-node-attachments';
 export {
   attachmentAutoPairRequirements,
@@ -363,9 +365,11 @@ export function commitSpatialNodeField<
     }
     if (!node || !jsonValuesEqual(toJsonValue(node[field]), toJsonValue(before)))
       throw new Error('Spatial node field changed before the edit was applied.');
+    const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
+    const edited = { ...node, [field]: after };
+    const orphanedGridMesh = withoutOrphanedGridMesh(space, edited) !== edited;
     if (after !== undefined) {
-      const space = owner.record.data.kind === 'stage' ? owner.record.data.space : undefined;
-      const candidate = { ...node, [field]: after };
+      const candidate = withoutOrphanedGridMesh(space, edited);
       if (billboardViolation(space, candidate)) throw new Error('Billboard requires World3D.');
       const invalid = attachmentViolations(space, candidate);
       if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
@@ -381,6 +385,8 @@ export function commitSpatialNodeField<
         : before === undefined
           ? [{ op: 'add' as const, path, value: nextValue }]
           : nativeFieldJsonPatches(toJsonValue(before), nextValue, path);
+    if (orphanedGridMesh)
+      patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'gridMesh']) });
     if (pairedTransform) {
       if (
         field !== 'model' ||
@@ -703,6 +709,12 @@ export function commitSpatialNodeFieldsPatch(
     if (billboardViolation(space, candidate)) throw new Error('Billboard requires World3D.');
     const invalid = attachmentViolations(space, candidate);
     if (invalid.length) throw new Error('Invalid Stage Node attachment: ' + invalid.join(', '));
+    if (patch.gridMesh === undefined && withoutOrphanedGridMesh(space, candidate) !== candidate) {
+      delete candidate.gridMesh;
+      patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'gridMesh']) });
+    }
+    const gridMesh = gridMeshViolation(space, candidate);
+    if (gridMesh) throw new Error(gridMesh);
     return {
       type: 'project.applyPatch' as const,
       label,

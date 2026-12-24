@@ -993,6 +993,8 @@ QuadCommand canvas_sprite(const core::CanvasSpriteDraw& draw, StageSpriteResourc
                     std::hypot(corners[3].x - corners[0].x, corners[3].y - corners[0].y)};
     command.affine_corners = corners;
     command.blend_mode = draw.blend_mode;
+    if (draw.grid_mesh)
+        command.grid = GridSize{draw.grid_mesh->columns, draw.grid_mesh->rows};
     command.uv = draw.visual.source_uv;
     if (clock && (draw.visual.scroll_per_second.x != 0 || draw.visual.scroll_per_second.y != 0)) {
         const auto elapsed =

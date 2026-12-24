@@ -104,6 +104,24 @@ morph_model_vertices(const core::PreparedModelPrimitive& primitive,
     return vertices;
 }
 
+static std::optional<GridSize> planar_grid(const WorldMeshCommand& command)
+{
+    // An overlay triangle clips the plane itself and is always one triangle.
+    if (command.model || command.text || !std::holds_alternative<Rect>(command.shape) ||
+        (command.hotspot_overlay && command.hotspot_overlay->overlay_triangle))
+        return std::nullopt;
+    return command.grid;
+}
+
+std::optional<GeometryDemand> world_mesh_demand(const WorldMeshCommand& command)
+{
+    if (std::holds_alternative<core::InputBox>(command.shape))
+        return GeometryDemand{24, 36};
+    if (const auto grid = planar_grid(command))
+        return grid_demand(*grid);
+    return GeometryDemand{4, 6};
+}
+
 bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldMeshCommand& command,
                                std::uint16_t mesh_program, std::uint16_t surface_program,
                                std::uint16_t white_texture, std::uint16_t sampler,
@@ -124,11 +142,11 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
     if (!bgfx::isValid(texture) || !bgfx::isValid(program))
         return false;
 
-    const bool box = std::holds_alternative<core::InputBox>(command.shape);
+    const auto demand = world_mesh_demand(command);
     bgfx::TransientVertexBuffer tvb;
     bgfx::TransientIndexBuffer tib;
-    if (!RenderPassContext::allocate_transient(engine_3d_vertex_layout(), box ? 24 : 4,
-                                               box ? 36 : 6, tvb, tib))
+    if (!demand || !RenderPassContext::allocate_transient(
+                       engine_3d_vertex_layout(), demand->vertices, demand->indices, tvb, tib))
         return false;
     auto* vertices = reinterpret_cast<MeshVertex*>(tvb.data);
     auto* indices = reinterpret_cast<std::uint16_t*>(tib.data);
@@ -167,6 +185,14 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
             vertices[3] = vertices[2];
             for (auto index : {0, 1, 2, 0, 2, 3})
                 *indices++ = static_cast<std::uint16_t>(index);
+        } else if (const auto grid = planar_grid(command)) {
+            const auto c = command.color;
+            write_grid_vertices(*grid, [&](std::size_t i, float u, float v) {
+                vertices[i] = {
+                    std::lerp(x, r, u),  std::lerp(t, y, v),   0,   0,   0,   1,  1, 0, 0, -1,
+                    uv.x + uv.width * u, uv.y + uv.height * v, c.r, c.g, c.b, c.a};
+            });
+            write_grid_indices(*grid, {0, 2, 1, 0, 3, 2}, indices);
         } else {
             write_face({{{x, t, 0}, {r, t, 0}, {r, y, 0}, {x, y, 0}}}, {0, 0, 1}, {1, 0, 0});
         }

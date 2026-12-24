@@ -57,6 +57,10 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   Canvas group with the backdrop without changing its Material. Artistic modes on a Mesh need
   `transparent: true` or a Material with `alphaMode: blend`. On a `flatten` Node it targets the
   finished group. Blend Stage Text by flattening it.
+- `gridMesh: {columns, rows}` subdivides one drawable without changing its look: a `canvas-2d`
+  Visual, a `flatten` result (which wins when the Node has both), or a `world-3d` `plane` `mesh`.
+  Each axis takes 1–255 cells with `(columns + 1) × (rows + 1) ≤ 65535`, so 255 × 255 is invalid.
+  Start at 4 × 4 or 8 × 8. Picking still uses the flat shape.
 
 ## Visuals, Input Regions, and picking
 

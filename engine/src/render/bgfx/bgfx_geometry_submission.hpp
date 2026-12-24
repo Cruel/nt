@@ -47,6 +47,8 @@ public:
     {
         m_prepare_text = std::move(prepare);
     }
+    // Admission counts World-sized vertices. Converts a Canvas grid's bytes.
+    [[nodiscard]] static std::uint64_t canvas_grid_admission_vertices(std::uint32_t vertices);
     void submit_layers(const QuadBatch&, QuadLayerViews, float opacity,
                        std::optional<RasterScissor>);
     void submit_ui_batch(const QuadBatch&, std::uint16_t view, float opacity,
@@ -54,6 +56,9 @@ public:
     bool submit_batch(const QuadBatch&, std::uint16_t view, float opacity,
                       std::optional<RasterScissor> clip, bool require_complete = false,
                       std::optional<StageTextRasterTarget> target = std::nullopt);
+    // Screen output: subdivided quads consume the grids reserved at admission.
+    void submit_screen_batch(const QuadBatch&, std::uint16_t view, float opacity,
+                             std::optional<RasterScissor> clip);
     bool submit_material_quad(const QuadCommand&, std::uint16_t view,
                               std::optional<RasterScissor> clip);
     bool submit_premultiplied_quad(const QuadCommand&, std::uint16_t view, bool blend,
@@ -94,7 +99,8 @@ public:
     core::Result<void, core::Diagnostics> admit_direct_canvas(std::span<const QuadBatch* const>,
                                                               std::size_t quad_budget,
                                                               const QuadBatch* binding_samples,
-                                                              std::size_t text_quad_budget);
+                                                              std::size_t text_quad_budget,
+                                                              std::span<const GridSize> grids);
     core::Result<std::vector<RetainedDirectCanvasBatchLease>, core::Diagnostics>
         retain_direct_canvas(std::span<const QuadBatch* const>);
     core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
@@ -103,15 +109,18 @@ public:
         prepare_direct_canvas(std::span<const RetainedDirectCanvasBatchLease>);
     void submit_direct_canvas(const PreparedDirectCanvasBatch&, std::uint16_t view,
                               std::optional<RasterScissor> clip);
-    void set_direct_canvas_next_budget(std::size_t quads, std::size_t text_quads) noexcept
+    void set_direct_canvas_next_budget(std::size_t quads, std::size_t text_quads,
+                                       std::vector<GridSize> grids) noexcept
     {
         m_direct_canvas_next_budget = quads;
         m_direct_text_next_budget = text_quads;
+        m_direct_grid_next_budget = std::move(grids);
     }
     void renew_direct_canvas_reservation();
     void reset_direct_canvas();
 
 private:
+    bool set_quad_buffers(const QuadCommand&);
     template<class GetView>
     bool submit_ordered(const QuadBatch&, float opacity, GetView, std::optional<RasterScissor>,
                         bool require_complete, bool explicit_clip,
@@ -134,6 +143,8 @@ private:
         m_prepare_text;
     std::size_t m_direct_canvas_next_budget = 0;
     std::size_t m_direct_text_next_budget = 0;
+    std::vector<GridSize> m_direct_grid_next_budget;
+    bool m_reserved_grids = false;
     uint16_t m_quad_program = UINT16_MAX;
     uint16_t m_model_program = UINT16_MAX;
     uint16_t m_model_pbr_program = UINT16_MAX;

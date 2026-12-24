@@ -1411,6 +1411,29 @@ class Validator {
                         issue(errors, location + "/" + field,
                               "semantic.spatial.attachment_conflict", message);
                     }
+                    if (node.contains("gridMesh")) {
+                        const auto& grid = node.at("gridMesh");
+                        const auto axis = [&](const char* name) -> std::uint64_t {
+                            return grid.is_object() && grid.contains(name) &&
+                                           grid.at(name).is<std::uint64_t>()
+                                       ? grid.at(name).as<std::uint64_t>()
+                                       : 0;
+                        };
+                        std::string primitive;
+                        if (node.contains("mesh") && node.at("mesh").is_object() &&
+                            node.at("mesh").contains("primitive") &&
+                            node.at("mesh").at("primitive").is_string())
+                            primitive = node.at("mesh").at("primitive").as<std::string>();
+                        if (!registry::grid_mesh_eligible(counts, canvas, world, primitive))
+                            issue(errors, location + "/gridMesh", "semantic." + id,
+                                  "Grid mesh requires a Canvas Visual, a flattened group, or a "
+                                  "World plane.");
+                        else if (!registry::valid_grid_mesh(axis("columns"), axis("rows")))
+                            issue(errors, location + "/gridMesh", "semantic." + id,
+                                  "Grid mesh allows at most " +
+                                      std::to_string(registry::grid_mesh_max_vertices) +
+                                      " vertices.");
+                    }
                     if (node.contains("layoutSurface") && node.contains("mesh") &&
                         node.at("mesh").is_object()) {
                         const auto& mesh = node.at("mesh");

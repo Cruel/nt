@@ -54,6 +54,34 @@ inline constexpr bool blend_mode_requires_transparent_mesh(BlendMode mode) noexc
     return blend_modes[static_cast<unsigned>(mode)].requires_transparent_mesh;
 }
 using Counts = std::array<unsigned, rules.size()>;
+struct GridMeshHost {
+    Attachment attachment;
+    bool canvas, world;
+    std::string_view mesh_primitive;
+};
+inline constexpr std::uint32_t grid_mesh_max_cells = 255;
+inline constexpr std::uint32_t grid_mesh_max_vertices = 65535;
+inline constexpr std::array<GridMeshHost, 3> grid_mesh_hosts{{
+    {Attachment::flatten, true, false, ""},
+    {Attachment::visual, true, false, ""},
+    {Attachment::mesh, false, true, "plane"},
+}};
+inline constexpr bool valid_grid_mesh(std::uint64_t columns, std::uint64_t rows) noexcept
+{
+    return columns && rows && columns <= grid_mesh_max_cells && rows <= grid_mesh_max_cells &&
+           (columns + 1) * (rows + 1) <= grid_mesh_max_vertices;
+}
+// Neither space is set for a Composition, which is checked again when mounted.
+inline constexpr bool grid_mesh_eligible(const Counts& counts, bool canvas, bool world,
+                                         std::string_view mesh_primitive) noexcept
+{
+    for (const auto& host : grid_mesh_hosts)
+        if (counts[static_cast<unsigned>(host.attachment)] && (!canvas || host.canvas) &&
+            (!world || host.world) &&
+            (host.mesh_primitive.empty() || host.mesh_primitive == mesh_primitive))
+            return true;
+    return false;
+}
 inline constexpr bool valid_billboard(bool canvas, bool world, bool billboard) noexcept
 {
     if (!billboard)

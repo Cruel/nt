@@ -57,6 +57,25 @@ const stage = reference.contracts['stage-attachments'];
     </p>
   </section>
 
+  <section id="grid-mesh">
+    <h2>Grid mesh</h2>
+    <p>
+      One <code>gridMesh</code> per Node subdivides its drawable. Each axis takes 1 to {stage.gridMesh.maxCellsPerAxis} cells,
+      and <code>(columns + 1) × (rows + 1)</code> may not exceed {stage.gridMesh.maxVertices.toLocaleString('en-US')}.
+    </p>
+    <ul>
+      {stage.gridMesh.hosts.map((host) => (
+        <li>
+          <code>{host.attachment}</code> in <code>{host.space}</code>
+          {'meshPrimitive' in host && <> with the <code>{host.meshPrimitive}</code> primitive</>}
+        </li>
+      ))}
+    </ul>
+    <p>
+      Suggested sizes: {stage.gridMesh.suggested.map((grid) => `${grid.columns} × ${grid.rows}`).join(', ')}.
+    </p>
+  </section>
+
   {stage.attachments.some((rule) => 'pairing' in rule && rule.pairing) && (
     <section id="overlay-pairings">
       <h2>Overlay pairings</h2>

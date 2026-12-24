@@ -40,7 +40,7 @@ Verify against current code before expanding scope; these capabilities already e
 
 - **Multi-sampler Materials & default linear non-Model textures:** Custom named `sampler2D` slots already route through `MaterialInterfaceResource::texture_assets` and `FeatureContractGraph`, and `texture_request_color_space()` in `engine/src/render/bgfx/bgfx_typed_asset_loader.cpp` defaults non-Model textures to `TextureColorSpace::Linear` (no `BGFX_TEXTURE_SRGB`, straight RGBA8).
 - **Postprocess Materials & Stage Tone Mapping:** `ShaderRole::Postprocess` (`DesiredPostprocessEffect`, up to 4 per `world` or `full-game-viewport` scope, persisted in `SavedPostprocessEffect`) and `Stage.toneMapping` (`aces`, `reinhard`, `none`) exist today—backed by `RGBA8` `RenderHost` surfaces, with `Engine3D` shaders currently applying tone mapping and linear-to-sRGB display encoding inline per fragment (`fs_engine_3d_pbr.sc`, `fs_engine_3d_toon.sc`, `noveltea_mtoon.sc`, `fs_engine_3d_unlit.sc`).
-- **2D Canvas `flatten` & `CanvasGridMesh`:** `StageNode` already supports `flatten`, `grid_mesh` (`columns` × `rows`), and `flatten_material` on `2D Canvas`.
+- **`flatten` & `GridMesh`:** `StageNode` already supports `flatten` and `flatten_material` on 2D Canvas, and one `grid_mesh` (`columns` × `rows`) on a Canvas Visual, a flattened result or a World plane.
 - **Material Parameter Animation & Drivers:** `MotionProperty::MaterialParameter` (`motion_track.hpp`) and `ReactiveProperty::MaterialParameter` (`reactive_driver.hpp`) already exist alongside `PointerParallax`, `ReactiveSpring`, `ReactiveSmoothDamp`, `NoiseDrift`, and `SpeechReactive`.
 - **Audio DSP & Basic Pan/Pitch:** `AudioPlaybackDesc`, `AudioTrackDesc`, and `AudioSystem::set_track_pan` already carry `pan` and `pitch`, alongside Phase 5B's `HPF → LPF → Reverb` DSP chain, voice ducking, and `Speech Signal`.
 
@@ -104,7 +104,7 @@ flowchart LR
 **Implementation entry points:**
 - `engine/src/render/bgfx/bgfx_material_binder.cpp`, `engine/src/render/bgfx/bgfx_geometry_submission.cpp`, `engine/src/render/bgfx/bgfx_world_mesh.cpp`, `engine/src/render/bgfx/bgfx_typed_asset_loader.cpp`
 - `engine/src/render/bgfx/bgfx_stage_surface_executor.cpp`, `engine/src/render/bgfx/render_surface_pool.hpp`
-- `engine/include/noveltea/core/spatial_stage.hpp` (`CanvasGridMesh`, `flatten`, `StageOutput`), `engine/contracts/materials.json`, `engine/contracts/stage-node-attachments.json`
+- `engine/include/noveltea/core/spatial_stage.hpp` (`GridMesh`, `flatten`, `StageOutput`), `engine/contracts/materials.json`, `engine/contracts/stage-node-attachments.json`
 
 ---
 

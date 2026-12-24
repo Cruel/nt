@@ -56,6 +56,38 @@ private:
     std::size_t m_used = 0;
 };
 
+// One allocation per reserved grid. Grids are matched by exact subdivision, so
+// a reservation cannot be fragmented by the order in which grids are drawn.
+class DirectGridArena {
+public:
+    struct Slice {
+        GridSize size;
+        bgfx::TransientVertexBuffer vertices;
+        bgfx::TransientIndexBuffer indices;
+        bool used = false;
+    };
+
+    // Checks the whole byte demand before allocating any of it.
+    [[nodiscard]] bool reserve(std::span<const GridSize> grids, const bgfx::VertexLayout& layout);
+    [[nodiscard]] const Slice* take(GridSize size);
+    [[nodiscard]] std::size_t cursor() const noexcept { return m_taken.size(); }
+    // Only unsubmitted preparation may rewind a cursor.
+    void rewind(std::size_t cursor) noexcept
+    {
+        for (; m_taken.size() > cursor; m_taken.pop_back())
+            m_slices[m_taken.back()].used = false;
+    }
+    void reset() noexcept
+    {
+        m_slices.clear();
+        m_taken.clear();
+    }
+
+private:
+    std::vector<Slice> m_slices;
+    std::vector<std::size_t> m_taken;
+};
+
 struct RenderSurfaceSamplerBinding {
     std::string_view name;
     RenderSurface surface;
@@ -264,6 +296,7 @@ public:
     std::unique_ptr<BgfxMaterialBinder> material_binder;
     DirectCanvasArena direct_canvas;
     DirectCanvasArena direct_stage_text;
+    DirectGridArena direct_grids;
 
 private:
     friend class RenderPassContext;

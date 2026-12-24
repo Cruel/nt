@@ -2,6 +2,7 @@
 
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "noveltea/math/geometry.hpp"
+#include "noveltea/render/grid_geometry.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/render_surface.hpp"
 
@@ -87,7 +88,7 @@ struct QuadCommand {
     // A composited surface is already premultiplied. Its opaque handle must
     // be resolved through the current pass, never treated as an asset texture.
     std::optional<RenderSurface> surface_source = std::nullopt;
-    std::optional<std::array<std::uint16_t, 2>> grid = std::nullopt;
+    std::optional<GridSize> grid = std::nullopt;
     std::optional<StageTextPaint> text = std::nullopt;
     // Exact analytic clip of an overlay, expressed in the owning quad's
     // normalized UV. Submitted as one triangle plus a degenerate triangle.

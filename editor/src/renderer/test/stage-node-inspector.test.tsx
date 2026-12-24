@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { useEffect } from 'react';
 import { InspectorSection } from '@/editors/stages/inspector/InspectorSection';
 import { ScrubNumberField } from '@/editors/stages/inspector/ScrubNumberField';
+import { StageGridMeshField } from '@/editors/stages/inspector/StageGridMeshField';
 import { VecField } from '@/editors/stages/inspector/VecField';
 import { StageEditor } from '@/editors/stages/StageEditor';
 import { useCommandStore } from '@/commands/command-store';
@@ -403,6 +404,32 @@ describe('Shared Stage Inspector primitives', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('suggests grid subdivisions and keeps typed axes within the vertex limit', () => {
+    const onCommit = vi.fn().mockResolvedValue(true);
+    const view = render(
+      <StageGridMeshField value={undefined} disabled={false} onCommit={onCommit} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add Grid Mesh' }));
+    expect(onCommit).toHaveBeenLastCalledWith({ columns: 8, rows: 8 });
+
+    view.rerender(
+      <StageGridMeshField value={{ columns: 8, rows: 255 }} disabled={false} onCommit={onCommit} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '16 × 16' }));
+    expect(onCommit).toHaveBeenLastCalledWith({ columns: 16, rows: 16 });
+
+    onCommit.mockClear();
+    const columns = screen.getByLabelText('Cols');
+    fireEvent.focus(columns);
+    fireEvent.change(columns, { target: { value: '255' } });
+    fireEvent.blur(columns);
+    // 255 × 255 would reach the primitive-restart index.
+    expect(onCommit).not.toHaveBeenCalledWith({ columns: 255, rows: 255 });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(onCommit).toHaveBeenLastCalledWith(undefined);
   });
 
   it('renders 2D and 3D VecField axis inputs', () => {

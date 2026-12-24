@@ -1550,16 +1550,11 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     if (node.canvas_bounds && !valid_rectangle(*node.canvas_bounds))
         return fail<void>("spatial.invalid_canvas_bounds", "Invalid Stage Node canvas bounds");
     const bool canvas = space == StageSpace::Canvas2D;
-    if ((node.flatten && space == StageSpace::World3D) ||
-        (!node.flatten && (node.grid_mesh || node.flatten_material)))
+    if ((node.flatten && space == StageSpace::World3D) || (!node.flatten && node.flatten_material))
         return fail<void>("spatial.invalid_flatten", "Flatten is a Canvas-only group operation");
-    // Keep every grid vertex addressable with the 16-bit Engine2D index path.
-    if (node.grid_mesh &&
-        (!node.grid_mesh->columns || !node.grid_mesh->rows ||
-         (std::uint64_t{node.grid_mesh->columns} + 1) * (std::uint64_t{node.grid_mesh->rows} + 1) >
-             65536))
-        return fail<void>("spatial.invalid_grid_mesh", "Invalid flatten grid subdivisions");
     namespace registry = stage_node_registry;
+    if (node.grid_mesh && !registry::valid_grid_mesh(node.grid_mesh->columns, node.grid_mesh->rows))
+        return fail<void>("spatial.invalid_grid_mesh", "Invalid grid mesh subdivisions");
     using A = registry::Attachment;
     registry::Counts counts{};
     const auto add_count = [&](A kind, unsigned count = 1) {
@@ -1972,6 +1967,14 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
     const auto primitive_name = [](MeshPrimitive primitive) -> std::string_view {
         return primitive == MeshPrimitive::Plane ? "plane" : "box";
     };
+    if (node.grid_mesh &&
+        !registry::grid_mesh_eligible(counts, canvas, world,
+                                      panel_mesh ? primitive_name(panel_mesh->primitive)
+                                                 : std::string_view{}))
+        return fail<void>("spatial.grid_mesh_ineligible",
+                          "Grid mesh requires a Canvas Visual, a flattened group, or a World "
+                          "plane: " +
+                              node.id.text());
     if (layout_count &&
         (canvas || layout_count != 1 || mesh_count != 1 || !panel_mesh ||
          !registry::valid_layout_panel_pairing(
@@ -3831,6 +3834,9 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                      projected});
                 if (!node.flatten)
                     frame.sprites.back().blend_mode = stage_blend_mode(node.attachments);
+                // On a flattened Node the grid belongs to the group result.
+                if (!node.flatten)
+                    frame.sprites.back().grid_mesh = node.grid_mesh;
             } else if (const auto* text = std::get_if<StageText>(&attachment)) {
                 const auto b = padded_text_bounds(*text, node.occurrence, samples);
                 if (!valid_rectangle(b))
@@ -4384,6 +4390,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                         : WorldPrimitive{InputBox{{-s.x / 2, -s.y / 2, -s.z / 2},
                                                   {s.x / 2, s.y / 2, s.z / 2}}};
                 append_draw(i, *mesh, shape, mesh->transparent || panel.has_value(), {});
+                frame.draws.back().grid_mesh = node.grid_mesh;
                 // Omitted Material is the legacy unlit Mesh path. The Engine3D
                 // realization supplies effective slot shading when available.
                 frame.draws.back().shadows = mesh_shadow_participation(

@@ -4,6 +4,10 @@ import {
   attachmentViolations,
   availableStageNodeAttachments,
   billboardViolation,
+  gridMeshEligible,
+  gridMeshFits,
+  gridMeshViolation,
+  withoutOrphanedGridMesh,
   inferStageNodeEditorContext,
   stageBlendModes,
 } from '../../shared/project-schema/stage-node-attachments';
@@ -245,5 +249,55 @@ describe('Stage Node attachment registry', () => {
     const onComposition = availableStageNodeAttachments('world-3d', { composition: {} });
     expect(onComposition.common).toEqual(['controller', 'reactiveDrivers', 'motion']);
     expect(onComposition.advanced).toEqual(['inputRegions', 'dropSurface']);
+  });
+
+  it('admits one grid mesh on each registered host and rejects every other drawable', () => {
+    const plane = { mesh: { primitive: 'plane' } };
+    expect(gridMeshEligible('canvas-2d', { visualColor: '#fff' })).toBe(true);
+    expect(gridMeshEligible('canvas-2d', { flatten: true })).toBe(true);
+    expect(gridMeshEligible('world-3d', plane)).toBe(true);
+    expect(gridMeshEligible('world-3d', { ...plane, layoutSurface: {} })).toBe(true);
+    expect(gridMeshEligible('world-3d', { visual: {} })).toBe(false);
+    expect(gridMeshEligible('world-3d', { mesh: { primitive: 'box' } })).toBe(false);
+    for (const node of [{}, { flatten: false }, { text: {} }, { canvasLayout: {} }])
+      expect(gridMeshEligible('canvas-2d', node)).toBe(false);
+    // A Composition has no space until it is mounted.
+    expect(gridMeshEligible(undefined, { visual: {} })).toBe(true);
+    expect(gridMeshEligible(undefined, plane)).toBe(true);
+    expect(gridMeshEligible(undefined, { model: {} })).toBe(false);
+  });
+
+  it('keeps every grid vertex below the primitive-restart index', () => {
+    for (const [columns, rows] of [
+      [1, 1],
+      [254, 254],
+      [255, 254],
+      [254, 255],
+    ])
+      expect(gridMeshFits({ columns: columns!, rows: rows! })).toBe(true);
+    for (const [columns, rows] of [
+      [0, 1],
+      [1, 0],
+      [256, 1],
+      [1, 256],
+      [255, 255],
+      [1.5, 1],
+    ])
+      expect(gridMeshFits({ columns: columns!, rows: rows! })).toBe(false);
+    const oversized = { columns: 255, rows: 255 };
+    expect(gridMeshViolation('canvas-2d', { visual: {}, gridMesh: oversized })).not.toBeNull();
+    expect(gridMeshViolation('canvas-2d', { flatten: true, gridMesh: oversized })).not.toBeNull();
+    expect(
+      gridMeshViolation('world-3d', { mesh: { primitive: 'plane' }, gridMesh: oversized }),
+    ).not.toBeNull();
+  });
+
+  it('drops a grid mesh only when an edit removes its last host', () => {
+    const gridMesh = { columns: 2, rows: 2 };
+    const visual = { visual: {}, gridMesh };
+    expect(withoutOrphanedGridMesh('canvas-2d', visual)).toBe(visual);
+    expect(
+      withoutOrphanedGridMesh('canvas-2d', { flatten: undefined, gridMesh }),
+    ).not.toHaveProperty('gridMesh');
   });
 });

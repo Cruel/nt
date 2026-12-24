@@ -53,7 +53,7 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
             composite.surface_source = surface.value()->surface;
             composite.blend_mode = core::stage_blend_mode(node.attachments);
             if (node.grid_mesh)
-                composite.grid = std::array{node.grid_mesh->columns, node.grid_mesh->rows};
+                composite.grid = GridSize{node.grid_mesh->columns, node.grid_mesh->rows};
             RealizedStageOutput::Group entry{
                 node.occurrence,      group, node.canvas, std::move(surface).value(),
                 std::move(composite), {},    {}};

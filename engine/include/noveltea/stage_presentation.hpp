@@ -278,10 +278,14 @@ struct RealizedStageFrame {
 struct DirectCanvasDemand {
     std::size_t quads = 0;
     std::size_t text_quads = 0;
+    // Grids on every screen Canvas, including outputs that also hold groups.
+    // Like Text, this covers all mounted occurrences, not only visible ones.
+    std::vector<GridSize> grids;
     std::vector<const QuadBatch*> batches;
     std::vector<std::pair<const RealizedStageFrame*, const RealizedStageOutput*>> outputs;
     void add(const QuadBatch& batch, std::size_t extra = 0);
     void add_quads(std::size_t count) noexcept;
+    void add_grids(const RealizedStageFrame& frame, const RealizedStageOutput& output);
     void add_text_quads(std::size_t count) noexcept;
     void add_frame(const RealizedStageFrame& frame);
     void add_output(const RealizedStageFrame& frame, const RealizedStageOutput& output,

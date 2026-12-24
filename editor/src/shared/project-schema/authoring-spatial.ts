@@ -1,6 +1,8 @@
+import { stageNodeGridMeshRules } from './stage-node-attachment-registry.generated';
 import {
   attachmentViolations,
   billboardViolation,
+  gridMeshViolation,
   blendModeViolation,
   stageBlendModes,
 } from './stage-node-attachments';
@@ -615,8 +617,9 @@ export const stageTextSchema = withSchemaDocumentation(
   },
 );
 
+const gridMeshAxis = z.number().int().min(1).max(stageNodeGridMeshRules.maxCellsPerAxis);
 export const spatialGridMeshSchema = z
-  .object({ columns: z.number().int().min(1).max(65535), rows: z.number().int().min(1).max(65535) })
+  .object({ columns: gridMeshAxis, rows: gridMeshAxis })
   .strict();
 
 const activityName = z
@@ -888,6 +891,9 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
               path: [...nodePath, 'compositing', 'blendMode'],
               message: 'Blend Mode on a Mesh requires a transparent Mesh.',
             });
+          const gridMesh = gridMeshViolation(value.space, node);
+          if (gridMesh)
+            ctx.addIssue({ code: 'custom', path: [...nodePath, 'gridMesh'], message: gridMesh });
           if (node.mesh?.transparent && node.mesh.castShadows)
             ctx.addIssue({
               code: 'custom',

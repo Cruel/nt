@@ -111,6 +111,21 @@ with tempfile.TemporaryDirectory(prefix='noveltea-agent-native-') as temporary:
     conflict = next(d for d in invalid['diagnostics']
                     if d['code'] == 'semantic.spatial.attachment_conflict')
     assert 'visualColor and text' in conflict['message'], conflict
+    # One gridMesh field: 16-bit vertex limit on an eligible Visual, and no other host.
+    for drawable, accepted, rejected in (
+            ('visualColor: "#ffffff"', '{columns: 255, rows: 254}', '{columns: 255, rows: 255}'),
+            ('flatten: true', '{columns: 254, rows: 254}', '{columns: 255, rows: 255}'),
+            ('visible: true', None, '{columns: 2, rows: 2}')):
+        grid_node = f'    - id: grid\n      {drawable}\n      gridMesh: '
+        if drawable.startswith('visualColor'):
+            grid_node = grid_node.replace(
+                '      gridMesh', '      bounds: {x: 0, "y": 0, width: 4, height: 4}\n      gridMesh')
+        if accepted:
+            stage.write_text(stage_source + grid_node + accepted + '\n')
+            json_cli('--project', str(markup_project), 'validate')
+        stage.write_text(stage_source + grid_node + rejected + '\n')
+        invalid = json_cli('--project', str(markup_project), 'validate', expected=4)
+        assert any(d.get('path', '').endswith('/gridMesh') for d in invalid['diagnostics']), invalid
     stage.write_text(stage_source + text_node)
     invalid = json_cli('--project', str(markup_project), 'validate', expected=4)
     diagnostic = next(d for d in invalid['diagnostics'] if d['code'] == 'rich_text.invalid_tag')

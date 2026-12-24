@@ -1877,7 +1877,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                                    .value_or(0)
                              : 0;
             };
-            result.grid_mesh = CanvasGridMesh{dimension("columns"), dimension("rows")};
+            result.grid_mesh = GridMesh{dimension("columns"), dimension("rows")};
         }
     }
     if (const auto* item = field(value, "flattenMaterialApplication"))

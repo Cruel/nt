@@ -686,6 +686,25 @@ void DirectCanvasDemand::add_text_quads(std::size_t count) noexcept
     text_quads = count > SIZE_MAX - text_quads ? SIZE_MAX : text_quads + count;
 }
 
+void DirectCanvasDemand::add_grids(const RealizedStageFrame& frame,
+                                   const RealizedStageOutput& output)
+{
+    if (output.world || output.surface)
+        return;
+    for (const auto& group : output.groups)
+        if (!group.parent && group.composite.grid)
+            grids.push_back(*group.composite.grid);
+    if (!frame.snapshot)
+        return;
+    const auto stage =
+        std::ranges::find(frame.snapshot->stages, output.geometry.stage, &core::MountedStage::key);
+    if (stage == frame.snapshot->stages.end())
+        return;
+    for (const auto& node : stage->nodes)
+        if (node.grid_mesh && !node.flatten && !output.sprite_groups.contains(node.occurrence))
+            grids.push_back({node.grid_mesh->columns, node.grid_mesh->rows});
+}
+
 void DirectCanvasDemand::add(const QuadBatch& batch, std::size_t extra)
 {
     add_quads(batch.commands().size());
@@ -716,12 +735,15 @@ void DirectCanvasDemand::add_frame(const RealizedStageFrame& frame)
     for (const auto& output : frame.outputs)
         if (direct_canvas_output(output))
             add_output(frame, output, output.geometry.admits_input ? highlight_quads : 0);
+        else
+            add_grids(frame, output);
 }
 
 void DirectCanvasDemand::add_output(const RealizedStageFrame& frame,
                                     const RealizedStageOutput& output, std::size_t extra)
 {
     add(output.batch, extra);
+    add_grids(frame, output);
     // Budget for every Text occurrence in this mount, not only the currently
     // visible subset: visibility and reveal tracks can expose it without a
     // new structural publication. Reserve glyphs and inline icons with their
@@ -3696,6 +3718,7 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
             if (index >= output.batch.commands().size())
                 return std::nullopt;
             command = output.batch.commands()[index];
+            command.grid.reset();
             if (const auto shape = source->animated_regions.find(selection);
                 shape != source->animated_regions.end()) {
                 auto sampled = region->region;
@@ -3828,6 +3851,7 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
             continue;
         const auto& [definition, resources, gameplay_start, unscaled_start] = highlight->second;
         auto command = commands[index];
+        command.grid.reset();
         command.material = resources.material;
         command.material_texture_overrides.clear();
         for (const auto& texture : definition.material_texture_overrides) {

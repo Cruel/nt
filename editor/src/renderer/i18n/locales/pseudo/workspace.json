@@ -464,6 +464,7 @@
       "addGridMesh": "⟦Add Grid Mesh⟧",
       "gridCols": "⟦Cols⟧",
       "gridRows": "⟦Rows⟧",
+      "gridSuggested": "⟦Suggested subdivisions⟧",
       "flattenMaterial": "⟦Flatten Material⟧",
       "noMaterial": "⟦None⟧"
     },

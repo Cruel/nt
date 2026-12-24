@@ -213,6 +213,27 @@ template<class Visitor> void visit_direct_batches(StageDrawPlan& plan, Visitor&&
     return frame && frame->direct_replay ? stage_direct_quad_count(frame->direct_replay->plan) : 0;
 }
 
+[[nodiscard]] inline std::vector<GridSize>
+stage_direct_replay_grids(const RealizedStageFrame* frame)
+{
+    std::vector<GridSize> grids;
+    if (!frame || !frame->direct_replay)
+        return grids;
+    const auto collect = [&](const QuadBatch& batch) {
+        for (const auto& command : batch.commands())
+            if (command.grid)
+                grids.push_back(*command.grid);
+    };
+    const auto& plan = frame->direct_replay->plan;
+    for (const auto& output : plan.outputs) {
+        collect(output.world);
+        collect(output.underlay);
+    }
+    for (const auto& overlay : plan.overlays)
+        collect(overlay.batch);
+    return grids;
+}
+
 [[nodiscard]] inline std::size_t stage_direct_replay_text_count(const RealizedStageFrame* frame)
 {
     if (!frame || !frame->direct_replay)
@@ -248,6 +269,11 @@ inline void include_stage_replay_demand(DirectCanvasDemand& demand)
         const auto replay = stage_direct_replay_count(frame);
         if (replay > base.quads)
             demand.add_quads(replay - base.quads);
+        auto grids = base.grids;
+        cover_grids(grids, stage_direct_replay_grids(frame));
+        demand.grids.insert(demand.grids.end(),
+                            grids.begin() + static_cast<std::ptrdiff_t>(base.grids.size()),
+                            grids.end());
         const auto replay_text = stage_direct_replay_text_count(frame);
         if (replay_text > base.text_quads)
             demand.add_text_quads(replay_text - base.text_quads);

@@ -31,6 +31,7 @@
 #include <iterator>
 #include <noveltea/core/json_access.hpp>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -2832,6 +2833,39 @@ TEST_CASE("World light overflow warns once per admitted Stage revision",
     }
 }
 
+TEST_CASE("Grid indices stay below primitive restart and cover the last cell",
+          "[spatial][grid-mesh]")
+{
+    CHECK_FALSE(grid_demand({255, 255}));
+    CHECK_FALSE(grid_demand({256, 1}));
+    CHECK_FALSE(grid_demand({0, 1}));
+    for (const auto grid :
+         {GridSize{1, 1}, GridSize{3, 2}, GridSize{254, 254}, GridSize{255, 254}}) {
+        const auto demand = grid_demand(grid);
+        REQUIRE(demand);
+        CHECK(demand->vertices == (grid[0] + 1u) * (grid[1] + 1u));
+        std::vector<std::uint16_t> indices(demand->indices);
+        write_grid_indices(grid, {0, 1, 2, 0, 2, 3}, indices.data());
+        CHECK(std::ranges::max(indices) == demand->vertices - 1);
+        CHECK(std::ranges::max(indices) < 0xffff);
+        const auto last = static_cast<std::uint16_t>(demand->vertices - 1);
+        const auto above = static_cast<std::uint16_t>(last - grid[0] - 1);
+        const std::array<std::uint16_t, 6> expected{
+            static_cast<std::uint16_t>(above - 1), above, last,
+            static_cast<std::uint16_t>(above - 1), last,  static_cast<std::uint16_t>(last - 1)};
+        CHECK(std::ranges::equal(std::span(indices).last(6), expected));
+        std::vector<Vec2> coordinates(demand->vertices);
+        write_grid_vertices(
+            grid, [&](std::size_t index, float u, float v) { coordinates.at(index) = {u, v}; });
+        CHECK(coordinates.front() == Vec2{0, 0});
+        CHECK(coordinates[grid[0]] == Vec2{1, 0});
+        CHECK(coordinates.back() == Vec2{1, 1});
+    }
+    std::vector<GridSize> budget{{2, 2}, {4, 4}};
+    cover_grids(budget, std::array{GridSize{4, 4}, GridSize{4, 4}, GridSize{1, 3}});
+    CHECK(budget == std::vector<GridSize>{{2, 2}, {4, 4}, {4, 4}, {1, 3}});
+}
+
 TEST_CASE("World Mesh Material and Stage lighting survive realization",
           "[spatial][stage-backend][lighting]")
 {
@@ -3328,7 +3362,7 @@ TEST_CASE("Flatten surface generations commit together and retire after rollback
                                                     .alpha_mask = std::nullopt});
         StageNode group{.id = id<StageNodeId>("group")};
         group.flatten = true;
-        group.grid_mesh = CanvasGridMesh{2, 2};
+        group.grid_mesh = GridMesh{2, 2};
         if (nested) {
             StageNode inner{.id = id<StageNodeId>("inner")};
             inner.flatten = true;
@@ -3385,6 +3419,10 @@ TEST_CASE("Flatten surface generations commit together and retire after rollback
         CHECK(composition.batch.commands().front().surface_source ==
               composition.passes[1].target->surface);
         CHECK(composition.batch.commands().front().grid == std::array<std::uint16_t, 2>{2, 2});
+        // Both group results draw on the screen and need reserved geometry.
+        DirectCanvasDemand demand;
+        demand.add_frame(*backend.frame());
+        CHECK(demand.grids == std::vector<GridSize>{{2, 2}, {2, 2}});
     }
     REQUIRE(backend.restore_revision(first));
     CHECK(backend.frame()->outputs.front().groups.front().surface->surface == initial);
