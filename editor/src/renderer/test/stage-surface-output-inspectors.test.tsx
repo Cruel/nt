@@ -2,9 +2,18 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { StageMeshInspector } from '@/editors/stages/inspector/StageMeshInspector';
+import { StageRoomContextBar } from '@/editors/stages/StageRoomContextBar';
+import {
+  compositionRooms,
+  knownSiblingOutputs,
+  missingStageSurfaces,
+  stageRoomContexts,
+} from '@/editors/stages/stage-room-contexts';
 import { StageOutputsPanel } from '@/editors/stages/inspector/StageOutputsPanel';
+import { StageVisualMaskField } from '@/editors/stages/inspector/StageVisualMaskField';
 import { StageVisualInspector } from '@/editors/stages/inspector/StageVisualInspector';
 import { commitStageOutputs } from '@/editors/stages/spatial-record-editing';
+import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import {
   stageDataSchema,
@@ -137,4 +146,141 @@ it('replaces a Visual or Mesh image with a mirrored Stage Output', () => {
   );
   fireEvent.change(screen.getByLabelText('Stage Output'), { target: { value: 'feed' } });
   expect(onCommit).toHaveBeenLastCalledWith({ primitive: 'plane', output: { surface: 'feed' } });
+});
+
+const mountOf = (slotId: string, id: string) => ({
+  slotId,
+  stage: { $ref: { collection: 'stages' as const, id } },
+});
+const roomProject = () => {
+  const project = createAuthoringProject();
+  const feed = (surface: string) => ({
+    ...stage({ kind: 'surface', surface }),
+    outputs: [{ camera, target: { kind: 'surface' as const, surface } }],
+  });
+  project.stages.wall = {
+    id: 'wall',
+    label: 'Wall',
+    data: stage({ kind: 'viewport' }, [
+      { id: 'screen', visualOutput: { surface: 'image', mount: 'cam' } },
+      { id: 'panel', composition: { $ref: { collection: 'compositions', id: 'panel' } } },
+    ]),
+  };
+  project.stages.street = { id: 'street', label: 'Street', data: feed('image') };
+  project.stages.garden = { id: 'garden', label: 'Garden', data: feed('leaves') };
+  project.compositions.panel = {
+    id: 'panel',
+    label: 'Panel',
+    data: {
+      kind: 'composition',
+      nodes: [
+        {
+          id: 'glow',
+          visualColor: '#ffffff',
+          compositing: { mask: { output: { surface: 'leaves', mount: 'yard' } } },
+        },
+      ],
+    },
+  };
+  const room = {
+    id: 'hall',
+    label: 'Hall',
+    data: {
+      ...defaultRoomData('Hall'),
+      stages: [mountOf('view', 'wall'), mountOf('cam', 'street')],
+    },
+  };
+  project.rooms.hall = room;
+  project.rooms.office = {
+    ...structuredClone(room),
+    id: 'office',
+    label: 'Office',
+    data: {
+      ...structuredClone(room.data),
+      stages: [mountOf('main', 'wall'), mountOf('cam', 'street'), mountOf('yard', 'garden')],
+    },
+  };
+  return { project, room };
+};
+
+it('finds sibling outputs per Room and what each context leaves out', () => {
+  const { project, room } = roomProject();
+  const contexts = stageRoomContexts(project, 'wall');
+  expect(contexts.map(({ room: id, slot }) => `${id}/${slot}`).sort()).toEqual(
+    [`${room.id}/view`, 'office/main'].sort(),
+  );
+  expect(knownSiblingOutputs(project, 'wall', contexts)).toEqual(
+    expect.arrayContaining([
+      { mount: 'cam', surface: 'image' },
+      { mount: 'yard', surface: 'leaves' },
+    ]),
+  );
+  const missing = (id?: string) =>
+    missingStageSurfaces(
+      project,
+      project.stages.wall.data.nodes,
+      [],
+      contexts.find((context) => context.room === id)?.outputs ?? [],
+    ).map(({ mount }) => mount);
+  expect(missing()).toEqual(['cam', 'yard']);
+  expect(missing(room.id)).toEqual(['yard']);
+  expect(missing('office')).toEqual([]);
+  expect(
+    compositionRooms(project, 'panel')
+      .map(({ id }) => id)
+      .sort(),
+  ).toEqual([room.id, 'office'].sort());
+});
+
+it('offers an explicit Room context without blocking the preview', () => {
+  const { project } = roomProject();
+  const contexts = stageRoomContexts(project, 'wall');
+  const office = contexts.find((context) => context.room === 'office')!;
+  const onSelect = vi.fn();
+  const bar = (missing: { surface: string; mount?: string }[], selected: typeof office | null) => (
+    <StageRoomContextBar
+      missing={missing}
+      contexts={contexts}
+      selected={selected}
+      onSelect={onSelect}
+    />
+  );
+  const view = render(bar([{ surface: 'image', mount: 'cam' }], null));
+  expect(screen.getByRole('status').textContent).toContain('cam / image');
+  const select = screen.getByLabelText('Preview in Room');
+  fireEvent.change(select, { target: { value: 'office/main' } });
+  expect(onSelect).toHaveBeenLastCalledWith(office);
+  view.rerender(bar([], office));
+  expect(screen.queryByRole('status')).toBeNull();
+  fireEvent.change(select, { target: { value: '' } });
+  expect(onSelect).toHaveBeenLastCalledWith(null);
+  view.rerender(bar([], null));
+  expect(screen.queryByLabelText('Preview in Room')).toBeNull();
+});
+
+it('swaps a Visual Mask image for a sibling output and keeps its settings', () => {
+  const onCommit = vi.fn().mockResolvedValue(true);
+  const image = { $ref: { collection: 'assets' as const, id: 'photo' } };
+  const mask = { image, channel: 'r' as const, invert: true };
+  const node = { id: 'screen', visualColor: '#ffffff', compositing: { mask } };
+  render(
+    <StageVisualMaskField
+      node={node}
+      project={createAuthoringProject()}
+      value={mask}
+      surfaces={['feed']}
+      siblings={[{ mount: 'cam', surface: 'image' }]}
+      disabled={false}
+      onCommit={onCommit}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText('Stage Output'), { target: { value: 'cam/image' } });
+  const output = { surface: 'image', mount: 'cam' };
+  expect(onCommit).toHaveBeenLastCalledWith({ channel: 'r', invert: true, output });
+  const target: Target = { kind: 'viewport' };
+  expect(accepts(stage(target, [{ ...node, compositing: { mask: { output } } }]))).toBe(true);
+  expect(accepts(stage(target, [{ ...node, compositing: { mask: { image, output } } }]))).toBe(
+    false,
+  );
+  expect(accepts(stage(target, [{ ...node, compositing: { mask: {} } }]))).toBe(false);
 });

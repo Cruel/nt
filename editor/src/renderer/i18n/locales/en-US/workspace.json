@@ -252,6 +252,12 @@
     "rejected": "Stage attachment edit rejected.",
     "legacy": "Existing single-region declaration remains editable in Hotspot Focus."
   },
+  "stageRoomContext": {
+    "missing": "Not available in this preview: {{outputs}}",
+    "preview": "Preview in Room",
+    "standalone": "Standalone",
+    "open": "Open {{room}}"
+  },
   "stageOwnership": {
     "continuity": "Continuity",
     "roomLocal": "Room-local",
@@ -717,6 +723,8 @@
       "output": "Stage Output",
       "none": "None",
       "missing": "No output of this Stage produces '{{surface}}'.",
+      "sibling": "{{mount}} / {{surface}}",
+      "missingSibling": "No known sibling mount '{{mount}}' produces '{{surface}}'.",
       "flipX": "Mirror Horizontally",
       "flipY": "Mirror Vertically"
     }

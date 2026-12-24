@@ -108,6 +108,13 @@ import { StageControllerInspector } from './StageControllerInspector';
 import { StageReactiveDriverInspector } from './StageReactiveDriverInspector';
 import { StageRootInspector } from './StageRootInspector';
 import { StagePreviewStatus } from './StagePreviewStatus';
+import { StageRoomContextBar } from './StageRoomContextBar';
+import {
+  compositionRooms,
+  knownSiblingOutputs,
+  missingStageSurfaces,
+  stageRoomContexts,
+} from './stage-room-contexts';
 import { StageViewportToolbar } from './StageViewportToolbar';
 import { stageActivityContracts } from './stage-activity-contract';
 import { HotspotFocusWorkspace } from '@/components/hotspots/HotspotFocusWorkspace';
@@ -184,6 +191,29 @@ export function StageEditor({
   const surfaceIds = (stage?.data.kind === 'stage' ? (stage.data.outputs ?? []) : []).flatMap(
     ({ target }) => (target.kind === 'surface' ? [target.surface] : []),
   );
+  const reusable = !composition && !inlineStageId;
+  const roomContexts = useMemo(
+    () => (reusable && project ? stageRoomContexts(project, stageId) : []),
+    [reusable, project, stageId],
+  );
+  const siblings = useMemo(
+    () => (reusable && project ? knownSiblingOutputs(project, stageId, roomContexts) : []),
+    [reusable, project, stageId, roomContexts],
+  );
+  const [roomSelection, setRoomSelection] = useState<{ room: string; slot: string } | null>(null);
+  // A Room that stops mounting this Stage falls back to the standalone preview.
+  const roomContext =
+    roomContexts.find(
+      ({ room, slot }) => room === roomSelection?.room && slot === roomSelection.slot,
+    ) ?? null;
+  const contextRoom = roomContext?.room;
+  const contextSlot = roomContext?.slot;
+  const missingSurfaces =
+    project && stage
+      ? missingStageSurfaces(project, stage.data.nodes, surfaceIds, roomContext?.outputs ?? [])
+      : [];
+  const compositionUses =
+    composition && project && missingSurfaces.length > 0 ? compositionRooms(project, stageId) : [];
   const rootKind = composition ? 'composition-preview' : 'stage-preview';
   const compositionSpace = composition?.space;
   const compositionTestInputs = composition?.testInputs;
@@ -302,8 +332,19 @@ export function StageEditor({
         : {
             sampleTimeMs: edit && hasVideo ? 0 : null,
             ...(modelAudition ? { modelAudition } : {}),
+            ...(contextRoom && contextSlot
+              ? { roomContext: { room: contextRoom, slot: contextSlot } }
+              : {}),
           },
-    [compositionSpace, compositionTestInputs, edit, hasVideo, modelAudition],
+    [
+      compositionSpace,
+      compositionTestInputs,
+      contextRoom,
+      contextSlot,
+      edit,
+      hasVideo,
+      modelAudition,
+    ],
   );
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const selectedKey = selectedKeys.at(-1);
@@ -1210,6 +1251,13 @@ export function StageEditor({
                     .catch(() => undefined);
               }}
             />
+            <StageRoomContextBar
+              missing={missingSurfaces}
+              contexts={roomContexts}
+              selected={roomContext}
+              rooms={compositionUses}
+              onSelect={setRoomSelection}
+            />
             {modelAudition && (
               <div className="flex items-center justify-between border-b px-3 py-1 text-xs">
                 <span>
@@ -1637,6 +1685,7 @@ export function StageEditor({
                       <StageVisualInspector
                         key={`visual:${selection.key}`}
                         surfaces={surfaceIds}
+                        siblings={siblings}
                         node={node}
                         space={space}
                         project={project}
@@ -1746,6 +1795,7 @@ export function StageEditor({
                       <StageMeshInspector
                         key={`mesh:${selection.key}`}
                         surfaces={surfaceIds}
+                        siblings={siblings}
                         node={node}
                         mesh={node.mesh}
                         project={project}
@@ -2093,6 +2143,8 @@ export function StageEditor({
                         space={space}
                         project={project}
                         compositing={node.compositing}
+                        surfaces={surfaceIds}
+                        siblings={siblings}
                         disabled={nodeReadOnly}
                         onCommit={async (nextCompositing) => {
                           if (nodeReadOnly) return false;

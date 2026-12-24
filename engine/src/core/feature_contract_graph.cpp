@@ -244,8 +244,8 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                     if (feature.signal)
                         append_signal_values(entry.edges, *feature.signal);
                 } else if constexpr (std::is_same_v<T, Compositing>) {
-                    if (feature.mask)
-                        entry.edges.insert(feature.mask->image);
+                    if (feature.mask && feature.mask->image())
+                        entry.edges.insert(*feature.mask->image());
                 } else if constexpr (std::is_same_v<T, StageText>) {
                     if (feature.style)
                         entry.edges.insert(*feature.style);
@@ -1189,6 +1189,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
 
     // Declared resource closure is conservative; mounted candidates must not
     // acquire overridden defaults or operands from unrelated Scene cues.
+    std::set<StageId> sibling_consumers;
     for (const auto& [id, stage] : definitions.stages) {
         Node effective;
         effective.requires_spatial_3d = stage.space == StageSpace::World3D;
@@ -1200,6 +1201,10 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
             [&](const StageNode& node, const CompositionInputs& mounted) {
                 collect_node(effective, node, node.transform, graph.m_animation_mask_images,
                              graph.m_text_icon_assets);
+                if (std::ranges::any_of(stage_surface_uses(node.attachments), [](const auto& use) {
+                        return use.source->mount.has_value();
+                    }))
+                    sibling_consumers.insert(id);
                 if (node.composition && identities.reachable.insert(*node.composition).second) {
                     const auto owner = definitions.compositions.find(*node.composition);
                     if (owner != definitions.compositions.end())
@@ -1243,6 +1248,39 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                                                effective.shadow_caster_materials.end());
         graph.m_effective_stages.emplace(id, std::move(candidate.value()));
     }
+    // Rooms, Archetypes and the Session each declare a complete set of sibling mounts. Scene and
+    // Lua mounts are checked when they are published.
+    const auto validate_siblings =
+        [&](const std::string& context, const auto& declarations,
+            const PresentationOwner& owner) -> Result<void, Diagnostics> {
+        if (std::ranges::none_of(declarations, [&](const auto& mount) {
+                return sibling_consumers.contains(mount.stage);
+            }))
+            return Result<void, Diagnostics>::success();
+        std::vector<StageMount> mounts;
+        for (const auto& mount : declarations)
+            mounts.push_back({{owner, mount.slot}, mount.stage});
+        auto prepared = StageOccurrences{}.prepare(definitions, mounts);
+        auto errors = prepared ? missing_surface_diagnostics(prepared.value().snapshot())
+                               : std::move(prepared).error();
+        for (auto& error : errors)
+            error.message = context + ": " + error.message;
+        return errors.empty() ? Result<void, Diagnostics>::success()
+                              : Result<void, Diagnostics>::failure(std::move(errors));
+    };
+    const PresentationOwner context_owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    for (const auto& [room, mounts] : definitions.room_mounts)
+        if (auto valid = validate_siblings("Room " + room.text(), mounts, context_owner); !valid)
+            return Result<FeatureContractGraph, Diagnostics>::failure(std::move(valid).error());
+    for (const auto& [archetype, configuration] : definitions.room_archetypes)
+        if (auto valid = validate_siblings("Room Archetype " + archetype.text(),
+                                           configuration.mounts, context_owner);
+            !valid)
+            return Result<FeatureContractGraph, Diagnostics>::failure(std::move(valid).error());
+    if (auto valid = validate_siblings("Session", definitions.session_stages, context_owner);
+        !valid)
+        return Result<FeatureContractGraph, Diagnostics>::failure(std::move(valid).error());
     for (const auto& [key, node] : graph.m_nodes) {
         (void)key;
         graph.m_shadow_caster_materials.insert(node.shadow_caster_materials.begin(),

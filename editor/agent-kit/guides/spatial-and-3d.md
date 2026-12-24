@@ -53,6 +53,8 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   `target: {kind: surface, surface: <id>}` and set `visualOutput: {surface: <id>}` (instead of
   `visual`) or `mesh.output` (instead of a texture or Material). List the showing Node in the
   target's `exclude`, or the feed is rejected as feedback. Feeds are display-only.
+  Add `mount: <slotId>` to show the output of another Stage mounted in the same Room, Session or
+  Scene. Every Room that mounts the showing Stage must then provide that slot and output.
 - `composition` mounts are containers: no primary drawable, `camera`, `light`, `layoutSurface`, or
   `canvasLayout` on the mounting Node.
 - Composable non-drawables (`inputRegions`, `dropSurface`, `light`, `camera`, `controller`,
@@ -69,6 +71,8 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   `invert`, and `coverage: threshold` with `cutoff` and `feather`. `invert: true` with an offset and a
   small scale cuts a hole. Like `colorMatrix`, it cannot target a custom fragment shader. A Mesh needs
   `transparent: true` or `alphaMode: blend`; `local` on a `flatten` Node needs `flattenBounds`.
+  `output: {surface: <id>, mount: <slotId>}` instead of `image` masks with a live camera feed. Its
+  colors are premultiplied, so half-transparent white reads 0.5 through `r`.
 - `compositing.clip: {x, y, width, height}` (`canvas-2d`) cuts the Node's descendants, not the Node or
   its Input Regions. It works on an empty container. If the clip can rotate, also set
   `flatten: true` and `flattenBounds`, or validation at load fails.

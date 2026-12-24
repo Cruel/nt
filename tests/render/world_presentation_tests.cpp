@@ -3471,6 +3471,117 @@ TEST_CASE("Stage monitors share one completed local camera surface", "[spatial][
     }
 }
 
+TEST_CASE("Sibling Stage mounts share one surface and never show a stale or unmasked image",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    std::uint64_t generation = 0;
+    const auto lease = [&](std::uint32_t width, std::uint32_t height) {
+        ++generation;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{
+                {static_cast<std::uint16_t>(generation), generation},
+                {static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height)}}));
+    };
+    const auto allocate = [&](Rect viewport) {
+        return lease(static_cast<std::uint32_t>(viewport.width),
+                     static_cast<std::uint32_t>(viewport.height));
+    };
+    StagePresentationBackend backend(
+        resources, allocate, allocate, [&](const StageSurfaceSize& size, bool) {
+            const auto extent = resolve_stage_surface_extent(size, 100, 100, 8192).value();
+            return lease(extent.width, extent.height);
+        });
+    const auto feed = id<RenderSurfaceId>("feed");
+    const auto cam = id<StageMountSlotId>("cam");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}}});
+    const auto artwork = [&](const char* name) {
+        StageNode node{.id = id<StageNodeId>(name)};
+        node.attachments.emplace_back(Visual{.source = std::nullopt,
+                                             .material = std::nullopt,
+                                             .color = Color{1, 0, 0, 1},
+                                             .bounds = {0, 0, 50, 50}});
+        return node;
+    };
+    auto screen = artwork("screen");
+    std::get<Visual>(screen.attachments.front()).color.reset();
+    std::get<Visual>(screen.attachments.front()).surface =
+        StageSurfaceSource{feed, false, false, cam};
+    auto masked = artwork("masked");
+    masked.attachments.emplace_back(
+        Compositing{.mask = VisualMask{.source = StageSurfaceSource{feed, false, false, cam}}});
+    const auto producer_id = id<StageId>("producer");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(producer_id, Stage{producer_id,
+                                                  StageSpace::Canvas2D,
+                                                  {camera, artwork("fill")},
+                                                  {{{{}, {camera.id}}, SurfaceOutput{feed}}}});
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    std::vector<StageMount> mounts;
+    for (const char* name : {"left", "right"}) {
+        const auto stage = id<StageId>(name);
+        definitions.stages.emplace(stage, Stage{stage,
+                                                StageSpace::Canvas2D,
+                                                {camera, screen, masked},
+                                                {{{{}, {camera.id}}, ViewportOutput{}}}});
+        mounts.push_back({{owner, id<StageMountSlotId>(name)}, stage});
+    }
+    StageOccurrences occurrences;
+    std::uint64_t revision = 0;
+    const auto publish = [&](std::vector<StageMount> mounted) {
+        REQUIRE(occurrences.recompose(definitions, std::move(mounted)));
+        return backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                 PresentationSnapshotRevision::from_number(++revision), {100, 100});
+    };
+    // Every consumer shows and is cut by the one producer, which is drawn first.
+    const auto shared = [&] {
+        const auto& outputs = backend.frame()->outputs;
+        REQUIRE(outputs.size() == 3);
+        REQUIRE(outputs[0].surface);
+        const auto surface = outputs[0].surface->surface;
+        for (std::size_t i = 1; i < 3; ++i) {
+            CHECK_FALSE(outputs[i].surface);
+            CHECK_FALSE(direct_canvas_output(outputs[i]));
+            const auto commands = outputs[i].batch.commands();
+            REQUIRE(commands.size() == 2);
+            CHECK(commands[0].surface_source == surface);
+            REQUIRE(commands[1].visual_mask);
+            CHECK(commands[1].visual_mask->surface == surface);
+        }
+        return surface;
+    };
+    auto all = mounts;
+    all.push_back({{owner, cam}, producer_id});
+    REQUIRE(publish(all));
+    const auto original = shared();
+
+    SECTION("a producer change never reuses the old image")
+    {
+        auto& fill = definitions.stages.at(producer_id).nodes[1];
+        std::get<Visual>(fill.attachments.front()).color = Color{0, 0, 1, 1};
+        REQUIRE(publish(all));
+        CHECK(shared() != original);
+    }
+    SECTION("without its sibling the content is marked, never shown unmasked")
+    {
+        // Runtime publication refuses this snapshot; only editing previews realize it.
+        REQUIRE(publish(mounts));
+        REQUIRE(backend.frame()->outputs.size() == 2);
+        for (const auto& output : backend.frame()->outputs) {
+            const auto commands = output.batch.commands();
+            REQUIRE(commands.size() == 2);
+            for (const auto& command : commands) {
+                CHECK_FALSE(command.surface_source);
+                CHECK_FALSE(command.visual_mask);
+                CHECK(command.color.r != 1);
+            }
+            CHECK(commands[1].color.a < 1);
+        }
+    }
+}
+
 TEST_CASE("Flatten surface generations commit together and retire after rollback and resize",
           "[spatial][stage-backend]")
 {

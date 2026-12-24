@@ -3768,7 +3768,8 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
         }
         if (node.contains("compositing") && node.at("compositing").contains("mask")) {
             auto& mask = node["compositing"]["mask"];
-            mask["image"] = reference(mask.at("image"), "asset");
+            if (mask.contains("image"))
+                mask["image"] = reference(mask.at("image"), "asset");
         }
         const bool graded =
             node.contains("compositing") && node.at("compositing").contains("colorMatrix") &&

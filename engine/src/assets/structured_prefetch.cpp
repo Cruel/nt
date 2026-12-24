@@ -1773,8 +1773,8 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                 append_application(*layout->material, authored);
                         } else if (const auto* compositing =
                                        std::get_if<core::Compositing>(&attachment)) {
-                            if (compositing->mask)
-                                m_index.m_impl->append_asset(current, compositing->mask->image,
+                            if (compositing->mask && compositing->mask->image())
+                                m_index.m_impl->append_asset(current, *compositing->mask->image(),
                                                              core::compiled::AssetKind::Image,
                                                              current_diagnostics,
                                                              "mounted Stage Visual Mask");
@@ -1803,8 +1803,9 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
             }
         }
         if (snapshot->stages) {
+            const auto displayed = core::displayed_stage_mounts(*snapshot->stages);
             for (const auto& stage : snapshot->stages->stages) {
-                if (!core::stage_has_visible_viewport(stage))
+                if (!displayed.contains(stage.key))
                     continue;
                 for (const auto& node : stage.nodes) {
                     const auto binding = snapshot->stages->semantic_bindings.find(node.key);

@@ -93,6 +93,17 @@ State works. Other game changes and shell commands are blocked.
 - Conditions that depend on a running game fail with `runtime_condition_requires_full_preview`. Use Play for
   those. Lua conditions do run here, with read-only access.
 
+## Sibling Stages
+
+A Stage or Composition can show or be masked by the output of a sibling mount, which a standalone preview does
+not have. The preview still opens, with placeholders, and `StageRoomContextBar.tsx` names what is missing.
+
+- **Preview in Room** lists every Room and slot that mounts the Stage. The choice is sent as `roomContext`
+  (`room`, `slot`) and is never saved. Native preparation then adds that Room's other mounts to the document.
+- The added mounts only produce surfaces. Their own viewports stay hidden, and picking stays on the edited Stage.
+- A Composition offers its Rooms as links instead. An inline Stage is not mounted by any other Room, so its feeds
+  are shown by the Room preview.
+
 ## Compositions
 
 A Composition preview has its own document kind. The engine makes a temporary Stage and camera for it. Test

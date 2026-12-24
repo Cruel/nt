@@ -219,6 +219,7 @@ export type ModelOccurrenceAuditionLayers = Extract<ModelAudition, { layers: unk
 export const stagePreviewInputsSchema = spatialPreviewInputsSchema.extend({
   springBonePreview: springBonePreviewSchema.optional(),
   modelAudition: modelAuditionSchema.optional(),
+  roomContext: strict({ room: entityIdSchema, slot: entityIdSchema }).optional(),
   hotspotFocus: strict({
     nodePath: z.array(entityIdSchema).min(1).max(128),
     storage: z.enum(['single', 'named']),

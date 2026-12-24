@@ -115,6 +115,9 @@ always use `normal`.
   `masked_world_mesh`. Engine3D fragments test `u_visualMask` first, so unmasked draws never fetch.
 - `pack_visual_mask()` maps the UVs the vertices carry, after surface orientation, to mask UVs. Local
   World masks use the position instead.
+- A live mask names its surface in `VisualMaskDraw::surface`. `resolve_visual_mask()` swaps in the texture and
+  applies `RenderHost::surface_uv()` once, so authored rows stay top-left on every backend. The surface
+  counts as an input of the draw for ordering.
 - A color matrix or mask on a program with a custom fragment fails with
   `stage.color_matrix_custom_fragment` or `stage.visual_mask_custom_fragment` before anything is drawn.
   A mask without a resident image fails with `stage.visual_mask_missing`.

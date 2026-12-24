@@ -18,7 +18,12 @@ export function prepareDetachedFocusedFixture(
   project: AuthoringProject,
   subject: 'stage' | 'composition' | 'room' | 'layout',
   recordId: string,
-  inputs: { testInputs?: unknown; space?: string; sampleTimeMs?: number | null } = {},
+  inputs: {
+    testInputs?: unknown;
+    space?: string;
+    sampleTimeMs?: number | null;
+    roomContext?: { room: string; slot: string };
+  } = {},
   sources: Record<string, string | Buffer> = {},
 ) {
   if (!nativeFocusedWitness) throw new Error('Native focused witness executable is required.');

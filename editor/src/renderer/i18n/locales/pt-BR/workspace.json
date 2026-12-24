@@ -252,6 +252,12 @@
     "rejected": "Edição de anexo rejeitada.",
     "legacy": "A declaração de região única existente continua editável no foco de hotspot."
   },
+  "stageRoomContext": {
+    "missing": "Indisponível nesta prévia: {{outputs}}",
+    "preview": "Pré-visualizar na Sala",
+    "standalone": "Isolado",
+    "open": "Abrir {{room}}"
+  },
   "stageOwnership": {
     "continuity": "Continuidade",
     "roomLocal": "Local à sala",
@@ -717,6 +723,8 @@
       "output": "Saída do Palco",
       "none": "Nenhuma",
       "missing": "Nenhuma saída deste Palco produz '{{surface}}'.",
+      "sibling": "{{mount}} / {{surface}}",
+      "missingSibling": "Nenhuma montagem irmã '{{mount}}' conhecida produz '{{surface}}'.",
       "flipX": "Espelhar na horizontal",
       "flipY": "Espelhar na vertical"
     }

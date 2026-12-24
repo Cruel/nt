@@ -88,11 +88,13 @@ struct SpriteSpeakingTrack {
     bool operator==(const SpriteSpeakingTrack&) const = default;
 };
 
-// Display-only reference to a named surface produced by an output of the same mounted Stage.
+// Display-only reference to a named surface produced by a Stage output.
 struct StageSurfaceSource {
     RenderSurfaceId surface;
     bool flip_x = false;
     bool flip_y = false;
+    // A sibling slot of the same Room, Session or Scene. Absent means this Stage mount.
+    std::optional<StageMountSlotId> mount = std::nullopt;
     bool operator==(const StageSurfaceSource&) const = default;
 };
 // Mirrors logical top-left UVs. Backend texture origin is handled at submission.
@@ -561,11 +563,12 @@ using ColorMatrix = std::array<float, 20>;
 inline constexpr ColorMatrix identity_color_matrix{1, 0, 0, 0, 0, 0, 1, 0, 0, 0,
                                                    0, 0, 1, 0, 0, 0, 0, 0, 1, 0};
 
-// One Image Asset channel that hides artwork. The mask rectangle starts on the drawn artwork, or on
-// the Node-local bounds, then scales and turns around its centre and moves by `offset`: fractions
-// of the artwork (y down), or Node-local units along the Node's axes.
+// One channel of an Image Asset or a live Stage output that hides artwork. The mask rectangle
+// starts on the drawn artwork, or on the Node-local bounds, then scales and turns around its centre
+// and moves by `offset`: fractions of the artwork (y down), or Node-local units along the Node's
+// axes.
 struct VisualMask {
-    AssetId image;
+    std::variant<AssetId, StageSurfaceSource> source;
     stage_node_registry::VisualMaskChannel channel =
         stage_node_registry::default_visual_mask_channel;
     stage_node_registry::VisualMaskCoordinates coordinates =
@@ -578,6 +581,11 @@ struct VisualMask {
         stage_node_registry::default_visual_mask_coverage;
     float cutoff = 0.5f;
     float feather = 0;
+    [[nodiscard]] const AssetId* image() const noexcept { return std::get_if<AssetId>(&source); }
+    [[nodiscard]] const StageSurfaceSource* surface() const noexcept
+    {
+        return std::get_if<StageSurfaceSource>(&source);
+    }
     bool operator==(const VisualMask&) const = default;
 };
 
@@ -798,6 +806,8 @@ struct Stage {
     std::vector<StageCastEntry> cast = {};
     ToneMapping tone_mapping = ToneMapping::Aces;
     Vec3 spring_wind = {};
+    // Synthetic host of one previewed Composition, whose own Stage outputs do not exist here.
+    bool preview_host = false;
 };
 
 [[nodiscard]] inline bool valid_dynamic_stage_target(const Stage& stage)
@@ -819,6 +829,9 @@ struct StageMount {
     StageMountKey key;
     StageId stage;
     std::optional<RoomVisitInstanceId> reset = std::nullopt;
+    // The authored owner and slot when `key` was normalized to a continuous Stage. Sibling
+    // surface references resolve among mounts declared by the same owner.
+    std::optional<StageMountKey> declared = std::nullopt;
 };
 
 struct RoomCompositionSignalBinding {
@@ -1002,6 +1015,14 @@ struct StagePropBinding {
 using StageSemanticBinding = std::variant<StageCharacterBinding, StageInteractableBinding,
                                           StagePropBinding, PresentationEnvironmentInstanceId>;
 
+// A displayed surface whose producer is not mounted here. Only authoring previews may keep one.
+struct MissingStageSurface {
+    StageNodeKey node;
+    StageSurfaceSource source;
+    bool mask = false;
+    bool operator==(const MissingStageSurface&) const = default;
+};
+
 struct StageSnapshot {
     struct Activity {
         StageMountKey mount;
@@ -1028,11 +1049,30 @@ struct StageSnapshot {
     std::map<StageNodeKey, std::vector<StageMaterialSelector>> material_selectors = {};
     std::map<StageNodeKey, StageSemanticBinding> semantic_bindings = {};
     std::optional<Activity> activity = {};
+    // Sibling slots named by each mount's surface references, resolved before continuous
+    // normalization in this snapshot's own context.
+    std::map<std::pair<StageMountKey, StageMountSlotId>, StageMountKey> surface_mounts = {};
+    std::vector<MissingStageSurface> missing_surfaces = {};
     bool operator==(const StageSnapshot&) const = default;
 };
 
+// The mount that produces a displayed surface. Null when its sibling slot is not mounted.
+[[nodiscard]] const StageMountKey* stage_surface_mount(const StageSnapshot& snapshot,
+                                                       const StageMountKey& consumer,
+                                                       const StageSurfaceSource& source);
+[[nodiscard]] Diagnostics missing_surface_diagnostics(const StageSnapshot& snapshot);
+// Every surface a Node shows, as artwork or as a Visual Mask.
+struct StageSurfaceUse {
+    const StageSurfaceSource* source;
+    bool mask;
+};
+[[nodiscard]] std::vector<StageSurfaceUse>
+stage_surface_uses(std::span<const StageAttachment> attachments);
+
 [[nodiscard]] bool stage_has_viewport(const MountedStage& stage);
 [[nodiscard]] bool stage_has_visible_viewport(const MountedStage& stage);
+// Mounts whose surfaces can appear: those not hidden, and hidden ones that a displayed mount shows.
+[[nodiscard]] std::set<StageMountKey> displayed_stage_mounts(const StageSnapshot& snapshot);
 struct RetainedRoomCamera {
     StageMountKey stage;
     StageOccurrenceId source_camera;

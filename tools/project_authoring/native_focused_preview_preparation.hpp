@@ -42,6 +42,12 @@ struct FocusedStageOptions {
     std::string material_shape = "cube";
     bool text_playback = false;
     jsoncons::json hotspot_focus = nullptr;
+    // Mounts a reusable Stage in one Room slot, so its sibling surfaces resolve.
+    struct RoomContext {
+        std::string room;
+        std::string slot;
+    };
+    std::optional<RoomContext> room_context = std::nullopt;
     std::optional<std::uint32_t> model_scene;
     std::optional<std::string> model_source_revision;
     std::optional<std::uint32_t> model_clip;

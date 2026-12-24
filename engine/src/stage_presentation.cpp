@@ -1409,6 +1409,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     const auto damping_sampler = spring_pass.damping_sampler();
 
     StageSurfaceLeases produced;
+    const auto displayed = core::displayed_stage_mounts(*candidate->snapshot);
     for (const auto& output : candidate->snapshot->outputs) {
         const auto* destination = std::get_if<core::ViewportOutput>(&output.target);
         if (destination && !destination->visible)
@@ -1419,9 +1420,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         if (stage == candidate->snapshot->stages.end())
             return failure<std::shared_ptr<RealizedStageFrame>>("stage.missing_mount",
                                                                 "Output has no mounted Stage");
-        // A dormant mount keeps its Stage, but nothing can display its surfaces.
-        if (!destination && core::stage_has_viewport(*stage) &&
-            !core::stage_has_visible_viewport(*stage))
+        // A dormant mount keeps its Stage, but nothing displays its surfaces.
+        if (!destination && !displayed.contains(output.stage))
             continue;
         const Rect target_viewport = stage_detail::output_target(output, full_viewport);
         const auto [allocate_color, allocate_depth] = output_allocators(output);
@@ -1861,6 +1861,12 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             }
         }
         RealizedStageOutput realized{std::move(geometry), {}};
+        // Flatten composites bind their mask while they are prepared.
+        realized.stage_surfaces = produced;
+        realized.surface_mounts = candidate->snapshot->surface_mounts;
+        realized.samples_surfaces = std::ranges::any_of(stage->nodes, [](const auto& node) {
+            return !core::stage_surface_uses(node.attachments).empty();
+        });
         if (auto masks = prepare_visual_masks(realized, *stage, m_resources); !masks)
             return Result::failure(std::move(masks).error());
         if (world) {
@@ -1891,7 +1897,6 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
         }
-        realized.stage_surfaces = produced;
         if (realized.surface)
             produced.insert_or_assign({output.stage, *realized.surface_id}, realized.surface);
         candidate->outputs.push_back(std::move(realized));
@@ -2326,7 +2331,9 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
                 if (!group.surface)
                     return failure<RealizedStageFrame>("stage.camera_preview_surface",
                                                        "Camera preview group surface unavailable");
-                group.composite.surface_source = group.surface->surface;
+                // A group whose mask is absent shows a stand-in, never its image.
+                if (group.composite.surface_source)
+                    group.composite.surface_source = group.surface->surface;
             }
         }
     }

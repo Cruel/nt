@@ -148,6 +148,10 @@ private:
     bool submit_quad(const QuadCommand&, std::uint16_t view, float opacity,
                      std::optional<RasterScissor> clip, bool require_complete, bool explicit_clip,
                      std::optional<StageTextRasterTarget> target);
+    // Binds a live mask to its texture for `view`. False when it cannot be sampled there; the
+    // draw must then be dropped.
+    [[nodiscard]] bool resolve_visual_mask(std::optional<VisualMaskDraw>&,
+                                           std::uint16_t view) const;
     // False when the mask image is not resident; the draw must then be dropped.
     [[nodiscard]] bool set_visual_mask(const VisualMaskDraw&, Rect uv) const;
     [[nodiscard]] std::uint16_t effect_quad_program(const QuadCommand&,

@@ -180,9 +180,16 @@ export function visualMaskNeedsBounds(node: Node): boolean {
 }
 
 export function visualMaskViolation(node: Node): { path: string[]; message: string } | null {
-  const { compositing } = node as { compositing?: { mask?: { coordinates?: string } } };
+  const { compositing } = node as {
+    compositing?: { mask?: { coordinates?: string; image?: unknown; output?: unknown } };
+  };
   const mask = compositing?.mask;
   if (!mask) return null;
+  if ((mask.image === undefined) === (mask.output === undefined))
+    return {
+      path: ['compositing', 'mask'],
+      message: 'A Visual Mask uses either an image or a Stage Output.',
+    };
   if (!visualMaskAllowed(node))
     return {
       path: ['compositing', 'mask'],

@@ -20,6 +20,7 @@ import type { StageNodeData } from '../../../../shared/project-schema/authoring-
 import { aspectPreservingBounds, type StageSpace } from '../stage-node-presets';
 import { ScrubNumberField } from './ScrubNumberField';
 import { StageSurfaceSourceFields } from './StageSurfaceSourceFields';
+import type { SiblingOutput } from '../stage-room-contexts';
 
 type VisualSourceMode = 'image' | 'animation' | 'video' | 'color' | 'output';
 
@@ -28,6 +29,7 @@ export interface StageVisualInspectorProps {
   space: StageSpace;
   project: AuthoringProject | null | undefined;
   surfaces: readonly string[];
+  siblings?: readonly SiblingOutput[];
   disabled: boolean;
   canFocusRegions: boolean;
   onFocusRegions?: () => void;
@@ -42,6 +44,7 @@ export function StageVisualInspector({
   space,
   project,
   surfaces,
+  siblings = [],
   disabled,
   canFocusRegions,
   onFocusRegions,
@@ -118,11 +121,11 @@ export function StageVisualInspector({
   const handleModeChange = (nextMode: VisualSourceMode) => {
     if (nextMode === mode) return;
     if (nextMode === 'output') {
-      const surface = surfaces[0];
-      if (!surface) return;
+      const source = surfaces[0] ? { surface: surfaces[0] } : siblings[0];
+      if (!source) return;
       void commit({
         visual: undefined,
-        visualOutput: { surface },
+        visualOutput: { ...source },
         visualColor: undefined,
         visualClock: undefined,
         scrollPerSecond: undefined,
@@ -239,7 +242,10 @@ export function StageVisualInspector({
             {t('stageInspector.visual.kindVideo')}
           </option>
           <option value="color">{t('stageInspector.visual.kindColor')}</option>
-          <option value="output" disabled={surfaces.length === 0 && mode !== 'output'}>
+          <option
+            value="output"
+            disabled={surfaces.length + siblings.length === 0 && mode !== 'output'}
+          >
             {t('stageInspector.visual.kindOutput')}
           </option>
         </select>
@@ -249,6 +255,7 @@ export function StageVisualInspector({
         <StageSurfaceSourceFields
           value={node.visualOutput}
           surfaces={surfaces}
+          siblings={siblings}
           disabled={disabled}
           onChange={(visualOutput) => void commit({ visualOutput })}
         />

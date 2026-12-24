@@ -874,7 +874,7 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                     std::holds_alternative<ContinuousStagePresentationOwner>(key.owner)
                         ? room.continuous_reset
                         : std::nullopt;
-                mounts.push_back({key, mount.stage, reset});
+                mounts.push_back({key, mount.stage, reset, StageMountKey{room.owner, mount.slot}});
                 const auto draft =
                     std::ranges::find(room.stage_drafts, mount.slot, &RoomStageResolveDraft::slot);
                 const auto committed_mount =
@@ -1580,6 +1580,9 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
             mounted_inputs.emplace(key, inputs);
     auto candidate =
         previous.prepare_with_composition_inputs(authored, mounts, resolved, mounted_inputs);
+    if (candidate && !candidate.value_if()->snapshot().missing_surfaces.empty())
+        return Result<StageOccurrences, Diagnostics>::failure(
+            missing_surface_diagnostics(candidate.value_if()->snapshot()));
     if (candidate) {
         for (auto& binding : region_bindings)
             if (!candidate.value_if()->bind_region_target(

@@ -702,7 +702,7 @@
       "onValueChange": 1
     },
     "stages/inspector/StageVisualMaskField.tsx": {
-      "onChange": 2,
+      "onChange": 3,
       "onCheckedChange": 1,
       "onClick": 1,
       "onCommit": 1
@@ -795,6 +795,7 @@
       "onRenamed": 1,
       "onResetView": 1,
       "onResize": 3,
+      "onSelect": 1,
       "onSelectNode": 2,
       "onSelectNodes": 1,
       "onSelectTool": 1,
@@ -807,6 +808,10 @@
       "onToggleSnap": 1,
       "onToggleTree": 1,
       "onValue": 1
+    },
+    "stages/StageRoomContextBar.tsx": {
+      "onChange": 1,
+      "onClick": 1
     },
     "stages/StageModelInspector.tsx": {
       "onBlur": 2,

@@ -65,6 +65,8 @@ struct MaterialTextureOverride {
 // unmasked.
 struct VisualMaskDraw {
     Texture texture{};
+    // A live image instead of `texture`, resolved when its consumer view is known.
+    std::optional<RenderSurface> surface = std::nullopt;
     // Rows to mask UV from (u, v, 1) across the drawn artwork, top-left origin, or from the
     // Node-local (x, y, 1) position. Only World draws use positions.
     std::array<float, 3> u{};

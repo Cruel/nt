@@ -3661,7 +3661,7 @@ decode_editor_stage_preview_document_json(const jsoncons::json& document,
                 *mounts, "/mounts",
                 [&](const auto& value,
                     const auto& path) -> std::optional<TypedEditorStagePreviewDocument::Mount> {
-                    if (!decoder.object(value, path, {"slotId", "stageId"}))
+                    if (!decoder.object(value, path, {"slotId", "stageId", "contextSlotId"}))
                         return std::nullopt;
                     const auto* slot_value = decoder.member(value, "slotId", path);
                     const auto* stage_value = decoder.member(value, "stageId", path);
@@ -3684,7 +3684,15 @@ decode_editor_stage_preview_document_json(const jsoncons::json& document,
                         stage = decoder.id<StageId>(*stage_value, path + "/stageId");
                     if (!slot || !stage)
                         return std::nullopt;
-                    return TypedEditorStagePreviewDocument::Mount{*slot, *stage};
+                    std::optional<StageMountSlotId> context;
+                    if (const auto* context_value = json_access::member(value, "contextSlotId")) {
+                        context =
+                            decoder.id<StageMountSlotId>(*context_value, path + "/contextSlotId");
+                        if (!context)
+                            return std::nullopt;
+                    }
+                    return TypedEditorStagePreviewDocument::Mount{*slot, *stage,
+                                                                  std::move(context)};
                 }))
             result.mounts = std::move(*decoded);
     }

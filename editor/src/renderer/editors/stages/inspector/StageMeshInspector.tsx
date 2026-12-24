@@ -7,6 +7,7 @@ import { emptyMaterialApplication } from '../../../../shared/project-schema/auth
 import { resolveMaterialData } from '../../../../shared/project-schema/authoring-materials';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
 import { StageSurfaceSourceFields } from './StageSurfaceSourceFields';
+import type { SiblingOutput } from '../stage-room-contexts';
 import { VecField, type Vec3Tuple } from './VecField';
 
 type MeshData = NonNullable<StageNodeData['mesh']>;
@@ -16,6 +17,7 @@ export interface StageMeshInspectorProps {
   mesh: MeshData;
   project: AuthoringProject | null | undefined;
   surfaces: readonly string[];
+  siblings?: readonly SiblingOutput[];
   disabled: boolean;
   transientScrub?: StageTransientScrubController;
   onCommit: (next: MeshData) => Promise<boolean>;
@@ -28,6 +30,7 @@ export function StageMeshInspector({
   mesh,
   project,
   surfaces,
+  siblings = [],
   disabled,
   transientScrub,
   onCommit,
@@ -105,11 +108,12 @@ export function StageMeshInspector({
         onCommit={(nextSize) => commitMesh({ ...mesh, size: nextSize })}
       />
 
-      {!hasLayoutSurface && (surfaces.length > 0 || mesh.output) ? (
+      {!hasLayoutSurface && (surfaces.length > 0 || siblings.length > 0 || mesh.output) ? (
         <StageSurfaceSourceFields
           allowNone
           value={mesh.output}
           surfaces={surfaces}
+          siblings={siblings}
           disabled={disabled}
           onChange={(output) => {
             const { output: _old, ...rest } = mesh;
