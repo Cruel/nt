@@ -95,6 +95,7 @@ export function modelDrawableConflict(node: StageNodeData): boolean {
   return !!(
     node.mesh ||
     node.visual ||
+    node.visualOutput ||
     node.visualColor ||
     node.text ||
     node.layoutSurface ||

@@ -2044,6 +2044,119 @@ TEST_CASE("Stage Text uses Canvas projection and World billboard depth order",
     CHECK(invalid.error().front().code == "motion.text_reveal_target");
 }
 
+TEST_CASE("Stage output surfaces form an ordered graph after per-output exclusions", "[spatial]")
+{
+    const auto surface = [](const char* name) { return id<RenderSurfaceId>(name); };
+    const auto screen = [&](const char* name, const char* shown) {
+        auto result = node(name);
+        result.attachments.emplace_back(Visual{.source = std::nullopt,
+                                               .material = std::nullopt,
+                                               .color = std::nullopt,
+                                               .surface = StageSurfaceSource{surface(shown)}});
+        return result;
+    };
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}}});
+    auto wall = node("wall");
+    wall.children = {screen("a-screen", "a")};
+    const auto stage_id = id<StageId>("room");
+    const auto output = [&](const char* name, std::vector<StageNodeAddress> exclude) {
+        return StageOutput{address({"camera"}),
+                           SurfaceOutput{surface(name), StageSurfaceScale{}, std::move(exclude)}};
+    };
+    Stage stage{stage_id,
+                StageSpace::Canvas2D,
+                {camera, wall, screen("b-screen", "b")},
+                {{address({"camera"}), ViewportOutput{}},
+                 output("b", {address({"b-screen"})}),
+                 output("a", {address({"wall"}), address({"b-screen"})})}};
+    const auto rejected = [&](const Stage& value) {
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(stage_id, value);
+        const auto result = validate_stage_definition(definitions, value);
+        return result ? std::string{} : result.error().front().code;
+    };
+    REQUIRE(rejected(stage).empty());
+
+    SECTION("producers precede consumers and exclusions only change their own image")
+    {
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(stage_id, stage);
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(definitions, {mount(shell(), "main", "room")}));
+        const auto& snapshot = occurrences.snapshot();
+        REQUIRE(snapshot.outputs.size() == 3);
+        CHECK(std::get<SurfaceOutput>(snapshot.outputs[0].target).surface == surface("a"));
+        CHECK(std::get<SurfaceOutput>(snapshot.outputs[1].target).surface == surface("b"));
+        CHECK(std::holds_alternative<ViewportOutput>(snapshot.outputs[2].target));
+        const std::array<std::size_t, 3> draws{0, 1, 2};
+        for (std::size_t i = 0; i < draws.size(); ++i) {
+            const auto frame = evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs[i],
+                                                      {0, 0, 100, 100}, {});
+            REQUIRE(frame);
+            CHECK(frame.value().sprites.size() == draws[i]);
+        }
+    }
+    SECTION("a missing producer is rejected")
+    {
+        stage.outputs.pop_back();
+        CHECK(rejected(stage) == "spatial.missing_surface_producer");
+    }
+    SECTION("a duplicate producer is rejected")
+    {
+        stage.outputs.push_back(stage.outputs.back());
+        CHECK(rejected(stage) == "spatial.duplicate_surface_producer");
+    }
+    SECTION("a camera that sees its own monitor is rejected, even while the monitor is hidden")
+    {
+        stage.nodes[1].visible = false;
+        std::get<SurfaceOutput>(stage.outputs[2].target).exclude = {address({"b-screen"})};
+        CHECK(rejected(stage) == "spatial.surface_feedback");
+    }
+    SECTION("an indirect cycle is rejected")
+    {
+        std::get<SurfaceOutput>(stage.outputs[2].target).exclude = {address({"wall"})};
+        CHECK(rejected(stage) == "spatial.surface_cycle");
+    }
+    SECTION("an unknown exclusion is rejected")
+    {
+        std::get<SurfaceOutput>(stage.outputs[2].target).exclude.push_back(address({"gone"}));
+        CHECK(rejected(stage) == "spatial.missing_surface_exclusion");
+    }
+    SECTION("an invalid size is rejected")
+    {
+        std::get<SurfaceOutput>(stage.outputs[2].target).size = StageSurfaceScale{2.5};
+        CHECK(rejected(stage) == "spatial.invalid_surface_size");
+    }
+}
+
+TEST_CASE("Stage output surface sizes resolve to bounded physical pixels", "[spatial]")
+{
+    const auto resolve = [](StageSurfaceSize size, double width, double height,
+                            std::uint32_t device = 16384) {
+        return resolve_stage_surface_extent(size, width, height, device);
+    };
+    CHECK(resolve(StageSurfaceScale{}, 1280, 720).value() == StageSurfaceExtent{1280, 720});
+    CHECK(resolve(StageSurfaceScale{0.5}, 1281, 721).value() == StageSurfaceExtent{641, 361});
+    CHECK(resolve(StageSurfaceScale{0.07}, 100, 100).value() == StageSurfaceExtent{7, 7});
+    CHECK(resolve(StageSurfaceScale{0.0001}, 100, 100).value() == StageSurfaceExtent{1, 1});
+    // Fixed dimensions ignore the viewport.
+    CHECK(resolve(StageSurfaceExtent{8192, 2048}, 10, 10).value() ==
+          StageSurfaceExtent{8192, 2048});
+    CHECK(resolve(StageSurfaceScale{2}, 4097, 100).error().code == "stage.surface_axis_limit");
+    CHECK(resolve(StageSurfaceExtent{2048, 64}, 10, 10, 1024).error().code ==
+          "stage.surface_axis_limit");
+    CHECK(resolve(StageSurfaceScale{2}, 2049, 2048).error().code == "stage.surface_pixel_limit");
+    CHECK(valid_stage_surface_size(StageSurfaceExtent{4096, 4096}));
+    CHECK_FALSE(valid_stage_surface_size(StageSurfaceExtent{4097, 4096}));
+    CHECK_FALSE(valid_stage_surface_size(StageSurfaceExtent{8193, 1}));
+    CHECK_FALSE(valid_stage_surface_size(StageSurfaceExtent{0, 1}));
+    CHECK_FALSE(valid_stage_surface_size(StageSurfaceExtent{UINT32_MAX, UINT32_MAX}));
+    CHECK_FALSE(valid_stage_surface_size(StageSurfaceScale{0}));
+    CHECK_FALSE(
+        valid_stage_surface_size(StageSurfaceScale{std::numeric_limits<double>::quiet_NaN()}));
+}
+
 TEST_CASE("LayoutSurface panels use same-node plane geometry and mesh UVs", "[spatial]")
 {
     auto panel = node("monitor");

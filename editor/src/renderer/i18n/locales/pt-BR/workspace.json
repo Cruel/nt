@@ -562,7 +562,8 @@
       "addScroll": "Adicionar Rolagem",
       "scrollU": "Rolagem UV U",
       "scrollV": "Rolagem UV V",
-      "material": "Material"
+      "material": "Material",
+      "kindOutput": "Saída do Palco"
     },
     "mesh": {
       "primitive": "Primitiva",
@@ -667,11 +668,30 @@
       "boundsWidth": "Largura dos limites da saída {{index}}",
       "boundsHeight": "Altura dos limites da saída {{index}}",
       "addOutput": "Adicionar Saída",
+      "size": "Tamanho",
+      "sizeAria": "Modo de tamanho da saída {{index}}",
+      "sizeScale": "Escala da viewport",
+      "sizeFixed": "Pixels fixos",
+      "surfaceScale": "Escala da viewport da saída {{index}}",
+      "surfaceWidth": "Largura em pixels da saída {{index}}",
+      "surfaceHeight": "Altura em pixels da saída {{index}}",
+      "pixelLimit": "Uma superfície pode ter no máximo 16.777.216 pixels.",
+      "exclude": "Ocultos desta câmera",
+      "excludeAria": "Ocultar um nó da saída {{index}}",
+      "excludeNode": "Ocultar um nó…",
+      "includeNode": "Mostrar {{node}} novamente na saída {{index}}",
       "commands": {
         "add": "Adicionar saída do palco",
         "edit": "Editar saída do palco",
         "remove": "Remover saída do palco"
       }
+    },
+    "surfaceSource": {
+      "output": "Saída do Palco",
+      "none": "Nenhuma",
+      "missing": "Nenhuma saída deste Palco produz '{{surface}}'.",
+      "flipX": "Espelhar na horizontal",
+      "flipY": "Espelhar na vertical"
     }
   },
   "stageTree": {

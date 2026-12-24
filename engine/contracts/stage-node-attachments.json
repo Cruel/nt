@@ -49,6 +49,7 @@
       "id": "visual",
       "fields": [
         "visual",
+        "visualOutput",
         "visualColor",
         "materialApplication"
       ],

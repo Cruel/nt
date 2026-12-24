@@ -1408,6 +1408,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     const auto spring_sampler = spring_pass.sampler();
     const auto damping_sampler = spring_pass.damping_sampler();
 
+    StageSurfaceLeases produced;
     for (const auto& output : candidate->snapshot->outputs) {
         const auto* destination = std::get_if<core::ViewportOutput>(&output.target);
         if (destination && !destination->visible)
@@ -1418,6 +1419,12 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         if (stage == candidate->snapshot->stages.end())
             return failure<std::shared_ptr<RealizedStageFrame>>("stage.missing_mount",
                                                                 "Output has no mounted Stage");
+        // A dormant mount keeps its Stage, but nothing can display its surfaces.
+        if (!destination && core::stage_has_viewport(*stage) &&
+            !core::stage_has_visible_viewport(*stage))
+            continue;
+        const Rect target_viewport = stage_detail::output_target(output, full_viewport);
+        const auto [allocate_color, allocate_depth] = output_allocators(output);
         // Drop masks are mandatory CPU samples, not rendered Input Regions.
         const auto retain_drop_mask = [&](const core::AssetId& asset,
                                           bool depth) -> core::Result<void, core::Diagnostics> {
@@ -1468,7 +1475,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                         return Result::failure(retained.error());
                 }
         std::optional<core::WorldStageOutputFrame> world;
-        core::CanvasStageOutputFrame geometry{stage->key, output.camera, full_viewport, false, {},
+        core::CanvasStageOutputFrame geometry{stage->key, output.camera, target_viewport, false, {},
                                               {}};
         std::vector<std::pair<StageSpriteKey, core::Visual>> visuals;
         std::set<StageSpriteKey> panel_material_keys;
@@ -1501,7 +1508,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             // so toggling visible=true later always finds resident leases.
             if (!force_visible.visibility.empty()) {
                 auto base_eval = core::evaluate_world_output(
-                    *stage, output, full_viewport, candidate->snapshot->desired, force_visible);
+                    *stage, output, target_viewport, candidate->snapshot->desired, force_visible);
                 if (!base_eval)
                     return Result::failure(std::move(base_eval).error());
                 auto collected = collect_world_sprites(
@@ -1511,7 +1518,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     return Result::failure(std::move(collected).error());
             }
             auto evaluated = core::evaluate_world_output(
-                *stage, output, full_viewport, candidate->snapshot->desired,
+                *stage, output, target_viewport, candidate->snapshot->desired,
                 candidate->ambient_samples.eval, nullptr, &spring_sampler, &damping_sampler,
                 workspace_viewport);
             if (!evaluated)
@@ -1531,7 +1538,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         } else {
             if (!force_visible.visibility.empty()) {
                 auto base_eval = core::evaluate_canvas_output(
-                    *stage, output, full_viewport, candidate->snapshot->desired, force_visible,
+                    *stage, output, target_viewport, candidate->snapshot->desired, force_visible,
                     nullptr, workspace_viewport);
                 if (!base_eval)
                     return Result::failure(std::move(base_eval).error());
@@ -1541,7 +1548,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                              draw.visual);
             }
             auto evaluated = core::evaluate_canvas_output(
-                *stage, output, full_viewport, candidate->snapshot->desired,
+                *stage, output, target_viewport, candidate->snapshot->desired,
                 candidate->ambient_samples.eval, nullptr, workspace_viewport);
             if (!evaluated)
                 return Result::failure(std::move(evaluated).error());
@@ -1855,11 +1862,13 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         }
         RealizedStageOutput realized{std::move(geometry), {}};
         if (world) {
-            auto prepared = prepare_world(realized, std::move(*world), output, m_depth_surfaces);
+            auto prepared = prepare_world(realized, std::move(*world), output, allocate_depth);
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
             auto& batch = std::get<WorldMeshBatch>(realized.world->pass.content);
-            batch.shadow_stage = output.stage;
+            // Outputs share shadow maps only when they draw the same casters.
+            if (output.excluded.empty())
+                batch.shadow_stage = output.stage;
             batch.shadow_revision = revision;
             if (previous && (!m_focused_replacement || m_focused_live_mode) && !m_fixed_sample) {
                 const auto retained =
@@ -1876,10 +1885,13 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 prepare_canvas(realized, *stage, output,
                                previous ? std::span<const RealizedStageOutput>{previous->outputs}
                                         : std::span<const RealizedStageOutput>{},
-                               m_resources, m_surfaces);
+                               m_resources, allocate_color);
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
         }
+        realized.stage_surfaces = produced;
+        if (realized.surface)
+            produced.insert_or_assign({output.stage, *realized.surface_id}, realized.surface);
         candidate->outputs.push_back(std::move(realized));
     }
     // A staged Scene can hide the live continuous Room stack without unmounting it.
@@ -1975,6 +1987,20 @@ StagePresentationBackend::prepare_highlights(RealizedStageFrame& frame,
         }
     }
     return Result::success();
+}
+
+std::pair<StagePresentationBackend::SurfaceAllocator, StagePresentationBackend::SurfaceAllocator>
+StagePresentationBackend::output_allocators(const core::StageOutputSnapshot& output) const
+{
+    const auto* surface = std::get_if<core::SurfaceOutput>(&output.target);
+    if (!surface || !m_output_surfaces)
+        return {m_surfaces, m_depth_surfaces};
+    const auto allocate = [&](bool depth) -> SurfaceAllocator {
+        return [allocator = m_output_surfaces, size = surface->size, depth](Rect) {
+            return allocator(size, depth);
+        };
+    };
+    return {allocate(false), allocate(true)};
 }
 
 void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool sample_media)
@@ -2099,17 +2125,23 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
         // Install the candidate surface generations before sampling. The
         // World composite batch is rebuilt from pass.target by sample_disposable;
         // replacing the target afterward leaves it sampling the predecessor.
+        StageSurfaceLeases produced;
         for (auto& output : source.outputs) {
             std::get<WorldMeshBatch>(output.world->pass.content).shadow_revision = revision;
-            auto target = m_depth_surfaces(output.world->geometry.viewport);
+            auto target =
+                output_allocators(output.world->definition).second(output.world->geometry.viewport);
             if (!target)
                 return Result::failure(std::move(target).error());
             if (!target.value())
                 return failure<bool>("stage.surface_allocator_invalid",
                                      "World Camera output allocator returned an empty lease");
             output.world->pass.target = target.value();
-            if (output.surface_id)
+            output.stage_surfaces = produced;
+            if (output.surface_id) {
                 output.surface = target.value();
+                produced.insert_or_assign({output.geometry.stage, *output.surface_id},
+                                          output.surface);
+            }
         }
         auto sampled = sample_disposable(source, {}, {});
         if (!sampled)
@@ -2251,20 +2283,8 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
         const auto& snapshot = *sampled.snapshot;
         const auto stage = std::ranges::find_if(
             snapshot.stages, [&](const auto& item) { return item.key == output.geometry.stage; });
-        const auto definition = std::ranges::find_if(snapshot.outputs, [&](const auto& item) {
-            if (item.stage != output.geometry.stage || item.camera != output.geometry.camera)
-                return false;
-            if (output.surface_id)
-                return item.target == std::variant<core::ViewportOutput, core::RenderSurfaceId>{
-                                          *output.surface_id};
-            const auto* target = std::get_if<core::ViewportOutput>(&item.target);
-            return target && target->visible &&
-                   output.geometry.viewport == Rect{target->bounds.x * source_viewport.width,
-                                                    target->bounds.y * source_viewport.height,
-                                                    target->bounds.width * source_viewport.width,
-                                                    target->bounds.height * source_viewport.height};
-        });
-        if (stage == snapshot.stages.end() || definition == snapshot.outputs.end())
+        const auto* definition = stage_detail::output_definition(snapshot, output, source_viewport);
+        if (stage == snapshot.stages.end() || !definition)
             return failure<RealizedStageFrame>("stage.preview_sample_missing",
                                                "Committed output definition is missing");
         // Workspace views affect viewport outputs only. Authored offscreen
@@ -2407,8 +2427,8 @@ StagePresentationBackend::prepare_replacement(
     std::optional<FocusedCharacterAudition> character_audition, bool live_spring_preview)
 {
     using Result = core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>;
-    auto candidate =
-        std::make_unique<StagePresentationBackend>(resources, m_surfaces, m_depth_surfaces);
+    auto candidate = std::make_unique<StagePresentationBackend>(
+        resources, m_surfaces, m_depth_surfaces, m_output_surfaces);
     candidate->m_focused_replacement = true;
     candidate->m_live_spring_preview = live_spring_preview;
     candidate->m_model_preview_fades = std::move(model_preview_fades);
@@ -2689,7 +2709,8 @@ core::Result<void, core::Diagnostics> StagePresentationBackend::reconcile_focuse
                   .message = "Fixed focused Stage sample clock is unavailable."}});
         const auto sample_time_ms = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(m_clock->gameplay_time).count());
-        StagePresentationBackend sampler(m_resources, m_surfaces, m_depth_surfaces);
+        StagePresentationBackend sampler(m_resources, m_surfaces, m_depth_surfaces,
+                                         m_output_surfaces);
         sampler.m_focused_replacement = true;
         sampler.m_live_spring_preview = m_live_spring_preview;
         sampler.m_focused_live_mode = m_focused_live_mode;
@@ -3160,25 +3181,9 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                         std::ranges::find_if(frame->snapshot->stages, [&](const auto& item) {
                             return item.key == output.geometry.stage;
                         });
-                    const auto definition =
-                        std::ranges::find_if(frame->snapshot->outputs, [&](const auto& item) {
-                            if (item.stage != output.geometry.stage ||
-                                item.camera != output.geometry.camera)
-                                return false;
-                            if (output.surface_id)
-                                return item.target ==
-                                       std::variant<core::ViewportOutput, core::RenderSurfaceId>{
-                                           *output.surface_id};
-                            const auto* target = std::get_if<core::ViewportOutput>(&item.target);
-                            return target && target->visible &&
-                                   output.geometry.viewport ==
-                                       Rect{target->bounds.x * full_viewport.width,
-                                            target->bounds.y * full_viewport.height,
-                                            target->bounds.width * full_viewport.width,
-                                            target->bounds.height * full_viewport.height};
-                        });
-                    if (stage == frame->snapshot->stages.end() ||
-                        definition == frame->snapshot->outputs.end()) {
+                    const auto* definition =
+                        stage_detail::output_definition(*frame->snapshot, output, full_viewport);
+                    if (stage == frame->snapshot->stages.end() || !definition) {
                         complete = false;
                         break;
                     }

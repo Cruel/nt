@@ -88,6 +88,16 @@ struct SpriteSpeakingTrack {
     bool operator==(const SpriteSpeakingTrack&) const = default;
 };
 
+// Display-only reference to a named surface produced by an output of the same mounted Stage.
+struct StageSurfaceSource {
+    RenderSurfaceId surface;
+    bool flip_x = false;
+    bool flip_y = false;
+    bool operator==(const StageSurfaceSource&) const = default;
+};
+// Mirrors logical top-left UVs. Backend texture origin is handled at submission.
+[[nodiscard]] Rect reflect_surface_uv(const StageSurfaceSource& source, Rect uv) noexcept;
+
 struct Visual {
     std::optional<compiled::Visual> source;
     std::optional<compiled::MaterialApplication> material;
@@ -104,6 +114,7 @@ struct Visual {
     std::optional<SpriteAutomaticTrack> automatic_track = std::nullopt;
     bool base_visible = true;
     std::optional<SpriteSpeakingTrack> speaking_track = std::nullopt;
+    std::optional<StageSurfaceSource> surface = std::nullopt; // Replaces source.
     bool operator==(const Visual&) const = default;
 };
 
@@ -128,6 +139,7 @@ struct Mesh {
     bool cast_shadows = true;
     bool receive_shadows = true;
     std::map<std::string, MaterialClockPolicy> material_clocks = {};
+    std::optional<StageSurfaceSource> surface = std::nullopt; // Replaces texture and material.
     bool operator==(const Mesh&) const = default;
 };
 
@@ -685,9 +697,37 @@ struct ViewportOutput {
     bool operator==(const ViewportOutput&) const = default;
 };
 
+inline constexpr std::uint32_t max_stage_surface_axis = 8192;
+inline constexpr std::uint64_t max_stage_surface_pixels = 16'777'216;
+
+struct StageSurfaceExtent {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    bool operator==(const StageSurfaceExtent&) const = default;
+};
+struct StageSurfaceScale {
+    double value = 1; // Of the whole game viewport.
+    bool operator==(const StageSurfaceScale&) const = default;
+};
+using StageSurfaceSize = std::variant<StageSurfaceScale, StageSurfaceExtent>;
+
+[[nodiscard]] bool valid_stage_surface_size(const StageSurfaceSize& size) noexcept;
+// Physical pixels for one producer. Relative axes round up.
+[[nodiscard]] DiagnosticResult<StageSurfaceExtent>
+resolve_stage_surface_extent(const StageSurfaceSize& size, double viewport_width,
+                             double viewport_height, std::uint32_t device_max_axis);
+
+struct SurfaceOutput {
+    RenderSurfaceId surface;
+    StageSurfaceSize size = StageSurfaceScale{};
+    // Subtrees left out of this image. Picking and other outputs still see them.
+    std::vector<StageNodeAddress> exclude = {};
+    bool operator==(const SurfaceOutput&) const = default;
+};
+
 struct StageOutput {
     StageNodeAddress camera;
-    std::variant<ViewportOutput, RenderSurfaceId> target;
+    std::variant<ViewportOutput, SurfaceOutput> target;
     bool operator==(const StageOutput&) const = default;
 };
 
@@ -893,7 +933,8 @@ struct SpatialHitResult {
 struct StageOutputSnapshot {
     StageMountKey stage;
     StageOccurrenceId camera;
-    std::variant<ViewportOutput, RenderSurfaceId> target;
+    std::variant<ViewportOutput, SurfaceOutput> target;
+    std::vector<StageOccurrenceId> excluded = {}; // Mounted SurfaceOutput::exclude roots.
     bool operator==(const StageOutputSnapshot&) const = default;
 };
 
@@ -958,6 +999,7 @@ struct StageSnapshot {
     bool operator==(const StageSnapshot&) const = default;
 };
 
+[[nodiscard]] bool stage_has_viewport(const MountedStage& stage);
 [[nodiscard]] bool stage_has_visible_viewport(const MountedStage& stage);
 struct RetainedRoomCamera {
     StageMountKey stage;

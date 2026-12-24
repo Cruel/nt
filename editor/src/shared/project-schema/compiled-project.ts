@@ -53,6 +53,7 @@ import {
   validateActivityScope,
   spatialGridMeshSchema,
   spatialOutputSchema,
+  stageSurfaceSourceSchema,
   spatialTransformSchema,
   spatialCompositingSchema,
   spatialLightSchema,
@@ -3734,6 +3735,7 @@ const stageNodeWireFields = strict({
   gridMesh: spatialGridMeshSchema.optional(),
   flattenMaterialApplication: spatialMaterialApplicationSchema.optional(),
   visual: compiledVisualSchema.optional(),
+  visualOutput: stageSurfaceSourceSchema.optional(),
   visualColor: z
     .string()
     .regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u)
@@ -3753,6 +3755,7 @@ const stageNodeWireFields = strict({
     primitive: z.enum(['box', 'plane']),
     size: z.tuple([positiveFiniteNumber, positiveFiniteNumber, positiveFiniteNumber]).optional(),
     texture: assetReferenceSchema.optional(),
+    output: stageSurfaceSourceSchema.optional(),
     materialApplication: spatialMaterialApplicationSchema.optional(),
     transparent: z.boolean().optional(),
     castShadows: z.boolean().optional(),

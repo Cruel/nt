@@ -562,7 +562,8 @@
       "addScroll": "Add Scroll",
       "scrollU": "UV Scroll U",
       "scrollV": "UV Scroll V",
-      "material": "Material"
+      "material": "Material",
+      "kindOutput": "Stage Output"
     },
     "mesh": {
       "primitive": "Primitive",
@@ -667,11 +668,30 @@
       "boundsWidth": "Output {{index}} bounds width",
       "boundsHeight": "Output {{index}} bounds height",
       "addOutput": "Add Output",
+      "size": "Size",
+      "sizeAria": "Output {{index}} size mode",
+      "sizeScale": "Viewport scale",
+      "sizeFixed": "Fixed pixels",
+      "surfaceScale": "Output {{index}} viewport scale",
+      "surfaceWidth": "Output {{index}} pixel width",
+      "surfaceHeight": "Output {{index}} pixel height",
+      "pixelLimit": "A surface can have at most 16,777,216 pixels.",
+      "exclude": "Hidden From This Camera",
+      "excludeAria": "Output {{index}} hide a node",
+      "excludeNode": "Hide a node…",
+      "includeNode": "Output {{index}} show {{node}} again",
       "commands": {
         "add": "Add Stage output",
         "edit": "Edit Stage output",
         "remove": "Remove Stage output"
       }
+    },
+    "surfaceSource": {
+      "output": "Stage Output",
+      "none": "None",
+      "missing": "No output of this Stage produces '{{surface}}'.",
+      "flipX": "Mirror Horizontally",
+      "flipY": "Mirror Vertically"
     }
   },
   "stageTree": {

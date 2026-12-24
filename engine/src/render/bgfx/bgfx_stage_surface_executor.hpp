@@ -35,6 +35,8 @@ public:
 
     core::Result<RenderSurfaceLease, core::Diagnostics> allocate_stage_surface(Rect,
                                                                                bool with_depth);
+    core::Result<RenderSurfaceLease, core::Diagnostics>
+    allocate_stage_output_surface(const core::StageSurfaceSize& size, bool with_depth);
     core::Result<void, core::Diagnostics>
         validate_stage_surface_passes(std::span<const StageSurfacePass>) const;
     core::Result<void, core::Diagnostics> draw_stage_surface_passes(
@@ -92,6 +94,8 @@ private:
     plan_surfaces(std::span<const StageSurfacePass> passes, PlanScope scope) const;
     [[nodiscard]] bool surface_initialized(RenderSurface surface) const noexcept;
     void touch_spatial_view(std::uint16_t view);
+    core::Result<RenderSurfaceLease, core::Diagnostics>
+    lease_stage_surface(RenderSurfaceExtent extent, bool with_depth, std::uint64_t output_bytes);
     core::Result<void, core::Diagnostics>
     append_shadow_passes(std::vector<StageSurfacePass>& passes, bool preflight);
     RenderHost* m_render_host;
@@ -125,6 +129,8 @@ private:
     };
     std::vector<LayoutSurfaceSubmission> m_layout_surface_submissions;
     std::vector<RenderSurface> m_initialized_layout_surfaces;
+    // Shared with lease deleters, which can outlive this executor.
+    std::shared_ptr<std::uint64_t> m_output_surface_bytes = std::make_shared<std::uint64_t>(0);
     std::shared_ptr<int> m_surface_lifetime;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     struct EditorMask {

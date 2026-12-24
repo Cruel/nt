@@ -49,6 +49,10 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   - `layoutSurface` (`world-3d`) requires one un-materialed `plane` `mesh` and allows at most one
     rectangular `inputRegion` on the same Node.
   - `canvasLayout` (`canvas-2d`) works standalone or overlaid on a `visual` Node.
+- To show a camera feed on a Node, give the Stage an output with
+  `target: {kind: surface, surface: <id>}` and set `visualOutput: {surface: <id>}` (instead of
+  `visual`) or `mesh.output` (instead of a texture or Material). List the showing Node in the
+  target's `exclude`, or the feed is rejected as feedback. Feeds are display-only.
 - `composition` mounts are containers: no primary drawable, `camera`, `light`, `layoutSurface`, or
   `canvasLayout` on the mounting Node.
 - Composable non-drawables (`inputRegions`, `dropSurface`, `light`, `camera`, `controller`,

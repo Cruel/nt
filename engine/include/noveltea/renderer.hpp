@@ -190,6 +190,9 @@ public:
                                        std::vector<GridSize> grids = {}) noexcept;
     [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
     allocate_stage_surface(Rect logical_viewport, bool with_depth = false);
+    // One named Stage output, at the size its author chose rather than a logical viewport.
+    [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
+    allocate_stage_output_surface(const core::StageSurfaceSize& size, bool with_depth);
     [[nodiscard]] core::Result<void, core::Diagnostics> draw_stage_surface_passes(
         std::span<const StageSurfacePass> passes,
         const std::function<core::Result<void, core::Diagnostics>(

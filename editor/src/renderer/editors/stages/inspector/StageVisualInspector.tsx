@@ -19,13 +19,15 @@ import { resolveMaterialData } from '../../../../shared/project-schema/authoring
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
 import { aspectPreservingBounds, type StageSpace } from '../stage-node-presets';
 import { ScrubNumberField } from './ScrubNumberField';
+import { StageSurfaceSourceFields } from './StageSurfaceSourceFields';
 
-type VisualSourceMode = 'image' | 'animation' | 'video' | 'color';
+type VisualSourceMode = 'image' | 'animation' | 'video' | 'color' | 'output';
 
 export interface StageVisualInspectorProps {
   node: StageNodeData;
   space: StageSpace;
   project: AuthoringProject | null | undefined;
+  surfaces: readonly string[];
   disabled: boolean;
   canFocusRegions: boolean;
   onFocusRegions?: () => void;
@@ -39,6 +41,7 @@ export function StageVisualInspector({
   node,
   space,
   project,
+  surfaces,
   disabled,
   canFocusRegions,
   onFocusRegions,
@@ -50,7 +53,7 @@ export function StageVisualInspector({
   const { t } = useTranslation('workspace');
   const is2d = space === 'canvas-2d';
   const video = node.visual?.kind === 'video' ? node.visual : null;
-  const mode = node.visual?.kind ?? 'color';
+  const mode: VisualSourceMode = node.visualOutput ? 'output' : (node.visual?.kind ?? 'color');
 
   const imageAssets = useMemo(
     () =>
@@ -114,9 +117,28 @@ export function StageVisualInspector({
 
   const handleModeChange = (nextMode: VisualSourceMode) => {
     if (nextMode === mode) return;
+    if (nextMode === 'output') {
+      const surface = surfaces[0];
+      if (!surface) return;
+      void commit({
+        visual: undefined,
+        visualOutput: { surface },
+        visualColor: undefined,
+        visualClock: undefined,
+        scrollPerSecond: undefined,
+        bounds:
+          node.bounds ??
+          (space === 'world-3d'
+            ? { x: -0.8, y: -0.45, width: 1.6, height: 0.9 }
+            : { x: -160, y: -90, width: 320, height: 180 }),
+      });
+      return;
+    }
     if (nextMode === 'color') {
       void commit({
         visual: undefined,
+        visualOutput: undefined,
+        sourceUv: undefined,
         visualColor: node.visualColor ?? '#5b8def',
         bounds:
           node.bounds ??
@@ -131,6 +153,7 @@ export function StageVisualInspector({
       if (!first) return;
       const dims = first.data.kind === 'image' ? first.data.imageMetadata : null;
       void commit({
+        visualOutput: undefined,
         visual: { kind: 'image', image: { $ref: { collection: 'assets', id: first.id } } },
         bounds:
           node.bounds ??
@@ -142,6 +165,7 @@ export function StageVisualInspector({
       const first = animations[0];
       if (!first) return;
       void commit({
+        visualOutput: undefined,
         visual: {
           kind: 'animation',
           animation: { $ref: { collection: 'animations', id: first.id } },
@@ -166,6 +190,7 @@ export function StageVisualInspector({
           ? undefined
           : await videoDisplaySize(useProjectStore.getState().projectSessionId, first.id);
         await commit({
+          visualOutput: undefined,
           visual: videoVisual(first.id),
           bounds:
             node.bounds ??
@@ -214,8 +239,20 @@ export function StageVisualInspector({
             {t('stageInspector.visual.kindVideo')}
           </option>
           <option value="color">{t('stageInspector.visual.kindColor')}</option>
+          <option value="output" disabled={surfaces.length === 0 && mode !== 'output'}>
+            {t('stageInspector.visual.kindOutput')}
+          </option>
         </select>
       </label>
+
+      {mode === 'output' ? (
+        <StageSurfaceSourceFields
+          value={node.visualOutput}
+          surfaces={surfaces}
+          disabled={disabled}
+          onChange={(visualOutput) => void commit({ visualOutput })}
+        />
+      ) : null}
 
       {mode === 'image' && node.visual?.kind === 'image' ? (
         <label className="block space-y-1">

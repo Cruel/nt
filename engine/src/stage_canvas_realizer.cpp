@@ -218,7 +218,7 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
                                     left->second > right->second;
                          });
     }
-    if (const auto* surface_id = std::get_if<core::RenderSurfaceId>(&output.target)) {
+    if (const auto* target = std::get_if<core::SurfaceOutput>(&output.target)) {
         if (!surfaces)
             return failure<void>("stage.surface_allocator_unavailable",
                                  "Camera output requires a color surface allocator");
@@ -228,7 +228,7 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
         if (!surface.value())
             return failure<void>("stage.surface_allocator_invalid",
                                  "Camera output allocator returned an empty lease");
-        realized.surface_id = *surface_id;
+        realized.surface_id = target->surface;
         realized.surface = std::move(surface).value();
     }
     return Result::success();
@@ -319,6 +319,7 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTe
             continue;
         auto command = canvas_sprite(draw, sprite, output.geometry, viewport, clock, diagnostics,
                                      sample_media, motion, readback);
+        bind_stage_surface(command, draw.visual.surface, output);
         output.input_transforms_sampled |= output.geometry.admits_input && command.affine_corners &&
                                            *command.affine_corners != draw.corners;
         output.batch.draw(std::move(command));
@@ -400,6 +401,8 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
         });
     };
     CanvasOutputComposition result;
+    // Everything drawn only for a named surface counts against the effect working set.
+    const auto effect = output.surface ? std::optional{StageSurfaceEffect{}} : std::nullopt;
     // Mounted nodes are parent-before-child. Reverse traversal gives a valid
     // producer-before-consumer order, including nested flatten groups.
     for (auto group = output.groups.rbegin(); group != output.groups.rend(); ++group) {
@@ -464,7 +467,7 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
         QuadBatch batch;
         for (auto& item : items)
             batch.draw(std::move(item.command));
-        result.passes.push_back({group->surface, bounds, std::move(batch)});
+        result.passes.push_back({group->surface, bounds, std::move(batch), effect});
         auto composite = group->composite;
         composite.rect = bounds;
         composite.clip = frame.clip;
@@ -507,7 +510,7 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
     }
     if (output.surface) {
         result.passes.push_back(
-            {output.surface, output.geometry.viewport, std::move(result.batch)});
+            {output.surface, output.geometry.viewport, std::move(result.batch), effect});
         result.batch.clear();
         result.placements.clear();
     }

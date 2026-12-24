@@ -651,7 +651,8 @@ export function inferStageNodePrimaryType(
   if (node.light) return 'light';
   if (node.model) return 'model';
   if (node.layoutSurface) return 'layout-panel-3d';
-  if (node.canvasLayout && !node.visual && !node.visualColor) return 'canvas-layout';
+  if (node.canvasLayout && !node.visual && !node.visualOutput && !node.visualColor)
+    return 'canvas-layout';
   if (node.mesh) return 'mesh';
   if (node.visual) {
     if (node.visual.kind === 'image') return 'image';
@@ -666,6 +667,7 @@ export function inferStageNodePrimaryType(
       : false;
     return isVideo ? 'video' : 'animation';
   }
+  if (node.visualOutput) return 'image';
   if (node.visualColor !== undefined || node.materialApplication !== undefined) return 'color-rect';
   if (node.text) return 'text';
   if (node.dropSurface) return 'drop-surface';

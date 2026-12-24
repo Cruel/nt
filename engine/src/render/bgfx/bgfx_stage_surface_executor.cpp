@@ -31,8 +31,42 @@ StageSurfaceExecutor::allocate_stage_surface(Rect viewport, bool with_depth)
         width > UINT16_MAX || height > UINT16_MAX)
         return Result::failure({{.code = "stage.surface_extent_invalid",
                                  .message = "Invalid Stage surface raster extent"}});
-    const RenderSurfaceExtent extent{static_cast<std::uint16_t>(width),
-                                     static_cast<std::uint16_t>(height)};
+    return lease_stage_surface(
+        {static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height)}, with_depth, 0);
+}
+
+core::Result<RenderSurfaceLease, core::Diagnostics>
+StageSurfaceExecutor::allocate_stage_output_surface(const core::StageSurfaceSize& size,
+                                                    bool with_depth)
+{
+    using Result = core::Result<RenderSurfaceLease, core::Diagnostics>;
+    const auto* caps = bgfx::getCaps();
+    if (!m_initialized || !caps)
+        return Result::failure({{.code = "stage.surface_renderer_unavailable",
+                                 .message = "Stage RenderHost is not initialized"}});
+    const auto resolved = core::resolve_stage_surface_extent(
+        size, m_presentation.world_raster.size.width, m_presentation.world_raster.size.height,
+        std::min<std::uint32_t>(caps->limits.maxTextureSize, UINT16_MAX));
+    if (!resolved)
+        return Result::failure({resolved.error()});
+    const RenderSurfaceExtent extent{static_cast<std::uint16_t>(resolved.value().width),
+                                     static_cast<std::uint16_t>(resolved.value().height)};
+    // Refuse before creating the texture. Leases of the revision being replaced still count.
+    const auto bytes = EffectSurfaceAllocation{.kind = EffectSurfaceAllocation::Kind::Output,
+                                               .extent = extent,
+                                               .depth = with_depth}
+                           .bytes();
+    if (bytes > EffectWorkingSet::capacity - *m_output_surface_bytes)
+        return Result::failure({{.code = "stage.effect_memory_capacity",
+                                 .message = "Stage effect and feed surfaces exceed 256 MiB"}});
+    return lease_stage_surface(extent, with_depth, bytes);
+}
+
+core::Result<RenderSurfaceLease, core::Diagnostics>
+StageSurfaceExecutor::lease_stage_surface(RenderSurfaceExtent extent, bool with_depth,
+                                          std::uint64_t output_bytes)
+{
+    using Result = core::Result<RenderSurfaceLease, core::Diagnostics>;
     auto allocated = m_render_host->create_stage_surface(extent, with_depth);
     if (!allocated && allocated.error().code == "render_surface.pool_exhausted" &&
         !m_idle_shadow_targets.empty()) {
@@ -44,9 +78,12 @@ StageSurfaceExecutor::allocate_stage_surface(Rect viewport, bool with_depth)
     if (!m_surface_lifetime)
         m_surface_lifetime = std::make_shared<int>(0);
     const std::weak_ptr<int> lifetime = m_surface_lifetime;
+    *m_output_surface_bytes += output_bytes;
     return Result::success(RenderSurfaceLease(
         new RetainedRenderSurface{allocated.value(), extent},
-        [host = m_render_host, lifetime](const RetainedRenderSurface* resource) {
+        [host = m_render_host, lifetime, charged = m_output_surface_bytes,
+         output_bytes](const RetainedRenderSurface* resource) {
+            *charged -= output_bytes;
             if (!lifetime.expired())
                 (void)host->release_stage_surface(resource->surface, resource->extent);
             delete resource;
@@ -387,7 +424,7 @@ StageSurfaceExecutor::append_shadow_passes(std::vector<StageSurfacePass>& passes
             ShadowDepthBatch batch{*camera, {}};
             for (const auto& command : world->commands)
                 if (command.shadows.cast && !command.transparent && !command.text &&
-                    !command.hotspot_overlay && !command.surface_source)
+                    !command.hotspot_overlay)
                     batch.commands.push_back(command);
             producers.push_back(
                 {std::move(lease), {0, 0, float(resolution), float(resolution)}, std::move(batch)});
@@ -688,7 +725,10 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                     continue;
                 const auto demand = world_mesh_demand(command).value_or(GeometryDemand{});
                 const std::uint64_t count =
-                    world_material_pipeline(m_shader_materials, command).outline ? 2 : 1;
+                    world_material_pipeline(m_shader_materials, command).outline ||
+                            (command.surface_source && !command.transparent)
+                        ? 2
+                        : 1;
                 vertices += count * (demand.vertices + 1);
                 indices += count * demand.indices;
             }

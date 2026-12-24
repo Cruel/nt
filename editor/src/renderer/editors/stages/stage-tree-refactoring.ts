@@ -243,6 +243,16 @@ export function rewriteSameRecordReferences<T extends StageData | CompositionDat
     const outputs = data.outputs?.map((output) => ({
       ...output,
       camera: rewriteNodeAddress(output.camera, oldPath, newPath),
+      ...(output.target.kind === 'surface' && output.target.exclude
+        ? {
+            target: {
+              ...output.target,
+              exclude: output.target.exclude.map((address) =>
+                rewriteNodeAddress(address, oldPath, newPath),
+              ),
+            },
+          }
+        : {}),
     }));
     const cast = data.cast?.map((entry) => ({
       ...entry,

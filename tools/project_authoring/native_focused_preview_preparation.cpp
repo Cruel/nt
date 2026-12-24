@@ -710,6 +710,16 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         auto focused_room_id = options.id;
         const bool text_style = options.subject == "text-style";
         const bool material_preview = options.subject == "material";
+        // Previewing one camera still needs the surfaces its Stage displays.
+        const auto with_surface_outputs = [](const Json& stage, Json selected) {
+            Json result = Json::array();
+            if (stage.contains("outputs"))
+                for (const auto& output : stage.at("outputs").array_range())
+                    if (output.at("target").at("kind") == "surface")
+                        result.push_back(output);
+            result.push_back(std::move(selected));
+            return result;
+        };
         // CLI overrides are applied only to the private, source-pinned projection.
         const auto split_node_path = [](std::string_view path) {
             Json result = Json::array();
@@ -1594,7 +1604,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                         for (const auto& output : stage.at("outputs").array_range()) {
                             const auto& address = output.at("camera");
                             if (address.at("terminal") != terminal ||
-                                address.at("compositionInstances") != instances)
+                                address.at("compositionInstances") != instances ||
+                                output.at("target").at("kind") == "surface")
                                 continue;
                             if (!selected.is_null())
                                 throw Failure(4, "Ambiguous authored Stage camera output: " +
@@ -1618,7 +1629,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     if (selected.is_null() || selected.at("target").at("kind") != "viewport")
                         throw Failure(4, "No unique authored viewport camera output: " +
                                              *options.camera);
-                    stage["outputs"] = Json::array({std::move(selected)});
+                    stage["outputs"] = with_surface_outputs(stage, std::move(selected));
                 }
             }
         }
@@ -2368,14 +2379,14 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 options.camera->starts_with("/") ? *options.camera : "/" + *options.camera;
             std::optional<std::size_t> selected;
             for (std::size_t index = 0; index < stage.outputs.size(); ++index) {
-                if (address_path(stage.outputs[index].camera) != selected_path)
+                if (address_path(stage.outputs[index].camera) != selected_path ||
+                    !std::holds_alternative<core::ViewportOutput>(stage.outputs[index].target))
                     continue;
                 if (selected)
                     throw Failure(4, "Ambiguous authored Stage camera output: " + *options.camera);
                 selected = index;
             }
-            if (!selected ||
-                !std::holds_alternative<core::ViewportOutput>(stage.outputs[*selected].target))
+            if (!selected)
                 throw Failure(4, "No unique authored viewport camera output: " + *options.camera);
             auto& stage_wires = data.at("stages");
             const auto wire =
@@ -2390,7 +2401,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             auto& stage_wire = *wire;
             if (stage_wire.contains("outputs")) {
                 const auto output = stage_wire.at("outputs").at(*selected);
-                stage_wire["outputs"] = Json::array({output});
+                stage_wire["outputs"] = with_surface_outputs(stage_wire, output);
             } else {
                 // Canonical decoder supplied the single direct default Camera.
                 const auto& camera = stage.outputs[*selected].camera;

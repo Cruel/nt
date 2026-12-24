@@ -1765,6 +1765,21 @@ std::optional<StageControllerAttachment> stage_controller(Decoder& decoder, cons
     return result;
 }
 
+std::optional<StageSurfaceSource> surface_source(Decoder& decoder, const Json& value,
+                                                 const std::string& path)
+{
+    if (!decoder.object(value, path, {"surface", "flipX", "flipY"}))
+        return std::nullopt;
+    const auto* id = decoder.member(value, "surface", path);
+    auto surface =
+        id ? decoder.id<RenderSurfaceId>(*id, pointer_child(path, "surface")) : std::nullopt;
+    if (!surface)
+        return std::nullopt;
+    return StageSurfaceSource{std::move(*surface),
+                              boolean_field(decoder, value, path, "flipX", false),
+                              boolean_field(decoder, value, path, "flipY", false)};
+}
+
 std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::string& path,
                               std::size_t depth, std::size_t& count)
 {
@@ -1783,6 +1798,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "gridMesh",
                          "flattenMaterialApplication",
                          "visual",
+                         "visualOutput",
                          "visualColor",
                          "sourceUv",
                          "visualClock",
@@ -1938,12 +1954,14 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                     decoder.finite_number(*rate, pointer_child(p, "playbackRate")).value_or(0);
         }
     }
-    if (field(value, "visual") || field(value, "visualColor") || field(value, "sourceUv") ||
-        field(value, "materialApplication") || result.bindings.contains("visual.source") ||
-        result.bindings.contains("visual.tint")) {
+    if (field(value, "visual") || field(value, "visualOutput") || field(value, "visualColor") ||
+        field(value, "sourceUv") || field(value, "materialApplication") ||
+        result.bindings.contains("visual.source") || result.bindings.contains("visual.tint")) {
         core::Visual visual;
         if (const auto* item = field(value, "visual"))
             visual.source = decode_visual(decoder, *item, pointer_child(path, "visual"));
+        if (const auto* item = field(value, "visualOutput"))
+            visual.surface = surface_source(decoder, *item, pointer_child(path, "visualOutput"));
         if (const auto* item = field(value, "visualColor"))
             visual.color = visual_color(decoder, *item, pointer_child(path, "visualColor"));
         if (const auto* item = field(value, "visualOpacity")) {
@@ -1975,7 +1993,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
         }
         if (const auto* item = field(value, "sourceUv")) {
             visual.source_uv = rectangle(decoder, *item, pointer_child(path, "sourceUv"));
-            if (!visual.source && !result.bindings.contains("visual.source"))
+            if (!visual.source && !visual.surface && !result.bindings.contains("visual.source"))
                 decoder.error(k_code_variant, "Raster source UVs require a Visual source.",
                               pointer_child(path, "sourceUv"));
         }
@@ -1988,8 +2006,8 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     if (const auto* item = field(value, "mesh")) {
         const auto p = pointer_child(path, "mesh");
         if (decoder.object(*item, p,
-                           {"primitive", "size", "texture", "materialApplication", "transparent",
-                            "castShadows", "receiveShadows"})) {
+                           {"primitive", "size", "texture", "output", "materialApplication",
+                            "transparent", "castShadows", "receiveShadows"})) {
             const auto* primitive = decoder.member(*item, "primitive", p);
             auto kind = primitive
                             ? decoder.enumeration<MeshPrimitive>(
@@ -1999,6 +2017,8 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             if (kind) {
                 mesh = Mesh{*kind};
                 mesh->texture = reference_field<AssetId>(decoder, *item, p, "texture", "asset");
+                if (const auto* output = field(*item, "output"))
+                    mesh->surface = surface_source(decoder, *output, pointer_child(p, "output"));
                 mesh->material = material(decoder, *item, p);
                 mesh->transparent = boolean_field(decoder, *item, p, "transparent", false);
                 if (mesh->material && field(*item, "transparent"))
@@ -2828,6 +2848,28 @@ std::optional<RoomCompositionSignalBinding> room_signal_binding(Decoder& decoder
     return std::nullopt;
 }
 
+std::optional<StageNodeAddress> node_address(Decoder& decoder, const Json& value,
+                                             const std::string& path)
+{
+    if (!decoder.object(value, path, {"compositionInstances", "terminal"}))
+        return std::nullopt;
+    const auto* instances = decoder.member(value, "compositionInstances", path);
+    const auto* terminal = decoder.member(value, "terminal", path);
+    if (!instances || !terminal)
+        return std::nullopt;
+    if (!instances->is_array() || instances->size() > max_composition_depth) {
+        decoder.error(k_code_type, "Composition instance address exceeds its limit.", path);
+        return std::nullopt;
+    }
+    auto segments = decoder.array<StageNodePath>(
+        *instances, pointer_child(path, "compositionInstances"),
+        [&](const Json& item, const std::string& p) { return node_path(decoder, item, p); });
+    auto last = node_path(decoder, *terminal, pointer_child(path, "terminal"));
+    if (!segments || !last)
+        return std::nullopt;
+    return StageNodeAddress{std::move(*segments), std::move(*last)};
+}
+
 std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std::string& path)
 {
     if (!decoder.object(value, path, {"camera", "target"}))
@@ -2836,24 +2878,9 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
     const auto* target_value = decoder.member(value, "target", path);
     if (!camera_value || !target_value)
         return std::nullopt;
-    const auto cp = pointer_child(path, "camera");
-    if (!decoder.object(*camera_value, cp, {"compositionInstances", "terminal"}))
+    auto address = node_address(decoder, *camera_value, pointer_child(path, "camera"));
+    if (!address)
         return std::nullopt;
-    const auto* instances = decoder.member(*camera_value, "compositionInstances", cp);
-    const auto* terminal = decoder.member(*camera_value, "terminal", cp);
-    if (!instances || !terminal)
-        return std::nullopt;
-    if (!instances->is_array() || instances->size() > max_composition_depth) {
-        decoder.error(k_code_type, "Composition instance address exceeds its limit.", cp);
-        return std::nullopt;
-    }
-    auto segments = decoder.array<StageNodePath>(
-        *instances, pointer_child(cp, "compositionInstances"),
-        [&](const Json& item, const std::string& p) { return node_path(decoder, item, p); });
-    auto last = node_path(decoder, *terminal, pointer_child(cp, "terminal"));
-    if (!segments || !last)
-        return std::nullopt;
-    StageNodeAddress address{std::move(*segments), std::move(*last)};
     const auto tp = pointer_child(path, "target");
     const auto* kind_value = decoder.member(*target_value, "kind", tp);
     auto kind = kind_value ? decoder.string(*kind_value, pointer_child(tp, "kind")) : std::nullopt;
@@ -2865,18 +2892,46 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
             viewport.bounds = rectangle(decoder, *bounds, pointer_child(tp, "bounds"));
         viewport.admits_input = boolean_field(decoder, *target_value, tp, "admitsInput", true);
         viewport.visible = boolean_field(decoder, *target_value, tp, "visible", true);
-        return StageOutput{std::move(address), viewport};
+        return StageOutput{std::move(*address), viewport};
     }
     if (kind == "surface") {
-        if (!decoder.object(*target_value, tp, {"kind", "surface"}))
+        if (!decoder.object(*target_value, tp,
+                            {"kind", "surface", "scale", "width", "height", "exclude"}))
             return std::nullopt;
         const auto* surface_value = decoder.member(*target_value, "surface", tp);
         auto surface = surface_value ? decoder.id<RenderSurfaceId>(*surface_value,
                                                                    pointer_child(tp, "surface"))
                                      : std::nullopt;
-        if (surface)
-            return StageOutput{std::move(address), *surface};
-        return std::nullopt;
+        if (!surface)
+            return std::nullopt;
+        SurfaceOutput result{std::move(*surface)};
+        const auto* scale = field(*target_value, "scale");
+        const auto* width = field(*target_value, "width");
+        const auto* height = field(*target_value, "height");
+        if ((width != nullptr) != (height != nullptr) || (scale && width)) {
+            decoder.error(k_code_variant,
+                          "Stage output surface needs a scale, or both width and height.", tp);
+            return std::nullopt;
+        }
+        if (scale)
+            result.size = StageSurfaceScale{
+                decoder.finite_number(*scale, pointer_child(tp, "scale")).value_or(1)};
+        else if (width)
+            result.size = StageSurfaceExtent{
+                decoder.unsigned_integer<std::uint32_t>(*width, pointer_child(tp, "width"))
+                    .value_or(0),
+                decoder.unsigned_integer<std::uint32_t>(*height, pointer_child(tp, "height"))
+                    .value_or(0)};
+        if (!valid_stage_surface_size(result.size))
+            decoder.error(k_code_number, "Stage output surface size is out of range.", tp);
+        if (const auto* exclude = field(*target_value, "exclude"))
+            if (auto nodes =
+                    decoder.array<StageNodeAddress>(*exclude, pointer_child(tp, "exclude"),
+                                                    [&](const Json& item, const std::string& p) {
+                                                        return node_address(decoder, item, p);
+                                                    }))
+                result.exclude = std::move(*nodes);
+        return StageOutput{std::move(*address), std::move(result)};
     }
     decoder.error(k_code_variant, "Unknown Stage output target.", tp);
     return std::nullopt;

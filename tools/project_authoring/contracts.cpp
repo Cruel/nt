@@ -1,4 +1,5 @@
 #include "contracts.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "yaml_text_projection.hpp"
 #include "embedded_contracts.hpp"
@@ -118,6 +119,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "spatial.activity-scope",
                                                    "spatial.light-bounds",
                                                    "spatial.light-patch",
+                                                   "spatial.surface-output",
                                                    "layout.contract-input",
                                                    "layout.state-shape",
                                                    "profile.property-default",
@@ -1375,9 +1377,9 @@ class Validator {
                     using A = registry::Attachment;
                     if (node.contains("inputRegion"))
                         ++counts[static_cast<unsigned>(A::inputRegions)];
-                    counts[static_cast<unsigned>(A::visual)] = node.contains("visual") ||
-                                                               node.contains("visualColor") ||
-                                                               node.contains("materialApplication");
+                    counts[static_cast<unsigned>(A::visual)] =
+                        node.contains("visual") || node.contains("visualOutput") ||
+                        node.contains("visualColor") || node.contains("materialApplication");
                     counts[static_cast<unsigned>(A::flatten)] = node.contains("flatten") &&
                                                                 node.at("flatten").is_bool() &&
                                                                 node.at("flatten").as<bool>();
@@ -1433,7 +1435,9 @@ class Validator {
                         !invalid.empty()) {
                         const auto authored_field = [&](std::string_view attachment) {
                             if (attachment == "visual" && !node.contains("visual"))
-                                return node.contains("visualColor")
+                                return node.contains("visualOutput")
+                                           ? std::string_view("visualOutput")
+                                       : node.contains("visualColor")
                                            ? std::string_view("visualColor")
                                            : std::string_view("materialApplication");
                             if (attachment == "inputRegions" && !node.contains("inputRegions"))
@@ -1527,8 +1531,17 @@ class Validator {
                             issue(errors, location + "/compositing/blendMode", "semantic." + id,
                                   "Blend Mode on a Mesh requires a transparent Mesh.");
                     }
+                    if (node.contains("visualOutput") && node.contains("visual"))
+                        issue(errors, location + "/visualOutput", "semantic." + id,
+                              "A Visual shows either a source or a Stage Output.");
                     if (node.contains("mesh") && node.at("mesh").is_object()) {
                         const auto& mesh = node.at("mesh");
+                        if (mesh.contains("output") &&
+                            (mesh.contains("texture") || mesh.contains("materialApplication") ||
+                             node.contains("layoutSurface")))
+                            issue(errors, location + "/mesh/output", "semantic." + id,
+                                  "A Mesh that shows a Stage Output cannot have a texture, a "
+                                  "Material or a Layout Surface.");
                         if (mesh.contains("materialApplication") && mesh.contains("transparent"))
                             issue(errors, location + "/mesh/transparent", "semantic." + id,
                                   "Mesh transparency is controlled by its Material alpha mode.");
@@ -1551,6 +1564,21 @@ class Validator {
                 }
             };
             visit(visit, value->at("nodes"), path + "/nodes");
+        } else if (id == "spatial.surface-output") {
+            if (!value || !value->is_object())
+                return;
+            const bool width = value->contains("width"), height = value->contains("height");
+            if (width != height)
+                issue(errors, path, "semantic." + id,
+                      "A fixed surface size needs both width and height.");
+            else if (width && value->contains("scale"))
+                issue(errors, path, "semantic." + id,
+                      "Use either a scale or a fixed surface size.");
+            else if (width && value->at("width").is_number() && value->at("height").is_number() &&
+                     value->at("width").as<double>() * value->at("height").as<double>() >
+                         static_cast<double>(core::max_stage_surface_pixels))
+                issue(errors, path, "semantic." + id,
+                      "A surface can have at most 16777216 pixels.");
         } else if (id == "material.application-parameter") {
             if (!value || !value->is_object())
                 return;

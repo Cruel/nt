@@ -622,15 +622,29 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                                          m_world_surface_program, m_white_texture, m_sampler,
                                          std::nullopt, true);
     }
-    if (command.color_matrix && !command.surface_source) {
-        set_color_grade(command.color_matrix, !command.transparent, false);
+    const auto submit = [&](const WorldMeshCommand& draw) {
+        if (!draw.color_matrix)
+            return submit_indexed_world_mesh(*m_render_host, view, draw, m_world_mesh_program,
+                                             m_world_surface_program, m_white_texture, m_sampler);
+        set_color_grade(draw.color_matrix, !command.transparent, draw.surface_source.has_value());
         bgfx::setTexture(1, bgfx::UniformHandle{m_video_alpha_sampler},
                          bgfx::TextureHandle{m_white_texture});
-        return submit_indexed_world_mesh(*m_render_host, view, command, m_graded_world_mesh_program,
-                                         m_world_surface_program, m_white_texture, m_sampler);
+        return submit_indexed_world_mesh(*m_render_host, view, draw, m_graded_world_mesh_program,
+                                         m_graded_world_mesh_program, m_white_texture, m_sampler);
+    };
+    if (command.surface_source && !command.transparent) {
+        // A surface image can have transparent pixels. An opaque mesh stays solid by drawing
+        // black first, then the image over it at the same depth.
+        auto backing = command;
+        backing.surface_source.reset();
+        backing.texture = {};
+        backing.color = {0, 0, 0, 1};
+        backing.color_matrix.reset();
+        auto image = command;
+        image.transparent = true;
+        return submit(backing) && submit(image);
     }
-    return submit_indexed_world_mesh(*m_render_host, view, command, m_world_mesh_program,
-                                     m_world_surface_program, m_white_texture, m_sampler);
+    return submit(command);
 }
 
 void GeometrySubmission::set_color_grade(const std::optional<core::ColorMatrix>& matrix,
@@ -659,8 +673,7 @@ bool GeometrySubmission::shadow_ready() const noexcept
 
 bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMeshCommand& command)
 {
-    if (!command.shadows.cast || command.transparent || command.text || command.hotspot_overlay ||
-        command.surface_source)
+    if (!command.shadows.cast || command.transparent || command.text || command.hotspot_overlay)
         return true;
     bool mask = false;
     bool double_sided = true;
@@ -782,7 +795,10 @@ bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMes
         return false;
 #endif
     }
-    return submit_indexed_world_mesh(*m_render_host, view, command, program, program,
+    // Shadow views run before surface producers, and depth needs no image.
+    auto caster = command;
+    caster.surface_source.reset();
+    return submit_indexed_world_mesh(*m_render_host, view, caster, program, program,
                                      m_white_texture, m_sampler, state, true);
 }
 

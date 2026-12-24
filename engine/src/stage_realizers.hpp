@@ -50,6 +50,56 @@ inline std::set<core::StageOccurrenceId> unscaled_clock_nodes(const core::Mounte
     return result;
 }
 
+// Offscreen producers have their own raster. Viewports use the whole target.
+inline Rect output_target(const core::StageOutputSnapshot& output, Rect viewport)
+{
+    const auto* surface = std::get_if<core::SurfaceOutput>(&output.target);
+    if (!surface)
+        return viewport;
+    if (const auto* scale = std::get_if<core::StageSurfaceScale>(&surface->size))
+        return {0, 0, static_cast<float>(viewport.width * scale->value),
+                static_cast<float>(viewport.height * scale->value)};
+    const auto& fixed = std::get<core::StageSurfaceExtent>(surface->size);
+    return {0, 0, static_cast<float>(fixed.width), static_cast<float>(fixed.height)};
+}
+inline Rect output_target(const RealizedStageOutput& output, Size viewport)
+{
+    return output.surface_id ? output.geometry.viewport
+                             : Rect{0, 0, viewport.width, viewport.height};
+}
+// Finds the definition an output was realized from. Several outputs can share a camera.
+inline const core::StageOutputSnapshot* output_definition(const core::StageSnapshot& snapshot,
+                                                          const RealizedStageOutput& output,
+                                                          Rect viewport)
+{
+    const auto found = std::ranges::find_if(snapshot.outputs, [&](const auto& item) {
+        if (item.stage != output.geometry.stage || item.camera != output.geometry.camera)
+            return false;
+        const auto* surface = std::get_if<core::SurfaceOutput>(&item.target);
+        if (output.surface_id || surface)
+            return output.surface_id && surface && surface->surface == *output.surface_id;
+        const auto& target = std::get<core::ViewportOutput>(item.target);
+        return target.visible &&
+               output.geometry.viewport == Rect{target.bounds.x * viewport.width,
+                                                target.bounds.y * viewport.height,
+                                                target.bounds.width * viewport.width,
+                                                target.bounds.height * viewport.height};
+    });
+    return found == snapshot.outputs.end() ? nullptr : &*found;
+}
+template<class Command>
+void bind_stage_surface(Command& command, const std::optional<core::StageSurfaceSource>& source,
+                        const RealizedStageOutput& output)
+{
+    if (!source)
+        return;
+    const auto lease = output.stage_surfaces.find({output.geometry.stage, source->surface});
+    if (lease == output.stage_surfaces.end())
+        return;
+    command.surface_source = lease->second->surface;
+    command.uv = core::reflect_surface_uv(*source, command.uv);
+}
+
 const assets::TextureAsset* displayed_texture(const StageSpriteResource& sprite);
 Color multiply_color(Color a, Color b);
 void apply_controller_material_parameters(

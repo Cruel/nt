@@ -75,6 +75,10 @@ struct StageSpriteResource {
     StagePlaybackOverrides playback = {};
 };
 
+// Leases of the surfaces one mounted Stage produces, shared by its outputs.
+using StageSurfaceLeases =
+    std::map<std::pair<core::StageMountKey, core::RenderSurfaceId>, RenderSurfaceLease>;
+
 struct RealizedStageOutput {
     core::CanvasStageOutputFrame geometry;
     QuadBatch batch;
@@ -97,6 +101,8 @@ struct RealizedStageOutput {
     std::map<core::StageOccurrenceId, std::size_t> node_order = {};
     std::optional<core::RenderSurfaceId> surface_id = std::nullopt;
     RenderSurfaceLease surface = nullptr;
+    // Producers that come before this output. Transition samples rebind from these.
+    StageSurfaceLeases stage_surfaces = {};
     bool input_transforms_sampled = false;
     struct MotionSample {
         std::optional<core::AnimationMotionId> motion;
@@ -312,11 +318,16 @@ class StagePresentationBackend {
 public:
     using SurfaceAllocator =
         std::function<core::Result<RenderSurfaceLease, core::Diagnostics>(Rect)>;
+    // Allocates one named Stage output at its own size. The lease holds the resolved pixels.
+    using OutputSurfaceAllocator =
+        std::function<core::Result<RenderSurfaceLease, core::Diagnostics>(
+            const core::StageSurfaceSize&, bool with_depth)>;
     explicit StagePresentationBackend(SpriteResourceResolver& resources,
                                       SurfaceAllocator surfaces = {},
-                                      SurfaceAllocator depth_surfaces = {})
+                                      SurfaceAllocator depth_surfaces = {},
+                                      OutputSurfaceAllocator output_surfaces = {})
         : m_resources(resources), m_surfaces(std::move(surfaces)),
-          m_depth_surfaces(std::move(depth_surfaces))
+          m_depth_surfaces(std::move(depth_surfaces)), m_output_surfaces(std::move(output_surfaces))
     {
     }
 
@@ -471,6 +482,9 @@ private:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     prepare_highlights(RealizedStageFrame& frame, const RealizedStageFrame* previous,
                        const core::RuntimePresentationSnapshot& metadata);
+    // Color and depth allocators for one output, honoring the size its producer chose.
+    [[nodiscard]] std::pair<SurfaceAllocator, SurfaceAllocator>
+    output_allocators(const core::StageOutputSnapshot& output) const;
     void rebuild_batches(RealizedStageFrame& frame, bool sample_media = true);
     void
     retire_unreferenced_streams(const std::vector<std::shared_ptr<RealizedStageFrame>>& retired);
@@ -478,6 +492,7 @@ private:
     SpriteResourceResolver& m_resources;
     SurfaceAllocator m_surfaces;
     SurfaceAllocator m_depth_surfaces;
+    OutputSurfaceAllocator m_output_surfaces;
     std::map<core::PresentationSnapshotRevision, std::shared_ptr<RealizedStageFrame>> m_frames;
     std::map<core::PresentationSnapshotRevision, core::RuntimePresentationSnapshot> m_snapshots;
     std::optional<core::PresentationSnapshotRevision> m_revision;

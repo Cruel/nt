@@ -3,12 +3,18 @@ import { useTranslation } from 'react-i18next';
 import { MonitorPlay, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import {
+  MAX_STAGE_SURFACE_AXIS,
+  MAX_STAGE_SURFACE_SCALE,
+  stageSurfaceSizeError,
+} from '../../../../shared/project-schema/authoring-spatial';
 import type { StageData, StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
 import { commitStageOutputs, uniqueSpatialId } from '../spatial-record-editing';
 import { InspectorSection } from './InspectorSection';
 import { ScrubNumberField } from './ScrubNumberField';
 
 type StageOutput = NonNullable<StageData['outputs']>[number];
+type SurfaceTarget = Extract<StageOutput['target'], { kind: 'surface' }>;
 
 const ENTITY_ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
@@ -24,6 +30,153 @@ function collectCameraPaths(nodes: readonly StageNodeData[], prefix: string[] = 
   return result;
 }
 
+function collectNodePaths(nodes: readonly StageNodeData[], prefix: string[] = []): string[][] {
+  return nodes.flatMap((node) => {
+    const path = [...prefix, node.id];
+    return [path, ...collectNodePaths(node.children ?? [], path)];
+  });
+}
+
+interface SurfaceOutputFieldsProps {
+  index: number;
+  target: SurfaceTarget;
+  nodePaths: readonly string[][];
+  disabled: boolean;
+  onChange: (next: SurfaceTarget) => void;
+  onError: (message: string) => void;
+}
+
+function SurfaceOutputFields({
+  index,
+  target,
+  nodePaths,
+  disabled,
+  onChange,
+  onError,
+}: SurfaceOutputFieldsProps) {
+  const { t } = useTranslation('workspace');
+  const label = { index: index + 1 };
+  const { scale, width, height, ...unsized } = target;
+  const fixed = width !== undefined && height !== undefined;
+  const excluded = target.exclude ?? [];
+  const excludedKeys = excluded.map((address) =>
+    [...address.compositionInstances, address.terminal].map((part) => part.join('/')).join(':'),
+  );
+  const setExcluded = (next: typeof excluded) => {
+    const { exclude: _old, ...rest } = target;
+    onChange(next.length > 0 ? { ...rest, exclude: next } : rest);
+  };
+  const setFixed = (next: { width: number; height: number }) => {
+    if (stageSurfaceSizeError(next)) onError(t('stageInspector.outputs.pixelLimit'));
+    else onChange({ ...unsized, ...next });
+  };
+  const available = nodePaths.filter((path) => !excludedKeys.includes(path.join('/')));
+  return (
+    <div className="space-y-1.5">
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-[11px] text-muted-foreground">
+          {t('stageInspector.outputs.size')}
+        </span>
+        <select
+          aria-label={t('stageInspector.outputs.sizeAria', label)}
+          value={fixed ? 'fixed' : 'scale'}
+          disabled={disabled}
+          onChange={(event) =>
+            onChange(
+              event.currentTarget.value === 'fixed'
+                ? { ...unsized, width: 1024, height: 576 }
+                : unsized,
+            )
+          }
+          className="h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+        >
+          <option value="scale">{t('stageInspector.outputs.sizeScale')}</option>
+          <option value="fixed">{t('stageInspector.outputs.sizeFixed')}</option>
+        </select>
+      </label>
+      {fixed ? (
+        <div className="grid grid-cols-2 gap-1">
+          <ScrubNumberField
+            label="W"
+            ariaLabel={t('stageInspector.outputs.surfaceWidth', label)}
+            value={width}
+            min={1}
+            max={MAX_STAGE_SURFACE_AXIS}
+            step={1}
+            precision={0}
+            disabled={disabled}
+            onCommit={(next) => setFixed({ width: next, height })}
+          />
+          <ScrubNumberField
+            label="H"
+            ariaLabel={t('stageInspector.outputs.surfaceHeight', label)}
+            value={height}
+            min={1}
+            max={MAX_STAGE_SURFACE_AXIS}
+            step={1}
+            precision={0}
+            disabled={disabled}
+            onCommit={(next) => setFixed({ width, height: next })}
+          />
+        </div>
+      ) : (
+        <ScrubNumberField
+          label="×"
+          ariaLabel={t('stageInspector.outputs.surfaceScale', label)}
+          value={scale ?? 1}
+          min={0.01}
+          max={MAX_STAGE_SURFACE_SCALE}
+          step={0.05}
+          disabled={disabled}
+          onCommit={(next) => onChange(next === 1 ? unsized : { ...unsized, scale: next })}
+        />
+      )}
+      <div className="space-y-1">
+        <span className="text-[11px] text-muted-foreground">
+          {t('stageInspector.outputs.exclude')}
+        </span>
+        {excluded.map((_address, position) => (
+          <div
+            key={excludedKeys[position]}
+            className="flex items-center justify-between gap-1 font-mono text-[11px]"
+          >
+            <span className="truncate">{excludedKeys[position]}</span>
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label={t('stageInspector.outputs.includeNode', {
+                ...label,
+                node: excludedKeys[position],
+              })}
+              onClick={() => setExcluded(excluded.filter((_, i) => i !== position))}
+              className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-destructive/15 hover:text-destructive disabled:pointer-events-none disabled:opacity-40"
+            >
+              <Trash2 className="size-3" aria-hidden="true" />
+            </button>
+          </div>
+        ))}
+        <select
+          aria-label={t('stageInspector.outputs.excludeAria', label)}
+          value=""
+          disabled={disabled || available.length === 0}
+          onChange={(event) => {
+            const terminal = event.currentTarget.value.split('/').filter(Boolean);
+            if (terminal.length) setExcluded([...excluded, { compositionInstances: [], terminal }]);
+          }}
+          className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+        >
+          <option value="">{t('stageInspector.outputs.excludeNode')}</option>
+          {available.map((path) => (
+            <option key={path.join('/')} value={path.join('/')}>
+              {path.join('/')}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
 export interface StageOutputsPanelProps {
   stageId: string;
   data: StageData;
@@ -34,6 +187,7 @@ export interface StageOutputsPanelProps {
 export function StageOutputsPanel({ stageId, data, disabled, onError }: StageOutputsPanelProps) {
   const { t } = useTranslation('workspace');
   const cameraPaths = useMemo(() => collectCameraPaths(data.nodes), [data.nodes]);
+  const nodePaths = useMemo(() => collectNodePaths(data.nodes), [data.nodes]);
   const outputs = data.outputs ?? [];
 
   const commit = (next: StageData['outputs'], label: string) => {
@@ -193,34 +347,44 @@ export function StageOutputsPanel({ stageId, data, disabled, onError }: StageOut
                 </label>
 
                 {output.target.kind === 'surface' ? (
-                  <label className="block space-y-0.5">
-                    <span className="text-[11px] text-muted-foreground">
-                      {t('stageInspector.outputs.surfaceId')}
-                    </span>
-                    <input
-                      key={output.target.surface}
-                      type="text"
-                      aria-label={t('stageInspector.outputs.surfaceIdAria', { index: index + 1 })}
-                      defaultValue={output.target.surface}
+                  <>
+                    <label className="block space-y-0.5">
+                      <span className="text-[11px] text-muted-foreground">
+                        {t('stageInspector.outputs.surfaceId')}
+                      </span>
+                      <input
+                        key={output.target.surface}
+                        type="text"
+                        aria-label={t('stageInspector.outputs.surfaceIdAria', { index: index + 1 })}
+                        defaultValue={output.target.surface}
+                        disabled={disabled}
+                        onBlur={(event) => {
+                          const nextId = event.currentTarget.value.trim();
+                          if (
+                            ENTITY_ID_PATTERN.test(nextId) &&
+                            output.target.kind === 'surface' &&
+                            nextId !== output.target.surface
+                          ) {
+                            updateOutput(index, {
+                              ...output,
+                              target: { ...output.target, surface: nextId },
+                            });
+                          } else if (output.target.kind === 'surface') {
+                            event.currentTarget.value = output.target.surface;
+                          }
+                        }}
+                        className="block h-6 w-full rounded border border-input bg-background px-1.5 font-mono text-[11px] disabled:opacity-50"
+                      />
+                    </label>
+                    <SurfaceOutputFields
+                      index={index}
+                      target={output.target}
+                      nodePaths={nodePaths}
                       disabled={disabled}
-                      onBlur={(event) => {
-                        const nextId = event.currentTarget.value.trim();
-                        if (
-                          ENTITY_ID_PATTERN.test(nextId) &&
-                          output.target.kind === 'surface' &&
-                          nextId !== output.target.surface
-                        ) {
-                          updateOutput(index, {
-                            ...output,
-                            target: { kind: 'surface', surface: nextId },
-                          });
-                        } else if (output.target.kind === 'surface') {
-                          event.currentTarget.value = output.target.surface;
-                        }
-                      }}
-                      className="block h-6 w-full rounded border border-input bg-background px-1.5 font-mono text-[11px] disabled:opacity-50"
+                      onChange={(target) => updateOutput(index, { ...output, target })}
+                      onError={onError}
                     />
-                  </label>
+                  </>
                 ) : (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">

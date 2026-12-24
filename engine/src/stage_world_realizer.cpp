@@ -295,13 +295,14 @@ core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realize
     if (!surface.value())
         return failure<void>("stage.surface_allocator_invalid",
                              "World Camera output allocator returned an empty lease");
-    if (const auto* id = std::get_if<core::RenderSurfaceId>(&output.target)) {
-        realized.surface_id = *id;
+    if (const auto* target = std::get_if<core::SurfaceOutput>(&output.target)) {
+        realized.surface_id = target->surface;
         realized.surface = surface.value();
     }
     StageSurfacePass pass{
         std::move(surface).value(), geometry.viewport,
-        WorldMeshBatch{geometry.matrices, {}, geometry.lighting, geometry.tone_mapping}};
+        WorldMeshBatch{geometry.matrices, {}, geometry.lighting, geometry.tone_mapping},
+        realized.surface ? std::optional{StageSurfaceEffect{}} : std::nullopt};
     realized.world.emplace(output, std::move(geometry), std::move(pass));
     return Result::success();
 }
@@ -609,6 +610,13 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                 }
             }
         }
+        const auto* visual = std::get_if<core::Visual>(&draw.attachment);
+        const auto* mesh = std::get_if<core::Mesh>(&draw.attachment);
+        bind_stage_surface(command,
+                           visual ? visual->surface
+                           : mesh ? mesh->surface
+                                  : std::nullopt,
+                           output);
         commands.push_back(std::move(command));
     }
     if (!output.surface) {

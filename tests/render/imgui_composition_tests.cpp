@@ -3033,6 +3033,108 @@ TEST_CASE("Render surface executor schedules mixed intervals and retains complet
         return result ? std::string{} : result.error().front().code;
     };
 
+    SECTION("Canvas and World monitors sample one cropped top-left image")
+    {
+        // Red top-left and blue bottom-right quarters on a transparent field.
+        auto producer = colored(green, StageSurfaceEffect{});
+        QuadBatch image;
+        image.draw_colored_quad({0, 0, 16, 16}, red);
+        image.draw_colored_quad({16, 16, 16, 16}, {0, 0, 1, 1});
+        producer.content = std::move(image);
+        const auto source = producer.target->surface;
+        const bool world = GENERATE(false, true);
+        const bool flip_x = GENERATE(false, true);
+        const bool flip_y = GENERATE(false, true);
+        const bool graded = GENERATE(false, true);
+        CAPTURE(world, flip_x, flip_y, graded);
+        // Red becomes green and blue becomes red; the black backing stays black.
+        const auto grade = graded ? std::optional{core::ColorMatrix{0, 0, 1, 0, 0, 1, 0, 0, 0, 0,
+                                                                    0, 1, 0, 0, 0, 0, 0, 0, 1, 0}}
+                                  : std::nullopt;
+        // Crop to the left three quarters, optionally mirrored.
+        const auto uv = core::reflect_surface_uv(
+            {core::RenderSurfaceId::create("feed").value(), flip_x, flip_y}, {0, 0, 0.75f, 1});
+        auto target = renderer.allocate_stage_surface(viewport, world);
+        REQUIRE(target);
+        StageSurfacePass consumer{target.value(), viewport, QuadBatch{}};
+        if (world) {
+            const auto camera = core::camera_matrices(core::Orthographic3D{2, 0.1, 10},
+                                                      core::identity_matrix, viewport);
+            REQUIRE(camera);
+            WorldMeshBatch batch{*camera, {}};
+            auto plane = core::identity_matrix;
+            plane[14] = -4;
+            WorldMeshCommand monitor{.shape = Rect{-1, -1, 2, 2},
+                                     .world = plane,
+                                     .uv = uv,
+                                     .color = {1, 1, 1, 1},
+                                     .surface_source = source};
+            monitor.primitive_mesh = true;
+            monitor.color_matrix = grade;
+            // Its shadow is drawn before the image exists.
+            monitor.shadows.cast = true;
+            core::Light sun;
+            sun.kind = core::LightKind::Directional;
+            sun.cast_shadows = true;
+            sun.shadow_resolution = 64;
+            sun.shadow_extent = 8;
+            batch.lighting.direct.push_back(
+                {core::StageOccurrenceId::from_number(1), sun, {1, 1, 1}, {}, {0, 0, -1}});
+            batch.commands.push_back(monitor);
+            // Farther geometry drawn later must stay behind the monitor.
+            plane[14] = -6;
+            batch.commands.push_back({.shape = Rect{-1, -1, 2, 2},
+                                      .world = plane,
+                                      .color = {0, 1, 0, 1},
+                                      .surface_source = std::nullopt});
+            consumer.content = std::move(batch);
+        } else {
+            QuadBatch batch;
+            batch.draw(
+                {.rect = viewport, .uv = uv, .surface_source = source, .color_matrix = grade});
+            consumer.content = std::move(batch);
+        }
+        const std::vector<StageSurfacePass> passes{producer, consumer};
+        begin();
+        const auto before = renderer.spatial_render_counters().passes;
+        REQUIRE(renderer.draw_stage_surface_passes(passes));
+        CHECK(renderer.spatial_render_counters().passes - before == (world ? 3 : 2));
+        (void)finish(consumer.target);
+        // Raw readback starts at the backend's own first row.
+        const bool bottom_left = bgfx::getCaps()->originBottomLeft;
+        for (const int y : {4, 28})
+            for (const int x : {8, 28}) {
+                CAPTURE(x, y);
+                const float across = (x + .5f) / size, down = (y + .5f) / size;
+                const float u = .75f * (flip_x ? 1 - across : across);
+                const float v = flip_y ? 1 - down : down;
+                const Pixel expected =
+                    u < .5f && v < .5f   ? (graded ? Pixel{0, 255, 0, 255} : Pixel{255, 0, 0, 255})
+                    : u > .5f && v > .5f ? (graded ? Pixel{255, 0, 0, 255} : Pixel{0, 0, 255, 255})
+                                         : Pixel{0, 0, 0, 255};
+                CHECK(fixture.pixels[(bottom_left ? size - 1 - y : y) * size + x] == expected);
+            }
+    }
+
+    SECTION("named output surfaces are refused before they exceed the effect budget")
+    {
+        // 4096 x 4096 color is 64 MiB, so depth makes two of them the whole budget.
+        std::vector<RenderSurfaceLease> held;
+        for (int i = 0; i < 2; ++i) {
+            auto lease =
+                renderer.allocate_stage_output_surface(core::StageSurfaceExtent{4096, 4096}, true);
+            REQUIRE(lease);
+            held.push_back(std::move(lease).value());
+        }
+        const core::StageSurfaceExtent one{1, 1};
+        CHECK(code(renderer.allocate_stage_output_surface(one, false)) ==
+              "stage.effect_memory_capacity");
+        held.pop_back();
+        CHECK(renderer.allocate_stage_output_surface(one, false));
+        CHECK(code(renderer.allocate_stage_output_surface(core::StageSurfaceScale{3}, false)) ==
+              "stage.surface_size_invalid");
+    }
+
     SECTION("nested consumers follow a longer producer and repeats add no work")
     {
         std::vector<StageSurfacePass> passes{colored(green)};

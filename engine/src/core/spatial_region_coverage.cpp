@@ -1326,10 +1326,10 @@ bool solid_world_cover(const WorldStageOutputFrame& frame, const WorldCoverage& 
             continue;
         // A custom Material or a raster Visual need not be geometrically solid.
         if (const auto* visual = std::get_if<Visual>(&draw.attachment);
-            visual && (visual->material || visual->source))
+            visual && (visual->material || visual->source || visual->surface))
             continue;
         if (const auto* mesh = std::get_if<Mesh>(&draw.attachment);
-            mesh && (mesh->material || mesh->texture))
+            mesh && (mesh->material || mesh->texture || mesh->surface))
             continue;
         const auto blocker = world_coverage(frame, draw.world, draw.shape, 0);
         if (!blocker.entirely_in_depth ||

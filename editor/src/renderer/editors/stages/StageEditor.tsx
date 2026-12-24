@@ -181,6 +181,9 @@ export function StageEditor({
     }
   }, [owner]);
   const space = composition?.space ?? (stage?.data.kind === 'stage' ? stage.data.space : undefined);
+  const surfaceIds = (stage?.data.kind === 'stage' ? (stage.data.outputs ?? []) : []).flatMap(
+    ({ target }) => (target.kind === 'surface' ? [target.surface] : []),
+  );
   const rootKind = composition ? 'composition-preview' : 'stage-preview';
   const compositionSpace = composition?.space;
   const compositionTestInputs = composition?.testInputs;
@@ -1447,7 +1450,7 @@ export function StageEditor({
               const nodeReadOnly = !edit || Boolean(selection.compositionId);
               const node = selection.node;
               const hasVisual = Boolean(
-                node.visual || node.visualColor || node.materialApplication,
+                node.visual || node.visualOutput || node.visualColor || node.materialApplication,
               );
               const hasInputRegions = Boolean(
                 node.inputRegion || (node.inputRegions && node.inputRegions.length > 0),
@@ -1616,6 +1619,7 @@ export function StageEditor({
                               removeAttachment(
                                 {
                                   visual: undefined,
+                                  visualOutput: undefined,
                                   visualColor: undefined,
                                   materialApplication: undefined,
                                   sourceUv: undefined,
@@ -1632,6 +1636,7 @@ export function StageEditor({
                     >
                       <StageVisualInspector
                         key={`visual:${selection.key}`}
+                        surfaces={surfaceIds}
                         node={node}
                         space={space}
                         project={project}
@@ -1740,6 +1745,7 @@ export function StageEditor({
                     >
                       <StageMeshInspector
                         key={`mesh:${selection.key}`}
+                        surfaces={surfaceIds}
                         node={node}
                         mesh={node.mesh}
                         project={project}

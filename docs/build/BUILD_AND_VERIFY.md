@@ -42,7 +42,8 @@ running CTest.
   `REQUIRE` ends the program and hides every later test.
 - **Through CTest:** each Catch2 test case is its own CTest test and process, so one failure does not hide
   the others. `ctest -R` matches test case names, not the name of the executable.
-- **Without a display:** prefix either one with `xvfb-run -a`. `noveltea_host_tests`,
+- **Without a display:** prefix either one with `xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"`. Without
+  `-noreset`, Xvfb resets when a test closes its only window, and the next window can fail to open. `noveltea_host_tests`,
   `noveltea_ui_backend_tests` and `noveltea_render_backend_tests` open windows and abort without it.
 
 ```sh

@@ -300,6 +300,12 @@ Renderer::allocate_stage_surface(Rect viewport, bool with_depth)
     return m_stage_surfaces->allocate_stage_surface(viewport, with_depth);
 }
 
+core::Result<RenderSurfaceLease, core::Diagnostics>
+Renderer::allocate_stage_output_surface(const core::StageSurfaceSize& size, bool with_depth)
+{
+    return m_stage_surfaces->allocate_stage_output_surface(size, with_depth);
+}
+
 core::Result<void, core::Diagnostics>
 Renderer::validate_stage_surface_passes(std::span<const StageSurfacePass> passes) const
 {

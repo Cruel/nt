@@ -298,6 +298,28 @@ The save stores desired state per Node, in `stageNodes`, keyed by the durable ke
 
 Codec: `engine/src/core/save_state_codec/presentation_codec.cpp`.
 
+## Camera feeds
+
+An output with a `surface` target draws its camera into a named Render Surface instead of a viewport.
+Nodes of the same Stage mount show it with `visualOutput` (in place of `visual`) or `mesh.output` (in
+place of a texture or Material).
+
+- **Size:** the output chooses it, never the consumer: a fixed `width` and `height`, or a `scale` of the
+  mount viewport above 0 and up to 2 (default 1), rounded up. Each axis is at most 8,192 pixels and the
+  image at most 16,777,216. Relative sizes are checked again on resize.
+- **Sharing:** every consumer samples the same completed image. `flipX`, `flipY` and a `sourceUv` crop
+  belong to the consumer and use a top-left origin.
+- **Exclusions:** `exclude` lists Node addresses whose subtrees this output does not draw. Other outputs,
+  saved visibility and picking are unaffected. Viewport outputs have no exclusions.
+- **Order:** `StageExpansion::output_order()` runs producers before their consumers, then viewports in
+  authored order. It is computed after exclusions and counts hidden Nodes. Missing or duplicate
+  producers, self-feedback and longer cycles are errors (`spatial.surface_*`,
+  `spatial.missing_surface_producer`, `spatial.duplicate_surface_producer`).
+- **Reuse:** `StageSurfaceLeases` keeps an image for its mount occurrence, surface and size. A resize,
+  camera cut, remount or changed source needs a new image before publication.
+- **Input:** feeds are display-only. A consumer may have an ordinary Input Region, but a hit on it is never
+  passed on to the feed's camera.
+
 ## Layout surfaces
 
 A `layoutSurface` shows a Layout on a World Node with a plane Mesh that has no Material of its own. One

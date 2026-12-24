@@ -260,11 +260,21 @@ export const spatialCameraSchema = z.discriminatedUnion('projection', [
     .strict(),
 ]);
 
+// Shows a surface produced by an output of the same mounted Stage.
+export const stageSurfaceSourceSchema = z
+  .object({
+    surface: entityIdSchema,
+    flipX: z.boolean().optional(),
+    flipY: z.boolean().optional(),
+  })
+  .strict();
+
 const mesh = z
   .object({
     primitive: z.enum(['box', 'plane']),
     size: size3.optional(),
     texture: assetRefSchema.optional(),
+    output: stageSurfaceSourceSchema.optional(),
     materialApplication: materialApplicationSchema.optional(),
     transparent: z.boolean().optional(),
     castShadows: z.boolean().optional(),
@@ -767,6 +777,7 @@ const nodeFields = z
     gridMesh: spatialGridMeshSchema.optional(),
     flattenMaterialApplication: materialApplicationSchema.optional(),
     visual: visualSchema.optional(),
+    visualOutput: stageSurfaceSourceSchema.optional(),
     visualColor: spatialVisualColorSchema.optional(),
     sourceUv: imageNormalizedRectSchema.optional(),
     visualClock: z.enum(['gameplay', 'unscaled-presentation']).optional(),
@@ -822,7 +833,25 @@ export const stageNodeSchema: z.ZodType<StageNodeData> = z
   )
   .meta({ title: 'StageNode' });
 
-const cameraAddress = z
+export const MAX_STAGE_SURFACE_AXIS = 8192;
+export const MAX_STAGE_SURFACE_PIXELS = 16_777_216;
+export const MAX_STAGE_SURFACE_SCALE = 2;
+const surfaceAxis = z.number().int().min(1).max(MAX_STAGE_SURFACE_AXIS);
+export function stageSurfaceSizeError(size: {
+  scale?: number;
+  width?: number;
+  height?: number;
+}): string | null {
+  if ((size.width === undefined) !== (size.height === undefined))
+    return 'A fixed surface size needs both width and height.';
+  if (size.width === undefined || size.height === undefined) return null;
+  if (size.scale !== undefined) return 'Use either a scale or a fixed surface size.';
+  return size.width * size.height > MAX_STAGE_SURFACE_PIXELS
+    ? 'A surface can have at most 16777216 pixels.'
+    : null;
+}
+
+const nodeAddress = z
   .object({
     compositionInstances: z.array(z.array(entityIdSchema).min(1)),
     terminal: z.array(entityIdSchema).min(1),
@@ -830,7 +859,7 @@ const cameraAddress = z
   .strict();
 export const spatialOutputSchema = z
   .object({
-    camera: cameraAddress,
+    camera: nodeAddress,
     target: z.discriminatedUnion('kind', [
       z
         .object({
@@ -840,7 +869,23 @@ export const spatialOutputSchema = z
           visible: z.boolean().optional(),
         })
         .strict(),
-      z.object({ kind: z.literal('surface'), surface: entityIdSchema }).strict(),
+      nativeOperation(
+        'spatial.surface-output',
+        z
+          .object({
+            kind: z.literal('surface'),
+            surface: entityIdSchema,
+            scale: positive.max(MAX_STAGE_SURFACE_SCALE).optional(),
+            width: surfaceAxis.optional(),
+            height: surfaceAxis.optional(),
+            exclude: z.array(nodeAddress).optional(),
+          })
+          .strict()
+          .superRefine((target, ctx) => {
+            const message = stageSurfaceSizeError(target);
+            if (message) ctx.addIssue({ code: 'custom', message });
+          }),
+      ),
     ]),
   })
   .strict();
@@ -854,7 +899,16 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
       type Node = {
         controller?: { activityContract?: unknown };
         light?: unknown;
-        mesh?: { transparent?: boolean; castShadows?: boolean; materialApplication?: unknown };
+        visual?: unknown;
+        visualOutput?: unknown;
+        layoutSurface?: unknown;
+        mesh?: {
+          transparent?: boolean;
+          castShadows?: boolean;
+          materialApplication?: unknown;
+          texture?: unknown;
+          output?: unknown;
+        };
         children?: Node[];
       };
       const value = raw as {
@@ -906,6 +960,24 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
           const gridMesh = gridMeshViolation(value.space, node);
           if (gridMesh)
             ctx.addIssue({ code: 'custom', path: [...nodePath, 'gridMesh'], message: gridMesh });
+          if (node.visualOutput !== undefined && node.visual !== undefined)
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, 'visualOutput'],
+              message: 'A Visual shows either a source or a Stage Output.',
+            });
+          if (
+            node.mesh?.output !== undefined &&
+            (node.mesh.texture !== undefined ||
+              node.mesh.materialApplication !== undefined ||
+              node.layoutSurface !== undefined)
+          )
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, 'mesh', 'output'],
+              message:
+                'A Mesh that shows a Stage Output cannot have a texture, a Material or a Layout Surface.',
+            });
           if (node.mesh?.transparent && node.mesh.castShadows)
             ctx.addIssue({
               code: 'custom',

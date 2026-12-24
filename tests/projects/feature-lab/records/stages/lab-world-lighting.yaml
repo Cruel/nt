@@ -27,6 +27,23 @@ data:
     - id: unlit
       transform: {position: [4, 0, 2], rotationDeg: [20, 35, 0]}
       mesh: {primitive: box, size: [2.6, 2.6, 2.6]}
+    - id: monitor-camera
+      transform: {position: [8, 0, 10], rotationDeg: [0, 35, 0]}
+      camera: {projection: orthographic-3d, verticalSize: 8, near: 0.1, far: 100}
+    - id: monitor
+      transform: {position: [-3, 3.1, 3]}
+      mesh: {primitive: plane, size: [3.2, 1.8, 1], output: {surface: monitor}}
+    - id: monitor-mirrored
+      transform: {position: [3, 3.1, 3]}
+      mesh: {primitive: plane, size: [3.2, 1.8, 1], output: {surface: monitor, flipX: true}}
   outputs:
     - camera: {compositionInstances: [], terminal: [camera]}
       target: {kind: viewport}
+    - camera: {compositionInstances: [], terminal: [monitor-camera]}
+      target:
+        kind: surface
+        surface: monitor
+        scale: 0.5
+        exclude:
+          - {compositionInstances: [], terminal: [monitor]}
+          - {compositionInstances: [], terminal: [monitor-mirrored]}

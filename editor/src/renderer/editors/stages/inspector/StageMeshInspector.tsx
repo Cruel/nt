@@ -6,6 +6,7 @@ import type { AuthoringProject } from '../../../../shared/project-schema/authori
 import { emptyMaterialApplication } from '../../../../shared/project-schema/authoring-material-applications';
 import { resolveMaterialData } from '../../../../shared/project-schema/authoring-materials';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
+import { StageSurfaceSourceFields } from './StageSurfaceSourceFields';
 import { VecField, type Vec3Tuple } from './VecField';
 
 type MeshData = NonNullable<StageNodeData['mesh']>;
@@ -14,6 +15,7 @@ export interface StageMeshInspectorProps {
   node: StageNodeData;
   mesh: MeshData;
   project: AuthoringProject | null | undefined;
+  surfaces: readonly string[];
   disabled: boolean;
   transientScrub?: StageTransientScrubController;
   onCommit: (next: MeshData) => Promise<boolean>;
@@ -25,6 +27,7 @@ export function StageMeshInspector({
   node,
   mesh,
   project,
+  surfaces,
   disabled,
   transientScrub,
   onCommit,
@@ -102,6 +105,25 @@ export function StageMeshInspector({
         onCommit={(nextSize) => commitMesh({ ...mesh, size: nextSize })}
       />
 
+      {!hasLayoutSurface && (surfaces.length > 0 || mesh.output) ? (
+        <StageSurfaceSourceFields
+          allowNone
+          value={mesh.output}
+          surfaces={surfaces}
+          disabled={disabled}
+          onChange={(output) => {
+            const { output: _old, ...rest } = mesh;
+            if (!output) {
+              void commitMesh(rest);
+              return;
+            }
+            // The live image takes the place of the texture and Material.
+            const { texture: _texture, materialApplication: _material, ...plain } = rest;
+            void commitMesh({ ...plain, output });
+          }}
+        />
+      ) : null}
+
       <label className="block space-y-1">
         <span className="text-[11px] text-muted-foreground">
           {t('stageInspector.mesh.texture')}
@@ -109,7 +131,7 @@ export function StageMeshInspector({
         <select
           aria-label={t('stageInspector.mesh.texture')}
           value={mesh.texture?.$ref.id ?? ''}
-          disabled={disabled}
+          disabled={disabled || Boolean(mesh.output)}
           onChange={(event) => {
             const id = event.currentTarget.value;
             const { texture: _old, ...rest } = mesh;
@@ -128,7 +150,7 @@ export function StageMeshInspector({
         </select>
       </label>
 
-      {!hasLayoutSurface && project ? (
+      {!hasLayoutSurface && !mesh.output && project ? (
         <div className="space-y-1.5">
           <label className="block space-y-1">
             <span className="text-[11px] text-muted-foreground">{t('lighting.material')}</span>

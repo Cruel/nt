@@ -3324,6 +3324,153 @@ TEST_CASE("LayoutSurface leases are shared by cameras and admitted atomically",
     CHECK(backend.frame()->layout_surfaces.begin()->second.target->surface != surface);
 }
 
+TEST_CASE("Stage monitors share one completed local camera surface", "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    std::uint64_t generation = 0;
+    const auto lease = [&](std::uint32_t width, std::uint32_t height) {
+        ++generation;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(RetainedRenderSurface{
+                {static_cast<std::uint16_t>(generation), generation},
+                {static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height)}}));
+    };
+    const auto allocate = [&](Rect viewport) {
+        return lease(static_cast<std::uint32_t>(viewport.width),
+                     static_cast<std::uint32_t>(viewport.height));
+    };
+    Size raster{100, 100};
+    std::vector<bool> output_depths;
+    StagePresentationBackend backend(
+        resources, allocate, allocate, [&](const StageSurfaceSize& size, bool depth) {
+            output_depths.push_back(depth);
+            const auto extent =
+                resolve_stage_surface_extent(size, raster.width, raster.height, 8192).value();
+            return lease(extent.width, extent.height);
+        });
+    const bool world = GENERATE(false, true);
+    CAPTURE(world);
+    const auto feed = id<RenderSurfaceId>("feed");
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    if (world)
+        camera.attachments.emplace_back(Camera{Orthographic3D{4, 1, 20}});
+    else
+        camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}}});
+    const auto monitor = [&](const char* name, StageSurfaceSource source) {
+        StageNode node{.id = id<StageNodeId>(name)};
+        if (world) {
+            node.transform.position = {0, 0, -4};
+            node.attachments.emplace_back(
+                Mesh{.primitive = MeshPrimitive::Plane, .size = {2, 2, 1}, .surface = source});
+        } else {
+            node.attachments.emplace_back(Visual{.source = std::nullopt,
+                                                 .material = std::nullopt,
+                                                 .color = std::nullopt,
+                                                 .bounds = {25, 25, 50, 50},
+                                                 .source_uv = {0, 0, 0.5f, 0.25f},
+                                                 .surface = source});
+        }
+        return node;
+    };
+    auto first = monitor("first", {feed});
+    first.attachments.emplace_back(
+        InputRegion{.id = id<InputRegionId>("hit"),
+                    .shape = world ? Rect{-1, -1, 2, 2} : Rect{25, 25, 50, 50}});
+    const auto second = monitor("second", {feed, true, true});
+    const auto stage_id = id<StageId>("stage");
+    Stage stage{
+        stage_id,
+        world ? StageSpace::World3D : StageSpace::Canvas2D,
+        {camera, first, second},
+        {{{{}, {camera.id}}, ViewportOutput{}},
+         {{{}, {camera.id}},
+          SurfaceOutput{feed, StageSurfaceScale{0.5}, {{{}, {first.id}}, {{}, {second.id}}}}}}};
+    StageOccurrences occurrences;
+    const auto publish = [&](std::uint64_t revision,
+                             const StagePresentationBackend::Admission& admit = {}) {
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(stage_id, stage);
+        REQUIRE(occurrences.recompose(
+            definitions, {{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("stage")},
+                           stage_id}}));
+        return backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                 PresentationSnapshotRevision::from_number(revision), {100, 100},
+                                 admit);
+    };
+    REQUIRE(publish(1));
+    REQUIRE(backend.frame()->outputs.size() == 2);
+    const auto check_frame = [&](RenderSurfaceExtent extent) {
+        const auto& producer = backend.frame()->outputs[0];
+        const auto& viewport = backend.frame()->outputs[1];
+        REQUIRE(producer.surface);
+        CHECK(producer.surface->extent == extent);
+        CHECK_FALSE(producer.geometry.admits_input);
+        std::vector<std::pair<std::optional<RenderSurface>, Rect>> shown;
+        if (world) {
+            REQUIRE(producer.world);
+            CHECK(producer.world->pass.effect);
+            CHECK(std::get<WorldMeshBatch>(producer.world->pass.content).commands.empty());
+            for (const auto& command :
+                 std::get<WorldMeshBatch>(viewport.world->pass.content).commands) {
+                CHECK_FALSE(command.transparent);
+                CHECK(command.shadows.cast);
+                shown.emplace_back(command.surface_source, command.uv);
+            }
+        } else {
+            const auto composed = compose_canvas_groups(producer);
+            REQUIRE(composed.passes.size() == 1);
+            CHECK(composed.passes[0].effect);
+            CHECK(std::get<QuadBatch>(composed.passes[0].content).commands().empty());
+            for (const auto& command : viewport.batch.commands())
+                shown.emplace_back(command.surface_source, command.uv);
+        }
+        REQUIRE(shown.size() == 2);
+        CHECK(shown[0].first == producer.surface->surface);
+        CHECK(shown[1].first == producer.surface->surface);
+        const auto uv = shown[0].second;
+        CHECK(uv == (world ? Rect{0, 0, 1, 1} : Rect{0, 0, 0.5f, 0.25f}));
+        CHECK(shown[1].second == Rect{uv.x + uv.width, uv.y + uv.height, -uv.width, -uv.height});
+    };
+    check_frame({50, 50});
+    CHECK(output_depths == std::vector{world});
+    const auto surface = backend.frame()->outputs[0].surface->surface;
+
+    // The monitor keeps its own Input Region and gives no hit to the camera it shows.
+    const auto hit = backend.pick({50, 50});
+    REQUIRE(hit);
+    CHECK(hit->region == id<InputRegionId>("hit"));
+
+    SECTION("a rejected replacement keeps the last complete surface")
+    {
+        CHECK_FALSE(publish(2, [&](const RealizedStageFrame& candidate) {
+            CHECK(candidate.outputs[0].surface->surface != surface);
+            return Result<void, Diagnostics>::failure(
+                {{.code = "test.rejected", .message = "Rejected feed"}});
+        }));
+        CHECK(backend.frame()->outputs[0].surface->surface == surface);
+        check_frame({50, 50});
+    }
+    SECTION("resize and a new producer size never reuse the old image")
+    {
+        raster = {201, 100};
+        REQUIRE(backend.resize({200, 100}));
+        check_frame({101, 50});
+        CHECK(backend.frame()->outputs[0].surface->surface != surface);
+        const auto resized = backend.frame()->outputs[0].surface->surface;
+        std::get<SurfaceOutput>(stage.outputs[1].target).size = StageSurfaceExtent{64, 32};
+        REQUIRE(publish(2));
+        check_frame({64, 32});
+        CHECK(backend.frame()->outputs[0].surface->surface != resized);
+    }
+    SECTION("a dormant mount stops producing")
+    {
+        std::get<ViewportOutput>(stage.outputs[0].target).visible = false;
+        REQUIRE(publish(2));
+        CHECK(backend.frame()->outputs.empty());
+    }
+}
+
 TEST_CASE("Flatten surface generations commit together and retire after rollback and resize",
           "[spatial][stage-backend]")
 {

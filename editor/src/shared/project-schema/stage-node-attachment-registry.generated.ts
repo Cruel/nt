@@ -50,7 +50,7 @@ export const stageNodeGridMeshRules = {
 export const stageNodeAttachmentRegistry = [
   {
     id: 'visual',
-    fields: ['visual', 'visualColor', 'materialApplication'],
+    fields: ['visual', 'visualOutput', 'visualColor', 'materialApplication'],
     spaces: ['canvas-2d', 'world-3d'],
     cardinality: 'singleton',
     group: 'primary',

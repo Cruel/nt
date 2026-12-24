@@ -337,8 +337,10 @@ sample_world_camera(const RealizedStageFrame& frame, const core::MountedStage& s
     using Result = core::Result<void, core::Diagnostics>;
     auto eval = frame.ambient_samples.eval;
     eval.finite[output.definition.camera] = std::move(pose);
-    auto geometry = core::evaluate_world_output(stage, output.definition,
-                                                {0, 0, frame.viewport.width, frame.viewport.height},
+    const Rect target = std::holds_alternative<core::SurfaceOutput>(output.definition.target)
+                            ? output.geometry.viewport
+                            : Rect{0, 0, frame.viewport.width, frame.viewport.height};
+    auto geometry = core::evaluate_world_output(stage, output.definition, target,
                                                 frame.snapshot->desired, eval, view);
     if (!geometry)
         return Result::failure(std::move(geometry).error());
@@ -384,22 +386,9 @@ sample_world_camera(const RealizedStageFrame& frame, const core::MountedStage& s
 const core::StageOutputSnapshot* output_definition(const RealizedStageFrame& frame,
                                                    const RealizedStageOutput& output)
 {
-    const Rect full_viewport{0, 0, frame.viewport.width, frame.viewport.height};
-    const auto found = std::ranges::find_if(frame.snapshot->outputs, [&](const auto& item) {
-        if (item.stage != output.geometry.stage || item.camera != output.geometry.camera)
-            return false;
-        if (output.surface_id)
-            return item.target ==
-                   std::variant<core::ViewportOutput, core::RenderSurfaceId>{*output.surface_id};
-        const auto* target = std::get_if<core::ViewportOutput>(&item.target);
-        return target && target->visible &&
-               output.geometry.viewport == Rect{target->bounds.x * full_viewport.width,
-                                                target->bounds.y * full_viewport.height,
-                                                target->bounds.width * full_viewport.width,
-                                                target->bounds.height * full_viewport.height};
-    });
-    if (found != frame.snapshot->outputs.end())
-        return &*found;
+    if (const auto* found = stage_detail::output_definition(
+            *frame.snapshot, output, {0, 0, frame.viewport.width, frame.viewport.height}))
+        return found;
     const auto fallback = std::ranges::find_if(frame.snapshot->outputs, [&](const auto& item) {
         return item.stage == output.geometry.stage && item.camera == output.geometry.camera;
     });
@@ -596,6 +585,7 @@ void apply_commit_source_desired(const core::MountedStage& current_stage,
 }
 
 std::vector<Draw> rebuild_canvas_items(const RealizedStageFrame& frame,
+                                       const RealizedStageOutput& output,
                                        const core::CanvasStageOutputFrame& geometry,
                                        const std::optional<core::RuntimeClockUpdate>& clock,
                                        const StageMotionNodeSamples& samples,
@@ -619,6 +609,7 @@ std::vector<Draw> rebuild_canvas_items(const RealizedStageFrame& frame,
         auto sprite = found->second;
         auto command = stage_detail::canvas_sprite(draw, sprite, geometry, frame.viewport, clock,
                                                    ignored, false, &samples, readback);
+        stage_detail::bind_stage_surface(command, draw.visual.surface, output);
         auto sprite_draw = draw;
         if (command.affine_corners)
             sprite_draw.corners = *command.affine_corners;
@@ -796,9 +787,9 @@ StageTransitionBackend::apply_room_camera_sample(const RealizedStageFrame& frame
         return Result::failure(std::move(geometry).error());
     if (output.material_readback)
         output.material_readback->clear();
-    auto items =
-        rebuild_canvas_items(frame, geometry.value(), m_stages.m_clock, frame.ambient_samples,
-                             output.material_readback ? &*output.material_readback : nullptr);
+    auto items = rebuild_canvas_items(
+        frame, output, geometry.value(), m_stages.m_clock, frame.ambient_samples,
+        output.material_readback ? &*output.material_readback : nullptr);
     output.geometry = std::move(geometry).value();
     rebuild(output, std::move(items));
     output.input_transforms_sampled = output.geometry.admits_input;
@@ -2226,7 +2217,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 return Result::failure(std::move(geometry).error());
             if (output.material_readback) {
                 output.material_readback->clear();
-                items = rebuild_canvas_items(*current, geometry.value(), m_stages.m_clock,
+                items = rebuild_canvas_items(*current, output, geometry.value(), m_stages.m_clock,
                                              current->ambient_samples, &*output.material_readback);
             } else
                 for (auto& item : items) {
@@ -2270,7 +2261,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 if (output.material_readback)
                     output.material_readback->clear();
                 items = rebuild_canvas_items(
-                    *current, evaluated.value(), m_stages.m_clock, merged_samples,
+                    *current, output, evaluated.value(), m_stages.m_clock, merged_samples,
                     output.material_readback ? &*output.material_readback : nullptr);
                 for (auto& group : output.groups) {
                     group.motion_parameters.clear();
@@ -2384,6 +2375,20 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             std::erase_if(new_items, [&](const auto& item) {
                 return !target_stage || !descendant(*target_stage, item.sprite.node, target_node);
             });
+            // Both endpoints show the live image. The outgoing revision's producer is not drawn
+            // here, and a surface that no longer exists has nothing safe to show.
+            const auto rebind_surface = [&](Draw& item) {
+                if (!item.sprite.visual.surface)
+                    return false;
+                const auto lease = output.stage_surfaces.find(
+                    {output.geometry.stage, item.sprite.visual.surface->surface});
+                if (lease == output.stage_surfaces.end())
+                    return true;
+                item.command.surface_source = lease->second->surface;
+                return false;
+            };
+            std::erase_if(old_items, rebind_surface);
+            std::erase_if(new_items, rebind_surface);
             std::erase_if(items, [&](const auto& item) {
                 return descendant(*current_stage, item.sprite.node, current_node);
             });
@@ -2444,8 +2449,8 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                     slide_samples.eval, active_view_override ? &*active_view_override : nullptr);
                 if (!evaluated)
                     return Result::failure(std::move(evaluated).error());
-                auto rebuilt = rebuild_canvas_items(*current, evaluated.value(), m_stages.m_clock,
-                                                    slide_samples);
+                auto rebuilt = rebuild_canvas_items(*current, output, evaluated.value(),
+                                                    m_stages.m_clock, slide_samples);
                 for (const auto& sample : evaluated.value().evaluated_nodes) {
                     if (!descendant(*current_stage, sample.occurrence, current_node))
                         continue;

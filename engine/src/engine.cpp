@@ -385,12 +385,18 @@ Engine::Impl::Impl()
       m_stage_presentation(
           m_world_presentation_resources,
           [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport); },
-          [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport, true); }),
+          [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport, true); },
+          [this](const core::StageSurfaceSize& size, bool with_depth) {
+              return m_renderer.allocate_stage_output_surface(size, with_depth);
+          }),
       m_stage_hotspots(m_stage_presentation),
       m_focused_stage(
           m_focused_stage_resources,
           [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport); },
-          [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport, true); }),
+          [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport, true); },
+          [this](const core::StageSurfaceSize& size, bool with_depth) {
+              return m_renderer.allocate_stage_output_surface(size, with_depth);
+          }),
       m_focused_stage_input(m_focused_stage),
       m_stage_transitions(
           m_stage_presentation,

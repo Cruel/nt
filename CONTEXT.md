@@ -371,7 +371,7 @@ A non-seekable, disposable continuous presentation filter (such as pointer paral
 A spatial hit-test and optional shader-highlight geometry attachment on a Stage Node—using 2D shapes or configurable masks (with hit tolerance), 3D primitive meshes, or 3D volumes—that resolves ray or 2D pointer intersections into a structured hit result (Stage Node, Input Region, local and world intersection positions, 3D ray distance, and optional UV coordinates and surface normal) for semantic VN targets, world-projected Layouts, or scripted controllers.
 
 **Stage Output**:
-A view of a Stage through one of its Cameras, directed to a viewport or a Render Surface. Several Stage Outputs can show the same Stage from different viewpoints.
+A view of a Stage through one of its Cameras, directed to a viewport or a Render Surface. Several Stage Outputs can show the same Stage from different viewpoints, and Nodes of that Stage can show a Render Surface output as a camera feed.
 
 **Render Surface**:
 A pooled offscreen rendering target owned by the graphics host that may receive a Stage camera output, flattened Stage Node subtree, or world-projected Layout and be sampled as a Material texture input under validated acyclic producer-before-consumer scheduling.

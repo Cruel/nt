@@ -814,8 +814,11 @@ public:
                             node.effective().attachments.end(),
                             [](const auto& a) { return std::holds_alternative<Camera>(a); }))
                 cameras.insert(node.address);
-        std::set<RenderSurfaceId> surfaces;
-        for (const auto& output : stage.outputs) {
+        std::vector<SurfaceProducer> surfaces;
+        m_output_order.clear();
+        std::vector<std::size_t> viewports;
+        for (std::size_t index = 0; index < stage.outputs.size(); ++index) {
+            const auto& output = stage.outputs[index];
             if (!cameras.contains(output.camera))
                 return fail<std::vector<ExpandedNode>>(
                     "spatial.missing_camera",
@@ -824,14 +827,34 @@ public:
                 if (!valid_output(*viewport))
                     return fail<std::vector<ExpandedNode>>("spatial.invalid_viewport",
                                                            "Invalid normalized Stage viewport");
-            } else if (!surfaces.insert(std::get<RenderSurfaceId>(output.target)).second) {
-                return fail<std::vector<ExpandedNode>>(
-                    "spatial.duplicate_surface_producer",
-                    "Multiple Camera outputs produce one Render Surface");
+                viewports.push_back(index);
+            } else {
+                const auto& target = std::get<SurfaceOutput>(output.target);
+                if (std::ranges::any_of(surfaces, [&](const auto& producer) {
+                        return producer.target->surface == target.surface;
+                    }))
+                    return fail<std::vector<ExpandedNode>>(
+                        "spatial.duplicate_surface_producer",
+                        "Multiple Camera outputs produce one Render Surface: " +
+                            target.surface.text());
+                if (!valid_stage_surface_size(target.size))
+                    return fail<std::vector<ExpandedNode>>(
+                        "spatial.invalid_surface_size",
+                        "Stage output surface needs a scale in (0, 2], or positive dimensions of "
+                        "at most 8192 per axis and 16777216 pixels: " +
+                            target.surface.text());
+                surfaces.push_back({index, &target, {}});
             }
         }
+        if (!order_surface_producers(surfaces))
+            return Result<std::vector<ExpandedNode>, Diagnostics>::failure(std::move(m_errors));
+        m_output_order.insert(m_output_order.end(), viewports.begin(), viewports.end());
         return Result<std::vector<ExpandedNode>, Diagnostics>::success(std::move(m_nodes));
     }
+
+    // Output indices after expand(): surface producers before their consumers, then
+    // viewports in authored order.
+    const std::vector<std::size_t>& output_order() const noexcept { return m_output_order; }
 
     Result<void, Diagnostics> validate_composition(const Composition& composition,
                                                    const CompositionInputs& overrides)
@@ -875,6 +898,92 @@ public:
     }
 
 private:
+    struct SurfaceProducer {
+        std::size_t output;
+        const SurfaceOutput* target;
+        std::vector<std::size_t> inputs; // Indices of other producers.
+    };
+
+    static const StageSurfaceSource* surface_source(const StageNode& node)
+    {
+        for (const auto& attachment : node.attachments) {
+            if (const auto* visual = std::get_if<Visual>(&attachment); visual && visual->surface)
+                return &*visual->surface;
+            if (const auto* mesh = std::get_if<Mesh>(&attachment); mesh && mesh->surface)
+                return &*mesh->surface;
+        }
+        return nullptr;
+    }
+
+    // Every producer draws this whole Stage except its exclusions, so any other displayed
+    // surface is an input. Hidden nodes count because they can be shown without remounting.
+    bool order_surface_producers(std::vector<SurfaceProducer>& producers)
+    {
+        const auto reject = [&](std::string code, std::string message) {
+            m_errors.push_back({.code = std::move(code), .message = std::move(message)});
+            return false;
+        };
+        std::vector<std::optional<std::size_t>> sources(m_nodes.size());
+        for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+            const auto* source = surface_source(m_nodes[i].effective());
+            if (!source)
+                continue;
+            const auto found = std::ranges::find_if(producers, [&](const auto& producer) {
+                return producer.target->surface == source->surface;
+            });
+            if (found == producers.end())
+                return reject("spatial.missing_surface_producer",
+                              "No Stage output produces the displayed surface: " +
+                                  source->surface.text());
+            sources[i] = static_cast<std::size_t>(found - producers.begin());
+        }
+        for (std::size_t producer = 0; producer < producers.size(); ++producer) {
+            auto& entry = producers[producer];
+            for (const auto& address : entry.target->exclude)
+                if (std::ranges::find(m_nodes, address, &ExpandedNode::address) == m_nodes.end())
+                    return reject("spatial.missing_surface_exclusion",
+                                  "Stage output excludes an unknown node: " +
+                                      address_text(address));
+            std::vector<bool> excluded(m_nodes.size());
+            for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+                const auto& node = m_nodes[i];
+                excluded[i] = (node.parent_index && excluded[*node.parent_index]) ||
+                              std::ranges::find(entry.target->exclude, node.address) !=
+                                  entry.target->exclude.end();
+                if (excluded[i] || !sources[i])
+                    continue;
+                if (*sources[i] == producer)
+                    return reject("spatial.surface_feedback",
+                                  "Stage output shows its own surface " +
+                                      entry.target->surface.text() + " on " +
+                                      address_text(node.address) +
+                                      "; exclude that node from the output");
+                if (std::ranges::find(entry.inputs, *sources[i]) == entry.inputs.end())
+                    entry.inputs.push_back(*sources[i]);
+            }
+        }
+        std::vector<bool> placed(producers.size());
+        for (std::size_t count = 0; count < producers.size(); ++count) {
+            std::size_t next = 0;
+            while (next < producers.size() &&
+                   (placed[next] || !std::ranges::all_of(producers[next].inputs, [&](auto input) {
+                        return placed[input];
+                    })))
+                ++next;
+            if (next == producers.size()) {
+                std::string names;
+                for (std::size_t i = 0; i < producers.size(); ++i)
+                    if (!placed[i])
+                        names += (names.empty() ? "" : ", ") + producers[i].target->surface.text();
+                return reject("spatial.surface_cycle",
+                              "Stage output surfaces depend on each other: " + names);
+            }
+            placed[next] = true;
+            m_output_order.push_back(producers[next].output);
+        }
+        return true;
+    }
+
     bool validate_text_motion_targets()
     {
         // Record track paths are relative to the binding occurrence, including
@@ -1188,6 +1297,7 @@ private:
     const CompositionDesiredInputs* m_desired;
     std::size_t m_node_limit;
     std::size_t m_composition_depth_offset;
+    std::vector<std::size_t> m_output_order;
     std::set<CompositionId> m_active_compositions;
     bool m_activity_controller_seen = false;
     std::vector<ExpandedNode> m_nodes;
@@ -1677,7 +1787,10 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             if (space == StageSpace::World3D && visual->material)
                 return fail<void>("spatial.world_material_unavailable",
                                   "World Visual requires the built-in Material");
-            if ((!visual->source && !visual->material && !visual->color) ||
+            if (visual->surface && visual->source)
+                return fail<void>("spatial.surface_source_conflict",
+                                  "Visual displays either a source or a Stage output surface");
+            if ((!visual->source && !visual->surface && !visual->material && !visual->color) ||
                 !valid_rectangle(visual->bounds) || !valid_source_uv(visual->source_uv))
                 return fail<void>("spatial.invalid_visual",
                                   "Visual needs a source, color, or Material and valid bounds");
@@ -1685,6 +1798,10 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             add_count(A::mesh);
             panel_mesh = mesh;
             ++mesh_count;
+            if (mesh->surface && (mesh->texture || mesh->material))
+                return fail<void>("spatial.surface_source_conflict",
+                                  "Mesh displays either a Stage output surface or its own texture "
+                                  "and Material");
             if (mesh->material && mesh->transparent)
                 return fail<void>("spatial.mesh_material_transparency_conflict",
                                   "Mesh Material owns transparency through its alpha mode");
@@ -2022,7 +2139,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                           "plane: " +
                               node.id.text());
     if (layout_count &&
-        (canvas || layout_count != 1 || mesh_count != 1 || !panel_mesh ||
+        (canvas || layout_count != 1 || mesh_count != 1 || !panel_mesh || panel_mesh->surface ||
          !registry::valid_layout_panel_pairing(
              primitive_name(panel_mesh->primitive), panel_mesh->material.has_value(),
              static_cast<unsigned>(regions.size()), rectangular_regions)))
@@ -2709,9 +2826,9 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
              mount.key != continuous_stage_mount_key(stage.id)))
             return fail<StageOccurrences>("spatial.invalid_continuous_mount",
                                           "Invalid continuous Stage mount identity");
-        auto expanded = StageExpansion(definitions, stage.space, nullptr, &mount.key,
-                                       desired.empty() ? nullptr : &desired)
-                            .expand(stage);
+        StageExpansion expansion(definitions, stage.space, nullptr, &mount.key,
+                                 desired.empty() ? nullptr : &desired);
+        auto expanded = expansion.expand(stage);
         if (!expanded)
             return Result<StageOccurrences, Diagnostics>::failure(std::move(expanded.error()));
         MountedStage mounted{mount.key,           stage.id, stage.space, {}, stage.outputs,
@@ -2776,12 +2893,17 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                 }
             }
         }
-        for (const auto& output : stage.outputs) {
+        for (const auto index : expansion.output_order()) {
+            const auto& output = stage.outputs[index];
             const auto camera = keys.find(StageNodeKey{mount.key, output.camera});
             if (camera == keys.end())
                 return fail<StageOccurrences>("spatial.missing_camera",
                                               "Stage output has no mounted Camera");
-            next.outputs.push_back({mount.key, camera->second, output.target});
+            StageOutputSnapshot snapshot{mount.key, camera->second, output.target};
+            if (const auto* surface = std::get_if<SurfaceOutput>(&output.target))
+                for (const auto& address : surface->exclude)
+                    snapshot.excluded.push_back(keys.at(StageNodeKey{mount.key, address}));
+            next.outputs.push_back(std::move(snapshot));
         }
         next.stages.push_back(std::move(mounted));
     }
@@ -3752,6 +3874,60 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
                                  samples.motion_additive, samples.disposable, samples.controllers);
 }
 
+Rect reflect_surface_uv(const StageSurfaceSource& source, Rect uv) noexcept
+{
+    if (source.flip_x) {
+        uv.x += uv.width;
+        uv.width = -uv.width;
+    }
+    if (source.flip_y) {
+        uv.y += uv.height;
+        uv.height = -uv.height;
+    }
+    return uv;
+}
+
+bool valid_stage_surface_size(const StageSurfaceSize& size) noexcept
+{
+    if (const auto* scale = std::get_if<StageSurfaceScale>(&size))
+        return std::isfinite(scale->value) && scale->value > 0 && scale->value <= 2;
+    const auto& fixed = std::get<StageSurfaceExtent>(size);
+    return fixed.width > 0 && fixed.height > 0 && fixed.width <= max_stage_surface_axis &&
+           fixed.height <= max_stage_surface_axis &&
+           std::uint64_t{fixed.width} * fixed.height <= max_stage_surface_pixels;
+}
+
+DiagnosticResult<StageSurfaceExtent> resolve_stage_surface_extent(const StageSurfaceSize& size,
+                                                                  double viewport_width,
+                                                                  double viewport_height,
+                                                                  std::uint32_t device_max_axis)
+{
+    using Result = DiagnosticResult<StageSurfaceExtent>;
+    if (!valid_stage_surface_size(size))
+        return Result::failure({"stage.surface_size_invalid", "Invalid Stage output surface size"});
+    double width = 0, height = 0;
+    if (const auto* scale = std::get_if<StageSurfaceScale>(&size)) {
+        // Decimal scales are inexact, so do not let rounding error add a pixel.
+        constexpr double exact = 1 - 1e-9;
+        width = std::ceil(viewport_width * scale->value * exact);
+        height = std::ceil(viewport_height * scale->value * exact);
+    } else {
+        const auto& fixed = std::get<StageSurfaceExtent>(size);
+        width = fixed.width;
+        height = fixed.height;
+    }
+    const double axis = std::min(device_max_axis, max_stage_surface_axis);
+    if (!std::isfinite(width) || !std::isfinite(height) || width < 1 || height < 1)
+        return Result::failure({"stage.surface_size_invalid", "Invalid Stage output viewport"});
+    if (width > axis || height > axis)
+        return Result::failure({"stage.surface_axis_limit",
+                                "Stage output surface exceeds the supported texture axis"});
+    if (width * height > static_cast<double>(max_stage_surface_pixels))
+        return Result::failure(
+            {"stage.surface_pixel_limit", "Stage output surface exceeds 16777216 pixels"});
+    return Result::success({static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height)});
+}
+
 Result<CanvasStageOutputFrame, Diagnostics>
 evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& output,
                        Rect target_viewport, const StageDesiredState& desired,
@@ -3855,7 +4031,9 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
         if (node.parent && parent == visibility.end())
             return fail<CanvasStageOutputFrame>("spatial.invalid_parent",
                                                 "Canvas parent must precede its child");
-        const bool node_visible = sampled_visibility(node, samples);
+        const bool node_visible =
+            sampled_visibility(node, samples) &&
+            std::ranges::find(output.excluded, node.occurrence) == output.excluded.end();
         visibility.emplace(node.occurrence, node_visible && (!node.parent || parent->second));
         ordering.push_back({node.canvas});
     }
@@ -4143,7 +4321,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
         if (node.parent && parent == visibility.end())
             return fail<WorldStageOutputFrame>("spatial.invalid_parent",
                                                "World parent must precede its child");
-        const bool node_visible = sampled_visibility(node, samples);
+        const bool node_visible =
+            sampled_visibility(node, samples) &&
+            std::ranges::find(output.excluded, node.occurrence) == output.excluded.end();
         const bool shown = node_visible && (!node.parent || parent->second);
         visibility.emplace(node.occurrence, shown);
         if (!shown)
@@ -5513,6 +5693,13 @@ stage_material_operation_nodes(const StageSnapshot& stages,
         }
     }
     return result;
+}
+
+bool stage_has_viewport(const MountedStage& stage)
+{
+    return std::ranges::any_of(stage.outputs, [](const auto& output) {
+        return std::holds_alternative<ViewportOutput>(output.target);
+    });
 }
 
 bool stage_has_visible_viewport(const MountedStage& stage)

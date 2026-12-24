@@ -70,6 +70,7 @@ it('chooses a Video Asset without an Animation and commits direct playback setti
   const props = {
     space: 'canvas-2d' as const,
     project,
+    surfaces: [],
     disabled: false,
     canFocusRegions: false,
     onCommitPatch,
@@ -677,6 +678,7 @@ it('configures video transparency, external mask validation, and filtering witho
   const props = {
     space: 'canvas-2d' as const,
     project,
+    surfaces: [],
     disabled: false,
     canFocusRegions: false,
     onCommitPatch,

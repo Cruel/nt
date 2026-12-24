@@ -463,10 +463,26 @@ describe('stage-tree-refactoring', () => {
       ],
     };
 
+    stage.outputs?.push({
+      camera: { compositionInstances: [], terminal: ['rig', 'cam'] },
+      target: {
+        kind: 'surface',
+        surface: 'monitor',
+        scale: 0.5,
+        exclude: [{ compositionInstances: [], terminal: ['rig', 'slot-anchor'] }],
+      },
+    });
+
     // Rename parent `rig` -> `camera-rig` and verify every descendant reference updates.
     const renamedNodes = renameNodeInTree(stage.nodes, ['rig'], 'camera-rig');
     const afterRename = rewriteSameRecordReferences(stage, renamedNodes, ['rig'], ['camera-rig']);
     expect(afterRename.outputs?.[0]?.camera.terminal).toEqual(['camera-rig', 'cam']);
+    expect(afterRename.outputs?.[1]?.target).toEqual({
+      kind: 'surface',
+      surface: 'monitor',
+      scale: 0.5,
+      exclude: [{ compositionInstances: [], terminal: ['camera-rig', 'slot-anchor'] }],
+    });
     expect(afterRename.cast?.[0]?.node).toEqual(['camera-rig', 'slot-anchor']);
     expect(afterRename.motionTracks?.[0]?.root).toMatchObject({
       targets: [['camera-rig', 'cam']],

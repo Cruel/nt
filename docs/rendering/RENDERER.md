@@ -123,6 +123,9 @@ always use `normal`.
   out-of-order reads are errors. Postprocess chains use a separate surface per step.
 - Stage producers draw to scratch, then copy the finished image to the public surface.
 - Reuse targets when the size is unchanged.
+- A Stage [camera feed](../architecture/SPATIAL_STAGE_CONTRACTS.md#camera-feeds) counts toward the effect
+  memory limit below. `allocate_stage_output_surface()` checks the bytes before it allocates, including
+  the image being replaced.
 
 bgfx views are fixed ranges, declared in `bgfx_renderer_internal.hpp`:
 
