@@ -1714,7 +1714,9 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
                 {static_cast<std::uint16_t>(viewport.width),
                  static_cast<std::uint16_t>(viewport.height)}}));
     };
-    StagePresentationBackend world_backend(world, allocate_surface, allocate_surface);
+    StagePresentationBackend world_backend(
+        world, allocate_surface, allocate_surface,
+        [&](const core::StageSurfaceSize&, bool) { return allocate_surface({0, 0, 1920, 1080}); });
     REQUIRE(world_backend.resize({1920.0f, 1080.0f}));
     test_support::MemoryScriptSource script_sources;
     script::ScriptRuntime scripts;
@@ -2298,6 +2300,67 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         CHECK(focused_textures.requests.back().video_sample->time_ms == 100);
         CHECK((*world_backend.frame()->sprites.begin()->second.displayed_lease)
                   ->path.ends_with("opaque.webm"));
+        presenter.clear();
+        return;
+    }
+    SECTION("A Stage without its sibling opens with a placeholder until a Room supplies the feed")
+    {
+        auto wall = noveltea::core::json_access::parse(R"json({
+            "schema":"noveltea.stage-preview",
+            "mounts":[{"slotId":"wall","stageId":"wall"}],
+            "stages":[{"id":"wall","space":"canvas-2d","nodes":[
+                {"id":"camera","camera":{"projection":"canvas-2d","referenceSize":[1920,1080]}},
+                {"id":"screen","visualOutput":{"surface":"feed","mount":"cam"}}
+            ]}],
+            "localization":{"sourceLocale":"en","defaultLocale":"en","locales":[{
+                "locale":"en","parentLocale":null,"supported":true,"nativeName":"English",
+                "displayName":"English","rightToLeft":false,"fontStack":[],
+                "pluralCategories":["other"],"pluralRules":[],
+                "numberFormat":{"decimalSeparator":".","groupSeparator":",",
+                    "primaryGroupSize":3,"secondaryGroupSize":3,
+                    "digits":["0","1","2","3","4","5","6","7","8","9"]}}],"catalogs":[]}
+        })json")
+                        .value();
+        wall["environment"] = environment;
+        wall["shaderMaterials"] =
+            jsoncons::json(jsoncons::json::object({{"schema", "noveltea.shader-materials"},
+                                                   {"shaders", jsoncons::json::object()},
+                                                   {"materials", jsoncons::json::object()}}));
+        const auto shown = [&](std::uint64_t serial) {
+            auto request =
+                make_request(core::editor::FocusedEditorDocumentKind::Stage, "wall", wall, serial);
+            request.room_adapter = false;
+            const bool applied = presenter.apply(std::move(request));
+            INFO(last_diagnostic);
+            REQUIRE(applied);
+            presenter.update();
+            REQUIRE(completions.back().second == "applied");
+            const auto& viewport = world_backend.frame()->outputs.back();
+            REQUIRE_FALSE(viewport.surface);
+            REQUIRE(viewport.batch.commands().size() == 1);
+            return viewport.batch.commands().front().surface_source;
+        };
+        CHECK_FALSE(shown(6));
+        CHECK(world_backend.frame()->outputs.size() == 1);
+
+        wall["mounts"] = noveltea::core::json_access::parse(R"json([
+            {"slotId":"wall","stageId":"wall","contextSlotId":"view"},
+            {"slotId":"context-cam","stageId":"street","contextSlotId":"cam"}])json")
+                             .value();
+        // The sibling's own viewport must not cover the edited Stage.
+        wall["stages"].push_back(noveltea::core::json_access::parse(R"json({
+            "id":"street","space":"canvas-2d","nodes":[
+                {"id":"camera","camera":{"projection":"canvas-2d","referenceSize":[1920,1080]}}],
+            "outputs":[
+                {"camera":{"compositionInstances":[],"terminal":["camera"]},
+                 "target":{"kind":"viewport"}},
+                {"camera":{"compositionInstances":[],"terminal":["camera"]},
+                 "target":{"kind":"surface","surface":"feed"}}]})json")
+                                     .value());
+        const auto feed = shown(7);
+        REQUIRE(world_backend.frame()->outputs.size() == 2);
+        REQUIRE(world_backend.frame()->outputs.front().surface);
+        CHECK(feed == world_backend.frame()->outputs.front().surface->surface);
         presenter.clear();
         return;
     }

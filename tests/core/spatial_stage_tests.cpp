@@ -3,6 +3,7 @@
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/flow_executor.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/spatial_region_coverage.hpp"
 #include "noveltea/core/stage_motion.hpp"
@@ -2141,6 +2142,153 @@ TEST_CASE("Stage output surfaces form an ordered graph after per-output exclusio
     }
 }
 
+TEST_CASE("Sibling Stage surfaces resolve per presentation context", "[spatial]")
+{
+    const auto show = [](const char* surface, std::optional<const char*> slot, bool mask = false) {
+        auto result = node(mask ? "masked" : "screen");
+        StageSurfaceSource source{id<RenderSurfaceId>(surface)};
+        if (slot)
+            source.mount = id<StageMountSlotId>(*slot);
+        if (mask) {
+            result.attachments.emplace_back(Visual{
+                .source = std::nullopt, .material = std::nullopt, .color = Color{1, 1, 1, 1}});
+            result.attachments.emplace_back(Compositing{.mask = VisualMask{.source = source}});
+        } else
+            result.attachments.emplace_back(Visual{.source = std::nullopt,
+                                                   .material = std::nullopt,
+                                                   .color = std::nullopt,
+                                                   .surface = source});
+        return result;
+    };
+    const auto stage = [](const char* name, std::vector<StageNode> nodes, const char* produces) {
+        auto camera = node("camera");
+        camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}}});
+        nodes.insert(nodes.begin(), camera);
+        Stage result{id<StageId>(name),
+                     StageSpace::Canvas2D,
+                     std::move(nodes),
+                     {{address({"camera"}), ViewportOutput{}}}};
+        if (produces)
+            result.outputs.push_back(
+                {address({"camera"}), SurfaceOutput{id<RenderSurfaceId>(produces)}});
+        return result;
+    };
+    SpatialDefinitions definitions;
+    const auto add = [&](Stage value) {
+        const auto key = value.id;
+        definitions.stages.insert_or_assign(key, std::move(value));
+    };
+    add(stage("feed", {}, "image"));
+    add(stage("wall", {show("image", "b")}, nullptr));
+    const auto producer = [](const StageSnapshot& snapshot, const StageMountKey& consumer,
+                             const char* slot) {
+        const auto* found =
+            stage_surface_mount(snapshot, consumer,
+                                StageSurfaceSource{id<RenderSurfaceId>("image"), false, false,
+                                                   id<StageMountSlotId>(slot)});
+        return found ? std::optional{*found} : std::nullopt;
+    };
+    const PresentationOwner session =
+        SessionPresentationOwner{PresentationSessionId::from_number(1)};
+
+    SECTION("a slot picks one of several mounts of the same Stage")
+    {
+        const std::vector mounts{mount(shell(), "wall", "wall"), mount(shell(), "a", "feed"),
+                                 mount(shell(), "b", "feed")};
+        const auto prepared = StageOccurrences{}.prepare(definitions, mounts);
+        REQUIRE(prepared);
+        const auto& snapshot = prepared.value().snapshot();
+        CHECK(snapshot.missing_surfaces.empty());
+        CHECK(producer(snapshot, mounts[0].key, "b") == mounts[2].key);
+        // Both producers run before the first viewport, which keeps its place in the stack.
+        REQUIRE(snapshot.outputs.size() == 5);
+        CHECK(std::holds_alternative<SurfaceOutput>(snapshot.outputs[0].target));
+        CHECK(std::holds_alternative<SurfaceOutput>(snapshot.outputs[1].target));
+        CHECK(snapshot.outputs[2].stage == mounts[0].key);
+    }
+    SECTION("another owner's slot is not a sibling")
+    {
+        const std::vector mounts{mount(session, "wall", "wall"), mount(shell(), "b", "feed")};
+        const auto prepared = StageOccurrences{}.prepare(definitions, mounts);
+        REQUIRE(prepared);
+        const auto& snapshot = prepared.value().snapshot();
+        REQUIRE(snapshot.missing_surfaces.size() == 1);
+        CHECK_FALSE(snapshot.missing_surfaces.front().mask);
+        CHECK(missing_surface_diagnostics(snapshot).front().code ==
+              "spatial.missing_surface_producer");
+        CHECK(
+            StageOccurrences{}
+                .prepare(definitions, {mount(session, "wall", "wall"), mount(session, "b", "feed")})
+                .value()
+                .snapshot()
+                .missing_surfaces.empty());
+    }
+    SECTION("a hidden producer is displayed only while a sibling shows it")
+    {
+        const std::vector mounts{mount(shell(), "wall", "wall"), mount(shell(), "b", "feed"),
+                                 mount(shell(), "a", "feed")};
+        auto hidden = definitions.stages.at(id<StageId>("feed"));
+        std::get<ViewportOutput>(hidden.outputs.front().target).visible = false;
+        const auto prepared = StageOccurrences{}.prepare(
+            definitions, mounts, {{mounts[1].key, hidden}, {mounts[2].key, hidden}});
+        REQUIRE(prepared);
+        CHECK(displayed_stage_mounts(prepared.value().snapshot()) ==
+              std::set{mounts[0].key, mounts[1].key});
+    }
+    SECTION("cycles through artwork and masks cross mounts, and exclusions break them")
+    {
+        add(stage("left", {show("image", "right")}, "image"));
+        add(stage("right", {show("image", "left", true)}, "image"));
+        const std::vector mounts{mount(shell(), "left", "left"), mount(shell(), "right", "right")};
+        // Each Stage is valid alone.
+        for (const char* name : {"left", "right"})
+            CHECK(validate_stage_definition(definitions, definitions.stages.at(id<StageId>(name))));
+        const auto cyclic = StageOccurrences{}.prepare(definitions, mounts);
+        REQUIRE_FALSE(cyclic);
+        CHECK(cyclic.error().front().code == "spatial.surface_cycle");
+        std::get<SurfaceOutput>(definitions.stages.at(id<StageId>("right")).outputs[1].target)
+            .exclude = {address({"masked"})};
+        const auto broken = StageOccurrences{}.prepare(definitions, mounts);
+        REQUIRE(broken);
+        CHECK(broken.value().snapshot().outputs.front().stage == mounts[1].key);
+    }
+    SECTION("a continuous Stage follows the slots of the Room that mounts it")
+    {
+        definitions.stages.at(id<StageId>("wall")).continuity = StageContinuity::Continuous;
+        add(stage("other", {}, "image"));
+        const PresentationLoweringDraft draft;
+        const auto project = [&](const StageOccurrences& previous, std::uint64_t visit,
+                                 const char* feed) {
+            const CurrentRoomPresentationOwner owner{RoomVisitInstanceId::from_number(visit),
+                                                     id<RoomId>("room")};
+            compiled::RoomDefinition room{.identity = {.id = owner.room}};
+            const RoomStageCatalog catalog{.reference_size = {100, 100}};
+            RoomStageSource source{.owner = owner,
+                                   .room = owner.room,
+                                   .definition = &room,
+                                   .presentation = draft,
+                                   .overlays = {},
+                                   .mounts = {{id<StageMountSlotId>("view"), id<StageId>("wall")},
+                                              {id<StageMountSlotId>("b"), id<StageId>(feed)}}};
+            return std::pair{RoomStageProjection::prepare(previous, catalog, {source}, definitions),
+                             StageMountKey{owner, id<StageMountSlotId>("b")}};
+        };
+        const auto wall = continuous_stage_mount_key(id<StageId>("wall"));
+        const auto [first, first_feed] = project({}, 1, "feed");
+        REQUIRE(first);
+        CHECK(producer(first.value().snapshot(), wall, "b") == first_feed);
+        const auto [second, second_feed] = project(first.value(), 2, "other");
+        REQUIRE(second);
+        CHECK(producer(second.value().snapshot(), wall, "b") == second_feed);
+        CHECK(producer(first.value().snapshot(), wall, "b") == first_feed);
+        const StageNodeKey screen{wall, address({"screen"})};
+        CHECK(first.value().resolve(screen)->occurrence ==
+              second.value().resolve(screen)->occurrence);
+        definitions.stages.at(id<StageId>("other")).outputs.pop_back();
+        CHECK_FALSE(project(second.value(), 3, "other").first);
+    }
+}
+
 TEST_CASE("Stage output surface sizes resolve to bounded physical pixels", "[spatial]")
 {
     const auto resolve = [](StageSurfaceSize size, double width, double height,
@@ -3861,7 +4009,7 @@ TEST_CASE("Visual Masks validate their target, transform and thresholds",
         const auto result = validate_stage_node(value, space);
         return result ? std::string{} : result.error().front().code;
     };
-    const VisualMask base{.image = AssetId::create("mask").value()};
+    const VisualMask base{.source = AssetId::create("mask").value()};
     const auto drawable = [&](const VisualMask& mask) {
         auto value = node("masked");
         value.attachments.emplace_back(filled({0, 0, 10, 10}));

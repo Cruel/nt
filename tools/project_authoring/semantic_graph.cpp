@@ -3247,7 +3247,8 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
             if (split == owner.npos ||
                 (family != "assets" && family != "materials" &&
                  (subject != "composition" ||
-                  (family != "animations" && family != "motion-tracks"))) ||
+                  (family != "animations" && family != "motion-tracks")) &&
+                 (subject != "stage" || inline_stage || family != "rooms")) ||
                 !graph.nodes.contains(record_key(family, owner.substr(split + 1)).to_string()))
                 return reject("Missing focused preview input dependency: " + owner);
             result.owners.insert(owner);
@@ -3460,9 +3461,13 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                 return reject(admission_error);
         for (std::size_t i = 0; i < pending.size(); ++i) {
             const auto owner = pending[i];
-            if (subject == "room" && !presentation_owners.contains(owner) &&
-                (owner.starts_with("rooms/") || owner.starts_with("characters/") ||
-                 owner.starts_with("interactables/") || owner.starts_with("archetypes/"))) {
+            // Only the Stage mounts of a chosen Room context are presented.
+            const bool room_context =
+                subject == "stage" && owner.starts_with("rooms/") && input_owners.contains(owner);
+            if (room_context ||
+                (subject == "room" && !presentation_owners.contains(owner) &&
+                 (owner.starts_with("rooms/") || owner.starts_with("characters/") ||
+                  owner.starts_with("interactables/") || owner.starts_with("archetypes/")))) {
                 // Only traverse retained state fields of query-only owners.
                 // Their original bytes remain pinned, including inherited
                 // Archetype sources. The compiled worker receives an
@@ -3487,6 +3492,12 @@ ProjectSession::prepare_focused_working(std::uint64_t expected_revision, std::st
                     if (!effective)
                         return reject(admission_error);
                     auto data = focused_query_data(effective->at("data"));
+                    if (room_context) {
+                        auto mounts = effective->at("data").at("stages");
+                        for (auto& mount : mounts.array_range())
+                            mount.erase("slotClaims");
+                        data.insert_or_assign("stages", std::move(mounts));
+                    }
                     if (family == "rooms" && query_exits.contains(owner))
                         for (const auto& exit : effective->at("data").at("exits").array_range()) {
                             if (!query_exits.at(owner).contains(member_string(exit, "id")))

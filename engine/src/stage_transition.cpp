@@ -207,7 +207,8 @@ const RealizedStageOutput* matching_output(const RealizedStageFrame& frame,
     const auto found = std::ranges::find_if(frame.outputs, [&](const auto& candidate) {
         return candidate.geometry.stage == output.geometry.stage &&
                candidate.geometry.camera == output.geometry.camera &&
-               candidate.geometry.viewport == output.geometry.viewport;
+               candidate.geometry.viewport == output.geometry.viewport &&
+               candidate.surface_id == output.surface_id;
     });
     return found == frame.outputs.end() ? nullptr : &*found;
 }
@@ -611,8 +612,8 @@ std::vector<Draw> rebuild_canvas_items(const RealizedStageFrame& frame,
                                                    ignored, false, &samples, readback);
         stage_detail::bind_stage_surface(command, draw.visual.surface, output);
         if (draw.visual_mask)
-            command.visual_mask = stage_detail::canvas_visual_mask(
-                output, draw.node, *draw.visual_mask, draw.visual.bounds,
+            stage_detail::mask_canvas_draw(
+                command, output, draw.node, *draw.visual_mask, draw.visual.bounds,
                 sprite.resource.video_content_rect.value_or(Rect{0, 0, 1, 1}));
         auto sprite_draw = draw;
         if (command.affine_corners)
@@ -2381,18 +2382,29 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             });
             // Both endpoints show the live image. The outgoing revision's producer is not drawn
             // here, and a surface that no longer exists has nothing safe to show.
-            const auto rebind_surface = [&](Draw& item) {
-                if (!item.sprite.visual.surface)
-                    return false;
-                const auto lease = output.stage_surfaces.find(
-                    {output.geometry.stage, item.sprite.visual.surface->surface});
-                if (lease == output.stage_surfaces.end())
-                    return true;
-                item.command.surface_source = lease->second->surface;
+            const auto rebind_surfaces = [&](Draw& item, const RealizedStageOutput& endpoint) {
+                if (const auto& source = item.sprite.visual.surface) {
+                    const auto* lease = stage_detail::find_stage_surface(output, *source, endpoint);
+                    if (!lease)
+                        return true;
+                    item.command.surface_source = (*lease)->surface;
+                    output.samples_surfaces = true;
+                }
+                const auto& mask = item.sprite.visual_mask;
+                if (mask && mask->surface() && item.command.visual_mask) {
+                    const auto* lease =
+                        stage_detail::find_stage_surface(output, *mask->surface(), endpoint);
+                    if (!lease)
+                        return true;
+                    item.command.visual_mask->surface = (*lease)->surface;
+                    output.samples_surfaces = true;
+                }
                 return false;
             };
-            std::erase_if(old_items, rebind_surface);
-            std::erase_if(new_items, rebind_surface);
+            std::erase_if(old_items,
+                          [&](Draw& item) { return rebind_surfaces(item, *source_output); });
+            std::erase_if(new_items,
+                          [&](Draw& item) { return rebind_surfaces(item, *target_output); });
             std::erase_if(items, [&](const auto& item) {
                 return descendant(*current_stage, item.sprite.node, current_node);
             });

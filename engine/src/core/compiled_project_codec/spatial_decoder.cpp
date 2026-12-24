@@ -159,17 +159,33 @@ std::optional<Id> reference_field(Decoder& decoder, const Json& value, const std
     return item ? decode_reference<Id>(decoder, *item, pointer_child(path, key), kind)
                 : std::nullopt;
 }
+std::optional<StageSurfaceSource> surface_source(Decoder& decoder, const Json& value,
+                                                 const std::string& path);
+
 std::optional<VisualMask> decode_visual_mask(Decoder& decoder, const Json& value,
                                              const std::string& path)
 {
     if (!decoder.object(value, path,
-                        {"image", "channel", "coordinates", "offset", "scale", "rotation", "invert",
-                         "coverage", "cutoff", "feather"}))
+                        {"image", "output", "channel", "coordinates", "offset", "scale", "rotation",
+                         "invert", "coverage", "cutoff", "feather"}))
         return std::nullopt;
-    auto image = reference_field<AssetId>(decoder, value, path, "image", "asset", true);
-    if (!image)
-        return std::nullopt;
-    VisualMask mask{.image = std::move(*image)};
+    std::optional<std::variant<AssetId, StageSurfaceSource>> source;
+    if (const auto* output = field(value, "output")) {
+        if (field(value, "image")) {
+            decoder.error(k_code_variant, "A Visual Mask uses either an image or an output.", path);
+            return std::nullopt;
+        }
+        auto surface = surface_source(decoder, *output, pointer_child(path, "output"));
+        if (!surface)
+            return std::nullopt;
+        source = std::move(*surface);
+    } else {
+        auto image = reference_field<AssetId>(decoder, value, path, "image", "asset", true);
+        if (!image)
+            return std::nullopt;
+        source = std::move(*image);
+    }
+    VisualMask mask{.source = std::move(*source)};
     const auto choice = [&](const char* key, const auto& names, auto& target) {
         const auto* item = field(value, key);
         if (!item)
@@ -1817,16 +1833,22 @@ std::optional<StageControllerAttachment> stage_controller(Decoder& decoder, cons
 std::optional<StageSurfaceSource> surface_source(Decoder& decoder, const Json& value,
                                                  const std::string& path)
 {
-    if (!decoder.object(value, path, {"surface", "flipX", "flipY"}))
+    if (!decoder.object(value, path, {"surface", "mount", "flipX", "flipY"}))
         return std::nullopt;
     const auto* id = decoder.member(value, "surface", path);
     auto surface =
         id ? decoder.id<RenderSurfaceId>(*id, pointer_child(path, "surface")) : std::nullopt;
     if (!surface)
         return std::nullopt;
-    return StageSurfaceSource{std::move(*surface),
-                              boolean_field(decoder, value, path, "flipX", false),
-                              boolean_field(decoder, value, path, "flipY", false)};
+    std::optional<StageMountSlotId> mount;
+    if (const auto* slot = field(value, "mount")) {
+        mount = decoder.id<StageMountSlotId>(*slot, pointer_child(path, "mount"));
+        if (!mount)
+            return std::nullopt;
+    }
+    return StageSurfaceSource{
+        std::move(*surface), boolean_field(decoder, value, path, "flipX", false),
+        boolean_field(decoder, value, path, "flipY", false), std::move(mount)};
 }
 
 std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::string& path,

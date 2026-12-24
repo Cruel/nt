@@ -162,6 +162,16 @@ const lightShadow = {
 };
 const maskEdge = finite.min(-maximumLocalEdge).max(maximumLocalEdge);
 const maskScale = positive.max(maximumLocalEdge);
+// Shows a surface produced by a Stage output. `mount` names a sibling Stage Mount Slot of the
+// same Room, Session or Scene; without it the producer is this Stage mount.
+export const stageSurfaceSourceSchema = z
+  .object({
+    surface: entityIdSchema,
+    mount: entityIdSchema.optional(),
+    flipX: z.boolean().optional(),
+    flipY: z.boolean().optional(),
+  })
+  .strict();
 export const compositingSchemaFor = <T extends z.ZodType>(asset: T) =>
   z
     .object({
@@ -171,7 +181,8 @@ export const compositingSchemaFor = <T extends z.ZodType>(asset: T) =>
       blurRadius: finite.min(0).max(maximumBlurRadius).optional(),
       mask: z
         .object({
-          image: asset,
+          image: asset.optional(),
+          output: stageSurfaceSourceSchema.optional(),
           channel: z.enum(visualMaskRules.channels).optional(),
           coordinates: z.enum(visualMaskRules.coordinates).optional(),
           offset: z.tuple([maskEdge, maskEdge]).optional(),
@@ -283,15 +294,6 @@ export const spatialCameraSchema = z.discriminatedUnion('projection', [
     })
     .strict(),
 ]);
-
-// Shows a surface produced by an output of the same mounted Stage.
-export const stageSurfaceSourceSchema = z
-  .object({
-    surface: entityIdSchema,
-    flipX: z.boolean().optional(),
-    flipY: z.boolean().optional(),
-  })
-  .strict();
 
 const mesh = z
   .object({

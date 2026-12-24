@@ -438,6 +438,11 @@ bool GeometrySubmission::submit_batch(const QuadBatch& batch, std::uint16_t view
 bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command,
                                            const WorldMeshBatch& batch, bool outline)
 {
+    if (command.visual_mask && command.visual_mask->surface) {
+        auto resolved = command;
+        return resolve_visual_mask(resolved.visual_mask, view) &&
+               submit_world_mesh(view, resolved, batch, outline);
+    }
     const auto pipeline = world_material_pipeline(m_shader_materials, command);
     if (pipeline.mtoon && !NOVELTEA_ENABLE_MODEL_VRM)
         return false;
@@ -661,6 +666,27 @@ void GeometrySubmission::set_color_grade(const std::optional<core::ColorMatrix>&
 {
     const auto values = pack_color_grade(matrix, keep_alpha, 1, premultiplied_source);
     bgfx::setUniform(bgfx::UniformHandle{m_color_grade_uniform}, values.data(), 6);
+}
+
+bool GeometrySubmission::resolve_visual_mask(std::optional<VisualMaskDraw>& mask,
+                                             std::uint16_t view) const
+{
+    if (!mask || !mask->surface)
+        return true;
+    const auto sampled = m_render_host->sampler_texture(*mask->surface, view);
+    if (!sampled)
+        return false;
+    mask->texture = Texture{sampled.value().idx};
+    mask->surface.reset();
+    // Rows address the logical top-left image, whatever origin the backend uses.
+    const auto uv = RenderHost::surface_uv({0, 0, 1, 1});
+    for (auto& value : mask->u)
+        value *= uv.width;
+    for (auto& value : mask->v)
+        value *= uv.height;
+    mask->u[2] += uv.x;
+    mask->v[2] += uv.y;
+    return true;
 }
 
 bool GeometrySubmission::set_visual_mask(const VisualMaskDraw& mask, Rect uv) const
@@ -1667,6 +1693,8 @@ bool GeometrySubmission::submit_quad(const QuadCommand& command, std::uint16_t v
     }
     QuadCommand adjusted = command;
     adjusted.color.a *= opacity;
+    if (!resolve_visual_mask(adjusted.visual_mask, view))
+        return false;
     if (adjusted.surface_source || adjusted.premultiplied_texture) {
         if (adjusted.surface_source) {
             const auto sampled = m_render_host->sampler_texture(*adjusted.surface_source, view);

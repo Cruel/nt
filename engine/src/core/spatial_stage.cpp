@@ -787,6 +787,25 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
     return Result<void, Diagnostics>::success();
 }
 
+// Producers in dependency order, otherwise in their given order. Members of a cycle are left out.
+std::vector<std::size_t> place_producers(const std::vector<std::vector<std::size_t>>& inputs)
+{
+    std::vector<std::size_t> order;
+    std::vector<bool> placed(inputs.size());
+    while (order.size() < inputs.size()) {
+        std::size_t next = 0;
+        while (next < inputs.size() &&
+               (placed[next] ||
+                !std::ranges::all_of(inputs[next], [&](auto input) { return placed[input]; })))
+            ++next;
+        if (next == inputs.size())
+            break;
+        placed[next] = true;
+        order.push_back(next);
+    }
+    return order;
+}
+
 class StageExpansion {
 public:
     StageExpansion(const SpatialDefinitions& definitions, std::optional<StageSpace> space,
@@ -817,6 +836,7 @@ public:
                 cameras.insert(node.address);
         std::vector<SurfaceProducer> surfaces;
         m_output_order.clear();
+        m_preview_host = stage.preview_host;
         std::vector<std::size_t> viewports;
         for (std::size_t index = 0; index < stage.outputs.size(); ++index) {
             const auto& output = stage.outputs[index];
@@ -905,38 +925,30 @@ private:
         std::vector<std::size_t> inputs; // Indices of other producers.
     };
 
-    static const StageSurfaceSource* surface_source(const StageNode& node)
-    {
-        for (const auto& attachment : node.attachments) {
-            if (const auto* visual = std::get_if<Visual>(&attachment); visual && visual->surface)
-                return &*visual->surface;
-            if (const auto* mesh = std::get_if<Mesh>(&attachment); mesh && mesh->surface)
-                return &*mesh->surface;
-        }
-        return nullptr;
-    }
-
     // Every producer draws this whole Stage except its exclusions, so any other displayed
     // surface is an input. Hidden nodes count because they can be shown without remounting.
+    // Sibling mounts are ordered later, when the presentation context is known.
     bool order_surface_producers(std::vector<SurfaceProducer>& producers)
     {
         const auto reject = [&](std::string code, std::string message) {
             m_errors.push_back({.code = std::move(code), .message = std::move(message)});
             return false;
         };
-        std::vector<std::optional<std::size_t>> sources(m_nodes.size());
+        std::vector<std::vector<std::size_t>> sources(m_nodes.size());
         for (std::size_t i = 0; i < m_nodes.size(); ++i) {
-            const auto* source = surface_source(m_nodes[i].effective());
-            if (!source)
-                continue;
-            const auto found = std::ranges::find_if(producers, [&](const auto& producer) {
-                return producer.target->surface == source->surface;
-            });
-            if (found == producers.end())
-                return reject("spatial.missing_surface_producer",
-                              "No Stage output produces the displayed surface: " +
-                                  source->surface.text());
-            sources[i] = static_cast<std::size_t>(found - producers.begin());
+            for (const auto& use : stage_surface_uses(m_nodes[i].effective().attachments)) {
+                if (use.source->mount)
+                    continue;
+                const auto found = std::ranges::find_if(producers, [&](const auto& producer) {
+                    return producer.target->surface == use.source->surface;
+                });
+                if (found != producers.end())
+                    sources[i].push_back(static_cast<std::size_t>(found - producers.begin()));
+                else if (!m_preview_host)
+                    return reject("spatial.missing_surface_producer",
+                                  "No Stage output produces the displayed surface: " +
+                                      use.source->surface.text());
+            }
         }
         for (std::size_t producer = 0; producer < producers.size(); ++producer) {
             auto& entry = producers[producer];
@@ -951,37 +963,33 @@ private:
                 excluded[i] = (node.parent_index && excluded[*node.parent_index]) ||
                               std::ranges::find(entry.target->exclude, node.address) !=
                                   entry.target->exclude.end();
-                if (excluded[i] || !sources[i])
+                if (excluded[i])
                     continue;
-                if (*sources[i] == producer)
-                    return reject("spatial.surface_feedback",
-                                  "Stage output shows its own surface " +
-                                      entry.target->surface.text() + " on " +
-                                      address_text(node.address) +
-                                      "; exclude that node from the output");
-                if (std::ranges::find(entry.inputs, *sources[i]) == entry.inputs.end())
-                    entry.inputs.push_back(*sources[i]);
+                for (const auto source : sources[i]) {
+                    if (source == producer)
+                        return reject("spatial.surface_feedback",
+                                      "Stage output shows its own surface " +
+                                          entry.target->surface.text() + " on " +
+                                          address_text(node.address) +
+                                          "; exclude that node from the output");
+                    entry.inputs.push_back(source);
+                }
             }
         }
-        std::vector<bool> placed(producers.size());
-        for (std::size_t count = 0; count < producers.size(); ++count) {
-            std::size_t next = 0;
-            while (next < producers.size() &&
-                   (placed[next] || !std::ranges::all_of(producers[next].inputs, [&](auto input) {
-                        return placed[input];
-                    })))
-                ++next;
-            if (next == producers.size()) {
-                std::string names;
-                for (std::size_t i = 0; i < producers.size(); ++i)
-                    if (!placed[i])
-                        names += (names.empty() ? "" : ", ") + producers[i].target->surface.text();
-                return reject("spatial.surface_cycle",
-                              "Stage output surfaces depend on each other: " + names);
-            }
-            placed[next] = true;
-            m_output_order.push_back(producers[next].output);
+        std::vector<std::vector<std::size_t>> inputs;
+        for (const auto& producer : producers)
+            inputs.push_back(producer.inputs);
+        const auto order = place_producers(inputs);
+        if (order.size() < producers.size()) {
+            std::string names;
+            for (std::size_t i = 0; i < producers.size(); ++i)
+                if (std::ranges::find(order, i) == order.end())
+                    names += (names.empty() ? "" : ", ") + producers[i].target->surface.text();
+            return reject("spatial.surface_cycle",
+                          "Stage output surfaces depend on each other: " + names);
         }
+        for (const auto producer : order)
+            m_output_order.push_back(producers[producer].output);
         return true;
     }
 
@@ -1299,6 +1307,7 @@ private:
     std::size_t m_node_limit;
     std::size_t m_composition_depth_offset;
     std::vector<std::size_t> m_output_order;
+    bool m_preview_host = false;
     std::set<CompositionId> m_active_compositions;
     bool m_activity_controller_seen = false;
     std::vector<ExpandedNode> m_nodes;
@@ -1367,6 +1376,11 @@ prepare_stage_transient_subtree(const SpatialDefinitions& definitions, const Mou
             }))
             return fail<StageTransientSubtree>("spatial.transient_controller",
                                                "Transient subtrees cannot contain Controllers");
+    // Producers were ordered when the Stage was published, so a later consumer has no place.
+    for (const auto& entry : expanded.value())
+        if (!stage_surface_uses(entry.effective().attachments).empty())
+            return fail<StageTransientSubtree>("spatial.transient_surface",
+                                               "Transient subtrees cannot show Stage outputs");
 
     StageTransientSubtree subtree;
     subtree.nodes.reserve(expanded.value().size());
@@ -1671,6 +1685,20 @@ std::optional<ColorMatrix> stage_color_matrix(std::span<const StageAttachment> a
     return compositing && compositing->color_matrix != identity_color_matrix
                ? compositing->color_matrix
                : std::nullopt;
+}
+
+std::vector<StageSurfaceUse> stage_surface_uses(std::span<const StageAttachment> attachments)
+{
+    std::vector<StageSurfaceUse> uses;
+    for (const auto& attachment : attachments) {
+        if (const auto* visual = std::get_if<Visual>(&attachment); visual && visual->surface)
+            uses.push_back({&*visual->surface, false});
+        else if (const auto* mesh = std::get_if<Mesh>(&attachment); mesh && mesh->surface)
+            uses.push_back({&*mesh->surface, false});
+    }
+    if (const auto* mask = stage_visual_mask(attachments); mask && mask->surface())
+        uses.push_back({mask->surface(), true});
+    return uses;
 }
 
 const VisualMask* stage_visual_mask(std::span<const StageAttachment> attachments) noexcept
@@ -2838,6 +2866,126 @@ Result<void, Diagnostics> validate_composition_mount_inputs(const CompiledProjec
     return Result<void, Diagnostics>::success();
 }
 
+const StageMountKey* stage_surface_mount(const StageSnapshot& snapshot,
+                                         const StageMountKey& consumer,
+                                         const StageSurfaceSource& source)
+{
+    if (!source.mount)
+        return &consumer;
+    const auto found = snapshot.surface_mounts.find({consumer, *source.mount});
+    return found == snapshot.surface_mounts.end() ? nullptr : &found->second;
+}
+
+Diagnostics missing_surface_diagnostics(const StageSnapshot& snapshot)
+{
+    Diagnostics result;
+    for (const auto& missing : snapshot.missing_surfaces)
+        result.push_back({.code = "spatial.missing_surface_producer",
+                          .message = address_text(missing.node.address) + " needs Stage output " +
+                                     missing.source.surface.text() +
+                                     (missing.source.mount
+                                          ? " from sibling mount " + missing.source.mount->text()
+                                          : std::string{}) +
+                                     ", which this context does not provide"});
+    return result;
+}
+
+std::set<StageMountKey> displayed_stage_mounts(const StageSnapshot& snapshot)
+{
+    std::set<StageMountKey> result;
+    for (const auto& stage : snapshot.stages)
+        if (!stage_has_viewport(stage) || stage_has_visible_viewport(stage))
+            result.insert(stage.key);
+    for (bool changed = true; std::exchange(changed, false);)
+        for (const auto& [reference, producer] : snapshot.surface_mounts)
+            if (result.contains(reference.first) && result.insert(producer).second)
+                changed = true;
+    return result;
+}
+
+// Resolves sibling slots and orders every surface producer before its consumers, across mounts.
+// Viewports keep their stacking order.
+static Result<void, Diagnostics> resolve_stage_surfaces(StageSnapshot& snapshot,
+                                                        const std::vector<StageMount>& mounts)
+{
+    const auto declared = [](const StageMount& mount) -> const StageMountKey& {
+        return mount.declared ? *mount.declared : mount.key;
+    };
+    std::vector<std::size_t> producers;
+    std::map<std::pair<StageMountKey, RenderSurfaceId>, std::size_t> by_surface;
+    for (std::size_t i = 0; i < snapshot.outputs.size(); ++i)
+        if (const auto* target = std::get_if<SurfaceOutput>(&snapshot.outputs[i].target)) {
+            by_surface.emplace(std::pair{snapshot.outputs[i].stage, target->surface},
+                               producers.size());
+            producers.push_back(i);
+        }
+    std::vector<std::vector<std::size_t>> inputs(producers.size());
+    for (std::size_t index = 0; index < snapshot.stages.size(); ++index) {
+        const auto& stage = snapshot.stages[index];
+        const auto& consumer = declared(mounts[index]);
+        // Parents precede children, so one pass spreads each exclusion.
+        std::map<StageOccurrenceId, std::set<std::size_t>> excluded;
+        for (std::size_t p = 0; p < producers.size(); ++p)
+            if (snapshot.outputs[producers[p]].stage == stage.key)
+                for (const auto root : snapshot.outputs[producers[p]].excluded)
+                    excluded[root].insert(p);
+        for (const auto& node : stage.nodes) {
+            if (!excluded.empty() && node.parent)
+                if (const auto parent = excluded.find(*node.parent); parent != excluded.end()) {
+                    const auto inherited = parent->second;
+                    excluded[node.occurrence].insert(inherited.begin(), inherited.end());
+                }
+            for (const auto& use : stage_surface_uses(node.attachments)) {
+                if (use.source->mount) {
+                    const auto sibling = std::ranges::find_if(mounts, [&](const auto& mount) {
+                        const auto& key = declared(mount);
+                        return key.owner == consumer.owner && key.slot == *use.source->mount;
+                    });
+                    if (sibling != mounts.end())
+                        snapshot.surface_mounts.insert_or_assign(
+                            std::pair{stage.key, *use.source->mount}, sibling->key);
+                }
+                const auto* mount = stage_surface_mount(snapshot, stage.key, *use.source);
+                const auto source =
+                    mount ? by_surface.find({*mount, use.source->surface}) : by_surface.end();
+                if (source == by_surface.end()) {
+                    snapshot.missing_surfaces.push_back({node.key, *use.source, use.mask});
+                    continue;
+                }
+                const auto skipped = excluded.find(node.occurrence);
+                for (std::size_t p = 0; p < producers.size(); ++p) {
+                    if (snapshot.outputs[producers[p]].stage != stage.key ||
+                        (skipped != excluded.end() && skipped->second.contains(p)))
+                        continue;
+                    inputs[p].push_back(source->second);
+                }
+            }
+        }
+    }
+    const auto order = place_producers(inputs);
+    const auto surface = [&](std::size_t producer) -> const RenderSurfaceId& {
+        return std::get<SurfaceOutput>(snapshot.outputs[producers[producer]].target).surface;
+    };
+    if (order.size() < producers.size()) {
+        std::string names;
+        for (std::size_t p = 0; p < producers.size(); ++p)
+            if (std::ranges::find(order, p) == order.end())
+                names += (names.empty() ? "" : ", ") +
+                         snapshot.outputs[producers[p]].stage.slot.text() + "/" + surface(p).text();
+        return fail<void>("spatial.surface_cycle",
+                          "Stage output surfaces depend on each other: " + names);
+    }
+    std::vector<StageOutputSnapshot> ordered;
+    ordered.reserve(snapshot.outputs.size());
+    for (const auto producer : order)
+        ordered.push_back(std::move(snapshot.outputs[producers[producer]]));
+    for (std::size_t i = 0; i < snapshot.outputs.size(); ++i)
+        if (!std::ranges::binary_search(producers, i))
+            ordered.push_back(std::move(snapshot.outputs[i]));
+    snapshot.outputs = std::move(ordered);
+    return Result<void, Diagnostics>::success();
+}
+
 Result<StageOccurrences, Diagnostics>
 StageOccurrences::prepare(const SpatialDefinitions& definitions,
                           const std::vector<StageMount>& mounts,
@@ -2973,6 +3121,8 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
         }
         next.stages.push_back(std::move(mounted));
     }
+    if (auto resolved_surfaces = resolve_stage_surfaces(next, mounts); !resolved_surfaces)
+        return Result<StageOccurrences, Diagnostics>::failure(std::move(resolved_surfaces).error());
     next.motion_tracks = definitions.motion_tracks;
     for (const auto& [key, inputs] : desired) {
         (void)inputs;

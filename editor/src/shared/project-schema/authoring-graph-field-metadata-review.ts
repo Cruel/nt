@@ -651,7 +651,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/(?:stages|compositions)\/\*\/data\/nodes\/\*\/inputRegions(?:\/|$)/, OWNER],
   // #907: texture interpretation changes only its owning Material.
   [/^\/materials\/\*\/data\/textures\/\*\/(?:colorSpace|alphaInterpretation)$/, OWNER],
-  // #908-#911: Compositing and group bounds change only the drawing of their owning Stage,
+  // #908-#911, #913: Compositing and group bounds change only the drawing of their owning Stage,
   // Composition or Room.
   [
     /^\/(?:(?:stages|compositions)\/\*\/data|rooms\/\*\/data\/stages\/\*\/inline)\/nodes\/\*\/(?:compositing|flattenBounds)\/.+$/,

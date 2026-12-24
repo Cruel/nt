@@ -1257,6 +1257,9 @@ napi_value call(napi_env env, napi_callback_info info)
                 preview_inputs.contains("externalVrma"))
                 input_owners.insert(
                     "assets/" + preview_inputs.at("externalVrma").at("assetId").as<std::string>());
+            if (subject == "stage" && preview_inputs.contains("roomContext"))
+                input_owners.insert("rooms/" +
+                                    preview_inputs.at("roomContext").at("room").as<std::string>());
             if (subject == "stage" && preview_inputs.contains("hotspotFocus")) {
                 // Draft-only mask and Material dependencies must be admitted
                 // through the same graph closure as saved Stage dependencies.

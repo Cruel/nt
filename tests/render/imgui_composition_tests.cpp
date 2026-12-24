@@ -4173,7 +4173,7 @@ struct MaskTexture {
 
 noveltea::core::VisualMask visual_mask(noveltea::stage_node_registry::VisualMaskChannel channel)
 {
-    return {.image = noveltea::core::AssetId::create("mask").value(), .channel = channel};
+    return {.source = noveltea::core::AssetId::create("mask").value(), .channel = channel};
 }
 
 void check_mask_quadrants(const DebugCompositionFixture& fixture, noveltea::Rect area,
@@ -4335,6 +4335,252 @@ TEST_CASE("Canvas Visual Masks follow the artwork, cut moving holes and need no 
                 check_pixel(fixture, static_cast<int>(80 - camera), 56, {});
         }
     }
+}
+
+TEST_CASE("Live masks read the stored channels of a sibling Stage surface",
+          "[gpu][spatial][compositing][visual-mask]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using Channel = stage_node_registry::VisualMaskChannel;
+    const bool world = GENERATE(false, true);
+    CAPTURE(world);
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    ColorResources resources;
+    const auto feed = RenderSurfaceId::create("feed").value();
+    const auto slot = [](const char* name) { return StageMountSlotId::create(name).value(); };
+    SpatialDefinitions definitions;
+
+    // Half-transparent white top left and opaque green bottom right.
+    constexpr float half = blend_size / 2.f;
+    auto feed_camera = canvas_node("camera");
+    feed_camera.attachments.emplace_back(Camera{Canvas2D{{blend_size, blend_size}, 1, 100}});
+    const auto feed_stage = StageId::create("feed").value();
+    definitions.stages.emplace(
+        feed_stage, Stage{feed_stage,
+                          StageSpace::Canvas2D,
+                          {feed_camera, canvas_artwork("white", {0, 0, half, half}, {1, 1, 1, .5f}),
+                           canvas_artwork("green", {half, half, half, half}, {0, 1, 0, 1})},
+                          {{{{}, {feed_camera.id}}, SurfaceOutput{feed, StageSurfaceScale{.5}}}}});
+
+    // The mask rectangle covers the middle half of the artwork.
+    const auto draw = [&](std::optional<Channel> channel, bool flip_x = false, bool flip_y = false,
+                          bool invert = false) {
+        auto camera = canvas_node("camera");
+        auto art = canvas_artwork("art", {0, 0, blend_size, blend_size}, {.8f, .4f, .2f, 1});
+        if (world) {
+            camera.attachments.emplace_back(Camera{Orthographic3D{2, .1f, 10}});
+            std::get<core::Visual>(art.attachments.front()).bounds = {-1, -1, 2, 2};
+            art.transform.position = {0, 0, -4};
+        } else {
+            camera.attachments.emplace_back(Camera{Canvas2D{{blend_size, blend_size}, 1, 100}});
+        }
+        if (channel)
+            art.attachments.emplace_back(Compositing{
+                .mask = VisualMask{.source = StageSurfaceSource{feed, flip_x, flip_y, slot("cam")},
+                                   .channel = *channel,
+                                   .scale = {.5f, .5f},
+                                   .invert = invert}});
+        const auto id = StageId::create("main").value();
+        definitions.stages.insert_or_assign(
+            id, Stage{id,
+                      world ? StageSpace::World3D : StageSpace::Canvas2D,
+                      {camera, art},
+                      {{{{}, {camera.id}}, ViewportOutput{}}}});
+        const PresentationOwner owner =
+            ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(
+            definitions, {{{owner, slot("main")}, id}, {{owner, slot("cam")}, feed_stage}}));
+        const auto allocate = [&](Rect viewport) {
+            return fixture.renderer.allocate_stage_surface(viewport);
+        };
+        StagePresentationBackend backend(
+            resources, allocate,
+            [&](Rect viewport) { return fixture.renderer.allocate_stage_surface(viewport, true); },
+            [&](const StageSurfaceSize& size, bool depth) {
+                return fixture.renderer.allocate_stage_output_surface(size, depth);
+            });
+        REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                  PresentationSnapshotRevision::from_number(1),
+                                  {blend_size, blend_size}));
+        auto plan = make_stage_draw_plan(backend.frame()->outputs, {blend_size, blend_size});
+        REQUIRE(plan.outputs.size() == 1);
+        CHECK_FALSE((channel && plan.has_direct));
+        begin_blend_frame(fixture);
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(plan.surfaces));
+        fixture.renderer.draw_stage_canvas(plan.outputs.front().world,
+                                           plan.outputs.front().viewport,
+                                           WorldCompositionPass::Ordinary);
+        for (const auto& overlay : plan.overlays)
+            fixture.renderer.draw_stage_canvas(overlay.batch, plan.outputs.front().viewport,
+                                               WorldCompositionPass::Ordinary);
+        read_blend_pixels(fixture);
+    };
+    const auto center = static_cast<int>(half);
+    const std::array<std::pair<int, int>, 5> points{{{center - 16, center - 16},
+                                                     {center + 16, center - 16},
+                                                     {center - 16, center + 16},
+                                                     {center + 16, center + 16},
+                                                     {8, 8}}};
+    // The same artwork without a mask is the color oracle.
+    draw(std::nullopt);
+    const auto plain = canvas_pixel(fixture, center, center);
+    CHECK(plain[0] > .5);
+    for (unsigned variant = 0; variant < 8; ++variant)
+        for (const auto channel : {Channel::r, Channel::g, Channel::a}) {
+            const bool flip_x = variant & 1, flip_y = variant & 2, invert = variant & 4;
+            CAPTURE(flip_x, flip_y, invert, channel);
+            draw(channel, flip_x, flip_y, invert);
+            std::array<double, 5> coverage{.5, 0, 0, channel == Channel::r ? 0. : 1., 0};
+            if (flip_x) {
+                std::swap(coverage[0], coverage[1]);
+                std::swap(coverage[2], coverage[3]);
+            }
+            if (flip_y) {
+                std::swap(coverage[0], coverage[2]);
+                std::swap(coverage[1], coverage[3]);
+            }
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                auto expected = plain;
+                for (auto& value : expected)
+                    value *= invert ? 1 - coverage[i] : coverage[i];
+                check_pixel(fixture, points[i].first, points[i].second, expected);
+            }
+        }
+}
+
+TEST_CASE("Stage transitions show each Room endpoint its own sibling feed",
+          "[gpu][spatial][compositing][visual-mask]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    const bool masked = GENERATE(false, true);
+    const bool blend = GENERATE(false, true);
+    CAPTURE(masked, blend);
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    ColorResources resources;
+    const auto feed = RenderSurfaceId::create("feed").value();
+    const auto slot = [](const char* name) { return StageMountSlotId::create(name).value(); };
+    const Rect full{0, 0, blend_size, blend_size};
+    SpatialDefinitions definitions;
+    // A continuous Stage that names a slot, never a Stage.
+    auto camera = canvas_node("camera");
+    camera.attachments.emplace_back(Camera{Canvas2D{{blend_size, blend_size}, 1, 100}});
+    auto art = canvas_artwork("art", full, {1, 1, 1, 1});
+    const StageSurfaceSource source{.surface = feed, .mount = slot("cam")};
+    if (masked)
+        art.attachments.emplace_back(
+            Compositing{.mask = VisualMask{.source = source,
+                                           .channel = stage_node_registry::VisualMaskChannel::r}});
+    else
+        std::get<core::Visual>(art.attachments.front()) = core::Visual{.source = std::nullopt,
+                                                                       .material = std::nullopt,
+                                                                       .color = std::nullopt,
+                                                                       .bounds = full,
+                                                                       .surface = source};
+    const auto wall = StageId::create("wall").value();
+    definitions.stages.emplace(wall, Stage{wall,
+                                           StageSpace::Canvas2D,
+                                           {camera, art},
+                                           {{{{}, {camera.id}}, ViewportOutput{}}},
+                                           {},
+                                           StageContinuity::Continuous});
+    const auto producer = [&](const char* name, Color color) {
+        const auto id = StageId::create(name).value();
+        definitions.stages.emplace(id, Stage{id,
+                                             StageSpace::Canvas2D,
+                                             {camera, canvas_artwork("fill", full, color)},
+                                             {{{{}, {camera.id}}, SurfaceOutput{feed}}}});
+        return id;
+    };
+    const auto red = producer("red", {1, 0, 0, 1});
+    const auto blue = producer("blue", {.2f, 0, 1, 1});
+    const auto room_a = RoomId::create("a").value();
+    const auto room_b = RoomId::create("b").value();
+    // The destination also mounts the shared Stage under another alias.
+    definitions.room_mounts.emplace(
+        room_a, std::vector<RoomStageMount>{{slot("view"), wall}, {slot("cam"), red}});
+    definitions.room_mounts.emplace(
+        room_b, std::vector<RoomStageMount>{{slot("panel"), wall}, {slot("cam"), blue}});
+
+    StageOccurrences occurrences;
+    const RoomStageCatalog catalog{{blend_size, blend_size}, {}, {}, {}};
+    const RoomStageGeometry geometry{};
+    const PresentationLoweringDraft draft{};
+    const auto enter = [&](const RoomId& room, unsigned visit) {
+        const RoomStageSource entry{
+            .owner = CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(visit), room},
+            .room = room,
+            .definition = nullptr,
+            .presentation = draft,
+            .overlays = {},
+            .bounded_geometry = &geometry,
+            .stage_drafts = {}};
+        auto projected = RoomStageProjection::prepare(occurrences, catalog, {entry}, definitions);
+        REQUIRE(projected);
+        occurrences = std::move(projected).value();
+        return std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    };
+    const auto allocate = [&](Rect viewport) {
+        return fixture.renderer.allocate_stage_surface(viewport);
+    };
+    StagePresentationBackend stages(
+        resources, allocate, allocate, [&](const StageSurfaceSize& size, bool depth) {
+            return fixture.renderer.allocate_stage_output_surface(size, depth);
+        });
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const auto second = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(stages.reconcile(enter(room_a, 1), first, {blend_size, blend_size}));
+    REQUIRE(stages.reconcile(enter(room_b, 2), second, {blend_size, blend_size}));
+
+    StageTransitionBackend transitions(stages);
+    PresentationCoordinator coordinator(nullptr, &transitions);
+    const auto operation = PresentationOperationId::from_number(1);
+    REQUIRE(coordinator.accept(RoomNavigationTransitionOperation{
+        .common = {.id = operation,
+                   .duration = std::chrono::milliseconds{1000},
+                   .revisions = {first, second}},
+        .target = {room_a, room_b},
+        .kind = blend ? compiled::TransitionKind::Dissolve : compiled::TransitionKind::Fade,
+        .color = std::nullopt,
+        .completion = {std::bit_cast<FlowFrameId>(std::uint64_t{4}),
+                       std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{5})},
+        .material = std::nullopt}));
+    REQUIRE(coordinator.deliver_pending());
+    const auto check_endpoint = [&](PresentationSnapshotRevision revision, const Rgba& expected) {
+        auto outputs = transitions.compose(revision);
+        REQUIRE(outputs);
+        auto plan = make_stage_draw_plan(outputs.value(), {blend_size, blend_size});
+        REQUIRE(plan.outputs.size() == 1);
+        begin_blend_frame(fixture);
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(plan.surfaces));
+        fixture.renderer.draw_stage_canvas(plan.outputs.front().world, full,
+                                           WorldCompositionPass::Ordinary);
+        for (const auto& overlay : plan.overlays)
+            fixture.renderer.draw_stage_canvas(overlay.batch, full, WorldCompositionPass::Ordinary);
+        read_blend_pixels(fixture);
+        check_pixel(fixture, 30, 90, expected);
+    };
+    const Rgba from = masked ? Rgba{1, 1, 1, 1} : Rgba{1, 0, 0, 1};
+    const Rgba to = masked ? Rgba{.2, .2, .2, .2} : Rgba{.2, 0, 1, 1};
+    RuntimeClockUpdate clocks;
+    for (int step = 0; step < 2; ++step) {
+        CAPTURE(step);
+        check_endpoint(first, from);
+        check_endpoint(second, to);
+        clocks.gameplay_time += std::chrono::milliseconds{400};
+        clocks.gameplay_delta = std::chrono::milliseconds{400};
+        stages.realize(clocks);
+        transitions.advance(clocks);
+        CHECK(transitions.active_revisions() == std::vector{first, second});
+    }
+    transitions.advance(clocks);
+    CHECK(transitions.active_revisions().empty());
+    stages.retain_only({});
+    check_endpoint(second, to);
 }
 
 TEST_CASE("World Visual Masks cover every engine shading path with and without shadows",

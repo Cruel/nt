@@ -2446,6 +2446,10 @@ int main(int argc, char** argv)
                 noveltea::core::json_access::value_or(request, "space", std::string("canvas-2d"));
             if (request.contains("sampleTimeMs") && !request.at("sampleTimeMs").is_null())
                 options.editor_sample_time_ms = request.at("sampleTimeMs").as<std::uint64_t>();
+            if (request.contains("roomContext"))
+                options.room_context = cli::FocusedStageOptions::RoomContext{
+                    request.at("roomContext").at("room").as<std::string>(),
+                    request.at("roomContext").at("slot").as<std::string>()};
             const auto prepared = cli::prepare_focused_stage(snapshot, root, private_root, options);
             std::string diagnostics;
             for (const auto& item : prepared.diagnostics)
@@ -3643,6 +3647,58 @@ data:
         require(invalid.exit_code == 4 && !invalid.prepared && fs::is_empty(invalid_dir),
                 "Invalid camera did not fail closed.");
         options.camera.reset();
+        {
+            // A chosen Room supplies the sibling Stages that the focused Stage samples.
+            Fixture siblings(argv[1]);
+            const auto sibling_root = siblings.directory / "project";
+            std::ofstream(sibling_root / "records/stages/wall.yaml")
+                << "id: wall\nlabel: Wall\ndata:\n  space: canvas-2d\n  nodes:\n"
+                   "    - {id: camera, camera: {projection: canvas-2d}}\n"
+                   "    - {id: screen, visualOutput: {surface: feed, mount: cam}}\n";
+            std::ofstream(sibling_root / "records/stages/street.yaml")
+                << "id: street\nlabel: Street\ndata:\n  space: canvas-2d\n  nodes:\n"
+                   "    - {id: camera, camera: {projection: canvas-2d}}\n  outputs:\n"
+                   "    - camera: {compositionInstances: [], terminal: [camera]}\n"
+                   "      target: {kind: surface, surface: feed}\n";
+            std::ofstream(sibling_root / "records/rooms/lounge.yaml")
+                << "id: lounge\nlabel: Lounge\ndata:\n  displayName: Lounge\n  stages:\n"
+                   "    - {slotId: view, stage: wall}\n    - {slotId: cam, stage: street}\n"
+                   "  exits:\n    - {id: out, label: Out, direction: east, target: hall}\n";
+            auto sibling_session = authoring::ProjectSession::open_editor(sibling_root, error);
+            require(sibling_session != nullptr, error);
+            const auto prepare = [&](const std::string& name, std::optional<std::string> room) {
+                std::set<std::string> owners;
+                cli::FocusedStageOptions wall{.id = "wall", .request_id = name};
+                wall.context = cli::FocusedPreparationContext::InteractiveEditor;
+                if (room) {
+                    owners.insert("rooms/" + *room);
+                    wall.room_context = cli::FocusedStageOptions::RoomContext{*room, "view"};
+                }
+                const auto admitted =
+                    sibling_session->prepare_focused_working(0, "stage", "wall", "", owners, true);
+                require(admitted.accepted, admitted.error);
+                const auto directory = siblings.directory / name;
+                fs::create_directory(directory);
+                return cli::prepare_focused_stage(admitted, sibling_root, directory, wall);
+            };
+            const auto alone = prepare("alone", std::nullopt);
+            require(alone.prepared &&
+                        alone.prepared->request_wire.at("data").at("mounts").size() == 1 &&
+                        alone.prepared->request_wire.at("data").at("stages").size() == 1,
+                    alone.diagnostics.empty() ? "A Stage without its siblings did not open alone."
+                                              : alone.diagnostics.front().message);
+            const auto lounge = prepare("lounge", "lounge");
+            require(lounge.prepared.has_value(), lounge.diagnostics.empty()
+                                                     ? "Room context preparation failed."
+                                                     : lounge.diagnostics.front().message);
+            const auto& data = lounge.prepared->request_wire.at("data");
+            require(data.at("stages").size() == 2 && data.at("mounts").size() == 2 &&
+                        data.at("mounts").at(1).at("stageId") == "street" &&
+                        data.at("mounts").at(1).at("contextSlotId") == "cam",
+                    "The chosen Room did not supply its sibling Stage.");
+            require(!prepare("hall", "hall").prepared,
+                    "A Room that does not mount the Stage was accepted as its context.");
+        }
         {
             Fixture explicit_camera(argv[1]);
             const auto explicit_root = explicit_camera.directory / "project";

@@ -677,6 +677,58 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
     CHECK(validate("flatten: true, flattenBounds: {x: 0, 'y': 0, width: 1, height: 1}") == "valid");
 }
 
+TEST_CASE("native project validation resolves sibling Stage outputs in each Room",
+          "[spatial][working-validation]")
+{
+    Copy project(kMinimalProject);
+    std::filesystem::create_directories(project.root / "records/stages");
+    const auto stage = [&](const std::string& id, std::string_view node, bool produces) {
+        write(project.root / "records/stages" / (id + ".yaml"),
+              "id: " + id + "\nlabel: " + id +
+                  "\ndata:\n  space: canvas-2d\n  nodes:\n"
+                  "    - {id: camera, camera: {projection: canvas-2d}}\n    - {id: node" +
+                  std::string(node) + "}\n" +
+                  (produces ? "  outputs:\n    - camera: {compositionInstances: [], terminal: "
+                              "[camera]}\n      target: {kind: surface, surface: feed}\n"
+                            : ""));
+    };
+    const auto validate = [&](std::string_view mounts) {
+        write(project.root / "records/rooms/unrelated.yaml",
+              "id: unrelated\nlabel: Unrelated\ndata:\n  displayName: Unrelated\n"
+              "  description: Sibling Stages.\n  stages: [" +
+                  std::string(mounts) + "]\n");
+        const auto result = noveltea::core::json_access::dump(
+            disk_validate(project.root, "project-validate",
+                          jsoncons::json::object({{"includeFontCoverageInputs", true},
+                                                  {"compactValidationResponse", true},
+                                                  {"finalizeSourceGenerationProof", true}})));
+        for (const auto* code : {"spatial.missing_surface_producer", "spatial.surface_cycle",
+                                 "either an image or a Stage Output"})
+            if (result.find(code) != std::string::npos)
+                return std::string(code);
+        return result.find("\"valid\":true") != std::string::npos ? std::string("valid") : result;
+    };
+    const std::string wall = "{slotId: view, stage: wall}";
+    const std::string source = "{surface: feed, mount: cam}";
+    const std::string masked =
+        ", visualColor: '#ffffff', compositing: {mask: {output: " + source + ", channel: r}}";
+    stage("street", ", visualColor: '#ff0000'", true);
+    for (const auto& consumer : {", visualOutput: " + source, masked}) {
+        CAPTURE(consumer);
+        stage("wall", consumer, false);
+        CHECK(validate(wall + ", {slotId: cam, stage: street}") == "valid");
+        CHECK(validate(wall + ", {slotId: other, stage: street}") ==
+              "spatial.missing_surface_producer");
+        CHECK(validate(wall) == "spatial.missing_surface_producer");
+    }
+    stage("wall", ", visualColor: '#ffffff', compositing: {mask: {channel: r}}", false);
+    CHECK(validate(wall) == "either an image or a Stage Output");
+    // Two cameras that show each other never settle.
+    stage("wall", ", visualOutput: " + source, true);
+    stage("street", ", visualOutput: {surface: feed, mount: view}", true);
+    CHECK(validate(wall + ", {slotId: cam, stage: street}") == "spatial.surface_cycle");
+}
+
 TEST_CASE("native project validation requires a blended Material under an artistic Blend Mode",
           "[stage][blend-mode]")
 {

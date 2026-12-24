@@ -2897,6 +2897,7 @@ FocusedPreviewPresenter::prepare_stage_state(
                           context.space,
                           {camera, instance},
                           {{{{}, {camera.id}}, core::ViewportOutput{}}}};
+        stage.preview_host = true;
         auto validated = core::validate_stage_definition(*definitions, stage);
         if (!validated)
             return Result::failure(std::move(validated).error());
@@ -3184,12 +3185,27 @@ FocusedPreviewPresenter::prepare_stage_state(
                : core::PresentationOwner{
                      core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)}};
     std::vector<core::StageMount> mounts;
-    for (const auto& mount : document.mounts)
-        mounts.push_back({{mount_owner, mount.slot}, mount.stage});
+    std::map<core::StageMountKey, core::Stage> context_stages;
+    for (const auto& mount : document.mounts) {
+        core::StageMount entry{{mount_owner, mount.slot}, mount.stage};
+        if (mount.context_slot) {
+            entry.declared = core::StageMountKey{mount_owner, *mount.context_slot};
+            // Siblings supply surfaces; their own viewports would cover the focused Stage.
+            if (!mounts.empty()) {
+                auto stage = document.definitions->stages.at(mount.stage);
+                for (auto& output : stage.outputs)
+                    if (auto* viewport = std::get_if<core::ViewportOutput>(&output.target))
+                        viewport->visible = viewport->admits_input = false;
+                context_stages.emplace(entry.key, std::move(stage));
+            }
+        }
+        mounts.push_back(std::move(entry));
+    }
     if (projected)
         state.occurrences = std::move(*projected);
     else {
-        auto occurrences = m_committed.occurrences.prepare(*document.definitions, mounts);
+        auto occurrences =
+            m_committed.occurrences.prepare(*document.definitions, mounts, context_stages);
         if (!occurrences)
             return Result::failure(std::move(occurrences).error());
         state.occurrences = std::move(occurrences).value();
@@ -3207,8 +3223,8 @@ FocusedPreviewPresenter::prepare_stage_state(
                     require_visual(visual->source, visual_alpha);
                     require_material(visual->material);
                 } else if (const auto* compositing = std::get_if<core::Compositing>(&attachment)) {
-                    if (compositing->mask)
-                        require_image(compositing->mask->image, false);
+                    if (compositing->mask && compositing->mask->image())
+                        require_image(*compositing->mask->image(), false);
                 } else if (const auto* mesh = std::get_if<core::Mesh>(&attachment)) {
                     if (mesh->texture)
                         require_image(*mesh->texture, visual_alpha);
@@ -4246,8 +4262,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                     } else {
                         const auto* stage = core::resolve_focused_stage_identity(*data.definitions,
                                                                                  request.record_id);
-                        if (!stage || data.mounts.size() != 1 ||
-                            data.mounts.front().stage != stage->id)
+                        if (!stage || data.mounts.empty() || data.mounts.front().stage != stage->id)
                             return invalid();
                         nodes = &stage->nodes;
                     }

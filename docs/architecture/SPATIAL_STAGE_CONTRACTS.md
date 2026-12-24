@@ -190,7 +190,8 @@ contrast, saturation, hue and tint controls only calculate this matrix; it is al
 
 ### Visual Mask
 
-`mask` hides artwork with one channel of an Image Asset. Only `image` is required.
+`mask` hides artwork with one channel of an Image Asset (`image`) or of a live [camera feed](#camera-feeds)
+(`output`). It needs exactly one of the two; everything else is optional.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -213,6 +214,8 @@ contrast, saturation, hue and tint controls only calculate this matrix; it is al
 - A custom fragment shader cannot be masked, with the same limits as the color matrix
   (`spatial.visual_mask_custom_fragment`). Mask a flattened parent instead.
 - The image is mandatory: a Stage does not appear until it is loaded, and never unmasked.
+- A live mask samples the surface as stored, so its RGB is premultiplied: half-transparent white gives 0.5
+  through `r`. `flipX` and `flipY` mirror the image inside the mask rectangle.
 - Direct drawables need no extra surface. Video alpha masks and Input Regions are independent.
 
 ### Blur
@@ -344,24 +347,43 @@ Codec: `engine/src/core/save_state_codec/presentation_codec.cpp`.
 ## Camera feeds
 
 An output with a `surface` target draws its camera into a named Render Surface instead of a viewport.
-Nodes of the same Stage mount show it with `visualOutput` (in place of `visual`) or `mesh.output` (in
-place of a texture or Material).
+Nodes show it with `visualOutput` (in place of `visual`) or `mesh.output` (in place of a texture or
+Material), or cut themselves out with `compositing.mask.output`.
 
 - **Size:** the output chooses it, never the consumer: a fixed `width` and `height`, or a `scale` of the
   mount viewport above 0 and up to 2 (default 1), rounded up. Each axis is at most 8,192 pixels and the
   image at most 16,777,216. Relative sizes are checked again on resize.
 - **Sharing:** every consumer samples the same completed image. `flipX`, `flipY` and a `sourceUv` crop
   belong to the consumer and use a top-left origin.
+- **Source mount:** without `mount`, the output belongs to the consumer's own Stage mount. `mount` names a
+  Stage Mount Slot of the same Room, Session or Scene, never a Stage. Surfaces inside a mounted
+  Composition's private Nodes have no address.
 - **Exclusions:** `exclude` lists Node addresses whose subtrees this output does not draw. Other outputs,
   saved visibility and picking are unaffected. Viewport outputs have no exclusions.
-- **Order:** `StageExpansion::output_order()` runs producers before their consumers, then viewports in
-  authored order. It is computed after exclusions and counts hidden Nodes. Missing or duplicate
+- **Order:** producers run before their consumers, then viewports in authored order. The order is computed
+  after exclusions, counts hidden Nodes and covers every mount in the snapshot. Missing or duplicate
   producers, self-feedback and longer cycles are errors (`spatial.surface_*`,
   `spatial.missing_surface_producer`, `spatial.duplicate_surface_producer`).
 - **Reuse:** `StageSurfaceLeases` keeps an image for its mount occurrence, surface and size. A resize,
   camera cut, remount or changed source needs a new image before publication.
 - **Input:** feeds are display-only. A consumer may have an ordinary Input Region, but a hit on it is never
   passed on to the feed's camera.
+
+### Sibling mounts
+
+`StageOccurrences` resolves `mount` for each presentation context, using the slot each Stage was declared in
+(`StageMount::declared`). A continuous Stage therefore keeps its identity while its feed follows the Room
+that mounts it. `StageSnapshot::surface_mounts` records the result, so each endpoint of a transition keeps
+its own producers until the outgoing revision retires.
+
+- `FeatureContractGraph` checks every Room, Room Archetype and the Session as a whole, so Project validation
+  and export reject missing siblings and cycles between mounts. Scene and Lua mounts are checked when they
+  are published. A rejected publication keeps the previous committed picture.
+- A mount whose own viewports are hidden still produces surfaces that others show.
+- Loading one Stage alone cannot resolve siblings. `StageSnapshot::missing_surfaces` lists them, and
+  `missing_surface_diagnostics()` turns them into errors. Only editing previews may show such a snapshot:
+  a missing feed draws a placeholder color, and content with a missing mask is replaced by a translucent
+  one. See [Focused previews](../editor/preview/FOCUSED_PREVIEWS.md).
 
 ## Layout surfaces
 

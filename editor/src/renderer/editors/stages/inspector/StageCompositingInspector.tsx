@@ -15,6 +15,7 @@ import { ScrubNumberField } from './ScrubNumberField';
 import { StageColorMatrixField } from './StageColorMatrixField';
 import { StageRectFields } from './StageRectFields';
 import { StageVisualMaskField } from './StageVisualMaskField';
+import type { SiblingOutput } from '../stage-room-contexts';
 
 type CompositingData = NonNullable<StageNodeData['compositing']>;
 
@@ -23,6 +24,8 @@ export interface StageCompositingInspectorProps {
   space: string | undefined;
   project: AuthoringProject | null | undefined;
   compositing: CompositingData;
+  surfaces?: readonly string[];
+  siblings?: readonly SiblingOutput[];
   disabled: boolean;
   onCommit: (next: CompositingData) => Promise<boolean>;
 }
@@ -32,6 +35,8 @@ export function StageCompositingInspector({
   space,
   project,
   compositing,
+  surfaces = [],
+  siblings = [],
   disabled,
   onCommit,
 }: StageCompositingInspectorProps) {
@@ -110,6 +115,8 @@ export function StageCompositingInspector({
             node={node}
             project={project}
             value={compositing.mask}
+            surfaces={surfaces}
+            siblings={siblings}
             disabled={outputDisabled}
             onCommit={(mask) => {
               const { mask: _old, ...rest } = compositing;

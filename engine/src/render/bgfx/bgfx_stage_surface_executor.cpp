@@ -92,6 +92,13 @@ StageSurfaceExecutor::lease_stage_surface(RenderSurfaceExtent extent, bool with_
 }
 
 namespace {
+template<class Command>
+std::array<std::optional<RenderSurface>, 2> sampled_surfaces(const Command& command)
+{
+    return {command.surface_source,
+            command.visual_mask ? command.visual_mask->surface : std::nullopt};
+}
+
 bool is_shadow(const StageSurfacePass& pass)
 {
     return std::holds_alternative<ShadowDepthBatch>(pass.content);
@@ -201,10 +208,10 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
         RenderPassDeclaration declaration{target, {}, 0, 0};
         const auto collect = [&](const auto& commands) {
             for (const auto& command : commands)
-                if (command.surface_source &&
-                    std::ranges::find(declaration.inputs, *command.surface_source) ==
-                        declaration.inputs.end())
-                    declaration.inputs.push_back(*command.surface_source);
+                for (const auto& input : sampled_surfaces(command))
+                    if (input &&
+                        std::ranges::find(declaration.inputs, *input) == declaration.inputs.end())
+                        declaration.inputs.push_back(*input);
         };
         if (const auto* batch = std::get_if<QuadBatch>(&pass.content))
             collect(batch->commands());
@@ -450,7 +457,8 @@ StageSurfaceExecutor::validate_stage_surface_passes(std::span<const StageSurface
             if (material && !m_geometry.accepts_fragment_effects(*material, world))
                 rejected = command.color_matrix ? &color_matrix_custom_fragment
                                                 : &visual_mask_custom_fragment;
-            else if (command.visual_mask && !command.visual_mask->texture.valid())
+            else if (command.visual_mask && !command.visual_mask->texture.valid() &&
+                     !command.visual_mask->surface)
                 rejected = &visual_mask_missing;
             else if (command.visual_mask && !GeometrySubmission::supports_visual_mask())
                 rejected = &visual_mask_sampler_limit;
@@ -1251,10 +1259,10 @@ void StageSurfaceExecutor::submit_editor_masks(
         m_editor_masks.push_back({pass.target->surface, mask.value(), pass.target->extent, false});
         RenderPassDeclaration declaration{mask.value(), {}, view, view};
         for (const auto& command : world->commands)
-            if (command.surface_source &&
-                std::ranges::find(declaration.inputs, *command.surface_source) ==
-                    declaration.inputs.end())
-                declaration.inputs.push_back(*command.surface_source);
+            for (const auto& input : sampled_surfaces(command))
+                if (input &&
+                    std::ranges::find(declaration.inputs, *input) == declaration.inputs.end())
+                    declaration.inputs.push_back(*input);
         if (!m_render_host->declare_passes(std::span{&declaration, 1}) ||
             !m_render_host->pass(view).set_target(mask.value()))
             continue;

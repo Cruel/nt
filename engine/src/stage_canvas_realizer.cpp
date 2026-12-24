@@ -72,10 +72,10 @@ core::Result<void, core::Diagnostics> prepare_visual_masks(RealizedStageOutput& 
     using Result = core::Result<void, core::Diagnostics>;
     for (const auto& node : stage.nodes) {
         const auto* mask = core::stage_visual_mask(node.attachments);
-        if (!mask)
+        if (!mask || !mask->image())
             continue;
         // The Engine2D request keeps stored bytes: a mask is linear data, never sRGB color.
-        auto image = resources.resolve(mask->image, std::nullopt,
+        auto image = resources.resolve(*mask->image(), std::nullopt,
                                        "stage/mask/" + std::to_string(node.occurrence.number()));
         if (!image)
             return Result::failure(std::move(image).error());
@@ -97,6 +97,14 @@ static VisualMaskDraw visual_mask_draw(const RealizedStageOutput& output,
                         .invert = mask.invert,
                         .cutoff = mask.cutoff,
                         .feather = mask.feather};
+    if (const auto* source = mask.surface()) {
+        if (const auto* lease = find_stage_surface(output, *source, output))
+            draw.surface = (*lease)->surface;
+        const auto uv = core::reflect_surface_uv(*source, {0, 0, 1, 1});
+        draw.u = {draw.u[0] * uv.width, draw.u[1] * uv.width, draw.u[2] * uv.width + uv.x};
+        draw.v = {draw.v[0] * uv.height, draw.v[1] * uv.height, draw.v[2] * uv.height + uv.y};
+        return draw;
+    }
     if (const auto found = output.visual_masks.find(node);
         found != output.visual_masks.end() && found->second.texture) {
         draw.texture = Texture{found->second.texture->handle};
@@ -106,8 +114,9 @@ static VisualMaskDraw visual_mask_draw(const RealizedStageOutput& output,
     return draw;
 }
 
-VisualMaskDraw canvas_visual_mask(const RealizedStageOutput& output, core::StageOccurrenceId node,
-                                  const core::VisualMask& mask, Rect bounds, Rect fit)
+static VisualMaskDraw canvas_visual_mask(const RealizedStageOutput& output,
+                                         core::StageOccurrenceId node, const core::VisualMask& mask,
+                                         Rect bounds, Rect fit)
 {
     const bool local = mask.coordinates == stage_node_registry::VisualMaskCoordinates::local;
     const Vec2 size = local ? Vec2{bounds.width, bounds.height}
@@ -122,8 +131,9 @@ VisualMaskDraw canvas_visual_mask(const RealizedStageOutput& output, core::Stage
     return visual_mask_draw(output, node, mask, rows);
 }
 
-VisualMaskDraw world_visual_mask(const RealizedStageOutput& output, core::StageOccurrenceId node,
-                                 const core::VisualMask& mask, const core::WorldPrimitive& shape)
+static VisualMaskDraw world_visual_mask(const RealizedStageOutput& output,
+                                        core::StageOccurrenceId node, const core::VisualMask& mask,
+                                        const core::WorldPrimitive& shape)
 {
     Rect bounds;
     if (const auto* rect = std::get_if<Rect>(&shape))
@@ -146,6 +156,50 @@ VisualMaskDraw world_visual_mask(const RealizedStageOutput& output, core::StageO
     auto draw = visual_mask_draw(output, node, mask, rows);
     draw.from_position = local;
     return draw;
+}
+
+// Without its mask a draw must not show, so authoring previews see a flat stand-in instead.
+static bool missing_mask(const RealizedStageOutput& output, const core::VisualMask& mask)
+{
+    return mask.surface() && !find_stage_surface(output, *mask.surface(), output);
+}
+
+void mask_canvas_draw(QuadCommand& command, const RealizedStageOutput& output,
+                      core::StageOccurrenceId node, const core::VisualMask& mask, Rect bounds,
+                      Rect fit)
+{
+    if (!missing_mask(output, mask)) {
+        command.visual_mask = canvas_visual_mask(output, node, mask, bounds, fit);
+        return;
+    }
+    QuadCommand placeholder;
+    placeholder.rect = command.rect;
+    placeholder.depth = command.depth;
+    placeholder.layer = command.layer;
+    placeholder.rotation_degrees = command.rotation_degrees;
+    placeholder.rotation_origin = command.rotation_origin;
+    placeholder.affine_corners = command.affine_corners;
+    placeholder.clip = command.clip;
+    placeholder.color = missing_mask_color;
+    command = std::move(placeholder);
+}
+
+void mask_world_draw(WorldMeshCommand& command, const RealizedStageOutput& output,
+                     core::StageOccurrenceId node, const core::VisualMask& mask,
+                     const core::WorldPrimitive& shape)
+{
+    if (!missing_mask(output, mask)) {
+        command.visual_mask = world_visual_mask(output, node, mask, shape);
+        return;
+    }
+    command.material_binding.reset();
+    command.surface_source.reset();
+    command.color_matrix.reset();
+    command.texture = {};
+    command.color = missing_mask_color;
+    command.blend_mode = stage_node_registry::default_blend_mode;
+    command.transparent = true;
+    command.shadows = {};
 }
 
 core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realized,
@@ -215,9 +269,8 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
             composite.blend_mode = core::stage_blend_mode(node.attachments);
             composite.color_matrix = core::stage_color_matrix(node.attachments);
             if (const auto* mask = core::stage_visual_mask(node.attachments))
-                composite.visual_mask =
-                    canvas_visual_mask(realized, node.occurrence, *mask,
-                                       node.flatten_bounds.value_or(realized.geometry.viewport));
+                mask_canvas_draw(composite, realized, node.occurrence, *mask,
+                                 node.flatten_bounds.value_or(realized.geometry.viewport));
             if (node.grid_mesh)
                 composite.grid = GridSize{node.grid_mesh->columns, node.grid_mesh->rows};
             RealizedStageOutput::Group entry{
@@ -452,9 +505,8 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTe
                                      sample_media, motion, readback);
         bind_stage_surface(command, draw.visual.surface, output);
         if (draw.visual_mask)
-            command.visual_mask =
-                canvas_visual_mask(output, draw.node, *draw.visual_mask, draw.visual.bounds,
-                                   sprite.resource.video_content_rect.value_or(Rect{0, 0, 1, 1}));
+            mask_canvas_draw(command, output, draw.node, *draw.visual_mask, draw.visual.bounds,
+                             sprite.resource.video_content_rect.value_or(Rect{0, 0, 1, 1}));
         output.input_transforms_sampled |= output.geometry.admits_input && command.affine_corners &&
                                            *command.affine_corners != draw.corners;
         output.batch.draw(std::move(command));

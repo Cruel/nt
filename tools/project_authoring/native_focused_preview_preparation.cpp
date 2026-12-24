@@ -2204,6 +2204,40 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                               {"kind", "lua"}}),
                 Limits{}.max_source_bytes);
         }
+        Json focused_mounts =
+            Json::array({Json::object({{"slotId", local_id}, {"stageId", local_id}})});
+        if (options.room_context) {
+            const auto& context = *options.room_context;
+            const Json* declared = nullptr;
+            if (!snapshot.inline_stage_origin && spatial.contains("roomStageMounts") &&
+                spatial.at("roomStageMounts").contains(context.room))
+                declared = &spatial.at("roomStageMounts").at(context.room);
+            bool found = false;
+            if (declared)
+                for (const auto& mount : declared->array_range()) {
+                    const auto slot = mount.at("slotId").as<std::string>();
+                    auto stage = mount.at("stage").at("id").as<std::string>();
+                    if (slot == context.slot) {
+                        found = stage == options.id;
+                        focused_mounts[0]["contextSlotId"] = slot;
+                        continue;
+                    }
+                    // A Room-owned inline Stage takes a plain ID in this detached document.
+                    if (stage.starts_with("room:"))
+                        for (auto& entry : spatial.at("stages").array_range())
+                            if (entry.at("id") == stage) {
+                                stage = "context-" + slot;
+                                entry["id"] = stage;
+                                break;
+                            }
+                    focused_mounts.push_back(Json::object({{"slotId", "context-" + slot},
+                                                           {"stageId", stage},
+                                                           {"contextSlotId", slot}}));
+                }
+            if (!found)
+                throw Failure(4, "The selected Room does not mount this Stage in slot " +
+                                     context.slot + ".");
+        }
         if (spatial.contains("stages")) {
             auto& stages = spatial.at("stages");
             for (auto it = stages.array_range().begin(); it != stages.array_range().end();) {
@@ -2222,7 +2256,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                                                 : Json(Json::array()))},
              {"motionTracks", (spatial.contains("motionTracks") ? spatial.at("motionTracks")
                                                                 : Json(Json::array()))},
-             {"mounts", Json::array({Json::object({{"slotId", local_id}, {"stageId", local_id}})})},
+             {"mounts", std::move(focused_mounts)},
              {"animations", resources.at("animations")},
              {"layouts", std::move(layout_documents)},
              {"shaderMaterials", materials},
@@ -2578,9 +2612,12 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                      custom_shadow_vertex_materials(effective_materials)));
         std::set<std::string> focused_asset_ids;
         if (!standalone_layout && !room) {
-            const std::array<core::FeatureDependency, 1> roots{
+            std::vector<core::FeatureDependency> roots{
                 composition ? core::FeatureDependency{checked_id<core::CompositionId>(options.id)}
                             : core::FeatureDependency{focused_stage_id.value()}};
+            if (options.room_context)
+                for (std::size_t i = 1; i < typed.value().mounts.size(); ++i)
+                    roots.emplace_back(typed.value().mounts[i].stage);
             const auto closure = graph.value().runtime_demand(roots);
             if (!closure)
                 throw Failure(4, diagnostic_message(closure.error()));
@@ -3214,6 +3251,13 @@ jsoncons::json prepare_editor_focused_working(std::string_view request_text,
             if (options.subject != "stage")
                 throw Failure(4, "Hotspot Focus is only supported for Stage previews.");
             options.hotspot_focus = object(inputs, "hotspotFocus");
+        }
+        if (inputs.contains("roomContext")) {
+            const auto& context = object(inputs, "roomContext");
+            if (options.subject != "stage" || context.size() != 2)
+                throw Failure(4, "Room context is only supported for Stage previews.");
+            options.room_context =
+                FocusedStageOptions::RoomContext{string(context, "room"), string(context, "slot")};
         }
         if (inputs.contains("modelAudition")) {
             if (options.subject != "stage" && options.subject != "composition")

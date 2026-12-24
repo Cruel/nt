@@ -109,6 +109,11 @@ struct RealizedStageOutput {
     RenderSurfaceLease surface = nullptr;
     // Producers that come before this output. Transition samples rebind from these.
     StageSurfaceLeases stage_surfaces = {};
+    // Sibling slots as this output's own snapshot resolved them.
+    std::map<std::pair<core::StageMountKey, core::StageMountSlotId>, core::StageMountKey>
+        surface_mounts = {};
+    // Samples Stage surfaces, so it must be drawn after their views.
+    bool samples_surfaces = false;
     // Resident mask images of every masked Node, including hidden ones.
     std::map<core::StageOccurrenceId, PreparedSpriteVisual> visual_masks = {};
     bool input_transforms_sampled = false;
@@ -293,7 +298,7 @@ struct RealizedStageFrame {
 // Direct Canvas uses ordinary quads, not a separately promoted render surface.
 [[nodiscard]] inline bool direct_canvas_output(const RealizedStageOutput& output) noexcept
 {
-    return !output.world && !output.surface && output.groups.empty();
+    return !output.world && !output.surface && output.groups.empty() && !output.samples_surfaces;
 }
 
 struct DirectCanvasDemand {

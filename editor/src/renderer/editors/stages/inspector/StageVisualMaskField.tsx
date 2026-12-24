@@ -9,7 +9,9 @@ import {
   visualMaskNeedsBounds,
   visualMaskRules,
 } from '../../../../shared/project-schema/stage-node-attachments';
+import type { SiblingOutput } from '../stage-room-contexts';
 import { ScrubNumberField } from './ScrubNumberField';
+import { StageSurfaceSourceFields } from './StageSurfaceSourceFields';
 
 type MaskData = NonNullable<NonNullable<StageNodeData['compositing']>['mask']>;
 
@@ -21,12 +23,16 @@ export function StageVisualMaskField({
   node,
   project,
   value,
+  surfaces,
+  siblings,
   disabled,
   onCommit,
 }: {
   node: StageNodeData;
   project: AuthoringProject | null | undefined;
   value: MaskData | undefined;
+  surfaces: readonly string[];
+  siblings: readonly SiblingOutput[];
   disabled: boolean;
   onCommit: (next: MaskData | undefined) => Promise<unknown>;
 }) {
@@ -43,6 +49,8 @@ export function StageVisualMaskField({
   const threshold = (value?.coverage ?? visualMaskRules.defaultCoverage) === 'threshold';
   const offset = value?.offset ?? [0, 0];
   const scale = value?.scale ?? [1, 1];
+  // The image and the live output replace each other; every other setting stays.
+  const { image: _image, output: _output, ...settings } = value ?? {};
   const patch = (next: Partial<MaskData>) => (value ? onCommit({ ...value, ...next }) : undefined);
 
   const number = (
@@ -108,12 +116,12 @@ export function StageVisualMaskField({
       </div>
       <select
         aria-label={t('stageInspector.compositing.mask.image')}
-        value={value?.image.$ref.id ?? ''}
+        value={value?.image?.$ref.id ?? ''}
         disabled={disabled || (!allowed && !value)}
         onChange={(event) => {
           const id = event.currentTarget.value;
           void onCommit(
-            id ? { ...value, image: { $ref: { collection: 'assets', id } } } : undefined,
+            id ? { ...settings, image: { $ref: { collection: 'assets', id } } } : undefined,
           );
         }}
         className={selectClass}
@@ -125,6 +133,16 @@ export function StageVisualMaskField({
           </option>
         ))}
       </select>
+      {value?.output || (allowed && surfaces.length + siblings.length > 0) ? (
+        <StageSurfaceSourceFields
+          allowNone
+          value={value?.output}
+          surfaces={surfaces}
+          siblings={siblings}
+          disabled={disabled}
+          onChange={(output) => void onCommit(output ? { ...settings, output } : undefined)}
+        />
+      ) : null}
       {allowed ? null : (
         <p className="text-[11px] text-muted-foreground">
           {t('stageInspector.compositing.mask.requiresTransparentMesh')}

@@ -1435,6 +1435,9 @@ class Validator {
                         node.at("compositing").contains("mask") &&
                         node.at("compositing").at("mask").is_object()) {
                         const auto& mask = node.at("compositing").at("mask");
+                        if (mask.contains("image") == mask.contains("output"))
+                            issue(errors, location + "/compositing/mask", "semantic." + id,
+                                  "A Visual Mask uses either an image or a Stage Output.");
                         if (counts[static_cast<unsigned>(A::flatten)] &&
                             !node.contains("flattenBounds") && mask.contains("coordinates") &&
                             mask.at("coordinates") == "local")

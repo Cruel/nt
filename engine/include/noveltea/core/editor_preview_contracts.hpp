@@ -621,7 +621,10 @@ struct TypedEditorStagePreviewDocument {
     struct Mount {
         StageMountSlotId slot;
         StageId stage;
+        // The Room slot this mount stands in for. Sibling surface references use it.
+        std::optional<StageMountSlotId> context_slot = std::nullopt;
     };
+    // The first is focused. Any others only supply surfaces to it.
     std::vector<Mount> mounts;
     // A detached inline Stage has exactly one Room-owned mount.
     std::optional<RoomId> inline_stage_room;

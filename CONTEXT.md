@@ -371,7 +371,7 @@ A non-seekable, disposable continuous presentation filter (such as pointer paral
 A spatial hit-test and optional shader-highlight geometry attachment on a Stage Node—using 2D shapes or configurable masks (with hit tolerance), 3D primitive meshes, or 3D volumes—that resolves ray or 2D pointer intersections into a structured hit result (Stage Node, Input Region, local and world intersection positions, 3D ray distance, and optional UV coordinates and surface normal) for semantic VN targets, world-projected Layouts, or scripted controllers.
 
 **Stage Output**:
-A view of a Stage through one of its Cameras, directed to a viewport or a Render Surface. Several Stage Outputs can show the same Stage from different viewpoints, and Nodes of that Stage can show a Render Surface output as a camera feed.
+A view of a Stage through one of its Cameras, directed to a viewport or a Render Surface. Several Stage Outputs can show the same Stage from different viewpoints, and Nodes of that Stage, or of a sibling mount in the same Room, Session or Scene, can show a Render Surface output as a camera feed.
 
 **Render Surface**:
 A pooled offscreen rendering target owned by the graphics host that may receive a Stage camera output, flattened Stage Node subtree, or world-projected Layout and be sampled as a Material texture input under validated acyclic producer-before-consumer scheduling.
@@ -380,7 +380,7 @@ A pooled offscreen rendering target owned by the graphics host that may receive 
 An optional Stage Node attachment that controls how a drawable or flattened subtree combines with its backdrop. It can also limit the visible area of a node's children.
 
 **Visual Mask**:
-A field of coverage values that controls how much of a drawable or flattened subtree is visible. It is independent of the source picture's own transparency and the hit geometry of an Input Region.
+A field of coverage values, read from an image or a live Stage Output, that controls how much of a drawable or flattened subtree is visible. It is independent of the source picture's own transparency and the hit geometry of an Input Region.
 
 **Grid Deformation**:
 A visual change to the shape of subdivided artwork or a plane, controlled by a Stage Node's Deformation attachment. The underlying Input Region retains its undeformed shape.

@@ -5,6 +5,8 @@ import {
   stagePreviewInputsSchema,
 } from '../../shared/focused-preview-contracts';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
+import type { StageData } from '../../shared/project-schema/authoring-spatial';
 import {
   nativeFocusedWitness,
   prepareDetachedFocusedFixture,
@@ -43,6 +45,66 @@ describe.skipIf(!nativeFocusedWitness)('native focused Stage preview', () => {
     expect(first.data).not.toHaveProperty('mounts');
     expect(project.stages).toEqual({});
     expect(project.compositions.panel.data.inputs?.offset.default).toEqual([1, 2]);
+  });
+  it('mounts the siblings of the chosen Room beside the focused Stage', () => {
+    const project = createAuthoringProject();
+    const camera = { id: 'camera', camera: { projection: 'canvas-2d' as const } };
+    const selector = { compositionInstances: [], terminal: ['camera'] };
+    const stage = (id: string, data: Partial<StageData>) => {
+      project.stages[id] = {
+        id,
+        label: id,
+        data: { kind: 'stage', space: 'canvas-2d', nodes: [camera], ...data },
+      };
+    };
+    stage('wall', {
+      nodes: [
+        camera,
+        {
+          id: 'screen',
+          visualOutput: { surface: 'image', mount: 'cam' },
+          compositing: { mask: { output: { surface: 'image', mount: 'cam', flipX: true } } },
+        },
+      ],
+    });
+    for (const id of ['street', 'garden'])
+      stage(id, { outputs: [{ camera: selector, target: { kind: 'surface', surface: 'image' } }] });
+    const mount = (slotId: string, id: string) => ({
+      slotId,
+      stage: { $ref: { collection: 'stages' as const, id } },
+    });
+    for (const [id, feed] of [
+      ['hall', 'street'],
+      ['office', 'garden'],
+    ])
+      project.rooms[id] = {
+        id,
+        label: id,
+        data: { ...defaultRoomData(id), stages: [mount('view', 'wall'), mount('cam', feed)] },
+      };
+    const build = (roomContext?: { room: string; slot: string }) =>
+      prepareDetachedFocusedFixture(
+        project,
+        'stage',
+        'wall',
+        stagePreviewInputsSchema.parse({
+          displayPreference: DEFAULT_PREVIEW_DISPLAY_PREFERENCE,
+          roomContext,
+        }),
+      ).data as { mounts: unknown[] };
+    const alone = build();
+    expect(alone.mounts).toHaveLength(1);
+    for (const [room, feed] of [
+      ['hall', 'street'],
+      ['office', 'garden'],
+    ]) {
+      const data = build({ room, slot: 'view' });
+      expect(data.mounts).toEqual([
+        expect.objectContaining({ stageId: 'wall', contextSlotId: 'view' }),
+        { slotId: 'context-cam', stageId: feed, contextSlotId: 'cam' },
+      ]);
+    }
+    expect(() => build({ room: 'hall', slot: 'cam' })).toThrow(/does not mount this Stage/);
   });
   it('lowers authored Stage and only reachable Composition definitions', async () => {
     const project = createAuthoringProject();

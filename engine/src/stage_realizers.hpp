@@ -87,16 +87,38 @@ inline const core::StageOutputSnapshot* output_definition(const core::StageSnaps
     });
     return found == snapshot.outputs.end() ? nullptr : &*found;
 }
+// Null when the producer's mount is absent from the snapshot that `mounts` was resolved in.
+inline const RenderSurfaceLease* find_stage_surface(const RealizedStageOutput& output,
+                                                    const core::StageSurfaceSource& source,
+                                                    const RealizedStageOutput& mounts)
+{
+    auto mount = mounts.geometry.stage;
+    if (source.mount) {
+        const auto sibling = mounts.surface_mounts.find({mount, *source.mount});
+        if (sibling == mounts.surface_mounts.end())
+            return nullptr;
+        mount = sibling->second;
+    }
+    const auto lease = output.stage_surfaces.find({mount, source.surface});
+    return lease == output.stage_surfaces.end() ? nullptr : &lease->second;
+}
+// Stands in for a surface whose producer is not mounted. Only authoring previews admit one.
+inline constexpr Color missing_surface_color{0.36f, 0.2f, 0.46f, 1};
+inline constexpr Color missing_mask_color{0.36f, 0.2f, 0.46f, 0.35f};
 template<class Command>
 void bind_stage_surface(Command& command, const std::optional<core::StageSurfaceSource>& source,
                         const RealizedStageOutput& output)
 {
     if (!source)
         return;
-    const auto lease = output.stage_surfaces.find({output.geometry.stage, source->surface});
-    if (lease == output.stage_surfaces.end())
+    const auto* lease = find_stage_surface(output, *source, output);
+    if (!lease) {
+        command.texture = {};
+        command.color = {missing_surface_color.r, missing_surface_color.g, missing_surface_color.b,
+                         command.color.a};
         return;
-    command.surface_source = lease->second->surface;
+    }
+    command.surface_source = (*lease)->surface;
     command.uv = core::reflect_surface_uv(*source, command.uv);
 }
 
@@ -104,14 +126,12 @@ void bind_stage_surface(Command& command, const std::optional<core::StageSurface
 prepare_visual_masks(RealizedStageOutput& output, const core::MountedStage& stage,
                      SpriteResourceResolver& resources);
 // `bounds` is the Node-local base rectangle and `fit` the part of it that the artwork covers.
-[[nodiscard]] VisualMaskDraw canvas_visual_mask(const RealizedStageOutput& output,
-                                                core::StageOccurrenceId node,
-                                                const core::VisualMask& mask, Rect bounds,
-                                                Rect fit = {0, 0, 1, 1});
-[[nodiscard]] VisualMaskDraw world_visual_mask(const RealizedStageOutput& output,
-                                               core::StageOccurrenceId node,
-                                               const core::VisualMask& mask,
-                                               const core::WorldPrimitive& shape);
+void mask_canvas_draw(QuadCommand& command, const RealizedStageOutput& output,
+                      core::StageOccurrenceId node, const core::VisualMask& mask, Rect bounds,
+                      Rect fit = {0, 0, 1, 1});
+void mask_world_draw(WorldMeshCommand& command, const RealizedStageOutput& output,
+                     core::StageOccurrenceId node, const core::VisualMask& mask,
+                     const core::WorldPrimitive& shape);
 
 const assets::TextureAsset* displayed_texture(const StageSpriteResource& sprite);
 Color multiply_color(Color a, Color b);
