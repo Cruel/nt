@@ -951,8 +951,10 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             if (slot.source_ownership != "renderer")
                 continue;
             const auto* assignment = find_texture_assignment(material, slot.name);
-            if ((assignment && (!assignment->source.empty() ||
-                                assignment->filtering != MaterialTextureSampler::ClampNearest ||
+            const auto filtering = has_single_policy(slot.filter_policy, "linear")
+                                       ? MaterialTextureSampler::ClampLinear
+                                       : MaterialTextureSampler::ClampNearest;
+            if ((assignment && (!assignment->source.empty() || assignment->filtering != filtering ||
                                 assignment->inherit_filter)) ||
                 std::ranges::any_of(inputs.occurrence_texture_overrides,
                                     [&](const auto& entry) { return entry.name == slot.name; }))

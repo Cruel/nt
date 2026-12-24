@@ -1483,7 +1483,8 @@ reflect_shader_binary(const std::filesystem::path& path)
     // `<name>Sampler`, `<name>Texture`, and the original sampled-image name. The two
     // companions are backend implementation details, while the original record uses
     // an array count of zero for a non-array sampler. Normalize that backend encoding
-    // to the logical shader interface shared by the other renderer variants.
+    // to the logical shader interface shared by the other renderer variants. A declared but
+    // unused sampler leaves only the two companions, which other renderers drop entirely.
     std::vector<std::string> sampled_images;
     for (auto& input : reflected.inputs) {
         if (input.kind != ShaderReflectedInputKind::SampledImage)
@@ -1491,6 +1492,20 @@ reflect_shader_binary(const std::filesystem::path& path)
         if (input.array_size == 0)
             input.array_size = 1;
         sampled_images.push_back(input.name);
+    }
+    const auto companion = [&](std::string name) {
+        return std::ranges::any_of(reflected.inputs, [&](const auto& input) {
+            return input.kind == ShaderReflectedInputKind::Uniform && input.type == "unknown" &&
+                   input.name == name;
+        });
+    };
+    for (const auto& input : reflected.inputs) {
+        constexpr std::string_view suffix = "Sampler";
+        if (!input.name.ends_with(suffix) || !companion(input.name))
+            continue;
+        auto logical_name = input.name.substr(0, input.name.size() - suffix.size());
+        if (companion(logical_name + "Texture"))
+            sampled_images.push_back(std::move(logical_name));
     }
     reflected.inputs.erase(
         std::remove_if(

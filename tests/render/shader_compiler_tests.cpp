@@ -457,7 +457,19 @@ void main()
                                   [](const auto& input) { return input.name == "u_skinParams"; }));
     }
 
+    // The lighting header declares samplers that this fragment never reads.
     request.fragment_source = "project:/shaders/custom.fs.sc";
+    write_text(options.project_root / "shaders/custom.fs.sc",
+               R"sc($input v_texcoord0, v_color0, v_worldPos, v_worldNormal, v_worldTangent
+#include "bgfx_shader.sh"
+#include "world/noveltea_3d_lighting.sc"
+void main() { gl_FragColor = noveltea_3d_output(v_color0.rgb, v_color0.a); }
+)sc");
+    const auto unused = compiler.compile_source_program(request, options);
+    for (const auto& diagnostic : unused.diagnostics)
+        INFO(diagnostic.message);
+    CHECK(unused.success());
+
     options.variants = noveltea::shader_compile_variants_from_names({"glsl-330"});
     for (const auto stage : {5, 12, 15}) {
         write_text(options.project_root / "shaders/custom.fs.sc",

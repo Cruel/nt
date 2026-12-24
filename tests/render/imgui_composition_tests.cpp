@@ -3699,6 +3699,14 @@ void bind_blend_pbr(DebugCompositionFixture& fixture, noveltea::ShaderMaterialPr
     material.role = ShaderRole::Engine3D;
     material.shader = shader.id;
     material.alpha_mode = MaterialAlphaMode::Blend;
+    // Compiled Materials repeat the contract filter of every renderer-owned sampler.
+    material.textures = {{.sampler = "s_visualMask", .source = {}},
+                         {.sampler = "s_shadowMap0",
+                          .source = {},
+                          .filtering = MaterialTextureSampler::ClampNearest},
+                         {.sampler = "s_skinMatrices",
+                          .source = {},
+                          .filtering = MaterialTextureSampler::ClampNearest}};
     materials.shaders.push_back(std::move(shader));
     materials.materials.push_back(std::move(material));
     fixture.renderer.set_shader_material_project(&materials);
