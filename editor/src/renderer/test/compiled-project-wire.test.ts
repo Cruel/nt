@@ -2429,8 +2429,9 @@ nativeIt('round-trips group bounds, child clips and Color Matrices in the Save C
   expect(contract({ compositing: { mask: { ...mask, ...defaults } } })).toBe(masked);
   expect(contract({ compositing: { mask: { ...mask, cutoff: 0 } } })).not.toBe(masked);
 
-  const plain = contract({});
-  const sway = (fields: object) => contract({ deformation: { kind: 'sway', ...fields } });
+  const grid = { gridMesh: { columns: 4, rows: 4 }, flattenBounds: rect };
+  const plain = contract(grid);
+  const sway = (fields: object) => contract({ ...grid, deformation: { kind: 'sway', ...fields } });
   const still = {
     direction: [1, 0],
     amplitude: 0,
