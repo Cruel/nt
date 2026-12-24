@@ -2840,6 +2840,12 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         if (!desired_lights)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(
                 std::move(desired_lights).error());
+        auto desired_parameters =
+            candidate.value_if()->bind_desired_parameters(state.stage_parameter_state());
+        if (!desired_parameters)
+            return Result<PresentationLoweringDraft, Diagnostics>::failure(
+                std::move(desired_parameters).error());
+        candidate.value_if()->bind_blur_reservations(state.stage_blur_reservations());
         if (!desired_motion)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(
                 std::move(desired_motion).error());

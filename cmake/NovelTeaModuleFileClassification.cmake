@@ -126,6 +126,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/spatial_region_coverage.cpp
     engine/src/core/spatial_region_coverage_internal.hpp
     engine/src/core/spatial_stage.cpp
+    engine/src/core/stage_parameter.cpp
     engine/src/core/stage_motion_evaluation.cpp
     engine/src/core/canvas_frames.cpp
     engine/src/core/canvas_frames.hpp

@@ -8273,6 +8273,17 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/scenes/*/data/events/*/params/wet',
   '/scenes/*/data/events/*/params/width',
   '/scenes/*/data/events/*/patch/color',
+  '/scenes/*/data/events/*/patch/compositing.blurRadius',
+  '/scenes/*/data/events/*/patch/compositing.mask.cutoff',
+  '/scenes/*/data/events/*/patch/compositing.mask.feather',
+  '/scenes/*/data/events/*/patch/compositing.mask.offset/*',
+  '/scenes/*/data/events/*/patch/compositing.mask.rotation',
+  '/scenes/*/data/events/*/patch/compositing.mask.scale/*',
+  '/scenes/*/data/events/*/patch/deformation.sway.amplitude',
+  '/scenes/*/data/events/*/patch/deformation.sway.anchor/*',
+  '/scenes/*/data/events/*/patch/deformation.sway.direction/*',
+  '/scenes/*/data/events/*/patch/deformation.sway.frequency',
+  '/scenes/*/data/events/*/patch/deformation.sway.phase',
   '/scenes/*/data/events/*/patch/enabled',
   '/scenes/*/data/events/*/patch/groundColor',
   '/scenes/*/data/events/*/patch/innerConeAngleDeg',
@@ -10806,27 +10817,27 @@ export const GRAPH_FIELD_EFFECT_CODES =
   'ooooooononsoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'ooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooosssssssssovsnnnoonoooooooooooooooooooooooooooo' +
-  'oonooonnnnnoyopnnnonooooooovsooooooooooooooonyonnnooonoooooooooooooooooooooooonnnnnnnnnnnnnnnoooooooooonnnnooooonnoooooo' +
-  'noooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooonnoooooonoooo' +
-  'onnnooooooooooooonnoooooooooonnnnnooooooooonnsnnnnooooooooooonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnoooooooooooooooooooooo' +
-  'oooooooooooooooonnnnnnoooonnonooonoooooooooonnnnnnoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooonooonnnnnoyopnnnonooooooovsooooooooooooooonyonnnooonoooooooooooooooooooooooonnnnnnnnnnnnnnnoooooooooonnnnoo' +
+  'ooonnoooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooonn' +
+  'oooooonooooonnnooooooooooooonnoooooooooonnnnnooooooooonnsnnnnooooooooooonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnooooooooooo' +
+  'ooooooooooooooooooooooooooonnnnnnoooonnonooonoooooooooonnnnnnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooony' +
-  'noonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnononnnnnnnnnnnnnnnnnnnnnnn' +
-  'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnnnnnoooooooooonooonnooooooooononnnnnnnnnnnnnnnnnnno' +
-  'oooooooooonnnnnyonnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooonnonnnoyonnsssssssssovsnnssssssssnoooooooooooooooooooooooonooooooooooooooooooooooooooooooooo' +
-  'ooooosooooooooooooonooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooosoooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooonooooooooooooooooooooooo' +
-  'ooooooooooooooooosssssssssovssnooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooonnnnooo' +
+  'ooooooooonynoonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnononnnnnnnnnnnn' +
+  'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnnnnnoooooooooonooonnooooooooononnnnnnnnn' +
+  'nnnnnnnnnnooooooooooonnnnnyonnoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oosooooooooooooooooooooooooooooooooooooooooooooooonyon';
+  'ooooooooooooooooooooooooooooooooooooooonnonnnoyonnsssssssssovsnnssssssssnoooooooooooooooooooooooonoooooooooooooooooooooo' +
+  'oooooooooooooooosooooooooooooonooooooooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooosoooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooonoooooooooooo' +
+  'oooooooooooooooooooooooooooosssssssssovssnooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooonnnnoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooonyon';
 export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   animations: 'bd5627ba',
   archetypes: '20458452',
@@ -10852,7 +10863,7 @@ export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>
   profiles: '1bd1be66',
   project: 'da3be83d',
   rooms: 'cfab318d',
-  scenes: 'd5db257e',
+  scenes: 'bf28cdf3',
   schema: '63fb9bb9',
   scripts: 'ed763f32',
   sessionStages: '664fb502',
@@ -10891,7 +10902,7 @@ export const REVIEWED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>>
   profiles: '1bd1be66',
   project: 'da3be83d',
   rooms: 'cfab318d',
-  scenes: 'd5db257e',
+  scenes: 'bf28cdf3',
   schema: '63fb9bb9',
   scripts: 'ed763f32',
   sessionStages: '664fb502',

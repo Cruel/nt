@@ -1354,7 +1354,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             auto targets = validate_text_reveal_targets(stage, node.occurrence, kind, track);
             if (!targets)
                 return Result::failure(std::move(targets).error());
-            auto lights = core::validate_light_motion_targets(stage, node.occurrence, kind, track);
+            auto lights =
+                core::validate_attachment_motion_targets(stage, node.occurrence, kind, track);
             if (!lights)
                 return Result::failure(std::move(lights).error());
             RealizedStageFrame::AmbientMotion entry{stage.key, node.occurrence, std::move(track),
@@ -1909,11 +1910,14 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 }
             }
         } else {
+            auto blur_writers = core::stage_blur_writers(*candidate->snapshot, *stage);
+            if (!blur_writers)
+                return Result::failure(std::move(blur_writers).error());
             auto prepared =
                 prepare_canvas(realized, *stage, output,
                                previous ? std::span<const RealizedStageOutput>{previous->outputs}
                                         : std::span<const RealizedStageOutput>{},
-                               m_resources, allocate_color);
+                               m_resources, allocate_color, blur_writers.value());
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
         }

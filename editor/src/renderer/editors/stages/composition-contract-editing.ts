@@ -1,3 +1,7 @@
+import {
+  resolveStageParameterPath,
+  stageNodeParameterPaths,
+} from '../../../shared/project-schema/stage-node-attachments';
 import { defaultProjectFieldCommand, projectEdits } from '@/commands/project-editing';
 import { useProjectStore } from '@/project/project-store';
 import { buildJsonPointer } from '@/project/json-pointer';
@@ -376,6 +380,13 @@ export function bindingTargets(
       if (kind === 'spot') targets.push('light.innerConeAngleDeg', 'light.outerConeAngleDeg');
     }
   }
+  if (input.type === 'number' || input.type === 'vec2')
+    targets.push(
+      ...stageNodeParameterPaths(node, 'composition-input').filter((path) => {
+        const found = resolveStageParameterPath(path, 'composition-input');
+        return typeof found !== 'string' && (found.type === 'number') === (input.type === 'number');
+      }),
+    );
   const nested = node.composition && project.compositions[node.composition.$ref.id];
   if (nested)
     for (const [name, declaration] of Object.entries(nested.data.inputs ?? {}))

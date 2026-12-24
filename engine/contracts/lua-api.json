@@ -5050,6 +5050,46 @@
           ],
           "description": "Queues a durable Light override on a unique active World3D Stage node path.",
           "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.set_parameters",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "command",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "stage_id",
+              "type": "string"
+            },
+            {
+              "name": "node_path",
+              "type": "string"
+            },
+            {
+              "name": "patch",
+              "type": "table"
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript",
+            "GameplayLayoutEvent",
+            "Tooling"
+          ],
+          "description": "Queues saved Compositing and Deformation overrides on a unique active Stage node path. Keys are parameter paths such as `compositing.mask.cutoff`; pairs are `{ x, y }` tables. An empty patch clears them.",
+          "capabilityGroup": "Presentation"
         }
       ]
     },

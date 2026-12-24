@@ -204,7 +204,7 @@ public:
     }
     [[nodiscard]] bool
     consume_composition_marker(const core::CompositionSignalInput& input) override;
-    [[nodiscard]] bool has_active_visual_operation() const noexcept
+    [[nodiscard]] bool has_active_visual_operation() const noexcept override
     {
         return m_coordinator.has_active_visual_operation();
     }

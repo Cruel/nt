@@ -129,6 +129,7 @@ struct SavedPresentationRecords {
     std::optional<PresentedTextState> presented_text;
     std::optional<ActiveChoiceState> active_choice;
     SavedStageLightState stage_lights;
+    SavedStageParameterState stage_parameters;
     SavedControlledStagePlayback controlled_playback;
     std::vector<SavedCinematic> cinematics;
 };

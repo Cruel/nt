@@ -140,6 +140,17 @@ it('validates sparse Light Scene cue patches, including an explicit reset', () =
   ).toBe(false);
 });
 
+it('validates sparse Stage parameter cue patches against their descriptors', () => {
+  const cue = defaultSceneStep('set-stage-parameters');
+  const accepts = (patch: object) => sceneStepDataSchema.safeParse({ ...cue, patch }).success;
+  expect(accepts({})).toBe(true);
+  expect(accepts({ 'compositing.blurRadius': 0, 'deformation.sway.anchor': [0, 1] })).toBe(true);
+  expect(accepts({ 'compositing.blurRadius': 65 })).toBe(false);
+  expect(accepts({ 'compositing.mask.scale': [0, 1] })).toBe(false);
+  expect(accepts({ 'deformation.sway.anchor': 1 })).toBe(false);
+  expect(accepts({ 'compositing.blendMode': 'add' })).toBe(false);
+});
+
 it('seeds new World3D templates without changing Canvas or opt-out templates', () => {
   const seeded = stageDataSchema.parse(defaultStageData('world-3d'));
   expect(seeded.nodes.map((node) => node.id)).toEqual([

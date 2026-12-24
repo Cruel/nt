@@ -3180,15 +3180,20 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                      *m_state.blocker()}}
                                : std::optional<core::FlowRunOutcome>{
                                      core::FlowPresentationBoundaryOutcome{}};
-                } else if constexpr (std::is_same_v<T, core::compiled::SetStageLightInstruction>) {
+                } else if constexpr (std::is_same_v<T, core::compiled::SetStageLightInstruction> ||
+                                     std::is_same_v<
+                                         T, core::compiled::SetStageParametersInstruction>) {
+                    constexpr bool light =
+                        std::is_same_v<T, core::compiled::SetStageLightInstruction>;
                     auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
                     if (!owner)
                         return fault(owner.error());
                     const auto mount = resolve_model_playback_mount(
                         m_project, m_state, *owner.value_if(), value.target.slot);
                     if (!mount)
-                        return fault(execution_error("spatial.invalid_light_target",
-                                                     "Light Stage mount is unavailable."));
+                        return fault(execution_error(light ? "spatial.invalid_light_target"
+                                                           : "spatial.invalid_parameter_target",
+                                                     "Target Stage mount is unavailable."));
                     if (enclosing_isolated_scene(m_project, m_state) &&
                         std::holds_alternative<core::ContinuousStagePresentationOwner>(
                             mount->key.owner))
@@ -3197,8 +3202,13 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                             "An isolated Scene cannot mutate the Current Room's continuous Stage"));
                     const core::SessionState source_state = m_state;
                     const auto source_room = m_room_presentation;
-                    auto changed = m_state.set_stage_node_light(
-                        m_project, {mount->key, value.target.address}, value.patch);
+                    const core::StageNodeKey key{mount->key, value.target.address};
+                    auto changed = [&] {
+                        if constexpr (light)
+                            return m_state.set_stage_node_light(m_project, key, value.patch);
+                        else
+                            return m_state.set_stage_node_parameters(m_project, key, value.patch);
+                    }();
                     if (!changed)
                         return fault(changed.error());
                     if (auto advanced =
@@ -3206,7 +3216,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         m_state = source_state;
                         return advanced;
                     }
-                    if (source_state.stage_light_state() == m_state.stage_light_state())
+                    if (source_state.stage_light_state() == m_state.stage_light_state() &&
+                        source_state.stage_parameter_state() == m_state.stage_parameter_state())
                         return std::nullopt;
                     stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
                                                source_room);
@@ -3592,14 +3603,20 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         std::ranges::any_of(channels.value(), [](const auto& channel) {
                             return core::is_light_motion_property(channel.property);
                         });
-                    if (model_targeted || light_targeted) {
+                    const bool parameter_targeted =
+                        std::ranges::any_of(channels.value(), [](const auto& channel) {
+                            return channel.property == core::MotionProperty::StageParameter;
+                        });
+                    if (model_targeted || light_targeted || parameter_targeted) {
+                        const auto* target_code = light_targeted ? "motion.light_target_invalid"
+                                                  : parameter_targeted
+                                                      ? "motion.parameter_target_invalid"
+                                                      : "motion.model_target_invalid";
                         const auto physical = resolve_model_playback_mount(
                             m_project, m_state, owner, value.target.slot);
                         if (!spatial || !physical)
-                            return fault(execution_error(light_targeted
-                                                             ? "motion.light_target_invalid"
-                                                             : "motion.model_target_invalid",
-                                                         "Motion Track Stage is unavailable."));
+                            return fault(
+                                execution_error(target_code, "Motion Track Stage is unavailable."));
                         if (enclosing_isolated_scene(m_project, m_state) &&
                             std::holds_alternative<core::ContinuousStagePresentationOwner>(
                                 physical->key.owner))
@@ -3620,18 +3637,32 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                             if (!lights_bound)
                                 return fault(lights_bound.error());
                         }
+                        if (parameter_targeted) {
+                            auto bound =
+                                mounted.bind_desired_parameters(m_state.stage_parameter_state());
+                            if (!bound)
+                                return fault(bound.error());
+                        }
                         const auto* binding =
                             mounted.resolve({physical->key, value.target.address});
                         if (!binding)
-                            return fault(execution_error(light_targeted
-                                                             ? "motion.light_target_invalid"
-                                                             : "motion.model_target_invalid",
+                            return fault(execution_error(target_code,
                                                          "Motion Track binding is unavailable."));
                         const auto& stage = mounted.snapshot().stages.front();
                         auto prepared = core::prepare_mounted_motion_track(
                             stage, binding->occurrence, value.track->kind, *resolved_track);
                         if (!prepared)
                             return fault(prepared.error());
+                        for (const auto& channel : channels.value()) {
+                            if (channel.property != core::MotionProperty::StageParameter ||
+                                channel.parameter != core::stage_blur_parameter)
+                                continue;
+                            const auto occurrence = core::resolve_motion_target_occurrence(
+                                stage, binding->occurrence, value.track->kind, channel.target);
+                            if (const auto* node =
+                                    occurrence ? mounted.resolve(*occurrence) : nullptr)
+                                m_state.reserve_stage_blur(node->key);
+                        }
                         if (value.persistence == core::compiled::StageMotionPersistence::Commit) {
                             const double end = static_cast<double>(resolved_track->duration_ms) /
                                                resolved_track->playback_rate;
@@ -3644,6 +3675,33 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                                  terminal.value(), true, samples);
                             const bool additive =
                                 terminal.value().blend == core::MotionBlend::Additive;
+                            const auto& parameter_updates =
+                                additive ? samples.eval.parameter_motion_additive
+                                         : samples.eval.parameter_motion_finite;
+                            for (const auto& [occurrence, writes] : parameter_updates) {
+                                const auto* node = mounted.resolve(occurrence);
+                                if (!node) {
+                                    m_state = source_state;
+                                    return fault(execution_error(
+                                        "motion.parameter_target_invalid",
+                                        "Motion Track parameter target is unavailable."));
+                                }
+                                // Only the written channels become durable, at the value that the
+                                // finite layer shows last.
+                                const auto effective =
+                                    core::evaluate_stage_parameters(*node, samples.eval);
+                                core::StageParameterOverride patch;
+                                for (const auto& [path, _] : writes)
+                                    if (const auto found = effective.find(path);
+                                        found != effective.end())
+                                        patch.insert(*found);
+                                auto committed =
+                                    m_state.set_stage_node_parameters(m_project, node->key, patch);
+                                if (!committed) {
+                                    m_state = source_state;
+                                    return fault(committed.error());
+                                }
+                            }
                             const auto& light_updates = additive
                                                             ? samples.eval.light_motion_additive
                                                             : samples.eval.light_motion_finite;

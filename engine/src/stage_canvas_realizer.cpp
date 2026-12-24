@@ -242,12 +242,12 @@ void mask_world_draw(WorldMeshCommand& command, const RealizedStageOutput& outpu
     command.shadows = {};
 }
 
-core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realized,
-                                                     const core::MountedStage& stage,
-                                                     const core::StageOutputSnapshot& output,
-                                                     std::span<const RealizedStageOutput> previous,
-                                                     SpriteResourceResolver& resources,
-                                                     const SurfaceAllocator& surfaces)
+core::Result<void, core::Diagnostics>
+prepare_canvas(RealizedStageOutput& realized, const core::MountedStage& stage,
+               const core::StageOutputSnapshot& output,
+               std::span<const RealizedStageOutput> previous, SpriteResourceResolver& resources,
+               const SurfaceAllocator& surfaces,
+               const std::set<core::StageOccurrenceId>& blur_writers)
 {
     using Result = core::Result<void, core::Diagnostics>;
     // A flattened group is a painter-order atom. All descendants are
@@ -287,7 +287,10 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
                                      "Canvas groups can flatten at most four levels deep");
             depths.emplace(node.occurrence, depth);
             const float radius = core::stage_blur_radius(node.attachments);
-            const StageBlurRange range{radius, radius};
+            // A runtime writer must never need more than what is reserved here.
+            const auto range = blur_writers.contains(node.occurrence)
+                                   ? unbounded_stage_blur
+                                   : StageBlurRange{radius, radius};
             if (range.maximum > 0 && ++blurred > maximum_blurred_groups)
                 return failure<void>("stage.blur_group_capacity",
                                      "One output can blur at most four Canvas groups");
@@ -516,15 +519,34 @@ QuadCommand canvas_text(const core::CanvasSpriteDraw& draw, const PreparedStageT
     return command;
 }
 
+void refresh_canvas_groups(RealizedStageOutput& output, const StageMotionNodeSamples* motion)
+{
+    for (auto& group : output.groups) {
+        if (const auto found = output.geometry.groups.find(group.node);
+            found != output.geometry.groups.end()) {
+            const auto& sampled = found->second;
+            group.blur_radius = std::min(sampled.blur_radius, group.blur_range.maximum);
+            // A stand-in for an absent mask keeps no mask to update.
+            if (sampled.visual_mask && group.composite.visual_mask)
+                group.composite.visual_mask = canvas_visual_mask(
+                    output, group.node, *sampled.visual_mask,
+                    sampled.bounds.value_or(output.geometry.viewport), {0, 0, 1, 1});
+            if (sampled.deformation && group.deformation)
+                group.deformation = sampled.deformation;
+        }
+        if (group.deformation)
+            group.composite.deformation = canvas_deformation(output, group.node, *group.deformation,
+                                                             group.deformation_size, motion);
+    }
+}
+
 void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTexts& texts,
                     Size viewport, const Clock& clock, core::Diagnostics& diagnostics,
                     bool sample_media, const StageMotionNodeSamples* motion,
                     core::StageMaterialReadback* readback)
 {
+    refresh_canvas_groups(output, motion);
     for (auto& group : output.groups) {
-        if (group.deformation)
-            group.composite.deformation = canvas_deformation(output, group.node, *group.deformation,
-                                                             group.deformation_size, motion);
         group.controller_parameters.clear();
         group.motion_parameters.clear();
         if (motion && group.application)

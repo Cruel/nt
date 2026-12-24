@@ -463,9 +463,33 @@
       "reactive-driver",
       "stage-controller"
     ],
-    "units": ["artwork", "degrees", "direction", "hertz", "local", "mask-coordinates", "ratio"],
+    "units": [
+      "artwork",
+      "degrees",
+      "direction",
+      "hertz",
+      "local",
+      "logical-pixels",
+      "mask-coordinates",
+      "ratio"
+    ],
     "influences": ["r", "g", "b", "a"],
     "descriptors": [
+      {
+        "attachment": "compositing",
+        "parameter": "blurRadius",
+        "type": "number",
+        "unit": "logical-pixels",
+        "domain": { "minimum": 0, "maximum": 64 },
+        "default": 0,
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
+      },
       {
         "attachment": "compositing",
         "parameter": "mask.offset",
@@ -473,7 +497,13 @@
         "unit": "mask-coordinates",
         "domain": { "minimum": -1048576, "maximum": 1048576 },
         "default": [0, 0],
-        "writers": ["authored"]
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
       },
       {
         "attachment": "compositing",
@@ -482,7 +512,13 @@
         "unit": "ratio",
         "domain": { "exclusiveMinimum": 0, "maximum": 1048576 },
         "default": [1, 1],
-        "writers": ["authored"]
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
       },
       {
         "attachment": "compositing",
@@ -491,7 +527,13 @@
         "unit": "degrees",
         "domain": {},
         "default": 0,
-        "writers": ["authored"]
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
       },
       {
         "attachment": "compositing",
@@ -500,7 +542,13 @@
         "unit": "ratio",
         "domain": { "minimum": 0, "maximum": 1 },
         "default": 0.5,
-        "writers": ["authored"]
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
       },
       {
         "attachment": "compositing",
@@ -509,7 +557,13 @@
         "unit": "ratio",
         "domain": { "minimum": 0, "maximum": 1 },
         "default": 0,
-        "writers": ["authored"]
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
       },
       {
         "attachment": "deformation",
@@ -519,7 +573,13 @@
         "unit": "direction",
         "domain": { "minimum": -1048576, "maximum": 1048576, "nonzero": true },
         "default": [1, 0],
-        "writers": ["authored"]
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
       },
       {
         "attachment": "deformation",
@@ -529,7 +589,13 @@
         "unit": "local",
         "domain": { "minimum": 0, "maximum": 1048576 },
         "default": 0,
-        "writers": ["authored"]
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
       },
       {
         "attachment": "deformation",
@@ -539,7 +605,13 @@
         "unit": "hertz",
         "domain": { "minimum": 0, "maximum": 60 },
         "default": 0.5,
-        "writers": ["authored"]
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
       },
       {
         "attachment": "deformation",
@@ -549,7 +621,13 @@
         "unit": "degrees",
         "domain": {},
         "default": 0,
-        "writers": ["authored"]
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
       },
       {
         "attachment": "deformation",
@@ -559,7 +637,13 @@
         "unit": "artwork",
         "domain": { "minimum": 0, "maximum": 1 },
         "default": [0.5, 0],
-        "writers": ["authored"]
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua"
+        ]
       }
     ]
   }

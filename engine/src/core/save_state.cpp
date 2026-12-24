@@ -468,6 +468,18 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
                       .message = "Duplicate saved Light key"}});
         }
     }
+    for (const auto& [key, parameters] : session.m_stage_parameters) {
+        auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
+        if (!owner)
+            return Result<SaveState, Diagnostics>::failure(owner.error());
+        if (*owner.value_if()) {
+            SavedStageNodeKey saved_key{**owner.value_if(), key.mount.slot, key.address};
+            if (!save.stage_parameters.emplace(std::move(saved_key), parameters).second)
+                return Result<SaveState, Diagnostics>::failure(
+                    {{.code = "spatial.duplicate_saved_key",
+                      .message = "Duplicate saved Light key"}});
+        }
+    }
     for (const auto& [key, motion] : session.m_stage_motion) {
         auto owner = save_presentation_owner(session, frame_ids, key.mount.owner);
         if (!owner)

@@ -1,3 +1,4 @@
+#include "noveltea/core/stage_motion.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/rich_text.hpp"
 
@@ -334,14 +335,10 @@ Result<void, Diagnostics> validate_inline_tracks(const std::vector<MotionTrack>&
                 }))
                 return graph_error<void>("motion.text_reveal_target",
                                          "textReveal requires a Stage Text attachment");
-            if (is_light_motion_property(channel.property) &&
-                std::ranges::none_of(target->attachments, [&](const auto& attachment) {
-                    const auto* light = std::get_if<Light>(&attachment);
-                    return light && supports_light_motion_property(light->kind, channel.property);
-                }))
-                return graph_error<void>(
-                    "motion.light_target",
-                    "Light Motion Track requires a compatible Light attachment");
+            if (!supports_motion_channel(target->attachments, target->flatten, channel)) {
+                auto [code, message] = attachment_motion_error(channel.property);
+                return graph_error<void>(std::move(code), std::move(message));
+            }
         }
         std::map<const StageNode*, std::size_t> targets;
         auto resolved = validate_model_motion_targets(

@@ -1496,22 +1496,32 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
                          source_state.model_playback_state() !=
                              m_kernel->state().model_playback_state())
                     stage_spatial_cut(std::move(source_state));
-            } else if constexpr (std::is_same_v<T, runtime::SetStageLightCommand>) {
+            } else if constexpr (std::is_same_v<T, runtime::SetStageLightCommand> ||
+                                 std::is_same_v<T, runtime::SetStageParametersCommand>) {
                 const auto& pending = m_kernel->pending_presentation_operation();
                 const auto* node = m_stage_occurrences.resolve(payload.occurrence);
                 if (!node || node->key != payload.key || node->transient ||
                     (pending && !std::holds_alternative<PendingSpatialCutOperation>(*pending))) {
                     diagnostics.push_back(diagnostic("runtime.stale_stage_node",
-                                                     "Light target is no longer available"));
+                                                     "Stage Node target is no longer available"));
                     return;
                 }
                 auto source_state = m_kernel->state();
-                auto changed =
-                    m_kernel->state().set_stage_node_light(m_project, payload.key, payload.patch);
+                auto changed = [&] {
+                    if constexpr (std::is_same_v<T, runtime::SetStageLightCommand>)
+                        return m_kernel->state().set_stage_node_light(m_project, payload.key,
+                                                                      payload.patch);
+                    else
+                        return m_kernel->state().set_stage_node_parameters(m_project, payload.key,
+                                                                           payload.patch);
+                }();
                 if (!changed)
                     diagnostics = std::move(changed).error();
                 else if (!pending && !m_kernel->room_precommit_active() &&
-                         source_state.stage_light_state() != m_kernel->state().stage_light_state())
+                         (source_state.stage_light_state() !=
+                              m_kernel->state().stage_light_state() ||
+                          source_state.stage_parameter_state() !=
+                              m_kernel->state().stage_parameter_state()))
                     stage_spatial_cut(std::move(source_state));
             } else if constexpr (std::is_same_v<T, runtime::SetStageNodeTransformCommand>) {
                 const auto* node = m_stage_occurrences.resolve(payload.occurrence);
@@ -1802,6 +1812,9 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
     m_script_view = gameplay_ui;
 
     const auto* room_resolution = m_kernel->room_presentation();
+    if (!m_kernel->pending_presentation_operation() &&
+        !m_presentation.has_active_visual_operation())
+        m_kernel->state().release_stage_blur_reservations();
     core::StageProjectionTransaction stages{m_stage_occurrences};
     const auto* activity_source = m_kernel->pending_presentation_source_state();
     const bool entering_activity = activity_source && activity_preentry(*activity_source) &&

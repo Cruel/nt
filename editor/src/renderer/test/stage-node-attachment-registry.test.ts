@@ -12,8 +12,11 @@ import {
   identityColorMatrix,
   maximumLocalEdge,
   resolveStageParameter,
+  resolveStageParameterPath,
   stageBlendModes,
   stageParameterAccepts,
+  stageNodeParameterPaths,
+  stageParameterPaths,
   stageParameters,
 } from '../../shared/project-schema/stage-node-attachments';
 import {
@@ -377,13 +380,39 @@ describe('Stage Node attachment registry', () => {
     expect(resolveStageParameter({ ...sway, influence: 'r', parameter: 'phase' }, 'authored')).toBe(
       'invalid-influence',
     );
-    expect(resolveStageParameter({ ...sway, parameter: 'phase' }, 'motion-track')).toBe(
+    expect(resolveStageParameter({ ...sway, parameter: 'phase' }, 'reactive-driver')).toBe(
       'unsupported-writer',
     );
     expect(
       stageParameters('compositing', undefined, 'authored').map(({ parameter }) => parameter),
-    ).toEqual(['mask.offset', 'mask.scale', 'mask.rotation', 'mask.cutoff', 'mask.feather']);
-    expect(stageParameters('deformation', 'sway', 'lua')).toEqual([]);
+    ).toEqual([
+      'blurRadius',
+      'mask.offset',
+      'mask.scale',
+      'mask.rotation',
+      'mask.cutoff',
+      'mask.feather',
+    ]);
+    expect(stageParameters('deformation', 'sway', 'reactive-driver')).toEqual([]);
+  });
+
+  it('gives every run-time writer the same canonical paths', () => {
+    const paths = stageParameterPaths('authored');
+    expect(paths).toContain('compositing.blurRadius');
+    expect(paths).toContain('deformation.sway.amplitude');
+    for (const writer of ['composition-input', 'motion-track', 'scene', 'lua'] as const)
+      expect(stageParameterPaths(writer)).toEqual(paths);
+    for (const path of paths)
+      expect(resolveStageParameterPath(path, 'lua')).toMatchObject({ writers: expect.anything() });
+    for (const path of ['compositing.blendMode', 'compositing.colorMatrix', 'sway.phase', ''])
+      expect(resolveStageParameterPath(path, 'lua')).toBe('unknown-address');
+
+    const eligible = (node: Parameters<typeof stageNodeParameterPaths>[0]) =>
+      stageNodeParameterPaths(node, 'motion-track');
+    expect(eligible({ compositing: {} })).toEqual([]);
+    expect(eligible({ flatten: true })).toEqual(['compositing.blurRadius']);
+    expect(eligible({ compositing: { mask: {} } })).toHaveLength(5);
+    expect(eligible({ deformation: { kind: 'sway' } })).toHaveLength(5);
   });
 
   it('admits one grid mesh on each registered host and rejects every other drawable', () => {

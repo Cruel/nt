@@ -74,6 +74,58 @@ export function resolveStageParameter(
   return found.writers.includes(writer) ? found : 'unsupported-writer';
 }
 
+/** Joins the present address parts with dots, attachment first. Every writer stores this path. */
+export function stageParameterPath({
+  attachment,
+  behavior,
+  influence,
+  parameter,
+}: StageParameterAddress): string {
+  return [attachment, behavior, influence, parameter]
+    .filter((part) => part !== undefined)
+    .join('.');
+}
+
+export function resolveStageParameterPath(
+  path: string,
+  writer: StageParameterWriter,
+): StageParameterDescriptor | StageParameterError {
+  for (const item of parameterDescriptors) {
+    const { attachment, behavior, parameter } = item;
+    for (const influence of [undefined, ...(item.influences ?? [])])
+      if (stageParameterPath({ attachment, behavior, influence, parameter }) === path)
+        return resolveStageParameter({ attachment, behavior, influence, parameter }, writer);
+  }
+  return 'unknown-address';
+}
+
+/** Canonical paths of every control that one writer may change. */
+export function stageParameterPaths(writer: StageParameterWriter): string[] {
+  return parameterDescriptors.flatMap((item) => {
+    if (!item.writers.includes(writer)) return [];
+    const { attachment, behavior, parameter } = item;
+    return (item.influences ?? [undefined]).map((influence) =>
+      stageParameterPath({ attachment, behavior, influence, parameter }),
+    );
+  });
+}
+
+/** The paths that this node can carry. A flattened group accepts blur without Compositing. */
+export function stageNodeParameterPaths(
+  node: {
+    flatten?: boolean;
+    compositing?: { mask?: unknown };
+    deformation?: { kind?: string };
+  },
+  writer: StageParameterWriter,
+): string[] {
+  return stageParameterPaths(writer).filter((path) => {
+    if (path === 'compositing.blurRadius') return node.flatten === true;
+    if (path.startsWith('compositing.mask.')) return node.compositing?.mask !== undefined;
+    return path.startsWith(`deformation.${node.deformation?.kind}.`);
+  });
+}
+
 export function stageParameterAccepts(
   { type, domain }: StageParameterDescriptor,
   value: number | readonly number[],

@@ -2618,6 +2618,7 @@ std::optional<MotionValue> motion_value(Decoder& decoder, const Json& value,
         return std::nullopt;
     }
     case MotionProperty::MaterialParameter:
+    case MotionProperty::StageParameter:
         if (value.is_number()) {
             if (auto v = decoder.finite_number(value, path))
                 return *v;
@@ -2674,7 +2675,7 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
         if (*type == "oscillate") {
             if (!decoder.object(value, path,
                                 {"type", "durationMs", "target", "kind", "amplitude", "periodMs",
-                                 "phaseOffsetMs", "space", "clock"}))
+                                 "phaseOffsetMs", "space", "clock", "parameter"}))
                 return std::nullopt;
             const auto* kind_value = decoder.member(value, "kind", path);
             const auto* amp = decoder.member(value, "amplitude", path);
@@ -2682,12 +2683,17 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
                                          *kind_value, pointer_child(path, "kind"),
                                          {{"horizontal", MotionOscillationKind::Horizontal},
                                           {"vertical", MotionOscillationKind::Vertical},
-                                          {"scale", MotionOscillationKind::Scale}})
+                                          {"scale", MotionOscillationKind::Scale},
+                                          {"parameter", MotionOscillationKind::Parameter}})
                                    : std::nullopt;
             auto amplitude =
                 amp ? decoder.finite_number(*amp, pointer_child(path, "amplitude")) : std::nullopt;
             if (!kind || !amplitude)
                 return std::nullopt;
+            std::string parameter;
+            if (const auto* item = field(value, "parameter"))
+                parameter =
+                    decoder.string(*item, pointer_child(path, "parameter"), true).value_or("");
             return MotionSegment{
                 duration,
                 MotionOscillate{std::move(*target), *kind, *amplitude,
@@ -2696,7 +2702,7 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
                                 motion_enum(decoder, value, path, "space", MotionSpace::Local,
                                             {{"local", MotionSpace::Local},
                                              {"viewport", MotionSpace::Viewport}}),
-                                motion_clock(decoder, value, path)}};
+                                motion_clock(decoder, value, path), std::move(parameter)}};
         }
         if (!decoder.object(value, path,
                             {"type", "durationMs", "target", "property", "parameter", "frames",
@@ -2722,7 +2728,8 @@ std::optional<MotionSegment> motion_segment(Decoder& decoder, const Json& value,
                                           {"lightInnerConeAngle", P::LightInnerConeAngle},
                                           {"lightOuterConeAngle", P::LightOuterConeAngle},
                                           {"model-morph-weight", P::ModelMorphWeight},
-                                          {"materialParameter", P::MaterialParameter}})
+                                          {"materialParameter", P::MaterialParameter},
+                                          {"stageParameter", P::StageParameter}})
                 : std::nullopt;
         if (!property || !frames_value)
             return std::nullopt;

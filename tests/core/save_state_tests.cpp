@@ -293,6 +293,83 @@ TEST_CASE("Sparse desired Light overrides survive Save V1 and session restoratio
     CHECK(state.stage_light_state().empty());
 }
 
+TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 beside Light",
+          "[compositing][deformation][save]")
+{
+    const auto project = load_fixture("minimal.json", [](jsoncons::json& document) {
+        document["stages"].push_back(noveltea::core::json_access::parse(R"({
+            "id":"effect-stage","space":"canvas-2d","nodes":[
+                {"id":"group","flatten":true,
+                 "flattenBounds":{"x":0,"y":0,"width":10,"height":10},
+                 "gridMesh":{"columns":4,"rows":4},
+                 "compositing":{"blurRadius":8},
+                 "deformation":{"kind":"sway","amplitude":5}},
+                {"id":"plain"}
+            ]
+        })")
+                                         .value());
+        document["sessionStages"] = noveltea::core::json_access::parse(R"([
+            {"slotId":"effects","stage":{"kind":"stage","id":"effect-stage"}}
+        ])")
+                                        .value();
+    });
+    auto state = make_state(project);
+    const StageMountKey mount{state.session_presentation_owner(), id<StageMountSlotId>("effects")};
+    const StageNodeKey key{mount, {{}, {id<StageNodeId>("group")}}};
+    const StageNodeKey plain{mount, {{}, {id<StageNodeId>("plain")}}};
+    // Zero over a nonzero authored value is an override like any other.
+    REQUIRE(state.set_stage_node_parameters(project, key, {{"compositing.blurRadius", 0.}}));
+    REQUIRE(state.set_stage_node_parameters(
+        project, key,
+        {{"deformation.sway.amplitude", 0.},
+         {"deformation.sway.anchor", std::array<double, 2>{.5, 1}}}));
+    CHECK_FALSE(state.set_stage_node_parameters(project, key, {{"compositing.blurRadius", 65.}}));
+    CHECK_FALSE(state.set_stage_node_parameters(project, key, {{"compositing.mask.cutoff", .5}}));
+    CHECK_FALSE(state.set_stage_node_parameters(project, plain, {{"compositing.blurRadius", 1.}}));
+    const auto expected = state.stage_parameter_state().at(key);
+    CHECK(expected.size() == 3);
+
+    auto snapshot = make_save_state(project, state);
+    REQUIRE(snapshot);
+    auto encoded = encode_save_state(project, snapshot.value());
+    REQUIRE(encoded);
+    const auto& records = encoded.value()["presentation"]["stageNodes"];
+    REQUIRE(records.size() == 1);
+    CHECK(records[0]["compositing"] == json_access::parse(R"({"blurRadius":0})").value());
+    CHECK(records[0]["deformation"] ==
+          json_access::parse(R"({"sway.amplitude":0,"sway.anchor":[0.5,1]})").value());
+    CHECK_FALSE(records[0].contains("light"));
+    CHECK(records[0]["transform"].is_null());
+    auto decoded = decode_save_state(project, encoded.value(), "parameter-save.json");
+    REQUIRE(decoded);
+    auto restored = test_support::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    REQUIRE(restored.value().stage_parameter_state().size() == 1);
+    CHECK(restored.value().stage_parameter_state().begin()->second == expected);
+
+    const auto rejected = [&](const char* member, const char* patch) {
+        auto changed = encoded.value();
+        changed["presentation"]["stageNodes"][0][member] = json_access::parse(patch).value();
+        return !decode_save_state(project, changed, "malformed-parameters.json");
+    };
+    CHECK(rejected("compositing", "{}"));
+    CHECK(rejected("compositing", "null"));
+    CHECK(rejected("compositing", R"({"blurRadius":65})"));
+    CHECK(rejected("compositing", R"({"blurRadius":[1,2]})"));
+    CHECK(rejected("compositing", R"({"blendMode":1})"));
+    CHECK(rejected("compositing", R"({"sway.amplitude":1})"));
+    // Well formed, but this Node has no mask.
+    CHECK(rejected("compositing", R"({"mask.cutoff":0.5})"));
+    CHECK(rejected("deformation", R"({"sway.anchor":1})"));
+    CHECK(rejected("deformation", R"({"speed":1})"));
+    auto moved = encoded.value();
+    moved["presentation"]["stageNodes"][0]["address"]["terminal"] =
+        jsoncons::json::array({"plain"});
+    CHECK_FALSE(decode_save_state(project, moved, "ineligible-parameters.json"));
+    REQUIRE(state.set_stage_node_parameters(project, key, {}));
+    CHECK(state.stage_parameter_state().empty());
+}
+
 TEST_CASE("native SaveState projects all typed Property overrides")
 {
     const auto project = load_fixture("trait-properties-localization.json");

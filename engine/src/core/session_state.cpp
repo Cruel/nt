@@ -1282,6 +1282,10 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_lights,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_stage_parameters,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_stage_blur_reservations,
+                  [&owner](const auto& value) { return value.mount.owner == owner; });
     std::erase_if(m_stage_motion,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_controlled_playback,
@@ -1356,6 +1360,8 @@ Result<void, Diagnostics> SessionState::remove_mounted_stage(const StageMountKey
     std::erase_if(m_desired_mounted_stages, [&](const auto& mount) { return mount.key == key; });
     std::erase_if(m_stage_desired, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_lights, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_parameters, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_blur_reservations, [&](const auto& entry) { return entry.mount == key; });
     std::erase_if(m_stage_motion, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_controlled_playback,
                   [&](const auto& entry) { return entry.first.mount == key; });
@@ -1392,6 +1398,10 @@ Result<void, Diagnostics> SessionState::upsert_mounted_stage(const CompiledProje
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_lights,
                           [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_parameters,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_blur_reservations,
+                          [&](const auto& entry) { return entry.mount == key; });
             std::erase_if(m_stage_motion,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_controlled_playback,
@@ -1456,9 +1466,8 @@ Result<void, Diagnostics> SessionState::set_stage_node_transform(const CompiledP
 }
 
 namespace {
-std::optional<StageId> resolve_authored_world_stage(const CompiledProject& project,
-                                                    const SessionState& state,
-                                                    const StageNodeKey& key)
+std::optional<StageId> resolve_authored_stage(const CompiledProject& project,
+                                              const SessionState& state, const StageNodeKey& key)
 {
     const auto* spatial = project.spatial();
     if (!spatial || !valid_stage_node_address(key.address))
@@ -1499,7 +1508,17 @@ std::optional<StageId> resolve_authored_world_stage(const CompiledProject& proje
     if (!stage_id)
         return std::nullopt;
     const auto stage = spatial->stages.find(*stage_id);
-    if (stage == spatial->stages.end() || stage->second.space != StageSpace::World3D)
+    if (stage == spatial->stages.end())
+        return std::nullopt;
+    return stage_id;
+}
+
+std::optional<StageId> resolve_authored_world_stage(const CompiledProject& project,
+                                                    const SessionState& state,
+                                                    const StageNodeKey& key)
+{
+    auto stage_id = resolve_authored_stage(project, state, key);
+    if (stage_id && project.spatial()->stages.at(*stage_id).space != StageSpace::World3D)
         return std::nullopt;
     return stage_id;
 }
@@ -1576,6 +1595,57 @@ Result<void, Diagnostics> SessionState::set_stage_node_light(const CompiledProje
     if (!apply_light_override(*light, combined, policy))
         return invalid();
     m_stage_lights.insert_or_assign(std::move(key), combined);
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics>
+SessionState::set_stage_node_parameters(const CompiledProject& project, StageNodeKey key,
+                                        const StageParameterOverride& patch)
+{
+    auto owner = validate_presentation_owner(project, key.mount.owner);
+    if (!owner)
+        return owner;
+    const auto invalid = [] {
+        return Result<void, Diagnostics>::failure(
+            feature_error("spatial.invalid_desired_parameters",
+                          "Invalid Compositing or Deformation override target or value"));
+    };
+    const auto stage_id = resolve_authored_stage(project, *this, key);
+    if (!stage_id)
+        return invalid();
+    std::vector<StageAttachment> attachments;
+    bool flatten = false;
+    if (key.address.composition_instances.empty()) {
+        const auto* node = find_mounted_stage_node(
+            *project.spatial(), RoomStageMount{key.mount.slot, *stage_id}, key.address);
+        if (!node)
+            return invalid();
+        attachments = node->attachments;
+        flatten = node->flatten;
+    } else {
+        // Composition bindings can differ for each occurrence, so check the bound attachments.
+        StageOccurrences empty;
+        auto expanded = empty.prepare_with_composition_inputs(
+            *project.spatial(), {{key.mount, *stage_id}}, {}, m_stage_composition_inputs);
+        if (!expanded)
+            return Result<void, Diagnostics>::failure(expanded.error());
+        const auto* node = expanded.value().resolve(key);
+        if (!node)
+            return invalid();
+        attachments = node->attachments;
+        flatten = node->flatten;
+    }
+    if (patch.empty()) {
+        m_stage_parameters.erase(key);
+        return Result<void, Diagnostics>::success();
+    }
+    auto combined = StageParameterOverride{};
+    if (const auto found = m_stage_parameters.find(key); found != m_stage_parameters.end())
+        combined = found->second;
+    merge_stage_parameters(combined, patch);
+    if (!apply_stage_parameters(attachments, flatten, combined))
+        return invalid();
+    m_stage_parameters.insert_or_assign(std::move(key), std::move(combined));
     return Result<void, Diagnostics>::success();
 }
 

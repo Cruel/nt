@@ -95,6 +95,13 @@ for (const d of parameters.descriptors) {
   )
     throw new Error('Invalid Stage parameter: ' + parameterKey(d));
 }
+// The attachment rule owns the blur limit; the descriptor must not drift from it.
+const blurRule = attachments.find((r) => r.id === 'compositing').blur;
+if (
+  parameters.descriptors.find((d) => d.attachment === 'compositing' && d.parameter === 'blurRadius')
+    ?.domain.maximum !== blurRule.maximumRadius
+)
+  throw new Error('Invalid Stage parameter: blurRadius must match the blur limit');
 const cppName = (id) => id.replace(/-(.)/g, (_, letter) => letter.toUpperCase());
 const cppNumber = (value) => (Number.isInteger(value) ? value + '.0' : String(value));
 const cppBits = (names, all) => names.reduce((n, id) => n | (1 << all.indexOf(id)), 0) + 'u';
@@ -228,6 +235,33 @@ inline constexpr ParameterLookup resolve_parameter(const ParameterAddress& addre
         if (!(item.writers & (1u << static_cast<unsigned>(writer))))
             return {nullptr, ParameterError::unsupported_writer};
         return {&item, ParameterError::none};
+    }
+    return {};
+}
+// A canonical path joins the present address parts with dots, attachment first.
+inline constexpr ParameterLookup resolve_parameter_path(std::string_view path,
+                                                        ParameterWriter writer) noexcept
+{
+    const auto take = [](std::string_view& rest, std::string_view part) {
+        if (rest.size() <= part.size() || !rest.starts_with(part) || rest[part.size()] != '.')
+            return false;
+        rest.remove_prefix(part.size() + 1);
+        return true;
+    };
+    for (const auto& item : parameters) {
+        auto rest = path;
+        if (!take(rest, item.attachment) || (!item.behavior.empty() && !take(rest, item.behavior)))
+            continue;
+        std::string_view influence;
+        if (item.influences)
+            for (const auto slot : parameter_influences)
+                if (take(rest, slot)) {
+                    influence = slot;
+                    break;
+                }
+        if (rest == item.parameter)
+            return resolve_parameter({item.attachment, item.behavior, influence, item.parameter},
+                                     writer);
     }
     return {};
 }

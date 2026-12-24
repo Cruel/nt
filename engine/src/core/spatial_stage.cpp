@@ -650,6 +650,20 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
                 node.inputs.contains(child))
                 return reject("Invalid or multiply authored nested Composition input binding");
             node.inputs.emplace(child, value);
+        } else if (target.starts_with("compositing.") || target.starts_with("deformation.")) {
+            std::optional<StageParameterValue> parameter;
+            if (type.kind == K::Vec2) {
+                const auto v = std::get<Vec2>(value);
+                parameter = std::array<double, 2>{v.x, v.y};
+            } else if (type.kind == K::Number || type.kind == K::Integer)
+                parameter = std::holds_alternative<double>(value)
+                                ? std::get<double>(value)
+                                : static_cast<double>(std::get<std::int64_t>(value));
+            if (!parameter ||
+                !stage_parameter_descriptor(
+                    target, stage_node_registry::ParameterWriter::compositionInput) ||
+                !set_stage_parameter(node.attachments, node.flatten, target, *parameter))
+                return reject("Invalid Compositing or Deformation input binding");
         } else if (target.starts_with("transform.") &&
                    (type.kind == K::Vec2 || type.kind == K::Vec3)) {
             const auto update = [&](Vec3& field) {
@@ -1077,18 +1091,14 @@ private:
                             }
                 }
                 if (channel.property != MotionProperty::TextReveal) {
-                    if (!is_light_motion_property(channel.property))
+                    if (!is_attachment_motion_property(channel.property))
                         continue;
                     const auto target = target_index(channel);
                     if (!target ||
-                        std::ranges::none_of(m_nodes[*target].effective().attachments,
-                                             [&](const auto& a) {
-                                                 const auto* light = std::get_if<Light>(&a);
-                                                 return light && supports_light_motion_property(
-                                                                     light->kind, channel.property);
-                                             }))
-                        return error("motion.light_target",
-                                     "Light Motion Track requires a compatible Light attachment");
+                        !supports_motion_channel(m_nodes[*target].effective().attachments,
+                                                 m_nodes[*target].effective().flatten, channel))
+                        return error(attachment_motion_error(channel.property).first,
+                                     attachment_motion_error(channel.property).second);
                     continue;
                 }
                 const auto target = target_index(channel);
@@ -1773,6 +1783,178 @@ static bool accepts_parameter(std::string_view attachment, std::string_view beha
                                                    registry::ParameterWriter::authored);
     return found.descriptor &&
            registry::parameter_accepts(*found.descriptor, {value.begin(), value.size()});
+}
+
+namespace {
+// The one place that ties parameter paths to attachment fields.
+template<class MaskT, class Visitor>
+bool visit_mask_parameter(MaskT& mask, std::string_view path, Visitor&& visit)
+{
+    if (path == "compositing.mask.offset")
+        return visit(mask.offset);
+    if (path == "compositing.mask.scale")
+        return visit(mask.scale);
+    if (path == "compositing.mask.rotation")
+        return visit(mask.rotation);
+    if (path == "compositing.mask.cutoff")
+        return visit(mask.cutoff);
+    if (path == "compositing.mask.feather")
+        return visit(mask.feather);
+    return false;
+}
+
+template<class DeformationT, class Visitor>
+bool visit_deformation_parameter(DeformationT& deformation, std::string_view path, Visitor&& visit)
+{
+    auto* sway = std::get_if<SwayDeformation>(&deformation.behavior);
+    if (!sway)
+        return false;
+    if (path == "deformation.sway.direction")
+        return visit(sway->direction);
+    if (path == "deformation.sway.amplitude")
+        return visit(sway->amplitude);
+    if (path == "deformation.sway.frequency")
+        return visit(sway->frequency);
+    if (path == "deformation.sway.phase")
+        return visit(sway->phase);
+    if (path == "deformation.sway.anchor")
+        return visit(sway->anchor);
+    return false;
+}
+
+struct ReadStageParameter {
+    std::optional<StageParameterValue>& result;
+    bool operator()(const float& field) const
+    {
+        result = double{field};
+        return true;
+    }
+    bool operator()(const Vec2& field) const
+    {
+        result = std::array<double, 2>{field.x, field.y};
+        return true;
+    }
+};
+
+struct WriteStageParameter {
+    const StageParameterValue& value;
+    bool operator()(float& field) const
+    {
+        const auto* number = std::get_if<double>(&value);
+        if (number)
+            field = static_cast<float>(*number);
+        return number;
+    }
+    bool operator()(Vec2& field) const
+    {
+        const auto* pair = std::get_if<std::array<double, 2>>(&value);
+        if (pair)
+            field = {static_cast<float>((*pair)[0]), static_cast<float>((*pair)[1])};
+        return pair;
+    }
+};
+} // namespace
+
+std::optional<StageParameterValue> stage_parameter(std::span<const StageAttachment> attachments,
+                                                   bool flatten, std::string_view path) noexcept
+{
+    std::optional<StageParameterValue> result;
+    const ReadStageParameter read{result};
+    if (path == stage_blur_parameter) {
+        if (flatten)
+            result = double{stage_blur_radius(attachments)};
+    } else if (const auto* mask = stage_visual_mask(attachments);
+               !mask || !visit_mask_parameter(*mask, path, read)) {
+        if (const auto* deformation = stage_deformation(attachments))
+            visit_deformation_parameter(*deformation, path, read);
+    }
+    return result;
+}
+
+bool set_stage_parameter(std::vector<StageAttachment>& attachments, bool flatten,
+                         std::string_view path, const StageParameterValue& value)
+{
+    if (!valid_stage_parameter(path, value, stage_node_registry::ParameterWriter::authored))
+        return false;
+    const WriteStageParameter write{value};
+    for (auto& attachment : attachments) {
+        if (auto* compositing = std::get_if<Compositing>(&attachment)) {
+            if (path == stage_blur_parameter)
+                return flatten && write(compositing->blur_radius);
+            if (compositing->mask && visit_mask_parameter(*compositing->mask, path, write))
+                return true;
+        } else if (auto* deformation = std::get_if<Deformation>(&attachment);
+                   deformation && visit_deformation_parameter(*deformation, path, write))
+            return true;
+    }
+    if (path != stage_blur_parameter || !flatten)
+        return false;
+    Compositing compositing;
+    if (!write(compositing.blur_radius))
+        return false;
+    attachments.push_back(std::move(compositing));
+    return true;
+}
+
+bool supports_motion_channel(std::span<const StageAttachment> attachments, bool flatten,
+                             const MotionChannel& channel) noexcept
+{
+    if (channel.property == MotionProperty::StageParameter)
+        return stage_parameter(attachments, flatten, channel.parameter).has_value();
+    return !is_light_motion_property(channel.property) ||
+           std::ranges::any_of(attachments, [&](const auto& attachment) {
+               const auto* light = std::get_if<Light>(&attachment);
+               return light && supports_light_motion_property(light->kind, channel.property);
+           });
+}
+
+StageParameterOverride evaluate_stage_parameters(const MountedStageNode& node,
+                                                 const StageEvaluationSamples& samples)
+{
+    const auto source = samples.parameter_source_desired.find(node.occurrence);
+    auto result =
+        source == samples.parameter_source_desired.end() ? node.desired_parameters : source->second;
+    for (const auto* layer : {&samples.parameter_motion_replace, &samples.parameter_motion_finite,
+                              &samples.parameter_motion_additive}) {
+        const auto writes = layer->find(node.occurrence);
+        if (writes == layer->end())
+            continue;
+        for (const auto& [path, value] : writes->second) {
+            const auto found = result.find(path);
+            const auto base = found != result.end()
+                                  ? std::optional{found->second}
+                                  : stage_parameter(node.attachments, node.flatten, path);
+            if (!base)
+                continue;
+            result.insert_or_assign(
+                path, constrain_stage_parameter(path,
+                                                layer == &samples.parameter_motion_additive
+                                                    ? add_stage_parameter(*base, value)
+                                                    : value,
+                                                *base));
+        }
+    }
+    return result;
+}
+
+bool apply_stage_parameters(std::vector<StageAttachment>& attachments, bool flatten,
+                            const StageParameterOverride& patch)
+{
+    return std::ranges::all_of(patch, [&](const auto& item) {
+        return set_stage_parameter(attachments, flatten, item.first, item.second);
+    });
+}
+
+void apply_stage_parameters(VisualMask& mask, const StageParameterOverride& values)
+{
+    for (const auto& [path, value] : values)
+        visit_mask_parameter(mask, path, WriteStageParameter{value});
+}
+
+void apply_stage_parameters(Deformation& deformation, const StageParameterOverride& values)
+{
+    for (const auto& [path, value] : values)
+        visit_deformation_parameter(deformation, path, WriteStageParameter{value});
 }
 
 static bool valid_visual_mask(const VisualMask& mask) noexcept
@@ -3157,6 +3339,8 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                                                   "Unknown Composition: " + id->text());
                 const auto& contract = composition->second.contract;
                 for (const auto& [target, name] : entry.definition->bindings) {
+                    if (target == stage_blur_parameter)
+                        mounted.nodes.back().reserve_blur = true;
                     if (!target.starts_with("transform."))
                         continue;
                     const auto input = contract.inputs.find(name);
@@ -3427,6 +3611,73 @@ Result<void, Diagnostics> StageOccurrences::bind_desired_lights(const StageLight
     return Result<void, Diagnostics>::success();
 }
 
+Result<void, Diagnostics>
+StageOccurrences::bind_desired_parameters(const StageParameterState& desired)
+{
+    StageParameterState effective;
+    for (const auto& [key, patch] : desired)
+        if (resolve(key))
+            effective.emplace(key, patch);
+    for (const auto& [key, patch] : desired) {
+        const auto alias = m_snapshot.operation_aliases.find(key);
+        if (std::holds_alternative<ScenePresentationOwner>(key.mount.owner) &&
+            alias != m_snapshot.operation_aliases.end() && alias->second != key &&
+            resolve(alias->second))
+            merge_stage_parameters(effective[alias->second], patch);
+    }
+    // Validate the whole candidate before publishing any patch.
+    for (const auto& [key, patch] : effective) {
+        const auto* node = resolve(key);
+        auto attachments = node->attachments;
+        if (node->transient || !apply_stage_parameters(attachments, node->flatten, patch))
+            return fail<void>("spatial.invalid_desired_parameters",
+                              "Invalid Compositing or Deformation override target or value");
+    }
+    for (auto& stage : m_snapshot.stages)
+        for (auto& node : stage.nodes) {
+            const auto found = effective.find(node.key);
+            node.desired_parameters =
+                found == effective.end() ? StageParameterOverride{} : found->second;
+        }
+    return Result<void, Diagnostics>::success();
+}
+
+Result<std::set<StageOccurrenceId>, Diagnostics> stage_blur_writers(const StageSnapshot& snapshot,
+                                                                    const MountedStage& stage)
+{
+    using Result = core::Result<std::set<StageOccurrenceId>, Diagnostics>;
+    std::set<StageOccurrenceId> writers;
+    for (const auto& node : stage.nodes) {
+        if (node.flatten &&
+            (node.reserve_blur || node.desired_parameters.contains(stage_blur_parameter)))
+            writers.insert(node.occurrence);
+        auto resolved = resolve_node_ambient_motion(snapshot, stage, node);
+        if (!resolved)
+            return Result::failure(std::move(resolved).error());
+        if (!resolved.value())
+            continue;
+        const auto& [track, kind] = *resolved.value();
+        const auto channels = motion_track_channels(track);
+        if (!channels)
+            return Result::failure(channels.error());
+        for (const auto& channel : channels.value())
+            if (channel.property == MotionProperty::StageParameter &&
+                channel.parameter == stage_blur_parameter)
+                if (const auto target = resolve_motion_target_occurrence(stage, node.occurrence,
+                                                                         kind, channel.target))
+                    writers.insert(*target);
+    }
+    return Result::success(std::move(writers));
+}
+
+void StageOccurrences::bind_blur_reservations(const std::set<StageNodeKey>& nodes)
+{
+    for (auto& stage : m_snapshot.stages)
+        for (auto& node : stage.nodes)
+            if (nodes.contains(node.key))
+                node.reserve_blur = true;
+}
+
 Result<std::vector<StageNodeKey>, Diagnostics>
 StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
 {
@@ -3489,8 +3740,8 @@ StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
                                                                bound->track.id.text());
             }
             if (stage != m_snapshot.stages.end()) {
-                auto targets = validate_light_motion_targets(*stage, node->occurrence,
-                                                             bound->track.kind, *track);
+                auto targets = validate_attachment_motion_targets(*stage, node->occurrence,
+                                                                  bound->track.kind, *track);
                 if (!targets)
                     return Result<std::vector<StageNodeKey>, Diagnostics>::failure(targets.error());
                 auto aligned =
@@ -4341,6 +4592,22 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                 std::move(resolved).error());
         clips = std::move(resolved).value();
     }
+    std::map<StageOccurrenceId, bool> blurs;
+    for (const auto& node : stage.nodes) {
+        if (!node.flatten)
+            continue;
+        const auto parameters = evaluate_stage_parameters(node, samples);
+        auto& group = frame.groups[node.occurrence];
+        const auto blur = parameters.find(stage_blur_parameter);
+        group.blur_radius = blur == parameters.end()
+                                ? stage_blur_radius(node.attachments)
+                                : static_cast<float>(std::get<double>(blur->second));
+        if (const auto* mask = stage_visual_mask(node.attachments))
+            apply_stage_parameters(group.visual_mask.emplace(*mask), parameters);
+        if (const auto* deformation = stage_deformation(node.attachments))
+            apply_stage_parameters(group.deformation.emplace(*deformation), parameters);
+        blurs.emplace(node.occurrence, group.blur_radius > 0);
+    }
     std::vector<std::vector<CanvasInputTarget>> input_by_node;
     for (const auto index : sorted.value()) {
         const auto& node = stage.nodes[index];
@@ -4374,10 +4641,13 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                 if (!node.flatten) {
                     frame.sprites.back().blend_mode = stage_blend_mode(node.attachments);
                     frame.sprites.back().color_matrix = stage_color_matrix(node.attachments);
+                    const auto parameters = evaluate_stage_parameters(node, samples);
                     if (const auto* mask = stage_visual_mask(node.attachments))
-                        frame.sprites.back().visual_mask = *mask;
+                        apply_stage_parameters(frame.sprites.back().visual_mask.emplace(*mask),
+                                               parameters);
                     if (const auto* deformation = stage_deformation(node.attachments))
-                        frame.sprites.back().deformation = *deformation;
+                        apply_stage_parameters(
+                            frame.sprites.back().deformation.emplace(*deformation), parameters);
                 }
                 if (!clips.empty())
                     frame.sprites.back().clip = clips[index];
@@ -4411,7 +4681,7 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                 // A blurred ancestor can spread off-screen text into view.
                 bool spreads = false;
                 for (const auto* ancestor = &node; ancestor && !spreads;) {
-                    spreads = ancestor->flatten && stage_blur_radius(ancestor->attachments) > 0;
+                    spreads = ancestor->flatten && blurs.at(ancestor->occurrence);
                     const auto parent = ancestor->parent
                                             ? std::ranges::find(stage.nodes, *ancestor->parent,
                                                                 &MountedStageNode::occurrence)
@@ -4657,7 +4927,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             frame.draws.back().blend_mode = stage_blend_mode(node.attachments);
             frame.draws.back().color_matrix = stage_color_matrix(node.attachments);
             if (mask)
-                frame.draws.back().visual_mask = *mask;
+                apply_stage_parameters(frame.draws.back().visual_mask.emplace(*mask),
+                                       evaluate_stage_parameters(node, samples));
         };
         std::vector<WorldInputTarget> regions;
         for (std::size_t i = 0; i < node.attachments.size(); ++i) {

@@ -1,4 +1,5 @@
 #include "noveltea/core/motion_track.hpp"
+#include "noveltea/core/stage_parameter.hpp"
 
 #include <twink/evaluation.hpp>
 #include <twink/math.hpp>
@@ -124,7 +125,8 @@ bool finite_value(const MotionValue& value)
 
 bool valid_channel_value(const MotionChannel& channel, const MotionValue& value)
 {
-    if ((channel.property == MotionProperty::MaterialParameter) != !channel.parameter.empty())
+    if ((channel.property == MotionProperty::MaterialParameter ||
+         channel.property == MotionProperty::StageParameter) != !channel.parameter.empty())
         return false;
     switch (channel.property) {
     case MotionProperty::Position:
@@ -154,12 +156,21 @@ bool valid_channel_value(const MotionChannel& channel, const MotionValue& value)
         return false;
     case MotionProperty::MaterialParameter:
         return value.index() >= 3;
+    case MotionProperty::StageParameter: {
+        const auto* descriptor = stage_parameter_descriptor(
+            channel.parameter, stage_node_registry::ParameterWriter::motionTrack);
+        return descriptor && (descriptor->type == stage_node_registry::ParameterType::number
+                                  ? std::holds_alternative<double>(value)
+                                  : std::holds_alternative<std::array<double, 2>>(value));
+    }
     }
     return false;
 }
 
 MotionProperty oscillation_property(MotionOscillationKind kind)
 {
+    if (kind == MotionOscillationKind::Parameter)
+        return MotionProperty::StageParameter;
     return kind == MotionOscillationKind::Scale ? MotionProperty::Scale : MotionProperty::Position;
 }
 
@@ -246,6 +257,17 @@ struct Schedule {
                             !valid_channel_value(body.channel, frame.value))
                             return fail("spatial.invalid_transform",
                                         "Invalid Motion Track channel value");
+                        if (body.channel.property == MotionProperty::StageParameter &&
+                            blend == MotionBlend::Replace &&
+                            !valid_stage_parameter(
+                                body.channel.parameter,
+                                std::holds_alternative<double>(frame.value)
+                                    ? StageParameterValue{std::get<double>(frame.value)}
+                                    : StageParameterValue{std::get<std::array<double, 2>>(
+                                          frame.value)},
+                                stage_node_registry::ParameterWriter::motionTrack))
+                            return fail("motion.parameter_domain",
+                                        "Motion Track parameter value is outside its domain");
                         if (blend == MotionBlend::Additive &&
                             std::holds_alternative<compiled::MaterialColorValue>(frame.value))
                             return fail("motion.invalid_blend",
@@ -263,8 +285,16 @@ struct Schedule {
                         (body.space != MotionSpace::Local && body.space != MotionSpace::Viewport) ||
                         (body.kind != MotionOscillationKind::Horizontal &&
                          body.kind != MotionOscillationKind::Vertical &&
-                         body.kind != MotionOscillationKind::Scale))
+                         body.kind != MotionOscillationKind::Scale &&
+                         body.kind != MotionOscillationKind::Parameter))
                         return fail("motion.invalid_oscillation", "Invalid analytic oscillation");
+                    const MotionChannel channel{target ? *target : body.target,
+                                                oscillation_property(body.kind), body.parameter};
+                    if (body.kind == MotionOscillationKind::Parameter
+                            ? body.space != MotionSpace::Local || !valid_channel_value(channel, 0.)
+                            : !body.parameter.empty())
+                        return fail("motion.invalid_oscillation",
+                                    "Parameter oscillation requires one numeric local parameter");
                     if (body.kind == MotionOscillationKind::Scale) {
                         // Validate the worst-case scale using the same float arithmetic as
                         // sampling.
@@ -276,12 +306,7 @@ struct Schedule {
                             return fail("motion.invalid_oscillation",
                                         "Scale oscillation must remain nondegenerate");
                     }
-                    return add(
-                        {{target ? *target : body.target, oscillation_property(body.kind), {}},
-                         start,
-                         end,
-                         nullptr,
-                         &body});
+                    return add({channel, start, end, nullptr, &body});
                 } else {
                     if (body.children.empty())
                         return fail("motion.invalid_group",
@@ -500,6 +525,8 @@ twink::Result<LeafDefinition> prepare_leaf(const ScheduledChannel& channel, Moti
                 return LeafSample::failure(sampled.error());
             if (sampled.is_absent())
                 return LeafSample::absent();
+            if (kind == MotionOscillationKind::Parameter)
+                return checked_sample({sampled.value(), space}, property, blend);
             const auto amount = static_cast<float>(sampled.value());
             Vec3 value{};
             switch (kind) {
@@ -511,6 +538,8 @@ twink::Result<LeafDefinition> prepare_leaf(const ScheduledChannel& channel, Moti
                 break;
             case MotionOscillationKind::Scale:
                 value = {1 + amount, 1 + amount, 1};
+                break;
+            case MotionOscillationKind::Parameter:
                 break;
             }
             return checked_sample({value, space}, property, blend);

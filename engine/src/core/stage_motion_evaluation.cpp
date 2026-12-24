@@ -208,16 +208,24 @@ resolve_model_channel(const MountedStage& stage, StageOccurrenceId binding_node,
 }
 } // namespace
 
-Result<void, Diagnostics> validate_light_motion_targets(const MountedStage& stage,
-                                                        StageOccurrenceId binding_node,
-                                                        MotionTrackRefKind track_kind,
-                                                        const MotionTrack& track)
+std::pair<std::string, std::string> attachment_motion_error(MotionProperty property)
+{
+    if (property == MotionProperty::StageParameter)
+        return {"motion.parameter_target",
+                "Motion Track parameter requires a matching Compositing or Deformation target"};
+    return {"motion.light_target", "Light Motion Track requires a compatible Light attachment"};
+}
+
+Result<void, Diagnostics> validate_attachment_motion_targets(const MountedStage& stage,
+                                                             StageOccurrenceId binding_node,
+                                                             MotionTrackRefKind track_kind,
+                                                             const MotionTrack& track)
 {
     auto channels = motion_track_channels(track);
     if (!channels)
         return Result<void, Diagnostics>::failure(channels.error());
     for (const auto& channel : channels.value()) {
-        if (!is_light_motion_property(channel.property))
+        if (!is_attachment_motion_property(channel.property))
             continue;
         const auto target =
             resolve_motion_target_occurrence(stage, binding_node, track_kind, channel.target);
@@ -225,13 +233,10 @@ Result<void, Diagnostics> validate_light_motion_targets(const MountedStage& stag
             target ? std::ranges::find(stage.nodes, *target, &MountedStageNode::occurrence)
                    : stage.nodes.end();
         if (found == stage.nodes.end() ||
-            std::ranges::none_of(found->attachments, [&](const auto& attachment) {
-                const auto* light = std::get_if<Light>(&attachment);
-                return light && supports_light_motion_property(light->kind, channel.property);
-            }))
-            return Result<void, Diagnostics>::failure(
-                {{"motion.light_target",
-                  "Light Motion Track requires a compatible Light attachment"}});
+            !supports_motion_channel(found->attachments, found->flatten, channel)) {
+            auto [code, message] = attachment_motion_error(channel.property);
+            return Result<void, Diagnostics>::failure({{std::move(code), std::move(message)}});
+        }
     }
     return Result<void, Diagnostics>::success();
 }
@@ -240,7 +245,7 @@ Result<PreparedMotionTrack, Diagnostics>
 prepare_mounted_motion_track(const MountedStage& stage, StageOccurrenceId binding_node,
                              MotionTrackRefKind track_kind, const MotionTrack& track)
 {
-    auto targets = validate_light_motion_targets(stage, binding_node, track_kind, track);
+    auto targets = validate_attachment_motion_targets(stage, binding_node, track_kind, track);
     if (!targets)
         return Result<PreparedMotionTrack, Diagnostics>::failure(targets.error());
     return prepare_motion_track(track, [&](const MotionChannel& channel) {
@@ -362,6 +367,30 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
                 {sample.blend, channel.parameter, ch_sample.value});
             continue;
         }
+        if (channel.property == MotionProperty::StageParameter) {
+            auto& layer = sample.blend == MotionBlend::Additive ? out.eval.parameter_motion_additive
+                          : as_finite                           ? out.eval.parameter_motion_finite
+                                                                : out.eval.parameter_motion_replace;
+            auto value = std::visit(
+                [](const auto& v) -> std::optional<StageParameterValue> {
+                    using T = std::decay_t<decltype(v)>;
+                    if constexpr (std::is_same_v<T, double> ||
+                                  std::is_same_v<T, std::array<double, 2>>)
+                        return v;
+                    else
+                        return std::nullopt;
+                },
+                ch_sample.value);
+            if (!value)
+                continue;
+            auto& parameters = layer[occ];
+            if (const auto existing = parameters.find(channel.parameter);
+                sample.blend == MotionBlend::Additive && existing != parameters.end())
+                existing->second = add_stage_parameter(existing->second, *value);
+            else
+                parameters.insert_or_assign(channel.parameter, *value);
+            continue;
+        }
         if (is_light_motion_property(channel.property)) {
             auto& layer = sample.blend == MotionBlend::Additive ? out.eval.light_motion_additive
                           : as_finite                           ? out.eval.light_motion_finite
@@ -438,7 +467,7 @@ void LogicalStageMotionTimeline::reconcile(const StageSnapshot* snapshot,
                 channels.value(), [](const auto& c) { return c.model_node.has_value(); });
             if (retained && !model_targeted) {
                 auto light_targets =
-                    validate_light_motion_targets(stage, node.occurrence, kind, track);
+                    validate_attachment_motion_targets(stage, node.occurrence, kind, track);
                 if (!light_targets) {
                     append_diagnostics(m_diagnostics, light_targets.error());
                     continue;

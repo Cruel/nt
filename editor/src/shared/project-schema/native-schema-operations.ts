@@ -51,6 +51,7 @@ export const nativeOperationCatalog = {
   'spatial.activity-scope': 'refinement',
   'spatial.light-bounds': 'refinement',
   'spatial.light-patch': 'refinement',
+  'spatial.parameter-patch': 'refinement',
   'spatial.surface-output': 'refinement',
   // Engine3D pipeline and Model material-override fields use structural schemas.
   // Their cross-record compatibility is checked by native material/Model semantics,

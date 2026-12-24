@@ -44,8 +44,14 @@ Result<void, Diagnostics> validate_text_reveal_targets(const MountedStage& stage
                                                        MotionTrackRefKind track_kind,
                                                        const MotionTrack& track);
 [[nodiscard]] Result<void, Diagnostics>
-validate_light_motion_targets(const MountedStage& stage, StageOccurrenceId binding_node,
-                              MotionTrackRefKind track_kind, const MotionTrack& track);
+validate_attachment_motion_targets(const MountedStage& stage, StageOccurrenceId binding_node,
+                                   MotionTrackRefKind track_kind, const MotionTrack& track);
+// Code and message for a channel whose target Node lacks the attachment it needs.
+[[nodiscard]] std::pair<std::string, std::string> attachment_motion_error(MotionProperty property);
+// Flattened groups whose blur something may raise while this snapshot is shown. They reserve the
+// whole legal radius range.
+[[nodiscard]] Result<std::set<StageOccurrenceId>, Diagnostics>
+stage_blur_writers(const StageSnapshot& snapshot, const MountedStage& stage);
 [[nodiscard]] Result<PreparedMotionTrack, Diagnostics>
 prepare_mounted_motion_track(const MountedStage& stage, StageOccurrenceId binding_node,
                              MotionTrackRefKind track_kind, const MotionTrack& track);

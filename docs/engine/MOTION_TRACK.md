@@ -55,6 +55,9 @@ define the typed domain boundary.
   a logical morph binding or unambiguous imported target name and fan out to
   all its selected meshes. Replacement and additive lanes compose before
   disposable Controller writes, with the final weight clamped to [-4, 4].
+  `stageParameter` lanes name a Compositing or Deformation setting by canonical path in
+  `parameter`, such as `compositing.blurRadius`. See
+  [Attachment parameters](../architecture/SPATIAL_STAGE_CONTRACTS.md#attachment-parameters).
   Light lanes target a local World3D Light attachment. `lightColor` and
   `lightGroundColor` take `#rrggbb` values, decoded and interpolated in linear
   RGB. `lightIntensity`, `lightRange`, `lightInnerConeAngle` and
@@ -70,7 +73,8 @@ define the typed domain boundary.
   to reject invalid shadow configurations.
 - `sequence` and `parallel` contain ordered `children`; `stagger` additionally
   requires `stepMs` and may supply an ordered `targets` list with a single leaf.
-- `oscillate` has `kind`, `amplitude`, `periodMs`, optional `phaseOffsetMs`,
+- `oscillate` has `kind` (`horizontal`, `vertical`, `scale`, or `parameter` with a numeric
+  Compositing or Deformation path in `parameter`), `amplitude`, `periodMs`, optional `phaseOffsetMs`,
   `space` and `clock`. Viewport-relative units are preserved in sampled channels
   for the realization boundary. Scale oscillation must remain positive and nondegenerate
   at both extrema under the spatial transform validity contract.

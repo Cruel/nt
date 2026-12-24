@@ -9,6 +9,7 @@
 #include "noveltea/core/motion_policy.hpp"
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_light.hpp"
+#include "noveltea/core/stage_parameter.hpp"
 #include "noveltea/core/audio_filter_parameters.hpp"
 #include "noveltea/core/composition_value.hpp"
 
@@ -2261,6 +2262,14 @@ struct SetStageLightInstruction {
     StageMotionInstructionTarget target;
     LightOverride patch;
 };
+// Sparse Compositing and Deformation values. An empty patch clears every saved override.
+struct SetStageParametersInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::ActiveRoom;
+    StageMotionInstructionTarget target;
+    StageParameterOverride patch;
+};
 enum class ModelPlaybackAction : std::uint8_t {
     Play,
     Pause,
@@ -2457,7 +2466,7 @@ using SceneInstruction =
                  MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
                  AudioFilterInstruction, StagePlaybackInstruction, VideoPlaybackInstruction,
                  WaitPlaybackInstruction, ModelPlaybackInstruction, SetStageLightInstruction,
-                 PlayVideoInstruction>;
+                 SetStageParametersInstruction, PlayVideoInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

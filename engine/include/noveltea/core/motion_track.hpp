@@ -78,7 +78,9 @@ enum class MotionProperty {
     LightRange,
     LightInnerConeAngle,
     LightOuterConeAngle,
-    ModelMorphWeight
+    ModelMorphWeight,
+    // Compositing or Deformation. `parameter` holds the canonical path.
+    StageParameter
 };
 [[nodiscard]] constexpr bool is_light_motion_property(MotionProperty property)
 {
@@ -102,6 +104,11 @@ enum class MotionProperty {
         return false;
     }
 }
+// Properties that only fit a Node with the matching attachment.
+[[nodiscard]] constexpr bool is_attachment_motion_property(MotionProperty property)
+{
+    return is_light_motion_property(property) || property == MotionProperty::StageParameter;
+}
 enum class MotionSpace {
     Local,
     Viewport
@@ -109,7 +116,9 @@ enum class MotionSpace {
 enum class MotionOscillationKind {
     Horizontal,
     Vertical,
-    Scale
+    Scale,
+    // One numeric Compositing or Deformation parameter.
+    Parameter
 };
 
 // An empty path means self; otherwise the path is relative to the binding root.
@@ -144,6 +153,8 @@ struct MotionOscillate {
     std::int64_t phase_offset_ms = 0;
     MotionSpace space = MotionSpace::Local;
     LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    // Canonical path, for Parameter only.
+    std::string parameter = {};
     bool operator==(const MotionOscillate&) const = default;
 };
 struct MotionSegment;

@@ -2446,3 +2446,49 @@ nativeIt('round-trips group bounds, child clips and Color Matrices in the Save C
   expect(sway({ ...still, amplitude: 4 })).toBe(sway({ amplitude: 4 }));
   expect(sway({ frequency: 0 })).not.toBe(plain);
 });
+
+nativeIt('omits absent Stage parameter writers and accepts typed ones in the Save Contract', () => {
+  const compile = (motionTracks: object[], fields: object = {}) => {
+    const wire = parseCompiledProjectWire({
+      ...minimalGolden,
+      stages: [
+        ...minimalGolden.stages,
+        {
+          id: 'canvas',
+          space: 'canvas-2d',
+          nodes: [{ id: 'group', flatten: true, ...fields }],
+          ...(motionTracks.length ? { motionTracks } : {}),
+        },
+      ],
+    });
+    const reparsed = parseCompiledProjectWire(JSON.parse(serializeCompiledProjectWire(wire)));
+    expect(reparsed.stages!.at(-1)!.motionTracks ?? []).toMatchObject(motionTracks);
+    return nativeSaveContract(wire);
+  };
+  const track = (root: object) => ({ id: 'soften', durationMs: 100, root });
+  const lane = (parameter: string, value: unknown) =>
+    track({
+      type: 'keyframes',
+      durationMs: 100,
+      target: ['group'],
+      property: 'stageParameter',
+      parameter,
+      frames: [{ timeMs: 0, value }],
+    });
+  // The same oracle as the group fixture above, which predates parameter writers.
+  expect(compile([])).toBe('sc2:d0d5caf125eb7ba38d7306e19ead163f');
+  expect(compile([lane('compositing.blurRadius', 12)])).toMatch(/^sc2:/);
+  expect(
+    compile([
+      track({
+        type: 'oscillate',
+        durationMs: 100,
+        target: ['group'],
+        kind: 'parameter',
+        parameter: 'compositing.blurRadius',
+        amplitude: 4,
+        periodMs: 1000,
+      }),
+    ]),
+  ).toMatch(/^sc2:/);
+});

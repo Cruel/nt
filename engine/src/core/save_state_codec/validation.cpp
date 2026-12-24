@@ -2557,20 +2557,14 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
         }
         return std::nullopt;
     };
-    const auto saved_attachment = [&]<class T>(const SavedStageNodeKey& key) -> std::optional<T> {
+    // Calls `use` with the authored or bound Node of a saved key, or null.
+    const auto with_saved_node = [&](const SavedStageNodeKey& key, const auto& use) {
         const auto* spatial = project.spatial();
         const auto stage = saved_stage_id(key);
         if (!spatial || !stage)
-            return std::nullopt;
-        const auto select = [](const auto* target) -> std::optional<T> {
-            if (target)
-                for (const auto& attachment : target->attachments)
-                    if (const auto* candidate = std::get_if<T>(&attachment))
-                        return *candidate;
-            return std::nullopt;
-        };
+            return;
         if (key.address.composition_instances.empty())
-            return select(
+            return use(
                 find_mounted_stage_node(*spatial, RoomStageMount{key.slot, *stage}, key.address));
         const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
                                   key.slot};
@@ -2581,7 +2575,18 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
         StageOccurrences empty;
         auto expanded =
             empty.prepare_with_composition_inputs(*spatial, {{mount, *stage}}, {}, desired);
-        return expanded ? select(expanded.value().resolve({mount, key.address})) : std::nullopt;
+        if (expanded)
+            use(expanded.value().resolve({mount, key.address}));
+    };
+    const auto saved_attachment = [&]<class T>(const SavedStageNodeKey& key) -> std::optional<T> {
+        std::optional<T> result;
+        with_saved_node(key, [&](const auto* target) {
+            if (target)
+                for (const auto& attachment : target->attachments)
+                    if (const auto* candidate = std::get_if<T>(&attachment); candidate && !result)
+                        result = *candidate;
+        });
+        return result;
     };
     for (const auto& [key, value] : save.controlled_playback) {
         const auto visual = saved_attachment.operator()<Visual>(key);
@@ -2625,6 +2630,19 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
             !apply_light_override(*light, patch, LightOverridePolicy::Sampled))
             error("save_codec.invalid_presentation_record",
                   "Light override has a stale owner, target or invalid fields.");
+    }
+    for (const auto& [key, patch] : save.stage_parameters) {
+        bool accepted = false;
+        with_saved_node(key, [&](const auto* target) {
+            if (!target)
+                return;
+            auto attachments = target->attachments;
+            accepted = apply_stage_parameters(attachments, target->flatten, patch);
+        });
+        if (!accepted || patch.empty() || !valid_saved_stage_key(project, save, key))
+            error(
+                "save_codec.invalid_presentation_record",
+                "Compositing or Deformation override has a stale owner, target or invalid value.");
     }
     const auto aliases_phase_mount = [&](const SavedStageNodeKey& alias,
                                          const SavedStageNodeKey& physical,

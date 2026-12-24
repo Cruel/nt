@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
@@ -1887,4 +1888,97 @@ TEST_CASE("Finite Composition marker delivery retains exact instance payload and
     stages.realize(make_clock(175, 275));
     CHECK(bridge.flush().inputs.empty());
     CHECK_FALSE(bridge.composition_signal_deliveries_pending());
+}
+
+TEST_CASE("Finite blur motion leaves zero only with surfaces reserved at publication",
+          "[motion-track][stage-transition][compositing][blur]")
+{
+    const bool reserved = GENERATE(true, false);
+    CAPTURE(reserved);
+    MotionTestResources resources;
+    std::uint16_t surface = 0;
+    StagePresentationBackend stages(resources, [&](Rect) {
+        ++surface;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{surface, surface}, {500, 300}}));
+    });
+    StageTransitionBackend transitions(stages);
+    PresentationCoordinator coordinator;
+
+    const StageMountKey mount{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                              id<StageMountSlotId>("main")};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{500.0f, 300.0f}, 1.0f, 100.0f}});
+    StageNode group{.id = id<StageNodeId>("group"), .flatten = true};
+    const auto stage_id = id<StageId>("blur");
+    SpatialDefinitions defs;
+    defs.stages.emplace(stage_id, Stage{stage_id,
+                                        StageSpace::Canvas2D,
+                                        {camera, group},
+                                        {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(defs, {{mount, stage_id}}));
+    const StageNodeKey key{mount, {{}, {group.id}}};
+    const auto rev1 = PresentationSnapshotRevision::from_number(1);
+    const auto rev2 = PresentationSnapshotRevision::from_number(2);
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()), rev1,
+                             Size{500.0f, 300.0f}));
+    if (reserved)
+        occurrences.bind_blur_reservations({key});
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()), rev2,
+                             Size{500.0f, 300.0f}));
+    const auto accepted = coordinator.accept(StageMotionOperation{
+        .common = {.id = PresentationOperationId::from_number(1),
+                   .duration = std::chrono::milliseconds{100},
+                   .skippable = true,
+                   .clock = LayoutClockDomain::Gameplay,
+                   .revisions = {rev1, rev2},
+                   .easing = PresentationEasing::Linear},
+        .target = StageNodeOperationTarget{key.address, mount},
+        .track =
+            MotionTrack{.id = id<MotionTrackId>("soften"),
+                        .duration_ms = 100,
+                        .root =
+                            MotionSegment{100, MotionKeyframes{{{},
+                                                                MotionProperty::StageParameter,
+                                                                std::string{stage_blur_parameter}},
+                                                               {{0, 0.}, {100, 64.}}}}},
+        .track_kind = MotionTrackRefKind::Record,
+        .persistence = compiled::StageMotionPersistence::Transient,
+        .completion = std::nullopt,
+    });
+    REQUIRE(accepted);
+    const auto delivery =
+        coordinator.pending_finite_delivery(PresentationOperationId::from_number(1));
+    REQUIRE(delivery);
+    REQUIRE(transitions.realize(*delivery));
+    if (!reserved) {
+        const auto acknowledged = transitions.take_acknowledgements();
+        REQUIRE(acknowledged.size() == 1);
+        const auto* failed = std::get_if<BackendOperationFailed>(&acknowledged.front().fact);
+        REQUIRE(failed);
+        CHECK(failed->diagnostic.code == "stage.motion_blur_unreserved");
+        return;
+    }
+    const auto surfaces = surface;
+    const auto radius = [&] {
+        const auto frame = transitions.compose(rev2);
+        REQUIRE(frame);
+        const auto& groups = frame.value().front().groups;
+        REQUIRE(groups.size() == 1);
+        CHECK(groups.front().blur_range.maximum == 64);
+        return groups.front().blur_radius;
+    };
+    CHECK(radius() == 0);
+    transitions.advance(make_clock(50, 50, 50, 50));
+    CHECK(radius() == Catch::Approx(32));
+    // Paused gameplay holds the sample.
+    transitions.advance(make_clock(50, 90, 0, 40));
+    CHECK(radius() == Catch::Approx(32));
+    transitions.reset(PresentationCancellationReason::CheckpointLoad);
+    const auto& settled = stages.frame()->outputs.front().groups;
+    REQUIRE(settled.size() == 1);
+    CHECK(settled.front().blur_radius == 0);
+    CHECK(surface == surfaces);
 }

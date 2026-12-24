@@ -422,6 +422,13 @@ public:
     remove_mounted_stage(core::StageMountKey key);
     [[nodiscard]] core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
     mounted_stage(const core::StageMountKey& key) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_parameters(const core::StageId& stage, core::StageNodePath path,
+                         core::StageParameterOverride patch);
+    // The only mounted gameplay Node at this path, or null when it is absent or ambiguous.
+    [[nodiscard]] const core::MountedStageNode*
+    unique_gameplay_stage_node(const core::StageId& stage, const core::StageNodeAddress& address,
+                               std::optional<core::StageSpace> space) const;
     [[nodiscard]] core::Result<void, core::Diagnostics> set_stage_light(const core::StageId& stage,
                                                                         core::StageNodePath path,
                                                                         core::LightOverride patch);

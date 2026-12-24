@@ -860,6 +860,38 @@ data:
     expect(data().nodes[0]?.bindings).toBeUndefined();
   });
 
+  it('offers only the Stage parameters that the bound node can carry', async () => {
+    const project = createAuthoringProject();
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [{ id: 'root', flatten: true }],
+        inputs: { softness: { type: 'number', default: 0 } },
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.click(screen.getByText('Composition Contract'));
+    fireEvent.click(screen.getByRole('button', { name: 'root' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Binding input' }), {
+      target: { value: 'softness' },
+    });
+    const target = screen.getByRole('combobox', { name: 'Binding target' }) as HTMLSelectElement;
+    const options = Array.from(target.options, (option) => option.value);
+    expect(options).toContain('compositing.blurRadius');
+    expect(options.filter((value) => /^(compositing\.mask|deformation)/.test(value))).toEqual([]);
+    fireEvent.change(target, { target: { value: 'compositing.blurRadius' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Bind input' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
+    await waitFor(() =>
+      expect(
+        useProjectStore.getState().admittedProject!.compositions.panel!.data.nodes[0]?.bindings,
+      ).toEqual({ 'compositing.blurRadius': 'softness' }),
+    );
+  });
+
   it('changes preview space and typed test inputs without editing authoring state', async () => {
     const project = createAuthoringProject();
     project.compositions.panel = {

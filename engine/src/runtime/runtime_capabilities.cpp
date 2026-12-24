@@ -940,6 +940,21 @@ RuntimeCapabilitySet::mounted_stage(const core::StageMountKey& key) const
 }
 
 core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::set_stage_parameters(const core::StageId& stage, core::StageNodePath path,
+                                           core::StageParameterOverride patch) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<void, core::Diagnostics>::failure(
+            {{"spatial.controller_parameters_unavailable",
+              "Stage Controllers cannot write saved Stage parameters."}});
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Stage parameters"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->set_stage_parameters(stage, std::move(path),
+                                                                   std::move(patch));
+                          });
+}
+
+core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::set_stage_light(const core::StageId& stage, core::StageNodePath path,
                                       core::LightOverride patch) const
 {

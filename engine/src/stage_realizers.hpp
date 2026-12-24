@@ -225,12 +225,14 @@ using core::resolve_motion_target_occurrence;
 using core::resolve_node_ambient_motion;
 using core::sample_static_stage_motion;
 using core::validate_text_reveal_targets;
-core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realized,
-                                                     const core::MountedStage& stage,
-                                                     const core::StageOutputSnapshot& output,
-                                                     std::span<const RealizedStageOutput> previous,
-                                                     SpriteResourceResolver& resources,
-                                                     const SurfaceAllocator& surfaces);
+core::Result<void, core::Diagnostics>
+prepare_canvas(RealizedStageOutput& realized, const core::MountedStage& stage,
+               const core::StageOutputSnapshot& output,
+               std::span<const RealizedStageOutput> previous, SpriteResourceResolver& resources,
+               const SurfaceAllocator& surfaces,
+               const std::set<core::StageOccurrenceId>& blur_writers);
+// Copies the sampled blur, mask and deformation of each group into its composite.
+void refresh_canvas_groups(RealizedStageOutput& output, const StageMotionNodeSamples* motion);
 StageTextPaint stage_text_paint(const core::StageText& text, const PreparedStageText& prepared,
                                 core::StageOccurrenceId node, const core::Mat4& transform,
                                 const Clock& clock, const StageMotionNodeSamples* motion,

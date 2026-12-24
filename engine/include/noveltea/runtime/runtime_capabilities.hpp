@@ -410,6 +410,9 @@ public:
     [[nodiscard]] core::Result<std::optional<core::DesiredMountedStage>, core::Diagnostics>
     mounted_stage(const core::StageMountKey& key) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_parameters(const core::StageId& stage, core::StageNodePath path,
+                         core::StageParameterOverride patch) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_light(const core::StageId& stage, core::StageNodePath path,
                     core::LightOverride patch) const;
     [[nodiscard]] core::Result<StageMotionPosition, core::Diagnostics>

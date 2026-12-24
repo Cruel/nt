@@ -1,3 +1,7 @@
+import {
+  resolveStageParameterPath,
+  stageParameterAccepts,
+} from '../../../shared/project-schema/stage-node-attachments';
 import { defaultProjectFieldCommand, projectEdits } from '@/commands/project-editing';
 import { useProjectStore } from '@/project/project-store';
 import { buildJsonPointer } from '@/project/json-pointer';
@@ -211,7 +215,20 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
     if (segment.type === 'oscillate') {
       if (segment.kind === 'scale' && Math.abs(segment.amplitude) >= 1)
         throw new Error('Scale oscillation amplitude must be less than one.');
-      property = segment.kind === 'scale' ? 'scale' : 'position';
+      if ((segment.kind === 'parameter') !== !!segment.parameter)
+        throw new Error('Parameter oscillation requires a Stage parameter.');
+      if (segment.parameter) {
+        const found = resolveStageParameterPath(segment.parameter, 'motion-track');
+        if (typeof found === 'string' || found.type !== 'number' || segment.space === 'viewport')
+          throw new Error('Parameter oscillation requires one numeric local parameter.');
+        parameter = segment.parameter;
+      }
+      property =
+        segment.kind === 'parameter'
+          ? 'stageParameter'
+          : segment.kind === 'scale'
+            ? 'scale'
+            : 'position';
     } else {
       property = segment.property;
       parameter = segment.parameter ?? '';
@@ -219,8 +236,11 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
         throw new Error('Model Node lanes support local position, rotation and scale only.');
       if ((property === 'model-morph-weight') !== !!segment.modelMorph)
         throw new Error('Model morph lanes require a morph key.');
-      if ((property === 'materialParameter') !== !!parameter)
-        throw new Error('Material parameters require a parameter name.');
+      if ((property === 'materialParameter' || property === 'stageParameter') !== !!parameter)
+        throw new Error('Material and Stage parameters require a parameter name.');
+      const descriptor =
+        property === 'stageParameter' ? resolveStageParameterPath(parameter, 'motion-track') : null;
+      if (typeof descriptor === 'string') throw new Error('Unknown Stage parameter.');
       if (property === 'textReveal' && track.blend === 'additive')
         throw new Error('Text reveal requires replace blend.');
       if (count) frames += segment.frames.length;
@@ -236,6 +256,16 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
             'Keyframe times must be strictly increasing and values must have the same type.',
           );
         previous = frame.timeMs;
+        if (descriptor) {
+          if (kind !== descriptor.type.replace('vector', 'vec'))
+            throw new Error('Keyframe value does not match its property.');
+          if (
+            track.blend !== 'additive' &&
+            !stageParameterAccepts(descriptor, frame.value as number | number[])
+          )
+            throw new Error('Stage parameter value is outside its range.');
+          continue;
+        }
         if (
           property === 'visible'
             ? kind !== 'boolean'
@@ -295,6 +325,7 @@ export const properties = [
   'opacity',
   'textReveal',
   'materialParameter',
+  'stageParameter',
   'lightColor',
   'lightGroundColor',
   'lightIntensity',

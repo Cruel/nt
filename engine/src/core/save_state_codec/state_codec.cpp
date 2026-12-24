@@ -1358,6 +1358,7 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const jsoncons::json&
                   std::move(*saved_detached_flows),
                   std::move(*saved_execution_provenance),
                   std::move(saved_presentation->stage_lights),
+                  std::move(saved_presentation->stage_parameters),
                   std::move(saved_presentation->controlled_playback),
                   std::move(saved_presentation->cinematics)});
 }

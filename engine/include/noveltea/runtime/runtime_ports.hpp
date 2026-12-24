@@ -364,6 +364,7 @@ public:
     }
     [[nodiscard]] virtual const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept = 0;
+    [[nodiscard]] virtual bool has_active_visual_operation() const noexcept { return false; }
     [[nodiscard]] virtual bool
     presentation_operation_active(core::PresentationOperationId) const noexcept
     {

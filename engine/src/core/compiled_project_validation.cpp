@@ -6205,6 +6205,14 @@ private:
                                 !valid_light_override(instruction.patch))
                                 error("compiled_project.invalid_stage_light",
                                       "Invalid Stage Light cue target or patch.", instruction_path);
+                        } else if constexpr (std::is_same_v<T, SetStageParametersInstruction>) {
+                            if (!m_input.spatial ||
+                                !valid_stage_node_address(instruction.target.address) ||
+                                !valid_stage_parameters(
+                                    instruction.patch, stage_node_registry::ParameterWriter::scene))
+                                error("compiled_project.invalid_stage_parameters",
+                                      "Invalid Stage parameter cue target or patch.",
+                                      instruction_path);
                         } else if constexpr (std::is_same_v<T, StageMotionInstruction>) {
                             if (instruction.track &&
                                 instruction.track->kind == MotionTrackRefKind::Record) {
@@ -6228,7 +6236,7 @@ private:
                                         motion_track_channels(found_track->second);
                                     if (channels &&
                                         std::ranges::any_of(channels.value(), [](const auto& c) {
-                                            return is_light_motion_property(c.property);
+                                            return is_attachment_motion_property(c.property);
                                         })) {
                                         // A staged Room has a statically known foreground stack.
                                         // Inherited/active Room and dynamically mounted targets
@@ -6269,13 +6277,13 @@ private:
                                                 const auto* node = occurrences.resolve(
                                                     {mount, instruction.target.address});
                                                 if (!node ||
-                                                    !validate_light_motion_targets(
+                                                    !validate_attachment_motion_targets(
                                                         occurrences.snapshot().stages.front(),
                                                         node->occurrence, instruction.track->kind,
                                                         found_track->second))
-                                                    error("motion.light_target",
-                                                          "Light Motion Track requires a "
-                                                          "compatible Light attachment.",
+                                                    error("motion.attachment_target",
+                                                          "Motion Track requires a target with "
+                                                          "the matching attachment.",
                                                           instruction_path + "/target");
                                             }
                                         }

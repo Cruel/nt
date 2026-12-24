@@ -224,6 +224,70 @@ TEST_CASE("Composition Light bindings are occurrence-local and kind-checked",
     CHECK_FALSE(occurrences.recompose(definitions, {mount}));
 }
 
+TEST_CASE("Composition Stage parameter bindings are occurrence-local and descriptor-checked",
+          "[composition][compositing]")
+{
+    SpatialDefinitions definitions;
+    const auto component = id<CompositionId>("card");
+    StageNode leaf{
+        .id = id<StageNodeId>("group"), .flatten = true, .flatten_bounds = Rect{0, 0, 10, 10}};
+    leaf.attachments.emplace_back(Compositing{
+        .mask = VisualMask{.source = AssetId::create("mask").value(),
+                           .coordinates = stage_node_registry::VisualMaskCoordinates::local}});
+    leaf.bindings = {{"compositing.blurRadius", "blur"},
+                     {"compositing.mask.cutoff", "cut"},
+                     {"compositing.mask.offset", "shift"}};
+    Composition composition{component, {leaf}};
+    composition.contract.inputs.emplace("blur",
+                                        CompositionInput{{CompositionInputKind::Number}, 0.});
+    composition.contract.inputs.emplace("cut",
+                                        CompositionInput{{CompositionInputKind::Number}, .25});
+    composition.contract.inputs.emplace("shift",
+                                        CompositionInput{{CompositionInputKind::Vec2}, Vec2{1, 2}});
+    definitions.compositions.emplace(component, composition);
+    StageNode first{.id = id<StageNodeId>("first"), .composition = component};
+    first.inputs.emplace("blur", 12.);
+    first.inputs.emplace("cut", 0.);
+    StageNode second{.id = id<StageNodeId>("second"), .composition = component};
+    const auto stage = id<StageId>("stage");
+    definitions.stages.emplace(stage, Stage{stage, StageSpace::Canvas2D, {first, second}, {}});
+    StageOccurrences occurrences;
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           stage};
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto& nodes = occurrences.snapshot().stages.front().nodes;
+    REQUIRE(nodes.size() == 4);
+    CHECK(stage_blur_radius(nodes[1].attachments) == 12);
+    CHECK(stage_blur_radius(nodes[3].attachments) == 0);
+    CHECK(stage_visual_mask(nodes[1].attachments)->cutoff == 0);
+    CHECK(stage_visual_mask(nodes[3].attachments)->cutoff == .25f);
+    CHECK(stage_visual_mask(nodes[3].attachments)->offset == Vec2{1, 2});
+    // An input can change at run time, so even the zero occurrence keeps the capacity.
+    CHECK(nodes[1].reserve_blur);
+    CHECK(nodes[3].reserve_blur);
+
+    const auto rejected = [&](auto change) {
+        auto changed = definitions;
+        change(changed);
+        StageOccurrences fresh;
+        return !fresh.recompose(changed, {mount});
+    };
+    const auto bind = [&](const char* target, const char* input) {
+        return rejected([&](auto& changed) {
+            changed.compositions.at(component).nodes.front().bindings.insert_or_assign(target,
+                                                                                       input);
+        });
+    };
+    CHECK(bind("compositing.mask.scale", "cut"));
+    CHECK(bind("compositing.blendMode", "cut"));
+    CHECK(bind("deformation.sway.amplitude", "cut"));
+    CHECK(rejected([](auto& changed) {
+        auto& root = changed.stages.begin()->second.nodes.front();
+        root.inputs.insert_or_assign("blur", 65.);
+    }));
+}
+
 TEST_CASE("Composition morph bindings resolve logical multi-mesh keys per occurrence",
           "[composition][spatial-stage]")
 {
