@@ -130,7 +130,14 @@ bool run(Fixture& fixture)
     fixture.assets.set_supplemental_leases_on_owner(
         assets::StructuredAssetLeaseSet({{{initial, seed->cache_key()}, *seed}}));
     AssetWorldPresentationResourceResolver resources(fixture.assets);
-    resources.bind_catalog({.images = {},
+    const auto mask_image = [](const char* name) {
+        return decltype(WorldPresentationResourceCatalog::images)::value_type{
+            .asset_id = id<core::AssetId>(name),
+            .logical_path = "project:/" + std::string(name) + ".png",
+            .width = 32,
+            .height = 16};
+    };
+    resources.bind_catalog({.images = {mask_image("mask-gray"), mask_image("mask-gray-alpha")},
                             .animations = {{animation_id,
                                             {32, 16},
                                             motion_id,
@@ -150,6 +157,26 @@ bool run(Fixture& fixture)
     auto right = right_visual.value().video_stream;
     if (!check(left && right && left != right, "independent persistent streams"))
         return false;
+    for (const char* mask : {"mask-gray", "mask-gray-alpha"}) {
+        const core::compiled::VideoVisual masked{
+            .video = media.asset,
+            .start_ms = 0,
+            .end_ms = std::nullopt,
+            .autoplay = true,
+            .speed = 1.0,
+            .loop = true,
+            .transparency = {core::compiled::VideoTransparencyMode::ExternalMask,
+                             id<core::AssetId>(mask)},
+            .filtering = core::compiled::VideoFiltering::Linear};
+        const auto visual = resources.resolve_visual(masked, std::nullopt, mask);
+        const auto stream = visual ? visual.value().video_stream : nullptr;
+        if (!check(stream && stream->alpha_mask().has_value(),
+                   "a masked placement can be drawn before its first sample request"))
+            return false;
+        if (!check(stream->alpha_at(0.25f, 0.5f) == 0.0f && stream->alpha_at(0.75f, 0.5f) == 1.0f,
+                   "a grayscale mask uses its full range"))
+            return false;
+    }
     assets::AssetLease<assets::TextureAsset> left_sample = *seed;
     assets::AssetLease<assets::TextureAsset> right_sample = *seed;
     const auto sample = [&](const auto& stream, std::uint64_t time,

@@ -294,8 +294,19 @@ public:
         }
         bx::DefaultAllocator allocator;
         bimg::ImageContainer* image =
-            bimg::imageParse(&allocator, bytes.data(), static_cast<std::uint32_t>(bytes.size()),
-                             bimg::TextureFormat::RGBA8);
+            bimg::imageParse(&allocator, bytes.data(), static_cast<std::uint32_t>(bytes.size()));
+        // Converting to RGBA8 leaves the missing channels of a grayscale image at zero.
+        const auto source_format = image ? image->m_format : bimg::TextureFormat::Unknown;
+        const bool gray =
+            source_format == bimg::TextureFormat::R8 || source_format == bimg::TextureFormat::R16;
+        const bool gray_alpha =
+            source_format == bimg::TextureFormat::RG8 || source_format == bimg::TextureFormat::RG16;
+        if (image && source_format != bimg::TextureFormat::RGBA8) {
+            auto* converted =
+                bimg::imageConvert(&allocator, bimg::TextureFormat::RGBA8, *image, false);
+            bimg::imageFree(image);
+            image = converted;
+        }
         if (!image) {
             error = "bimg could not decode external image mask.";
             return false;
@@ -321,8 +332,8 @@ public:
             const float r = rgba[i * 4 + 0];
             const float g = rgba[i * 4 + 1];
             const float b = rgba[i * 4 + 2];
-            const float a = rgba[i * 4 + 3] / 255.0f;
-            const float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+            const float a = (gray_alpha ? g : rgba[i * 4 + 3]) / 255.0f;
+            const float luma = gray || gray_alpha ? r : 0.2126f * r + 0.7152f * g + 0.0722f * b;
             m_alpha[i] = static_cast<std::uint8_t>(std::clamp(std::lround(luma * a), 0l, 255l));
         }
         bimg::imageFree(image);

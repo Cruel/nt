@@ -88,6 +88,11 @@ public:
     {
         if (m_seed->video_source)
             m_session = m_seed->video_source->create_session();
+        // A draw can precede the first sample request, and one without its mask rejects the whole
+        // presentation update. On failure sample() tries again and reports the error.
+        if (has_alpha_mask())
+            static_cast<void>(
+                prepare_alpha(m_representation.frames[m_current_index].source_time_ms));
     }
 
     core::Result<std::optional<assets::AssetLease<assets::TextureAsset>>, core::Diagnostics>
