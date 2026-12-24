@@ -259,6 +259,10 @@ export const stageNodeAttachmentRegistry = [
       spaces: ['canvas-2d'],
     },
     maximumLocalEdge: 1048576,
+    blur: {
+      requires: 'flatten',
+      maximumRadius: 64,
+    },
     visualMask: {
       channels: ['r', 'g', 'b', 'a'],
       defaultChannel: 'a',

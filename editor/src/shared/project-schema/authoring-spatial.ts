@@ -5,6 +5,8 @@ import {
   gridMeshViolation,
   blendModeViolation,
   canvasBoundsViolations,
+  blurViolation,
+  maximumBlurRadius,
   maximumLocalEdge,
   stageBlendModes,
   visualMaskRules,
@@ -166,6 +168,7 @@ export const compositingSchemaFor = <T extends z.ZodType>(asset: T) =>
       blendMode: z.enum(stageBlendModes).optional(),
       clip: rect.optional(),
       colorMatrix: z.array(finite).length(20).optional(),
+      blurRadius: finite.min(0).max(maximumBlurRadius).optional(),
       mask: z
         .object({
           image: asset,
@@ -978,6 +981,12 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
               code: 'custom',
               path: [...nodePath, ...maskViolation.path],
               message: maskViolation.message,
+            });
+          if (blurViolation(node))
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, 'compositing', 'blurRadius'],
+              message: 'Blur requires a flattened group.',
             });
           for (const violation of canvasBoundsViolations(value.space, node))
             ctx.addIssue({

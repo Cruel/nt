@@ -875,6 +875,7 @@ void RenderHost::retire_idle_layout_surface_scratch()
     };
     retire(m_layout_surface_scratch);
     retire(m_stage_surface_scratch);
+    retire(m_stage_intermediates);
 }
 
 std::uint16_t RenderHost::world_scratch_samples()
@@ -920,6 +921,29 @@ RenderHost::stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent
     }
     scratch.used = true;
     return Result::success(*scratch.resource);
+}
+
+core::DiagnosticResult<RenderSurfaceResource>
+RenderHost::stage_surface_intermediate(std::uint16_t slot, std::uint16_t index,
+                                       RenderSurfaceExtent extent)
+{
+    using Result = core::DiagnosticResult<RenderSurfaceResource>;
+    if (slot >= stage_producer_capacity || index >= 2)
+        return Result::failure({"stage.scratch_capacity", "Stage filter slot unavailable"});
+    auto& target = m_stage_intermediates[std::size_t{slot} * 2 + index];
+    if (!target.resource || target.extent != extent) {
+        auto resource = allocate_surface_resource(extent, false);
+        if (!resource)
+            return Result::failure(
+                {"stage.scratch_allocation_failed", "Stage filter framebuffer unavailable"});
+        if (target.resource)
+            destroy_surface_resource(*target.resource);
+        target.resource = *resource;
+        target.extent = extent;
+        ++m_spatial_counters.color_target_allocations;
+    }
+    target.used = true;
+    return Result::success(*target.resource);
 }
 
 core::DiagnosticResult<RenderSurface> RenderHost::create_surface(RenderSurfaceExtent extent,
@@ -1285,6 +1309,11 @@ void RenderHost::shutdown()
         if (scratch.resource)
             destroy_surface_resource(*scratch.resource);
         scratch = {};
+    }
+    for (auto& intermediate : m_stage_intermediates) {
+        if (intermediate.resource)
+            destroy_surface_resource(*intermediate.resource);
+        intermediate = {};
     }
     for (auto& vertex : m_surface_quad_vertices) {
         if (bgfx::isValid(vertex))

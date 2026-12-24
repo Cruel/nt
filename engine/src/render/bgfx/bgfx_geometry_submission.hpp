@@ -114,6 +114,12 @@ public:
     bool bind_resident_promotion(const QuadCommand&) const;
     void submit_promotion(std::uint16_t view, std::uint16_t texture,
                           const PreparedQuadGeometry* geometry = nullptr);
+    bool submit_quad(const QuadCommand&, std::uint16_t view, float opacity,
+                     std::optional<RasterScissor> clip, bool require_complete, bool explicit_clip,
+                     std::optional<StageTextRasterTarget> target);
+    // One separable step. `values` is u_stageBlur of fs_stage_blur.sc.
+    bool submit_stage_blur(std::uint16_t view, std::uint16_t texture, Rect uv,
+                           const std::array<float, 12>& values);
 
     core::Result<void, core::Diagnostics> admit_direct_canvas(std::span<const QuadBatch* const>,
                                                               std::size_t quad_budget,
@@ -145,9 +151,6 @@ private:
                         bool require_complete, bool explicit_clip,
                         std::optional<StageTextRasterTarget> target = std::nullopt,
                         std::optional<QuadClipMap> clip_map = std::nullopt);
-    bool submit_quad(const QuadCommand&, std::uint16_t view, float opacity,
-                     std::optional<RasterScissor> clip, bool require_complete, bool explicit_clip,
-                     std::optional<StageTextRasterTarget> target);
     // False when the mask image is not resident; the draw must then be dropped.
     [[nodiscard]] bool set_visual_mask(const VisualMaskDraw&, Rect uv) const;
     [[nodiscard]] std::uint16_t effect_quad_program(const QuadCommand&,
@@ -207,6 +210,8 @@ private:
     uint16_t m_graded_world_mesh_program = UINT16_MAX;
     uint16_t m_color_grade_uniform = UINT16_MAX;
     uint16_t m_masked_quad_program = UINT16_MAX;
+    uint16_t m_stage_blur_program = UINT16_MAX;
+    uint16_t m_stage_blur_uniform = UINT16_MAX;
     uint16_t m_masked_world_mesh_program = UINT16_MAX;
     uint16_t m_visual_mask_uniform = UINT16_MAX;
     uint16_t m_visual_mask_sampler = UINT16_MAX;

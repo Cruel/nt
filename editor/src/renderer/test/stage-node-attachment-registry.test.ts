@@ -211,6 +211,21 @@ describe('Stage Node attachment registry', () => {
     expect(parse({ visualColor: '#ffffff', compositing: { blendMode: 'overlay' } })).toBe(false);
   });
 
+  it('admits blur from 0 to 64 on flattened Canvas groups only', () => {
+    const parse = (node: object, space = 'canvas-2d') =>
+      stageDataSchema.safeParse({ kind: 'stage', space, nodes: [{ id: 'node', ...node }] }).success;
+    const blur = (blurRadius: number) => ({ compositing: { blurRadius } });
+    expect(parse({ flatten: true, ...blur(64) })).toBe(true);
+    expect(parse({ flatten: true, ...blur(64.5) })).toBe(false);
+    expect(parse({ flatten: true, ...blur(-1) })).toBe(false);
+    expect(parse({ visualColor: '#ffffff', ...blur(0) })).toBe(true);
+    expect(parse({ visualColor: '#ffffff', ...blur(1) })).toBe(false);
+    expect(parse({ visualColor: '#ffffff', ...blur(1) }, 'world-3d')).toBe(false);
+    const clip = { x: 0, y: 0, width: 10, height: 10 };
+    expect(parse({ compositing: { clip, blurRadius: 0 } })).toBe(true);
+    expect(parse({ compositing: { clip, blurRadius: 1 } })).toBe(false);
+  });
+
   it('admits Visual Masks on transparent drawables and bounded local-space groups', () => {
     const parse = (node: object, space = 'canvas-2d') =>
       stageDataSchema.safeParse({ kind: 'stage', space, nodes: [{ id: 'node', ...node }] }).success;

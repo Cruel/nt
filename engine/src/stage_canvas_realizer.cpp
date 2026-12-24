@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace noveltea::stage_detail {
 
@@ -35,16 +36,27 @@ static void enter_frame(QuadCommand& command, const core::Mat4& inverse)
     }
 }
 
+// Texels kept clear around a blurred group, so that taps at its edge read nothing.
+static constexpr float blur_margin = 6;
+
 // A bounded group keeps its whole rectangle on the surface, even the part outside the viewport.
 // Grow the allocation toward one texel per pixel, within twice the viewport on each axis.
+// `reach` is the blur footprint to keep around it, in the group's drawing frame.
 static Rect group_surface_area(const core::CanvasStageOutputFrame& geometry,
-                               core::StageOccurrenceId node)
+                               core::StageOccurrenceId node, float reach)
 {
     auto area = geometry.viewport;
+    if (reach > 0) {
+        area.width += 2 * (reach + blur_margin);
+        area.height += 2 * (reach + blur_margin);
+    }
     const auto found = geometry.groups.find(node);
     if (found == geometry.groups.end() || !found->second.bounds)
         return area;
-    const auto corners = transformed_corners(found->second.frame, *found->second.bounds);
+    auto bounds = *found->second.bounds;
+    bounds.width += 2 * reach;
+    bounds.height += 2 * reach;
+    const auto corners = transformed_corners(found->second.frame, bounds);
     const auto length = [&](std::size_t to) {
         return std::hypot(corners[to].x - corners[0].x, corners[to].y - corners[0].y);
     };
@@ -150,6 +162,9 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
     std::map<core::StageOccurrenceId, bool> visible;
     std::set<core::StageOccurrenceId> controlled;
     std::map<core::StageOccurrenceId, std::optional<core::StageOccurrenceId>> containing;
+    std::map<core::StageOccurrenceId, std::size_t> depths;
+    std::map<core::StageOccurrenceId, float> reaches;
+    std::size_t blurred = 0;
     for (const auto& node : stage.nodes) {
         realized.node_order.emplace(node.occurrence, realized.node_order.size());
         const auto parent_visibility = node.parent ? visible.find(*node.parent) : visible.end();
@@ -172,7 +187,23 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
             if (!surfaces)
                 return failure<void>("stage.surface_allocator_unavailable",
                                      "Flatten requires a color surface allocator");
-            auto surface = surfaces(group_surface_area(realized.geometry, node.occurrence));
+            const auto depth = group ? depths.at(*group) + 1 : 1;
+            if (depth > maximum_flatten_depth)
+                return failure<void>("stage.flatten_depth_capacity",
+                                     "Canvas groups can flatten at most four levels deep");
+            depths.emplace(node.occurrence, depth);
+            const float radius = core::stage_blur_radius(node.attachments);
+            const StageBlurRange range{radius, radius};
+            if (range.maximum > 0 && ++blurred > maximum_blurred_groups)
+                return failure<void>("stage.blur_group_capacity",
+                                     "One output can blur at most four Canvas groups");
+            // Content outside the output still spreads into it, through every blurred ancestor
+            // that shares this frame.
+            const float reach =
+                range.maximum + (group && !node.flatten_bounds ? reaches.at(*group) : 0.0f);
+            reaches.emplace(node.occurrence, node.flatten_bounds ? 0.0f : reach);
+            const auto area = group_surface_area(realized.geometry, node.occurrence, reach);
+            auto surface = surfaces(area);
             if (!surface)
                 return Result::failure(std::move(surface).error());
             if (!surface.value())
@@ -192,6 +223,19 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
             RealizedStageOutput::Group entry{
                 node.occurrence,      group, node.canvas, std::move(surface).value(),
                 std::move(composite), {},    {}};
+            entry.blur_radius = radius;
+            entry.blur_range = range;
+            // The allocator rounds the padded area up. Undo that through the output, which is a
+            // whole number of raster pixels, so that group texels line up with them.
+            const auto raster_scale = [](std::uint16_t texels, float padded, float viewport) {
+                return std::floor(double(texels) * viewport / padded + 1e-3) / viewport;
+            };
+            const auto [width, height] =
+                std::pair{realized.geometry.viewport.width, realized.geometry.viewport.height};
+            entry.raster_scale = {
+                static_cast<float>(raster_scale(entry.surface->extent.width, area.width, width)),
+                static_cast<float>(
+                    raster_scale(entry.surface->extent.height, area.height, height))};
             if (node.flatten_material) {
                 const auto& application = *node.flatten_material;
                 entry.application = application;
@@ -444,6 +488,67 @@ void sample_canvas_groups(RealizedStageOutput& output, const core::RuntimeClockU
 
 namespace noveltea {
 
+namespace {
+
+Rect inflated(Rect rect, float reach)
+{
+    return {rect.x - reach, rect.y - reach, rect.width + 2 * reach, rect.height + 2 * reach};
+}
+
+Rect intersection(Rect a, Rect b)
+{
+    const float left = std::max(a.x, b.x), top = std::max(a.y, b.y);
+    return {left, top, std::max(0.0f, std::min(a.x + a.width, b.x + b.width) - left),
+            std::max(0.0f, std::min(a.y + a.height, b.y + b.height) - top)};
+}
+
+bool empty(Rect rect) { return !(rect.width > 0 && rect.height > 0); }
+
+// Where a blurred group is drawn on its surface, in its drawing frame.
+struct BlurLayout {
+    Rect surface;        // The whole surface.
+    Rect footprint;      // The part that can hold filtered color.
+    Vec2 density;        // Surface texels per logical pixel.
+    float projected = 0; // Radius in raster pixels, before any surface limit.
+};
+
+std::optional<BlurLayout> blur_layout(const RealizedStageOutput::Group& group,
+                                      const core::CanvasGroupFrame& frame, bool local, Rect content)
+{
+    const auto& m = frame.frame;
+    const Vec2 projection{
+        local ? std::hypot(m[0], m[1]) * group.raster_scale.x : group.raster_scale.x,
+        local ? std::hypot(m[4], m[5]) * group.raster_scale.y : group.raster_scale.y};
+    const float radius = group.blur_radius;
+    const auto fit = [&](std::uint16_t texels, float length, float wanted) {
+        const float available = std::max(texels - 2 * stage_detail::blur_margin, texels * 0.5f);
+        return std::min(wanted, available / (length + 2 * radius));
+    };
+    // One texel per raster pixel, so the radius tiers match what is filtered.
+    BlurLayout result;
+    const auto extent = group.surface->extent;
+    result.density = {fit(extent.width, content.width, projection.x),
+                      fit(extent.height, content.height, projection.y)};
+    result.projected = radius * std::max(projection.x, projection.y);
+    const auto [dx, dy] = result.density;
+    if (!(dx > 0) || !(dy > 0))
+        return std::nullopt;
+    const Vec2 pad{(std::ceil(radius * dx) + 4) / dx, (std::ceil(radius * dy) + 4) / dy};
+    Vec2 origin{content.x - pad.x, content.y - pad.y};
+    // Keep unbounded content on the output's pixel grid.
+    if (!local)
+        origin = {std::floor(origin.x * dx) / dx, std::floor(origin.y * dy) / dy};
+    result.surface = {origin.x, origin.y, extent.width / dx, extent.height / dy};
+    result.footprint = {origin.x, origin.y, content.x + content.width + pad.x - origin.x,
+                        content.y + content.height + pad.y - origin.y};
+    if (!std::isfinite(result.surface.width) || !std::isfinite(result.surface.height) ||
+        empty(result.footprint))
+        return std::nullopt;
+    return result;
+}
+
+} // namespace
+
 CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
                                               const CanvasHighlight* highlight,
                                               core::StageMaterialReadback* readback)
@@ -492,6 +597,16 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
         });
     };
     CanvasOutputComposition result;
+    // How far outside its own area each group must still draw, for itself and its ancestors.
+    std::map<core::StageOccurrenceId, float> reaches;
+    for (const auto& group : output.groups) {
+        const auto frame = output.geometry.groups.find(group.node);
+        const bool bounded = frame != output.geometry.groups.end() && frame->second.bounds;
+        const auto parent = group.parent ? reaches.find(*group.parent) : reaches.end();
+        reaches.emplace(
+            group.node,
+            bounded ? 0.0f : group.blur_radius + (parent == reaches.end() ? 0.0f : parent->second));
+    }
     // Everything drawn only for a named surface counts against the effect working set.
     const auto effect = output.surface ? std::optional{StageSurfaceEffect{}} : std::nullopt;
     // Mounted nodes are parent-before-child. Reverse traversal gives a valid
@@ -546,19 +661,36 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
         const auto viewport = frame.bounds          ? *frame.bounds
                               : frame.shared_bounds ? *frame.shared_bounds
                                                     : output.geometry.viewport;
-        left = std::max(left, viewport.x);
-        top = std::max(top, viewport.y);
-        right = std::min(right, viewport.x + viewport.width);
-        bottom = std::min(bottom, viewport.y + viewport.height);
-        if (right <= left || bottom <= top)
+        const Rect extent{left, top, right - left, bottom - top};
+        const Rect drawn = intersection(extent, inflated(viewport, reaches.at(group->node)));
+        if (empty(drawn))
             continue;
         // Explicit bounds are used verbatim, so the mapping never depends on this frame's camera.
-        const Rect bounds =
-            frame.bounds ? *frame.bounds : Rect{left, top, right - left, bottom - top};
+        const Rect bounds = frame.bounds ? *frame.bounds : drawn;
+        const bool shaded = group->application || group->composite.color_matrix;
+        const auto blur =
+            group->blur_radius > 0 ? blur_layout(*group, frame, local, bounds) : std::nullopt;
+        // An authored Material expects the group across its whole texture. Everything else draws at
+        // raster density, which keeps clips and edges on the filtered texels.
+        const bool stretched = group->application.has_value();
+        auto pass_effect = effect;
+        if (group->blur_range.maximum > 0) {
+            // Poses and Cameras can rescale a bounded frame at any time, so nothing proves a
+            // larger filter scale for it.
+            const float projection =
+                local ? 0.0f : std::max(group->raster_scale.x, group->raster_scale.y);
+            pass_effect =
+                stage_blur_demand(group->surface->extent, group->blur_range, projection, shaded)
+                    .effect;
+        }
         QuadBatch batch;
-        for (auto& item : items)
+        for (auto& item : items) {
+            // The blurred surface extends past the bounds, which still cut off the content.
+            if (blur && !stretched && frame.bounds)
+                item.command.clip =
+                    item.command.clip ? intersection(*item.command.clip, bounds) : bounds;
             batch.draw(std::move(item.command));
-        result.passes.push_back({group->surface, bounds, std::move(batch), effect});
+        }
         auto composite = group->composite;
         composite.rect = bounds;
         composite.clip = frame.clip;
@@ -592,6 +724,52 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
         if (group->application)
             stage_detail::record_material_readback(readback, group->node, composite);
         stage_detail::apply_controller_material_parameters(composite, group->controller_parameters);
+        if (blur) {
+            StageBlur filter{.scale = stage_blur_scale(blur->projected),
+                             .radius = {group->blur_radius * blur->density.x,
+                                        group->blur_radius * blur->density.y},
+                             .viewport = blur->surface};
+            if (shaded) {
+                // Material and grade run once, on the sharp group. The rest applies to the result.
+                auto shade = composite;
+                shade.rect = stretched ? bounds : blur->surface;
+                shade.affine_corners.reset();
+                shade.surface_source.reset();
+                shade.premultiplied_texture = true;
+                shade.clip.reset();
+                shade.grid.reset();
+                shade.visual_mask.reset();
+                shade.blend_mode = stage_node_registry::default_blend_mode;
+                filter.shade = std::move(shade);
+                composite.material = {};
+                composite.material_uniform_overrides.clear();
+                composite.material_texture_overrides.clear();
+                composite.color_matrix.reset();
+            }
+            pass_effect->blur = std::move(filter);
+            const auto area = blur->footprint;
+            if (local) {
+                const auto corners = stage_detail::transformed_corners(frame.frame, area);
+                composite.rect = {corners[0].x, corners[0].y, area.width, area.height};
+                composite.affine_corners = corners;
+            } else
+                composite.rect = area;
+            composite.uv = {0, 0, area.width / blur->surface.width,
+                            area.height / blur->surface.height};
+            if (composite.visual_mask) {
+                // The mask stays on the artwork, not on the padded result.
+                const auto visible = intersection(extent, viewport);
+                const Rect base = frame.bounds || empty(visible) ? bounds : visible;
+                for (auto* row : {&composite.visual_mask->u, &composite.visual_mask->v}) {
+                    (*row)[2] += (*row)[0] * (area.x - base.x) / base.width +
+                                 (*row)[1] * (area.y - base.y) / base.height;
+                    (*row)[0] *= area.width / base.width;
+                    (*row)[1] *= area.height / base.height;
+                }
+            }
+        }
+        result.passes.push_back({group->surface, blur && !stretched ? blur->surface : bounds,
+                                 std::move(batch), std::move(pass_effect)});
         append(group->parent, {group->placement, std::move(composite), rank(group->node)});
     }
     sort(screen);

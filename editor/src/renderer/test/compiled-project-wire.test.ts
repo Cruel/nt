@@ -2410,6 +2410,8 @@ nativeIt('round-trips group bounds, child clips and Color Matrices in the Save C
     contract({ flattenBounds: rect }),
   ];
   expect(new Set(contracts).size).toBe(4);
+  expect(contract({ compositing: { blurRadius: 0 } })).toBe(baseline);
+  expect(contracts).not.toContain(contract({ compositing: { blurRadius: 8 } }));
   const mask = { image: { kind: 'asset', id: 'mask' } };
   const defaults = {
     channel: 'a',

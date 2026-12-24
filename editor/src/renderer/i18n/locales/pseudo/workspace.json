@@ -626,6 +626,9 @@
       "saturation": "⟦Saturation⟧",
       "hue": "⟦Hue⟧",
       "tint": "⟦Tint⟧",
+      "blurRadius": "⟦Blur Radius⟧",
+      "blurHint": "⟦Blurs the finished group. A mask still cuts the blurred result.⟧",
+      "blurRequiresFlatten": "⟦Blur needs Flatten on this Node.⟧",
       "matrix": "⟦Color Matrix⟧",
       "mask": {
         "title": "⟦Visual Mask⟧",

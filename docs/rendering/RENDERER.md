@@ -119,6 +119,26 @@ always use `normal`.
   `stage.color_matrix_custom_fragment` or `stage.visual_mask_custom_fragment` before anything is drawn.
   A mask without a resident image fails with `stage.visual_mask_missing`.
 
+### Blur
+
+`compose_canvas_groups()` turns a blurred group into one producer with a `StageSurfaceEffect`, and
+`filter_stage_surface()` (`bgfx_stage_surface_executor.cpp`) runs it with `stage_blur`.
+
+- Views: scratch render, horizontal, vertical, promotion. Resampling is part of the horizontal step. A
+  group with a Material or color matrix adds one full-size view before the filter, so that it is shaded
+  once and sharp.
+- Two intermediates per blur. The shading and vertical steps share the first; no step samples its own
+  target, and the public image changes only at promotion.
+- The projected radius in raster pixels picks the resolution: full through 8, half through 16, quarter
+  beyond. Content is drawn at no more than one texel per raster pixel, with a clear margin around the
+  footprint. A group with its own Material first fills its whole scratch, so the Material sees 0–1 UVs.
+- `stage_blur_demand()` (`stage_blur.hpp`) gives the views, leases and bytes for a radius range. The
+  smallest reachable radius sets the intermediate size. Use `unbounded_stage_blur` when no tighter range
+  is proven. Groups in a bounded frame always reserve full size, because a pose or camera can shrink
+  their projected radius.
+- `Group::blur_range` is what stays reserved and `blur_radius` is the current sample. A zero sample skips
+  the filter work and keeps the reservation.
+
 ## Surfaces and views
 
 - A `RenderSurface` is a lease with a generation number. The pool holds 32. A released surface cannot be

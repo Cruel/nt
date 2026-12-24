@@ -7,6 +7,7 @@
 #include "render_host.hpp"
 #include "bgfx_shader_program_cache.hpp"
 #include "noveltea/active_text_layout.hpp"
+#include "noveltea/render/stage_blur.hpp"
 
 #include <SDL3/SDL_log.h>
 #include <algorithm>
@@ -462,6 +463,10 @@ StageSurfaceExecutor::validate_stage_surface_passes(std::span<const StageSurface
                 check(command,
                       command.material_binding ? &command.material_binding->material : nullptr,
                       true);
+        if (pass.effect && pass.effect->blur && pass.effect->blur->shade) {
+            const auto& shade = *pass.effect->blur->shade;
+            check(shade, shade.material.valid() ? &shade.material : nullptr, false);
+        }
         if (rejected)
             return Result::failure({{.code = rejected->code, .message = rejected->message}});
         const auto* material = std::get_if<LayoutSurfaceMaterialBatch>(&pass.content);
@@ -588,6 +593,118 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::render_layout_surfac
     if (!initialized)
         m_initialized_layout_surfaces.push_back(target);
     return Result::success();
+}
+
+namespace {
+// Top-left orthographic projection of a logical rectangle.
+void set_stage_viewport(bgfx::ViewId view, Rect viewport)
+{
+    float ortho[16]{};
+    ortho[0] = 2 / viewport.width;
+    ortho[5] = -2 / viewport.height;
+    ortho[10] = 1;
+    ortho[12] = -1 - 2 * viewport.x / viewport.width;
+    ortho[13] = 1 + 2 * viewport.y / viewport.height;
+    ortho[15] = 1;
+    bgfx::setViewTransform(view, nullptr, ortho);
+}
+} // namespace
+
+core::DiagnosticResult<StageSurfaceExecutor::FilteredImage>
+StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
+                                           const StageProducerInterval& interval,
+                                           std::uint16_t scratch, RenderSurfaceExtent extent)
+{
+    using Result = core::DiagnosticResult<FilteredImage>;
+    if (!effect.blur)
+        return Result::success({scratch, {0, 0, 1, 1}});
+    const auto& blur = *effect.blur;
+    const auto reduced = reduced_blur_extent(extent, blur.scale);
+    const bool shaded = blur.shade.has_value();
+    const auto fits = [](RenderSurfaceExtent target, RenderSurfaceExtent used) {
+        return target.width >= used.width && target.height >= used.height;
+    };
+    if (effect.filter_views != (shaded ? 3 : 2) || effect.intermediates.size() != 2 ||
+        !fits(effect.intermediates[0], shaded ? extent : reduced) ||
+        !fits(effect.intermediates[1], reduced))
+        return Result::failure({"stage.blur_reservation", "Stage blur exceeds its reservation"});
+    std::array<RenderSurfaceResource, 2> targets;
+    for (std::uint16_t index = 0; index < 2; ++index) {
+        auto target = m_render_host->stage_surface_intermediate(interval.scratch_slot, index,
+                                                                effect.intermediates[index]);
+        if (!target)
+            return Result::failure(target.error());
+        targets[index] = target.value();
+    }
+    auto view = static_cast<std::uint16_t>(interval.first_view + 1);
+    const auto begin = [&](std::size_t target, RenderSurfaceExtent area, Rect viewport) {
+        bgfx::setViewFrameBuffer(view, bgfx::FrameBufferHandle{targets[target].framebuffer});
+        bgfx::setViewRect(view, 0, 0, area.width, area.height);
+        bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+        bgfx::setViewClear(view, BGFX_CLEAR_COLOR, 0x00000000);
+        set_stage_viewport(view, viewport);
+        touch_spatial_view(view);
+    };
+    // `size` is the whole texture and `filled` its used top-left part.
+    const auto filter = [&](std::uint16_t texture, RenderSurfaceExtent size,
+                            RenderSurfaceExtent filled, std::uint16_t scale, bool horizontal) {
+        const float width = size.width, height = size.height;
+        const Rect sampled{0, 0, reduced.width * scale / width, reduced.height * scale / height};
+        const auto limits =
+            RenderHost::surface_uv({0.5f / width, 0.5f / height, (filled.width - 1) / width,
+                                    (filled.height - 1) / height});
+        const float radius = horizontal ? blur.radius.x : blur.radius.y / blur.scale;
+        // Beyond 256 texels the taps spread out instead of growing in number.
+        const float spacing = std::max(1.0f, radius / 256);
+        // Reduced texels are centered between source texels, so their taps start half a texel out.
+        const bool centered = scale == 1;
+        const float across = scale == 4 ? 1.0f : 0.0f;
+        const std::array<float, 12> values{horizontal ? 1 / width : 0,
+                                           horizontal ? 0 : 1 / height,
+                                           horizontal ? 0 : across / width,
+                                           horizontal ? across / height : 0,
+                                           radius,
+                                           spacing,
+                                           centered ? 1.0f : 0.5f,
+                                           centered ? 1.0f : 0.0f,
+                                           std::min(limits.x, limits.x + limits.width),
+                                           std::min(limits.y, limits.y + limits.height),
+                                           std::max(limits.x, limits.x + limits.width),
+                                           std::max(limits.y, limits.y + limits.height)};
+        return m_geometry.submit_stage_blur(view, texture, RenderHost::surface_uv(sampled), values);
+    };
+    const auto failed = [] {
+        return Result::failure({"stage.blur_submission_failed", "Stage blur submission failed"});
+    };
+    auto source = scratch;
+    auto source_extent = extent;
+    std::size_t horizontal = 0;
+    if (shaded) {
+        begin(0, extent, blur.viewport);
+        auto shade = *blur.shade;
+        shade.texture = Texture{scratch};
+        if (!m_geometry.submit_quad(shade, view, 1,
+                                    RasterScissor{0, 0, extent.width, extent.height}, true, true,
+                                    std::nullopt))
+            return failed();
+        source = targets[0].texture;
+        source_extent = effect.intermediates[0];
+        horizontal = 1;
+        ++view;
+    }
+    const std::size_t vertical = 1 - horizontal;
+    begin(horizontal, reduced, {0, 0, 1, 1});
+    if (!filter(source, source_extent, extent, blur.scale, true))
+        return failed();
+    ++view;
+    begin(vertical, reduced, {0, 0, 1, 1});
+    if (!filter(targets[horizontal].texture, effect.intermediates[horizontal], reduced, 1, false))
+        return failed();
+    const auto size = effect.intermediates[vertical];
+    const float scale = blur.scale;
+    return Result::success(
+        {targets[vertical].texture,
+         {0, 0, extent.width / (scale * size.width), extent.height / (scale * size.height)}});
 }
 
 core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_passes(
@@ -815,15 +932,23 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             std::holds_alternative<WorldMeshBatch>(pass.content));
         if (!scratch)
             return retain_or_fail({scratch.error()});
+        FilteredImage image{scratch.value().texture, {0, 0, 1, 1}};
+        if (pass.effect) {
+            auto filtered =
+                filter_stage_surface(*pass.effect, *plan.fresh[index], image.texture, extent);
+            if (!filtered)
+                return retain_or_fail({filtered.error()});
+            image = filtered.value();
+        }
         Promotion promotion{*submissions[index],
                             plan.fresh[index]->final_view,
-                            scratch.value().texture,
+                            image.texture,
                             m_render_host->framebuffer_index(pass.target->surface),
                             extent,
                             {}};
         QuadCommand copy;
         copy.rect = {0, 0, 1, 1};
-        copy.uv = RenderHost::surface_uv();
+        copy.uv = RenderHost::surface_uv(image.uv);
         if (!m_geometry.prepare_promotion(copy, promotion.geometry))
             return retain_or_fail({{.code = "stage.surface_promotion_failed",
                                     .message = "Stage promotion buffers unavailable"}});
@@ -897,14 +1022,7 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             continue;
         }
         bgfx::setViewClear(view, BGFX_CLEAR_COLOR, 0x00000000);
-        float ortho[16]{};
-        ortho[0] = 2 / pass.viewport.width;
-        ortho[5] = -2 / pass.viewport.height;
-        ortho[10] = 1;
-        ortho[12] = -1 - 2 * pass.viewport.x / pass.viewport.width;
-        ortho[13] = 1 + 2 * pass.viewport.y / pass.viewport.height;
-        ortho[15] = 1;
-        bgfx::setViewTransform(view, nullptr, ortho);
+        set_stage_viewport(view, pass.viewport);
         touch_spatial_view(view);
         const RasterScissor clip{0, 0, extent.width, extent.height};
         if (const auto* material = std::get_if<LayoutSurfaceMaterialBatch>(&pass.content)) {

@@ -44,6 +44,8 @@ const char* system_shader_name(SystemShader shader)
         return "graded_quad";
     case SystemShader::GradedWorldMesh:
         return "graded_world_mesh";
+    case SystemShader::StageBlur:
+        return "stage_blur";
     case SystemShader::MaskedQuad:
         return "masked_quad";
     case SystemShader::MaskedWorldMesh:

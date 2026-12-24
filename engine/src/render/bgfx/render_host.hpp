@@ -253,6 +253,9 @@ public:
     layout_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent);
     [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
     stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent, bool depth);
+    // Reserved filter targets of one Stage producer.
+    [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
+    stage_surface_intermediate(std::uint16_t slot, std::uint16_t index, RenderSurfaceExtent extent);
     // Samples requested for World scratch targets. Other scratch is single-sampled.
     [[nodiscard]] static std::uint16_t world_scratch_samples();
     void retire_idle_layout_surface_scratch();
@@ -374,6 +377,8 @@ private:
     };
     std::array<LayoutSurfaceScratch, layout_surface_producer_capacity> m_layout_surface_scratch{};
     std::array<LayoutSurfaceScratch, stage_producer_capacity> m_stage_surface_scratch{};
+    // Two for each producer slot.
+    std::array<LayoutSurfaceScratch, 2 * stage_producer_capacity> m_stage_intermediates{};
     std::array<bool, stage_producer_capacity> m_stage_surface_scratch_depth{};
     FrameSurfaceProducers m_frame_producers;
 };

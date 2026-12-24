@@ -1406,6 +1406,16 @@ class Validator {
                                   "Flatten bounds require a flattened group.");
                         local_bounds(node, "flattenBounds", location + "/flattenBounds");
                     }
+                    const auto blurred = [](const Json& compositing) {
+                        return compositing.contains("blurRadius") &&
+                               compositing.at("blurRadius").is_number() &&
+                               compositing.at("blurRadius").as<double>() > 0;
+                    };
+                    if (node.contains("compositing") && node.at("compositing").is_object() &&
+                        blurred(node.at("compositing")) &&
+                        !counts[static_cast<unsigned>(A::flatten)])
+                        issue(errors, location + "/compositing/blurRadius", "semantic." + id,
+                              "Blur requires a flattened group.");
                     if (node.contains("compositing") && node.at("compositing").is_object() &&
                         node.at("compositing").contains("clip")) {
                         const auto& compositing = node.at("compositing");
@@ -1414,7 +1424,7 @@ class Validator {
                                   "A child clip requires a Canvas Stage.");
                         local_bounds(compositing, "clip", location + "/compositing/clip");
                         // A clip alone needs no drawable. Output effects always do.
-                        if (!compositing.contains("mask") &&
+                        if (!compositing.contains("mask") && !blurred(compositing) &&
                             (!compositing.contains("blendMode") ||
                              compositing.at("blendMode") == "normal") &&
                             (!compositing.contains("colorMatrix") ||

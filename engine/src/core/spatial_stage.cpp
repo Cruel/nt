@@ -1679,6 +1679,12 @@ const VisualMask* stage_visual_mask(std::span<const StageAttachment> attachments
     return compositing && compositing->mask ? &*compositing->mask : nullptr;
 }
 
+float stage_blur_radius(std::span<const StageAttachment> attachments) noexcept
+{
+    const auto* compositing = stage_compositing(attachments);
+    return compositing ? compositing->blur_radius : 0;
+}
+
 VisualMaskRows visual_mask_rows(const VisualMask& mask, Vec2 size, bool y_up) noexcept
 {
     const bool local = mask.coordinates == stage_node_registry::VisualMaskCoordinates::local;
@@ -1812,9 +1818,15 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                       "A local-space Visual Mask on a flattened group requires "
                                       "flattenBounds");
             }
+            if (!(compositing->blur_radius >= 0 &&
+                  compositing->blur_radius <= registry::maximum_blur_radius) ||
+                (compositing->blur_radius > 0 && !node.flatten))
+                return fail<void>("spatial.invalid_blur",
+                                  "Blur requires a flattened group and a radius from 0 to 64");
             // A clip alone needs no drawable. Output effects always do.
             if (!compositing->clip || compositing->blend_mode != registry::default_blend_mode ||
-                stage_color_matrix(node.attachments) || compositing->mask)
+                stage_color_matrix(node.attachments) || compositing->mask ||
+                compositing->blur_radius > 0)
                 add_count(A::compositing);
         } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
             add_count(A::inputRegions);
@@ -4178,7 +4190,17 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                 auto& draw = frame.sprites.back();
                 if (!clips.empty())
                     draw.clip = clips[index];
-                draw.text_culled = outside_canvas(draw.corners, target_viewport);
+                // A blurred ancestor can spread off-screen text into view.
+                bool spreads = false;
+                for (const auto* ancestor = &node; ancestor && !spreads;) {
+                    spreads = ancestor->flatten && stage_blur_radius(ancestor->attachments) > 0;
+                    const auto parent = ancestor->parent
+                                            ? std::ranges::find(stage.nodes, *ancestor->parent,
+                                                                &MountedStageNode::occurrence)
+                                            : stage.nodes.end();
+                    ancestor = parent == stage.nodes.end() ? nullptr : &*parent;
+                }
+                draw.text_culled = !spreads && outside_canvas(draw.corners, target_viewport);
             } else if (const auto* region = std::get_if<InputRegion>(&attachment);
                        region && admits_input && sampled_region_admission(node, *region, samples)) {
                 auto effective = *region;

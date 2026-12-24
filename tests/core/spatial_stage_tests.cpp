@@ -805,6 +805,17 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
     REQUIRE(offscreen.value().sprites.size() == 2);
     CHECK_FALSE(offscreen.value().sprites.front().text_culled);
     CHECK(offscreen.value().sprites[1].text_culled);
+    // A blurred group can spread the same text back into view.
+    auto blurred = snapshot.stages.front();
+    for (auto& mounted : blurred.nodes)
+        if (mounted.occurrence == offscreen.value().sprites[1].node) {
+            mounted.flatten = true;
+            mounted.attachments.emplace_back(Compositing{.blur_radius = 8});
+        }
+    const auto spread = evaluate_canvas_output(blurred, snapshot.outputs.front(), {0, 0, 100, 100},
+                                               snapshot.desired, padded);
+    REQUIRE(spread);
+    CHECK_FALSE(spread.value().sprites[1].text_culled);
     CHECK_FALSE(pick_canvas_output(frame.value(), {40, 35}));
     CHECK_FALSE(
         pick_canvas_output(frame.value(), {40, 35}, [](auto, const auto&, auto) { return 0.f; }));
@@ -3884,6 +3895,23 @@ TEST_CASE("Visual Masks validate their target, transform and thresholds",
     CHECK(code(group) == "spatial.visual_mask_requires_bounds");
     group.flatten_bounds = Rect{0, 0, 10, 10};
     CHECK(code(group).empty());
+}
+
+TEST_CASE("Blur requires a flattened group and a bounded radius", "[spatial][compositing][blur]")
+{
+    const auto code = [](float radius, bool flatten) {
+        auto value = node("group");
+        value.flatten = flatten;
+        value.attachments.emplace_back(filled({0, 0, 10, 10}));
+        value.attachments.emplace_back(Compositing{.blur_radius = radius});
+        const auto result = validate_stage_node(value, StageSpace::Canvas2D);
+        return result ? std::string{} : result.error().front().code;
+    };
+    CHECK(code(64, true).empty());
+    CHECK(code(0, false).empty());
+    for (const float radius : {-1.f, 64.5f, std::numeric_limits<float>::quiet_NaN()})
+        CHECK(code(radius, true) == "spatial.invalid_blur");
+    CHECK(code(1, false) == "spatial.invalid_blur");
 }
 
 TEST_CASE("Child clips intersect along ancestors and never touch the owner or its input",
