@@ -598,6 +598,73 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     await waitFor(() => expect(deformation()).toEqual({ kind: 'sway', influence }));
   });
 
+  it('gives each deformation kind its own controls and a start in Stage units', async () => {
+    const project = createBaseProject('world-3d');
+    const { id } = project.stages.hall!.data.nodes[2]!;
+    project.stages.hall!.data.nodes[2] = {
+      id,
+      mesh: { primitive: 'plane', size: [1, 1, 1] },
+      gridMesh: { columns: 8, rows: 8 },
+      deformation: { kind: 'sway', amplitude: 0.1 },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: id }));
+    const deformation = () =>
+      useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.deformation;
+    const choose = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const enter = (label: string, value: string) => {
+      const input = screen.getByLabelText(label);
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value } });
+      fireEvent.blur(input);
+    };
+    choose('Deformation Kind', 'bend');
+    await waitFor(() => expect(deformation()).toEqual({ kind: 'bend', angle: 45, tilt: 90 }));
+    expect(screen.queryByLabelText('Deformation Clock')).toBeNull();
+    enter('Bend Pivot Y', '0.5');
+    await waitFor(() => expect(deformation()).toMatchObject({ pivot: [0.5, 0.5] }));
+
+    choose('Deformation Kind', 'wave');
+    await waitFor(() => expect(deformation()).toMatchObject({ kind: 'wave', wavelength: 1 }));
+    choose('Deformation Clock', 'unscaled');
+    await waitFor(() => expect(deformation()).toMatchObject({ clock: 'unscaled' }));
+
+    choose('Deformation Kind', 'expand');
+    await waitFor(() => expect(deformation()).toEqual({ kind: 'expand', scale: [1.1, 1.1] }));
+    enter('Strength', '0.5');
+    await waitFor(() => expect(deformation()).toMatchObject({ strength: 0.5 }));
+
+    // A map has nothing to read without an image.
+    expect(screen.getByRole('option', { name: 'Displacement Map' })).toBeDisabled();
+    choose('Influence Image', 'tex');
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: 'Displacement Map' })).toBeEnabled(),
+    );
+    choose('Deformation Kind', 'displacementMap');
+    const start = {
+      kind: 'displacementMap',
+      influence: { image: { $ref: { collection: 'assets', id: 'tex' } } },
+      amplitude: [0.1, 0.1],
+    };
+    await waitFor(() => expect(deformation()).toEqual(start));
+    expect(screen.queryByLabelText('Influence Channel')).toBeNull();
+    choose('Z Channel', 'r');
+    await waitFor(() => expect(deformation()).toMatchObject({ channels: ['r', 'g', 'r'] }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Alpha Scales Movement' }));
+    await waitFor(() => expect(deformation()).toMatchObject({ alphaInfluence: true }));
+    enter('Depth', '-2');
+    await waitFor(() =>
+      expect(deformation()).toEqual({
+        ...start,
+        channels: ['r', 'g', 'r'],
+        alphaInfluence: true,
+        depth: -2,
+      }),
+    );
+  });
+
   it('edits a Visual Mask and offers Node coordinates only to bounded groups', async () => {
     const project = createBaseProject('canvas-2d');
     const { id } = project.stages.hall!.data.nodes[2]!;

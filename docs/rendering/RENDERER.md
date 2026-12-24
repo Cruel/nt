@@ -167,6 +167,13 @@ always use `normal`.
   samplers than the device has (`stage.world_sampler_limit`), with or without shadows.
 - A weighted transform packs its slots into the same `u_deform` array, and `u_deform[1].w` selects it.
   It stays in the plane, so the normal is kept and only the tangent frame follows.
+- Bend, wave and displacement map travel as a `CurveSample` in the same array, with `u_deform[1].w` from
+  2 to 4. `sample_deformation()` turns directions, tilt and channel choice into plain displacement axes,
+  so the shader does not know them. Their z is in local metres and Canvas drops it. Expand is a weighted
+  transform with one slot, so it also keeps the plane's normal.
+- A displacement map reads `s_deformWeights` once, at its own UV, for both movement and alpha.
+- `reach` bounds every phase and influence. A bend's reach is the chord of its whole angle at the
+  farthest corner, so it holds for every falloff.
 - Mirrored slots turn over the winding of only a part of a plane, which face culling cannot follow.
   `mirrored_plane_front()` decides once per camera or light which side shows, and those draws disable
   culling. `u_alphaParams.w` of ±2 tells the lighting the same answer.

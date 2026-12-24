@@ -680,10 +680,44 @@
         "scale": "Escala",
         "rotation": "Rotação"
       },
+      "bend": {
+        "axis": "Eixo",
+        "pivot": "Pivô da curva",
+        "angle": "Ângulo",
+        "falloff": "Atenuação",
+        "tilt": "Inclinação para a frente"
+      },
+      "wave": {
+        "direction": "Direção",
+        "amplitude": "Amplitude",
+        "wavelength": "Comprimento de onda",
+        "speed": "Velocidade",
+        "phase": "Fase",
+        "tilt": "Inclinação para a frente"
+      },
+      "expand": {
+        "pivot": "Pivô da expansão",
+        "scale": "Escala da expansão",
+        "strength": "Intensidade"
+      },
+      "displacementMap": {
+        "image": "Imagem de deslocamento",
+        "axisChannel": "Canal {{axis}}",
+        "alphaInfluence": "Alfa escala o movimento",
+        "amplitude": "Amplitude",
+        "depth": "Profundidade",
+        "uvOffset": "Deslocamento do mapa",
+        "uvScale": "Escala do mapa",
+        "uvRotation": "Rotação do mapa"
+      },
       "kind": "Tipo de deformação",
       "kinds": {
         "sway": "Balanço",
-        "weightedTransform": "Transformação ponderada"
+        "weightedTransform": "Transformação ponderada",
+        "bend": "Curvar",
+        "wave": "Onda",
+        "expand": "Expandir",
+        "displacementMap": "Mapa de deslocamento"
       },
       "influenceFirst": "Escolha primeiro uma imagem de influência",
       "clock": "Relógio da deformação",

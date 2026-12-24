@@ -12,6 +12,7 @@ const UNIT_STEP: Record<StageParameterUnit, number> = {
   direction: 0.1,
   hertz: 0.1,
   local: 1,
+  'local-per-second': 1,
   'logical-pixels': 1,
   'mask-coordinates': 0.01,
   ratio: 0.01,

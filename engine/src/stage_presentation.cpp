@@ -1336,10 +1336,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 candidate->texts.emplace(StageSpriteKey{node.occurrence, i},
                                          std::move(prepared).value());
             }
-            // A weighted transform has no motion of its own, so it asks for no frames.
+            // A shape without motion of its own asks for no frames.
             if (const auto* deformation = core::stage_deformation(node.attachments);
-                deformation &&
-                std::holds_alternative<core::SwayDeformation>(deformation->behavior)) {
+                deformation && core::deformation_moves(*deformation)) {
                 RealizedStageFrame::DeformationClock state{.clock = deformation->clock};
                 if (previous)
                     if (const auto old = previous->deformation_clocks.find(node.occurrence);

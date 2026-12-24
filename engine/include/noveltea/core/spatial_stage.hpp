@@ -13,7 +13,7 @@
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 #include "noveltea/core/stage_parameter.hpp"
-#include "noveltea/core/weighted_transform.hpp"
+#include "noveltea/core/deformation_sample.hpp"
 
 #include <array>
 #include <functional>
@@ -637,10 +637,59 @@ struct WeightedTransformDeformation {
     bool operator==(const WeightedTransformDeformation&) const = default;
 };
 
+// Turns points about the line through `pivot`, more the farther they are along `axis`. Both sides
+// curve the same way, and points keep their distance from the line. Tilt 0 stays in the plane, 90
+// curves it toward the front.
+struct BendDeformation {
+    Vec2 axis{0, 1};    // Node-local. Only its angle counts.
+    Vec2 pivot{.5f, 0}; // Fractions of the artwork, y down.
+    float angle = 0;    // Degrees at the farthest point, in the direction the Node itself turns.
+    float falloff = 1;  // Exponent of the relative distance.
+    float tilt = 0;     // Degrees.
+    bool operator==(const BendDeformation&) const = default;
+};
+
+// A sine that travels along `direction` and moves points across it. Phase is measured from the
+// middle of the artwork. Tilt 90 moves points toward the front instead.
+struct WaveDeformation {
+    Vec2 direction{1, 0};   // Node-local. Only its angle counts.
+    float amplitude = 0;    // Node-local units.
+    float wavelength = 100; // Node-local units.
+    float speed = 0;        // Node-local units per second.
+    float phase = 0;        // Degrees.
+    float tilt = 0;         // Degrees.
+    bool operator==(const WaveDeformation&) const = default;
+};
+
+// Scales about the pivot. It has no motion of its own.
+struct ExpandDeformation {
+    Vec2 pivot{.5f, .5f}; // Fractions of the artwork, y down.
+    Vec2 scale{1, 1};     // At full strength.
+    float strength = 1;
+    bool operator==(const ExpandDeformation&) const = default;
+};
+
+// Moves points by the signed colors of the influence image, 2 * sample - 1. It has no motion of its
+// own, and the influence channel does not apply.
+struct DisplacementMapDeformation {
+    Vec2 amplitude{}; // Node-local units.
+    float depth = 0;  // Node-local units toward the front.
+    // The color channel that moves x, y and z.
+    std::array<std::uint8_t, 3> channels = stage_node_registry::default_displacement_channels;
+    bool alpha_influence = false;
+    // Places the map on the artwork: about its middle, in fractions with y down.
+    Vec2 uv_offset{};
+    Vec2 uv_scale{1, 1};
+    float uv_rotation = 0; // Degrees, in the direction the Node itself turns.
+    bool operator==(const DisplacementMapDeformation&) const = default;
+};
+
 // Moves the vertices of the Node's grid while drawing. Picking and visual alpha never see it. On a
 // flattened Node it targets the completed group.
 struct Deformation {
-    std::variant<SwayDeformation, WeightedTransformDeformation> behavior;
+    std::variant<SwayDeformation, WeightedTransformDeformation, BendDeformation, WaveDeformation,
+                 ExpandDeformation, DisplacementMapDeformation>
+        behavior;
     LayoutClockDomain clock = LayoutClockDomain::Gameplay;
     std::optional<DeformationInfluence> influence = std::nullopt;
     bool operator==(const Deformation&) const = default;
@@ -683,10 +732,13 @@ struct DeformationSample {
     Vec2 offset;                // Displacement now, at full strength.
     Vec2 reach;                 // Largest displacement on each axis at any time.
     std::array<float, 3> lever; // From (u, v, 1) to -1..1. Strength is its square.
-    // Replaces `offset` and `lever`.
+    // At most one is set. It replaces `offset` and `lever`.
     std::optional<WeightedTransformSample> transform = std::nullopt;
+    std::optional<CurveSample> curve = std::nullopt;
     bool operator==(const DeformationSample&) const = default;
 };
+// Whether the shape changes on its own while time passes.
+[[nodiscard]] bool deformation_moves(const Deformation& deformation) noexcept;
 // `y_up` says which way the Node-local y axis, and so an authored direction, points.
 [[nodiscard]] DeformationSample sample_deformation(const Deformation& deformation, Vec2 size,
                                                    double seconds, bool y_up = false) noexcept;

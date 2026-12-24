@@ -4175,6 +4175,287 @@ TEST_CASE("Weighted transforms blend independent displacements of one rest point
         }
 }
 
+namespace {
+// The published meaning of a curve sample at one artwork point, at full weight. `color` is what a
+// map reads there. Returns the displacement in y-down local units, and z toward the front.
+Vec3 curve_displacement(const DeformationSample& sample, Vec2 size, float u, float v,
+                        std::array<float, 4> color = {})
+{
+    const auto& curve = *sample.curve;
+    const auto row = [&](std::size_t i) {
+        return double{curve.rows[i][0]} * u + double{curve.rows[i][1]} * v + curve.rows[i][2];
+    };
+    std::array<double, 3> amounts{};
+    if (curve.kind == CurveSample::Kind::Wave) {
+        amounts[0] = std::sin(row(0));
+    } else if (curve.kind == CurveSample::Kind::Bend) {
+        const double angle = std::copysign(curve.angle * std::pow(std::abs(row(0)), curve.falloff),
+                                           row(0) * curve.angle);
+        amounts = {row(0) * (std::cos(angle) - 1) - row(1) * std::sin(angle),
+                   row(0) * std::sin(angle) + row(1) * (std::cos(angle) - 1)};
+    } else {
+        for (std::size_t i = 0; i < 3; ++i)
+            amounts[i] = (2 * color[i] - 1) * (curve.alpha_influence ? color[3] : 1);
+    }
+    std::array<double, 3> result{};
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t axis = 0; axis < 3; ++axis)
+            result[axis] += amounts[i] * curve.axes[i][axis];
+    return {static_cast<float>(result[0] * size.x), static_cast<float>(result[1] * size.y),
+            static_cast<float>(result[2])};
+}
+
+void check_curve(const DeformationSample& sample, Vec2 size, Vec2 point, Vec3 local,
+                 std::array<float, 4> color = {})
+{
+    const auto moved = curve_displacement(sample, size, point.x, point.y, color);
+    CAPTURE(point.x, point.y);
+    CHECK(moved.x == Catch::Approx(local.x).margin(1e-4));
+    CHECK(moved.y == Catch::Approx(local.y).margin(1e-4));
+    CHECK(moved.z == Catch::Approx(local.z).margin(1e-4));
+}
+
+void check_reach(const DeformationSample& sample, Vec2 size, std::array<float, 4> color = {})
+{
+    for (int i = 0; i <= 16; ++i)
+        for (int j = 0; j <= 16; ++j) {
+            const auto moved = curve_displacement(sample, size, static_cast<float>(i) / 16.f,
+                                                  static_cast<float>(j) / 16.f, color);
+            CHECK(std::abs(moved.x) <= sample.reach.x * size.x + 1e-4f);
+            CHECK(std::abs(moved.y) <= sample.reach.y * size.y + 1e-4f);
+        }
+}
+} // namespace
+
+TEST_CASE("Bend turns both sides of its pivot line the same way", "[spatial][deformation]")
+{
+    const Vec2 size{20, 40};
+    const auto bend = [&](BendDeformation value, bool y_up = false) {
+        return sample_deformation(Deformation{.behavior = value}, size, 1000, y_up);
+    };
+    // Hangs from the top middle. The tip turns clockwise on Canvas, from straight down to the left.
+    const auto stem = bend({.angle = 90});
+    check_curve(stem, size, {.5f, 0}, {});
+    check_curve(stem, size, {0, 0}, {});
+    check_curve(stem, size, {.5f, 1}, {-40, -40, 0});
+    // Ten units to the side of the tip turns with it: (10, 40) lands on (-40, 10).
+    check_curve(stem, size, {1, 1}, {-50, -30, 0});
+    // Halfway along it has turned by half the angle.
+    const float half = 20 * std::numbers::sqrt2_v<float> / 2;
+    check_curve(stem, size, {.5f, .5f}, {-half, half - 20, 0});
+    // A higher falloff leaves more of the length straight: 90 * (1/2)^2 degrees.
+    const double eighth = std::numbers::pi / 8;
+    check_curve(bend({.angle = 90, .falloff = 2}), size, {.5f, .5f},
+                {static_cast<float>(-20 * std::sin(eighth)),
+                 static_cast<float>(20 * std::cos(eighth) - 20), 0});
+    // On a World plane the same direction runs up the artwork, and turns counter-clockwise.
+    check_curve(bend({.pivot = {.5f, 1}, .angle = 90}, true), size, {.5f, 0}, {-40, 40, 0});
+
+    // Tilted fully, a middle pivot lifts both ends toward the front and never moves sideways.
+    const auto page = bend({.axis = {5, 0}, .pivot = {.5f, .5f}, .angle = 90, .tilt = 90});
+    check_curve(page, size, {.5f, .3f}, {});
+    check_curve(page, size, {1, .3f}, {-10, 0, 10});
+    check_curve(page, size, {0, .9f}, {10, 0, 10});
+    check_curve(bend({.axis = {5, 0}, .pivot = {.5f, .5f}, .angle = -90, .tilt = 90}), size,
+                {0, .9f}, {10, 0, -10});
+
+    // Neutral, and bounded at every pivot, angle and tilt.
+    check_curve(bend({}), size, {1, 1}, {});
+    CHECK(bend({}).reach == Vec2{});
+    for (const Vec2 pivot : {Vec2{-16, 16}, Vec2{0, 0}, Vec2{.4f, .6f}, Vec2{16, 16}})
+        for (const float angle : {-360.f, -70.f, 200.f, 360.f})
+            for (const float tilt : {0.f, 35.f, 90.f, 180.f}) {
+                CAPTURE(pivot.x, pivot.y, angle, tilt);
+                check_reach(bend({.axis = {1, 2}, .pivot = pivot, .angle = angle, .tilt = tilt}),
+                            size);
+            }
+}
+
+TEST_CASE("Wave travels along its direction and moves across it", "[spatial][deformation]")
+{
+    const Vec2 size{40, 20};
+    const auto wave = [&](WaveDeformation value, double seconds = 0, bool y_up = false) {
+        return sample_deformation(Deformation{.behavior = value}, size, seconds, y_up);
+    };
+    const WaveDeformation flag{.amplitude = 3, .wavelength = 40, .speed = 10};
+    // Phase starts in the middle. A quarter wavelength ahead is at its peak, on every row.
+    check_curve(wave(flag), size, {.5f, 0}, {});
+    check_curve(wave(flag), size, {.75f, .2f}, {0, 3, 0});
+    check_curve(wave(flag), size, {.25f, .9f}, {0, -3, 0});
+    // One second carries the crest ten units along the direction, and four return it.
+    check_curve(wave(flag, 1), size, {1, .2f}, {0, 3, 0});
+    check_curve(wave(flag, 4000004), size, {.75f, .2f}, {0, 3, 0});
+    auto held = flag;
+    held.speed = 0;
+    CHECK(wave(held, 0) == wave(held, 7.3));
+    // Phase alone reaches both extrema at any point, and the reach never depends on it.
+    for (const auto& [phase, peak] : {std::pair{90.f, 3.f}, {270.f, -3.f}, {-90.f, -3.f}}) {
+        held.phase = phase;
+        check_curve(wave(held), size, {.5f, .5f}, {0, peak, 0});
+        CHECK(wave(held).reach.y == Catch::Approx(3.f / 20));
+        CHECK(wave(held).reach.x == Catch::Approx(0).margin(1e-6));
+    }
+    // Direction is an angle in local units. In World3D a quarter turn from +x points up.
+    held = {.direction = {3, 4}, .amplitude = 5, .wavelength = 40, .phase = 90};
+    check_curve(wave(held), size, {.5f, .5f}, {-4, 3, 0});
+    check_curve(wave(held, 0, true), size, {.5f, .5f}, {-4, -3, 0});
+    held.tilt = 90;
+    check_curve(wave(held, 0, true), size, {.5f, .5f}, {0, 0, 5});
+    CHECK(wave(held).reach.x == Catch::Approx(0).margin(1e-6));
+    for (float phase = 0; phase < 360; phase += 30)
+        check_reach(
+            wave(
+                {.direction = {1, 2}, .amplitude = 5, .wavelength = 7, .phase = phase, .tilt = 20}),
+            size);
+    check_curve(wave({}), size, {.1f, .8f}, {});
+    CHECK(deformation_moves(Deformation{.behavior = flag}));
+}
+
+TEST_CASE("Expand scales about its pivot by its strength", "[spatial][deformation]")
+{
+    const Vec2 size{40, 20};
+    const auto expand = [&](ExpandDeformation value,
+                            std::optional<DeformationInfluence> influence = std::nullopt) {
+        return sample_deformation(Deformation{.behavior = value, .influence = influence}, size, 0);
+    };
+    const auto check = [&](const DeformationSample& sample, Vec2 point,
+                           std::array<float, 4> weights, Vec2 local) {
+        const auto moved = weighted_displacement(sample, point.x, point.y, weights);
+        CHECK(moved.x * size.x == Catch::Approx(local.x).margin(1e-4));
+        CHECK(moved.y * size.y == Catch::Approx(local.y).margin(1e-4));
+        CHECK(std::abs(moved.x) <= sample.reach.x + 1e-5f);
+        CHECK(std::abs(moved.y) <= sample.reach.y + 1e-5f);
+    };
+    const std::array full{1.f, 1.f, 1.f, 1.f};
+    // Breathing from the bottom left corner: half as wide again, twice as tall.
+    ExpandDeformation chest{.pivot = {0, 1}, .scale = {1.5f, 2}};
+    check(expand(chest), {0, 1}, full, {});
+    check(expand(chest), {1, 0}, full, {20, -20});
+    chest.strength = .5f;
+    check(expand(chest), {1, 0}, full, {10, -10});
+    chest.strength = 0;
+    CHECK(expand(chest).reach == Vec2{});
+    // Only the chosen channel counts, and a pivot may lie outside the artwork.
+    const auto weighted =
+        expand({.pivot = {-16, .5f}, .scale = {0, 1}},
+               DeformationInfluence{.image = AssetId::create("weights").value(),
+                                    .channel = stage_node_registry::InfluenceChannel::b});
+    check(weighted, {0, .5f}, {1, 1, .25f, 1}, {-160, 0});
+    check(weighted, {1, 0}, {1, 1, 1, 1}, {-680, 0});
+    CHECK_FALSE(weighted.transform->mirrored);
+    CHECK(expand({}).reach == Vec2{});
+    CHECK_FALSE(deformation_moves(Deformation{.behavior = chest}));
+}
+
+TEST_CASE("Displacement Map maps signed colors to axes and places its image",
+          "[spatial][deformation]")
+{
+    const Vec2 size{40, 20};
+    const auto map = [&](DisplacementMapDeformation value, bool y_up = false) {
+        return sample_deformation(Deformation{.behavior = value}, size, 0, y_up);
+    };
+    DisplacementMapDeformation field{.amplitude = {8, -4}, .depth = 2};
+    check_curve(map(field), size, {.5f, .5f}, {8, -4, 2}, {1, 1, 1, 0});
+    check_curve(map(field), size, {.5f, .5f}, {-8, 4, -2}, {0, 0, 0, 1});
+    check_curve(map(field, true), size, {.5f, .5f}, {8, 4, 2}, {1, 1, 1, 0});
+    // No stored byte is neutral. The two around the middle move one 255th either way.
+    check_curve(map(field), size, {0, 0}, {-8 / 255.f, -4 / 255.f, 2},
+                {127 / 255.f, 128 / 255.f, 1, 1});
+    check_curve(map({}), size, {.5f, .5f}, {}, {1, 0, 1, 1});
+    // Channels may be reordered or shared, and alpha scales the decoded value.
+    field.channels = {2, 0, 2};
+    check_curve(map(field), size, {0, 0}, {-8, -4, -2}, {1, .7f, 0, .25f});
+    field.alpha_influence = true;
+    check_curve(map(field), size, {0, 0}, {-2, -1, -.5f}, {1, .7f, 0, .25f});
+    check_curve(map(field), size, {0, 0}, {}, {1, 0, 1, 0});
+    check_reach(map(field), size, {1, 1, 1, 1});
+
+    const auto uv = [&](const DisplacementMapDeformation& value, float u, float v,
+                        bool y_up = false) {
+        const auto sample = map(value, y_up);
+        const auto& rows = sample.curve->rows;
+        return Vec2{rows[0][0] * u + rows[0][1] * v + rows[0][2],
+                    rows[1][0] * u + rows[1][1] * v + rows[1][2]};
+    };
+    const auto check_uv = [](Vec2 actual, Vec2 expected) {
+        CHECK(actual.x == Catch::Approx(expected.x).margin(1e-5));
+        CHECK(actual.y == Catch::Approx(expected.y).margin(1e-5));
+    };
+    check_uv(uv({}, .3f, .8f), {.3f, .8f});
+    // A half-size map moved a quarter to the right and an eighth down.
+    const DisplacementMapDeformation placed{.uv_offset = {.25f, .125f}, .uv_scale = {.5f, .5f}};
+    for (const bool y_up : {false, true}) {
+        check_uv(uv(placed, .75f, .625f, y_up), {.5f, .5f});
+        check_uv(uv(placed, .5f, .375f, y_up), {0, 0});
+    }
+    // It turns in local units: clockwise on Canvas, counter-clockwise in World3D.
+    const DisplacementMapDeformation turned{.uv_rotation = 90};
+    // Ten units down is a quarter of the width.
+    check_uv(uv(turned, .5f, 1), {.75f, .5f});
+    check_uv(uv(turned, .5f, 1, true), {.25f, .5f});
+}
+
+TEST_CASE("Every deformation parameter is addressable and checked against its contract",
+          "[spatial][deformation]")
+{
+    namespace registry = stage_node_registry;
+    const std::array<Deformation, 4> behaviors{
+        Deformation{.behavior = BendDeformation{}}, Deformation{.behavior = WaveDeformation{}},
+        Deformation{.behavior = ExpandDeformation{}},
+        Deformation{.behavior = DisplacementMapDeformation{},
+                    .influence = DeformationInfluence{AssetId::create("field").value()}}};
+    for (const auto& deformation : behaviors) {
+        const auto kind = registry::deformation_behavior[deformation.behavior.index()];
+        auto value = node("shape");
+        value.attachments = {Mesh{.primitive = MeshPrimitive::Plane}, deformation};
+        value.grid_mesh = GridMesh{4, 4};
+        REQUIRE(validate_stage_node(value, StageSpace::World3D));
+        std::size_t count = 0;
+        for (const auto& item : registry::parameters) {
+            if (item.behavior != kind)
+                continue;
+            ++count;
+            const auto path =
+                "deformation." + std::string(kind) + "." + std::string(item.parameter);
+            CAPTURE(path);
+            const bool number = item.type == registry::ParameterType::number;
+            const auto same = [&](double x) -> StageParameterValue {
+                return number ? StageParameterValue{x} : StageParameterValue{std::array{x, x}};
+            };
+            // The C++ default is the contract default.
+            const auto initial = stage_parameter(value.attachments, false, path);
+            REQUIRE(initial);
+            if (number)
+                CHECK(std::get<double>(*initial) == item.default_value[0]);
+            else
+                CHECK(std::get<std::array<double, 2>>(*initial) == item.default_value);
+            // Each end of the domain survives storage as a float, and nothing beyond it is taken.
+            for (const double edge :
+                 {std::max(item.minimum, -1000000.), std::min(item.maximum, 1000000.)}) {
+                auto changed = value.attachments;
+                REQUIRE(set_stage_parameter(changed, false, path, same(edge)));
+                auto edited = value;
+                edited.attachments = changed;
+                CHECK(validate_stage_node(edited, StageSpace::World3D));
+            }
+            auto changed = value.attachments;
+            if (std::isfinite(item.maximum) && item.maximum < 1e30)
+                CHECK_FALSE(set_stage_parameter(changed, false, path, same(item.maximum * 2)));
+            CHECK_FALSE(set_stage_parameter(changed, false, path,
+                                            same(std::numeric_limits<double>::infinity())));
+        }
+        CHECK(count >= 3);
+        CHECK_FALSE(stage_parameter(value.attachments, false, "deformation.sway.amplitude"));
+    }
+    auto map = node("map");
+    map.attachments = {Mesh{.primitive = MeshPrimitive::Plane},
+                       Deformation{.behavior = DisplacementMapDeformation{}}};
+    map.grid_mesh = GridMesh{4, 4};
+    const auto missing = validate_stage_node(map, StageSpace::World3D);
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().front().code == "spatial.deformation_requires_influence");
+}
+
 TEST_CASE("Weighted transform slots own separate, checked addresses",
           "[spatial][deformation][parameters]")
 {

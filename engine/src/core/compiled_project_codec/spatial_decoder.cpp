@@ -230,6 +230,57 @@ std::optional<Deformation> decode_weighted_transform(Decoder& decoder, const Jso
     return Deformation{.behavior = std::move(behavior),
                        .influence = DeformationInfluence{.image = std::move(*image)}};
 }
+std::optional<Deformation> decode_displacement_map(Decoder& decoder, const Json& value,
+                                                   const std::string& path)
+{
+    if (!decoder.object(value, path,
+                        {"kind", "influence", "channels", "alphaInfluence", "amplitude", "depth",
+                         "uvOffset", "uvScale", "uvRotation"}))
+        return std::nullopt;
+    const auto* influence = field(value, "influence");
+    const auto p = pointer_child(path, "influence");
+    if (!influence) {
+        decoder.error(k_code_missing, "A displacement map requires an influence image.", p);
+        return std::nullopt;
+    }
+    if (!decoder.object(*influence, p, {"image"}))
+        return std::nullopt;
+    auto image = reference_field<AssetId>(decoder, *influence, p, "image", "asset", true);
+    if (!image)
+        return std::nullopt;
+    DisplacementMapDeformation map;
+    if (const auto* channels = field(value, "channels")) {
+        const auto channels_path = pointer_child(path, "channels");
+        if (!channels->is_array() || channels->size() != map.channels.size()) {
+            decoder.error(k_code_type, "Expected one color channel each for x, y and z.",
+                          channels_path);
+            return std::nullopt;
+        }
+        for (std::size_t i = 0; i < map.channels.size(); ++i) {
+            const auto channel_path = pointer_index(channels_path, i);
+            const auto name = decoder.string(channels->at(i), channel_path, true);
+            if (!name)
+                return std::nullopt;
+            const auto& names = stage_node_registry::displacement_channel;
+            const auto found = std::ranges::find(names, *name);
+            if (found == names.end()) {
+                decoder.error(k_code_enum, "Unknown option.", channel_path);
+                return std::nullopt;
+            }
+            map.channels[i] = static_cast<std::uint8_t>(found - names.begin());
+        }
+    }
+    if (const auto* alpha = field(value, "alphaInfluence"))
+        map.alpha_influence =
+            decoder.boolean(*alpha, pointer_child(path, "alphaInfluence")).value_or(false);
+    pair_field(decoder, value, path, "amplitude", map.amplitude);
+    optional_number(decoder, value, path, "depth", map.depth);
+    pair_field(decoder, value, path, "uvOffset", map.uv_offset);
+    pair_field(decoder, value, path, "uvScale", map.uv_scale);
+    optional_number(decoder, value, path, "uvRotation", map.uv_rotation);
+    return Deformation{.behavior = map,
+                       .influence = DeformationInfluence{.image = std::move(*image)}};
+}
 std::optional<Deformation> decode_deformation(Decoder& decoder, const Json& value,
                                               const std::string& path)
 {
@@ -241,17 +292,59 @@ std::optional<Deformation> decode_deformation(Decoder& decoder, const Json& valu
     enum_field(decoder, value, path, "kind", stage_node_registry::deformation_behavior, kind);
     if (kind == stage_node_registry::DeformationBehavior::weightedTransform)
         return decode_weighted_transform(decoder, value, path);
-    if (!decoder.object(value, path,
-                        {"kind", "direction", "amplitude", "frequency", "phase", "anchor", "clock",
-                         "influence"}))
-        return std::nullopt;
+    if (kind == stage_node_registry::DeformationBehavior::displacementMap)
+        return decode_displacement_map(decoder, value, path);
     Deformation result;
-    auto& sway = std::get<SwayDeformation>(result.behavior);
-    pair_field(decoder, value, path, "direction", sway.direction);
-    optional_number(decoder, value, path, "amplitude", sway.amplitude);
-    optional_number(decoder, value, path, "frequency", sway.frequency);
-    optional_number(decoder, value, path, "phase", sway.phase);
-    pair_field(decoder, value, path, "anchor", sway.anchor);
+    switch (kind) {
+    case stage_node_registry::DeformationBehavior::bend: {
+        if (!decoder.object(value, path,
+                            {"kind", "axis", "pivot", "angle", "falloff", "tilt", "influence"}))
+            return std::nullopt;
+        auto& bend = result.behavior.emplace<BendDeformation>();
+        pair_field(decoder, value, path, "axis", bend.axis);
+        pair_field(decoder, value, path, "pivot", bend.pivot);
+        optional_number(decoder, value, path, "angle", bend.angle);
+        optional_number(decoder, value, path, "falloff", bend.falloff);
+        optional_number(decoder, value, path, "tilt", bend.tilt);
+        break;
+    }
+    case stage_node_registry::DeformationBehavior::wave: {
+        if (!decoder.object(value, path,
+                            {"kind", "direction", "amplitude", "wavelength", "speed", "phase",
+                             "tilt", "clock", "influence"}))
+            return std::nullopt;
+        auto& wave = result.behavior.emplace<WaveDeformation>();
+        pair_field(decoder, value, path, "direction", wave.direction);
+        optional_number(decoder, value, path, "amplitude", wave.amplitude);
+        optional_number(decoder, value, path, "wavelength", wave.wavelength);
+        optional_number(decoder, value, path, "speed", wave.speed);
+        optional_number(decoder, value, path, "phase", wave.phase);
+        optional_number(decoder, value, path, "tilt", wave.tilt);
+        break;
+    }
+    case stage_node_registry::DeformationBehavior::expand: {
+        if (!decoder.object(value, path, {"kind", "pivot", "scale", "strength", "influence"}))
+            return std::nullopt;
+        auto& expand = result.behavior.emplace<ExpandDeformation>();
+        pair_field(decoder, value, path, "pivot", expand.pivot);
+        pair_field(decoder, value, path, "scale", expand.scale);
+        optional_number(decoder, value, path, "strength", expand.strength);
+        break;
+    }
+    default: {
+        if (!decoder.object(value, path,
+                            {"kind", "direction", "amplitude", "frequency", "phase", "anchor",
+                             "clock", "influence"}))
+            return std::nullopt;
+        auto& sway = result.behavior.emplace<SwayDeformation>();
+        pair_field(decoder, value, path, "direction", sway.direction);
+        optional_number(decoder, value, path, "amplitude", sway.amplitude);
+        optional_number(decoder, value, path, "frequency", sway.frequency);
+        optional_number(decoder, value, path, "phase", sway.phase);
+        pair_field(decoder, value, path, "anchor", sway.anchor);
+        break;
+    }
+    }
     if (const auto* clock = field(value, "clock"))
         if (const auto decoded = decoder.enumeration<LayoutClockDomain>(
                 *clock, pointer_child(path, "clock"),

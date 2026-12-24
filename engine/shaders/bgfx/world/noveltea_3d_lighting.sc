@@ -73,7 +73,7 @@ NtWorldVertex noveltea_3d_deformed_vertex(highp vec3 pos, highp vec3 normal, hig
     highp float handedness = tangent.w;
     // A planar transform never leaves the plane. Mirrored artwork turns over its tangent frame, not
     // the side that faces the light.
-    if (u_deform[1].w > 0.5)
+    if (abs(u_deform[1].w - 1.0) < 0.5)
     {
         if (dot(facing, normal) < 0.0)
             handedness = -handedness;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
-#include "noveltea/core/weighted_transform.hpp"
+#include "noveltea/core/deformation_sample.hpp"
 #include "noveltea/math/geometry.hpp"
 #include "noveltea/render/grid_geometry.hpp"
 #include "noveltea/render/material.hpp"
@@ -92,8 +92,9 @@ struct DeformationDraw {
     Vec2 offset{};                // Displacement now, at full strength.
     Vec2 reach{};                 // Largest displacement on each axis at any time.
     std::array<float, 3> lever{}; // From (u, v, 1) across the artwork. Strength is its square.
-    // Replaces the offset, lever and channel. Always weighted.
+    // At most one is set. Each replaces the offset and lever, and a transform also the channel.
     std::optional<core::WeightedTransformSample> transform = std::nullopt;
+    std::optional<core::CurveSample> curve = std::nullopt;
 };
 
 struct QuadCommand {

@@ -680,10 +680,44 @@
         "scale": "⟦Scale⟧",
         "rotation": "⟦Rotation⟧"
       },
+      "bend": {
+        "axis": "⟦Axis⟧",
+        "pivot": "⟦Bend Pivot⟧",
+        "angle": "⟦Angle⟧",
+        "falloff": "⟦Falloff⟧",
+        "tilt": "⟦Tilt Toward Front⟧"
+      },
+      "wave": {
+        "direction": "⟦Direction⟧",
+        "amplitude": "⟦Amplitude⟧",
+        "wavelength": "⟦Wavelength⟧",
+        "speed": "⟦Speed⟧",
+        "phase": "⟦Phase⟧",
+        "tilt": "⟦Tilt Toward Front⟧"
+      },
+      "expand": {
+        "pivot": "⟦Expand Pivot⟧",
+        "scale": "⟦Expand Scale⟧",
+        "strength": "⟦Strength⟧"
+      },
+      "displacementMap": {
+        "image": "⟦Displacement Image⟧",
+        "axisChannel": "⟦{{axis}} Channel⟧",
+        "alphaInfluence": "⟦Alpha Scales Movement⟧",
+        "amplitude": "⟦Amplitude⟧",
+        "depth": "⟦Depth⟧",
+        "uvOffset": "⟦Map Offset⟧",
+        "uvScale": "⟦Map Scale⟧",
+        "uvRotation": "⟦Map Rotation⟧"
+      },
       "kind": "⟦Deformation Kind⟧",
       "kinds": {
         "sway": "⟦Sway⟧",
-        "weightedTransform": "⟦Weighted Transform⟧"
+        "weightedTransform": "⟦Weighted Transform⟧",
+        "bend": "⟦Bend⟧",
+        "wave": "⟦Wave⟧",
+        "expand": "⟦Expand⟧",
+        "displacementMap": "⟦Displacement Map⟧"
       },
       "influenceFirst": "⟦Choose an influence image first⟧",
       "clock": "⟦Deformation Clock⟧",

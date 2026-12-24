@@ -115,7 +115,8 @@ DeformationDraw deformation_draw(const RealizedStageOutput& output, core::StageO
     DeformationDraw draw{.offset = sample.offset,
                          .reach = sample.reach,
                          .lever = sample.lever,
-                         .transform = sample.transform};
+                         .transform = sample.transform,
+                         .curve = sample.curve};
     if (deformation.influence) {
         draw.weighted = true;
         draw.channel = deformation.influence->channel;

@@ -97,12 +97,22 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   `r`, `g`, `b` and `a`. Each slot takes `pivot` (`[0.5, 0.5]` is the center), `translation`, `scale`
   (negative mirrors) and `rotation` in degrees. Omit unused slots. Weights below a sum of one leave the
   rest in place, and larger sums are normalized. It takes no `clock` or `channel`.
-- Blur radius, mask `offset|scale|rotation|cutoff|feather` and every sway or slot number can change at run time.
+- Other `deformation` kinds, one per Node. Lengths are pixels on Canvas and metres in World3D. The first
+  three take the same optional `influence` as sway.
+  - `bend`: `axis` (along the stem), `pivot`, `angle` (degrees at the far end), `falloff`, `tilt`.
+  - `wave`: `direction` (of travel), `amplitude`, `wavelength`, `speed` (length per second), `phase`,
+    `tilt`, `clock`. For a flag in World3D try `amplitude: 0.1, wavelength: 1, speed: 0.5, tilt: 90`.
+  - `expand`: `pivot`, `scale`, `strength` from 0 to 1. Animate `strength` for breathing.
+  - `displacementMap`: requires `influence: {image}`. Each color moves by 2 × value − 1: `amplitude` for x
+    and y, `depth` toward the front. Optional `channels: [r, g, b]`, `alphaInfluence`, `uvOffset`,
+    `uvScale`, `uvRotation`.
+  - `tilt: 90` moves toward the front instead of within the plane, so use it in World3D only.
+- Blur radius, mask `offset|scale|rotation|cutoff|feather` and every deformation number can change at run time.
   Name them by path, such as `compositing.blurRadius`, `compositing.mask.cutoff` or
   `deformation.sway.amplitude` or `deformation.weightedTransform.r.rotation`: as a Composition binding target, in a Motion Track
   (`property: stageParameter, parameter: <path>`, or `type: oscillate, kind: parameter`), in a
   `set-stage-parameters` Scene step, or with `noveltea.stages.set_parameters(stage, node, patch)`. The
-  Node must already have the mask, sway, slot or `flatten`. An animated blur counts toward the four blurred
+  Node must already have the mask, deformation kind, slot or `flatten`. An animated blur counts toward the four blurred
   groups even at radius 0.
 
 ## Visuals, Input Regions, and picking

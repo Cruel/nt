@@ -4098,6 +4098,69 @@ TEST_CASE("Weighted transforms leave picking on the flat artwork and need no ste
     CHECK_FALSE(backend.pick({60, 20}));
 }
 
+TEST_CASE("Only a wave keeps time, and every kind leaves picking on the flat artwork",
+          "[spatial][stage-backend][deformation]")
+{
+    using namespace std::chrono_literals;
+    FakeWorldResources resources;
+    resources.add_texture("sprite", 7, 20, 20);
+    resources.add_texture("weights", 8, 4, 4);
+    StagePresentationBackend backend(resources);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    const StageNode camera{.id = id<StageNodeId>("camera"),
+                           .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
+    const auto influence = DeformationInfluence{.image = id<AssetId>("weights")};
+    const Deformation deformation = GENERATE_COPY(
+        Deformation{.behavior = WaveDeformation{.amplitude = 40, .wavelength = 20, .speed = 5}},
+        Deformation{.behavior = BendDeformation{.angle = 90}},
+        Deformation{.behavior = ExpandDeformation{.scale = {9, 9}}, .influence = influence},
+        Deformation{.behavior = DisplacementMapDeformation{.amplitude = {40, 0}},
+                    .influence = influence});
+    const bool wave = std::holds_alternative<WaveDeformation>(deformation.behavior);
+    StageNode shape{.id = id<StageNodeId>("shape"), .grid_mesh = GridMesh{4, 4}};
+    shape.attachments = {Visual{.source = compiled::ImageVisual{id<AssetId>("sprite")},
+                                .bounds = Rect{10, 10, 20, 20}},
+                         InputRegion{.id = id<InputRegionId>("hit"),
+                                     .shape = Rect{10, 10, 20, 20},
+                                     .target = semantic_target("shape")},
+                         deformation};
+    const auto stage_id = id<StageId>("canvas");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::Canvas2D,
+                                               {camera, shape},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(
+        occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("canvas")}, stage_id}}));
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              PresentationSnapshotRevision::from_number(1), {100, 100}));
+    const auto sampled = [&](std::chrono::microseconds time) {
+        RuntimeClockUpdate clock;
+        clock.gameplay_time = time;
+        backend.realize(clock);
+        const auto& command = backend.frame()->outputs.front().batch.commands().front();
+        REQUIRE(command.deformation);
+        CHECK(command.deformation->weighted == deformation.influence.has_value());
+        return *command.deformation;
+    };
+    const auto start = sampled(3s);
+    CHECK(backend.frame()->deformation_clocks.size() == (wave ? 1u : 0u));
+    const auto later = sampled(4s), looped = sampled(7s);
+    // A quarter cycle later the crest has moved. A whole one later the shape repeats.
+    CHECK((start.curve == later.curve) == !wave);
+    CHECK(start.transform == later.transform);
+    if (wave)
+        for (std::size_t i = 0; i < 3; ++i) {
+            const float turn = i == 2 ? std::numbers::pi_v<float> / 2 : 0;
+            CHECK(later.curve->rows[0][i] == Catch::Approx(start.curve->rows[0][i] - turn));
+            CHECK(looped.curve->rows[0][i] == Catch::Approx(start.curve->rows[0][i]));
+        }
+    CHECK(backend.pick({20, 20}));
+    CHECK_FALSE(backend.pick({60, 20}));
+}
+
 TEST_CASE("World plane Sway moves in local metres and keeps a local mask on its artwork",
           "[spatial][stage-backend][deformation]")
 {

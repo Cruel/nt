@@ -1723,23 +1723,30 @@ float stage_blur_radius(std::span<const StageAttachment> attachments) noexcept
     return compositing ? compositing->blur_radius : 0;
 }
 
-VisualMaskRows visual_mask_rows(const VisualMask& mask, Vec2 size, bool y_up) noexcept
+// Places an image about the middle of a rectangle. Offsets and rotation are in y-down local units.
+static VisualMaskRows image_rows(Vec2 size, double ox, double oy, Vec2 scale,
+                                 double degrees) noexcept
 {
-    const bool local = mask.coordinates == stage_node_registry::VisualMaskCoordinates::local;
-    // Rotate in local units so a non-square mask keeps its shape. UV space runs y down.
-    const double up = local && y_up ? -1 : 1;
-    const double angle = up * mask.rotation * std::numbers::pi / 180;
+    // Rotate in local units so a non-square image keeps its shape. UV space runs y down.
+    const double angle = degrees * std::numbers::pi / 180;
     const double c = std::cos(angle), s = std::sin(angle);
     const double w = size.x, h = size.y;
-    const double ox = local ? mask.offset.x : mask.offset.x * w;
-    const double oy = local ? up * mask.offset.y : mask.offset.y * h;
     const double x0 = -0.5 * w - ox, y0 = -0.5 * h - oy;
-    const double mw = w * mask.scale.x, mh = h * mask.scale.y;
+    const double mw = w * scale.x, mh = h * scale.y;
     const auto row = [](double a, double b, double d) {
         return std::array{static_cast<float>(a), static_cast<float>(b), static_cast<float>(d)};
     };
     return {row(c * w / mw, s * h / mw, (c * x0 + s * y0) / mw + 0.5),
             row(-s * w / mh, c * h / mh, (c * y0 - s * x0) / mh + 0.5)};
+}
+
+VisualMaskRows visual_mask_rows(const VisualMask& mask, Vec2 size, bool y_up) noexcept
+{
+    const bool local = mask.coordinates == stage_node_registry::VisualMaskCoordinates::local;
+    const double up = local && y_up ? -1 : 1;
+    return image_rows(size, local ? mask.offset.x : double{mask.offset.x} * size.x,
+                      local ? up * mask.offset.y : double{mask.offset.y} * size.y, mask.scale,
+                      up * mask.rotation);
 }
 
 const Deformation* stage_deformation(std::span<const StageAttachment> attachments) noexcept
@@ -1750,12 +1757,17 @@ const Deformation* stage_deformation(std::span<const StageAttachment> attachment
     return nullptr;
 }
 
+// Largest value of a (u, v, 1) row on the artwork, which is always at a corner.
+static double farthest_corner(const std::array<double, 3>& row) noexcept
+{
+    return std::max({std::abs(row[2]), std::abs(row[0] + row[2]), std::abs(row[1] + row[2]),
+                     std::abs(row[0] + row[1] + row[2])});
+}
+
 static DeformationSample sample_weighted_transform(const WeightedTransformDeformation& deformation,
                                                    Vec2 size, bool y_up) noexcept
 {
     DeformationSample result{};
-    if (!(size.x > 0) || !(size.y > 0))
-        return result;
     auto& sample = result.transform.emplace();
     const double w = size.x, h = size.y, up = y_up ? -1 : 1;
     for (std::size_t i = 0; i < deformation.slots.size(); ++i) {
@@ -1778,26 +1790,163 @@ static DeformationSample sample_weighted_transform(const WeightedTransformDeform
             sample.y[row][i] = static_cast<float>(y[row]);
         }
         sample.mirrored |= slot.scale.x * slot.scale.y < 0;
-        // An affine displacement is largest at a corner, and blending never exceeds its slots.
-        const auto farthest = [](const auto& row) {
-            return static_cast<float>(
-                std::max({std::abs(row[2]), std::abs(row[0] + row[2]), std::abs(row[1] + row[2]),
-                          std::abs(row[0] + row[1] + row[2])}));
-        };
-        result.reach.x = std::max(result.reach.x, farthest(x));
-        result.reach.y = std::max(result.reach.y, farthest(y));
+        // Blending never exceeds its slots.
+        result.reach.x = std::max(result.reach.x, static_cast<float>(farthest_corner(x)));
+        result.reach.y = std::max(result.reach.y, static_cast<float>(farthest_corner(y)));
     }
     return result;
+}
+
+// A unit direction in the plane, and the quarter turn from it in the direction the Node itself
+// turns, tilted toward the front. x and y are Node-local.
+struct TiltedDirection {
+    double x, y, tilt_cos, tilt_sin;
+    [[nodiscard]] std::array<double, 3> along() const { return {x, y, 0}; }
+    [[nodiscard]] std::array<double, 3> across() const
+    {
+        return {-y * tilt_cos, x * tilt_cos, tilt_sin};
+    }
+};
+
+static std::optional<TiltedDirection> tilted_direction(Vec2 direction, float tilt) noexcept
+{
+    const double length = std::hypot(double{direction.x}, double{direction.y});
+    if (!(length > 0))
+        return std::nullopt;
+    const double angle = std::fmod(double{tilt}, 360.0) * std::numbers::pi / 180;
+    return TiltedDirection{direction.x / length, direction.y / length, std::cos(angle),
+                           std::sin(angle)};
+}
+
+static std::array<float, 3> artwork_axis(const std::array<double, 3>& local, double scale,
+                                         Vec2 size, double up) noexcept
+{
+    return {static_cast<float>(local[0] * scale / size.x),
+            static_cast<float>(up * local[1] * scale / size.y),
+            static_cast<float>(local[2] * scale)};
+}
+
+// Distance from `origin` along a Node-local direction, as a row over (u, v, 1).
+static std::array<double, 3> distance_row(double x, double y, Vec2 origin, Vec2 size,
+                                          double up) noexcept
+{
+    const double a = x * size.x, b = up * y * size.y;
+    return {a, b, -a * origin.x - b * origin.y};
+}
+
+static std::array<float, 3> float_row(const std::array<double, 3>& row, double scale) noexcept
+{
+    return {static_cast<float>(row[0] * scale), static_cast<float>(row[1] * scale),
+            static_cast<float>(row[2] * scale)};
+}
+
+static DeformationSample sample_bend(const BendDeformation& bend, Vec2 size, double up) noexcept
+{
+    const auto direction = tilted_direction(bend.axis, bend.tilt);
+    if (!direction)
+        return {};
+    const auto along = distance_row(direction->x, direction->y, bend.pivot, size, up);
+    auto sideways = distance_row(-direction->y, direction->x, bend.pivot, size, up);
+    for (auto& value : sideways)
+        value *= direction->tilt_cos;
+    const double length = farthest_corner(along);
+    const double angle = double{bend.angle} * std::numbers::pi / 180;
+    DeformationSample result{};
+    result.curve =
+        CurveSample{.kind = CurveSample::Kind::Bend,
+                    .axes = {artwork_axis(direction->along(), length, size, up),
+                             artwork_axis(direction->across(), length, size, up)},
+                    .rows = {float_row(along, 1 / length), float_row(sideways, 1 / length)},
+                    .angle = static_cast<float>(angle),
+                    .falloff = bend.falloff};
+    // No point turns by more than the whole angle, so none moves farther than its longest chord.
+    // The movement is a vector in the plane of both axes, which bounds each component.
+    const double chord = 2 * std::hypot(length, farthest_corner(sideways)) *
+                         std::sin(std::min(std::abs(angle), std::numbers::pi) / 2);
+    const auto a = direction->along(), m = direction->across();
+    result.reach = {static_cast<float>(chord * std::hypot(a[0], m[0]) / size.x),
+                    static_cast<float>(chord * std::hypot(a[1], m[1]) / size.y)};
+    return result;
+}
+
+static DeformationSample sample_wave(const WaveDeformation& wave, Vec2 size, double seconds,
+                                     double up) noexcept
+{
+    const auto direction = tilted_direction(wave.direction, wave.tilt);
+    if (!direction)
+        return {};
+    auto cycles = distance_row(direction->x, direction->y, {.5f, .5f}, size, up);
+    for (auto& value : cycles)
+        value /= wave.wavelength;
+    cycles[2] = std::fmod(cycles[2], 1.0) + std::fmod(double{wave.phase}, 360.0) / 360.0 -
+                std::fmod(seconds * wave.speed / wave.wavelength, 1.0);
+    const auto axis = artwork_axis(direction->across(), wave.amplitude, size, up);
+    DeformationSample result{};
+    result.curve = CurveSample{.kind = CurveSample::Kind::Wave,
+                               .axes = {axis},
+                               .rows = {float_row(cycles, 2 * std::numbers::pi)}};
+    result.reach = {std::abs(axis[0]), std::abs(axis[1])};
+    return result;
+}
+
+// One planar slot on the chosen channel. Factors never go below zero, so nothing turns over.
+static DeformationSample sample_expand(const ExpandDeformation& expand,
+                                       const std::optional<DeformationInfluence>& influence,
+                                       Vec2 size, bool y_up) noexcept
+{
+    WeightedTransformDeformation planar;
+    planar.slots[influence ? static_cast<std::size_t>(influence->channel) : 0] =
+        WeightedTransformSlot{.pivot = expand.pivot,
+                              .scale = {1 + expand.strength * (expand.scale.x - 1),
+                                        1 + expand.strength * (expand.scale.y - 1)}};
+    return sample_weighted_transform(planar, size, y_up);
+}
+
+static DeformationSample sample_displacement_map(const DisplacementMapDeformation& map, Vec2 size,
+                                                 bool y_up) noexcept
+{
+    const double up = y_up ? -1 : 1;
+    const auto rows =
+        image_rows(size, double{map.uv_offset.x} * size.x, double{map.uv_offset.y} * size.y,
+                   map.uv_scale, up * std::fmod(double{map.uv_rotation}, 360.0));
+    DeformationSample result{};
+    auto& curve = result.curve.emplace();
+    curve.kind = CurveSample::Kind::Map;
+    curve.rows = {rows.u, rows.v};
+    curve.alpha_influence = map.alpha_influence;
+    const std::array movement{map.amplitude.x / size.x,
+                              static_cast<float>(up * map.amplitude.y / size.y), map.depth};
+    for (std::size_t axis = 0; axis < 3; ++axis)
+        curve.axes[map.channels[axis]][axis] = movement[axis];
+    result.reach = {std::abs(movement[0]), std::abs(movement[1])};
+    return result;
+}
+
+bool deformation_moves(const Deformation& deformation) noexcept
+{
+    return std::holds_alternative<SwayDeformation>(deformation.behavior) ||
+           std::holds_alternative<WaveDeformation>(deformation.behavior);
 }
 
 DeformationSample sample_deformation(const Deformation& deformation, Vec2 size, double seconds,
                                      bool y_up) noexcept
 {
+    if (!(size.x > 0) || !(size.y > 0))
+        return {};
+    const double up = y_up ? -1 : 1;
     if (const auto* weighted = std::get_if<WeightedTransformDeformation>(&deformation.behavior))
         return sample_weighted_transform(*weighted, size, y_up);
+    if (const auto* bend = std::get_if<BendDeformation>(&deformation.behavior))
+        return sample_bend(*bend, size, up);
+    if (const auto* wave = std::get_if<WaveDeformation>(&deformation.behavior))
+        return sample_wave(*wave, size, seconds, up);
+    if (const auto* expand = std::get_if<ExpandDeformation>(&deformation.behavior))
+        return sample_expand(*expand, deformation.influence, size, y_up);
+    if (const auto* map = std::get_if<DisplacementMapDeformation>(&deformation.behavior))
+        return sample_displacement_map(*map, size, y_up);
     const auto& sway = std::get<SwayDeformation>(deformation.behavior);
     const double length = std::hypot(double{sway.direction.x}, double{sway.direction.y});
-    if (!(length > 0) || !(size.x > 0) || !(size.y > 0))
+    if (!(length > 0))
         return {};
     const double dx = sway.direction.x / length, dy = (y_up ? -1 : 1) * sway.direction.y / length;
     // Distance from the still line, in local units so the angle survives a non-square artwork.
@@ -1870,6 +2019,56 @@ bool visit_deformation_parameter(DeformationT& deformation, std::string_view pat
             return visit(slot->scale);
         if (path == "rotation")
             return visit(slot->rotation);
+        return false;
+    }
+    if (auto* bend = std::get_if<BendDeformation>(&deformation.behavior)) {
+        if (path == "deformation.bend.axis")
+            return visit(bend->axis);
+        if (path == "deformation.bend.pivot")
+            return visit(bend->pivot);
+        if (path == "deformation.bend.angle")
+            return visit(bend->angle);
+        if (path == "deformation.bend.falloff")
+            return visit(bend->falloff);
+        if (path == "deformation.bend.tilt")
+            return visit(bend->tilt);
+        return false;
+    }
+    if (auto* wave = std::get_if<WaveDeformation>(&deformation.behavior)) {
+        if (path == "deformation.wave.direction")
+            return visit(wave->direction);
+        if (path == "deformation.wave.amplitude")
+            return visit(wave->amplitude);
+        if (path == "deformation.wave.wavelength")
+            return visit(wave->wavelength);
+        if (path == "deformation.wave.speed")
+            return visit(wave->speed);
+        if (path == "deformation.wave.phase")
+            return visit(wave->phase);
+        if (path == "deformation.wave.tilt")
+            return visit(wave->tilt);
+        return false;
+    }
+    if (auto* expand = std::get_if<ExpandDeformation>(&deformation.behavior)) {
+        if (path == "deformation.expand.pivot")
+            return visit(expand->pivot);
+        if (path == "deformation.expand.scale")
+            return visit(expand->scale);
+        if (path == "deformation.expand.strength")
+            return visit(expand->strength);
+        return false;
+    }
+    if (auto* map = std::get_if<DisplacementMapDeformation>(&deformation.behavior)) {
+        if (path == "deformation.displacementMap.amplitude")
+            return visit(map->amplitude);
+        if (path == "deformation.displacementMap.depth")
+            return visit(map->depth);
+        if (path == "deformation.displacementMap.uvOffset")
+            return visit(map->uv_offset);
+        if (path == "deformation.displacementMap.uvScale")
+            return visit(map->uv_scale);
+        if (path == "deformation.displacementMap.uvRotation")
+            return visit(map->uv_rotation);
         return false;
     }
     auto* sway = std::get_if<SwayDeformation>(&deformation.behavior);
@@ -2054,13 +2253,41 @@ static bool valid_deformation(const Deformation& deformation) noexcept
         }
         return true;
     }
-    const auto& sway = std::get<SwayDeformation>(deformation.behavior);
-    const auto accepts = [](std::string_view parameter, std::initializer_list<double> value) {
-        return accepts_parameter("deformation", "sway", parameter, value);
+    if (deformation.clock != LayoutClockDomain::Gameplay &&
+        deformation.clock != LayoutClockDomain::UnscaledPresentation)
+        return false;
+    const auto accepts = [&](std::string_view parameter, std::initializer_list<double> value) {
+        return accepts_parameter(
+            "deformation", stage_node_registry::deformation_behavior[deformation.behavior.index()],
+            parameter, value);
     };
-    return (deformation.clock == LayoutClockDomain::Gameplay ||
-            deformation.clock == LayoutClockDomain::UnscaledPresentation) &&
-           accepts("direction", {sway.direction.x, sway.direction.y}) &&
+    if (const auto* bend = std::get_if<BendDeformation>(&deformation.behavior))
+        return accepts("axis", {bend->axis.x, bend->axis.y}) &&
+               accepts("pivot", {bend->pivot.x, bend->pivot.y}) &&
+               accepts("angle", {bend->angle}) && accepts("falloff", {bend->falloff}) &&
+               accepts("tilt", {bend->tilt});
+    if (const auto* wave = std::get_if<WaveDeformation>(&deformation.behavior))
+        return accepts("direction", {wave->direction.x, wave->direction.y}) &&
+               accepts("amplitude", {wave->amplitude}) &&
+               accepts("wavelength", {wave->wavelength}) && accepts("speed", {wave->speed}) &&
+               accepts("phase", {wave->phase}) && accepts("tilt", {wave->tilt});
+    if (const auto* expand = std::get_if<ExpandDeformation>(&deformation.behavior))
+        return accepts("pivot", {expand->pivot.x, expand->pivot.y}) &&
+               accepts("scale", {expand->scale.x, expand->scale.y}) &&
+               accepts("strength", {expand->strength});
+    if (const auto* map = std::get_if<DisplacementMapDeformation>(&deformation.behavior))
+        return std::ranges::all_of(map->channels,
+                                   [](auto channel) {
+                                       return channel <
+                                              stage_node_registry::displacement_channel.size();
+                                   }) &&
+               accepts("amplitude", {map->amplitude.x, map->amplitude.y}) &&
+               accepts("depth", {map->depth}) &&
+               accepts("uvOffset", {map->uv_offset.x, map->uv_offset.y}) &&
+               accepts("uvScale", {map->uv_scale.x, map->uv_scale.y}) &&
+               accepts("uvRotation", {map->uv_rotation});
+    const auto& sway = std::get<SwayDeformation>(deformation.behavior);
+    return accepts("direction", {sway.direction.x, sway.direction.y}) &&
            accepts("amplitude", {sway.amplitude}) && accepts("frequency", {sway.frequency}) &&
            accepts("phase", {sway.phase}) && accepts("anchor", {sway.anchor.x, sway.anchor.y});
 }
@@ -2182,10 +2409,12 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             if (!valid_deformation(*deformation))
                 return fail<void>("spatial.invalid_deformation",
                                   "Deformation has a parameter outside its domain");
-            if (std::holds_alternative<WeightedTransformDeformation>(deformation->behavior) &&
-                !deformation->influence)
-                return fail<void>("spatial.deformation_requires_influence",
-                                  "A weighted transform requires an influence image");
+            if (!deformation->influence &&
+                (std::holds_alternative<WeightedTransformDeformation>(deformation->behavior) ||
+                 std::holds_alternative<DisplacementMapDeformation>(deformation->behavior)))
+                return fail<void>(
+                    "spatial.deformation_requires_influence",
+                    "A weighted transform or displacement map requires an influence image");
             if (!node.grid_mesh)
                 return fail<void>("spatial.deformation_requires_grid",
                                   "Deformation requires a gridMesh");

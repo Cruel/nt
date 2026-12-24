@@ -13,6 +13,7 @@ import {
   resolveStageParameter,
   resolveStageParameterPath,
   stageParameterAccepts,
+  stageParameters,
   stageParameterPaths,
   visualMaskRules,
   visualMaskViolation,
@@ -234,12 +235,22 @@ const maskPair = (parameter: string) => {
   const component = parameterComponent('compositing', undefined, `mask.${parameter}`);
   return z.tuple([component, component]).optional();
 };
-const swayNumber = (parameter: string) =>
-  parameterComponent('deformation', 'sway', parameter).optional();
-const swayPair = (parameter: string) => {
-  const component = parameterComponent('deformation', 'sway', parameter);
+const behaviorNumber = (behavior: string, parameter: string) =>
+  parameterComponent('deformation', behavior, parameter).optional();
+const behaviorPair = (behavior: string, parameter: string) => {
+  const component = parameterComponent('deformation', behavior, parameter);
   return z.tuple([component, component]).optional();
 };
+const displacementChannel = z.enum(deformationRules.displacement.channels);
+const deformationClock = z.enum(deformationRules.clocks).optional();
+const influenceSchemaFor = <T extends z.ZodType>(asset: T) =>
+  z
+    .object({
+      image: asset,
+      channel: z.enum(deformationRules.influence.channels).optional(),
+    })
+    .strict()
+    .optional();
 const transformSlot = (influence: string) => {
   const component = (parameter: string) =>
     parameterComponent('deformation', 'weightedTransform', parameter, influence);
@@ -260,19 +271,13 @@ export const deformationSchemaFor = <T extends z.ZodType>(asset: T) =>
     z
       .object({
         kind: z.literal('sway'),
-        direction: swayPair('direction'),
-        amplitude: swayNumber('amplitude'),
-        frequency: swayNumber('frequency'),
-        phase: swayNumber('phase'),
-        anchor: swayPair('anchor'),
-        clock: z.enum(deformationRules.clocks).optional(),
-        influence: z
-          .object({
-            image: asset,
-            channel: z.enum(deformationRules.influence.channels).optional(),
-          })
-          .strict()
-          .optional(),
+        direction: behaviorPair('sway', 'direction'),
+        amplitude: behaviorNumber('sway', 'amplitude'),
+        frequency: behaviorNumber('sway', 'frequency'),
+        phase: behaviorNumber('sway', 'phase'),
+        anchor: behaviorPair('sway', 'anchor'),
+        clock: deformationClock,
+        influence: influenceSchemaFor(asset),
       })
       .strict(),
     z
@@ -283,6 +288,55 @@ export const deformationSchemaFor = <T extends z.ZodType>(asset: T) =>
         g: transformSlot('g'),
         b: transformSlot('b'),
         a: transformSlot('a'),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal('bend'),
+        axis: behaviorPair('bend', 'axis'),
+        pivot: behaviorPair('bend', 'pivot'),
+        angle: behaviorNumber('bend', 'angle'),
+        falloff: behaviorNumber('bend', 'falloff'),
+        tilt: behaviorNumber('bend', 'tilt'),
+        influence: influenceSchemaFor(asset),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal('wave'),
+        direction: behaviorPair('wave', 'direction'),
+        amplitude: behaviorNumber('wave', 'amplitude'),
+        wavelength: behaviorNumber('wave', 'wavelength'),
+        speed: behaviorNumber('wave', 'speed'),
+        phase: behaviorNumber('wave', 'phase'),
+        tilt: behaviorNumber('wave', 'tilt'),
+        clock: deformationClock,
+        influence: influenceSchemaFor(asset),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal('expand'),
+        pivot: behaviorPair('expand', 'pivot'),
+        scale: behaviorPair('expand', 'scale'),
+        strength: behaviorNumber('expand', 'strength'),
+        influence: influenceSchemaFor(asset),
+      })
+      .strict(),
+    z
+      .object({
+        kind: z.literal('displacementMap'),
+        influence: z.object({ image: asset }).strict(),
+        // The signed color that moves x, y and z.
+        channels: z
+          .tuple([displacementChannel, displacementChannel, displacementChannel])
+          .optional(),
+        alphaInfluence: z.boolean().optional(),
+        amplitude: behaviorPair('displacementMap', 'amplitude'),
+        depth: behaviorNumber('displacementMap', 'depth'),
+        uvOffset: behaviorPair('displacementMap', 'uvOffset'),
+        uvScale: behaviorPair('displacementMap', 'uvScale'),
+        uvRotation: behaviorNumber('displacementMap', 'uvRotation'),
       })
       .strict(),
   ]);
@@ -1118,17 +1172,18 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
               path: [...nodePath, 'deformation'],
               message: deformation,
             });
-          const { direction } =
-            (node as { deformation?: { direction?: [number, number] } }).deformation ?? {};
-          if (
-            direction &&
-            !stageParameterAccepts(stageParameter('deformation', 'sway', 'direction'), direction)
-          )
-            ctx.addIssue({
-              code: 'custom',
-              path: [...nodePath, 'deformation', 'direction'],
-              message: 'Sway direction must not be zero.',
-            });
+          const shape =
+            (node as { deformation?: { kind?: string } & Record<string, unknown> }).deformation ??
+            {};
+          for (const item of stageParameters('deformation', shape.kind, 'authored')) {
+            const direction = shape[item.parameter] as [number, number] | undefined;
+            if (item.domain.nonzero && direction && !stageParameterAccepts(item, direction))
+              ctx.addIssue({
+                code: 'custom',
+                path: [...nodePath, 'deformation', item.parameter],
+                message: 'A deformation direction must not be zero.',
+              });
+          }
           const gridMesh = gridMeshViolation(value.space, node);
           if (gridMesh)
             ctx.addIssue({ code: 'custom', path: [...nodePath, 'gridMesh'], message: gridMesh });

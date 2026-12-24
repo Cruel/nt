@@ -2196,6 +2196,7 @@ export function StageEditor({
                     >
                       <StageDeformationInspector
                         key={`deformation:${selection.key}`}
+                        world={space === 'world-3d'}
                         project={project}
                         deformation={node.deformation}
                         disabled={nodeReadOnly}

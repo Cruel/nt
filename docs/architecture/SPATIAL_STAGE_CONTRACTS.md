@@ -245,8 +245,9 @@ Node's [grid mesh](#grid-mesh), so a `gridMesh` is required (`spatial.deformatio
 target is the grid's target: a Canvas Visual, the finished image of a flattened group, or a World
 `plane` Mesh. Boxes, World Visuals, Models and Layout Surfaces cannot deform.
 
-`sway` swings the drawable along one direction and grows away from an anchor. For the other behavior,
-see [Weighted transform](#weighted-transform).
+One Node has one behavior. `sway` swings the drawable along one direction and grows away from an
+anchor. The others are [Weighted transform](#weighted-transform),
+[Bend, wave and expand](#bend-wave-and-expand) and [Displacement map](#displacement-map).
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -311,14 +312,71 @@ deformation:
   its normal map is mirrored with it.
 - Everything else listed for `sway` applies: grid, bounds, Materials, shadows, outlines and picking.
 
+### Bend, wave and expand
+
+These take the same optional `influence` as `sway`, and everything else listed for `sway` applies.
+Ranges are in the contract's `parameters.descriptors`. Each kind at its defaults draws the flat shape.
+Directions, the turning direction and lengths are Node-local: y down, clockwise and logical units on
+Canvas; y up, counter-clockwise and metres in World3D. Pivots are fractions of the drawable, y down,
+and may lie outside it, from -16 to 16.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| **`bend`** | | Curls the drawable about a line through `pivot`, at a right angle to `axis` |
+| `axis` | `[0, 1]` | Direction along the stem. Only the angle counts |
+| `pivot` | `[0.5, 0]` | The line that stays still |
+| `angle` | `0` | Turn at the farthest corner, in degrees, from -360 to 360 |
+| `falloff` | `1` | The turn is `angle` × (distance / farthest distance)^`falloff`. Higher values keep more of the stem straight. From 0.0625 to 16 |
+| `tilt` | `0` | `0` curls in the plane. `90` curls toward the front, like a page |
+| **`wave`** | | Sends a sine along `direction` and moves points across it |
+| `direction` | `[1, 0]` | Direction of travel. Only the angle counts |
+| `amplitude` | `0` | Farthest movement |
+| `wavelength` | `100` | Length of one cycle, at least 0.001 |
+| `speed` | `0` | Travel per second. Negative runs backward, `0` holds the shape |
+| `phase` | `0` | Degrees at the middle of the drawable when it is mounted |
+| `tilt` | `0` | `0` moves points in the plane, a quarter turn from `direction`. `90` moves them toward the front, like a flag |
+| `clock` | `gameplay` | As for `sway` |
+| **`expand`** | | Scales about `pivot`, for breathing |
+| `pivot` | `[0.5, 0.5]` | Fixed point |
+| `scale` | `[1, 1]` | Size on each axis at full strength, from 0 to 1024 |
+| `strength` | `1` | From 0, the resting size, to 1 |
+
+- A bend curls both sides of its line the same way. Points keep their distance from the line, and it is
+  a curl by distance rather than an exact circular arc.
+- Movement toward the front shows in World3D. Canvas looks straight at it, so there only the part in
+  the plane is visible.
+- `bend` and `expand` have no movement of their own and take no `clock`. Animate their parameters.
+
+### Displacement map
+
+`displacementMap` moves each point by a color. The influence image is required
+(`spatial.deformation_requires_influence`) and is read as linear data. Each color channel means
+2 × value − 1, so black moves fully backward, white fully forward.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `channels` | `[r, g, b]` | The color that moves x, y and z. A color may be used twice. Alpha cannot be used here |
+| `amplitude` | `[0, 0]` | Movement on x and y for a full channel, in Node-local units. Negative reverses |
+| `depth` | `0` | The same toward the front. Visible in World3D only |
+| `alphaInfluence` | `false` | Alpha scales the movement: 0 holds a point still |
+| `uvOffset` | `[0, 0]` | Moves the image over the drawable, in fractions with y down, from -1024 to 1024 |
+| `uvScale` | `[1, 1]` | Size of the image on the drawable about its middle, from 0.001 to 1024 |
+| `uvRotation` | `0` | Degrees, in the direction the Node itself turns |
+
+- No 8-bit value is exactly neutral: 127 and 128 move by 1/255 of the amplitude in opposite
+  directions. Use `alphaInfluence` where an area has to stay perfectly still.
+- Outside the image its edge color continues.
+- It takes no `clock`, and `influence` takes no `channel`. Animate `uvOffset` to scroll the field.
+- Everything else listed for `sway` applies.
+
 ### Attachment parameters
 
 Number and vector settings that may change at runtime are declared once, in the contract's
 `parameters.descriptors`: attachment, behavior, path inside the attachment, type, unit, range, default
 and permitted writers. An address is attachment, behavior, an optional influence channel, and
 parameter. The Inspector, both validators, the decoder and Save Contract defaults all read these
-descriptors. The blur radius, the mask's offset, scale, rotation, cutoff and feather, every sway
-number, and every weighted transform slot number use them.
+descriptors. The blur radius, the mask's offset, scale, rotation, cutoff and feather, and every
+number of every deformation kind use them.
 
 Run-time writers all name a parameter by its canonical path, which joins the address parts with dots:
 `compositing.blurRadius`, `compositing.mask.cutoff`, `deformation.sway.amplitude`, `deformation.weightedTransform.r.rotation`. Vectors are `[x, y]`,
@@ -329,7 +387,7 @@ or `{x=, y=}` in Lua.
 - **Scene and Lua:** `set-stage-parameters` and `noveltea.stages.set_parameters` merge a sparse patch
   into the saved override. An empty patch clears it. Zero is a value, not an absence.
 
-A Node must already carry the setting: a mask for `mask.*`, sway for `sway.*`, the
+A Node must already carry the setting: a mask for `mask.*`, the same deformation kind, the
 same slot for `weightedTransform.*`, `flatten` for blur.
 Anything else is refused before publication, as is a value outside its range. Values apply in this
 order: authored or bound, saved override, replacing tracks, finite operations, additive tracks. Blends

@@ -367,6 +367,30 @@ void pack_deformation_draw(const DeformationDraw& draw, const std::array<float, 
     const auto at = [&](std::size_t row) {
         return values.begin() + static_cast<std::ptrdiff_t>(row * 4);
     };
+    if (draw.curve) {
+        const auto& curve = *draw.curve;
+        // Canvas drops the third component in its vertex programs.
+        const auto axis = [&](std::size_t index, std::size_t row) {
+            const auto& value = curve.axes[index];
+            for (std::size_t i = 0; i < 3; ++i)
+                values[row * 4 + i] =
+                    value[0] * right[i] + value[1] * down[i] + (i == 2 ? value[2] : 0);
+        };
+        axis(0, 1);
+        axis(1, 2);
+        axis(2, 6);
+        std::ranges::copy(curve.rows[0], at(4));
+        std::ranges::copy(curve.rows[1], at(5));
+        values[7] = 2 + static_cast<float>(curve.kind);
+        if (curve.kind == core::CurveSample::Kind::Map) {
+            values[11] = curve.alpha_influence ? 1.f : 0.f;
+        } else {
+            values[12 + static_cast<std::size_t>(draw.channel)] = 1;
+            values[19] = curve.angle;
+            values[23] = curve.falloff;
+        }
+        return;
+    }
     if (!draw.transform) {
         for (std::size_t i = 0; i < 3; ++i)
             values[4 + i] = draw.offset.x * right[i] + draw.offset.y * down[i];

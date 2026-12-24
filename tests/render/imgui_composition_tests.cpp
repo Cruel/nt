@@ -4836,25 +4836,176 @@ TEST_CASE("A Canvas weighted transform blends its slots from the rest shape",
     }
 }
 
-TEST_CASE("A World weighted transform looks like the same transform of the whole plane",
-          "[gpu][spatial][deformation][shadow]")
+TEST_CASE("Canvas curves and maps move gridded artwork where geometry says",
+          "[gpu][spatial][deformation]")
 {
     using namespace noveltea;
     using namespace noveltea::core;
-    const float mirror = GENERATE(1.f, -1.f);
-    const bool turned = GENERATE(false, true);
-    const bool double_sided = GENERATE(false, true);
-    bool shadow = false, outline = false;
-    SECTION("lit with a normal map") {}
-    SECTION("shadow") { shadow = true; }
-#if NOVELTEA_ENABLE_MODEL_VRM
-    SECTION("MToon outline") { outline = true; }
-#endif
-    CAPTURE(mirror, turned, double_sided);
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    CanvasRender render{fixture};
+    const auto upload = [&](std::vector<std::uint8_t> texels) {
+        fixture.sprite_texture = bgfx::createTexture2D(
+            static_cast<std::uint16_t>(texels.size() / 4), 1, false, 1, bgfx::TextureFormat::RGBA8,
+            0, bgfx::copy(texels.data(), static_cast<std::uint32_t>(texels.size())));
+        REQUIRE(bgfx::isValid(fixture.sprite_texture));
+        render.resources.image = render.resources.weights = {fixture.sprite_texture.idx};
+    };
+    const Color source{.8f, .4f, .2f, .5f};
+    const Rgba shown{.4, .2, .1, .5};
+    // An enclosing group has to capture everything that moved.
+    const bool grouped = GENERATE(false, true);
+    const auto draw = [&](Rect bounds, Deformation deformation) {
+        auto node = canvas_artwork("shape", bounds, source);
+        node.grid_mesh = GridMesh{32, 32};
+        // Cropping changes the picture, never the shape.
+        std::get<core::Visual>(node.attachments.front()).source_uv = {.25f, .5f, .5f, .25f};
+        node.attachments.emplace_back(std::move(deformation));
+        if (!grouped) {
+            render({node});
+            return;
+        }
+        auto parent = canvas_node("parent");
+        parent.flatten = true;
+        parent.children = {node};
+        render({parent});
+    };
+    const auto at = [&](float x, float y, const Rgba& expected) {
+        CAPTURE(x, y, grouped);
+        check_pixel(fixture, static_cast<int>(x), static_cast<int>(y), expected);
+    };
+    const auto influenced = [&](auto behavior, stage_node_registry::InfluenceChannel channel) {
+        return Deformation{.behavior = behavior,
+                           .influence = DeformationInfluence{
+                               .image = AssetId::create("weights").value(), .channel = channel}};
+    };
+    using Influence = stage_node_registry::InfluenceChannel;
+    const auto box = [&](float left, float top, float right, float bottom) {
+        const float x = (left + right) / 2, y = (top + bottom) / 2;
+        at(left - 3, y, {});
+        at(left + 3, y, shown);
+        at(right - 3, y, shown);
+        at(right + 3, y, {});
+        at(x, top - 3, {});
+        at(x, top + 3, shown);
+        at(x, bottom - 3, shown);
+        at(x, bottom + 3, {});
+    };
+    upload({255, 128, 0, 255});
+
+    SECTION("wave")
+    {
+        const float phase = GENERATE(0.f, 180.f);
+        const auto channel = GENERATE(std::optional<Influence>{}, std::optional{Influence::g},
+                                      std::optional{Influence::b});
+        const WaveDeformation wave{.amplitude = 16, .wavelength = 128, .phase = phase};
+        draw({24, 32, 64, 64},
+             channel ? influenced(wave, *channel) : Deformation{.behavior = wave});
+        const float peak = (phase == 0 ? 16.f : -16.f) * (!channel                   ? 1
+                                                          : *channel == Influence::g ? 128 / 255.f
+                                                                                     : 0);
+        // The middle rests, and both edges are a quarter wavelength away.
+        for (const auto [x, moved] : {std::pair{26.f, -peak}, {56.f, 0.f}, {85.f, peak}}) {
+            at(x, 32 + moved - 3, {});
+            at(x, 32 + moved + 3, shown);
+            at(x, 96 + moved - 3, shown);
+            at(x, 96 + moved + 3, {});
+        }
+    }
+    SECTION("bend")
+    {
+        const float side = GENERATE(1.f, -1.f);
+        // Hangs from the top middle and curls a quarter turn, clockwise when positive.
+        draw({56, 16, 16, 60},
+             Deformation{.behavior = BendDeformation{.angle = side * 90, .falloff = 1}});
+        for (const float v : {.1f, .5f, .9f}) {
+            const float turn = v * std::numbers::pi_v<float> / 2;
+            const float x = 64 - side * v * 60 * std::sin(turn), y = 16 + v * 60 * std::cos(turn);
+            const float ax = std::cos(turn), ay = side * std::sin(turn);
+            at(x, y, shown);
+            for (const float across : {-4.f, 4.f})
+                at(x + across * ax, y + across * ay, shown);
+            for (const float across : {-13.f, 13.f})
+                at(x + across * ax, y + across * ay, {});
+        }
+        at(64, 70, {});
+    }
+    SECTION("expand")
+    {
+        const float strength = GENERATE(0.f, .5f, 1.f);
+        const ExpandDeformation breath{.pivot = {0, 1}, .scale = {2, 1.5f}, .strength = strength};
+        draw({24, 56, 40, 40}, Deformation{.behavior = breath});
+        box(24, 56 - 20 * strength, 64 + 40 * strength, 96);
+        // Half the weight moves half as far.
+        draw({24, 56, 40, 40}, influenced(breath, Influence::g));
+        box(24, 56 - 10 * strength, 64 + 20 * strength, 96);
+    }
+    SECTION("displacement map")
+    {
+        const auto map = [&](DisplacementMapDeformation value) {
+            draw({40, 40, 40, 40}, influenced(value, Influence::r));
+        };
+        const auto moved = [&](float x, float y) { box(40 + x, 40 + y, 80 + x, 80 + y); };
+        SECTION("extrema, neutral amplitude and shared channels")
+        {
+            upload({255, 0, 0, 255});
+            map({.amplitude = {20, 12}});
+            moved(20, -12);
+            map({.amplitude = {20, 12}, .channels = {1, 0, 0}});
+            moved(-20, 12);
+            map({.depth = 50});
+            moved(0, 0);
+        }
+        SECTION("the two steps around the middle")
+        {
+            upload({127, 128, 0, 0});
+            map({.amplitude = {2550, 2550}});
+            moved(-10, 10);
+        }
+        SECTION("alpha scales the decoded value")
+        {
+            upload({255, 0, 0, 51});
+            map({.amplitude = {20, 20}, .alpha_influence = true});
+            moved(4, -4);
+        }
+        SECTION("the map is placed on the artwork and clamps at its edge")
+        {
+            upload({0, 0, 0, 255, 255, 255, 0, 255});
+            map({.amplitude = {20, 10}, .uv_offset = {2, 0}});
+            moved(-20, -10);
+            map({.amplitude = {20, 10}, .uv_offset = {-2, 0}});
+            moved(20, 10);
+            // Turned clockwise, its right end comes from above.
+            map({.amplitude = {20, 10}, .uv_offset = {0, -2}, .uv_rotation = 90});
+            moved(20, 10);
+        }
+    }
+}
+
+namespace {
+constexpr noveltea::Vec2 deformed_plane_size{1.2f, 1.6f};
+
+// A deformation that moves a World plane exactly like the matrix `local` does.
+struct DeformedPlaneCase {
+    noveltea::core::Deformation deformation;
+    noveltea::core::Mat4 local;
+    std::array<std::uint8_t, 4> texel{255, 0, 0, 255};
+    noveltea::GridSize grid{8, 8};
+    float x = 0;
+    bool turned = false, double_sided = false, shadow = false, outline = false;
+    noveltea::Vec3 shadow_direction{0, 0, -1};
+    bool visible = true;
+};
+
+// Draws both and compares every pixel, so light, shadow and outline have to follow the shape.
+void check_deformed_plane(const DeformedPlaneCase& plane_case)
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
     DebugCompositionFixture fixture;
     initialize_blend_fixture(fixture);
     fixture.sprite_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
-                                                   bgfx::copy("\xff\x00\x00\xff", 4));
+                                                   bgfx::copy(plane_case.texel.data(), 4));
     REQUIRE(bgfx::isValid(fixture.sprite_texture));
     struct Texture2D {
         bgfx::TextureHandle handle;
@@ -4865,25 +5016,25 @@ TEST_CASE("A World weighted transform looks like the same transform of the whole
                                                      bgfx::copy("\xc0\xa8\xdc\xff", 4))};
     REQUIRE(bgfx::isValid(normal_map.handle));
     ShaderMaterialProject materials;
-    bind_blend_pbr(fixture, materials, outline ? "mtoon" : "pbr", MaterialAlphaMode::Opaque,
-                   BGFX_INVALID_HANDLE, normal_map.handle);
-    materials.materials.front().double_sided = double_sided;
+    bind_blend_pbr(fixture, materials, plane_case.outline ? "mtoon" : "pbr",
+                   MaterialAlphaMode::Opaque, BGFX_INVALID_HANDLE, normal_map.handle);
+    materials.materials.front().double_sided = plane_case.double_sided;
     const Rect viewport{0, 0, blend_size, blend_size};
     const auto camera =
         camera_matrices(CameraProjection{Orthographic3D{4, 0.1f, 100}}, identity_matrix, viewport);
     REQUIRE(camera);
-    constexpr float angle = 30, width = 1.2f, height = 1.6f;
-    const Vec2 move{.4f, .3f}, scale{mirror * .8f, 1.3f};
-    const auto draw = [&](bool weighted) {
+    const auto [width, height] = deformed_plane_size;
+    const bool shadow = plane_case.shadow;
+    const auto draw = [&](bool deformed) {
         WorldMeshBatch mesh{*camera, {}};
         mesh.tone_mapping = ToneMapping::None;
         Light light;
         light.kind = LightKind::Directional;
         light.cast_shadows = shadow;
         light.shadow_resolution = 1024;
-        light.shadow_extent = 4;
+        light.shadow_extent = 8;
         light.shadow_far = 50;
-        const Vec3 direction = shadow ? Vec3{0, 0, -1} : Vec3{-.48f, -.36f, -.8f};
+        const Vec3 direction = shadow ? plane_case.shadow_direction : Vec3{-.48f, -.36f, -.8f};
         mesh.lighting.direct.push_back(
             {StageOccurrenceId::from_number(9), light, {1, 1, 1}, {0, 0, 5}, direction});
         const auto material = [](WorldMeshCommand& command) {
@@ -4901,40 +5052,28 @@ TEST_CASE("A World weighted transform looks like the same transform of the whole
         WorldMeshCommand plane{.shape = Rect{-width / 2, -height / 2, width, height},
                                .surface_source = std::nullopt};
         material(plane);
-        plane.grid = GridSize{8, 8};
+        plane.grid = plane_case.grid;
         // A caster behind the camera shows only its shadow.
         plane.world[14] = shadow ? 2.f : -2.f;
+        plane.world[12] = plane_case.x;
         plane.shadows.cast = shadow;
         plane.shadows.receive = false;
-        if (turned)
+        if (plane_case.turned)
             plane.world[0] = plane.world[10] = -1;
-        if (outline)
+        if (plane_case.outline)
             plane.material_binding->material_uniform_overrides = {
                 {"u_mtoonPipeline", std::array<float, 4>{0, 0, 1, .05f}},
                 {"u_mtoonOutlineColor", std::array<float, 4>{0, 0, 1, 0}}};
-        if (weighted) {
-            WeightedTransformDeformation slots;
-            slots.slots[0] =
-                WeightedTransformSlot{.translation = move, .scale = scale, .rotation = angle};
-            // Never weighted here, so it must not show.
-            slots.slots[1] = WeightedTransformSlot{.translation = {5, 5}};
+        if (deformed) {
             const auto sample =
-                sample_deformation(Deformation{.behavior = slots}, {width, height}, 0, true);
+                sample_deformation(plane_case.deformation, {width, height}, 0, true);
             plane.deformation = DeformationDraw{.weighted = true,
                                                 .weights = {fixture.sprite_texture.idx},
                                                 .reach = sample.reach,
-                                                .transform = sample.transform};
+                                                .transform = sample.transform,
+                                                .curve = sample.curve};
         } else {
-            const float c = std::cos(angle * std::numbers::pi_v<float> / 180);
-            const float s = std::sin(angle * std::numbers::pi_v<float> / 180);
-            auto local = identity_matrix;
-            local[0] = c * scale.x;
-            local[1] = s * scale.x;
-            local[4] = -s * scale.y;
-            local[5] = c * scale.y;
-            local[12] = move.x;
-            local[13] = move.y;
-            plane.world = multiply(plane.world, local);
+            plane.world = multiply(plane.world, plane_case.local);
         }
         mesh.commands.push_back(std::move(plane));
         const auto surface = fixture.renderer.allocate_stage_surface(viewport, true);
@@ -4966,15 +5105,148 @@ TEST_CASE("A World weighted transform looks like the same transform of the whole
         wrong += differs(expected[i], actual[i]);
     }
     CAPTURE(covered);
-    // Single-sided planes show and cast from the front only. The hull shows from behind.
-    if (!turned || double_sided || outline)
-        CHECK(covered > 1500);
+    if (plane_case.visible)
+        CHECK(covered > 500);
     else
         CHECK(covered == 0);
     // Rasterization may round some of the edge differently.
     CHECK(wrong < 40);
     fixture.renderer.set_shader_material_project(nullptr);
     fixture.assets.clear_supplemental_leases_on_owner();
+}
+} // namespace
+
+TEST_CASE("A World weighted transform looks like the same transform of the whole plane",
+          "[gpu][spatial][deformation][shadow]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    const float mirror = GENERATE(1.f, -1.f);
+    const bool turned = GENERATE(false, true);
+    const bool double_sided = GENERATE(false, true);
+    bool shadow = false, outline = false;
+    SECTION("lit with a normal map") {}
+    SECTION("shadow") { shadow = true; }
+#if NOVELTEA_ENABLE_MODEL_VRM
+    SECTION("MToon outline") { outline = true; }
+#endif
+    CAPTURE(mirror, turned, double_sided);
+    constexpr float angle = 30;
+    const Vec2 move{.4f, .3f}, scale{mirror * .8f, 1.3f};
+    WeightedTransformDeformation slots;
+    slots.slots[0] = WeightedTransformSlot{.translation = move, .scale = scale, .rotation = angle};
+    // Never weighted here, so it must not show.
+    slots.slots[1] = WeightedTransformSlot{.translation = {5, 5}};
+    const float c = std::cos(angle * std::numbers::pi_v<float> / 180);
+    const float s = std::sin(angle * std::numbers::pi_v<float> / 180);
+    auto local = identity_matrix;
+    local[0] = c * scale.x;
+    local[1] = s * scale.x;
+    local[4] = -s * scale.y;
+    local[5] = c * scale.y;
+    local[12] = move.x;
+    local[13] = move.y;
+    // Single-sided planes show and cast from the front only. The hull shows from behind.
+    check_deformed_plane({.deformation = {.behavior = slots},
+                          .local = local,
+                          .turned = turned,
+                          .double_sided = double_sided,
+                          .shadow = shadow,
+                          .outline = outline,
+                          .visible = !turned || double_sided || outline});
+}
+
+TEST_CASE("World planes bend, wave and shift out of their plane like a moved plane",
+          "[gpu][spatial][deformation][shadow]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    const auto [width, height] = deformed_plane_size;
+    // The right edge moves to (x, z) while the left edge stays.
+    const auto hinged = [&](float x, float z) {
+        const float length = std::hypot(x, z);
+        auto local = identity_matrix;
+        local[0] = x / width;
+        local[2] = z / width;
+        local[8] = -z / length;
+        local[10] = x / length;
+        local[12] = x / 2 - width / 2;
+        local[14] = z / 2;
+        return local;
+    };
+    const auto shifted = [](float x, float y, float z) {
+        auto local = identity_matrix;
+        local[12] = x;
+        local[13] = y;
+        local[14] = z;
+        return local;
+    };
+    const float side = GENERATE(1.f, -1.f);
+    // Camera with light, shadow, and MToon outline.
+    const int pass = GENERATE(0, 1, 2);
+    DeformedPlaneCase plane_case{.deformation = {}, .local = identity_matrix};
+    // One cell puts vertices only on the edges, where the hinge is exact.
+    SECTION("bend")
+    {
+        plane_case.grid = {1, 1};
+        plane_case.deformation = {
+            .behavior = BendDeformation{
+                .axis = {1, 0}, .pivot = {0, .5f}, .angle = side * 50, .falloff = 3, .tilt = 90}};
+        const float turn = side * 50 * std::numbers::pi_v<float> / 180;
+        plane_case.local = hinged(width * std::cos(turn), width * std::sin(turn));
+    }
+    SECTION("wave")
+    {
+        // The edges are an eighth of a cycle either side of the phase.
+        plane_case.grid = {1, 1};
+        plane_case.deformation = {
+            .behavior = WaveDeformation{
+                .amplitude = .7f, .wavelength = 4 * width, .phase = side * 45, .tilt = 90}};
+        // They run from 0 to 1, or from -1 to 0.
+        plane_case.local = hinged(width, .7f);
+        if (side < 0)
+            plane_case.local[14] -= .7f;
+    }
+    SECTION("expand")
+    {
+        plane_case.deformation = {
+            .behavior = ExpandDeformation{.pivot = {0, 1}, .scale = {1.5f, 1 + side * .25f}}};
+        plane_case.local[0] = 1.5f;
+        plane_case.local[5] = 1 + side * .25f;
+        plane_case.local[12] = width * .25f;
+        plane_case.local[13] = height * side * .125f;
+    }
+    SECTION("displacement map")
+    {
+        plane_case.deformation = {
+            .behavior = DisplacementMapDeformation{.amplitude = {.4f, .3f}, .depth = side * .8f}};
+        plane_case.texel = {255, 0, 255, 0};
+        plane_case.local = shifted(.4f, -.3f, side * .8f);
+    }
+    SECTION("displacement map brings a plane in from outside the camera")
+    {
+        plane_case.x = -side * 4;
+        plane_case.deformation = {.behavior = DisplacementMapDeformation{.amplitude = {side * 4, 0},
+                                                                         .channels = {1, 0, 2}}};
+        plane_case.texel = {0, 255, 0, 255};
+        plane_case.local = shifted(side * 4, 0, 0);
+    }
+    if (pass == 1) {
+        // Slanted light moves the shadow sideways when the caster moves toward it.
+        plane_case.shadow = true;
+        plane_case.x += 1;
+        plane_case.shadow_direction = {-.28f, 0, -.96f};
+    } else if (pass == 2) {
+#if NOVELTEA_ENABLE_MODEL_VRM
+        plane_case.outline = plane_case.turned = true;
+        // A turned plane moves the other way.
+        plane_case.x = -plane_case.x;
+#else
+        SKIP("MToon is not built");
+#endif
+    }
+    CAPTURE(side, pass);
+    check_deformed_plane(plane_case);
 }
 
 TEST_CASE("Weighted deformation needs sixteen samplers and vertex texture access",

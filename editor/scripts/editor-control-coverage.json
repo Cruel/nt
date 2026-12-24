@@ -648,7 +648,7 @@
       "onCommit": 1
     },
     "stages/inspector/StageDeformationInspector.tsx": {
-      "onChange": 8,
+      "onChange": 12,
       "onCommit": 1
     },
     "stages/inspector/StageImageSelect.tsx": {

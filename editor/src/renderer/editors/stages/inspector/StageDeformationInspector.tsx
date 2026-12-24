@@ -9,7 +9,9 @@ import { StageImageSelect } from './StageImageSelect';
 import { StageParameterField } from './StageParameterField';
 
 type DeformationData = NonNullable<StageNodeData['deformation']>;
-type SwayData = Extract<DeformationData, { kind: 'sway' }>;
+type DisplacementMapData = Extract<DeformationData, { kind: 'displacementMap' }>;
+type InfluenceImage = WeightedTransformData['influence']['image'];
+type MovedData = Exclude<DeformationData, WeightedTransformData | DisplacementMapData>;
 type WeightedTransformData = Extract<DeformationData, { kind: 'weightedTransform' }>;
 interface EditorProps<T extends DeformationData> {
   project: AuthoringProject | null | undefined;
@@ -21,9 +23,47 @@ interface EditorProps<T extends DeformationData> {
 const selectClass =
   'h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50';
 
-export function StageDeformationInspector(props: EditorProps<DeformationData>) {
+const needsInfluence = (kind: DeformationData['kind']) =>
+  kind === 'weightedTransform' || kind === 'displacementMap';
+
+/** A visible first shape. Lengths are pixels on Canvas and metres in World3D. */
+function startingDeformation(
+  kind: DeformationData['kind'],
+  image: InfluenceImage | undefined,
+  world: boolean,
+): DeformationData | null {
+  const influence = image ? { influence: { image } } : {};
+  const tilt = world ? { tilt: 90 } : {};
+  switch (kind) {
+    case 'sway':
+      return { kind, ...influence };
+    case 'bend':
+      return { kind, angle: 45, ...tilt, ...influence };
+    case 'wave':
+      return {
+        kind,
+        amplitude: world ? 0.1 : 10,
+        wavelength: world ? 1 : 100,
+        speed: world ? 0.5 : 50,
+        ...tilt,
+        ...influence,
+      };
+    case 'expand':
+      return { kind, scale: [1.1, 1.1], ...influence };
+    case 'weightedTransform':
+      return image ? { kind, influence: { image }, r: {} } : null;
+    case 'displacementMap':
+      return image
+        ? { kind, influence: { image }, amplitude: world ? [0.1, 0.1] : [10, 10] }
+        : null;
+  }
+}
+
+export function StageDeformationInspector(
+  props: EditorProps<DeformationData> & { world: boolean },
+) {
   const { t } = useTranslation('workspace');
-  const { deformation, disabled, onCommit } = props;
+  const { deformation, disabled, onCommit, world } = props;
   const image = deformation.influence?.image;
   return (
     <div className="space-y-1.5">
@@ -37,13 +77,13 @@ export function StageDeformationInspector(props: EditorProps<DeformationData>) {
           disabled={disabled}
           onChange={(event) => {
             const kind = event.currentTarget.value as DeformationData['kind'];
-            if (kind === 'sway') void onCommit({ kind, ...(image && { influence: { image } }) });
-            else if (image) void onCommit({ kind, influence: { image }, r: {} });
+            const next = startingDeformation(kind, image, world);
+            if (next) void onCommit(next);
           }}
           className={selectClass}
         >
           {deformationRules.behaviors.map((kind) => {
-            const blocked = kind === 'weightedTransform' && !image;
+            const blocked = needsInfluence(kind) && !image;
             return (
               <option
                 key={kind}
@@ -57,10 +97,12 @@ export function StageDeformationInspector(props: EditorProps<DeformationData>) {
           })}
         </select>
       </label>
-      {deformation.kind === 'sway' ? (
-        <SwayFields {...props} deformation={deformation} />
-      ) : (
+      {deformation.kind === 'weightedTransform' ? (
         <WeightedTransformFields {...props} deformation={deformation} />
+      ) : deformation.kind === 'displacementMap' ? (
+        <DisplacementMapFields {...props} deformation={deformation} />
+      ) : (
+        <MovedFields {...props} deformation={deformation} />
       )}
     </div>
   );
@@ -155,7 +197,75 @@ function WeightedTransformFields({
   );
 }
 
-function SwayFields({ project, deformation, disabled, onCommit }: EditorProps<SwayData>) {
+function DisplacementMapFields({
+  project,
+  deformation,
+  disabled,
+  onCommit,
+}: EditorProps<DisplacementMapData>) {
+  const { t } = useTranslation('workspace');
+  const { channels: options, defaultChannels } = deformationRules.displacement;
+  const channels = deformation.channels ?? defaultChannels;
+  return (
+    <>
+      <span className="text-[11px] text-muted-foreground">
+        {t('stageInspector.deformation.displacementMap.image')}
+      </span>
+      <StageImageSelect
+        label={t('stageInspector.deformation.displacementMap.image')}
+        project={project}
+        value={deformation.influence.image}
+        disabled={disabled}
+        onChange={(image) => image && void onCommit({ ...deformation, influence: { image } })}
+      />
+      {(['X', 'Y', 'Z'] as const).map((axis, index) => {
+        const label = t('stageInspector.deformation.displacementMap.axisChannel', { axis });
+        return (
+          <label key={axis} className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground">{label}</span>
+            <select
+              aria-label={label}
+              value={channels[index]}
+              disabled={disabled}
+              onChange={(event) => {
+                const next: NonNullable<DisplacementMapData['channels']> = [...channels];
+                next[index] = event.currentTarget.value as (typeof options)[number];
+                void onCommit({ ...deformation, channels: next });
+              }}
+              className={selectClass}
+            >
+              {options.map((channel) => (
+                <option key={channel} value={channel}>
+                  {t(`stageInspector.compositing.mask.options.${channel}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+        );
+      })}
+      <label className="flex items-center gap-2 text-[11px] text-muted-foreground">
+        <input
+          type="checkbox"
+          checked={deformation.alphaInfluence ?? false}
+          disabled={disabled}
+          onChange={(event) =>
+            void onCommit({ ...deformation, alphaInfluence: event.currentTarget.checked })
+          }
+        />
+        {t('stageInspector.deformation.displacementMap.alphaInfluence')}
+      </label>
+      <ParameterFields
+        kind={deformation.kind}
+        values={deformation}
+        disabled={disabled}
+        onChange={(parameter, next) => onCommit({ ...deformation, [parameter]: next })}
+      />
+    </>
+  );
+}
+
+/** Behaviors with an optional influence channel. */
+function MovedFields({ project, deformation, disabled, onCommit }: EditorProps<MovedData>) {
   const { t } = useTranslation('workspace');
   const { influence } = deformation;
   const channels = deformationRules.influence;
@@ -167,29 +277,31 @@ function SwayFields({ project, deformation, disabled, onCommit }: EditorProps<Sw
         disabled={disabled}
         onChange={(parameter, next) => onCommit({ ...deformation, [parameter]: next })}
       />
-      <label className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-muted-foreground">
-          {t('stageInspector.deformation.clock')}
-        </span>
-        <select
-          aria-label={t('stageInspector.deformation.clock')}
-          value={deformation.clock ?? deformationRules.defaultClock}
-          disabled={disabled}
-          onChange={(event) =>
-            void onCommit({
-              ...deformation,
-              clock: event.currentTarget.value as SwayData['clock'],
-            })
-          }
-          className={selectClass}
-        >
-          {deformationRules.clocks.map((clock) => (
-            <option key={clock} value={clock}>
-              {t(`stageInspector.deformation.clocks.${clock}`)}
-            </option>
-          ))}
-        </select>
-      </label>
+      {deformation.kind === 'sway' || deformation.kind === 'wave' ? (
+        <label className="flex items-center justify-between gap-2">
+          <span className="text-[11px] text-muted-foreground">
+            {t('stageInspector.deformation.clock')}
+          </span>
+          <select
+            aria-label={t('stageInspector.deformation.clock')}
+            value={deformation.clock ?? deformationRules.defaultClock}
+            disabled={disabled}
+            onChange={(event) =>
+              void onCommit({
+                ...deformation,
+                clock: event.currentTarget.value as (typeof deformationRules.clocks)[number],
+              })
+            }
+            className={selectClass}
+          >
+            {deformationRules.clocks.map((clock) => (
+              <option key={clock} value={clock}>
+                {t(`stageInspector.deformation.clocks.${clock}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       <span className="text-[11px] text-muted-foreground">
         {t('stageInspector.deformation.influence')}
       </span>

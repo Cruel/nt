@@ -304,9 +304,28 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                         registry::influence_channel[static_cast<std::size_t>(
                             registry::default_influence_channel)])
                     deformation.at("influence").erase("channel");
-                // Sway without amplitude is what a Node without the attachment does.
                 const auto kind = field_or(deformation, "kind", "");
-                if (deformation.size() == 1 && kind == "sway")
+                if (kind == "displacementMap") {
+                    if (deformation.contains("channels")) {
+                        const auto& channels = deformation.at("channels");
+                        bool usual =
+                            channels.size() == registry::default_displacement_channels.size();
+                        for (std::size_t i = 0; usual && i < channels.size(); ++i)
+                            usual = channels.at(i).template as<std::string>() ==
+                                    registry::displacement_channel
+                                        [registry::default_displacement_channels[i]];
+                        if (usual)
+                            deformation.erase("channels");
+                    }
+                    if (!field_or(deformation, "alphaInfluence", false))
+                        deformation.erase("alphaInfluence");
+                }
+                // A behavior left at its defaults is what a Node without the attachment does.
+                if (deformation.size() == 1 && !kind.empty())
+                    node.erase("deformation");
+                // So is a map without amplitude, wherever it reads.
+                else if (kind == "displacementMap" && !deformation.contains("amplitude") &&
+                         !deformation.contains("depth"))
                     node.erase("deformation");
                 // So is a weighted transform whose slots all rest. A resting slot beside a moving
                 // one stays, because its weight still counts toward the sum.

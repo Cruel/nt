@@ -2455,6 +2455,38 @@ nativeIt('round-trips group bounds, child clips and Color Matrices in the Save C
   expect(turned).not.toBe(plain);
   expect(weighted({ r: { ...rest, rotation: 5 } })).toBe(turned);
   expect(weighted({ g: { rotation: 5 } })).not.toBe(turned);
+
+  const shape = (kind: string, fields: object = {}) =>
+    contract({ ...grid, deformation: { kind, ...fields } });
+  for (const [kind, defaults, change] of [
+    ['bend', { axis: [0, 1], pivot: [0.5, 0], angle: 0, falloff: 1, tilt: 0 }, { angle: 5 }],
+    [
+      'wave',
+      { direction: [1, 0], amplitude: 0, wavelength: 100, speed: 0, phase: 0, tilt: 0 },
+      { amplitude: 5 },
+    ],
+    ['expand', { pivot: [0.5, 0.5], scale: [1, 1], strength: 1 }, { scale: [2, 1] }],
+  ] as const) {
+    expect(shape(kind)).toBe(plain);
+    expect(shape(kind, defaults)).toBe(plain);
+    const changed = shape(kind, change);
+    expect(changed).not.toBe(plain);
+    expect(shape(kind, { ...defaults, ...change })).toBe(changed);
+  }
+  const map = (fields: object) => shape('displacementMap', { influence, ...fields });
+  const usual = {
+    channels: ['r', 'g', 'b'],
+    alphaInfluence: false,
+    uvOffset: [0, 0],
+    uvScale: [1, 1],
+    uvRotation: 0,
+  };
+  expect(map({ ...usual, amplitude: [0, 0], depth: 0 })).toBe(plain);
+  const shifted = map({ amplitude: [4, 0] });
+  expect(shifted).not.toBe(plain);
+  expect(map({ ...usual, amplitude: [4, 0] })).toBe(shifted);
+  for (const change of [{ channels: ['g', 'g', 'b'] }, { alphaInfluence: true }, { depth: 1 }])
+    expect(map({ amplitude: [4, 0], ...change })).not.toBe(shifted);
 });
 
 nativeIt('omits absent Stage parameter writers and accepts typed ones in the Save Contract', () => {

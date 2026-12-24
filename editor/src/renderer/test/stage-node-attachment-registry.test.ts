@@ -382,6 +382,43 @@ describe('Stage Node attachment registry', () => {
       { r: { speed: 1 } },
     ])
       expect(parse({ ...visual, deformation: { ...weighted, ...invalid } })).toBe(false);
+
+    const image = { image: influence.image };
+    const accepted = [
+      { kind: 'bend', axis: [0, 1], pivot: [0, -16], angle: -360, falloff: 2, tilt: 400 },
+      { kind: 'bend', influence },
+      { kind: 'wave', direction: [1, 1], amplitude: 4, wavelength: 50, speed: -9, phase: 700 },
+      { kind: 'wave', tilt: 90, clock: 'unscaled', influence },
+      { kind: 'expand', pivot: [0, 1], scale: [0, 2], strength: 0.5, influence },
+      { kind: 'displacementMap', influence: image, amplitude: [-4, 4], depth: -1 },
+      {
+        kind: 'displacementMap',
+        influence: image,
+        channels: ['b', 'b', 'r'],
+        alphaInfluence: true,
+        uvOffset: [1, 0],
+        uvScale: [2, 0.5],
+        uvRotation: 45,
+      },
+    ];
+    for (const value of accepted) expect(parse({ ...visual, deformation: value })).toBe(true);
+    const refused = [
+      { kind: 'bend', axis: [0, 0] },
+      { kind: 'bend', angle: 361 },
+      { kind: 'bend', falloff: 0 },
+      { kind: 'bend', clock: 'gameplay' },
+      { kind: 'wave', wavelength: 0 },
+      { kind: 'wave', amplitude: -1 },
+      { kind: 'wave', frequency: 1 },
+      { kind: 'expand', scale: [-1, 1] },
+      { kind: 'expand', strength: 1.5 },
+      { kind: 'displacementMap', amplitude: [1, 1] },
+      { kind: 'displacementMap', influence },
+      { kind: 'displacementMap', influence: image, channels: ['r', 'g'] },
+      { kind: 'displacementMap', influence: image, channels: ['r', 'g', 'a'] },
+      { kind: 'displacementMap', influence: image, uvScale: [0, 1] },
+    ];
+    for (const value of refused) expect(parse({ ...visual, deformation: value })).toBe(false);
   });
 
   it('admits deformation on gridded World planes only', () => {
@@ -458,6 +495,13 @@ describe('Stage Node attachment registry', () => {
     expect(eligible({ flatten: true })).toEqual(['compositing.blurRadius']);
     expect(eligible({ compositing: { mask: {} } })).toHaveLength(5);
     expect(eligible({ deformation: { kind: 'sway' } })).toHaveLength(5);
+    for (const [kind, count] of [
+      ['bend', 5],
+      ['wave', 6],
+      ['expand', 3],
+      ['displacementMap', 5],
+    ] as const)
+      expect(eligible({ deformation: { kind } })).toHaveLength(count);
     // Only the slots that a Node carries take values, each at its own four addresses.
     const slot = (name: string) =>
       ['pivot', 'translation', 'scale', 'rotation'].map(

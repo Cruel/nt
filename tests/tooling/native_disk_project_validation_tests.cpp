@@ -721,6 +721,23 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
     CHECK(slots(weights + ", clock: unscaled") != "valid");
     CHECK(slots(weights + ", x: {}") != "valid");
     CHECK(slots(weights + ", g: {scale: [1, 2000]}") != "valid");
+
+    const auto shape = [&](std::string_view fields) {
+        return validate(visual + "gridMesh: {columns: 4, rows: 4}, deformation: {kind: " +
+                        std::string(fields) + "}");
+    };
+    CHECK(shape("bend, axis: [1, 0], angle: -90, tilt: 90, influence: {image: cursor-marked}") ==
+          "valid");
+    CHECK(shape("wave, amplitude: 4, wavelength: 20, speed: -5, clock: unscaled") == "valid");
+    CHECK(shape("expand, scale: [1.5, 0], strength: 0.5") == "valid");
+    CHECK(shape("displacementMap, amplitude: [4, -4], channels: [b, g, r], alphaInfluence: true" +
+                weights) == "valid");
+    CHECK(shape("bend, angle: 400") != "valid");
+    CHECK(shape("wave, wavelength: 0") != "valid");
+    CHECK(shape("expand, strength: 2") != "valid");
+    CHECK(shape("displacementMap, amplitude: [4, -4]") != "valid");
+    CHECK(shape("displacementMap, channels: [r, g, a]" + weights) != "valid");
+    CHECK(shape("displacementMap, influence: {image: absent}") != "valid");
     const auto mesh = [&](std::string_view fields) {
         return validate("mesh: {primitive: plane" + std::string(fields) + "}, compositing: {" +
                             mask + "}",

@@ -69,12 +69,15 @@ enum class VisualMaskCoverage : std::uint8_t { continuous, threshold };
 inline constexpr std::array<std::string_view, 2> visual_mask_coverage{{"continuous", "threshold"}};
 inline constexpr VisualMaskCoverage default_visual_mask_coverage = VisualMaskCoverage::continuous;
 inline constexpr bool visual_mask_requires_transparent_mesh = true;
-enum class DeformationBehavior : std::uint8_t { sway, weightedTransform };
-inline constexpr std::array<std::string_view, 2> deformation_behavior{{"sway", "weightedTransform"}};
+enum class DeformationBehavior : std::uint8_t { sway, weightedTransform, bend, wave, expand, displacementMap };
+inline constexpr std::array<std::string_view, 6> deformation_behavior{{"sway", "weightedTransform", "bend", "wave", "expand", "displacementMap"}};
 inline constexpr DeformationBehavior default_deformation_behavior = DeformationBehavior::sway;
 enum class InfluenceChannel : std::uint8_t { r, g, b, a };
 inline constexpr std::array<std::string_view, 4> influence_channel{{"r", "g", "b", "a"}};
 inline constexpr InfluenceChannel default_influence_channel = InfluenceChannel::r;
+// Signed colors a Displacement Map may read, and the ones that move x, y and z by default.
+inline constexpr std::array<std::string_view, 3> displacement_channel{{"r", "g", "b"}};
+inline constexpr std::array<std::uint8_t, 3> default_displacement_channels{{0, 1, 2}};
 inline constexpr std::array<std::string_view, 2> deformation_clock{{"gameplay", "unscaled"}};
 inline constexpr std::string_view default_deformation_clock = "gameplay";
 enum class ParameterType : std::uint8_t { number, vector2 };
@@ -93,7 +96,7 @@ struct ParameterDescriptor {
     std::uint32_t writers;
 };
 inline constexpr double unbounded_parameter = std::numeric_limits<double>::max();
-inline constexpr std::array<ParameterDescriptor, 15> parameters{{
+inline constexpr std::array<ParameterDescriptor, 34> parameters{{
     {"compositing", "", "blurRadius", ParameterType::number, "logical-pixels", {0.0}, 0.0, 64.0, false, false, 0u, 31u},
     {"compositing", "", "mask.offset", ParameterType::vector2, "mask-coordinates", {0.0, 0.0}, -1048576.0, 1048576.0, false, false, 0u, 31u},
     {"compositing", "", "mask.scale", ParameterType::vector2, "ratio", {1.0, 1.0}, 0.0, 1048576.0, true, false, 0u, 31u},
@@ -109,6 +112,25 @@ inline constexpr std::array<ParameterDescriptor, 15> parameters{{
     {"deformation", "weightedTransform", "translation", ParameterType::vector2, "local", {0.0, 0.0}, -1048576.0, 1048576.0, false, false, 15u, 31u},
     {"deformation", "weightedTransform", "scale", ParameterType::vector2, "ratio", {1.0, 1.0}, -1024.0, 1024.0, false, false, 15u, 31u},
     {"deformation", "weightedTransform", "rotation", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 15u, 31u},
+    {"deformation", "bend", "axis", ParameterType::vector2, "direction", {0.0, 1.0}, -1048576.0, 1048576.0, false, true, 0u, 31u},
+    {"deformation", "bend", "pivot", ParameterType::vector2, "artwork", {0.5, 0.0}, -16.0, 16.0, false, false, 0u, 31u},
+    {"deformation", "bend", "angle", ParameterType::number, "degrees", {0.0}, -360.0, 360.0, false, false, 0u, 31u},
+    {"deformation", "bend", "falloff", ParameterType::number, "ratio", {1.0}, 0.0625, 16.0, false, false, 0u, 31u},
+    {"deformation", "bend", "tilt", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 31u},
+    {"deformation", "wave", "direction", ParameterType::vector2, "direction", {1.0, 0.0}, -1048576.0, 1048576.0, false, true, 0u, 31u},
+    {"deformation", "wave", "amplitude", ParameterType::number, "local", {0.0}, 0.0, 1048576.0, false, false, 0u, 31u},
+    {"deformation", "wave", "wavelength", ParameterType::number, "local", {100.0}, 0.001, 1048576.0, false, false, 0u, 31u},
+    {"deformation", "wave", "speed", ParameterType::number, "local-per-second", {0.0}, -1048576.0, 1048576.0, false, false, 0u, 31u},
+    {"deformation", "wave", "phase", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 31u},
+    {"deformation", "wave", "tilt", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 31u},
+    {"deformation", "expand", "pivot", ParameterType::vector2, "artwork", {0.5, 0.5}, -16.0, 16.0, false, false, 0u, 31u},
+    {"deformation", "expand", "scale", ParameterType::vector2, "ratio", {1.0, 1.0}, 0.0, 1024.0, false, false, 0u, 31u},
+    {"deformation", "expand", "strength", ParameterType::number, "ratio", {1.0}, 0.0, 1.0, false, false, 0u, 31u},
+    {"deformation", "displacementMap", "amplitude", ParameterType::vector2, "local", {0.0, 0.0}, -1048576.0, 1048576.0, false, false, 0u, 31u},
+    {"deformation", "displacementMap", "depth", ParameterType::number, "local", {0.0}, -1048576.0, 1048576.0, false, false, 0u, 31u},
+    {"deformation", "displacementMap", "uvOffset", ParameterType::vector2, "artwork", {0.0, 0.0}, -1024.0, 1024.0, false, false, 0u, 31u},
+    {"deformation", "displacementMap", "uvScale", ParameterType::vector2, "ratio", {1.0, 1.0}, 0.001, 1024.0, false, false, 0u, 31u},
+    {"deformation", "displacementMap", "uvRotation", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 31u},
 }};
 // Names one numeric control. Leave behavior or influence empty where they do not apply.
 struct ParameterAddress {
