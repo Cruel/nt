@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 import { StageVisualInspector } from '@/editors/stages/inspector/StageVisualInspector';
 import {
   StageVideoTransport,
   clampClipTimeMs,
+  formatVideoFrameProgress,
   formatVideoTimestamp,
+  nextVideoPreviewSampleSeq,
   stepVideoFrameMs,
 } from '@/editors/stages/StageVideoTransport';
+import { FocusedPreviewPlayhead } from '@/editors/stages/FocusedPreviewPlayhead';
 import {
   createAnimationFromVideoAsset,
   promoteStageVideoNodeToAnimation,
@@ -133,6 +137,7 @@ it('previews selected video transport around trim boundaries and Play All withou
     },
   });
 
+  const onScrubStart = vi.fn();
   const view = render(
     <StageVideoTransport
       project={project}
@@ -141,24 +146,17 @@ it('previews selected video transport around trim boundaries and Play All withou
       selectedNodePath={['clip-a']}
       lease={lease}
       generation={5}
+      onScrubStart={onScrubStart}
       onError={() => undefined}
     />,
   );
 
-  // Initial still at clip-relative 0 ms (source 1000 ms).
-  await waitFor(() => expect(sampleSpy).toHaveBeenCalledWith(5, expect.any(Number), 0));
-  expect(screen.getByLabelText('stageVideoTransport.clipTimeLabel').textContent).toContain(
-    formatVideoTimestamp(0),
-  );
-  expect(screen.getByLabelText('stageVideoTransport.clipTimeLabel').textContent).toContain(
-    formatVideoTimestamp(3000),
-  );
-  expect(screen.getByLabelText('stageVideoTransport.sourceTimeLabel').textContent).toContain(
-    formatVideoTimestamp(1000),
-  );
-  expect(screen.getByLabelText('stageVideoTransport.sourceTimeLabel').textContent).toContain(
-    formatVideoTimestamp(4000),
-  );
+  // Mounting does not reset the Stage clock; shows compact frame + time readout with trim tooltip.
+  expect(sampleSpy).not.toHaveBeenCalled();
+  const progress = screen.getByLabelText('stageVideoTransport.clipTimeLabel');
+  expect(progress.textContent).toBe(formatVideoFrameProgress(0, 3000));
+  expect(progress.getAttribute('title')).toContain(formatVideoTimestamp(1000));
+  expect(progress.getAttribute('title')).toContain(formatVideoTimestamp(4000));
 
   // Scrub inside the trimmed range targets only ['clip-a'].
   const scrubber = screen.getByLabelText('stageVideoTransport.scrub');
@@ -166,9 +164,9 @@ it('previews selected video transport around trim boundaries and Play All withou
   await waitFor(() =>
     expect(sampleSpy).toHaveBeenLastCalledWith(5, expect.any(Number), 1500, undefined, ['clip-a']),
   );
-  expect(screen.getByLabelText('stageVideoTransport.sourceTimeLabel').textContent).toContain(
-    formatVideoTimestamp(2500),
-  );
+  expect(onScrubStart).toHaveBeenCalled();
+  expect(progress.textContent).toBe(formatVideoFrameProgress(1500, 3000));
+  expect(progress.getAttribute('title')).toContain(formatVideoTimestamp(2500));
 
   // Frame stepping forward and backward stays bounded inside the trimmed range.
   fireEvent.click(screen.getByLabelText('stageVideoTransport.stepForward'));
@@ -195,6 +193,7 @@ it('previews selected video transport around trim boundaries and Play All withou
       selectedNodePath={['clip-a']}
       lease={lease}
       generation={5}
+      onScrubStart={onScrubStart}
       onError={() => undefined}
     />,
   );
@@ -206,14 +205,6 @@ it('previews selected video transport around trim boundaries and Play All withou
       undefined,
       ['clip-a'],
     ),
-  );
-
-  // Play All toggles live playback across the Stage, Stop All returns to still.
-  fireEvent.click(screen.getByRole('button', { name: 'stageVideoTransport.playAll' }));
-  await waitFor(() => expect(sampleSpy).toHaveBeenLastCalledWith(5, expect.any(Number), null));
-  fireEvent.click(screen.getByRole('button', { name: 'stageVideoTransport.stopAll' }));
-  await waitFor(() =>
-    expect(sampleSpy).toHaveBeenLastCalledWith(5, expect.any(Number), 1000, undefined, ['clip-a']),
   );
 
   // Authored runtime settings remain untouched, and no encode was triggered.
@@ -231,6 +222,229 @@ it('previews selected video transport around trim boundaries and Play All withou
   for (const call of videoPreparationStatus.mock.calls) {
     expect(call[2]).toBe(false);
   }
+});
+
+it('keeps parked controlled position across remounts before duration loads and continues playing when Play is clicked', async () => {
+  const project = makeVideoProject();
+  // Remove cached durationSeconds so duration arrives asynchronously from videoPreparationStatus.
+  delete project.assets.clip!.data.preview;
+  const node = {
+    id: 'clip-a',
+    visual: {
+      kind: 'video' as const,
+      video: { $ref: { collection: 'assets' as const, id: 'clip' } },
+      startMs: 0,
+      endMs: null,
+      autoplay: true,
+      speed: 1,
+      loop: false,
+      transparency: { mode: 'auto' as const },
+      filtering: 'linear' as const,
+    },
+  };
+  const sampleSpy = vi.fn().mockResolvedValue(undefined);
+  const lease = {
+    leaseId: 'stage-lease',
+    send: (command: (controller: unknown) => Promise<unknown>) =>
+      command({
+        setFocusedPreviewSampleTime: sampleSpy,
+        isFocusedControllerActive: () => false,
+      }),
+  } as unknown as PreviewHostLease;
+  let resolveStatus!: (value: { state: 'ready'; endpointMs: number }) => void;
+  const videoPreparationStatus = vi.fn(
+    () =>
+      new Promise<{ state: 'ready'; endpointMs: number }>((resolve) => {
+        resolveStatus = resolve;
+      }),
+  );
+  Object.defineProperty(window, 'noveltea', {
+    configurable: true,
+    value: {
+      videoPreparationStatus,
+      onVideoPreparationStatus: () => () => undefined,
+    },
+  });
+
+  function ControlledHarness() {
+    const [pos, setPos] = useState(4500);
+    return (
+      <StageVideoTransport
+        project={project}
+        projectSessionId="session-1"
+        selectedNode={node}
+        selectedNodePath={['clip-a']}
+        lease={lease}
+        generation={5}
+        positionMs={pos}
+        onPositionChange={(next) => setPos(next)}
+        onError={() => undefined}
+      />
+    );
+  }
+
+  render(<ControlledHarness />);
+  const scrubber = screen.getByLabelText('stageVideoTransport.scrub') as HTMLInputElement;
+  // Parked position > 1000 ms must not be clamped down to 1000 before endpointMs resolves.
+  expect(scrubber.value).toBe('4500');
+  expect(sampleSpy).not.toHaveBeenCalled();
+
+  await act(async () => {
+    resolveStatus({ state: 'ready', endpointMs: 20000 });
+    await Promise.resolve();
+  });
+  expect(scrubber.value).toBe('4500');
+  expect(sampleSpy).not.toHaveBeenCalled();
+
+  // Clicking Play must keep playing across controlled position updates instead of pausing immediately.
+  let rafCallback: FrameRequestCallback | null = null;
+  const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+    rafCallback = cb;
+    return 1;
+  });
+  const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+  let now = 1000;
+  const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'stageVideoTransport.play' }));
+    expect(screen.getByRole('button', { name: 'stageVideoTransport.pause' })).toBeInTheDocument();
+    expect(rafCallback).not.toBeNull();
+    act(() => {
+      now = 1050;
+      rafCallback?.(now);
+    });
+    expect(screen.getByRole('button', { name: 'stageVideoTransport.pause' })).toBeInTheDocument();
+    expect(Number(scrubber.value)).toBeGreaterThan(4500);
+    expect(sampleSpy).toHaveBeenLastCalledWith(5, expect.any(Number), 4550, undefined, ['clip-a']);
+  } finally {
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
+    nowSpy.mockRestore();
+  }
+});
+
+it('syncs the scrubber with Play All speed/loop and parks on the current frame when Pause is clicked', async () => {
+  const project = makeVideoProject();
+  const node = {
+    id: 'clip-a',
+    visual: {
+      kind: 'video' as const,
+      video: { $ref: { collection: 'assets' as const, id: 'clip' } },
+      startMs: 0,
+      endMs: 2000,
+      autoplay: true,
+      speed: 0.5,
+      loop: true,
+      transparency: { mode: 'auto' as const },
+      filtering: 'linear' as const,
+    },
+  };
+  const sampleSpy = vi.fn().mockResolvedValue(undefined);
+  const lease = {
+    leaseId: 'stage-lease',
+    send: (command: (controller: unknown) => Promise<unknown>) =>
+      command({
+        setFocusedPreviewSampleTime: sampleSpy,
+        isFocusedControllerActive: () => false,
+      }),
+  } as unknown as PreviewHostLease;
+  Object.defineProperty(window, 'noveltea', {
+    configurable: true,
+    value: {
+      videoPreparationStatus: vi.fn().mockResolvedValue({ state: 'ready', endpointMs: 10000 }),
+      onVideoPreparationStatus: () => () => undefined,
+    },
+  });
+
+  let rafCallback: FrameRequestCallback | null = null;
+  const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+    rafCallback = cb;
+    return 1;
+  });
+  const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+  let now = 1000;
+  const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+
+  function PlayAllHarness() {
+    const [playAllStartedAtMs, setPlayAllStartedAtMs] = useState<number | null>(1000);
+    const [pos, setPos] = useState(0);
+    return (
+      <StageVideoTransport
+        project={project}
+        projectSessionId="session-1"
+        selectedNode={node}
+        selectedNodePath={['clip-a']}
+        lease={lease}
+        generation={5}
+        positionMs={pos}
+        playAllStartedAtMs={playAllStartedAtMs}
+        onPositionChange={setPos}
+        onScrubStart={() => setPlayAllStartedAtMs(null)}
+        onError={() => undefined}
+      />
+    );
+  }
+
+  try {
+    render(<PlayAllHarness />);
+    const scrubber = screen.getByLabelText('stageVideoTransport.scrub') as HTMLInputElement;
+    expect(screen.getByRole('button', { name: 'stageVideoTransport.pause' })).toBeInTheDocument();
+
+    // 1000 ms elapsed at 0.5x speed -> 500 ms clip position, with zero extra preview seeks.
+    act(() => {
+      now = 2000;
+      rafCallback?.(now);
+    });
+    expect(scrubber.value).toBe('500');
+    expect(sampleSpy).not.toHaveBeenCalled();
+
+    // Clicking Pause exits Play All and parks the video at 500 ms.
+    fireEvent.click(screen.getByRole('button', { name: 'stageVideoTransport.pause' }));
+    expect(screen.getByRole('button', { name: 'stageVideoTransport.play' })).toBeInTheDocument();
+    expect(scrubber.value).toBe('500');
+    expect(sampleSpy).toHaveBeenLastCalledWith(5, expect.any(Number), 500, undefined, ['clip-a']);
+  } finally {
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
+    nowSpy.mockRestore();
+  }
+});
+
+it('shares one monotonic sample request sequence between video scrubbing and the timeline playhead', async () => {
+  const sampleSpy = vi.fn().mockResolvedValue(undefined);
+  const lease = {
+    leaseId: 'stage-lease',
+    send: (command: (controller: unknown) => Promise<unknown>) =>
+      command({
+        setFocusedPreviewSampleTime: sampleSpy,
+        isFocusedControllerActive: () => false,
+      }),
+  } as unknown as PreviewHostLease;
+  const videoSeq = nextVideoPreviewSampleSeq();
+  const view = render(
+    <FocusedPreviewPlayhead
+      lease={lease}
+      generation={5}
+      durationMs={2000}
+      initialSampleTimeMs={0}
+      onError={() => undefined}
+    />,
+  );
+  await waitFor(() => expect(sampleSpy).toHaveBeenCalled());
+  const initialTimelineSeq = sampleSpy.mock.calls.at(-1)![1] as number;
+  expect(initialTimelineSeq).toBeGreaterThan(videoSeq);
+
+  const afterTimelineVideoSeq = nextVideoPreviewSampleSeq();
+  expect(afterTimelineVideoSeq).toBeGreaterThan(initialTimelineSeq);
+
+  fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '250' } });
+  await waitFor(() => expect(sampleSpy).toHaveBeenLastCalledWith(5, expect.any(Number), 250));
+  const scrubbedTimelineSeq = sampleSpy.mock.calls.at(-1)![1] as number;
+  expect(scrubbedTimelineSeq).toBeGreaterThan(afterTimelineVideoSeq);
+
+  view.unmount();
+  // Unmounting with initialSampleTimeMs=0 releases back to 0 rather than live null.
+  expect(sampleSpy).toHaveBeenLastCalledWith(5, expect.any(Number), 0);
 });
 
 it('creates Animation from Video Asset and promotes a Stage Node in one undoable edit preserving trims, transforms, sibling and zero encodes', async () => {

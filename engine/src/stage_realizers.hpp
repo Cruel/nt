@@ -86,6 +86,7 @@ displayed_character_model_semantics(const core::ModelPlaybackSampleSource& sourc
                                     const RealizedStageFrame::CharacterModelPlayback& state,
                                     const core::ModelPlayback& playback);
 bool fixed_sprite_sample_ready(const Sprites& sprites, std::uint64_t time_ms);
+bool sprite_fixed_sample_ready(const StageSpriteResource& sprite, std::uint64_t time_ms);
 core::Result<StageMotionPosition, StageMotionControlError>
 sprite_motion_position(const StageSpriteResource& sprite, const core::RuntimeClockUpdate& clock);
 struct SpriteMotionAnchor {
@@ -115,7 +116,8 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
                const ControlledStagePlayback* playback);
 void prepare_dormant_motions(DormantMotions& dormant, const Sprites& sprites,
                              const core::StageSnapshot& snapshot, const Sprites* previous,
-                             const DormantMotions* previous_dormant);
+                             const DormantMotions* previous_dormant,
+                             bool retain_video_streams = false);
 QuadCommand canvas_sprite(const core::CanvasSpriteDraw& draw, StageSpriteResource& sprite,
                           const core::CanvasStageOutputFrame& geometry, Size viewport,
                           const Clock& clock, core::Diagnostics& diagnostics, bool sample_media,

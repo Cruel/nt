@@ -57,6 +57,7 @@ export interface FocusedPreviewDesiredState {
   onLoadingChange?(loading: boolean): void;
   onApplied?(result: AppliedPreviewDocumentResult): void;
   revealOnApplied?: boolean;
+  onPendingVideos?(ids: string[]): void;
   onVideoFailures?(ids: string[]): void;
   reportBuildFailure?(message: string): void;
 }
@@ -127,6 +128,7 @@ export class FocusedPreviewFreshnessCoordinator {
     ) {
       this.videoWatch?.abort();
       this.videoRefresh = false;
+      next.onPendingVideos?.([]);
     }
     this.desired = next;
     this.desiredGeneration += 1;
@@ -138,6 +140,7 @@ export class FocusedPreviewFreshnessCoordinator {
   release(leaseId: string): void {
     if (this.desired?.lease.leaseId === leaseId) {
       this.desired.onLoadingChange?.(false);
+      this.desired.onPendingVideos?.([]);
       this.videoWatch?.abort();
       this.desired = null;
     }
@@ -638,6 +641,7 @@ export class FocusedPreviewFreshnessCoordinator {
           (pending, failed) => {
             if (!current()) return;
             this.watchVideos(state, pending);
+            state.onPendingVideos?.(pending);
             state.onVideoFailures?.(failed);
           },
           prepared,

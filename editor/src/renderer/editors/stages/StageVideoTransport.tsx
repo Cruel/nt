@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play, SkipBack, SkipForward, Square } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Pause, Play, SkipBack, SkipForward } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
-import { useFocusedPreviewSampleTime } from '@/preview/use-focused-preview-sample-time';
+import { nextFocusedPreviewSampleSeq } from '@/preview/use-focused-preview-sample-time';
 import { useVideoPreparation } from '@/video/useVideoPreparation';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
 
 const DEFAULT_FRAME_STEP_MS = 33;
+
+export function nextVideoPreviewSampleSeq(): number {
+  return nextFocusedPreviewSampleSeq();
+}
 
 export function formatVideoTimestamp(ms: number): string {
   const clamped = Math.max(0, Math.round(ms));
@@ -18,6 +22,33 @@ export function formatVideoTimestamp(ms: number): string {
   return `${minutes}:${String(seconds).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
 }
 
+export function formatCompactVideoTime(ms: number): string {
+  const clamped = Math.max(0, Math.round(ms));
+  if (clamped < 60_000) return `${(clamped / 1000).toFixed(1)}s`;
+  const totalTenths = Math.round(clamped / 100);
+  const minutes = Math.floor(totalTenths / 600);
+  const seconds = Math.floor((totalTenths % 600) / 10);
+  const tenths = totalTenths % 10;
+  return `${minutes}:${String(seconds).padStart(2, '0')}.${tenths}`;
+}
+
+export function formatVideoFrameProgress(
+  positionMs: number,
+  clipDurationMs: number,
+  frameStepMs = DEFAULT_FRAME_STEP_MS,
+): string {
+  const safeDuration = Math.max(0, Math.round(clipDurationMs));
+  const clamped = clampClipTimeMs(positionMs, safeDuration);
+  const totalFrames = Math.max(1, Math.round(safeDuration / Math.max(1, frameStepMs)));
+  const currentFrame =
+    safeDuration <= 0
+      ? 1
+      : clamped >= safeDuration
+        ? totalFrames
+        : Math.min(totalFrames, Math.floor(clamped / Math.max(1, frameStepMs)) + 1);
+  return `${currentFrame}/${totalFrames} (${formatCompactVideoTime(clamped)} / ${formatCompactVideoTime(safeDuration)})`;
+}
+
 export interface SelectedStageVideoInfo {
   nodePath: string[];
   nodeId: string;
@@ -25,6 +56,8 @@ export interface SelectedStageVideoInfo {
   startMs: number;
   endMs: number | null;
   sourceDurationMs: number | null;
+  speed: number;
+  loop: boolean;
 }
 
 export function resolveSelectedStageVideo(
@@ -48,6 +81,8 @@ export function resolveSelectedStageVideo(
       startMs: node.visual.startMs,
       endMs: node.visual.endMs,
       sourceDurationMs,
+      speed: node.visual.speed,
+      loop: node.visual.loop,
     };
   }
   if (node.visual.kind === 'animation') {
@@ -70,6 +105,8 @@ export function resolveSelectedStageVideo(
       startMs: motion.sourceRange?.startMs ?? 0,
       endMs: motion.sourceRange?.endMs ?? null,
       sourceDurationMs,
+      speed: node.visual.playback?.rate ?? 1,
+      loop: (node.visual.playback?.repeat ?? 'loop') === 'loop',
     };
   }
   return null;
@@ -100,6 +137,10 @@ export function StageVideoTransport({
   selectedNodePath,
   lease,
   generation,
+  positionMs: controlledPositionMs,
+  onPositionChange,
+  onScrubStart,
+  playAllStartedAtMs = null,
   onError,
 }: {
   project: AuthoringProject | null | undefined;
@@ -108,6 +149,10 @@ export function StageVideoTransport({
   selectedNodePath: readonly string[] | undefined;
   lease: PreviewHostLease | null;
   generation: number | undefined;
+  positionMs?: number;
+  onPositionChange?: (positionMs: number) => void;
+  onScrubStart?: () => void;
+  playAllStartedAtMs?: number | null;
   onError: (message: string) => void;
 }) {
   const { t } = useTranslation('workspace');
@@ -127,11 +172,13 @@ export function StageVideoTransport({
     assetContentHash,
   );
 
-  const sourceDurationMs =
+  const knownSourceDurationMs =
     preparation.status?.endpointMs ??
     selectedVideo?.sourceDurationMs ??
     selectedVideo?.endMs ??
-    1000;
+    null;
+  const hasKnownDuration = knownSourceDurationMs !== null;
+  const sourceDurationMs = knownSourceDurationMs ?? 1000;
   const startMs = selectedVideo?.startMs ?? 0;
   const effectiveEndMs =
     selectedVideo?.endMs !== null && selectedVideo?.endMs !== undefined
@@ -139,28 +186,106 @@ export function StageVideoTransport({
       : Math.max(startMs, sourceDurationMs);
   const clipDurationMs = Math.max(0, effectiveEndMs - startMs);
 
-  const [playAll, setPlayAll] = useState(false);
   const [playing, setPlaying] = useState(false);
-  const [positionMs, setPositionMs] = useState(0);
-  const [hasScrubbedSelected, setHasScrubbedSelected] = useState(false);
+  const [uncontrolledPositionMs, setUncontrolledPositionMs] = useState(0);
+  const [livePlayAllPositionMs, setLivePlayAllPositionMs] = useState(0);
+  const playAllActive = playAllStartedAtMs !== null;
+  const rawPositionMs = controlledPositionMs ?? uncontrolledPositionMs;
+  const clampedPositionMs = hasKnownDuration
+    ? clampClipTimeMs(rawPositionMs, clipDurationMs)
+    : Math.max(0, Math.round(rawPositionMs));
+  const displayedPositionMs = playAllActive
+    ? clampClipTimeMs(livePlayAllPositionMs, clipDurationMs)
+    : clampedPositionMs;
+  const hasParkedPosition = rawPositionMs > 0;
 
-  const positionRef = useRef(positionMs);
-  positionRef.current = positionMs;
+  const positionRef = useRef(clampedPositionMs);
+  positionRef.current = clampedPositionMs;
+  const isControlledRef = useRef(controlledPositionMs !== undefined);
+  isControlledRef.current = controlledPositionMs !== undefined;
+  const onPositionChangeRef = useRef(onPositionChange);
+  onPositionChangeRef.current = onPositionChange;
+  const selectedNodePathRef = useRef(selectedVideo?.nodePath);
+  selectedNodePathRef.current = selectedVideo?.nodePath;
+  const latestError = useRef(onError);
+  latestError.current = onError;
+  const latestSendSeq = useRef(0);
 
-  // Reset selected-video transport when switching nodes without mutating authored data.
+  const setPosition = useCallback(
+    (next: number) => {
+      const clamped = clampClipTimeMs(next, clipDurationMs);
+      positionRef.current = clamped;
+      if (onPositionChangeRef.current) onPositionChangeRef.current(clamped);
+      else setUncontrolledPositionMs(clamped);
+    },
+    [clipDurationMs],
+  );
+
+  const sendSample = useCallback(
+    (timeMs: number) => {
+      const nodePath = selectedNodePathRef.current;
+      if (!lease || !generation || !nodePath?.length) return;
+      const clamped = clampClipTimeMs(timeMs, clipDurationMs);
+      const seq = nextVideoPreviewSampleSeq();
+      latestSendSeq.current = seq;
+      const targetPath = [...nodePath];
+      void lease
+        .send((controller) =>
+          controller.setFocusedPreviewSampleTime(generation, seq, clamped, undefined, targetPath),
+        )
+        .catch((error: unknown) => {
+          if (seq === latestSendSeq.current) {
+            latestError.current(error instanceof Error ? error.message : String(error));
+          }
+        });
+    },
+    [clipDurationMs, generation, lease],
+  );
+
+  // Stop local playback when switching nodes while keeping parked timestamps intact.
   useEffect(() => {
     setPlaying(false);
-    setPositionMs(0);
-    setHasScrubbedSelected(false);
+    if (!isControlledRef.current) setUncontrolledPositionMs(0);
   }, [selectedKey]);
 
-  // Clamp position inside updated trim boundaries.
+  // Clamp position inside updated trim boundaries once the clip duration is known.
   useEffect(() => {
-    setPositionMs((current) => clampClipTimeMs(current, clipDurationMs));
-  }, [clipDurationMs, startMs, effectiveEndMs]);
+    if (hasKnownDuration && rawPositionMs > clipDurationMs) {
+      setPosition(clipDurationMs);
+      if (hasParkedPosition) sendSample(clipDurationMs);
+    }
+  }, [clipDurationMs, hasKnownDuration, hasParkedPosition, rawPositionMs, sendSample, setPosition]);
 
   useEffect(() => {
-    if (!playing || playAll || !selectedVideo || !lease || !generation || clipDurationMs <= 0) {
+    if (playAllActive) setPlaying(false);
+  }, [playAllActive]);
+
+  // Keep the scrubber synced with live Play All playback without sending redundant seeks.
+  useEffect(() => {
+    if (!playAllActive || !selectedVideo || clipDurationMs <= 0) {
+      setLivePlayAllPositionMs(0);
+      return;
+    }
+    let frame = 0;
+    const rate =
+      Number.isFinite(selectedVideo.speed) && selectedVideo.speed > 0 ? selectedVideo.speed : 1;
+    const looping = selectedVideo.loop;
+    const update = (now: number) => {
+      const elapsed = Math.max(0, (now - playAllStartedAtMs) * rate);
+      const next = looping
+        ? Math.floor(elapsed) % clipDurationMs
+        : Math.min(clipDurationMs, Math.round(elapsed));
+      setLivePlayAllPositionMs(next);
+      if (looping || elapsed < clipDurationMs) {
+        frame = requestAnimationFrame(update);
+      }
+    };
+    update(performance.now());
+    return () => cancelAnimationFrame(frame);
+  }, [playAllActive, playAllStartedAtMs, selectedVideo, clipDurationMs]);
+
+  useEffect(() => {
+    if (playAllActive || !playing || !selectedKey || !lease || !generation || clipDurationMs <= 0) {
       return;
     }
     let frame = 0;
@@ -169,7 +294,8 @@ export function StageVideoTransport({
     const tick = (now: number) => {
       const elapsed = Math.max(0, Math.round(now - started + offset));
       const next = Math.min(clipDurationMs, elapsed);
-      setPositionMs(next);
+      setPosition(next);
+      sendSample(next);
       if (elapsed >= clipDurationMs) {
         setPlaying(false);
       } else {
@@ -178,139 +304,124 @@ export function StageVideoTransport({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, playAll, selectedVideo, lease, generation, clipDurationMs]);
+  }, [
+    playAllActive,
+    playing,
+    selectedKey,
+    lease,
+    generation,
+    clipDurationMs,
+    sendSample,
+    setPosition,
+  ]);
 
-  const clampedPositionMs = clampClipTimeMs(positionMs, clipDurationMs);
-  const sampleTimeMs: number | null = playAll
-    ? null
-    : selectedVideo && (playing || hasScrubbedSelected)
-      ? clampedPositionMs
-      : 0;
-  const targetNodePath =
-    !playAll && selectedVideo && (playing || hasScrubbedSelected)
-      ? selectedVideo.nodePath
-      : undefined;
-
-  useFocusedPreviewSampleTime(lease, generation, sampleTimeMs, onError, targetNodePath);
+  if (!selectedVideo) return null;
 
   const disabled = !lease || !generation;
-  const sourceTimeMs = startMs + clampedPositionMs;
+  const isPlayingAny = playing || playAllActive;
+  const sourceTimeMs = startMs + displayedPositionMs;
+  const isTrimmed = startMs > 0 || selectedVideo.endMs !== null;
+  const tooltip = isTrimmed
+    ? t('stageVideoTransport.sourceTime', {
+        current: formatVideoTimestamp(sourceTimeMs),
+        start: formatVideoTimestamp(startMs),
+        end: formatVideoTimestamp(effectiveEndMs),
+      })
+    : undefined;
 
   return (
     <div
-      className="flex flex-wrap items-center gap-2 border-b bg-muted/15 px-2.5 py-1 text-xs"
+      className="space-y-1.5 rounded border border-border/60 bg-muted/20 p-1.5 text-xs"
       role="region"
       aria-label={t('stageVideoTransport.label')}
     >
-      <button
-        type="button"
-        disabled={disabled}
-        aria-pressed={playAll}
-        className="inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium hover:bg-muted aria-pressed:bg-accent aria-pressed:text-accent-foreground disabled:opacity-50"
-        onClick={() => {
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          disabled={disabled || clipDurationMs <= 0}
+          aria-label={isPlayingAny ? t('stageVideoTransport.pause') : t('stageVideoTransport.play')}
+          title={isPlayingAny ? t('stageVideoTransport.pause') : t('stageVideoTransport.play')}
+          className="inline-flex items-center justify-center rounded p-1 hover:bg-muted disabled:opacity-50"
+          onClick={() => {
+            if (playAllActive) {
+              const parked = displayedPositionMs;
+              onScrubStart?.();
+              setPlaying(false);
+              setPosition(parked);
+              sendSample(parked);
+              return;
+            }
+            onScrubStart?.();
+            if (!playing && clampedPositionMs >= clipDurationMs) {
+              setPosition(0);
+              sendSample(0);
+            }
+            setPlaying((value) => !value);
+          }}
+        >
+          {isPlayingAny ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+        </button>
+
+        <button
+          type="button"
+          disabled={disabled || displayedPositionMs <= 0}
+          aria-label={t('stageVideoTransport.stepBack')}
+          title={t('stageVideoTransport.stepBack')}
+          className="inline-flex items-center justify-center rounded p-1 hover:bg-muted disabled:opacity-50"
+          onClick={() => {
+            onScrubStart?.();
+            setPlaying(false);
+            const next = stepVideoFrameMs(displayedPositionMs, -1, clipDurationMs);
+            setPosition(next);
+            sendSample(next);
+          }}
+        >
+          <SkipBack className="size-3" />
+        </button>
+
+        <button
+          type="button"
+          disabled={disabled || displayedPositionMs >= clipDurationMs}
+          aria-label={t('stageVideoTransport.stepForward')}
+          title={t('stageVideoTransport.stepForward')}
+          className="inline-flex items-center justify-center rounded p-1 hover:bg-muted disabled:opacity-50"
+          onClick={() => {
+            onScrubStart?.();
+            setPlaying(false);
+            const next = stepVideoFrameMs(displayedPositionMs, 1, clipDurationMs);
+            setPosition(next);
+            sendSample(next);
+          }}
+        >
+          <SkipForward className="size-3" />
+        </button>
+
+        <span
+          className="ml-auto truncate text-[11px] tabular-nums text-muted-foreground"
+          aria-label={t('stageVideoTransport.clipTimeLabel')}
+          title={tooltip}
+        >
+          {formatVideoFrameProgress(displayedPositionMs, clipDurationMs)}
+        </span>
+      </div>
+
+      <input
+        aria-label={t('stageVideoTransport.scrub')}
+        type="range"
+        className="w-full"
+        min={0}
+        max={Math.max(1, clipDurationMs, displayedPositionMs)}
+        step={1}
+        value={displayedPositionMs}
+        disabled={disabled || clipDurationMs <= 0}
+        onChange={(event) => {
+          const next = clampClipTimeMs(event.currentTarget.valueAsNumber, clipDurationMs);
+          onScrubStart?.();
           setPlaying(false);
-          setPlayAll((value) => !value);
+          setPosition(next);
+          sendSample(next);
         }}
-      >
-        {playAll ? <Square className="size-3" /> : <Play className="size-3" />}
-        <span>{playAll ? t('stageVideoTransport.stopAll') : t('stageVideoTransport.playAll')}</span>
-      </button>
-
-      {selectedVideo ? (
-        <>
-          <div aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border" />
-          <button
-            type="button"
-            disabled={disabled || clipDurationMs <= 0}
-            aria-label={playing ? t('stageVideoTransport.pause') : t('stageVideoTransport.play')}
-            className="inline-flex items-center gap-1 rounded px-2 py-0.5 hover:bg-muted disabled:opacity-50"
-            onClick={() => {
-              setPlayAll(false);
-              setHasScrubbedSelected(true);
-              if (!playing && clampedPositionMs >= clipDurationMs) {
-                positionRef.current = 0;
-                setPositionMs(0);
-              }
-              setPlaying((value) => !value);
-            }}
-          >
-            {playing ? <Pause className="size-3" /> : <Play className="size-3" />}
-            <span>{playing ? t('stageVideoTransport.pause') : t('stageVideoTransport.play')}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={disabled || clampedPositionMs <= 0}
-            aria-label={t('stageVideoTransport.stepBack')}
-            title={t('stageVideoTransport.stepBack')}
-            className="inline-flex items-center justify-center rounded p-1 hover:bg-muted disabled:opacity-50"
-            onClick={() => {
-              setPlayAll(false);
-              setPlaying(false);
-              setHasScrubbedSelected(true);
-              setPositionMs((current) => stepVideoFrameMs(current, -1, clipDurationMs));
-            }}
-          >
-            <SkipBack className="size-3" />
-          </button>
-
-          <button
-            type="button"
-            disabled={disabled || clampedPositionMs >= clipDurationMs}
-            aria-label={t('stageVideoTransport.stepForward')}
-            title={t('stageVideoTransport.stepForward')}
-            className="inline-flex items-center justify-center rounded p-1 hover:bg-muted disabled:opacity-50"
-            onClick={() => {
-              setPlayAll(false);
-              setPlaying(false);
-              setHasScrubbedSelected(true);
-              setPositionMs((current) => stepVideoFrameMs(current, 1, clipDurationMs));
-            }}
-          >
-            <SkipForward className="size-3" />
-          </button>
-
-          <input
-            aria-label={t('stageVideoTransport.scrub')}
-            type="range"
-            className="min-w-24 flex-1"
-            min={0}
-            max={Math.max(1, clipDurationMs)}
-            step={1}
-            value={clampedPositionMs}
-            disabled={disabled || clipDurationMs <= 0}
-            onChange={(event) => {
-              const next = clampClipTimeMs(event.currentTarget.valueAsNumber, clipDurationMs);
-              setPlayAll(false);
-              setPlaying(false);
-              setHasScrubbedSelected(true);
-              setPositionMs(next);
-            }}
-          />
-
-          <span
-            className="tabular-nums text-foreground"
-            aria-label={t('stageVideoTransport.clipTimeLabel')}
-          >
-            {t('stageVideoTransport.clipTime', {
-              current: formatVideoTimestamp(clampedPositionMs),
-              duration: formatVideoTimestamp(clipDurationMs),
-            })}
-          </span>
-          <span
-            className="tabular-nums text-muted-foreground"
-            aria-label={t('stageVideoTransport.sourceTimeLabel')}
-          >
-            {t('stageVideoTransport.sourceTime', {
-              current: formatVideoTimestamp(sourceTimeMs),
-              start: formatVideoTimestamp(startMs),
-              end: formatVideoTimestamp(effectiveEndMs),
-            })}
-          </span>
-        </>
-      ) : (
-        <span className="text-muted-foreground">{t('stageVideoTransport.selectVideoHint')}</span>
-      )}
+      />
     </div>
   );
 }

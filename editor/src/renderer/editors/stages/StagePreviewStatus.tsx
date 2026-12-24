@@ -3,11 +3,11 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 export function StagePreviewStatus({
-  hasVideo,
-  refreshing,
+  showVideoHint,
+  compact = false,
 }: {
-  hasVideo: boolean;
-  refreshing: boolean;
+  showVideoHint: boolean;
+  compact?: boolean;
 }) {
   const { t } = useTranslation('workspace');
   const [seconds, setSeconds] = useState<number | null>(null);
@@ -27,13 +27,27 @@ export function StagePreviewStatus({
   }, []);
 
   if (seconds === null) return null;
-  // A resident iframe sits above the editor layer. Keep its update notice outside its measured rect.
+  if (compact) {
+    return (
+      <div
+        role="status"
+        title={showVideoHint ? t('stageShell.videoPreparationHint') : undefined}
+        className="pointer-events-none mr-1 inline-flex items-center gap-1.5 rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+      >
+        <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
+        <span className="font-medium">{t('stageShell.preparingPreview')}</span>
+        {seconds > 0 && (
+          <span aria-hidden="true" className="tabular-nums">
+            {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
+          </span>
+        )}
+      </div>
+    );
+  }
   return (
     <div
       role="status"
-      className={`pointer-events-none flex items-center justify-center gap-2 overflow-hidden px-3 py-2 text-xs ${
-        refreshing ? 'bg-muted text-foreground' : 'absolute inset-0 z-10 text-zinc-100'
-      }`}
+      className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 overflow-hidden px-3 py-2 text-xs text-zinc-100"
     >
       <LoaderCircle className="size-4 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
       <div>
@@ -43,7 +57,9 @@ export function StagePreviewStatus({
             {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
           </span>
         )}
-        {hasVideo && <p className="mt-0.5 opacity-80">{t('stageShell.videoPreparationHint')}</p>}
+        {showVideoHint && (
+          <p className="mt-0.5 opacity-80">{t('stageShell.videoPreparationHint')}</p>
+        )}
       </div>
     </div>
   );

@@ -347,6 +347,129 @@ it('keeps the Scene Tree usable and reports a slow inline Stage video preview un
   expect(screen.queryByText('Preparing preview…')).not.toBeInTheDocument();
 });
 
+it('omits the video preparation hint when the video layer is hidden and keeps post-load refresh status out of the viewport', async () => {
+  const project = structuredClone(useProjectStore.getState().admittedProject!);
+  project.assets.clip = {
+    id: 'clip',
+    label: 'Clip',
+    data: {
+      kind: 'video',
+      source: { type: 'project-file', path: 'assets/video/clip.mp4' },
+      extension: '.mp4',
+      imageMetadata: null,
+      aliases: [],
+    },
+  };
+  project.rooms['room-a']!.data.stages = [
+    {
+      inline: {
+        id: 'hall',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'screen',
+            visible: false,
+            bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+            visual: {
+              kind: 'video',
+              video: { $ref: { collection: 'assets', id: 'clip' } },
+              startMs: 0,
+              endMs: null,
+              autoplay: true,
+              speed: 1,
+              loop: false,
+            },
+          },
+        ],
+      },
+    },
+  ];
+  useProjectStore.getState().loadProjectDocument({
+    document: project,
+    projectPath: '/mock',
+    projectFilePath: '/mock/project.yaml',
+    projectSessionId: '11111111-1111-4111-8111-111111111111',
+  });
+  await publishNativeViewGraphFixture();
+  const prepare = vi.mocked(window.noveltea.nativeProjectPrepareFocusedWorking);
+  let rejectSecond!: (error: Error) => void;
+  prepare.mockImplementationOnce(async () => ({
+    status: 'prepared',
+    workingRevision: 0,
+    pendingVideos: [],
+    failedVideos: [],
+    resourceRevision: `sha256:${'a'.repeat(64)}`,
+    fetchPaths: {},
+    diagnostics: [],
+    document: {
+      protocol: 'noveltea.focused-editor-document',
+      protocolVersion: 1,
+      requestId: 'stage-initial',
+      applySequence: 1,
+      projectInstanceId: 'native-pooling-fixture',
+      resourceStageGeneration: 1,
+      kind: 'stage-preview',
+      recordId: 'room:room-a:hall',
+      revision: `sha256:${'a'.repeat(64)}`,
+      resourceRevision: `sha256:${'a'.repeat(64)}`,
+      resources: [],
+      data: { schema: 'noveltea.stage-preview' },
+    },
+  }));
+  prepare.mockImplementationOnce(
+    () =>
+      new Promise<never>((_, reject) => {
+        rejectSecond = reject;
+      }),
+  );
+  const view = render(
+    <PreviewHostPoolProvider groupId="root" activeTabId={roomATab.id}>
+      <StageEditor tab={roomATab} inlineStageId="room:room-a:hall" />
+    </PreviewHostPoolProvider>,
+  );
+  await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
+  await waitFor(() =>
+    expect(previewControllers.applyFocusedDocumentCalls.at(-1)?.recordId).toBe('room:room-a:hall'),
+  );
+  // Trigger a refresh after the initial preview proof is already resident.
+  const updated = structuredClone(project);
+  const stageEntry = updated.rooms['room-a']!.data.stages![0]!;
+  if ('inline' in stageEntry) {
+    stageEntry.inline.nodes[0]!.bounds = {
+      x: 10,
+      y: 0,
+      width: 1920,
+      height: 1080,
+    };
+  }
+  useProjectStore.getState().loadProjectDocument({
+    document: updated,
+    projectPath: '/mock',
+    projectFilePath: '/mock/project.yaml',
+    projectSessionId: '11111111-1111-4111-8111-111111111111',
+  });
+  await publishNativeViewGraphFixture();
+  await waitFor(() => expect(prepare).toHaveBeenCalledTimes(2));
+  const status = await screen.findByRole('status');
+  expect(status).toHaveTextContent('Preparing preview…');
+  expect(screen.queryByText(/Videos can take/)).not.toBeInTheDocument();
+  const pane = view.container.querySelector('[data-preview-pane-id="main"]');
+  expect(pane?.parentElement?.querySelector('[role="status"]')).toBeNull();
+  rejectSecond(
+    new Error(
+      'Prepared video Animation frame is not resident: project:/clip.webm (scope=focused-preview focused-published=[a,b,c])',
+    ),
+  );
+  await waitFor(() => expect(screen.queryByText('Preparing preview…')).not.toBeInTheDocument());
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent(
+    'Prepared video Animation frame is not resident: project:/clip.webm',
+  );
+  expect(alert.querySelector('details')).not.toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
+
 describe('RoomEditor persistent room preview', () => {
   it('keeps one iframe per open Room tab while the editor subtree remounts', async () => {
     const view = renderGroup(group(roomATab.id));

@@ -63,6 +63,7 @@ export function StageViewportToolbar({
   edit,
   onTogglePreview,
   extraControls,
+  status,
   space,
   treeCollapsed,
   inspectorCollapsed,
@@ -92,6 +93,7 @@ export function StageViewportToolbar({
   edit: boolean;
   onTogglePreview: () => void;
   extraControls: React.ReactNode;
+  status?: React.ReactNode;
   space: 'canvas-2d' | 'world-3d';
   treeCollapsed: boolean;
   inspectorCollapsed: boolean;
@@ -364,6 +366,7 @@ export function StageViewportToolbar({
       )}
 
       <div className="ml-auto flex items-center gap-0.5">
+        {status}
         {edit && (
           <Popover>
             <PopoverTrigger

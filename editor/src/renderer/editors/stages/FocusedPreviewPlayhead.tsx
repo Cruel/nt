@@ -14,6 +14,7 @@ export function FocusedPreviewPlayhead({
   onPlayingChange,
   autoPlay = false,
   neutralLabel = false,
+  initialSampleTimeMs,
 }: {
   lease: PreviewHostLease | null;
   generation: number | undefined;
@@ -23,9 +24,12 @@ export function FocusedPreviewPlayhead({
   onPlayingChange?: (playing: boolean) => void;
   autoPlay?: boolean;
   neutralLabel?: boolean;
+  initialSampleTimeMs?: number | null;
 }) {
   const { t } = useTranslation('workspace');
-  const [sampleTimeMs, setSampleTimeMs] = useState<number | null>(autoPlay ? 0 : null);
+  const [sampleTimeMs, setSampleTimeMs] = useState<number | null>(
+    initialSampleTimeMs !== undefined ? initialSampleTimeMs : autoPlay ? 0 : null,
+  );
   const [position, setPosition] = useState(0);
   const [playing, setPlaying] = useState(autoPlay);
   const [loop, setLoop] = useState(false);
@@ -59,7 +63,14 @@ export function FocusedPreviewPlayhead({
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [playing, lease, generation, durationMs, loop]);
-  useFocusedPreviewSampleTime(lease, generation, sampleTimeMs, onError);
+  useFocusedPreviewSampleTime(
+    lease,
+    generation,
+    sampleTimeMs,
+    onError,
+    undefined,
+    initialSampleTimeMs ?? null,
+  );
 
   const disabled = !lease || !generation;
   return (

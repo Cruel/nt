@@ -266,6 +266,8 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTe
         if (found == sprites.end())
             continue;
         auto& sprite = found->second;
+        if (sprite.awaiting_initial_fixed_video_sample)
+            continue;
         auto command = canvas_sprite(draw, sprite, output.geometry, viewport, clock, diagnostics,
                                      sample_media, motion, readback);
         output.input_transforms_sampled |= output.geometry.admits_input && command.affine_corners &&

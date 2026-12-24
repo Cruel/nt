@@ -71,6 +71,7 @@ struct StageSpriteResource {
     long double motion_phase_ms = 0;
     std::optional<long double> motion_anchor_ms = std::nullopt;
     bool motion_paused = false;
+    bool awaiting_initial_fixed_video_sample = false;
     StagePlaybackOverrides playback = {};
 };
 
@@ -227,6 +228,12 @@ struct RealizedStageFrame {
         std::uint64_t initial_ms = 0;
         std::optional<std::pair<std::uint64_t, std::uint64_t>> loop_ms;
         StagePlaybackOverrides playback = {};
+        // Retained only in focused editor preview so toggling visibility does
+        // not destroy the decoded video stream and flash frame 0 on reappearance.
+        std::shared_ptr<SpriteVideoStream> video_stream = {};
+        std::optional<assets::AssetLease<assets::TextureAsset>> displayed_lease = std::nullopt;
+        std::optional<assets::TextureAsset> displayed_texture = std::nullopt;
+        long double motion_phase_ms = 0;
     };
     std::map<StageSpriteKey, DormantMotion> dormant_motions;
     std::map<core::AssetId, PreparedSpriteVisual> alpha_masks;
@@ -488,6 +495,7 @@ private:
     std::uint32_t m_clock_batch_rebuilds = 0;
     bool m_resources_dirty = false;
     bool m_fixed_sample = false;
+    std::map<std::vector<core::StageNodeId>, std::uint64_t> m_video_preview_samples;
     bool m_focused_replacement = false;
     bool m_focused_model_live = false;
     bool m_live_spring_preview = false;

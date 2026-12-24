@@ -124,6 +124,9 @@ addToLibrary({
       const values = stores.map((key) => gl.getParameter(key));
       const buffer = gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING);
       try {
+        // Drain unrelated pre-existing WebGL errors before uploading so another
+        // pass cannot poison this video upload check.
+        while (gl.getError() !== gl.NO_ERROR) {}
         gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
         stores.forEach((key) => gl.pixelStorei(key, key === gl.UNPACK_ALIGNMENT ? 1 : 0));
         gl.bindTexture(gl.TEXTURE_2D, target);

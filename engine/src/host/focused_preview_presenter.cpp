@@ -3573,7 +3573,6 @@ bool FocusedPreviewPresenter::set_sample_time(
         return false;
     state.sample_request_seq = request.request_seq;
     state.sample_time_ms = request.sample_time_ms;
-    m_dependencies.world_resources.set_fixed_preview_sample_time(request.sample_time_ms);
     return true;
 }
 
@@ -3629,7 +3628,6 @@ void FocusedPreviewPresenter::reset_controller_preview()
         // Clear live playback epochs before returning to the authored sample.
         (void)m_dependencies.stage.set_focused_preview_sample_time(0);
         (void)m_dependencies.stage.set_focused_preview_sample_time(m_committed.sample_time_ms);
-        m_dependencies.world_resources.set_fixed_preview_sample_time(m_committed.sample_time_ms);
     }
     notify_controller_state();
 }
@@ -3671,7 +3669,6 @@ bool FocusedPreviewPresenter::set_controller_mode(
                 (void)m_dependencies.stage.set_focused_preview_sample_time(0);
                 (void)m_dependencies.stage.set_focused_preview_sample_time(std::nullopt);
                 m_dependencies.stage.set_focused_model_live(true);
-                m_dependencies.world_resources.set_fixed_preview_sample_time(std::nullopt);
             }
             m_controller_mode = Mode::LivePlay;
         }
@@ -3799,7 +3796,6 @@ bool FocusedPreviewPresenter::set_controller_mode(
         (void)m_dependencies.stage.set_focused_preview_sample_time(0);
         (void)m_dependencies.stage.set_focused_preview_sample_time(std::nullopt);
         m_dependencies.stage.set_focused_model_live(true);
-        m_dependencies.world_resources.set_fixed_preview_sample_time(std::nullopt);
     }
     state.controller_request_seq = request.request_seq;
     if (m_controller_audio)

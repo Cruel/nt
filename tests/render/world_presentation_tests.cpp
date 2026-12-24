@@ -6803,12 +6803,13 @@ TEST_CASE("Focused Stage video transport scrubs selected node independently of a
     StageTransitionBackend transitions(focused);
 
     // Targeted scrub samples 'left' at 1x clip-relative 5000 ms despite autoplay=false & speed=0.5,
-    // while keeping sibling 'right' still at 0 ms.
+    // without advancing the Stage clock or altering sibling 'right' at 0 ms.
     REQUIRE(focused.set_focused_preview_sample_time(
         std::uint64_t{5000}, std::vector<StageNodeId>{id<StageNodeId>("left")}));
     CHECK_FALSE(focused.set_focused_preview_sample_time(
         std::uint64_t{5000}, std::vector<StageNodeId>{id<StageNodeId>("missing")}));
     REQUIRE(focused.fixed_clock() != nullptr);
+    CHECK(focused.fixed_clock()->gameplay_time == std::chrono::milliseconds{0});
     auto left_scrubbed = transitions.stage_playback(nodes[1].key, nodes[1].occurrence, nullptr,
                                                     nullptr, *focused.fixed_clock());
     auto right_still = transitions.stage_playback(nodes[2].key, nodes[2].occurrence, nullptr,
@@ -6817,13 +6818,22 @@ TEST_CASE("Focused Stage video transport scrubs selected node independently of a
     REQUIRE(right_still);
     CHECK(left_scrubbed.value().time_ms == 5000);
     CHECK(left_scrubbed.value().frame_index == 1);
-    CHECK_FALSE(left_scrubbed.value().paused);
+    CHECK(left_scrubbed.value().paused);
     CHECK(right_still.value().time_ms == 0);
     CHECK(right_still.value().frame_index == 0);
-    CHECK(right_still.value().paused);
     CHECK(focused.frame()->sprites.at(StageSpriteKey{nodes[1].occurrence, 0}).motion_phase_ms ==
           5000);
     CHECK(focused.frame()->sprites.at(StageSpriteKey{nodes[2].occurrence, 0}).motion_phase_ms == 0);
+
+    // Scrubbing 'right' independently leaves 'left' parked at 5000 ms.
+    REQUIRE(focused.set_focused_preview_sample_time(
+        std::uint64_t{5000}, std::vector<StageNodeId>{id<StageNodeId>("right")}));
+    CHECK(focused.frame()->sprites.at(StageSpriteKey{nodes[1].occurrence, 0}).motion_phase_ms ==
+          5000);
+    CHECK(focused.frame()->sprites.at(StageSpriteKey{nodes[2].occurrence, 0}).motion_phase_ms ==
+          5000);
+
+    // Play All (null sampleTimeMs) unpauses both placements for live playback.
 
     // Play All (null sampleTimeMs) unpauses both placements for live playback.
     REQUIRE(focused.set_focused_preview_sample_time(std::nullopt));

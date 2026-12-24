@@ -5,16 +5,23 @@ import type { PreviewHostLease } from './preview-host-pool';
 // across the Stage playhead and the Hotspot Focus playhead.
 let nextSampleRequest = 0;
 
+export function nextFocusedPreviewSampleSeq(): number {
+  return ++nextSampleRequest;
+}
+
 export function useFocusedPreviewSampleTime(
   lease: PreviewHostLease | null,
   generation: number | undefined,
   sampleTimeMs: number | null,
   onError: (message: string) => void,
   videoTargetNodePath?: readonly string[] | null,
+  releaseSampleTimeMs: number | null = null,
 ) {
   const targetKey = videoTargetNodePath?.length ? JSON.stringify(videoTargetNodePath) : '';
   const latestSample = useRef(sampleTimeMs);
   latestSample.current = sampleTimeMs;
+  const latestReleaseSample = useRef(releaseSampleTimeMs);
+  latestReleaseSample.current = releaseSampleTimeMs;
   const latestTarget = useRef<string[] | undefined>(
     videoTargetNodePath?.length ? [...videoTargetNodePath] : undefined,
   );
@@ -36,9 +43,12 @@ export function useFocusedPreviewSampleTime(
       previousSample.current = undefined;
       previousTargetKey.current = undefined;
       if (!previous) return;
-      const sequence = ++nextSampleRequest;
+      const sequence = nextFocusedPreviewSampleSeq();
+      const releaseSample = latestReleaseSample.current;
       void lease
-        .send((controller) => controller.setFocusedPreviewSampleTime(previous, sequence, null))
+        .send((controller) =>
+          controller.setFocusedPreviewSampleTime(previous, sequence, releaseSample),
+        )
         .catch(() => undefined);
     };
   }, [lease]);
@@ -65,7 +75,7 @@ export function useFocusedPreviewSampleTime(
           currentTargetKey === previousTargetKey.current;
         previousSample.current = lastSent = sample;
         previousTargetKey.current = lastSentTargetKey = currentTargetKey;
-        const sequence = ++nextSampleRequest;
+        const sequence = nextFocusedPreviewSampleSeq();
         lastSequence = sequence;
         void lease
           .send(async (controller) => {

@@ -1911,7 +1911,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     }
     prepare_dormant_motions(candidate->dormant_motions, candidate->sprites, *candidate->snapshot,
                             previous ? &previous->sprites : nullptr,
-                            previous ? &previous->dormant_motions : nullptr);
+                            previous ? &previous->dormant_motions : nullptr,
+                            m_focused_replacement && !refresh_resources);
     if (metadata && !metadata->hotspots.empty()) {
         auto prepared =
             prepare_highlights(*candidate, refresh_resources ? nullptr : previous, *metadata);
@@ -2490,6 +2491,31 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
             return false;
     }
     auto& frame = *found->second;
+    if (target_occurrence) {
+        // Per-video preview scrubbing parks only the targeted video node without
+        // advancing the Stage clock, VRM playbacks, or resetting sibling videos.
+        m_video_preview_samples[*video_target_node_path] = *time_ms;
+        for (auto& [sprite_key, sprite] : frame.sprites) {
+            if (sprite_key.node != *target_occurrence)
+                continue;
+            sprite.started_at = std::chrono::microseconds{0};
+            sprite.motion_anchor_ms = static_cast<long double>(*time_ms);
+            sprite.motion_paused = true;
+            sprite.playback.speed = 1.0;
+            sprite.playback.loop = false;
+            sprite.awaiting_initial_fixed_video_sample = false;
+            if (!sprite.resource.animation_frames.empty() && !sprite.playback.identity)
+                sprite.playback.identity = std::make_shared<PlaybackIdentity>();
+        }
+        const auto sample_clock = m_clock.value_or(core::RuntimeClockUpdate{});
+        SpriteClockSample sprite_sample;
+        if (sprite_sample.advance(frame.sprites, sample_clock, m_diagnostics)) {
+            rebuild_batches(frame);
+            ++m_clock_batch_rebuilds;
+        }
+        return true;
+    }
+    m_video_preview_samples.clear();
     m_character_audition_live = m_character_audition && !time_ms;
     frame.neutral_model_springs = time_ms || !m_live_spring_preview || !m_focused_live_mode;
     frame.focused_model_sample_clips = time_ms.has_value() || m_focused_model_live ||
@@ -2509,25 +2535,12 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
         sprite.started_at = sprite.material_started_at = sprite.material_unscaled_started_at =
             sprite.scroll_started_at = sprite.automatic_started_at = epoch;
         sprite.playback = {};
+        if (!time_ms)
+            sprite.awaiting_initial_fixed_video_sample = false;
         if (!sprite.resource.animation_frames.empty())
             sprite.playback.identity = std::make_shared<PlaybackIdentity>();
-        if (target_occurrence) {
-            if (sprite_key.node == *target_occurrence) {
-                // Editor transport samples the targeted video in 1x clip-relative time,
-                // independent of authored autoplay, speed, and loop settings.
-                sprite.motion_anchor_ms.reset();
-                sprite.motion_paused = false;
-                sprite.playback.speed = 1.0;
-                sprite.playback.loop = false;
-            } else {
-                sprite.motion_anchor_ms =
-                    static_cast<long double>(sprite.resource.motion_initial_ms);
-                sprite.motion_paused = true;
-            }
-        } else {
-            sprite.motion_anchor_ms.reset();
-            sprite.motion_paused = false;
-        }
+        sprite.motion_anchor_ms.reset();
+        sprite.motion_paused = false;
     }
     for (auto& [_, motion] : frame.ambient_motions)
         motion.started_at = epoch;
@@ -2627,6 +2640,7 @@ void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepa
     m_snapshots.merge(prepared.m_snapshots);
     m_revision = revision;
     m_fixed_sample = prepared.m_fixed_sample;
+    m_video_preview_samples.clear();
     m_focused_model_live = prepared.m_focused_model_live;
     m_live_spring_preview = prepared.m_live_spring_preview;
     m_focused_live_mode = prepared.m_focused_live_mode;
@@ -2690,13 +2704,39 @@ core::Result<void, core::Diagnostics> StagePresentationBackend::reconcile_focuse
         sampler.m_revision = snapshot.revision;
         reset_character_speech(candidate_frame->sprites);
         seed_fixed_sample_frame(*candidate_frame, sample_time_ms);
+        if (!m_video_preview_samples.empty()) {
+            for (const auto& stage : snapshot.stages->stages) {
+                for (const auto& node : stage.nodes) {
+                    if (!node.key.address.composition_instances.empty())
+                        continue;
+                    const auto parked = m_video_preview_samples.find(node.key.address.terminal);
+                    if (parked == m_video_preview_samples.end())
+                        continue;
+                    for (auto& [sprite_key, sprite] : candidate_frame->sprites) {
+                        if (sprite_key.node != node.occurrence)
+                            continue;
+                        sprite.motion_anchor_ms = static_cast<long double>(parked->second);
+                        sprite.motion_paused = true;
+                        sprite.playback.speed = 1.0;
+                        sprite.playback.loop = false;
+                    }
+                }
+            }
+        }
         core::RuntimeClockUpdate clock;
         clock.gameplay_time = clock.unscaled_presentation_time =
             std::chrono::milliseconds(sample_time_ms);
         sampler.realize(clock);
-        if (!fixed_sprite_sample_ready(candidate_frame->sprites, sample_time_ms))
-            return failure<void>("stage.preview_sample_unready",
-                                 "Fixed Stage video sample is not ready.");
+        bool suppressed_unready = false;
+        for (auto& [sprite_key, sprite] : candidate_frame->sprites) {
+            if (!previous->sprites.contains(sprite_key) && sprite.resource.video_stream &&
+                !sprite_fixed_sample_ready(sprite, sample_time_ms)) {
+                sprite.awaiting_initial_fixed_video_sample = true;
+                suppressed_unready = true;
+            }
+        }
+        if (suppressed_unready)
+            rebuild_batches(*candidate_frame, false);
         auto diagnostics = std::exchange(sampler.m_diagnostics, {});
         if (!diagnostics.empty())
             return Result::failure(std::move(diagnostics));
@@ -2712,7 +2752,6 @@ core::Result<void, core::Diagnostics> StagePresentationBackend::reconcile_focuse
         if (!admitted)
             return Result::failure(std::move(admitted).error());
     }
-    const auto predecessor = *m_revision;
     m_frames.insert_or_assign(snapshot.revision, std::move(candidate_frame));
     m_snapshots.insert_or_assign(snapshot.revision, snapshot);
     m_revision = snapshot.revision;
@@ -2721,7 +2760,9 @@ core::Result<void, core::Diagnostics> StagePresentationBackend::reconcile_focuse
     m_resources_dirty = false;
     m_input_sample.clear();
     m_input_sample_resources.reset();
-    const std::array retained{predecessor, snapshot.revision};
+    // In-place focused edits reuse live video streams; drop the predecessor
+    // immediately so its direct_replay cannot keep pinning a 2-page decoder ring.
+    const std::array retained{snapshot.revision};
     retain_only(retained);
     return Result::success();
 }
@@ -2817,6 +2858,10 @@ void StagePresentationBackend::retire_unreferenced_streams(
                     if (pose.replacement && pose.replacement->video_stream)
                         callback(pose.replacement->video_stream.get());
         }
+        for (const auto& [_, dormant] : frame.dormant_motions) {
+            if (dormant.video_stream)
+                callback(dormant.video_stream.get());
+        }
     };
     for (const auto& [_, frame] : m_frames)
         visit(*frame, [&](auto* stream) { live.insert(stream); });
@@ -2860,6 +2905,7 @@ void StagePresentationBackend::reset() noexcept
     m_revision.reset();
     m_clock.reset();
     m_fixed_sample = false;
+    m_video_preview_samples.clear();
     m_focused_replacement = false;
     m_focused_model_live = false;
     m_live_spring_preview = false;

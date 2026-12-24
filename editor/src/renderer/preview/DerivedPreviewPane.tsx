@@ -56,6 +56,8 @@ type FocusedProps = {
   onLease?: (lease: PreviewHostLease | null) => void;
   revealFocusedDocument?: boolean;
   loadingIndicator?: ReactNode;
+  onLoadingChange?: (loading: boolean) => void;
+  onPendingVideosChange?: (ids: string[]) => void;
 };
 
 type LegacyProps = {
@@ -146,7 +148,12 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
   const [lease, setLease] = useState<PreviewHostLease | null>(null);
   const [readyRevision, setReadyRevision] = useState(0);
   const loadingIndicator = props.root ? props.loadingIndicator : undefined;
-  const trackLoading = props.root?.kind === 'room-preview' || loadingIndicator !== undefined;
+  const onLoadingChange = props.root ? props.onLoadingChange : undefined;
+  const onPendingVideosChange = props.root ? props.onPendingVideosChange : undefined;
+  const trackLoading =
+    props.root?.kind === 'room-preview' ||
+    loadingIndicator !== undefined ||
+    onLoadingChange !== undefined;
   const { t } = useTranslation('workspace');
   const [failedVideos, setFailedVideos] = useState<string[]>([]);
   const [focusedLoading, setFocusedLoading] = useState(trackLoading);
@@ -211,6 +218,11 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     return () => onLease?.(null);
   }, [lease, onLease]);
 
+  useEffect(() => {
+    onLoadingChange?.(enabled && Boolean(lease) && focusedLoading);
+    return () => onLoadingChange?.(false);
+  }, [enabled, focusedLoading, lease, onLoadingChange]);
+
   useLayoutEffect(() => {
     if (!lease || !root || revealFocusedDocument) return;
     lease.conceal();
@@ -235,6 +247,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
       root,
       inputs: effectiveInputs,
       lease,
+      onPendingVideos: onPendingVideosChange,
       onVideoFailures: setFailedVideos,
       onLoadingChange: trackLoading ? setFocusedLoading : undefined,
       onApplied: (result) => {
@@ -269,6 +282,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     readyRevision,
     trackLoading,
     root,
+    onPendingVideosChange,
     onFocusedDocumentApplied,
     prepareOverlayRetirement,
     onFocusedDocumentFailure,

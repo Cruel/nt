@@ -226,6 +226,9 @@ public:
             GLint binding = 0;
             glGetIntegerv(GL_TEXTURE_BINDING_2D, &binding);
             for (unsigned i = 0; i < (m_session->seed ? 1u : 2u); ++i) {
+                // Drain any unrelated pre-existing WebGL errors before testing
+                // this texture allocation so another pass cannot poison it.
+                while (glGetError() != GL_NO_ERROR) {}
                 auto& texture = m_session->native_textures[i];
                 glGenTextures(1, &texture);
                 glBindTexture(GL_TEXTURE_2D, texture);

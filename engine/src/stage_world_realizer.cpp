@@ -504,6 +504,8 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
         if (found == sprites.end())
             continue;
         const auto& sprite = found->second;
+        if (sprite.awaiting_initial_fixed_video_sample)
+            continue;
         Color color = multiply_color(sprite.visual.color.value_or(Color{}), sprite.resource.tint);
         auto shape = draw.shape;
         QuadCommand sampled_sprite;

@@ -272,8 +272,13 @@ static bool sample_sprite(StageSpriteResource& sprite, const core::RuntimeClockU
             sprite.displayed_lease = std::move(**sampled.value_if());
             sprite.displayed_texture.reset();
         }
-        if (resource.video_stream->sample_ready(static_cast<std::uint64_t>(phase)))
+        if (resource.video_stream->sample_ready(static_cast<std::uint64_t>(phase))) {
             sprite.motion_phase_ms = phase;
+            if (sprite.awaiting_initial_fixed_video_sample) {
+                sprite.awaiting_initial_fixed_video_sample = false;
+                changed = true;
+            }
+        }
         const auto mask_after = resource.video_stream->alpha_mask();
         changed |= mask_before.has_value() != mask_after.has_value() ||
                    (mask_before && mask_after && mask_before->handle != mask_after->handle);
@@ -558,6 +563,12 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
                 sprite.motion_paused = epoch.paused;
                 if (epoch.playback.identity)
                     sprite.playback = epoch.playback;
+                if (!refresh_resources && epoch.video_stream) {
+                    sprite.resource.video_stream = epoch.video_stream;
+                    sprite.displayed_lease = epoch.displayed_lease;
+                    sprite.displayed_texture = epoch.displayed_texture;
+                    sprite.motion_phase_ms = epoch.motion_phase_ms;
+                }
                 if (!sprite.resource.video_stream && clock &&
                     !sprite.resource.animation_frames.empty()) {
                     const auto phase = desired_motion_phase(sprite, *clock);
@@ -668,7 +679,7 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
 }
 void prepare_dormant_motions(DormantMotions& dormant, const Sprites& sprites,
                              const core::StageSnapshot& snapshot, const Sprites* previous,
-                             const DormantMotions* previous_dormant)
+                             const DormantMotions* previous_dormant, bool retain_video_streams)
 {
     for (const auto& stage : snapshot.stages) {
         for (const auto& node : stage.nodes) {
@@ -699,10 +710,21 @@ void prepare_dormant_motions(DormantMotions& dormant, const Sprites& sprites,
                         epoch.resource_key = sprite.resource.animation_key;
                         epoch.initial_ms = sprite.resource.motion_initial_ms;
                         epoch.loop_ms = sprite.resource.motion_loop_ms;
+                        if (retain_video_streams && sprite.resource.video_stream) {
+                            epoch.video_stream = sprite.resource.video_stream;
+                            epoch.displayed_lease = sprite.displayed_lease;
+                            epoch.displayed_texture = sprite.displayed_texture;
+                            epoch.motion_phase_ms = sprite.motion_phase_ms;
+                        }
                     } else if (hidden != (*previous_dormant).end() &&
                                hidden->second.source == *visual->source &&
                                hidden->second.clock == domain) {
                         epoch = hidden->second;
+                        if (!retain_video_streams) {
+                            epoch.video_stream.reset();
+                            epoch.displayed_lease.reset();
+                            epoch.displayed_texture.reset();
+                        }
                     }
                 }
                 dormant.emplace(key, std::move(epoch));
@@ -1104,17 +1126,21 @@ void seed_fixed_sprite_epochs(Sprites& sprites)
     }
 }
 
+bool sprite_fixed_sample_ready(const StageSpriteResource& sprite, std::uint64_t time_ms)
+{
+    const auto& resource = sprite.resource;
+    if (!resource.video_stream)
+        return true;
+    core::RuntimeClockUpdate clock;
+    clock.gameplay_time = clock.unscaled_presentation_time = std::chrono::milliseconds(time_ms);
+    const auto phase = desired_motion_phase(sprite, clock);
+    return resource.video_stream->sample_ready(static_cast<std::uint64_t>(phase));
+}
+
 bool fixed_sprite_sample_ready(const Sprites& sprites, std::uint64_t time_ms)
 {
     for (const auto& [_, sprite] : sprites) {
-        const auto& resource = sprite.resource;
-        if (!resource.video_stream)
-            continue;
-        const auto policy = resource.motion_policy.value_or(core::MotionPlaybackPolicy{});
-        const auto phase = core::raster_motion_phase(
-            policy, motion_duration(resource), resource.motion_loop_ms, resource.motion_initial_ms,
-            std::chrono::milliseconds(time_ms));
-        if (!resource.video_stream->sample_ready(static_cast<std::uint64_t>(phase)))
+        if (!sprite_fixed_sample_ready(sprite, time_ms))
             return false;
     }
     return true;

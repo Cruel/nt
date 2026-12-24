@@ -893,7 +893,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             throw Failure(4, "Focused source snapshot was admitted for another locale.");
 
         std::set<std::string> model_paths;
-        std::set<std::string> non_model_asset_paths;
+        std::set<std::string> video_paths;
+        std::set<std::string> non_direct_asset_paths;
         if (const auto* assets = json_access::member(project, "assets");
             assets && assets->is_object()) {
             for (const auto& [_, record] : assets->object_range()) {
@@ -913,8 +914,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                             if (dep.is_string())
                                 model_paths.insert(dep.as<std::string>());
                     }
+                } else if (kind == "video") {
+                    if (source_path && source_path->is_string())
+                        video_paths.insert(source_path->as<std::string>());
                 } else if (source_path && source_path->is_string()) {
-                    non_model_asset_paths.insert(source_path->as<std::string>());
+                    non_direct_asset_paths.insert(source_path->as<std::string>());
                 }
             }
         }
@@ -925,11 +929,24 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 break;
             }
         }
+        bool has_overlaid_video = false;
+        for (const auto& path : video_paths) {
+            if (snapshot.text_overlays.contains(path) || snapshot.shader_overlays.contains(path)) {
+                has_overlaid_video = true;
+                break;
+            }
+        }
         std::set<std::string> direct_model_paths;
         if (!has_overlaid_model) {
             for (const auto& path : model_paths)
-                if (!non_model_asset_paths.contains(path))
+                if (!non_direct_asset_paths.contains(path) && !video_paths.contains(path))
                     direct_model_paths.insert(path);
+        }
+        std::set<std::string> direct_video_paths;
+        if (!has_overlaid_video) {
+            for (const auto& path : video_paths)
+                if (!non_direct_asset_paths.contains(path) && !model_paths.contains(path))
+                    direct_video_paths.insert(path);
         }
 
         for (const auto& [path, revision] : snapshot.source_revisions) {
@@ -942,7 +959,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                        shader != snapshot.shader_overlays.end()) {
                 (void)read_pinned(root, path, revision);
                 staging.stage_source(path, shader->second);
-            } else if (revision != "absent" && direct_model_paths.contains(path)) {
+            } else if (revision != "absent" &&
+                       (direct_model_paths.contains(path) || direct_video_paths.contains(path))) {
                 staging.stage_direct_pinned_source(root, path, revision);
             } else if (revision != "absent") {
                 const auto bytes = read_pinned(root, path, revision);
@@ -953,6 +971,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             }
         }
         const auto& model_source_root = has_overlaid_model ? staging.sources : root;
+        const auto& media_source_root = has_overlaid_video ? staging.sources : root;
         const auto model_cache_dir = root / ".noveltea/cache/prepared-models";
         for (const auto& [path, _] : snapshot.text_overlays)
             if (!staging.revisions.contains(path))
@@ -2717,7 +2736,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             MediaPreparationOptions media_options;
             media_options.focused_direct_videos.assign(direct_seen.begin(), direct_seen.end());
             media_options.ffmpeg_threads = resolve_background_ffmpeg_threads();
-            prepare_native_runtime_media(media, media_project, staging.revisions, staging.sources,
+            prepare_native_runtime_media(media, media_project, staging.revisions, media_source_root,
                                          cancelled, root, {}, private_dir, std::nullopt,
                                          &media_leases, resolve_working_video_height(),
                                          media_options);
@@ -2780,18 +2799,21 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                             throw Failure(6, "Conflicting shared prepared media identity.");
                         return;
                     }
-                    const auto bytes = read_bounded(checked_path(root, relative_key),
-                                                    Limits{}.max_resource_bytes, 6);
-                    if (digest(bytes) != expected_hash)
-                        throw Failure(6, "Prepared media cache digest mismatch.");
-                    staging.stage_resource(relative_key, bytes,
-                                           Json::object({{"resourceId", "asset:" + id},
-                                                         {"sourceKind", "prepared-media"},
-                                                         {"assetId", id},
-                                                         {"kind", kind},
-                                                         {"sampling", "linear"},
-                                                         {"width", width},
-                                                         {"height", height}}));
+                    const auto staged_path = checked_path(root, relative_key);
+                    std::error_code size_error;
+                    const auto file_size = fs::file_size(staged_path, size_error);
+                    if (size_error || file_size == 0 || file_size > Limits{}.max_resource_bytes)
+                        throw Failure(6, "Prepared media cache file size is invalid.");
+                    staging.stage_resource_from_file(relative_key, staged_path,
+                                                     static_cast<std::size_t>(file_size),
+                                                     expected_hash,
+                                                     Json::object({{"resourceId", "asset:" + id},
+                                                                   {"sourceKind", "prepared-media"},
+                                                                   {"assetId", id},
+                                                                   {"kind", kind},
+                                                                   {"sampling", "linear"},
+                                                                   {"width", width},
+                                                                   {"height", height}}));
                     staged_media.emplace(relative_key, std::make_pair(id, expected_hash));
                 };
                 stage_media(video.at("path").as<std::string>(), stream_id, "video",

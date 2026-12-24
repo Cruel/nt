@@ -1,6 +1,6 @@
 import { videoDisplaySize, videoVisual } from '../stage-visual-placement';
 import { formatVideoTimestamp } from '../StageVideoTransport';
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useProjectStore } from '@/project/project-store';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
@@ -31,6 +31,7 @@ export interface StageVisualInspectorProps {
   onFocusRegions?: () => void;
   onCreateAnimationFromVideo?: () => void;
   transientScrub?: StageTransientScrubController;
+  videoPreview?: ReactNode;
   onCommitPatch: (patch: Partial<StageNodeData>) => Promise<boolean>;
 }
 
@@ -43,6 +44,7 @@ export function StageVisualInspector({
   onFocusRegions,
   onCreateAnimationFromVideo,
   transientScrub,
+  videoPreview,
   onCommitPatch,
 }: StageVisualInspectorProps) {
   const { t } = useTranslation('workspace');
@@ -277,6 +279,7 @@ export function StageVisualInspector({
       ) : null}
       {video ? (
         <div className="space-y-1">
+          {videoPreview}
           <ScrubNumberField
             label={t('stageInspector.visual.videoStart')}
             value={video.startMs}
@@ -478,6 +481,7 @@ export function StageVisualInspector({
       ) : null}
       {mode === 'animation' && node.visual?.kind === 'animation' ? (
         <>
+          {videoPreview}
           <label className="block space-y-1">
             <span className="text-[11px] text-muted-foreground">
               {t('stageInspector.visual.animationAsset')}

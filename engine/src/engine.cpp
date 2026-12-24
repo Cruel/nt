@@ -5475,6 +5475,18 @@ void Engine::Impl::render()
             } else if (stage_passes_ready && !m_renderer.retained_stage_sample()) {
                 if (target_frame && !tooling_stage_frame && !direct.value())
                     install_stage_replay(*target_frame, retain_stage_replay(current_stage_plan));
+                else if (target_frame && tooling_stage_frame && !direct.value() &&
+                         target_frame->direct_replay &&
+                         target_frame->direct_replay->plan.input_frame &&
+                         (!target_frame->direct_replay->plan.input_frame->replay_video_pages
+                               .empty() ||
+                          !target_frame->direct_replay->plan.input_frame->replay_video_alpha
+                               .empty())) {
+                    // Keep the committed replay's video page pins aligned with the live
+                    // presented frame while a workspace camera or drag overlay is active.
+                    if (auto refreshed = capture_admitted_stage_replay(m_renderer, *target_frame))
+                        install_stage_replay(*target_frame, std::move(refreshed).value());
+                }
                 if (source_frame && !direct.value())
                     install_stage_replay(*source_frame, retain_stage_replay(*source_stage_plan));
                 if (!transition && !tooling_stage_frame && current_stage_plan.input_frame)

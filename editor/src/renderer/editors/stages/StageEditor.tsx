@@ -16,9 +16,12 @@ import {
   Image,
   LayoutGrid,
   Monitor,
+  Play,
+  Square,
   SquareDashedMousePointer,
   Sun,
   Type,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -113,8 +116,13 @@ import { captureStageVisualFocus } from '@/components/hotspots/stage-visual-focu
 import { CompositionInputControl, type CompositionValue } from './CompositionInputControl';
 import { MotionTrackTimeline } from './MotionTrackTimeline';
 import { FocusedControllerControls } from './FocusedControllerControls';
-import { StageVideoTransport } from './StageVideoTransport';
+import {
+  StageVideoTransport,
+  nextVideoPreviewSampleSeq,
+  resolveSelectedStageVideo,
+} from './StageVideoTransport';
 import { promoteStageVideoNodeToAnimation } from './video-animation-promotion';
+import { useBackgroundProcessingStore } from '@/video/background-processing-store';
 import {
   handleField,
   handleTool,
@@ -245,6 +253,40 @@ export function StageEditor({
       ),
     [layers, project],
   );
+  const visibleVideoAssetIds = useMemo(() => {
+    const ids = new Set<string>();
+    function visit(nodes: StageNodeData[], ancestorVisible: boolean, stack: string[]) {
+      for (const node of nodes) {
+        const nodeVisible = ancestorVisible && node.visible !== false;
+        if (nodeVisible) {
+          if (node.visual?.kind === 'video') {
+            ids.add(node.visual.video.$ref.id);
+          } else if (node.visual?.kind === 'animation') {
+            const motions = project?.animations[node.visual.animation.$ref.id]?.data.motions ?? [];
+            for (const motion of motions) {
+              if (motion.kind === 'video') ids.add(motion.video.$ref.id);
+            }
+          }
+        }
+        visit(node.children ?? [], nodeVisible, stack);
+        const compositionId = node.composition?.$ref.id;
+        if (!compositionId || stack.includes(compositionId)) continue;
+        const composition = project?.compositions[compositionId];
+        if (composition) visit(composition.data.nodes, nodeVisible, [...stack, compositionId]);
+      }
+    }
+    visit(stage?.data.nodes ?? [], true, []);
+    return ids;
+  }, [project, stage]);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [pendingVideos, setPendingVideos] = useState<string[]>([]);
+  const [playAllStartedAtMs, setPlayAllStartedAtMs] = useState<number | null>(null);
+  const playAllVideos = playAllStartedAtMs !== null;
+  const [videoPreviewPositions, setVideoPreviewPositions] = useState<Record<string, number>>({});
+  useEffect(() => {
+    setPlayAllStartedAtMs(null);
+  }, [edit, stageId]);
+  const backgroundTasks = useBackgroundProcessingStore((state) => state.snapshot.tasks);
   const inputs = useMemo(
     () =>
       compositionSpace
@@ -1027,6 +1069,49 @@ export function StageEditor({
                       Expand shorthand
                     </button>
                   )}
+                  {edit && hasVideo && (
+                    <button
+                      type="button"
+                      disabled={!lease || !residentGeneration}
+                      aria-pressed={playAllVideos}
+                      title={
+                        playAllVideos
+                          ? t('stageVideoTransport.stopAll')
+                          : t('stageVideoTransport.playAll')
+                      }
+                      aria-label={
+                        playAllVideos
+                          ? t('stageVideoTransport.stopAll')
+                          : t('stageVideoTransport.playAll')
+                      }
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                      onClick={() => {
+                        if (!lease || !residentGeneration) return;
+                        const nextPlayAll = !playAllVideos;
+                        setPlayAllStartedAtMs(nextPlayAll ? performance.now() : null);
+                        if (!nextPlayAll) setVideoPreviewPositions({});
+                        const seq = nextVideoPreviewSampleSeq();
+                        void lease
+                          .send((controller) =>
+                            controller.setFocusedPreviewSampleTime(
+                              residentGeneration,
+                              seq,
+                              nextPlayAll ? null : 0,
+                            ),
+                          )
+                          .catch((reason: unknown) =>
+                            setError(reason instanceof Error ? reason.message : String(reason)),
+                          );
+                      }}
+                    >
+                      {playAllVideos ? <Square className="size-3" /> : <Play className="size-3" />}
+                      <span className="text-[11px]">
+                        {playAllVideos
+                          ? t('stageVideoTransport.stopAll')
+                          : t('stageVideoTransport.playAll')}
+                      </span>
+                    </button>
+                  )}
                   {composition ? (
                     <select
                       aria-label="Preview space"
@@ -1041,6 +1126,23 @@ export function StageEditor({
                     </select>
                   ) : null}
                 </>
+              }
+              status={
+                proof && previewLoading ? (
+                  <StagePreviewStatus
+                    showVideoHint={
+                      visibleVideoAssetIds.size > 0 &&
+                      (pendingVideos.length > 0 ||
+                        backgroundTasks.some(
+                          (task) =>
+                            task.assetId &&
+                            visibleVideoAssetIds.has(task.assetId) &&
+                            (task.state === 'queued' || task.state === 'preparing'),
+                        ))
+                    }
+                    compact
+                  />
+                ) : undefined
               }
               edit={edit}
               space={space}
@@ -1120,21 +1222,6 @@ export function StageEditor({
                 </button>
               </div>
             )}
-            {edit && hasVideo && (
-              <StageVideoTransport
-                project={project}
-                projectSessionId={useProjectStore.getState().projectSessionId}
-                selectedNode={selection && !selection.compositionId ? selection.node : undefined}
-                selectedNodePath={
-                  selection && !selection.compositionId
-                    ? (JSON.parse(selection.key) as string[])
-                    : undefined
-                }
-                lease={lease}
-                generation={residentGeneration}
-                onError={setError}
-              />
-            )}
             {!edit &&
               !layeredAudition &&
               lease &&
@@ -1163,8 +1250,29 @@ export function StageEditor({
                 <div className="relative flex h-full min-h-0 flex-col">
                   <DerivedPreviewPane
                     loadingIndicator={
-                      <StagePreviewStatus hasVideo={hasVideo} refreshing={!!proof} />
+                      !proof ? (
+                        <StagePreviewStatus
+                          showVideoHint={
+                            visibleVideoAssetIds.size > 0 &&
+                            (pendingVideos.length > 0 ||
+                              backgroundTasks.some(
+                                (task) =>
+                                  task.assetId &&
+                                  visibleVideoAssetIds.has(task.assetId) &&
+                                  (task.state === 'queued' || task.state === 'preparing'),
+                              ) ||
+                              [...visibleVideoAssetIds].some(
+                                (id) =>
+                                  !backgroundTasks.some(
+                                    (task) => task.assetId === id && task.state === 'ready',
+                                  ),
+                              ))
+                          }
+                        />
+                      ) : undefined
                     }
+                    onLoadingChange={setPreviewLoading}
+                    onPendingVideosChange={setPendingVideos}
                     ownerTabId={tab.id}
                     previewMode="stage"
                     shortcutFrameMode={edit ? 'edit' : 'interactive'}
@@ -1212,11 +1320,12 @@ export function StageEditor({
                   nodes={stage.data.nodes}
                   inputs={stage.data.kind === 'composition' ? stage.data.inputs : undefined}
                   edit={edit}
-                  lease={edit && hasVideo ? null : lease}
+                  lease={timelineCollapsed && !modelAudition ? null : lease}
                   generation={residentGeneration}
                   previewDurationMs={modelAudition ? audition?.durationMs : undefined}
                   autoPlay={!!modelAudition && !layeredAudition}
                   liveModelAudition={!!layeredAudition}
+                  initialSampleTimeMs={edit && hasVideo ? 0 : null}
                   onPlayingChange={setTimelinePlaying}
                   onError={setError}
                 />
@@ -1257,9 +1366,41 @@ export function StageEditor({
           <aside className="h-full overflow-auto p-2 text-xs">
             <h2 className="sr-only">Inspector</h2>
             {error && (
-              <p role="alert" className="mb-2 text-destructive">
-                {error}
-              </p>
+              <div
+                role="alert"
+                className="mb-2 rounded border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive"
+              >
+                <div className="flex items-start justify-between gap-1.5">
+                  <p className="min-w-0 flex-1 break-words font-medium">
+                    {(() => {
+                      const detailStart = error.indexOf(' (scope=');
+                      const firstLine = error.split('\n')[0] ?? error;
+                      if (detailStart > 0 && detailStart < firstLine.length) {
+                        return firstLine.slice(0, detailStart);
+                      }
+                      return firstLine.length > 180 ? `${firstLine.slice(0, 180)}…` : firstLine;
+                    })()}
+                  </p>
+                  <button
+                    type="button"
+                    aria-label="Dismiss error"
+                    onClick={() => setError(null)}
+                    className="shrink-0 rounded p-0.5 text-destructive/80 hover:bg-destructive/15 hover:text-destructive"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+                {(error.includes('\n') || error.includes(' (scope=') || error.length > 180) && (
+                  <details className="mt-1">
+                    <summary className="cursor-pointer select-none text-[11px] opacity-80 hover:opacity-100">
+                      Details
+                    </summary>
+                    <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-background/60 p-1.5 font-mono text-[10px] text-destructive/90">
+                      {error}
+                    </pre>
+                  </details>
+                )}
+              </div>
             )}
             {!selection && (
               <StageRootInspector
@@ -1523,6 +1664,50 @@ export function StageEditor({
                               }
                         }
                         transientScrub={nodeReadOnly ? undefined : transientScrub}
+                        videoPreview={
+                          edit &&
+                          !selection.compositionId &&
+                          resolveSelectedStageVideo(project, node, nodePath) ? (
+                            <StageVideoTransport
+                              project={project}
+                              projectSessionId={useProjectStore.getState().projectSessionId}
+                              selectedNode={node}
+                              selectedNodePath={nodePath}
+                              lease={lease}
+                              generation={residentGeneration}
+                              positionMs={videoPreviewPositions[selection.key] ?? 0}
+                              playAllStartedAtMs={playAllStartedAtMs}
+                              onPositionChange={(nextMs) =>
+                                setVideoPreviewPositions((previous) => ({
+                                  ...previous,
+                                  [selection.key]: nextMs,
+                                }))
+                              }
+                              onScrubStart={() => {
+                                if (playAllStartedAtMs === null) return;
+                                setPlayAllStartedAtMs(null);
+                                setVideoPreviewPositions({});
+                                if (lease && residentGeneration) {
+                                  const seq = nextVideoPreviewSampleSeq();
+                                  void lease
+                                    .send((controller) =>
+                                      controller.setFocusedPreviewSampleTime(
+                                        residentGeneration,
+                                        seq,
+                                        0,
+                                      ),
+                                    )
+                                    .catch((reason: unknown) =>
+                                      setError(
+                                        reason instanceof Error ? reason.message : String(reason),
+                                      ),
+                                    );
+                                }
+                              }}
+                              onError={setError}
+                            />
+                          ) : undefined
+                        }
                         onCommitPatch={(patch) =>
                           applyNodePatch(patch, t('stageInspector.commands.editVisual'))
                         }

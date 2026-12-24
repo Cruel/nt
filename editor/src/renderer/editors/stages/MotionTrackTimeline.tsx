@@ -874,6 +874,7 @@ export function MotionTrackTimeline({
   previewDurationMs,
   autoPlay,
   liveModelAudition = false,
+  initialSampleTimeMs,
   onPlayingChange,
   onError,
 }: {
@@ -887,6 +888,7 @@ export function MotionTrackTimeline({
   previewDurationMs?: number;
   autoPlay?: boolean;
   liveModelAudition?: boolean;
+  initialSampleTimeMs?: number | null;
   onPlayingChange?: (playing: boolean) => void;
   onError: (message: string | null) => void;
 }) {
@@ -1177,6 +1179,7 @@ export function MotionTrackTimeline({
               durationMs={previewDurationMs ?? (duration || 1000)}
               autoPlay={autoPlay}
               neutralLabel={!liveModelAudition && nodes.some((node) => !!node.model)}
+              initialSampleTimeMs={initialSampleTimeMs}
               onError={onError}
               onViewChange={setView}
               onPlayingChange={onPlayingChange}
