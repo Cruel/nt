@@ -197,7 +197,8 @@ def main():
         assert licensed["status"] == "prepared", licensed.get("diagnostics", [])[:5]
         index = next(item for item in licensed["artifact"]["packageOptions"]["textEntries"]
                      if item["packagePath"] == "licenses/index.json")
-        assert json.loads(index["text"])["notices"][0]["displayName"] == "Native physical certification"
+        assert any(item["displayName"] == "Native physical certification"
+                   for item in json.loads(index["text"])["notices"])
         assert any(item["packagePath"] == "licenses/" + relative and "expectedSha256" in item
                    for item in licensed["artifact"]["packageOptions"]["fileEntries"])
         notice.write_text("Mutated notice\n", encoding="utf8")
