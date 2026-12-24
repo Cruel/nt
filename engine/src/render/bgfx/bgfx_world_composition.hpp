@@ -29,6 +29,7 @@ public:
     struct CanvasPlacement {
         std::uint16_t view;
         RasterScissor clip;
+        QuadClipMap map;
     };
     [[nodiscard]] CanvasPlacement canvas_placement(Rect viewport, WorldCompositionPass pass) const;
     void configure_world_overlay(std::uint16_t view) const;

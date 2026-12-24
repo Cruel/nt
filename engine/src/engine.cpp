@@ -5219,13 +5219,19 @@ void Engine::Impl::render()
         orders.reserve(batches.size());
         for (const auto& batch : batches)
             orders.push_back(batch.order);
+        // Matches the framebuffer choice in RmlUiHost::configure_plane_output_framebuffers().
+        const bool local_target =
+            rendering_full_world_transition ||
+            m_renderer.postprocess_framebuffer(PostprocessScope::World) != UINT16_MAX ||
+            m_renderer.postprocess_framebuffer(PostprocessScope::FullGameViewport) != UINT16_MAX ||
+            m_renderer.screenshot_output_framebuffer() != UINT16_MAX;
         const auto draw_external = [&](std::size_t index, std::uint16_t view) {
             if (index < batches.size()) {
                 const auto& batch = batches[index];
                 if (batch.prepared)
-                    m_renderer.draw_direct_world_overlay(*batch.prepared, view);
+                    m_renderer.draw_direct_world_overlay(*batch.prepared, view, local_target);
                 else
-                    m_renderer.draw_world_overlay_2d(batch.batch, view);
+                    m_renderer.draw_world_overlay_2d(batch.batch, view, local_target);
             }
         };
         const bool rendered = source

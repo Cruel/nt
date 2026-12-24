@@ -95,11 +95,21 @@ resolve_renderer_draw_texture(const QuadCommand* command, bgfx::TextureHandle ne
 pack_shader_standard_input(ShaderInputSemantic semantic, const ShaderStandardInputs& inputs,
                            const QuadCommand* quad_command = nullptr) noexcept;
 
+// Packs `u_colorGrade`. An absent matrix leaves the shader's ordinary output untouched.
+[[nodiscard]] std::array<float, 24> pack_color_grade(const std::optional<core::ColorMatrix>& matrix,
+                                                     bool keep_alpha, float opacity,
+                                                     bool premultiplied_source) noexcept;
+// Whether the engine owns the fragment that would apply an automatic Color Matrix.
+[[nodiscard]] bool material_accepts_color_matrix(const ShaderMaterialProject& project,
+                                                 const MaterialId& material,
+                                                 std::string_view variant, bool world);
+
 struct Engine3DMaterialInputs {
     core::Mat4 world_transform = core::identity_matrix;
     std::array<float, 4> uv_transform{0, 0, 1, 1};
     std::array<float, 4> uv_rotation{1, 0, 0, 0};
     std::array<float, 4> camera_world_pos{};
+    std::array<float, 24> color_grade{};
     std::array<float, 4> hemi_sky{};
     std::array<float, 4> hemi_ground{};
     std::array<float, 32> light_pos_type{};

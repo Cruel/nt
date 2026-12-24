@@ -3730,6 +3730,7 @@ const stageNodeWireFields = strict({
   plane: z.enum(['world-background', 'world-content', 'world-overlay']).optional(),
   anchor: z.boolean().optional(),
   flatten: z.boolean().optional(),
+  flattenBounds: spatialRectSchema.optional(),
   gridMesh: spatialGridMeshSchema.optional(),
   flattenMaterialApplication: spatialMaterialApplicationSchema.optional(),
   visual: compiledVisualSchema.optional(),

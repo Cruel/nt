@@ -24,6 +24,13 @@ struct QuadLayerViews {
     [[nodiscard]] bgfx::ViewId for_layer(GameLayer layer) const noexcept;
 };
 
+inline constexpr struct {
+    const char* code;
+    const char* message;
+} color_matrix_custom_fragment{
+    "stage.color_matrix_custom_fragment",
+    "Color Matrix cannot process a custom fragment shader. Flatten the node and grade the group."};
+
 // Owns built-in geometry resources, ordered submission and retained direct Canvas packets.
 // Pass sequencing and surface generations belong to the caller and RenderHost.
 class GeometrySubmission {
@@ -52,13 +59,14 @@ public:
     void submit_layers(const QuadBatch&, QuadLayerViews, float opacity,
                        std::optional<RasterScissor>);
     void submit_ui_batch(const QuadBatch&, std::uint16_t view, float opacity,
-                         std::optional<RasterScissor> clip);
+                         std::optional<RasterScissor> clip,
+                         std::optional<QuadClipMap> clip_map = std::nullopt);
     bool submit_batch(const QuadBatch&, std::uint16_t view, float opacity,
                       std::optional<RasterScissor> clip, bool require_complete = false,
                       std::optional<StageTextRasterTarget> target = std::nullopt);
     // Screen output: subdivided quads consume the grids reserved at admission.
     void submit_screen_batch(const QuadBatch&, std::uint16_t view, float opacity,
-                             std::optional<RasterScissor> clip);
+                             std::optional<RasterScissor> clip, const QuadClipMap&);
     bool submit_material_quad(const QuadCommand&, std::uint16_t view,
                               std::optional<RasterScissor> clip);
     bool submit_premultiplied_quad(const QuadCommand&, std::uint16_t view, bool blend,
@@ -71,6 +79,8 @@ public:
     void submit_fullscreen_color(const QuadCommand&, std::uint16_t view);
     bool submit_world_mesh(std::uint16_t view, const WorldMeshCommand&, const WorldMeshBatch&,
                            bool outline);
+    // Automatic grading runs only inside an engine fragment.
+    [[nodiscard]] bool accepts_color_matrix(const MaterialId&, bool world) const;
     bool shadow_ready() const noexcept;
     bool submit_shadow_caster(std::uint16_t view, const WorldMeshCommand&);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
@@ -108,7 +118,7 @@ public:
     core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
         prepare_direct_canvas(std::span<const RetainedDirectCanvasBatchLease>);
     void submit_direct_canvas(const PreparedDirectCanvasBatch&, std::uint16_t view,
-                              std::optional<RasterScissor> clip);
+                              std::optional<RasterScissor> clip, const QuadClipMap&);
     void set_direct_canvas_next_budget(std::size_t quads, std::size_t text_quads,
                                        std::vector<GridSize> grids) noexcept
     {
@@ -124,10 +134,13 @@ private:
     template<class GetView>
     bool submit_ordered(const QuadBatch&, float opacity, GetView, std::optional<RasterScissor>,
                         bool require_complete, bool explicit_clip,
-                        std::optional<StageTextRasterTarget> target = std::nullopt);
+                        std::optional<StageTextRasterTarget> target = std::nullopt,
+                        std::optional<QuadClipMap> clip_map = std::nullopt);
     bool submit_quad(const QuadCommand&, std::uint16_t view, float opacity,
                      std::optional<RasterScissor> clip, bool require_complete, bool explicit_clip,
                      std::optional<StageTextRasterTarget> target);
+    void set_color_grade(const std::optional<core::ColorMatrix>&, bool keep_alpha,
+                         bool premultiplied_source) const;
     bool submit_default_quad(const QuadCommand&, std::uint16_t view,
                              std::optional<RasterScissor> clip);
     bool bind_material_quad(const QuadCommand&, std::optional<std::uint16_t> view,
@@ -177,6 +190,9 @@ private:
     uint16_t m_video_alpha_program = UINT16_MAX;
     uint16_t m_video_alpha_sampler = UINT16_MAX;
     uint16_t m_premultiplied_quad_program = UINT16_MAX;
+    uint16_t m_graded_quad_program = UINT16_MAX;
+    uint16_t m_graded_world_mesh_program = UINT16_MAX;
+    uint16_t m_color_grade_uniform = UINT16_MAX;
     uint16_t m_hotspot_alpha_program = UINT16_MAX;
     uint16_t m_hotspot_custom_program = UINT16_MAX;
     uint16_t m_checker_texture = UINT16_MAX;

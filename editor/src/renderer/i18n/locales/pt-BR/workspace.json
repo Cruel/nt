@@ -466,7 +466,9 @@
       "gridRows": "Linhas",
       "gridSuggested": "Subdivisões sugeridas",
       "flattenMaterial": "Material de achatamento",
-      "noMaterial": "Nenhum"
+      "noMaterial": "Nenhum",
+      "flattenBounds": "Limites do grupo",
+      "addFlattenBounds": "Definir a partir dos filhos"
     },
     "picker": {
       "selectScriptTitle": "Selecionar script de controlador",
@@ -611,7 +613,19 @@
         "add": "Adicionar",
         "screen": "Tela",
         "multiply": "Multiplicar"
-      }
+      },
+      "clip": "Recorte dos filhos",
+      "addClip": "Recortar filhos",
+      "clipHint": "Recorta apenas os filhos, não este nó nem sua entrada. Recortes girados exigem achatamento com limites.",
+      "requiresTarget": "O modo de mesclagem e a cor exigem arte neste nó ou um grupo achatado.",
+      "color": "Cor",
+      "resetColor": "Redefinir",
+      "brightness": "Brilho",
+      "contrast": "Contraste",
+      "saturation": "Saturação",
+      "hue": "Matiz",
+      "tint": "Tonalidade",
+      "matrix": "Matriz de cor"
     },
     "canvasLayout": {
       "layout": "Layout",

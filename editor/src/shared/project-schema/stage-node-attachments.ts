@@ -12,6 +12,11 @@ const compositingRule = stageNodeAttachmentRegistry.find((rule) => rule.id === '
 export const stageBlendModes = compositingRule.blendModes.values;
 export type StageBlendMode = (typeof stageBlendModes)[number];
 export const defaultStageBlendMode: StageBlendMode = compositingRule.blendModes.default;
+export const maximumLocalEdge = compositingRule.maximumLocalEdge;
+/** Row-major rows R, G, B, A over (r, g, b, a, 1). */
+export const identityColorMatrix: readonly number[] = Array.from({ length: 20 }, (_, index) =>
+  index % 6 === 0 ? 1 : 0,
+);
 const rules: readonly Rule[] = stageNodeAttachmentRegistry;
 const rulesById = new Map<StageNodeAttachmentId, Rule>(rules.map((rule) => [rule.id, rule]));
 
@@ -32,8 +37,28 @@ function conflicts(a: Rule, b: Rule): boolean {
   );
 }
 
-function requiresAnySatisfied(rule: Rule, active: readonly Rule[]): boolean {
-  if (!('requiresAny' in rule)) return true;
+export function childClipAllowed(space: string | undefined): boolean {
+  return !space || (compositingRule.childClip.spaces as readonly string[]).includes(space);
+}
+
+export function isIdentityColorMatrix(matrix: readonly number[] | undefined): boolean {
+  return !matrix || matrix.every((value, index) => value === identityColorMatrix[index]);
+}
+
+// A clip alone needs no drawable. Output effects always do.
+function clipOnly(node: Node): boolean {
+  const { compositing } = node as {
+    compositing?: { blendMode?: string; clip?: unknown; colorMatrix?: readonly number[] };
+  };
+  return (
+    compositing?.clip !== undefined &&
+    (compositing.blendMode ?? defaultStageBlendMode) === defaultStageBlendMode &&
+    isIdentityColorMatrix(compositing.colorMatrix)
+  );
+}
+
+function requiresAnySatisfied(rule: Rule, active: readonly Rule[], clipIsEnough = false): boolean {
+  if (!('requiresAny' in rule) || (clipIsEnough && rule.id === 'compositing')) return true;
   const ids: readonly string[] = rule.requiresAny;
   return active.some((other) => ids.includes(other.id));
 }
@@ -43,13 +68,14 @@ function allowedForValidation(
   rule: Rule,
   active: readonly Rule[],
   billboard: boolean,
+  clipIsEnough = false,
 ): boolean {
   return (
     (!space || (rule.spaces as readonly string[]).includes(space)) &&
     (!billboard || rule.billboard) &&
     !active.some((other) => conflicts(rule, other)) &&
     rule.requires.every((id) => active.some((other) => other.id === id)) &&
-    requiresAnySatisfied(rule, active)
+    requiresAnySatisfied(rule, active, clipIsEnough)
   );
 }
 
@@ -63,7 +89,7 @@ function allowedForAdd(
     (space && !(rule.spaces as readonly string[]).includes(space)) ||
     (billboard && !rule.billboard) ||
     active.some((other) => conflicts(rule, other)) ||
-    !requiresAnySatisfied(rule, active)
+    !requiresAnySatisfied(rule, active, space !== undefined && childClipAllowed(space))
   )
     return false;
   const autoPair = rule.autoPairRequires as readonly string[];
@@ -137,8 +163,54 @@ export function attachmentTargetMissing(id: StageNodeAttachmentId, node: Node): 
     !requiresAnySatisfied(
       rule,
       rules.filter((candidate) => present(node, candidate)),
+      clipOnly(node),
     )
   );
+}
+
+type LocalRect = { x: number; y: number; width: number; height: number };
+
+function withinLocalRange(rect: LocalRect): boolean {
+  return (
+    rect.x >= -maximumLocalEdge &&
+    rect.y >= -maximumLocalEdge &&
+    rect.x + rect.width <= maximumLocalEdge &&
+    rect.y + rect.height <= maximumLocalEdge
+  );
+}
+
+export function canvasBoundsViolations(
+  space: string | undefined,
+  node: Node,
+): { path: string[]; message: string }[] {
+  const { flatten, flattenBounds, compositing } = node as {
+    flatten?: boolean;
+    flattenBounds?: LocalRect;
+    compositing?: { clip?: LocalRect };
+  };
+  const violations: { path: string[]; message: string }[] = [];
+  if (flattenBounds && !flatten)
+    violations.push({
+      path: ['flattenBounds'],
+      message: 'Flatten bounds require a flattened group.',
+    });
+  if (flattenBounds && !withinLocalRange(flattenBounds))
+    violations.push({
+      path: ['flattenBounds'],
+      message: `Flatten bounds must stay within ±${maximumLocalEdge}.`,
+    });
+  const clip = compositing?.clip;
+  if (clip && !childClipAllowed(space))
+    violations.push({
+      path: ['compositing', 'clip'],
+      message: 'A child clip requires a Canvas Stage.',
+    });
+  if (clip && !withinLocalRange(clip))
+    violations.push({
+      path: ['compositing', 'clip'],
+      message: `A child clip must stay within ±${maximumLocalEdge}.`,
+    });
+  return violations;
 }
 
 /** Whether the Node has a drawable that its single `gridMesh` can subdivide. */
@@ -207,7 +279,8 @@ export function attachmentViolations(
   return active
     .filter(
       (rule) =>
-        !allowedForValidation(space, rule, active, billboard) || !pairingAllowed(rule, node),
+        !allowedForValidation(space, rule, active, billboard, clipOnly(node)) ||
+        !pairingAllowed(rule, node),
     )
     .map((rule) => rule.id);
 }

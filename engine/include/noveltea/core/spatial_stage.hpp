@@ -544,9 +544,17 @@ struct StageControllerAttachment {
 
 using StageBlendMode = stage_node_registry::BlendMode;
 
+// Rows R, G, B, A over straight display-referred (r, g, b, a, 1).
+using ColorMatrix = std::array<float, 20>;
+inline constexpr ColorMatrix identity_color_matrix{1, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+                                                   0, 0, 1, 0, 0, 0, 0, 0, 1, 0};
+
 // On a flattened Node this targets the completed group, never the Node's own drawable.
 struct Compositing {
     StageBlendMode blend_mode = stage_node_registry::default_blend_mode;
+    // Node-local. Constrains children only, never the Node's own drawable.
+    std::optional<Rect> clip = std::nullopt;
+    std::optional<ColorMatrix> color_matrix = std::nullopt;
     bool operator==(const Compositing&) const = default;
 };
 
@@ -556,6 +564,11 @@ using StageAttachment =
 
 [[nodiscard]] StageBlendMode
 stage_blend_mode(std::span<const StageAttachment> attachments) noexcept;
+[[nodiscard]] const Compositing*
+stage_compositing(std::span<const StageAttachment> attachments) noexcept;
+// Empty for an absent or identity matrix, so a neutral grade costs nothing.
+[[nodiscard]] std::optional<ColorMatrix>
+stage_color_matrix(std::span<const StageAttachment> attachments) noexcept;
 
 struct DropSurfaceClaim {
     StageMountSlotId mount;
@@ -638,6 +651,8 @@ struct StageNode {
     bool visible = true;
     std::optional<Rect> canvas_bounds = std::nullopt;
     bool flatten = false;
+    // Fixed Node-local frame of the flattened group. It is never refitted.
+    std::optional<Rect> flatten_bounds = std::nullopt;
     std::optional<GridMesh> grid_mesh = std::nullopt;
     std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
     std::optional<MotionTrack> ambient_motion = std::nullopt;
@@ -798,6 +813,8 @@ struct MountedStageNode {
     bool visible = true;
     std::optional<Rect> canvas_bounds = std::nullopt;
     bool flatten = false;
+    // Fixed Node-local frame of the flattened group. It is never refitted.
+    std::optional<Rect> flatten_bounds = std::nullopt;
     std::optional<GridMesh> grid_mesh = std::nullopt;
     std::optional<compiled::MaterialApplication> flatten_material = std::nullopt;
     std::optional<MotionTrack> ambient_motion = std::nullopt;
@@ -994,6 +1011,19 @@ room_composition_signal_target(const CompiledProject& project,
                                const CurrentRoomPresentationOwner& current,
                                const compiled::RoomDefinition* configuration = nullptr);
 
+// Fails when an unisolated Canvas child clip is not axis-aligned in its enclosing frame.
+[[nodiscard]] Result<void, Diagnostics>
+validate_canvas_clip_alignment(const MountedStage& stage,
+                               std::span<const StageOutputSnapshot> outputs,
+                               std::span<const EvaluatedStageNode> evaluated);
+// Fails when playing the track from `binding` could turn an unisolated Canvas child clip.
+[[nodiscard]] Result<void, Diagnostics> validate_canvas_clip_track(const MountedStage& stage,
+                                                                   StageOccurrenceId binding,
+                                                                   MotionTrackRefKind kind,
+                                                                   const MotionTrack& track);
+// Whether turning this Node (or this Camera) could turn an unisolated Canvas child clip.
+[[nodiscard]] bool rotates_canvas_clip(const MountedStage& stage, StageOccurrenceId node);
+
 struct StageSemanticCounts {
     std::size_t characters = 0;
     std::size_t interactables = 0;
@@ -1024,6 +1054,21 @@ struct CanvasSpriteDraw {
     bool text_culled = false;
     StageBlendMode blend_mode = stage_node_registry::default_blend_mode;
     std::optional<GridMesh> grid_mesh = std::nullopt;
+    std::optional<ColorMatrix> color_matrix = std::nullopt;
+    // Intersected ancestor clips in the coordinates of the enclosing group frame.
+    std::optional<Rect> clip = std::nullopt;
+};
+
+// Drawing frame of a flattened group. A group without explicit bounds shares the frame of its
+// nearest bounded ancestor, or the output's logical coordinates.
+struct CanvasGroupFrame {
+    Mat4 frame = identity_matrix;
+    std::optional<Mat4> frame_inverse = identity_matrix;
+    std::optional<Rect> bounds = std::nullopt;
+    // Constrains the finished group, in the coordinates of the enclosing group frame.
+    std::optional<Rect> clip = std::nullopt;
+    // Bounded ancestor whose frame is shared, when this group has no bounds of its own.
+    std::optional<Rect> shared_bounds = std::nullopt;
 };
 
 struct CanvasInputTarget {
@@ -1046,6 +1091,7 @@ struct CanvasStageOutputFrame {
     // Evaluated view, including an optional workspace camera, for tooling.
     Canvas2D projection = {};
     Mat4 camera_world = identity_matrix;
+    std::map<StageOccurrenceId, CanvasGroupFrame> groups = {};
 };
 
 struct StageViewOverride {
@@ -1313,6 +1359,7 @@ struct WorldDraw {
     bool text_culled = false;
     WorldShadowParticipation shadows = {};
     StageBlendMode blend_mode = stage_node_registry::default_blend_mode;
+    std::optional<ColorMatrix> color_matrix = std::nullopt;
     std::optional<GridMesh> grid_mesh = std::nullopt;
 };
 

@@ -15,7 +15,7 @@ void main()
     vec4 base = texture2D(s_baseColor, uv) * v_color0 * u_baseColorFactor;
     if (u_alphaParams.z > 0.5)
     {
-        gl_FragColor = vec4(base.rgb * base.a, base.a);
+        gl_FragColor = noveltea_3d_graded(base.rgb, base.a);
         return;
     }
     vec3 emissive = texture2D(s_emissive, uv).rgb * u_emissiveFactor.rgb * u_emissiveFactor.a;

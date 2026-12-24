@@ -687,14 +687,22 @@ export function commitSpatialNodeFieldsPatch(
         }
       }
     }
-    // Compositing has no meaning without a drawable or flattened target, so it leaves with it.
+    // Output effects have no meaning without a drawable or flattened target, so they leave with it.
+    // A child clip needs no target and stays.
     if (
       node.compositing !== undefined &&
       !Object.hasOwn(patch, 'compositing') &&
       attachmentTargetMissing('compositing', candidate)
     ) {
-      delete candidate.compositing;
-      patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'compositing']) });
+      const path = buildJsonPointer([...pathParts, 'compositing']);
+      const { clip } = node.compositing;
+      if (clip) {
+        candidate.compositing = { clip };
+        patches.push({ op: 'replace', path, value: { clip } });
+      } else {
+        delete candidate.compositing;
+        patches.push({ op: 'remove', path });
+      }
     }
     if (!patches.length) {
       return {

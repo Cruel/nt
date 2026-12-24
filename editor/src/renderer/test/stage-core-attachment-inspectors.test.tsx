@@ -2,11 +2,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { useEffect } from 'react';
+import { bakeColorAdjustments, neutralColorAdjustments } from '@/editors/stages/color-adjustments';
 import { StageEditor } from '@/editors/stages/StageEditor';
 import { useCommandStore } from '@/commands/command-store';
 import { projectEdits } from '@/commands/project-editing';
 import { useProjectStore } from '@/project/project-store';
 import { useHotspotFocusStore } from '@/components/hotspots/hotspot-focus-store';
+import { identityColorMatrix } from '../../shared/project-schema/stage-node-attachments';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
@@ -474,6 +476,65 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Mesh' }));
     await waitFor(() => expect(node()?.mesh).toBeUndefined());
     expect(node()).not.toHaveProperty('compositing');
+  });
+
+  it('bakes color adjustments into one stored matrix and keeps a clip when its target goes', async () => {
+    const project = createBaseProject('canvas-2d');
+    const target = project.stages.hall!.data.nodes[2]!;
+    const { id } = target;
+    const clip = { x: 0, y: 0, width: 40, height: 20 };
+    project.stages.hall!.data.nodes[2] = { id, flatten: true, compositing: { clip } };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: id }));
+    const node = () => useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2];
+    const edit = (label: string, value: string) => {
+      const field = screen.getByLabelText(label);
+      fireEvent.focus(field);
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+    };
+
+    edit('Brightness', '0.5');
+    const half = [0.5, 0, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0, 1, 0];
+    await waitFor(() => expect(node()?.compositing).toEqual({ clip, colorMatrix: half }));
+    // Adjustments stay relative to the matrix they started from.
+    edit('Brightness', '1');
+    await waitFor(() => expect(node()?.compositing).toEqual({ clip }));
+    edit('Brightness', '0.5');
+    await waitFor(() => expect(node()?.compositing?.colorMatrix).toEqual(half));
+    edit('R ← +', '0.25');
+    await waitFor(() => expect(node()?.compositing?.colorMatrix?.[4]).toBe(0.25));
+    expect(screen.getByLabelText('Brightness')).toHaveValue('1');
+
+    fireEvent.click(screen.getByRole('button', { name: '2D Layering' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Flatten' }));
+    await waitFor(() => expect(node()?.flatten).toBeUndefined());
+    expect(node()?.compositing).toEqual({ clip });
+    expect(screen.queryByLabelText('Brightness')).toBeNull();
+    expect(screen.getByLabelText('Blend Mode')).toBeDisabled();
+  });
+
+  it('keeps gray neutral under saturation and hue and applies tint last', () => {
+    const apply = (matrix: number[], [r, g, b]: [number, number, number]) =>
+      [0, 5, 10, 15].map(
+        (row) =>
+          matrix[row]! * r +
+          matrix[row + 1]! * g +
+          matrix[row + 2]! * b +
+          matrix[row + 3]! +
+          matrix[row + 4]!,
+      );
+    const bake = (patch: object) =>
+      bakeColorAdjustments(identityColorMatrix, { ...neutralColorAdjustments, ...patch });
+    const near = (actual: number[], expected: number[]) =>
+      actual.forEach((value, index) => expect(value).toBeCloseTo(expected[index]!, 4));
+    expect(bake({})).toEqual(identityColorMatrix);
+    near(apply(bake({ saturation: 0, hueDeg: 70 }), [0.4, 0.4, 0.4]), [0.4, 0.4, 0.4, 1]);
+    near(apply(bake({ hueDeg: 120 }), [1, 0, 0]), [0, 1, 0, 1]);
+    near(apply(bake({ contrast: 2 }), [0.25, 0.5, 1]), [0, 0.5, 1.5, 1]);
+    near(apply(bake({ saturation: 0 }), [1, 0, 0]), [0.2126, 0.2126, 0.2126, 1]);
+    near(apply(bake({ brightness: 0.5, tint: '#ff0000' }), [1, 1, 1]), [0.5, 0, 0, 1]);
   });
 
   it('edits World 3D Camera projection/FOV and Light ColorField, live-scrubs intensity/cones, and toggles nested Shadows', async () => {

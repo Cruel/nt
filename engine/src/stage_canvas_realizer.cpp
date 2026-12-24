@@ -2,9 +2,56 @@
 #include "noveltea/render/material_parameter_value.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <limits>
 
 namespace noveltea::stage_detail {
+
+static std::array<Vec2, 4> transformed_corners(const core::Mat4& matrix, Rect rect)
+{
+    const auto point = [&](float x, float y) {
+        const auto p = core::transform_point(matrix, {x, y, 0});
+        return Vec2{p.x, p.y};
+    };
+    return {point(rect.x, rect.y), point(rect.x + rect.width, rect.y),
+            point(rect.x + rect.width, rect.y + rect.height), point(rect.x, rect.y + rect.height)};
+}
+
+// Moves a command from the output's logical coordinates into a group's drawing frame.
+static void enter_frame(QuadCommand& command, const core::Mat4& inverse)
+{
+    if (command.text) {
+        command.text->transform = core::multiply(inverse, command.text->transform);
+        return;
+    }
+    if (!command.affine_corners) {
+        command.affine_corners = transformed_corners(inverse, command.rect);
+        return;
+    }
+    for (auto& corner : *command.affine_corners) {
+        const auto p = core::transform_point(inverse, {corner.x, corner.y, 0});
+        corner = {p.x, p.y};
+    }
+}
+
+// A bounded group keeps its whole rectangle on the surface, even the part outside the viewport.
+// Grow the allocation toward one texel per pixel, within twice the viewport on each axis.
+static Rect group_surface_area(const core::CanvasStageOutputFrame& geometry,
+                               core::StageOccurrenceId node)
+{
+    auto area = geometry.viewport;
+    const auto found = geometry.groups.find(node);
+    if (found == geometry.groups.end() || !found->second.bounds)
+        return area;
+    const auto corners = transformed_corners(found->second.frame, *found->second.bounds);
+    const auto length = [&](std::size_t to) {
+        return std::hypot(corners[to].x - corners[0].x, corners[to].y - corners[0].y);
+    };
+    area.width = std::clamp(length(1), area.width, area.width * 2);
+    area.height = std::clamp(length(3), area.height, area.height * 2);
+    return area;
+}
 
 core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realized,
                                                      const core::MountedStage& stage,
@@ -42,7 +89,7 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
             if (!surfaces)
                 return failure<void>("stage.surface_allocator_unavailable",
                                      "Flatten requires a color surface allocator");
-            auto surface = surfaces(realized.geometry.viewport);
+            auto surface = surfaces(group_surface_area(realized.geometry, node.occurrence));
             if (!surface)
                 return Result::failure(std::move(surface).error());
             if (!surface.value())
@@ -52,6 +99,7 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
             composite.rect = realized.geometry.viewport;
             composite.surface_source = surface.value()->surface;
             composite.blend_mode = core::stage_blend_mode(node.attachments);
+            composite.color_matrix = core::stage_color_matrix(node.attachments);
             if (node.grid_mesh)
                 composite.grid = GridSize{node.grid_mesh->columns, node.grid_mesh->rows};
             RealizedStageOutput::Group entry{
@@ -235,6 +283,7 @@ QuadCommand canvas_text(const core::CanvasSpriteDraw& draw, const PreparedStageT
     command.text =
         stage_text_paint(*draw.text, prepared, draw.node, draw.projected, clock, motion, false);
     command.text->culled = draw.text_culled;
+    command.clip = draw.clip;
     return command;
 }
 
@@ -355,7 +404,16 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
     // producer-before-consumer order, including nested flatten groups.
     for (auto group = output.groups.rbegin(); group != output.groups.rend(); ++group) {
         auto& items = groups[group->node];
+        const auto found = output.geometry.groups.find(group->node);
+        const auto frame =
+            found == output.geometry.groups.end() ? core::CanvasGroupFrame{} : found->second;
+        const bool local = frame.bounds || frame.shared_bounds;
+        if (items.empty() || !frame.frame_inverse)
+            continue;
         sort(items);
+        if (local)
+            for (auto& item : items)
+                stage_detail::enter_frame(item.command, *frame.frame_inverse);
         // Fit the composite mesh to the evaluated subtree, clipped to its
         // output. The leased allocation covers the viewport so finite samples
         // can change the subtree bounds without reallocating GPU resources.
@@ -371,7 +429,13 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
         };
         for (const auto& item : items) {
             const auto& command = item.command;
-            if (command.affine_corners) {
+            if (frame.bounds)
+                break;
+            if (local && command.text) {
+                for (const auto point :
+                     stage_detail::transformed_corners(command.text->transform, command.rect))
+                    include(point);
+            } else if (command.affine_corners) {
                 for (const auto point : *command.affine_corners)
                     include(point);
             } else {
@@ -380,20 +444,35 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
                     {command.rect.x + command.rect.width, command.rect.y + command.rect.height});
             }
         }
-        const auto& viewport = output.geometry.viewport;
+        if (frame.bounds) {
+            include({frame.bounds->x, frame.bounds->y});
+            include(
+                {frame.bounds->x + frame.bounds->width, frame.bounds->y + frame.bounds->height});
+        }
+        const auto viewport = frame.bounds          ? *frame.bounds
+                              : frame.shared_bounds ? *frame.shared_bounds
+                                                    : output.geometry.viewport;
         left = std::max(left, viewport.x);
         top = std::max(top, viewport.y);
         right = std::min(right, viewport.x + viewport.width);
         bottom = std::min(bottom, viewport.y + viewport.height);
         if (right <= left || bottom <= top)
             continue;
-        const Rect bounds{left, top, right - left, bottom - top};
+        // Explicit bounds are used verbatim, so the mapping never depends on this frame's camera.
+        const Rect bounds =
+            frame.bounds ? *frame.bounds : Rect{left, top, right - left, bottom - top};
         QuadBatch batch;
         for (auto& item : items)
             batch.draw(std::move(item.command));
         result.passes.push_back({group->surface, bounds, std::move(batch)});
         auto composite = group->composite;
         composite.rect = bounds;
+        composite.clip = frame.clip;
+        if (local) {
+            const auto corners = stage_detail::transformed_corners(frame.frame, bounds);
+            composite.rect = {corners[0].x, corners[0].y, bounds.width, bounds.height};
+            composite.affine_corners = corners;
+        }
         if (group->application) {
             for (const auto& parameter : group->application->parameters) {
                 const auto* facet =

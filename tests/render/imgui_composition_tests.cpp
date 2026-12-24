@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <array>
+#include <numbers>
 #include <bit>
 #include <cmath>
 #include <fstream>
@@ -3380,6 +3381,587 @@ TEST_CASE("Canvas Stage outputs combine every Blend Mode over partial coverage",
         }
 }
 
+namespace {
+struct ColorResources final : noveltea::SpriteResourceResolver {
+    std::optional<noveltea::core::MaterialId> material;
+    noveltea::core::Result<noveltea::PreparedSpriteVisual, noveltea::core::Diagnostics>
+    resolve(std::optional<noveltea::core::AssetId>,
+            std::optional<noveltea::core::MaterialId> requested, std::string_view) override
+    {
+        noveltea::PreparedSpriteVisual prepared;
+        if (requested)
+            prepared.material = noveltea::MaterialId(requested->text());
+        return noveltea::core::Result<noveltea::PreparedSpriteVisual,
+                                      noveltea::core::Diagnostics>::success(std::move(prepared));
+    }
+};
+
+using CanvasNode = noveltea::core::StageNode;
+
+CanvasNode canvas_node(std::string id)
+{
+    return {.id = noveltea::core::StageNodeId::create(id).value()};
+}
+
+CanvasNode canvas_artwork(std::string id, noveltea::Rect bounds, noveltea::Color color)
+{
+    auto result = canvas_node(std::move(id));
+    result.attachments.emplace_back(noveltea::core::Visual{
+        .source = std::nullopt, .material = std::nullopt, .color = color, .bounds = bounds});
+    return result;
+}
+
+noveltea::core::SpatialDefinitions canvas_definitions(std::vector<CanvasNode> nodes,
+                                                      noveltea::core::Transform view = {})
+{
+    using namespace noveltea::core;
+    auto camera = canvas_node("camera");
+    camera.transform = view;
+    camera.attachments.emplace_back(Camera{Canvas2D{{blend_size, blend_size}, 1, 100}});
+    const auto camera_id = camera.id;
+    nodes.insert(nodes.begin(), std::move(camera));
+    const auto id = StageId::create("canvas").value();
+    SpatialDefinitions result;
+    result.stages.emplace(
+        id,
+        Stage{id, StageSpace::Canvas2D, std::move(nodes), {{{{}, {camera_id}}, ViewportOutput{}}}});
+    return result;
+}
+
+// Realizes one Canvas Stage and leaves its composited pixels in the fixture.
+struct CanvasRender {
+    DebugCompositionFixture& fixture;
+    ColorResources resources = {};
+    std::uint64_t surfaces = 0;
+    std::vector<noveltea::QuadCommand> composites = {};
+
+    void operator()(std::vector<CanvasNode> nodes, noveltea::core::Transform view = {})
+    {
+        using namespace noveltea;
+        using namespace noveltea::core;
+        const auto definitions = canvas_definitions(std::move(nodes), view);
+        const PresentationOwner owner =
+            ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+        StageOccurrences occurrences;
+        REQUIRE(
+            occurrences.recompose(definitions, {{{owner, StageMountSlotId::create("main").value()},
+                                                 definitions.stages.begin()->first}}));
+        StagePresentationBackend backend(resources, [&](Rect viewport) {
+            return fixture.renderer.allocate_stage_surface(viewport);
+        });
+        const auto before = fixture.renderer.spatial_render_counters().color_target_allocations;
+        REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                  PresentationSnapshotRevision::from_number(1),
+                                  {blend_size, blend_size}, [&](const RealizedStageFrame& frame) {
+                                      DirectCanvasDemand demand;
+                                      demand.add_frame(frame);
+                                      return fixture.renderer.admit_direct_canvas(demand.batches,
+                                                                                  demand.quads);
+                                  }));
+        surfaces = fixture.renderer.spatial_render_counters().color_target_allocations - before;
+        begin_blend_frame(fixture);
+        const auto& output = backend.frame()->outputs.front();
+        composites.clear();
+        if (direct_canvas_output(output)) {
+            const QuadBatch* batches[] = {&output.batch};
+            auto prepared = fixture.renderer.prepare_direct_canvas(batches);
+            REQUIRE(prepared);
+            fixture.renderer.draw_direct_canvas(*prepared.value().front(), output.geometry.viewport,
+                                                WorldCompositionPass::Ordinary);
+        } else {
+            auto composed = compose_canvas_groups(output);
+            composites.assign(composed.batch.commands().begin(), composed.batch.commands().end());
+            REQUIRE(fixture.renderer.draw_stage_surface_passes(composed.passes));
+            fixture.renderer.draw_stage_canvas(composed.batch, output.geometry.viewport,
+                                               WorldCompositionPass::Ordinary);
+        }
+        read_blend_pixels(fixture);
+    }
+};
+
+Rgba canvas_pixel(const DebugCompositionFixture& fixture, int x, int y)
+{
+    const auto line = bgfx::getCaps()->originBottomLeft ? blend_size - 1 - y : y;
+    const auto& pixel = fixture.pixels[line * blend_size + x];
+    return {pixel[0] / 255.0, pixel[1] / 255.0, pixel[2] / 255.0, pixel[3] / 255.0};
+}
+
+void check_pixel(const DebugCompositionFixture& fixture, int x, int y, const Rgba& expected)
+{
+    CAPTURE(x, y);
+    check_blend(canvas_pixel(fixture, x, y), expected);
+}
+
+// Straight RGBA in, premultiplied RGBA out, written from the published processing order.
+Rgba expected_grade(const noveltea::core::ColorMatrix& matrix, const Rgba& straight,
+                    double opacity = 1)
+{
+    if (straight[3] <= 0.000001)
+        return {};
+    Rgba result{};
+    for (std::size_t row = 0; row < 4; ++row) {
+        result[row] = matrix[row * 5 + 4];
+        for (std::size_t column = 0; column < 4; ++column)
+            result[row] += matrix[row * 5 + column] * straight[column];
+        result[row] = std::clamp(result[row], 0.0, 1.0);
+    }
+    for (std::size_t i = 0; i < 3; ++i)
+        result[i] *= result[3] * opacity;
+    result[3] *= opacity;
+    return result;
+}
+
+const std::array<noveltea::core::ColorMatrix, 4> grade_matrices{{
+    // Channel mix with offsets that leave the unit range on both sides.
+    {.2f, .7f, .1f, 0, .1f, -1, .5f, 0, .5f, 0, 0, 0, 2, 0, .3f, 0, 0, 0, 1, 0},
+    // Raises alpha, which must not reveal color where nothing was drawn.
+    {1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1},
+    // Alpha from a color channel.
+    {0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, .5f, 0},
+    // Inversion.
+    {-1, 0, 0, 0, 1, 0, -1, 0, 0, 1, 0, 0, -1, 0, 1, 0, 0, 0, 1, 0},
+}};
+constexpr noveltea::Color empty_color{0, 0, 0, 0};
+} // namespace
+
+namespace {
+// Lends the renderer a blended PBR Material whose base color has half alpha.
+void bind_blend_pbr(DebugCompositionFixture& fixture, noveltea::ShaderMaterialProject& materials)
+{
+    using namespace noveltea;
+    using namespace noveltea::bgfx_backend;
+    const noveltea::MaterialId material_id("blend-pbr");
+    const std::string variant = fixture.renderer.active_shader_variant();
+    const auto base = "system:/shaders/bgfx/" + variant + "/engine_3d_pbr";
+    fixture.replay_program = BgfxShaderLoader(fixture.assets).load_resolved_program(base);
+    REQUIRE(bgfx::isValid(fixture.replay_program));
+    ShaderDefinition shader;
+    shader.id = ShaderId("blend-pbr");
+    shader.roles = {ShaderRole::Engine3D};
+    ShaderStageDefinition vertex, fragment;
+    vertex.stage = noveltea::ShaderStage::Vertex;
+    vertex.source.path = "engine:/world/vs_engine_3d.sc";
+    vertex.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".vs.bin")};
+    fragment.stage = noveltea::ShaderStage::Fragment;
+    fragment.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".fs.bin")};
+    shader.stages = {std::move(vertex), std::move(fragment)};
+    shader.uniforms = {{.name = "u_baseColorFactor",
+                        .type = ShaderUniformType::Vec4,
+                        .default_value = std::array<float, 4>{1, 1, 1, .5f}},
+                       {.name = "u_pbrParams",
+                        .type = ShaderUniformType::Vec4,
+                        .default_value = std::array<float, 4>{0, 1, 0, 1}},
+                       {.name = "u_emissiveFactor",
+                        .type = ShaderUniformType::Vec4,
+                        .default_value = std::array<float, 4>{.2f, .6f, .05f, 1}}};
+    shader.samplers = {
+        {.name = "s_baseColor", .stage = 0},    {.name = "s_metallicRoughness", .stage = 1},
+        {.name = "s_normal", .stage = 2},       {.name = "s_occlusion", .stage = 3},
+        {.name = "s_emissive", .stage = 4},     {.name = "s_shadowMap0", .stage = 12},
+        {.name = "s_shadowMap1", .stage = 13},  {.name = "s_shadowMap2", .stage = 14},
+        {.name = "s_skinMatrices", .stage = 15}};
+    MaterialDefinition material;
+    material.id = material_id;
+    material.role = ShaderRole::Engine3D;
+    material.shader = shader.id;
+    material.alpha_mode = MaterialAlphaMode::Blend;
+    materials.shaders.push_back(std::move(shader));
+    materials.materials.push_back(std::move(material));
+    fixture.renderer.set_shader_material_project(&materials);
+    const auto resolution = resolve_material_shader_program(materials, material_id, variant);
+    REQUIRE(resolution.program);
+    const auto generation = fixture.assets.source_generation_on_owner();
+    const assets::MaterialAssetRequest material_request{.id = "blend-pbr"};
+    const assets::ShaderProgramAssetRequest program_request{.resolution = *resolution.program};
+    auto material_pin = std::make_shared<ReplayAssetPins<assets::MaterialAsset>>();
+    material_pin->value = {.definition = &materials.materials.front(), .id = "blend-pbr"};
+    material_pin->key = assets::make_material_cache_key(material_request, generation);
+    auto program_pin = std::make_shared<ReplayAssetPins<assets::ShaderProgramAsset>>();
+    program_pin->value.handle = fixture.replay_program.idx;
+    program_pin->key = assets::make_shader_program_cache_key(program_request, generation);
+    fixture.assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(
+        {{{material_request, material_pin->key}, material_pin->lease(material_pin)},
+         {{program_request, program_pin->key}, program_pin->lease(program_pin)}}));
+}
+} // namespace
+
+TEST_CASE("Canvas child clips scissor descendants and leave the owner whole",
+          "[gpu][spatial][compositing]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    CanvasRender render{fixture};
+    const Rgba red{1, 0, 0, 1}, green{0, 1, 0, 1}, none{};
+    const auto clipped = [](CanvasNode node, Rect clip) {
+        node.attachments.emplace_back(Compositing{.clip = clip});
+        return node;
+    };
+    const Rect everything{-64, -64, 256, 256};
+
+    // Top-left rectangles at asymmetric positions expose any extra vertical flip.
+    auto owner = clipped(canvas_artwork("owner", {0, 0, 40, 128}, {1, 0, 0, 1}), {8, 4, 60, 40});
+    auto inner = clipped(canvas_node("inner"), {20, 20, 100, 100});
+    inner.children.push_back(canvas_artwork("leaf", everything, {0, 1, 0, 1}));
+    SECTION("nested clips on direct draws")
+    {
+        owner.children.push_back(inner);
+        render({owner});
+        CHECK(render.surfaces == 0);
+    }
+    SECTION("nested clips around a flattened descendant")
+    {
+        inner.children.front().flatten = true;
+        owner.children.push_back(inner);
+        render({owner});
+        CHECK(render.surfaces == 1);
+    }
+    SECTION("nested clips inside a bounded group")
+    {
+        owner.children.push_back(inner);
+        auto group = canvas_node("group");
+        group.flatten = true;
+        group.flatten_bounds = Rect{0, 0, 128, 128};
+        group.children.push_back(owner);
+        render({group});
+        CHECK(render.surfaces == 1);
+    }
+    check_pixel(fixture, 21, 21, green);
+    check_pixel(fixture, 66, 42, green);
+    check_pixel(fixture, 18, 21, red);
+    check_pixel(fixture, 21, 18, red);
+    check_pixel(fixture, 21, 46, red);
+    check_pixel(fixture, 4, 120, red);
+    check_pixel(fixture, 70, 30, none);
+    check_pixel(fixture, 60, 46, none);
+    check_pixel(fixture, 60, 100, none);
+}
+
+TEST_CASE("A bounded Canvas group composites one local image under rotation and camera motion",
+          "[gpu][spatial][compositing]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    CanvasRender render{fixture};
+    const Rgba red{1, 0, 0, 1}, green{0, 1, 0, 1}, blue{0, 0, 1, 1}, none{};
+
+    // Quadrant colors, a clip and artwork that overflows the explicit bounds.
+    auto group = canvas_node("group");
+    group.flatten = true;
+    group.flatten_bounds = Rect{-32, -16, 64, 32};
+    group.attachments.emplace_back(Compositing{.clip = Rect{-32, -16, 56, 64}});
+    group.children = {canvas_artwork("left", {-100, -100, 100, 200}, {1, 0, 0, 1}),
+                      canvas_artwork("right", {0, -100, 100, 100}, {0, 1, 0, 1}),
+                      canvas_artwork("lower", {0, 0, 100, 100}, {0, 0, 1, 1})};
+    const auto at = [&](Vec3 position, float degrees) {
+        auto result = group;
+        result.transform = {.position = position, .rotation = euler_yxz_degrees({0, 0, degrees})};
+        return result;
+    };
+    const auto check_group = [&](Vec2 center, float degrees) {
+        const float angle = degrees * std::numbers::pi_v<float> / 180;
+        const auto pixel = [&](float x, float y, const Rgba& expected) {
+            const float px = center.x + x * std::cos(angle) - y * std::sin(angle);
+            const float py = center.y + x * std::sin(angle) + y * std::cos(angle);
+            if (px < 1 || py < 1 || px > blend_size - 2 || py > blend_size - 2)
+                return;
+            CAPTURE(x, y);
+            check_pixel(fixture, static_cast<int>(px), static_cast<int>(py), expected);
+        };
+        pixel(-28, 0, red);
+        pixel(-4, -12, red);
+        pixel(5, -11, green);
+        pixel(19, -5, green);
+        pixel(5, 11, blue);
+        pixel(19, 5, blue);
+        // Cropped by the clip, then by the bounds.
+        pixel(28, 0, none);
+        pixel(-37, 0, none);
+        pixel(0, -21, none);
+        pixel(0, 21, none);
+    };
+    render({at({64, 64, 0}, 0)});
+    check_group({64, 64}, 0);
+    render({at({64, 64, 0}, 30)});
+    check_group({64, 64}, 30);
+    REQUIRE(render.composites.size() == 1);
+    const auto rest = render.composites.front();
+    CHECK(rest.rect.width == 64);
+    CHECK(rest.rect.height == 32);
+
+    // Half of the group leaves the viewport. The local image and its UVs stay complete.
+    for (const Vec2 camera : {Vec2{0, 0}, Vec2{40, -30}, Vec2{-50, 0}, Vec2{70, 10}}) {
+        CAPTURE(camera.x, camera.y);
+        render({at({64, 64, 0}, 30)}, {.position = {camera.x, camera.y, 0}});
+        check_group({64 - camera.x, 64 - camera.y}, 30);
+        const auto& composite = render.composites.front();
+        CHECK(composite.rect.width == rest.rect.width);
+        CHECK(composite.rect.height == rest.rect.height);
+        CHECK(composite.uv == rest.uv);
+    }
+
+    // Nested frames: the outer group turns an already turned, clipped group.
+    auto outer = canvas_node("outer");
+    outer.flatten = true;
+    outer.flatten_bounds = Rect{-60, -60, 120, 120};
+    outer.transform = {.position = {64, 64, 0}, .rotation = euler_yxz_degrees({0, 0, 20})};
+    outer.children = {at({0, 0, 0}, 25)};
+    render({outer});
+    check_group({64, 64}, 45);
+}
+
+TEST_CASE("Canvas Color Matrix grades straight color once and stays premultiplied",
+          "[gpu][spatial][compositing]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    constexpr std::array<Color, 4> colors{
+        {{.8f, .3f, .1f, 1}, {.2f, .9f, .6f, .5f}, {1, 1, 1, .25f}, empty_color}};
+    bool grouped = false, second_composite = false;
+    SECTION("direct draws") {}
+    SECTION("flattened groups are graded once") { grouped = true; }
+    SECTION("graded groups inside a parent composite") { grouped = second_composite = true; }
+
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    CanvasRender render{fixture};
+    constexpr int cell = blend_size / 4;
+    std::vector<CanvasNode> nodes;
+    for (std::size_t row = 0; row < grade_matrices.size(); ++row)
+        for (std::size_t column = 0; column < colors.size(); ++column) {
+            const auto name = std::to_string(row) + "-" + std::to_string(column);
+            const Rect bounds{float(column * cell), float(row * cell), cell, cell};
+            const Compositing grade{.color_matrix = grade_matrices[row]};
+            auto artwork = canvas_artwork("draw-" + name, bounds, colors[column]);
+            if (grouped) {
+                // A child covering half the cell leaves the other half truly empty.
+                std::get<core::Visual>(artwork.attachments.front()).bounds.width = cell / 2;
+                auto group = canvas_node("group-" + name);
+                group.flatten = true;
+                group.flatten_bounds = bounds;
+                group.attachments.emplace_back(grade);
+                group.children.push_back(std::move(artwork));
+                nodes.push_back(std::move(group));
+            } else {
+                artwork.attachments.emplace_back(grade);
+                nodes.push_back(std::move(artwork));
+            }
+        }
+    if (second_composite) {
+        auto parent = canvas_node("parent");
+        parent.flatten = true;
+        parent.flatten_bounds = Rect{0, 0, blend_size, blend_size};
+        parent.children = std::move(nodes);
+        nodes = {std::move(parent)};
+    }
+    render(std::move(nodes));
+    // Direct grading needs no target of its own.
+    CHECK(render.surfaces == (grouped ? 16u : 0u) + (second_composite ? 1u : 0u));
+    for (std::size_t row = 0; row < grade_matrices.size(); ++row)
+        for (std::size_t column = 0; column < colors.size(); ++column) {
+            CAPTURE(row, column);
+            const auto& color = colors[column];
+            const int x = static_cast<int>(column) * cell, y = static_cast<int>(row) * cell + 16;
+            // Direct opacity follows the grade; a group receives it as part of its content.
+            const auto expected =
+                grouped
+                    ? expected_grade(grade_matrices[row], {color.r, color.g, color.b, color.a})
+                    : expected_grade(grade_matrices[row], {color.r, color.g, color.b, 1}, color.a);
+            check_pixel(fixture, x + 8, y, expected);
+            if (grouped)
+                check_pixel(fixture, x + 24, y, {});
+        }
+}
+
+TEST_CASE("Canvas Color Matrix accepts engine fragments and rejects custom ones",
+          "[gpu][spatial][compositing]")
+{
+    using namespace noveltea;
+    using namespace noveltea::bgfx_backend;
+    bool custom = false;
+    SECTION("preset fragment") {}
+    SECTION("custom fragment") { custom = true; }
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    const std::string variant = fixture.renderer.active_shader_variant();
+    const auto base = "system:/shaders/bgfx/" + variant + "/quad";
+    fixture.replay_program = BgfxShaderLoader(fixture.assets).load_resolved_program(base);
+    REQUIRE(bgfx::isValid(fixture.replay_program));
+    ShaderMaterialProject materials;
+    ShaderDefinition shader;
+    shader.id = ShaderId("tone");
+    shader.roles = {ShaderRole::Engine2D};
+    ShaderStageDefinition vertex, fragment;
+    vertex.stage = noveltea::ShaderStage::Vertex;
+    vertex.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".vs.bin")};
+    fragment.stage = noveltea::ShaderStage::Fragment;
+    // Any program other than the system quad counts as authored output code.
+    fragment.compiled = {ShaderCompiledBinaryRef::trusted_system(
+        variant,
+        custom ? "system:/shaders/bgfx/" + variant + "/hotspot_alpha.fs.bin" : base + ".fs.bin")};
+    shader.stages = {std::move(vertex), std::move(fragment)};
+    shader.samplers.push_back({.name = "s_texColor"});
+    MaterialDefinition material;
+    material.id = noveltea::MaterialId("tone");
+    material.shader = shader.id;
+    materials.shaders.push_back(std::move(shader));
+    materials.materials.push_back(std::move(material));
+    fixture.renderer.set_shader_material_project(&materials);
+    const auto resolution =
+        resolve_material_shader_program(materials, noveltea::MaterialId("tone"), variant);
+    REQUIRE(resolution.program);
+    const auto generation = fixture.assets.source_generation_on_owner();
+    const assets::MaterialAssetRequest material_request{.id = "tone"};
+    const assets::ShaderProgramAssetRequest program_request{.resolution = *resolution.program};
+    auto material_pin = std::make_shared<ReplayAssetPins<assets::MaterialAsset>>();
+    material_pin->value = {.definition = &materials.materials.front(), .id = "tone"};
+    material_pin->key = assets::make_material_cache_key(material_request, generation);
+    auto program_pin = std::make_shared<ReplayAssetPins<assets::ShaderProgramAsset>>();
+    program_pin->value.handle = fixture.replay_program.idx;
+    program_pin->key = assets::make_shader_program_cache_key(program_request, generation);
+    fixture.assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(
+        {{{material_request, material_pin->key}, material_pin->lease(material_pin)},
+         {{program_request, program_pin->key}, program_pin->lease(program_pin)}}));
+
+    const Rect viewport{0, 0, blend_size, blend_size};
+    const auto command = [&](bool materialed, bool graded) {
+        QuadCommand result{.rect = viewport, .color = {.8f, .3f, .1f, 1}};
+        if (materialed)
+            result.material = noveltea::MaterialId("tone");
+        if (graded)
+            result.color_matrix = grade_matrices.front();
+        return result;
+    };
+    const auto direct = [&](const QuadCommand& value) {
+        QuadBatch batch;
+        batch.draw(value);
+        const QuadBatch* batches[] = {&batch};
+        if (const auto admitted = fixture.renderer.admit_direct_canvas(batches, 1); !admitted)
+            return admitted.error().front().code;
+        const auto prepared = fixture.renderer.prepare_direct_canvas(batches);
+        return prepared ? std::string{} : prepared.error().front().code;
+    };
+    const auto surface = fixture.renderer.allocate_stage_surface(viewport);
+    REQUIRE(surface);
+    const auto offscreen = [&](const QuadCommand& value) {
+        QuadBatch batch;
+        batch.draw(value);
+        const std::vector<StageSurfacePass> passes{{surface.value(), viewport, batch}};
+        const auto valid = fixture.renderer.validate_stage_surface_passes(passes);
+        return valid ? std::string{} : valid.error().front().code;
+    };
+    begin_blend_frame(fixture);
+    const std::string expected = custom ? "stage.color_matrix_custom_fragment" : "";
+    CHECK(direct(command(true, true)) == expected);
+    CHECK(offscreen(command(true, true)) == expected);
+    CHECK(offscreen(command(true, false)).empty());
+
+    // The engine composite of a custom-shaded group stays gradable.
+    QuadCommand composite = command(false, true);
+    const auto child = fixture.renderer.allocate_stage_surface(viewport);
+    REQUIRE(child);
+    composite.surface_source = child.value()->surface;
+    QuadBatch shaded, graded;
+    shaded.draw(command(true, false));
+    graded.draw(composite);
+    CHECK(fixture.renderer.validate_stage_surface_passes(std::vector<StageSurfacePass>{
+        {child.value(), viewport, shaded}, {surface.value(), viewport, graded}}));
+    if (!custom) {
+        const std::vector<StageSurfacePass> passes{{surface.value(), viewport, [&] {
+                                                        QuadBatch batch;
+                                                        batch.draw(command(true, true));
+                                                        return batch;
+                                                    }()}};
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+        QuadBatch final;
+        final.draw({.rect = viewport, .surface_source = surface.value()->surface});
+        fixture.renderer.draw_stage_canvas(final, viewport, WorldCompositionPass::Ordinary);
+        read_blend_pixels(fixture);
+        check_pixel(fixture, 64, 64, expected_grade(grade_matrices.front(), {.8, .3, .1, 1}));
+    }
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
+}
+
+TEST_CASE("World Visual and Mesh draws grade display color before opacity",
+          "[gpu][spatial][compositing]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    bool primitive_mesh = false, material_mesh = false;
+    SECTION("World Visual") {}
+    SECTION("primitive Mesh") { primitive_mesh = true; }
+    SECTION("Mesh with a blended Engine3D Material") { primitive_mesh = material_mesh = true; }
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    ShaderMaterialProject materials;
+    if (material_mesh)
+        bind_blend_pbr(fixture, materials);
+    const Rect viewport{0, 0, blend_size, blend_size};
+    const auto camera =
+        camera_matrices(CameraProjection{Orthographic3D{4, 0.1f, 100}}, identity_matrix, viewport);
+    REQUIRE(camera);
+    auto world = identity_matrix;
+    world[14] = -3;
+    // Rows: matrices. Columns: opaque, half, then empty output, each beside an ungraded draw.
+    constexpr std::array alphas{1.f, .5f, 0.f};
+    WorldMeshBatch mesh{*camera, {}};
+    mesh.tone_mapping = ToneMapping::None;
+    const auto place = [&](std::size_t row, std::size_t column, bool graded) {
+        WorldMeshCommand command{.shape = Rect{-2 + column * 1.f, 1.f - row * 1.f, 1, 1},
+                                 .world = world,
+                                 .color = {.8f, .3f, .1f, column < 3 ? alphas[column] : 1.f},
+                                 .transparent = column < 3 && alphas[column] < 1};
+        command.primitive_mesh = primitive_mesh;
+        if (material_mesh) {
+            command.color = {1, 1, 1, command.color.a};
+            command.transparent = true;
+            command.material_binding.emplace().material = noveltea::MaterialId("blend-pbr");
+        }
+        if (graded)
+            command.color_matrix = grade_matrices[row];
+        mesh.commands.push_back(std::move(command));
+    };
+    for (std::size_t row = 0; row < 4; ++row)
+        for (std::size_t column = 0; column < 4; ++column)
+            place(row, column, column < 3);
+    const auto surface = fixture.renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(surface);
+    const std::vector<StageSurfacePass> passes{{surface.value(), viewport, mesh}};
+    REQUIRE(fixture.renderer.validate_stage_surface_passes(passes));
+    begin_blend_frame(fixture);
+    REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+    QuadBatch composite;
+    composite.draw({.rect = viewport, .surface_source = surface.value()->surface});
+    fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+    read_blend_pixels(fixture);
+    for (std::size_t row = 0; row < 4; ++row) {
+        const int y = static_cast<int>(row) * 32 + 16;
+        // Lighting may change the ungraded color, so the oracle starts from what it produced.
+        auto plain = canvas_pixel(fixture, 3 * 32 + 16, y);
+        CHECK(std::abs(plain[3] - (material_mesh ? 0.5 : 1.0)) <= 1.0 / 255.0);
+        for (std::size_t i = 0; i < 3; ++i)
+            plain[i] /= plain[3];
+        for (std::size_t column = 0; column < 3; ++column) {
+            CAPTURE(row, column);
+            auto matrix = grade_matrices[row];
+            if (alphas[column] == 1.f && !material_mesh) {
+                // Opaque draws keep their coverage whatever the alpha row says.
+                matrix[15] = matrix[16] = matrix[17] = matrix[19] = 0;
+                matrix[18] = 1;
+            }
+            check_pixel(fixture, static_cast<int>(column) * 32 + 16, y,
+                        expected_grade(matrix, plain, alphas[column]));
+        }
+    }
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
+}
+
 TEST_CASE("World Mesh Material and Visual draws combine every Blend Mode",
           "[gpu][spatial][blend-mode]")
 {
@@ -3397,59 +3979,8 @@ TEST_CASE("World Mesh Material and Visual draws combine every Blend Mode",
     initialize_blend_fixture(fixture);
     ShaderMaterialProject materials;
     const noveltea::MaterialId material_id("blend-pbr");
-    if (material_mesh) {
-        const std::string variant = fixture.renderer.active_shader_variant();
-        const auto base = "system:/shaders/bgfx/" + variant + "/engine_3d_pbr";
-        fixture.replay_program = BgfxShaderLoader(fixture.assets).load_resolved_program(base);
-        REQUIRE(bgfx::isValid(fixture.replay_program));
-        ShaderDefinition shader;
-        shader.id = ShaderId("blend-pbr");
-        shader.roles = {ShaderRole::Engine3D};
-        ShaderStageDefinition vertex, fragment;
-        vertex.stage = noveltea::ShaderStage::Vertex;
-        vertex.source.path = "engine:/world/vs_engine_3d.sc";
-        vertex.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".vs.bin")};
-        fragment.stage = noveltea::ShaderStage::Fragment;
-        fragment.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".fs.bin")};
-        shader.stages = {std::move(vertex), std::move(fragment)};
-        shader.uniforms = {{.name = "u_baseColorFactor",
-                            .type = ShaderUniformType::Vec4,
-                            .default_value = std::array<float, 4>{1, 1, 1, .5f}},
-                           {.name = "u_pbrParams",
-                            .type = ShaderUniformType::Vec4,
-                            .default_value = std::array<float, 4>{0, 1, 0, 1}},
-                           {.name = "u_emissiveFactor",
-                            .type = ShaderUniformType::Vec4,
-                            .default_value = std::array<float, 4>{.2f, .6f, .05f, 1}}};
-        shader.samplers = {
-            {.name = "s_baseColor", .stage = 0},    {.name = "s_metallicRoughness", .stage = 1},
-            {.name = "s_normal", .stage = 2},       {.name = "s_occlusion", .stage = 3},
-            {.name = "s_emissive", .stage = 4},     {.name = "s_shadowMap0", .stage = 12},
-            {.name = "s_shadowMap1", .stage = 13},  {.name = "s_shadowMap2", .stage = 14},
-            {.name = "s_skinMatrices", .stage = 15}};
-        MaterialDefinition material;
-        material.id = material_id;
-        material.role = ShaderRole::Engine3D;
-        material.shader = shader.id;
-        material.alpha_mode = MaterialAlphaMode::Blend;
-        materials.shaders.push_back(std::move(shader));
-        materials.materials.push_back(std::move(material));
-        fixture.renderer.set_shader_material_project(&materials);
-        const auto resolution = resolve_material_shader_program(materials, material_id, variant);
-        REQUIRE(resolution.program);
-        const auto generation = fixture.assets.source_generation_on_owner();
-        const assets::MaterialAssetRequest material_request{.id = "blend-pbr"};
-        const assets::ShaderProgramAssetRequest program_request{.resolution = *resolution.program};
-        auto material_pin = std::make_shared<ReplayAssetPins<assets::MaterialAsset>>();
-        material_pin->value = {.definition = &materials.materials.front(), .id = "blend-pbr"};
-        material_pin->key = assets::make_material_cache_key(material_request, generation);
-        auto program_pin = std::make_shared<ReplayAssetPins<assets::ShaderProgramAsset>>();
-        program_pin->value.handle = fixture.replay_program.idx;
-        program_pin->key = assets::make_shader_program_cache_key(program_request, generation);
-        fixture.assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(
-            {{{material_request, material_pin->key}, material_pin->lease(material_pin)},
-             {{program_request, program_pin->key}, program_pin->lease(program_pin)}}));
-    }
+    if (material_mesh)
+        bind_blend_pbr(fixture, materials);
 
     const auto camera =
         camera_matrices(CameraProjection{Orthographic3D{4, 0.1f, 100}}, identity_matrix, viewport);

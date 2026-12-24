@@ -466,7 +466,9 @@
       "gridRows": "Rows",
       "gridSuggested": "Suggested subdivisions",
       "flattenMaterial": "Flatten Material",
-      "noMaterial": "None"
+      "noMaterial": "None",
+      "flattenBounds": "Group Bounds",
+      "addFlattenBounds": "Set from Children"
     },
     "picker": {
       "selectScriptTitle": "Select Controller Script",
@@ -611,7 +613,19 @@
         "add": "Add",
         "screen": "Screen",
         "multiply": "Multiply"
-      }
+      },
+      "clip": "Child Clip",
+      "addClip": "Clip Children",
+      "clipHint": "Clips children only, not this Node or its input. Turned clips need Flatten with bounds.",
+      "requiresTarget": "Blend Mode and color need artwork on this Node or a flattened group.",
+      "color": "Color",
+      "resetColor": "Reset",
+      "brightness": "Brightness",
+      "contrast": "Contrast",
+      "saturation": "Saturation",
+      "hue": "Hue",
+      "tint": "Tint",
+      "matrix": "Color Matrix"
     },
     "canvasLayout": {
       "layout": "Layout",

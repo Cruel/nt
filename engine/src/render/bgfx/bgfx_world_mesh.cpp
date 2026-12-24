@@ -151,6 +151,10 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
     auto* vertices = reinterpret_cast<MeshVertex*>(tvb.data);
     auto* indices = reinterpret_cast<std::uint16_t*>(tib.data);
     std::uint16_t face = 0;
+    // An Engine3D fragment applies output opacity itself, after the Color Matrix.
+    auto color = command.color;
+    if (material_prebound && command.color_matrix && command.transparent)
+        color.a = 1;
     const auto write_face = [&](std::array<Vec3, 4> corners, Vec3 normal, Vec3 tangent) {
         const auto base = static_cast<std::uint16_t>(face * 4);
         const std::array<Vec2, 4> uvs{{{uv.x, uv.y},
@@ -160,7 +164,7 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
         for (std::size_t i = 0; i < corners.size(); ++i) {
             const auto p = corners[i];
             const auto t = uvs[i];
-            const auto c = command.color;
+            const auto c = color;
             vertices[base + i] = {p.x,       p.y,       p.z,       normal.x, normal.y, normal.z,
                                   tangent.x, tangent.y, tangent.z, -1.f,     t.x,      t.y,
                                   c.r,       c.g,       c.b,       c.a};
@@ -177,7 +181,7 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
             const auto& triangle = *command.hotspot_overlay->overlay_triangle;
             for (std::size_t i = 0; i < 3; ++i) {
                 const auto p = triangle[i];
-                const auto c = command.color;
+                const auto c = color;
                 vertices[i] = {
                     std::lerp(x, r, p.x),  std::lerp(t, y, p.y),   0,   0,   0,   1,  1, 0, 0, -1,
                     uv.x + uv.width * p.x, uv.y + uv.height * p.y, c.r, c.g, c.b, c.a};
@@ -186,7 +190,7 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
             for (auto index : {0, 1, 2, 0, 2, 3})
                 *indices++ = static_cast<std::uint16_t>(index);
         } else if (const auto grid = planar_grid(command)) {
-            const auto c = command.color;
+            const auto c = color;
             write_grid_vertices(*grid, [&](std::size_t i, float u, float v) {
                 vertices[i] = {
                     std::lerp(x, r, u),  std::lerp(t, y, v),   0,   0,   0,   1,  1, 0, 0, -1,

@@ -98,6 +98,16 @@ const stage = reference.contracts['stage-attachments'];
         <Code code={JSON.stringify(rule.blendModes, null, 2)} lang="json" />
       </section>
     ))}
+
+  {stage.attachments
+    .filter((rule) => 'childClip' in rule && rule.childClip)
+    .map((rule) => (
+      <section id={slugifyHeading(`child-clip-${rule.id}`)}>
+        <h2><code>{rule.id}</code> child clip</h2>
+        <p>A clip on its own needs no drawable or flattened group.</p>
+        <Code code={JSON.stringify({ ...rule.childClip, maximumLocalEdge: rule.maximumLocalEdge }, null, 2)} lang="json" />
+      </section>
+    ))}
 </div>
 
 <style>

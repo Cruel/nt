@@ -181,7 +181,9 @@ public:
     prepare_direct_canvas(std::span<const RetainedDirectCanvasBatchLease> batches);
     void draw_direct_canvas(const PreparedDirectCanvasBatch& batch, Rect logical_viewport,
                             WorldCompositionPass pass);
-    void draw_direct_world_overlay(const PreparedDirectCanvasBatch& batch, std::uint16_t view);
+    // `local_target`: the view fills its own framebuffer instead of the fitted host rectangle.
+    void draw_direct_world_overlay(const PreparedDirectCanvasBatch& batch, std::uint16_t view,
+                                   bool local_target);
     // Only committed demand is renewed immediately after bgfx::frame(), ahead
     // of other consumers in the next frame.
     void set_direct_canvas_next_budget(std::size_t quads, std::size_t text_quads = 0,
@@ -214,7 +216,8 @@ public:
         const std::function<core::Result<void, core::Diagnostics>(RenderSurfaceExtent,
                                                                   std::uint16_t)>& render);
 
-    void draw_world_overlay_2d(const QuadBatch& batch, std::uint16_t view, float opacity = 1.0f);
+    void draw_world_overlay_2d(const QuadBatch& batch, std::uint16_t view, bool local_target,
+                               float opacity = 1.0f);
     void composite_ordinary_world_surface();
     void set_postprocess_material(std::optional<MaterialId> material,
                                   PostprocessScope scope = PostprocessScope::World);
@@ -316,6 +319,7 @@ private:
     };
     ScissorRect current_scissor() const;
     RasterScissor current_ui_raster_scissor() const;
+    QuadClipMap overlay_clip_map(bool local_target) const;
 
     const assets::AssetManager* m_assets = nullptr;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

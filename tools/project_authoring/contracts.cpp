@@ -4,6 +4,7 @@
 #include "embedded_contracts.hpp"
 #include <generated/operations.hpp>
 #include "localization_operations.hpp"
+#include "color_matrix.hpp"
 #include "source_analysis.hpp"
 
 #include <jsoncons/json.hpp>
@@ -1380,6 +1381,43 @@ class Validator {
                     counts[static_cast<unsigned>(A::flatten)] = node.contains("flatten") &&
                                                                 node.at("flatten").is_bool() &&
                                                                 node.at("flatten").as<bool>();
+                    const auto local_bounds = [&](const Json& owner, const char* name,
+                                                  const std::string& pointer) {
+                        const auto edge = [&](const Json& rect, const char* key) {
+                            return rect.contains(key) && rect.at(key).is_number()
+                                       ? rect.at(key).as<double>()
+                                       : 0.0;
+                        };
+                        const auto& rect = owner.at(name);
+                        if (!rect.is_object())
+                            return;
+                        const double x = edge(rect, "x"), y = edge(rect, "y");
+                        constexpr double limit = registry::maximum_local_edge;
+                        if (x < -limit || y < -limit || x + edge(rect, "width") > limit ||
+                            y + edge(rect, "height") > limit)
+                            issue(errors, pointer, "semantic." + id,
+                                  "Local bounds must stay within ±1048576.");
+                    };
+                    if (node.contains("flattenBounds")) {
+                        if (!counts[static_cast<unsigned>(A::flatten)])
+                            issue(errors, location + "/flattenBounds", "semantic." + id,
+                                  "Flatten bounds require a flattened group.");
+                        local_bounds(node, "flattenBounds", location + "/flattenBounds");
+                    }
+                    if (node.contains("compositing") && node.at("compositing").is_object() &&
+                        node.at("compositing").contains("clip")) {
+                        const auto& compositing = node.at("compositing");
+                        if (world)
+                            issue(errors, location + "/compositing/clip", "semantic." + id,
+                                  "A child clip requires a Canvas Stage.");
+                        local_bounds(compositing, "clip", location + "/compositing/clip");
+                        // A clip alone needs no drawable. Output effects always do.
+                        if ((!compositing.contains("blendMode") ||
+                             compositing.at("blendMode") == "normal") &&
+                            (!compositing.contains("colorMatrix") ||
+                             is_identity_color_matrix(compositing.at("colorMatrix"))))
+                            counts[static_cast<unsigned>(A::compositing)] = 0;
+                    }
                     bool billboard = false;
                     if (node.contains("transform") && node.at("transform").is_object()) {
                         const auto& transform = node.at("transform");

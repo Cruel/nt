@@ -15,6 +15,8 @@ set(NOVELTEA_SHADER_PROGRAMS
     video_alpha vs_quad.sc fs_video_alpha.sc
     video_yuv vs_video_yuv.sc fs_video_yuv.sc
     premultiplied_quad vs_quad.sc fs_premultiplied_quad.sc
+    graded_quad vs_quad.sc fs_graded_quad.sc
+    graded_world_mesh world/vs_mesh.sc fs_graded_quad.sc
     hotspot_alpha vs_quad.sc fs_hotspot_alpha.sc
     hotspot_custom vs_quad.sc fs_hotspot_custom.sc
     postprocess_tint vs_postprocess_tint.sc fs_postprocess_tint.sc

@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 import { useEffect } from 'react';
 import { InspectorSection } from '@/editors/stages/inspector/InspectorSection';
 import { ScrubNumberField } from '@/editors/stages/inspector/ScrubNumberField';
+import { canvasSubtreeBounds } from '@/editors/stages/canvas-subtree-bounds';
+import { StageTransformInspector } from '@/editors/stages/inspector/StageTransformInspector';
 import { StageGridMeshField } from '@/editors/stages/inspector/StageGridMeshField';
 import { VecField } from '@/editors/stages/inspector/VecField';
 import { StageEditor } from '@/editors/stages/StageEditor';
@@ -430,6 +432,64 @@ describe('Shared Stage Inspector primitives', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(onCommit).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it('starts group bounds once from the authored subtree', () => {
+    const box = { x: 0, y: 0, width: 100, height: 50 };
+    const group = {
+      id: 'group',
+      flatten: true,
+      transform: { position: [900, 0, 0] as [number, number, number] },
+      children: [
+        {
+          id: 'turned',
+          bounds: box,
+          transform: {
+            position: [10, 20, 0] as [number, number, number],
+            rotationDeg: [0, 0, 90] as [number, number, number],
+          },
+          children: [
+            {
+              id: 'nested',
+              bounds: { x: -10, y: 0, width: 10, height: 10 },
+              transform: { scale: [2, 1, 1] as [number, number, number] },
+            },
+          ],
+        },
+      ],
+    };
+    // The group's own transform is not part of its local frame.
+    expect(canvasSubtreeBounds(group, null)).toEqual({ x: -40, y: 0, width: 50, height: 120 });
+    expect(canvasSubtreeBounds({ id: 'empty', children: [{ id: 'child' }] }, null)).toBeNull();
+
+    const onCommitLayering = vi.fn().mockResolvedValue(true);
+    const inspector = (node: object) => (
+      <StageTransformInspector
+        node={node as never}
+        space="canvas-2d"
+        project={null}
+        disabled={false}
+        onCommitTransform={vi.fn()}
+        onCommitLayering={onCommitLayering}
+      />
+    );
+    const view = render(inspector(group));
+    fireEvent.click(screen.getByRole('button', { name: '2D Layering' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Set from Children' }));
+    expect(onCommitLayering).toHaveBeenLastCalledWith({
+      flattenBounds: { x: -40, y: 0, width: 50, height: 120 },
+    });
+    // Later subtree edits never refit an explicit rectangle.
+    onCommitLayering.mockClear();
+    view.rerender(inspector({ ...group, flattenBounds: box, children: [] }));
+    expect(screen.queryByRole('button', { name: 'Set from Children' })).toBeNull();
+    expect(onCommitLayering).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('Flatten'));
+    expect(onCommitLayering).toHaveBeenLastCalledWith({
+      flatten: undefined,
+      flattenBounds: undefined,
+      flattenMaterialApplication: undefined,
+    });
   });
 
   it('renders 2D and 3D VecField axis inputs', () => {

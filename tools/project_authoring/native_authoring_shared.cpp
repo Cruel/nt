@@ -8,6 +8,7 @@
 #if NOVELTEA_ENABLE_OZZ_ANIMATION
 #include "model_ozz_conversion.hpp"
 #endif
+#include "color_matrix.hpp"
 #include "contracts.hpp"
 #include "native_authoring_messages.hpp"
 #include "native_authoring_resources.hpp"
@@ -113,20 +114,35 @@ Json sorted_strings(const Json& values)
 struct AuthoredMaterialPipeline {
     bool engine_3d = false;
     std::optional<std::string> alpha_mode;
+    // The program no longer ends in the engine's own fragment stage.
+    bool custom_output = false;
 };
 
 // The nearest authored alpha mode wins; none means the preset default, which is opaque.
 AuthoredMaterialPipeline authored_material_pipeline(const Json& project, std::string id)
 {
     AuthoredMaterialPipeline result;
+    std::optional<std::string> fragment;
+    bool custom_geometry = false;
     const auto& materials = object(project, "materials");
     for (std::size_t depth = 0; depth < materials.size() && materials.contains(id); ++depth) {
         const auto& data = materials.at(id).at("data");
         if (!result.alpha_mode && data.contains("alphaMode"))
             result.alpha_mode = data.at("alphaMode").as<std::string>();
+        const auto shader = object(data, "shader");
+        custom_geometry |= shader.contains("vertex") || shader.contains("varying");
+        if (!fragment && shader.contains("fragment"))
+            fragment = shader.at("fragment").at("path").as<std::string>();
         const auto& base = data.at("base");
         if (base.at("kind") != "material") {
-            result.engine_3d = base.at("preset").as<std::string>().starts_with("engine-3d");
+            const auto preset = base.at("preset").as<std::string>();
+            result.engine_3d = preset.starts_with("engine-3d");
+            // Canvas grading swaps in a variant of the whole system quad program, so there a
+            // custom vertex stage also counts.
+            const bool engine_fragment =
+                !fragment || (result.engine_3d ? fragment->starts_with("engine:/world/")
+                                               : *fragment == "engine:/fs_quad.sc");
+            result.custom_output = !engine_fragment || (!result.engine_3d && custom_geometry);
             break;
         }
         id = base.at("material").at("$ref").at("id").as<std::string>();
@@ -3749,6 +3765,20 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             if (mesh.contains("texture"))
                 mesh["texture"] = reference(mesh.at("texture"), "asset");
             lower_application(mesh);
+        }
+        if (node.contains("compositing") && node.at("compositing").contains("colorMatrix") &&
+            !authoring::is_identity_color_matrix(node.at("compositing").at("colorMatrix"))) {
+            const bool flattened = node.contains("flatten") && node.at("flatten").as<bool>();
+            const auto& owner = !flattened && node.contains("mesh") ? node.at("mesh") : node;
+            const auto* field = flattened ? "flattenMaterialApplication" : "materialApplication";
+            if (owner.contains(field) &&
+                authored_material_pipeline(
+                    project, owner.at(field).at("material").at("id").as<std::string>())
+                    .custom_output)
+                throw NativeCompileDiagnostic(
+                    path + "/compositing/colorMatrix", "spatial.color_matrix_custom_fragment",
+                    "A Color Matrix cannot be applied automatically to a custom shader. Flatten "
+                    "a parent group and grade that instead.");
         }
         // Opaque and masked Engine3D pipelines own their depth and coverage policy.
         if (node.contains("compositing") && node.at("compositing").contains("blendMode")) {

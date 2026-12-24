@@ -23,6 +23,9 @@ if (!layoutPairing) throw new Error('Missing layoutSurface pairing contract');
 
 const blendModes = attachments.find((r) => r.id === 'compositing')?.blendModes;
 if (!blendModes) throw new Error('Missing compositing Blend Mode contract');
+const compositing = attachments.find((r) => r.id === 'compositing');
+if (!(compositing.maximumLocalEdge > 0) || !compositing.childClip?.spaces.length)
+  throw new Error('Invalid compositing clip contract');
 for (const mode of [blendModes.default, ...blendModes.requiresTransparentMesh])
   if (!blendModes.values.includes(mode)) throw new Error('Unknown Blend Mode: ' + mode);
 const gridFits = ({ columns, rows }) =>
@@ -95,6 +98,10 @@ ${blendModes.values
   .join('\n')}
 }};
 inline constexpr BlendMode default_blend_mode = BlendMode::${blendModes.default};
+// Farthest edge of a node-local clip or group rectangle that keeps subpixel precision.
+inline constexpr float maximum_local_edge = ${compositing.maximumLocalEdge}.0f;
+inline constexpr bool canvas_allows_child_clip = ${compositing.childClip.spaces.includes('canvas-2d')};
+inline constexpr bool world_allows_child_clip = ${compositing.childClip.spaces.includes('world-3d')};
 inline constexpr bool blend_mode_requires_transparent_mesh(BlendMode mode) noexcept
 {
     return blend_modes[static_cast<unsigned>(mode)].requires_transparent_mesh;

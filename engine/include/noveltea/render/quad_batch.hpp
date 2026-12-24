@@ -6,6 +6,7 @@
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/render_surface.hpp"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -96,6 +97,22 @@ struct QuadCommand {
     bool hotspot_unit_coverage = false;
     // Fixed-function only: every Stage quad shader already writes premultiplied color.
     stage_node_registry::BlendMode blend_mode = stage_node_registry::default_blend_mode;
+    // Rows R, G, B, A over straight (r, g, b, a, 1). `color.a` applies after it.
+    std::optional<std::array<float, 20>> color_matrix = std::nullopt;
+    // Axis-aligned clip in the batch's logical coordinates. An empty one draws nothing.
+    std::optional<Rect> clip = std::nullopt;
+};
+
+// Maps a batch's logical coordinates to top-left raster pixels of its target.
+struct QuadClipMap {
+    Vec2 scale{1, 1};
+    Vec2 offset{};
+
+    [[nodiscard]] static QuadClipMap surface(Rect viewport, RenderSurfaceExtent extent) noexcept
+    {
+        const Vec2 scale{extent.width / viewport.width, extent.height / viewport.height};
+        return {scale, {-viewport.x * scale.x, -viewport.y * scale.y}};
+    }
 };
 
 class QuadBatch {

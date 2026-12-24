@@ -651,9 +651,10 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   [/^\/(?:stages|compositions)\/\*\/data\/nodes\/\*\/inputRegions(?:\/|$)/, OWNER],
   // #907: texture interpretation changes only its owning Material.
   [/^\/materials\/\*\/data\/textures\/\*\/(?:colorSpace|alphaInterpretation)$/, OWNER],
-  // #908: Blend Modes change only the drawing of their owning Stage, Composition or Room.
+  // #908, #909: Compositing and group bounds change only the drawing of their owning Stage,
+  // Composition or Room.
   [
-    /^\/(?:(?:stages|compositions)\/\*\/data|rooms\/\*\/data\/stages\/\*\/inline)\/nodes\/\*\/compositing\/blendMode$/,
+    /^\/(?:(?:stages|compositions)\/\*\/data|rooms\/\*\/data\/stages\/\*\/inline)\/nodes\/\*\/(?:compositing|flattenBounds)\/.+$/,
     OWNER,
   ],
   [/^\/settings\/distributionNotices(?:\/|$)/, NONE],
@@ -1946,7 +1947,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     assets: '7f7bef8e',
     bootstrapModule: 'd01eb484',
     characters: 'f9d27ba7',
-    compositions: 'bf0b6187',
+    compositions: '03651e83',
     dialogues: '74a49b01',
     entrypoint: 'a61673d4',
     export: 'a3c1d6b3',
@@ -1964,13 +1965,13 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profileProperties: '7610ba84',
     profiles: '1bd1be66',
     project: 'da3be83d',
-    rooms: '118f1903',
+    rooms: 'de387083',
     scenes: 'd5db257e',
     schema: '63fb9bb9',
     scripts: 'ed763f32',
     sessionStages: '664fb502',
     settings: '9abfe215',
-    stages: '251a343a',
+    stages: '8b2affda',
     tests: 'e24b04c2',
     traits: '371bbceb',
     typography: '7fd73b83',

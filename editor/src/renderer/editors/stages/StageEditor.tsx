@@ -2084,6 +2084,7 @@ export function StageEditor({
                       <StageCompositingInspector
                         key={`compositing:${selection.key}`}
                         node={node}
+                        space={space}
                         compositing={node.compositing}
                         disabled={nodeReadOnly}
                         onCommit={async (nextCompositing) => {

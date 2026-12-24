@@ -9,6 +9,8 @@ import {
   gridMeshViolation,
   withoutOrphanedGridMesh,
   inferStageNodeEditorContext,
+  identityColorMatrix,
+  maximumLocalEdge,
   stageBlendModes,
 } from '../../shared/project-schema/stage-node-attachments';
 import {
@@ -189,8 +191,10 @@ describe('Stage Node attachment registry', () => {
     expect(offered('world-3d', { mesh: { primitive: 'box' } })).toBe(true);
     expect(offered('canvas-2d', { flatten: true })).toBe(true);
     expect(offered('canvas-2d', { flatten: true, text: {} })).toBe(true);
-    expect(offered('canvas-2d', {})).toBe(false);
-    expect(offered('canvas-2d', { text: {} })).toBe(false);
+    // A Canvas container can always clip its children.
+    expect(offered('canvas-2d', {})).toBe(true);
+    expect(offered('canvas-2d', { text: {} })).toBe(true);
+    expect(offered('world-3d', {})).toBe(false);
     expect(offered('world-3d', { model: {} })).toBe(false);
     expect(offered('world-3d', { mesh: { primitive: 'plane' }, layoutSurface: {} })).toBe(false);
 
@@ -205,6 +209,40 @@ describe('Stage Node attachment registry', () => {
     }
     expect(parse({ visualColor: '#ffffff', compositing: {} })).toBe(true);
     expect(parse({ visualColor: '#ffffff', compositing: { blendMode: 'overlay' } })).toBe(false);
+  });
+
+  it('admits clip-only Compositing on Canvas containers and bounds local rectangles', () => {
+    const parse = (node: object, space = 'canvas-2d') =>
+      stageDataSchema.safeParse({ kind: 'stage', space, nodes: [{ id: 'node', ...node }] }).success;
+    const clip = { x: 0, y: 0, width: 100, height: 50 };
+    const identity = [...identityColorMatrix];
+    const graded = identity.map((value, index) => (index === 4 ? 0.25 : value));
+    expect(parse({ compositing: { clip } })).toBe(true);
+    expect(parse({ compositing: { clip, blendMode: 'normal', colorMatrix: identity } })).toBe(true);
+    expect(parse({ compositing: {} })).toBe(false);
+    expect(parse({ compositing: { clip, blendMode: 'add' } })).toBe(false);
+    expect(parse({ compositing: { clip, colorMatrix: graded } })).toBe(false);
+    expect(parse({ flatten: true, compositing: { clip, colorMatrix: graded } })).toBe(true);
+    expect(parse({ visualColor: '#ffffff', compositing: { clip } }, 'world-3d')).toBe(false);
+    expect(
+      parse({ visualColor: '#ffffff', compositing: { colorMatrix: graded } }, 'world-3d'),
+    ).toBe(true);
+    expect(parse({ visualColor: '#fff', compositing: { colorMatrix: graded.slice(1) } })).toBe(
+      false,
+    );
+
+    const edge = maximumLocalEdge;
+    const rectangles: [object, boolean][] = [
+      [{ x: -edge, y: -edge, width: 2 * edge, height: 2 * edge }, true],
+      [{ x: edge - 1, y: 0, width: 2, height: 1 }, false],
+      [{ x: 0, y: -edge - 1, width: 2, height: 1 }, false],
+      [{ x: 0, y: 0, width: 0, height: 1 }, false],
+    ];
+    for (const [rect, valid] of rectangles) {
+      expect(parse({ compositing: { clip: rect } })).toBe(valid);
+      expect(parse({ flatten: true, flattenBounds: rect })).toBe(valid);
+    }
+    expect(parse({ flattenBounds: clip })).toBe(false);
   });
 
   it('groups valid + Add Attachment options contextually into Common and Advanced', () => {

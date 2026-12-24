@@ -49,6 +49,10 @@ inline constexpr std::array<BlendModeRule, 4> blend_modes{{
     {"multiply", BlendMode::multiply, true},
 }};
 inline constexpr BlendMode default_blend_mode = BlendMode::normal;
+// Farthest edge of a node-local clip or group rectangle that keeps subpixel precision.
+inline constexpr float maximum_local_edge = 1048576.0f;
+inline constexpr bool canvas_allows_child_clip = true;
+inline constexpr bool world_allows_child_clip = false;
 inline constexpr bool blend_mode_requires_transparent_mesh(BlendMode mode) noexcept
 {
     return blend_modes[static_cast<unsigned>(mode)].requires_transparent_mesh;

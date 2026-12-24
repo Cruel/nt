@@ -488,6 +488,13 @@
             "stage": "fragment"
           },
           {
+            "name": "u_colorGrade",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.colorGrade",
+            "arraySize": 6,
+            "stage": "fragment"
+          },
+          {
             "name": "u_cameraWorldPos",
             "physicalType": "vec4",
             "semantic": "engine.world3d.cameraWorldPos",
@@ -1399,6 +1406,7 @@
           "u_uvTransform": "optional",
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
+          "u_colorGrade": "optional",
           "u_cameraWorldPos": "disabled",
           "u_hemiSky": "disabled",
           "u_hemiGround": "disabled",
@@ -1472,6 +1480,7 @@
           "u_uvTransform": "optional",
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
+          "u_colorGrade": "optional",
           "u_cameraWorldPos": "optional",
           "u_hemiSky": "optional",
           "u_hemiGround": "optional",
@@ -1554,6 +1563,7 @@
           "u_uvTransform": "optional",
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
+          "u_colorGrade": "optional",
           "u_cameraWorldPos": "optional",
           "u_hemiSky": "optional",
           "u_hemiGround": "optional",
@@ -1663,6 +1673,7 @@
           "u_uvTransform": "optional",
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
+          "u_colorGrade": "optional",
           "u_cameraWorldPos": "optional",
           "u_hemiSky": "optional",
           "u_hemiGround": "optional",

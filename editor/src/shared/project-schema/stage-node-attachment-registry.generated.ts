@@ -255,6 +255,10 @@ export const stageNodeAttachmentRegistry = [
     autoPairRequires: [],
     billboard: true,
     commonContexts: ['empty', 'drawable', 'composition'],
+    childClip: {
+      spaces: ['canvas-2d'],
+    },
+    maximumLocalEdge: 1048576,
     blendModes: {
       default: 'normal',
       values: ['normal', 'add', 'screen', 'multiply'],

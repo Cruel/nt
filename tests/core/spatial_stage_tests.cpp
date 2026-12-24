@@ -3624,6 +3624,273 @@ TEST_CASE("Canvas group flatten survives Composition mounting and shares resourc
     CHECK_FALSE(validate_stage_node(group));
 }
 
+namespace {
+Visual filled(Rect bounds)
+{
+    return Visual{.source = std::nullopt, .color = Color{1, 1, 1, 1}, .bounds = bounds};
+}
+
+StageNode drawn(const char* name, Rect bounds, Transform transform = {})
+{
+    auto result = node(name);
+    result.transform = transform;
+    result.attachments.emplace_back(filled(bounds));
+    return result;
+}
+
+StageNode clipped(const char* name, Rect clip, std::vector<StageNode> children)
+{
+    auto result = node(name);
+    result.attachments.emplace_back(Compositing{.clip = clip});
+    result.children = std::move(children);
+    return result;
+}
+
+Transform turned(float degrees, Vec3 position = {})
+{
+    return {.position = position, .rotation = euler_yxz_degrees({0, 0, degrees})};
+}
+
+struct CanvasFixture {
+    StageOccurrences occurrences;
+    StageMountKey stage = mount(shell(), "main", "canvas").key;
+
+    std::string admit(std::vector<StageNode> nodes)
+    {
+        auto camera = node("camera");
+        camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+        nodes.insert(nodes.begin(), std::move(camera));
+        SpatialDefinitions source;
+        const auto stage_id = id<StageId>("canvas");
+        source.stages.emplace(stage_id, Stage{stage_id,
+                                              StageSpace::Canvas2D,
+                                              std::move(nodes),
+                                              {{address({"camera"}), ViewportOutput{}}}});
+        const auto mounted = mount(shell(), "main", "canvas");
+        const auto result = occurrences.recompose(source, {mounted});
+        return result ? std::string{} : result.error().front().code;
+    }
+    StageNodeKey key(const char* name) const { return {stage, address({name})}; }
+    CanvasStageOutputFrame frame() const
+    {
+        const auto& snapshot = occurrences.snapshot();
+        auto result = evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                             {0, 0, 100, 100}, snapshot.desired);
+        REQUIRE(result);
+        return std::move(result).value();
+    }
+    std::string move(const char* name, TransformOverride change)
+    {
+        const auto result = occurrences.bind_desired({{key(name), change}});
+        return result ? std::string{} : result.error().front().code;
+    }
+};
+} // namespace
+
+TEST_CASE("Child clips and group bounds validate their rectangle and Color Matrix",
+          "[spatial][compositing]")
+{
+    const auto code = [](const StageNode& value, StageSpace space = StageSpace::Canvas2D) {
+        const auto result = validate_stage_node(value, space);
+        return result ? std::string{} : result.error().front().code;
+    };
+    const float infinite = std::numeric_limits<float>::infinity();
+    const auto clip = [&](Rect rect) { return code(clipped("clip", rect, {})); };
+    const auto bounds = [&](Rect rect) {
+        auto group = node("group");
+        group.flatten = true;
+        group.flatten_bounds = rect;
+        return code(group);
+    };
+    CHECK(clip({-1048576, -1048576, 2097152, 2097152}).empty());
+    CHECK(bounds({-1048576, -1048576, 2097152, 2097152}).empty());
+    for (const Rect rect :
+         {Rect{0, 0, 0, 10}, Rect{0, 0, 10, -1}, Rect{infinite, 0, 10, 10},
+          Rect{0, 0, infinite, 10}, Rect{1048570, 0, 10, 10}, Rect{0, -1048577, 10, 10}}) {
+        CAPTURE(rect.x, rect.y, rect.width, rect.height);
+        CHECK(clip(rect) == "spatial.invalid_child_clip");
+        CHECK(bounds(rect) == "spatial.invalid_flatten_bounds");
+    }
+    auto ordinary = node("ordinary");
+    ordinary.flatten_bounds = Rect{0, 0, 10, 10};
+    CHECK(code(ordinary) == "spatial.invalid_flatten_bounds");
+    CHECK(code(clipped("clip", {0, 0, 10, 10}, {}), StageSpace::World3D) ==
+          "spatial.invalid_child_clip");
+
+    // A clip alone needs no drawable; an output effect next to it does.
+    auto graded = clipped("clip", {0, 0, 10, 10}, {});
+    auto& compositing = std::get<Compositing>(graded.attachments.front());
+    compositing.color_matrix = identity_color_matrix;
+    CHECK(code(graded).empty());
+    compositing.color_matrix->at(4) = .5f;
+    CHECK(code(graded) == "spatial.attachment_conflict");
+    graded.attachments.emplace_back(filled({0, 0, 10, 10}));
+    CHECK(code(graded).empty());
+    std::get<Compositing>(graded.attachments.front()).color_matrix->at(4) = infinite;
+    CHECK(code(graded) == "spatial.invalid_color_matrix");
+}
+
+TEST_CASE("Child clips intersect along ancestors and never touch the owner or its input",
+          "[spatial][compositing]")
+{
+    auto inner = clipped("inner", {20, 20, 60, 60}, {drawn("leaf", {0, 0, 100, 100})});
+    inner.transform.position = {10, 0, 0};
+    inner.attachments.emplace_back(filled({0, 0, 100, 100}));
+    inner.children.front().attachments.emplace_back(
+        InputRegion{.id = id<InputRegionId>("region"), .shape = Rect{0, 0, 100, 100}});
+    auto outer = clipped("outer", {0, 0, 50, 90}, {inner});
+    outer.attachments.emplace_back(filled({0, 0, 100, 100}));
+    CanvasFixture fixture;
+    REQUIRE(fixture.admit({outer}).empty());
+    const auto frame = fixture.frame();
+    REQUIRE(frame.sprites.size() == 3);
+    CHECK_FALSE(frame.sprites[0].clip);
+    CHECK(frame.sprites[1].clip == Rect{0, 0, 50, 90});
+    CHECK(frame.sprites[2].clip == Rect{30, 20, 20, 60});
+    // Clipping is visual only: input keeps the authored region.
+    REQUIRE(frame.regions.size() == 1);
+    CHECK(std::get<Rect>(frame.regions.front().region.shape) == Rect{0, 0, 100, 100});
+    const auto pick = [&](Vec2 point) {
+        return pick_canvas_output(frame, point, [](auto, const auto&, auto) { return 1.f; })
+            .has_value();
+    };
+    CHECK(pick({40, 40}));
+    CHECK(pick({95, 95}));
+
+    // Disjoint ancestors leave an empty clip rather than an unclipped draw.
+    CanvasFixture disjoint;
+    REQUIRE(disjoint
+                .admit({clipped(
+                    "outer", {0, 0, 10, 10},
+                    {clipped("inner", {50, 50, 10, 10}, {drawn("leaf", {0, 0, 100, 100})})})})
+                .empty());
+    const auto empty = disjoint.frame();
+    REQUIRE(empty.sprites.size() == 1);
+    REQUIRE(empty.sprites.front().clip);
+    CHECK((empty.sprites.front().clip->width == 0 || empty.sprites.front().clip->height == 0));
+}
+
+TEST_CASE("A turned child clip needs an isolated group and never widens", "[spatial][compositing]")
+{
+    const std::vector leaf{drawn("leaf", {0, 0, 100, 100})};
+    const auto clip = [&](Transform transform) {
+        auto result = clipped("clip", {0, 0, 40, 20}, leaf);
+        result.transform = transform;
+        return result;
+    };
+    const auto isolated = [](StageNode value) {
+        value.flatten = true;
+        value.flatten_bounds = Rect{0, 0, 100, 100};
+        return value;
+    };
+    CanvasFixture fixture;
+    CHECK(fixture.admit({clip(turned(30))}) == "spatial.clip_requires_isolation");
+    CHECK(fixture.admit({isolated(clip(turned(30)))}).empty());
+    CHECK(fixture.frame().sprites.front().clip == Rect{0, 0, 40, 20});
+
+    auto turned_parent = node("parent");
+    turned_parent.transform = turned(30);
+    turned_parent.children = {clip({})};
+    CHECK(fixture.admit({turned_parent}) == "spatial.clip_requires_isolation");
+    CHECK(fixture.admit({isolated(turned_parent)}).empty());
+    // A flattened group without bounds draws in target coordinates and cannot isolate.
+    auto plain = turned_parent;
+    plain.flatten = true;
+    CHECK(fixture.admit({plain}) == "spatial.clip_requires_isolation");
+
+    // Shear: a quarter-unequal scale above a turned node.
+    auto sheared = node("parent");
+    sheared.transform.scale = {3, 1, 1};
+    sheared.children = {clip(turned(45))};
+    CHECK(fixture.admit({sheared}) == "spatial.clip_requires_isolation");
+
+    CHECK(fixture.admit({clip(turned(90, {50, 0, 0}))}).empty());
+    const auto quarter = fixture.frame().sprites.front().clip;
+    REQUIRE(quarter);
+    CHECK(quarter->x == Approx(30));
+    CHECK(quarter->y == Approx(0).margin(.001));
+    CHECK(quarter->width == Approx(20));
+    CHECK(quarter->height == Approx(40));
+
+    // Motion that would turn an unisolated clip is refused before it can play.
+    const auto animated = [&](StageNode value, MotionProperty property, MotionValue from,
+                              MotionValue to) {
+        value.ambient_motion =
+            MotionTrack{id<MotionTrackId>("sway"),
+                        1000,
+                        {1000, MotionKeyframes{{{}, property, {}}, {{0, from}, {1000, to}}}}};
+        return value;
+    };
+    const auto swaying =
+        animated(clip({}), MotionProperty::Rotation, Quaternion{}, euler_yxz_degrees({0, 0, 20}));
+    CHECK(fixture.admit({swaying}) == "spatial.clip_requires_isolation");
+    CHECK(fixture.admit({isolated(swaying)}).empty());
+    CHECK(fixture.admit({animated(clip({}), MotionProperty::Position, Vec3{}, Vec3{9, 0, 0})})
+              .empty());
+
+    // A later incompatible write is refused as a whole and leaves the stage as it was.
+    REQUIRE(fixture.admit({clip({})}).empty());
+    REQUIRE(fixture.move("clip", {.position = Vec3{5, 0, 0}}).empty());
+    const auto before = fixture.occurrences.snapshot().desired;
+    for (const char* name : {"clip", "camera"})
+        CHECK(fixture.move(name, {.rotation = euler_yxz_degrees({0, 0, 10})}) ==
+              "spatial.clip_requires_isolation");
+    CHECK(fixture.occurrences.snapshot().desired == before);
+    CHECK(fixture.frame().sprites.front().clip == Rect{5, 0, 40, 20});
+    CHECK(fixture.occurrences.snapshot().stages.size() == 1);
+    REQUIRE(fixture.admit({isolated(clip({}))}).empty());
+    CHECK(fixture.move("camera", {.rotation = euler_yxz_degrees({0, 0, 10})}).empty());
+}
+
+TEST_CASE("Explicit group bounds keep one local frame under camera and node motion",
+          "[spatial][compositing]")
+{
+    auto group = node("group");
+    group.transform = turned(30, {40, 40, 0});
+    group.flatten = true;
+    group.flatten_bounds = Rect{-20, -10, 40, 20};
+    group.children = {drawn("leaf", {-60, -60, 120, 120})};
+    CanvasFixture fixture;
+    REQUIRE(fixture.admit({group}).empty());
+    const auto local = [&] {
+        const auto frame = fixture.frame();
+        const auto& state = frame.groups.at(
+            frame.sprites.front().node ==
+                    fixture.occurrences.snapshot().stages.front().nodes.back().occurrence
+                ? *fixture.occurrences.snapshot().stages.front().nodes.back().parent
+                : frame.sprites.front().node);
+        REQUIRE(state.bounds == Rect{-20, -10, 40, 20});
+        REQUIRE(state.frame_inverse);
+        const auto& corner = frame.sprites.front().corners[0];
+        return transform_point(*state.frame_inverse, {corner.x, corner.y, 0});
+    };
+    const auto check = [&] {
+        const auto point = local();
+        CHECK(point.x == Approx(-60).margin(.01));
+        CHECK(point.y == Approx(-60).margin(.01));
+    };
+    check();
+    REQUIRE(fixture.move("camera", {.position = Vec3{500, -30, 0}}).empty());
+    check();
+    REQUIRE(fixture.occurrences.bind_desired({{fixture.key("camera"), {.position = Vec3{7, 3, 0}}},
+                                              {fixture.key("group"), {.scale = Vec3{3, .5f, 1}}}}));
+    check();
+
+    // Finite numbers can still overflow once projected.
+    auto huge = group;
+    huge.transform = {.scale = {1e38f, 1e38f, 1}};
+    huge.flatten_bounds = Rect{0, 0, 1000000, 1000000};
+    const auto admitted = fixture.admit({huge});
+    if (admitted.empty()) {
+        const auto& snapshot = fixture.occurrences.snapshot();
+        const auto result = evaluate_canvas_output(
+            snapshot.stages.front(), snapshot.outputs.front(), {0, 0, 100, 100}, snapshot.desired);
+        CHECK_FALSE(result);
+    } else {
+        CHECK_FALSE(admitted.empty());
+    }
+}
+
 TEST_CASE("Compositing targets drawables and completed groups with a sparse Blend Mode",
           "[spatial][blend-mode]")
 {

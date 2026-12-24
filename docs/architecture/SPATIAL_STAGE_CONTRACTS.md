@@ -127,10 +127,25 @@ Shading and material rules are in [ADR 0015](../adr/0015-world3d-lighting-materi
 A Canvas Node with `flatten` draws its children into one image. It may add one Material for the whole
 group. World Nodes cannot flatten.
 
+Without `flattenBounds`, the group draws in Stage output coordinates, so its image covers the output.
+`flattenBounds` gives the group its own frame instead:
+
+- The rectangle is in the Node's local space, needs a positive size, and keeps its edges within
+  ±1,048,576. Content outside it is cut off.
+- The image, its UVs and the Material's paint size come from that rectangle alone. Moving the camera or
+  Node, or drawing partly off screen, does not change them.
+- The Inspector can set it once from the bounds of the current children. Nothing refits it later.
+- Input Regions ignore it.
+
 ## Compositing
 
-`compositing.blendMode` sets how a drawable combines with what is already drawn: `normal` (default),
-`add`, `screen` or `multiply`. It never changes the Material.
+`compositing` changes how a finished drawable reaches the screen, never its Material. The color matrix
+applies first, then opacity, then the Blend Mode.
+
+### Blend Mode
+
+`blendMode` sets how a drawable combines with what is already drawn: `normal` (default), `add`, `screen`
+or `multiply`.
 
 - Targets are Canvas and World Visuals, Meshes, and flattened Canvas groups. On a flattened Node it
   applies once, to the finished group; put a drawable in a child Node to blend it inside. Stage Text
@@ -142,8 +157,38 @@ group. World Nodes cannot flatten.
 - Colors combine as drawn (display-referred SDR, premultiplied), with no gamma conversion.
 - An absent, empty or `normal` value does not change the Save Contract.
 
-Eligibility and the mode list come from `engine/contracts/stage-node-attachments.json`. Masks, blur,
-grading and deformation are planned in
+### Child clip
+
+`clip` is a Node-local rectangle, with the same limits as `flattenBounds`, that cuts the drawing of the
+Node's descendants. Canvas only.
+
+- It works on any Canvas Node, including an empty container. The Node's own drawable stays whole. The
+  other Compositing fields still need a drawable or a flattened group.
+- Clips of all ancestors intersect. Input Regions and other gameplay geometry are never clipped.
+- A clip is a pixel rectangle, so it must stay aligned with the axes of its frame; quarter turns are
+  fine. To turn or shear a clip, set `flatten` and `flattenBounds` on that Node or one above it.
+- A pose, Motion Track, Reactive Driver, transition or later write that could turn an unisolated clip is
+  refused with `spatial.clip_requires_isolation`, and the Stage keeps its previous state. The clip is
+  never widened to a bounding box.
+
+### Color matrix
+
+`colorMatrix` holds 20 numbers: rows R, G, B, A over `(r, g, b, a, 1)`. The Inspector's brightness,
+contrast, saturation, hue and tint controls only calculate this matrix; it is all that is stored.
+
+- It works on straight display-referred SDR color and clamps every channel to 0–1. Fully transparent
+  pixels stay empty.
+- Targets are the Blend Mode targets. A flattened group is graded once, after its children.
+- Drawable opacity, including the alpha of a flat color, applies after the matrix. Opaque and masked
+  World draws keep their alpha.
+- Direct drawables need no extra surface.
+- A custom fragment shader cannot be graded, on a drawable or as the group's Material
+  (`spatial.color_matrix_custom_fragment`). On Canvas a custom vertex or varying stage counts too. Grade
+  a flattened parent instead.
+- The identity matrix does nothing and does not change the Save Contract.
+
+Eligibility and the mode list come from `engine/contracts/stage-node-attachments.json`. Masks, blur
+and deformation are planned in
 [Compositing and grid deformation](../rendering/plans/COMPOSITING_AND_GRID_DEFORMATION.md).
 
 ## Grid mesh

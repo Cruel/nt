@@ -3,6 +3,7 @@
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "noveltea/core/session_random.hpp"
 #include "noveltea/core/spatial_region_coverage.hpp"
+#include "canvas_frames.hpp"
 #include "spatial_region_coverage_internal.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/stage_motion.hpp"
@@ -1031,6 +1032,7 @@ private:
                                         node.visible,
                                         node.canvas_bounds,
                                         node.flatten,
+                                        node.flatten_bounds,
                                         node.grid_mesh,
                                         node.flatten_material,
                                         node.ambient_motion,
@@ -1270,8 +1272,9 @@ prepare_stage_transient_subtree(const SpatialDefinitions& definitions, const Mou
             {StageNodeKey{stage.key, entry.address}, entry.authored, *occurrence,
              entry.parent_index ? subtree.nodes[*entry.parent_index].occurrence : parent,
              node.transform, node.canvas, node.attachments, node.visible, node.canvas_bounds,
-             node.flatten, node.grid_mesh, node.flatten_material, node.ambient_motion,
-             node.composition, entry.mount_inputs, node.motion, node.reactive_drivers});
+             node.flatten, node.flatten_bounds, node.grid_mesh, node.flatten_material,
+             node.ambient_motion, node.composition, entry.mount_inputs, node.motion,
+             node.reactive_drivers});
         subtree.nodes.back().transient = true;
         if (const auto* composition = std::get_if<CompositionId>(&entry.authored.record))
             if (const auto found = definitions.compositions.find(*composition);
@@ -1527,12 +1530,36 @@ sample_drop_surface(const DropSurface& surface, const Mat4& stage_from_node,
     return Result<SampledDropPlacement, Diagnostics>::success(placement);
 }
 
+static bool valid_local_rectangle(Rect rect)
+{
+    constexpr double limit = stage_node_registry::maximum_local_edge;
+    return valid_rectangle(rect) && rect.x >= -limit && rect.y >= -limit &&
+           static_cast<double>(rect.x) + rect.width <= limit &&
+           static_cast<double>(rect.y) + rect.height <= limit;
+}
+
 StageBlendMode stage_blend_mode(std::span<const StageAttachment> attachments) noexcept
 {
     for (const auto& attachment : attachments)
         if (const auto* compositing = std::get_if<Compositing>(&attachment))
             return compositing->blend_mode;
     return stage_node_registry::default_blend_mode;
+}
+
+const Compositing* stage_compositing(std::span<const StageAttachment> attachments) noexcept
+{
+    for (const auto& attachment : attachments)
+        if (const auto* compositing = std::get_if<Compositing>(&attachment))
+            return compositing;
+    return nullptr;
+}
+
+std::optional<ColorMatrix> stage_color_matrix(std::span<const StageAttachment> attachments) noexcept
+{
+    const auto* compositing = stage_compositing(attachments);
+    return compositing && compositing->color_matrix != identity_color_matrix
+               ? compositing->color_matrix
+               : std::nullopt;
 }
 
 Result<void, Diagnostics> validate_stage_node(const StageNode& node,
@@ -1549,6 +1576,10 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
         return fail<void>("spatial.invalid_reactive_driver", "Invalid Reactive Driver list");
     if (node.canvas_bounds && !valid_rectangle(*node.canvas_bounds))
         return fail<void>("spatial.invalid_canvas_bounds", "Invalid Stage Node canvas bounds");
+    if (node.flatten_bounds && (!node.flatten || !valid_local_rectangle(*node.flatten_bounds)))
+        return fail<void>("spatial.invalid_flatten_bounds",
+                          "Flatten bounds require a flattened group and a positive rectangle "
+                          "within the local coordinate range");
     const bool canvas = space == StageSpace::Canvas2D;
     if ((node.flatten && space == StageSpace::World3D) || (!node.flatten && node.flatten_material))
         return fail<void>("spatial.invalid_flatten", "Flatten is a Canvas-only group operation");
@@ -1609,8 +1640,23 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 return fail<void>("spatial.invalid_light",
                                   "Duplicate, invalid, or cross-space Light");
             light_seen = true;
-        } else if (std::holds_alternative<Compositing>(attachment)) {
-            add_count(A::compositing);
+        } else if (const auto* compositing = std::get_if<Compositing>(&attachment)) {
+            if (compositing->clip &&
+                (!valid_local_rectangle(*compositing->clip) ||
+                 (space && !(*space == StageSpace::Canvas2D ? registry::canvas_allows_child_clip
+                                                            : registry::world_allows_child_clip))))
+                return fail<void>("spatial.invalid_child_clip",
+                                  "A child clip requires a Canvas Stage and a positive rectangle "
+                                  "within the local coordinate range");
+            if (compositing->color_matrix &&
+                !std::ranges::all_of(*compositing->color_matrix,
+                                     [](float value) { return std::isfinite(value); }))
+                return fail<void>("spatial.invalid_color_matrix",
+                                  "Color Matrix requires finite values");
+            // A clip alone needs no drawable. Output effects always do.
+            if (!compositing->clip || compositing->blend_mode != registry::default_blend_mode ||
+                stage_color_matrix(node.attachments))
+                add_count(A::compositing);
         } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
             add_count(A::inputRegions);
             rectangular_regions &= std::holds_alternative<Rect>(region->shape) &&
@@ -2703,11 +2749,12 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
             const auto& node = entry.effective();
             keys.emplace(key, *occurrence);
             indices.emplace(*occurrence, std::pair{stage_index, mounted.nodes.size()});
-            mounted.nodes.push_back(
-                {key, entry.authored, *occurrence, parent, node.transform, node.canvas,
-                 node.attachments, node.visible, node.canvas_bounds, node.flatten, node.grid_mesh,
-                 node.flatten_material, node.ambient_motion, node.composition, entry.mount_inputs,
-                 node.motion, node.reactive_drivers, node.authoring_layout_placeholder});
+            mounted.nodes.push_back({key, entry.authored, *occurrence, parent, node.transform,
+                                     node.canvas, node.attachments, node.visible,
+                                     node.canvas_bounds, node.flatten, node.flatten_bounds,
+                                     node.grid_mesh, node.flatten_material, node.ambient_motion,
+                                     node.composition, entry.mount_inputs, node.motion,
+                                     node.reactive_drivers, node.authoring_layout_placeholder});
             mounted.nodes.back().room_authoring_target = node.room_authoring_target;
             mounted.nodes.back().anchor = node.anchor;
             mounted.nodes.back().room_authoring_placement = node.room_authoring_placement;
@@ -2746,6 +2793,9 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                 "composition.invalid_desired_target",
                 "Desired Composition inputs reference an unmounted Stage Node");
     }
+    for (const auto& stage : next.stages)
+        if (auto valid = validate_canvas_clip_motion(next, stage); !valid)
+            return Result<StageOccurrences, Diagnostics>::failure(std::move(valid).error());
     StageOccurrences candidate;
     candidate.m_snapshot = std::move(next);
     candidate.m_keys = std::move(keys);
@@ -2800,6 +2850,7 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_direct_transform
                                  .visible = node->visible,
                                  .canvas_bounds = node->canvas_bounds,
                                  .flatten = node->flatten,
+                                 .flatten_bounds = node->flatten_bounds,
                                  .grid_mesh = node->grid_mesh,
                                  .flatten_material = node->flatten_material,
                                  .ambient_motion = node->ambient_motion,
@@ -2904,6 +2955,10 @@ StageOccurrences::bind_desired(const StageDesiredState& desired)
         if (!evaluated)
             return Result<std::vector<StageNodeKey>, Diagnostics>::failure(
                 std::move(evaluated).error());
+        auto aligned = validate_canvas_clip_alignment(stage, m_snapshot.outputs, evaluated.value());
+        if (!aligned)
+            return Result<std::vector<StageNodeKey>, Diagnostics>::failure(
+                std::move(aligned).error());
     }
     m_snapshot.desired = std::move(mounted);
     return Result<std::vector<StageNodeKey>, Diagnostics>::success(std::move(missing));
@@ -3034,6 +3089,11 @@ StageOccurrences::bind_desired_motion(const StageMotionState& desired_motion)
                                                              bound->track.kind, *track);
                 if (!targets)
                     return Result<std::vector<StageNodeKey>, Diagnostics>::failure(targets.error());
+                auto aligned =
+                    validate_canvas_clip_track(*stage, node->occurrence, bound->track.kind, *track);
+                if (!aligned)
+                    return Result<std::vector<StageNodeKey>, Diagnostics>::failure(
+                        std::move(aligned).error());
             }
         }
         mounted.emplace(key, value);
@@ -3802,6 +3862,25 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     auto sorted = stage_draw_order(stage.space, ordering);
     if (!sorted)
         return Result<CanvasStageOutputFrame, Diagnostics>::failure(std::move(sorted).error());
+    std::vector<std::optional<Rect>> clips;
+    if (uses_canvas_frames(stage)) {
+        std::vector<Mat4> projected;
+        projected.reserve(stage.nodes.size());
+        for (std::size_t i = 0; i < stage.nodes.size(); ++i) {
+            const auto& placement = stage.nodes[i].canvas;
+            const auto view = canvas_view_matrix(*projection, camera_world, target_viewport,
+                                                 placement.zpos, placement.zzoom);
+            if (!view)
+                return fail<CanvasStageOutputFrame>("spatial.invalid_parallax",
+                                                    "Canvas node has invalid parallax depth");
+            projected.push_back(multiply(*view, evaluated.value()[i].transform.world));
+        }
+        auto resolved = resolve_canvas_frames(stage, projected, frame.groups);
+        if (!resolved)
+            return Result<CanvasStageOutputFrame, Diagnostics>::failure(
+                std::move(resolved).error());
+        clips = std::move(resolved).value();
+    }
     std::vector<std::vector<CanvasInputTarget>> input_by_node;
     for (const auto index : sorted.value()) {
         const auto& node = stage.nodes[index];
@@ -3832,8 +3911,12 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                       point(b.x + b.width, b.y + b.height), point(b.x, b.y + b.height)},
                      node.canvas,
                      projected});
-                if (!node.flatten)
+                if (!node.flatten) {
                     frame.sprites.back().blend_mode = stage_blend_mode(node.attachments);
+                    frame.sprites.back().color_matrix = stage_color_matrix(node.attachments);
+                }
+                if (!clips.empty())
+                    frame.sprites.back().clip = clips[index];
                 // On a flattened Node the grid belongs to the group result.
                 if (!node.flatten)
                     frame.sprites.back().grid_mesh = node.grid_mesh;
@@ -3859,6 +3942,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                      projected,
                      *text});
                 auto& draw = frame.sprites.back();
+                if (!clips.empty())
+                    draw.clip = clips[index];
                 draw.text_culled = outside_canvas(draw.corners, target_viewport);
             } else if (const auto* region = std::get_if<InputRegion>(&attachment);
                        region && admits_input && sampled_region_admission(node, *region, samples)) {
@@ -4093,6 +4178,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             frame.draws.push_back(
                 {node.occurrence, attachment_index, std::move(attachment), *world, shape, blended});
             frame.draws.back().blend_mode = stage_blend_mode(node.attachments);
+            frame.draws.back().color_matrix = stage_color_matrix(node.attachments);
         };
         std::vector<WorldInputTarget> regions;
         for (std::size_t i = 0; i < node.attachments.size(); ++i) {

@@ -90,6 +90,8 @@ NtWorldVertex noveltea_3d_world_vertex(vec3 pos, vec3 normal, vec4 tangent,
     return result;
 }
 #else
+#include "noveltea_color_grade.sc"
+
 uniform vec4 u_uvTransform;
 uniform vec4 u_uvRotation;
 uniform vec4 u_alphaParams;
@@ -108,6 +110,14 @@ vec3 noveltea_3d_display_rgb(vec3 rgb)
                step(vec3_splat(0.0031308), rgb));
 }
 
+// Grades display-referred color after shading. Only Compositing enables it.
+vec4 noveltea_3d_graded(vec3 display_rgb, float alpha)
+{
+    if (u_colorGrade[5].x > 0.5)
+        return noveltea_color_grade(vec4(display_rgb, alpha)) * u_colorGrade[5].z;
+    return vec4(display_rgb * alpha, alpha);
+}
+
 vec4 noveltea_3d_output(vec3 rgb, float alpha)
 {
     // x: opaque=0, mask=1, blend=2; y: cutoff.
@@ -115,7 +125,7 @@ vec4 noveltea_3d_output(vec3 rgb, float alpha)
         discard;
     if (u_alphaParams.x < 2.0)
         alpha = 1.0;
-    return vec4(noveltea_3d_display_rgb(rgb) * alpha, alpha);
+    return noveltea_3d_graded(noveltea_3d_display_rgb(rgb), alpha);
 }
 
 #if !defined(NOVELTEA_3D_UNLIT)

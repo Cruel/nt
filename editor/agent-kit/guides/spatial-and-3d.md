@@ -57,6 +57,14 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   Canvas group with the backdrop without changing its Material. Artistic modes on a Mesh need
   `transparent: true` or a Material with `alphaMode: blend`. On a `flatten` Node it targets the
   finished group. Blend Stage Text by flattening it.
+- `compositing.colorMatrix` (same targets) is 20 numbers: rows R, G, B, A over `(r, g, b, a, 1)`.
+  It cannot grade a Material with a custom fragment shader; put that Node in a `flatten` parent and
+  grade the parent.
+- `compositing.clip: {x, y, width, height}` (`canvas-2d`) cuts the Node's descendants, not the Node or
+  its Input Regions. It works on an empty container. If the clip can rotate, also set
+  `flatten: true` and `flattenBounds`, or validation at load fails.
+- `flattenBounds` gives a `flatten` group a fixed local rectangle, so its image does not depend on the
+  camera. Content outside it is cut off.
 - `gridMesh: {columns, rows}` subdivides one drawable without changing its look: a `canvas-2d`
   Visual, a `flatten` result (which wins when the Node has both), or a `world-3d` `plane` `mesh`.
   Each axis takes 1–255 cells with `(columns + 1) × (rows + 1) ≤ 65535`, so 255 × 255 is invalid.

@@ -211,14 +211,22 @@ void Renderer::draw_world_2d(const QuadBatch& batch, WorldCompositionPass pass, 
     m_geometry->submit_layers(batch, WorldComposition::world_layer_views(pass), opacity, scissor);
 }
 
-void Renderer::draw_world_overlay_2d(const QuadBatch& batch, std::uint16_t view, float opacity)
+QuadClipMap Renderer::overlay_clip_map(bool local_target) const
+{
+    const auto& host = m_presentation.viewport.host_framebuffer_rect;
+    return {{reference_to_ui_raster_scale_x(), reference_to_ui_raster_scale_y()},
+            local_target ? Vec2{} : Vec2{static_cast<float>(host.x), static_cast<float>(host.y)}};
+}
+
+void Renderer::draw_world_overlay_2d(const QuadBatch& batch, std::uint16_t view, bool local_target,
+                                     float opacity)
 {
     if (!m_initialized)
         return;
     m_world_composition->configure_world_overlay(view);
     const auto scissor =
         current_scissor().active ? std::optional{current_ui_raster_scissor()} : std::nullopt;
-    m_geometry->submit_ui_batch(batch, view, opacity, scissor);
+    m_geometry->submit_ui_batch(batch, view, opacity, scissor, overlay_clip_map(local_target));
 }
 
 void Renderer::draw_stage_canvas(const QuadBatch& batch, Rect viewport, WorldCompositionPass pass,
@@ -226,13 +234,13 @@ void Renderer::draw_stage_canvas(const QuadBatch& batch, Rect viewport, WorldCom
 {
     if (!m_initialized || !m_geometry->ready())
         return;
-    const auto [view, scissor] = m_world_composition->canvas_placement(viewport, pass);
+    const auto [view, scissor, map] = m_world_composition->canvas_placement(viewport, pass);
     if (scissor.empty())
         return;
     opacity = std::clamp(opacity, 0.0f, 1.0f);
     // Deliberately use one sequential view for all planes and viewport outputs.
     // Separate background/content views would reorder overlapping Stage outputs.
-    m_geometry->submit_screen_batch(batch, view, opacity, scissor);
+    m_geometry->submit_screen_batch(batch, view, opacity, scissor, map);
 }
 
 core::Result<std::vector<RetainedDirectCanvasBatchLease>, core::Diagnostics>
@@ -271,17 +279,19 @@ void Renderer::set_direct_canvas_next_budget(std::size_t quads, std::size_t text
 void Renderer::draw_direct_canvas(const PreparedDirectCanvasBatch& batch, Rect viewport,
                                   WorldCompositionPass pass)
 {
-    const auto [view, clip] = m_world_composition->canvas_placement(viewport, pass);
+    const auto [view, clip, map] = m_world_composition->canvas_placement(viewport, pass);
     if (!clip.empty())
-        m_geometry->submit_direct_canvas(batch, view, clip);
+        m_geometry->submit_direct_canvas(batch, view, clip, map);
 }
 
-void Renderer::draw_direct_world_overlay(const PreparedDirectCanvasBatch& batch, std::uint16_t view)
+void Renderer::draw_direct_world_overlay(const PreparedDirectCanvasBatch& batch, std::uint16_t view,
+                                         bool local_target)
 {
     m_world_composition->configure_world_overlay(view);
     m_geometry->submit_direct_canvas(
         batch, view,
-        current_scissor().active ? std::optional{current_ui_raster_scissor()} : std::nullopt);
+        current_scissor().active ? std::optional{current_ui_raster_scissor()} : std::nullopt,
+        overlay_clip_map(local_target));
 }
 
 core::Result<RenderSurfaceLease, core::Diagnostics>
@@ -326,21 +336,21 @@ void Renderer::set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> o
 void Renderer::draw_editor_world_grid(RenderSurface output, Rect viewport,
                                       WorldCompositionPass pass)
 {
-    const auto [view, clip] = m_world_composition->canvas_placement(viewport, pass);
+    const auto [view, clip, map] = m_world_composition->canvas_placement(viewport, pass);
     m_stage_surfaces->draw_editor_world_grid(output, viewport, view, clip);
 }
 
 void Renderer::draw_editor_world_outline(RenderSurface output, Rect viewport,
                                          WorldCompositionPass pass)
 {
-    const auto [view, clip] = m_world_composition->canvas_placement(viewport, pass);
+    const auto [view, clip, map] = m_world_composition->canvas_placement(viewport, pass);
     m_stage_surfaces->draw_editor_world_outline(output, viewport, view, clip);
 }
 
 void Renderer::draw_editor_world_gizmo(RenderSurface output, Rect viewport,
                                        WorldCompositionPass pass)
 {
-    const auto [view, clip] = m_world_composition->canvas_placement(viewport, pass);
+    const auto [view, clip, map] = m_world_composition->canvas_placement(viewport, pass);
     m_stage_surfaces->draw_editor_world_gizmo(output, viewport, view, clip);
 }
 

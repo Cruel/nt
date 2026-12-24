@@ -1,16 +1,22 @@
 import { useTranslation } from 'react-i18next';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
+import { Button } from '@/components/ui/button';
 import {
+  attachmentTargetMissing,
   blendModeAllowed,
+  childClipAllowed,
   defaultStageBlendMode,
   stageBlendModes,
   type StageBlendMode,
 } from '../../../../shared/project-schema/stage-node-attachments';
+import { StageColorMatrixField } from './StageColorMatrixField';
+import { StageRectFields } from './StageRectFields';
 
 type CompositingData = NonNullable<StageNodeData['compositing']>;
 
 export interface StageCompositingInspectorProps {
   node: StageNodeData;
+  space: string | undefined;
   compositing: CompositingData;
   disabled: boolean;
   onCommit: (next: CompositingData) => Promise<boolean>;
@@ -18,12 +24,17 @@ export interface StageCompositingInspectorProps {
 
 export function StageCompositingInspector({
   node,
+  space,
   compositing,
   disabled,
   onCommit,
 }: StageCompositingInspectorProps) {
   const { t } = useTranslation('workspace');
   const restricted = stageBlendModes.some((mode) => !blendModeAllowed(node, mode));
+  // Without a drawable or flattened group only the child clip has an effect.
+  const clipOnly = attachmentTargetMissing('compositing', { ...node, compositing: {} });
+  const outputDisabled = disabled || clipOnly;
+  const { clip } = compositing;
   return (
     <div className="space-y-1.5">
       <label className="flex items-center justify-between gap-2">
@@ -33,7 +44,7 @@ export function StageCompositingInspector({
         <select
           aria-label={t('stageInspector.compositing.blendMode')}
           value={compositing.blendMode ?? defaultStageBlendMode}
-          disabled={disabled}
+          disabled={outputDisabled}
           onChange={(event) => {
             const blendMode = event.currentTarget.value as StageBlendMode;
             const { blendMode: _old, ...rest } = compositing;
@@ -52,6 +63,66 @@ export function StageCompositingInspector({
         <p className="text-[11px] text-muted-foreground">
           {t('stageInspector.compositing.requiresTransparentMesh')}
         </p>
+      ) : null}
+      {clipOnly ? (
+        <p className="text-[11px] text-muted-foreground">
+          {t('stageInspector.compositing.requiresTarget')}
+        </p>
+      ) : (
+        <StageColorMatrixField
+          value={compositing.colorMatrix}
+          disabled={outputDisabled}
+          onCommit={(colorMatrix) => {
+            const { colorMatrix: _old, ...rest } = compositing;
+            return onCommit(colorMatrix ? { ...rest, colorMatrix } : rest);
+          }}
+        />
+      )}
+      {childClipAllowed(space) || clip ? (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-muted-foreground">
+              {t('stageInspector.compositing.clip')}
+            </span>
+            {clip && clipOnly ? null : (
+              <Button
+                type="button"
+                size="xs"
+                variant={clip ? 'ghost' : 'outline'}
+                disabled={disabled}
+                onClick={() => {
+                  const { clip: _old, ...rest } = compositing;
+                  void onCommit(
+                    clip
+                      ? rest
+                      : {
+                          ...rest,
+                          clip: node.flattenBounds ??
+                            node.bounds ?? { x: 0, y: 0, width: 100, height: 100 },
+                        },
+                  );
+                }}
+              >
+                {clip
+                  ? t('stageInspector.layering2d.clear')
+                  : t('stageInspector.compositing.addClip')}
+              </Button>
+            )}
+          </div>
+          {clip ? (
+            <>
+              <StageRectFields
+                name={t('stageInspector.compositing.clip')}
+                value={clip}
+                disabled={disabled}
+                onCommit={(next) => onCommit({ ...compositing, clip: next })}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                {t('stageInspector.compositing.clipHint')}
+              </p>
+            </>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

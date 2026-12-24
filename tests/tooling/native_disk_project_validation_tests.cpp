@@ -526,6 +526,111 @@ TEST_CASE("native project validation rejects unknown Controller action literals"
     CHECK(declared["valid"] == true);
 }
 
+TEST_CASE("Group bounds, child clips and Color Matrices enter the Save Contract sparsely",
+          "[blend-mode][compositing]")
+{
+    const auto contract = [](std::string_view fields) {
+        auto document =
+            noveltea::core::json_access::parse(
+                read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                     "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"))
+                .value();
+        document["stages"].push_back(
+            noveltea::core::json_access::parse(
+                R"({"id":"canvas","space":"canvas-2d","nodes":[{"id":"group","flatten":true)" +
+                std::string(fields) + "}]}")
+                .value());
+        return noveltea::cli::compiled_project_save_contract(document);
+    };
+    const std::string rect = R"({"x":0,"y":0,"width":10,"height":10})";
+    const std::string identity = "[1,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,1,0]";
+    const std::string graded = "[1,0,0,0,0.25,0,1,0,0,0,0,0,1,0,0,0,0,0,1,0]";
+    // Shared oracle with compiled-project-wire.test.ts.
+    const std::string baseline = "sc2:d0d5caf125eb7ba38d7306e19ead163f";
+    const auto clipped = contract(R"(,"compositing":{"clip":)" + rect + "}");
+    CHECK(contract("") == baseline);
+    CHECK(contract(R"(,"compositing":{"blendMode":"normal","colorMatrix":)" + identity + "}") ==
+          baseline);
+    CHECK(contract(R"(,"compositing":{"colorMatrix":)" + identity + R"(,"clip":)" + rect + "}") ==
+          clipped);
+    const std::set<std::string> contracts{
+        baseline, clipped, contract(R"(,"compositing":{"colorMatrix":)" + graded + "}"),
+        contract(R"(,"flattenBounds":)" + rect)};
+    CHECK(contracts.size() == 4);
+}
+
+TEST_CASE("native project validation bounds local rectangles and refuses to grade custom shaders",
+          "[stage][compositing]")
+{
+    Copy project(kMinimalProject);
+    std::filesystem::create_directories(project.root / "records/stages");
+    std::filesystem::create_directories(project.root / "records/materials");
+    std::filesystem::create_directories(project.root / "shaders");
+    write(project.root / "shaders/tone.sc",
+          "$input v_texcoord0, v_color0\n#include <bgfx_shader.sh>\n"
+          "SAMPLER2D(s_texColor, 0);\nvoid main() { gl_FragColor = "
+          "texture2D(s_texColor, v_texcoord0) * v_color0; }\n");
+    write(project.root / "records/materials/plain.yaml",
+          "id: plain\nlabel: Plain\ndata:\n  base: {kind: preset, preset: engine-2d}\n");
+    write(project.root / "records/materials/custom.yaml",
+          "id: custom\nlabel: Custom\ndata:\n  base: {kind: preset, preset: engine-2d}\n"
+          "  shader: {fragment: {kind: project, path: shaders/tone.sc}}\n");
+    // Inherits its fragment.
+    write(project.root / "records/materials/derived.yaml",
+          "id: derived\nlabel: Derived\ndata:\n  base: {kind: material, material: custom}\n");
+    const auto validate = [&](std::string_view node, std::string_view space = "canvas-2d") {
+        write(project.root / "records/stages/lantern.yaml",
+              "id: lantern\nlabel: Lantern\ndata:\n  space: " + std::string(space) +
+                  "\n  nodes:\n    - {id: node, " + std::string(node) + "}\n");
+        const auto result = noveltea::core::json_access::dump(
+            disk_validate(project.root, "project-validate",
+                          jsoncons::json::object({{"includeFontCoverageInputs", true},
+                                                  {"compactValidationResponse", true},
+                                                  {"finalizeSourceGenerationProof", true}})));
+        INFO(result);
+        for (const auto* code :
+             {"spatial.color_matrix_custom_fragment", "Local bounds must stay within",
+              "Flatten bounds require a flattened group", "A child clip requires a Canvas Stage",
+              "spatial.attachment_conflict"})
+            if (result.find(code) != std::string::npos)
+                return std::string(code);
+        return result.find("\"valid\":true") != std::string::npos ? std::string("valid") : result;
+    };
+    const std::string matrix = "colorMatrix: [1,0,0,0,0.25,0,1,0,0,0,0,0,1,0,0,0,0,0,1,0]";
+    const std::string rejected = "spatial.color_matrix_custom_fragment";
+    const auto draw = [&](std::string_view material, std::string_view compositing) {
+        return "visualColor: '#ffffff', materialApplication: {material: " + std::string(material) +
+               "}, compositing: {" + std::string(compositing) + "}";
+    };
+    const auto group = [&](std::string_view material) {
+        return "flatten: true, flattenMaterialApplication: {material: " + std::string(material) +
+               "}, compositing: {" + matrix + "}";
+    };
+    CHECK(validate(draw("plain", matrix)) == "valid");
+    CHECK(validate(draw("custom", matrix)) == rejected);
+    CHECK(validate(draw("derived", matrix)) == rejected);
+    CHECK(validate(draw("custom", "colorMatrix: "
+                                  "[1,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,1,0]")) == "valid");
+    CHECK(validate(group("plain")) == "valid");
+    CHECK(validate(group("custom")) == rejected);
+    CHECK(validate("flatten: true, compositing: {" + matrix + "}, children: [{id: child, " +
+                   draw("custom", "") + "}]") == "valid");
+
+    CHECK(validate("compositing: {clip: {x: 0, 'y': 0, width: 10, height: 10}}") == "valid");
+    CHECK(validate("compositing: {clip: {x: 0, 'y': 0, width: 10, height: 10}, blendMode: add}") ==
+          "spatial.attachment_conflict");
+    CHECK(validate("visualColor: '#ffffff', compositing: {clip: {x: 0, 'y': 0, width: 1, height: "
+                   "1}}",
+                   "world-3d") == "A child clip requires a Canvas Stage");
+    CHECK(validate("compositing: {clip: {x: 1048570, 'y': 0, width: 10, height: 10}}") ==
+          "Local bounds must stay within");
+    CHECK(validate("flatten: true, flattenBounds: {x: 0, 'y': -1048577, width: 1, height: 1}") ==
+          "Local bounds must stay within");
+    CHECK(validate("flattenBounds: {x: 0, 'y': 0, width: 1, height: 1}") ==
+          "Flatten bounds require a flattened group");
+    CHECK(validate("flatten: true, flattenBounds: {x: 0, 'y': 0, width: 1, height: 1}") == "valid");
+}
+
 TEST_CASE("native project validation requires a blended Material under an artistic Blend Mode",
           "[stage][blend-mode]")
 {

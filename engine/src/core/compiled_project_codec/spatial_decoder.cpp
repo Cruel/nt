@@ -1779,6 +1779,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "plane",
                          "anchor",
                          "flatten",
+                         "flattenBounds",
                          "gridMesh",
                          "flattenMaterialApplication",
                          "visual",
@@ -1818,7 +1819,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             result.attachments.emplace_back(std::move(*light));
     if (const auto* item = field(value, "compositing")) {
         const auto p = pointer_child(path, "compositing");
-        if (decoder.object(*item, p, {"blendMode"})) {
+        if (decoder.object(*item, p, {"blendMode", "clip", "colorMatrix"})) {
             Compositing compositing;
             if (const auto* mode = field(*item, "blendMode")) {
                 const auto name = decoder.string(*mode, pointer_child(p, "blendMode"), true);
@@ -1830,6 +1831,18 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                 else if (name)
                     decoder.error(k_code_enum, "Unknown Blend Mode.",
                                   pointer_child(p, "blendMode"));
+            }
+            if (const auto* clip = field(*item, "clip"))
+                compositing.clip = rectangle(decoder, *clip, pointer_child(p, "clip"));
+            if (const auto* values = field(*item, "colorMatrix")) {
+                const auto matrix_path = pointer_child(p, "colorMatrix");
+                auto& matrix = compositing.color_matrix.emplace();
+                if (!values->is_array() || values->size() != matrix.size())
+                    decoder.error(k_code_type, "Expected 20 Color Matrix values.", matrix_path);
+                else
+                    for (std::size_t i = 0; i < matrix.size(); ++i)
+                        matrix[i] = number(decoder, values->at(i),
+                                           pointer_child(matrix_path, std::to_string(i)));
             }
             result.attachments.emplace_back(compositing);
         }
@@ -1868,6 +1881,8 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                                   .value_or(PresentationPlane::WorldContent);
     result.anchor = boolean_field(decoder, value, path, "anchor", false);
     result.flatten = boolean_field(decoder, value, path, "flatten", false);
+    if (const auto* item = field(value, "flattenBounds"))
+        result.flatten_bounds = rectangle(decoder, *item, pointer_child(path, "flattenBounds"));
     if (const auto* item = field(value, "gridMesh")) {
         const auto p = pointer_child(path, "gridMesh");
         if (decoder.object(*item, p, {"columns", "rows"})) {

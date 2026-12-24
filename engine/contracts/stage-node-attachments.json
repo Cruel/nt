@@ -387,6 +387,12 @@
         "drawable",
         "composition"
       ],
+      "childClip": {
+        "spaces": [
+          "canvas-2d"
+        ]
+      },
+      "maximumLocalEdge": 1048576,
       "blendModes": {
         "default": "normal",
         "values": [

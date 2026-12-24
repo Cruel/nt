@@ -12,7 +12,9 @@ import type { StageNodeData } from '../../../../shared/project-schema/authoring-
 import { gridMeshEligible } from '../../../../shared/project-schema/stage-node-attachments';
 import type { StageSpace } from '../stage-node-presets';
 import { InspectorSection } from './InspectorSection';
+import { canvasSubtreeBounds } from '../canvas-subtree-bounds';
 import { ScrubNumberField } from './ScrubNumberField';
+import { StageRectFields } from './StageRectFields';
 import { StageGridMeshField } from './StageGridMeshField';
 import { VecField, type Vec3Tuple } from './VecField';
 
@@ -27,6 +29,7 @@ type LayeringPatch = Partial<
     | 'zpos'
     | 'zzoom'
     | 'flatten'
+    | 'flattenBounds'
     | 'gridMesh'
     | 'flattenMaterialApplication'
   >
@@ -466,6 +469,7 @@ export function StageTransformInspector({
                     ? { flatten: true }
                     : {
                         flatten: undefined,
+                        flattenBounds: undefined,
                         flattenMaterialApplication: undefined,
                       },
                 )
@@ -477,6 +481,41 @@ export function StageTransformInspector({
 
           {node.flatten ? (
             <div className="space-y-1.5 border-t border-border/60 pt-1.5 first:border-0 first:pt-0">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-muted-foreground">
+                  {t('stageInspector.layering2d.flattenBounds')}
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={node.flattenBounds ? 'ghost' : 'outline'}
+                  disabled={disabled}
+                  onClick={() =>
+                    void onCommitLayering({
+                      flattenBounds: node.flattenBounds
+                        ? undefined
+                        : (canvasSubtreeBounds(node, project) ?? {
+                            x: 0,
+                            y: 0,
+                            width: 100,
+                            height: 100,
+                          }),
+                    })
+                  }
+                >
+                  {node.flattenBounds
+                    ? t('stageInspector.layering2d.clear')
+                    : t('stageInspector.layering2d.addFlattenBounds')}
+                </Button>
+              </div>
+              {node.flattenBounds ? (
+                <StageRectFields
+                  name={t('stageInspector.layering2d.flattenBounds')}
+                  value={node.flattenBounds}
+                  disabled={disabled}
+                  onCommit={(flattenBounds) => onCommitLayering({ flattenBounds })}
+                />
+              ) : null}
               {project ? (
                 <div className="space-y-1">
                   <label className="block space-y-1">

@@ -560,6 +560,7 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                                  .color = color,
                                  .transparent = draw.transparent || color.a < 1.0f,
                                  .blend_mode = draw.blend_mode,
+                                 .color_matrix = draw.color_matrix,
                                  .surface_source = std::nullopt};
         command.mtoon_clock = domain(draw.node);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

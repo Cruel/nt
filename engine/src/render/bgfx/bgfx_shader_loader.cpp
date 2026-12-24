@@ -40,6 +40,10 @@ const char* system_shader_name(SystemShader shader)
         return "video_alpha";
     case SystemShader::PremultipliedQuad:
         return "premultiplied_quad";
+    case SystemShader::GradedQuad:
+        return "graded_quad";
+    case SystemShader::GradedWorldMesh:
+        return "graded_world_mesh";
     case SystemShader::HotspotAlpha:
         return "hotspot_alpha";
     case SystemShader::HotspotCustom:

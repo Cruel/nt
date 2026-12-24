@@ -156,6 +156,17 @@ export function renderContractReferences(): Readonly<Record<string, string>> {
       ...stage.attachments.flatMap((rule) =>
         rule.blendModes ? [`### ${code(rule.id)} Blend Modes`, '', ...json(rule.blendModes)] : [],
       ),
+      ...stage.attachments.flatMap((rule) =>
+        rule.childClip
+          ? [
+              `### ${code(rule.id)} child clip`,
+              '',
+              'A clip on its own needs no drawable or flattened group.',
+              '',
+              ...json({ ...rule.childClip, maximumLocalEdge: rule.maximumLocalEdge }),
+            ]
+          : [],
+      ),
       'See the [checked Canvas Stage example](records/stages.md#minimal-yaml-source) for a colored backdrop and text on sibling Nodes.',
       '',
     ].join('\n'),

@@ -63,6 +63,7 @@ struct WorldMeshCommand {
     bool transparent = false;
     // Ignored unless the draw blends, so an opaque draw keeps its depth and coverage.
     core::StageBlendMode blend_mode = stage_node_registry::default_blend_mode;
+    std::optional<core::ColorMatrix> color_matrix = std::nullopt;
     std::optional<RenderSurface> surface_source;
     std::optional<StageTextPaint> text = std::nullopt;
     std::optional<ModelDrawBuffers> model = std::nullopt;

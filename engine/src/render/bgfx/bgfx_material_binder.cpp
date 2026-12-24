@@ -242,12 +242,56 @@ core::Mat4 engine_3d_normal_matrix(const core::Mat4& world) noexcept
     return normal;
 }
 
+std::array<float, 24> pack_color_grade(const std::optional<core::ColorMatrix>& matrix,
+                                       bool keep_alpha, float opacity,
+                                       bool premultiplied_source) noexcept
+{
+    std::array<float, 24> result{};
+    if (!matrix)
+        return result;
+    for (std::size_t row = 0; row < 4; ++row) {
+        for (std::size_t column = 0; column < 4; ++column)
+            result[row * 4 + column] = (*matrix)[row * 5 + column];
+        result[16 + row] = (*matrix)[row * 5 + 4];
+    }
+    result[20] = 1;
+    result[21] = keep_alpha ? 1.f : 0.f;
+    result[22] = opacity;
+    result[23] = premultiplied_source ? 1.f : 0.f;
+    return result;
+}
+
+// Opacity follows the grade where it blends. Opaque and masked draws keep it in their coverage.
+static std::array<float, 24> pack_world_color_grade(const WorldMeshCommand& command) noexcept
+{
+    return pack_color_grade(command.color_matrix, !command.transparent,
+                            command.transparent ? command.color.a : 1.f, false);
+}
+
+bool material_accepts_color_matrix(const ShaderMaterialProject& project, const MaterialId& material,
+                                   std::string_view variant, bool world)
+{
+    const auto resolved = resolve_material_shader_program(project, material, variant);
+    if (!resolved.program)
+        return false;
+    const std::string_view path = resolved.program->fragment.path;
+    if (path.starts_with("system:/shaders/bgfx/"))
+        return world || path.ends_with("/quad.fs.bin");
+    // World presets compiled with the Project still carry the engine's grading code.
+    const auto* fragment = find_shader(project, resolved.program->key.fragment_shader);
+    return world && fragment && std::ranges::any_of(fragment->stages, [](const auto& stage) {
+               return stage.stage == noveltea::ShaderStage::Fragment &&
+                      stage.source.path.starts_with("engine:/world/");
+           });
+}
+
 Engine3DMaterialInputs pack_world_material_inputs(const WorldMeshBatch& batch,
                                                   const WorldMeshCommand& command) noexcept
 {
     Engine3DMaterialInputs result;
     result.world_transform = command.world;
     result.mtoon_view = batch.camera.view;
+    result.color_grade = pack_world_color_grade(command);
     result.mtoon_elapsed_seconds = batch.mtoon_time(command);
     if (command.model) {
         result.skin_params = command.model->skin_params;
@@ -570,12 +614,14 @@ bool BgfxMaterialBinder::bind_unmaterialed_world_mesh(const WorldMeshCommand& co
     const auto uv = uniform_handle("u_uvTransform");
     const auto rotation = uniform_handle("u_uvRotation");
     const auto alpha = uniform_handle("u_alphaParams");
+    const auto grade = uniform_handle("u_colorGrade", bgfx::UniformType::Vec4, 6);
     const auto base_sampler = sampler_handle("s_baseColor");
     const auto emissive_sampler = sampler_handle("s_emissive");
     if (!bgfx::isValid(texture) || !bgfx::isValid(m_neutral_draw_texture) ||
         !bgfx::isValid(world) || !bgfx::isValid(normal) || !bgfx::isValid(base) ||
         !bgfx::isValid(emissive) || !bgfx::isValid(uv) || !bgfx::isValid(rotation) ||
-        !bgfx::isValid(alpha) || !bgfx::isValid(base_sampler) || !bgfx::isValid(emissive_sampler))
+        !bgfx::isValid(alpha) || !bgfx::isValid(grade) || !bgfx::isValid(base_sampler) ||
+        !bgfx::isValid(emissive_sampler))
         return false;
     const auto normal_matrix = engine_3d_normal_matrix(command.world);
     const float one[]{1, 1, 1, 1}, zero[]{0, 0, 0, 0};
@@ -590,6 +636,8 @@ bool BgfxMaterialBinder::bind_unmaterialed_world_mesh(const WorldMeshCommand& co
     bgfx::setUniform(uv, identity_uv);
     bgfx::setUniform(rotation, identity_rotation);
     bgfx::setUniform(alpha, alpha_mode);
+    const auto grading = pack_world_color_grade(command);
+    bgfx::setUniform(grade, grading.data(), 6);
     bgfx::setTexture(0, base_sampler, texture, bgfx_sampler_flags(command.texture_sampler));
     bgfx::setTexture(4, emissive_sampler, m_neutral_draw_texture,
                      bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
@@ -641,6 +689,7 @@ bool BgfxMaterialBinder::bind_model_pbr(const WorldMeshCommand& command,
         !bind("u_baseColorFactor", base) || !bind("u_pbrParams", factors) ||
         !bind("u_emissiveFactor", emissive) || !bind("u_uvTransform", part.uv_transform) ||
         !bind("u_uvRotation", rotation) || !bind("u_alphaParams", alpha) ||
+        !bind("u_colorGrade", world.color_grade) ||
         !bind("u_cameraWorldPos", world.camera_world_pos) || !bind("u_hemiSky", world.hemi_sky) ||
         !bind("u_hemiGround", world.hemi_ground) || !bind("u_lightPosType", world.light_pos_type) ||
         !bind("u_lightDirRange", world.light_dir_range) ||
@@ -885,6 +934,7 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             !bind_renderer("u_uvTransform", world.uv_transform) ||
             !bind_renderer("u_uvRotation", world.uv_rotation) ||
             !bind_renderer("u_alphaParams", alpha) ||
+            !bind_renderer("u_colorGrade", world.color_grade) ||
             !bind_renderer("u_cameraWorldPos", world.camera_world_pos) ||
             !bind_renderer("u_hemiSky", world.hemi_sky) ||
             !bind_renderer("u_hemiGround", world.hemi_ground) ||

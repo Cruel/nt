@@ -32,7 +32,10 @@ import { SearchInput } from '@/components/ui/search-input';
 import { Separator } from '@/components/ui/separator';
 import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
-import type { StageNodeAttachmentId } from '../../../../shared/project-schema/stage-node-attachments';
+import {
+  attachmentTargetMissing,
+  type StageNodeAttachmentId,
+} from '../../../../shared/project-schema/stage-node-attachments';
 import {
   attachmentAutoPairRequirements,
   availableStageNodeAttachments,
@@ -232,7 +235,12 @@ export function AddAttachmentPopover({
       case 'flatten':
         return { flatten: true };
       case 'compositing':
-        return { compositing: {} };
+        // An empty Canvas container has no output to change, so it starts with a child clip.
+        return {
+          compositing: attachmentTargetMissing('compositing', { ...node, compositing: {} })
+            ? { clip: node.bounds ?? { x: 0, y: 0, width: 100, height: 100 } }
+            : {},
+        };
       default:
         return null;
     }

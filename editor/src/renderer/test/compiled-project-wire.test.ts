@@ -2379,3 +2379,35 @@ describe('compiled project wire', () => {
     ).toBe(false);
   });
 });
+
+nativeIt('round-trips group bounds, child clips and Color Matrices in the Save Contract', () => {
+  const contract = (fields: object) => {
+    const wire = parseCompiledProjectWire({
+      ...minimalGolden,
+      stages: [
+        ...minimalGolden.stages,
+        { id: 'canvas', space: 'canvas-2d', nodes: [{ id: 'group', flatten: true, ...fields }] },
+      ],
+    });
+    const reparsed = parseCompiledProjectWire(JSON.parse(serializeCompiledProjectWire(wire)));
+    expect(reparsed.stages!.at(-1)!.nodes[0]).toEqual({ id: 'group', flatten: true, ...fields });
+    return nativeSaveContract(wire);
+  };
+  const rect = { x: 0, y: 0, width: 10, height: 10 };
+  const identity = [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+  const graded = [...identity.slice(0, 4), 0.25, ...identity.slice(5)];
+  // Shared oracle with native_disk_project_validation_tests.cpp.
+  const baseline = 'sc2:d0d5caf125eb7ba38d7306e19ead163f';
+  const clipped = contract({ compositing: { clip: rect } });
+  expect(contract({})).toBe(baseline);
+  expect(contract({ compositing: {} })).toBe(baseline);
+  expect(contract({ compositing: { blendMode: 'normal', colorMatrix: identity } })).toBe(baseline);
+  expect(contract({ compositing: { clip: rect, colorMatrix: identity } })).toBe(clipped);
+  const contracts = [
+    baseline,
+    clipped,
+    contract({ compositing: { colorMatrix: graded } }),
+    contract({ flattenBounds: rect }),
+  ];
+  expect(new Set(contracts).size).toBe(4);
+});

@@ -102,6 +102,18 @@ Each mode is one draw and never reads or copies the backdrop, so Stage shaders m
 color. World draws that do not blend ignore it. An MToon outline uses the mode of its Mesh; highlights
 always use `normal`.
 
+### Group frames, clips and grading
+
+- `resolve_canvas_frames()` (`canvas_frames.cpp`) gives each flattened group its frame. With
+  `flattenBounds`, a group's pass viewport is that rectangle and its composite is a full 0–1 UV quad at
+  the projected corners.
+- `QuadCommand::clip` is in the batch's logical coordinates. `QuadClipMap` turns it into top-left raster
+  pixels, rounded to the nearest edge. bgfx scissors are top-left on every backend: do not flip again.
+- Canvas grading uses separate programs (`graded_quad`, `graded_world_mesh`), so ordinary draws pay
+  nothing. Engine3D fragments grade in their shared output through `u_colorGrade`.
+- A color matrix on a program with a custom fragment fails with `stage.color_matrix_custom_fragment`
+  before anything is drawn.
+
 ## Surfaces and views
 
 - A `RenderSurface` is a lease with a generation number. The pool holds 32. A released surface cannot be

@@ -135,6 +135,40 @@ bool descendant(const core::MountedStage& stage, core::StageOccurrenceId id,
     return false;
 }
 
+core::Diagnostic turned_clip_diagnostic()
+{
+    return diagnostic("spatial.clip_requires_isolation",
+                      "This animation would turn a child clip away from the axes. Flatten the "
+                      "clipped node and give it bounds.");
+}
+
+bool camera_turns_clip(const RealizedStageFrame& frame)
+{
+    return std::ranges::any_of(frame.outputs, [&](const auto& output) {
+        const auto* stage = mounted(frame, output.geometry.stage);
+        return stage && core::rotates_canvas_clip(*stage, output.geometry.camera);
+    });
+}
+
+bool slide_turns_clip(const RealizedStageFrame& source, const RealizedStageFrame& target,
+                      const core::StageNodeOperationTarget& operation)
+{
+    const auto rotation = [&](const RealizedStageFrame& frame) -> std::optional<core::Quaternion> {
+        for (const auto& stage : frame.snapshot->stages) {
+            const auto* moved = operation_node(frame, stage, operation);
+            if (!moved || !core::rotates_canvas_clip(stage, moved->occurrence))
+                continue;
+            if (const auto evaluated = core::evaluate_stage(stage, frame.snapshot->desired, {}, {}))
+                for (const auto& pose : evaluated.value())
+                    if (pose.occurrence == moved->occurrence)
+                        return pose.transform.local.rotation;
+        }
+        return std::nullopt;
+    };
+    const auto from = rotation(source), to = rotation(target);
+    return from && to && *from != *to;
+}
+
 // A slide changes the root placement/visibility only. Compare the mounted
 // subtree even when one endpoint is hidden, before admitting any operation.
 bool slide_compatible(const core::MountedStage& source, const core::MountedStageNode& from,
@@ -153,6 +187,7 @@ bool slide_compatible(const core::MountedStage& source, const core::MountedStage
         const bool root = before.occurrence == from.occurrence;
         if (before.canvas != after->canvas || before.attachments != after->attachments ||
             before.canvas_bounds != after->canvas_bounds || before.flatten != after->flatten ||
+            before.flatten_bounds != after->flatten_bounds ||
             before.grid_mesh != after->grid_mesh ||
             before.flatten_material != after->flatten_material ||
             (!root && (before.authored_transform != after->authored_transform ||
@@ -651,6 +686,12 @@ StageTransitionBackend::prepare_room_camera(const RealizedStageFrame& source,
             return {output.world->geometry.projection, output.world->geometry.camera_world};
         return {output.geometry.projection, output.geometry.camera_world};
     };
+    const auto source_pose = core::camera_world_pose(view(*from).world);
+    const auto target_pose = core::camera_world_pose(view(*to).world);
+    if (source_pose && target_pose && source_pose->rotation != target_pose->rotation)
+        if (const auto* stage = mounted(target, to->geometry.stage);
+            stage && core::rotates_canvas_clip(*stage, to->geometry.camera))
+            return Result::failure({turned_clip_diagnostic()});
     RoomCameraEffect prepared{selection.value(), view(*from)};
     if (!core::camera_world_pose(prepared.source.world) ||
         !core::camera_world_pose(view(*to).world))
@@ -984,6 +1025,11 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
             const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
             if (!selected)
                 return std::nullopt;
+            if (value == core::StageNodeBlendKind::Slide &&
+                slide_turns_clip(*source, *target, *selected)) {
+                preparation_failure = core::Diagnostics{turned_clip_diagnostic()};
+                return std::nullopt;
+            }
             return NodeBlend{*selected, value == core::StageNodeBlendKind::Slide};
         } else if constexpr (std::is_same_v<T, core::WorldCameraPoseBlend>) {
             const auto* selected = std::get_if<core::StageNodeOperationTarget>(&domain);
@@ -1003,12 +1049,21 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
             }
             return WorldCameraBlend{to->key, from->local, to->local};
         } else if constexpr (std::is_same_v<T, core::CameraViewBlend>) {
+            if (value.source_view.rotation_degrees != value.target_view.rotation_degrees &&
+                camera_turns_clip(*target)) {
+                preparation_failure = core::Diagnostics{turned_clip_diagnostic()};
+                return std::nullopt;
+            }
             return CameraBlend{value.source_view, value.target_view};
         } else if constexpr (std::is_same_v<T, core::CameraFocusEffect>) {
             return CameraFocus{value.bounds};
         } else if constexpr (std::is_same_v<T, core::CameraShakeEffect>) {
             return CameraShake{value.amplitude, value.frequency_hz};
         } else if constexpr (std::is_same_v<T, core::CameraPunchEffect>) {
+            if (value.rotation_degrees != 0 && camera_turns_clip(*target)) {
+                preparation_failure = core::Diagnostics{turned_clip_diagnostic()};
+                return std::nullopt;
+            }
             return CameraPunch{value.translation, value.zoom_delta, value.rotation_degrees};
         } else if constexpr (std::is_same_v<T, core::CameraFlashEffect>) {
             if (const auto color = parse_transition_color(value.color))
@@ -1160,6 +1215,12 @@ core::Result<void, core::Diagnostics> StageTransitionBackend::realize_with_admis
                                                                   value.track_kind, value.track);
                 if (!checked) {
                     preparation_failure = std::move(checked).error();
+                    return std::nullopt;
+                }
+                if (auto aligned = core::validate_canvas_clip_track(stage, target_node->occurrence,
+                                                                    value.track_kind, value.track);
+                    !aligned) {
+                    preparation_failure = std::move(aligned).error();
                     return std::nullopt;
                 }
                 StageMotionEffect effect{*selected,
@@ -2176,6 +2237,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                         });
                     if (found != geometry.value().sprites.end()) {
                         item.sprite.projected = found->projected;
+                        item.sprite.clip = item.command.clip = found->clip;
                         set_corners(item, found->corners);
                     }
                 }
@@ -2183,6 +2245,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
             output.geometry.camera_zoom = geometry.value().camera_zoom;
             output.geometry.projection = geometry.value().projection;
             output.geometry.camera_world = geometry.value().camera_world;
+            output.geometry.groups = std::move(geometry.value().groups);
             output.geometry.evaluated_nodes = std::move(geometry.value().evaluated_nodes);
         }
         {
@@ -2219,6 +2282,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 output.geometry.camera_zoom = evaluated.value().camera_zoom;
                 output.geometry.projection = evaluated.value().projection;
                 output.geometry.camera_world = evaluated.value().camera_world;
+                output.geometry.groups = std::move(evaluated.value().groups);
                 output.geometry.evaluated_nodes = std::move(evaluated.value().evaluated_nodes);
             }
         }

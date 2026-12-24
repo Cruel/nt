@@ -29,6 +29,8 @@ enum class SystemShader {
     WorldSurface,
     VideoAlpha,
     PremultipliedQuad,
+    GradedQuad,
+    GradedWorldMesh,
     HotspotAlpha,
     HotspotCustom,
     Text,

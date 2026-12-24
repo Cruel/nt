@@ -4,6 +4,7 @@ import {
   billboardViolation,
   gridMeshViolation,
   blendModeViolation,
+  canvasBoundsViolations,
   stageBlendModes,
 } from './stage-node-attachments';
 import { z } from 'zod';
@@ -155,7 +156,11 @@ const lightShadow = {
   shadowNormalBias: nonnegative.optional(),
 };
 export const spatialCompositingSchema = z
-  .object({ blendMode: z.enum(stageBlendModes).optional() })
+  .object({
+    blendMode: z.enum(stageBlendModes).optional(),
+    clip: rect.optional(),
+    colorMatrix: z.array(finite).length(20).optional(),
+  })
   .strict();
 
 export const spatialLightSchema = nativeOperation(
@@ -758,6 +763,7 @@ const nodeFields = z
     plane: z.enum(['world-background', 'world-content', 'world-overlay']).optional(),
     anchor: z.boolean().optional(),
     flatten: z.boolean().optional(),
+    flattenBounds: rect.optional(),
     gridMesh: spatialGridMeshSchema.optional(),
     flattenMaterialApplication: materialApplicationSchema.optional(),
     visual: visualSchema.optional(),
@@ -890,6 +896,12 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
               code: 'custom',
               path: [...nodePath, 'compositing', 'blendMode'],
               message: 'Blend Mode on a Mesh requires a transparent Mesh.',
+            });
+          for (const violation of canvasBoundsViolations(value.space, node))
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, ...violation.path],
+              message: violation.message,
             });
           const gridMesh = gridMeshViolation(value.space, node);
           if (gridMesh)
