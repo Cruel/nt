@@ -83,12 +83,12 @@ test('only missing packages are downloaded and installed with network and wall d
   assert.doesNotMatch(log, /present/);
 });
 
-test('stalled index refresh retries once and then stops before installing', linux, () => {
+test('stalled index refresh stops after three attempts and stops before installing', linux, () => {
   const { result, log } = run(['missing'], 'index-fail');
   assert.equal(result.status, 124);
-  assert.equal((log.match(/ update\n/g) || []).length, 2);
+  assert.equal((log.match(/ update\n/g) || []).length, 3);
   assert.doesNotMatch(log, /install -y/);
-  assert.match(result.stderr, /two bounded attempts/);
+  assert.match(result.stderr, /three bounded attempts/);
 });
 
 test('transient index and download failures recover without restarting installation', linux, () => {
@@ -104,7 +104,7 @@ test('transient index and download failures recover without restarting installat
 test('persistent download failure never invokes dpkg; installation failure is not retried', linux, () => {
   const stalled = run(['missing'], 'download-fail');
   assert.equal(stalled.result.status, 124);
-  assert.equal((stalled.log.match(/ --download-only /g) || []).length, 2);
+  assert.equal((stalled.log.match(/ --download-only /g) || []).length, 3);
   assert.doesNotMatch(stalled.log, / --no-download /);
   const failed = run(['missing'], 'install-fail');
   assert.equal(failed.result.status, 42);

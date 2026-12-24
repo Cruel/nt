@@ -1,4 +1,5 @@
 #include "noveltea/assets/asset_source.hpp"
+#include "noveltea/core/path_utf8.hpp"
 
 #include <algorithm>
 #include <array>
@@ -535,7 +536,7 @@ namespace {
 
 std::shared_ptr<const ZipBacking> make_path_backing(std::filesystem::path archive_path)
 {
-    const auto description = "ZIP read-only:path:" + archive_path.string();
+    const auto description = "ZIP read-only:path:" + core::path_to_utf8(archive_path);
     return std::make_shared<ZipBacking>(ZipBacking{
         .file = std::make_shared<PathZipBacking>(archive_path),
         .bytes = nullptr,

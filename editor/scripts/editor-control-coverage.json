@@ -183,7 +183,7 @@
     "assets/AssetEditor.tsx": {
       "onAudioLoopCommit": 1,
       "onChange": 4,
-      "onClick": 13,
+      "onClick": 14,
       "onCommit": 1,
       "onCommitMarkers": 1,
       "onCommitOverrides": 1,
@@ -201,7 +201,7 @@
     },
     "assets/AssetLibraryEditor.tsx": {
       "onChange": 3,
-      "onClick": 9,
+      "onClick": 10,
       "onClose": 1,
       "onContextMenu": 1,
       "onDragStart": 1,
@@ -261,6 +261,11 @@
       "onChange": 2,
       "onClick": 3,
       "onValueChange": 1
+    },
+    "AudioFilterFields.tsx": {
+      "onChange": 1,
+      "onCommit": 1,
+      "onValueChange": 7
     },
     "characters/CharacterEditor.tsx": {
       "onChange": 45,
@@ -375,6 +380,12 @@
       "onClick": 2,
       "onOpenChange": 1
     },
+    "ModelPlaybackFields.tsx": {
+      "onChange": 29,
+      "onClick": 2,
+      "onCommit": 1,
+      "onFocus": 1
+    },
     "placeholder/PlaceholderEntityEditor.tsx": {},
     "preview/DebugReportExportButton.tsx": {
       "onClick": 1
@@ -385,10 +396,10 @@
       "onAssetMemoryChange": 1,
       "onAssetMemoryTargetChange": 1,
       "onBlur": 2,
-      "onChange": 7,
+      "onChange": 9,
       "onCheckedChange": 1,
       "onClear": 1,
-      "onClick": 35,
+      "onClick": 39,
       "onCommand": 6,
       "onControlsContextChange": 1,
       "onKeyDown": 2,
@@ -406,6 +417,7 @@
       "onReloadLatest": 1,
       "onReloadLatestProject": 1,
       "onReplay": 1,
+      "onResetPlay": 1,
       "onRuntimeCommand": 1,
       "onSaveNew": 1,
       "onSelect": 1,
@@ -413,7 +425,9 @@
       "onStop": 1,
       "onTargetTestIdChange": 2,
       "onUndoLast": 1,
-      "onValueChange": 1
+      "onValueChange": 1,
+      "onVideoQualityChange": 1,
+      "onVideoReadinessChange": 1
     },
     "preview/PreviewPlayerControls.tsx": {
       "onChange": 5,
@@ -447,7 +461,7 @@
     "project/ProjectSettingsEditor.tsx": {
       "onBlur": 5,
       "onCategoryChange": 1,
-      "onChange": 24,
+      "onChange": 28,
       "onCheckedChange": 5,
       "onClick": 24,
       "onCommit": 11,
@@ -522,27 +536,30 @@
       "onCompositionStart": 1,
       "onKeyDown": 1
     },
-    "ModelPlaybackFields.tsx": {
-      "onChange": 29,
-      "onClick": 2,
-      "onCommit": 1,
-      "onFocus": 1
-    },
     "scenes/SceneEditor.tsx": {
       "onBlur": 1,
-      "onChange": 71,
-      "onCheckedChange": 18,
+      "onChange": 76,
+      "onCheckedChange": 23,
       "onClick": 22,
       "onCommit": 7,
-      "onValueChange": 71
+      "onValueChange": 80
     },
     "scenes/SceneStageFields.tsx": {
       "onClick": 1,
       "onValue": 10,
       "onValueChange": 6
     },
+    "scenes/StagePlaybackFields.tsx": {
+      "onChange": 8,
+      "onCheckedChange": 5,
+      "onValueChange": 6
+    },
     "scripts/ScriptModuleEditor.tsx": {
-      "onChange": 2,
+      "onChange": 1,
+      "onClick": 1
+    },
+    "SeenTrackingFields.tsx": {
+      "onChange": 1,
       "onValueChange": 1
     },
     "source/CandidateRepairEditor.tsx": {
@@ -586,6 +603,120 @@
       "onChange": 3,
       "onClick": 4
     },
+    "stages/HumanoidModelFields.tsx": {
+      "onChange": 21,
+      "onCheckedChange": 1,
+      "onClick": 3,
+      "onCommit": 2,
+      "onValueChange": 1
+    },
+    "stages/inspector/AddAttachmentPopover.tsx": {
+      "onClick": 3,
+      "onOpenChange": 3,
+      "onPick": 1,
+      "onValueChange": 1
+    },
+    "stages/inspector/InspectorSection.tsx": {
+      "onClick": 2
+    },
+    "stages/inspector/NodeInspectorHeader.tsx": {
+      "onBlur": 1,
+      "onChange": 1,
+      "onCheckedChange": 1,
+      "onClick": 3,
+      "onKeyDown": 1,
+      "onOpenChange": 1
+    },
+    "stages/inspector/ScrubNumberField.tsx": {
+      "onBlur": 1,
+      "onChange": 1,
+      "onFocus": 1,
+      "onKeyDown": 1,
+      "onMouseDown": 2,
+      "onPointerDown": 2
+    },
+    "stages/inspector/StageCameraInspector.tsx": {
+      "onChange": 1,
+      "onClick": 3,
+      "onCommit": 13,
+      "onScrub": 13,
+      "onScrubCancel": 13
+    },
+    "stages/inspector/StageCanvasLayoutInspector.tsx": {
+      "onChange": 3,
+      "onClick": 2,
+      "onCommit": 1
+    },
+    "stages/inspector/StageLayoutSurfaceInspector.tsx": {
+      "onBlur": 1,
+      "onChange": 3
+    },
+    "stages/inspector/StageLightInspector.tsx": {
+      "onChange": 2,
+      "onCheckedChange": 2,
+      "onClick": 1,
+      "onCommit": 9,
+      "onScrub": 9,
+      "onScrubCancel": 9,
+      "onValueChange": 3
+    },
+    "stages/inspector/StageMeshInspector.tsx": {
+      "onChange": 4,
+      "onCheckedChange": 3,
+      "onCommit": 1,
+      "onScrub": 1,
+      "onScrubCancel": 1
+    },
+    "stages/inspector/StageMultiSelectInspector.tsx": {
+      "onClick": 6,
+      "onOpenChange": 1
+    },
+    "stages/inspector/StageOutputsPanel.tsx": {
+      "onBlur": 1,
+      "onChange": 2,
+      "onCheckedChange": 2,
+      "onClick": 4,
+      "onCommit": 4
+    },
+    "stages/inspector/StageTransformInspector.tsx": {
+      "onChange": 4,
+      "onCheckedChange": 2,
+      "onClick": 4,
+      "onCommit": 13,
+      "onScrub": 13,
+      "onScrubCancel": 13
+    },
+    "stages/inspector/StageVisualInspector.tsx": {
+      "onBlur": 1,
+      "onChange": 12,
+      "onClick": 8,
+      "onCommit": 13,
+      "onKeyDown": 1,
+      "onScrub": 11,
+      "onScrubCancel": 11,
+      "onValueChange": 1
+    },
+    "stages/inspector/VecField.tsx": {
+      "onCommit": 1,
+      "onScrub": 1,
+      "onScrubCancel": 1
+    },
+    "stages/ModelPlaybackFields.tsx": {
+      "onBlur": 2,
+      "onChange": 11,
+      "onCheckedChange": 2,
+      "onClick": 4,
+      "onCommit": 2,
+      "onFocus": 1,
+      "onKeyDown": 2,
+      "onKeyUp": 1,
+      "onPointerCancel": 1,
+      "onPointerDown": 1,
+      "onPointerUp": 1,
+      "onScrub": 1,
+      "onScrubCancel": 1,
+      "onValueChange": 2
+    },
     "stages/MotionTrackTimeline.tsx": {
       "onBlur": 1,
       "onChange": 2,
@@ -603,33 +734,17 @@
       "onValue": 28,
       "onViewChange": 1
     },
-    "stages/SpatialNodeActions.tsx": {
-      "onChange": 2,
-      "onClick": 3,
+    "stages/StageAddNodeMenu.tsx": {
+      "onClick": 4,
+      "onOpenChange": 2,
       "onValueChange": 2
     },
     "stages/StageAttachmentInspector.tsx": {
-      "onBlur": 3,
-      "onChange": 23,
-      "onClick": 6
-    },
-    "stages/HumanoidModelFields.tsx": {
-      "onChange": 25,
-      "onClick": 3
-    },
-    "stages/ModelPlaybackFields.tsx": {
-      "onBlur": 3,
-      "onChange": 14,
-      "onClick": 4,
-      "onCommit": 1,
-      "onFocus": 1,
-      "onKeyDown": 2,
-      "onKeyUp": 1,
-      "onPointerCancel": 1,
-      "onPointerDown": 1,
-      "onPointerUp": 1,
-      "onScrub": 1,
-      "onScrubCancel": 1
+      "onBlur": 1,
+      "onChange": 4,
+      "onClick": 6,
+      "onCommit": 6,
+      "onValueChange": 4
     },
     "stages/StageControllerInspector.tsx": {
       "onChange": 2,
@@ -640,20 +755,58 @@
       "onValueChange": 6
     },
     "stages/StageEditor.tsx": {
+      "onAddPatch": 1,
       "onAudition": 1,
       "onAuditionLayers": 1,
-      "onChange": 8,
-      "onClick": 15,
-      "onCommit": 3,
-      "onError": 7,
+      "onChange": 4,
+      "onChangeAxis": 1,
+      "onChangeOrientation": 1,
+      "onChangeSnap": 1,
+      "onClick": 9,
+      "onCommit": 8,
+      "onCommitLayering": 1,
+      "onCommitPatch": 1,
+      "onCommitTransform": 1,
+      "onCreateAnimationFromVideo": 2,
+      "onEditRegions": 1,
+      "onError": 10,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
+      "onFocusRegions": 1,
+      "onFrame": 1,
+      "onFrameNode": 1,
+      "onLayoutChanged": 2,
       "onLease": 1,
+      "onOpenChange": 1,
       "onPlayingChange": 1,
       "onRegion": 1,
-      "onSelection": 1,
-      "onValue": 1,
-      "onWorldField": 1
+      "onRemove": 14,
+      "onRenamed": 1,
+      "onResetView": 1,
+      "onResize": 3,
+      "onSelectNode": 2,
+      "onSelectNodes": 1,
+      "onSelectTool": 1,
+      "onSetActiveViewportCamera": 1,
+      "onShadowsChange": 1,
+      "onToggleGrid": 1,
+      "onToggleInspector": 1,
+      "onTogglePivotEdit": 1,
+      "onTogglePreview": 1,
+      "onToggleSnap": 1,
+      "onToggleTree": 1,
+      "onValue": 1
+    },
+    "stages/StageModelInspector.tsx": {
+      "onBlur": 2,
+      "onChange": 21,
+      "onCheckedChange": 2,
+      "onClick": 6,
+      "onOpenChange": 1,
+      "onRemove": 2,
+      "onScrub": 2,
+      "onScrubCancel": 2,
+      "onValueChange": 5
     },
     "stages/StageMountFields.tsx": {
       "onCheckedChange": 3,
@@ -666,14 +819,6 @@
       "onClick": 3,
       "onOpenChange": 1
     },
-    "stages/StageModelInspector.tsx": {
-      "onBlur": 2,
-      "onChange": 26,
-      "onClick": 6,
-      "onRemove": 2,
-      "onScrub": 2,
-      "onScrubCancel": 2
-    },
     "stages/StageOwnershipPanel.tsx": {
       "onChange": 1,
       "onClick": 1
@@ -684,19 +829,41 @@
       "onCommit": 1,
       "onValueChange": 5
     },
+    "stages/StageRootInspector.tsx": {
+      "onChange": 2,
+      "onError": 2
+    },
+    "stages/StageSceneTree.tsx": {
+      "onBlur": 1,
+      "onChange": 1,
+      "onClick": 19,
+      "onDoubleClick": 1,
+      "onDragEnd": 1,
+      "onDragLeave": 2,
+      "onDragOver": 3,
+      "onDragStart": 1,
+      "onDrop": 3,
+      "onKeyDown": 2,
+      "onOpenChange": 3,
+      "onPick": 1,
+      "onSelectPreset": 4,
+      "onValueChange": 1
+    },
     "stages/StageTextInspector.tsx": {
-      "onBlur": 3,
+      "onBlur": 1,
       "onChange": 6,
+      "onCommit": 2,
+      "onReject": 2,
       "onValueChange": 1
     },
-    "AudioFilterFields.tsx": {
+    "stages/StageVideoTransport.tsx": {
       "onChange": 1,
-      "onCommit": 1,
-      "onValueChange": 7
+      "onClick": 4
     },
-    "SeenTrackingFields.tsx": {
-      "onChange": 1,
-      "onValueChange": 1
+    "stages/StageViewportToolbar.tsx": {
+      "onChange": 2,
+      "onClick": 9,
+      "onCommit": 1
     },
     "StateShapeFields.tsx": {
       "onBlur": 1,
@@ -715,9 +882,6 @@
       "onCheckedChange": 5,
       "onClick": 3
     },
-    "tests/TestSuiteEditor.tsx": {
-      "onClick": 4
-    },
     "tests/TestsEditor.tsx": {
       "onBlur": 1,
       "onChange": 37,
@@ -726,6 +890,9 @@
       "onCommit": 3,
       "onDelete": 2,
       "onValueChange": 22
+    },
+    "tests/TestSuiteEditor.tsx": {
+      "onClick": 4
     },
     "traits/TraitsEditor.tsx": {
       "onChange": 6,

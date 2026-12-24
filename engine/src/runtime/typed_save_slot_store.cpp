@@ -1,4 +1,5 @@
 #include "noveltea/core/typed_save_slot_store.hpp"
+#include "noveltea/core/path_utf8.hpp"
 
 #include <array>
 #include <cstdint>
@@ -193,7 +194,8 @@ Result<void, Diagnostics> write_file_atomically(const std::filesystem::path& roo
         return Result<void, Diagnostics>::failure(
             slot_error("save_slot.create_directory_failed",
                        "Could not create save directory: " + error.message()));
-    const auto temporary = std::filesystem::path(destination.string() + ".tmp");
+    auto temporary = destination;
+    temporary += ".tmp";
     {
         std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
         if (!output)

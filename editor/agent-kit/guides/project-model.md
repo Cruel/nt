@@ -49,12 +49,12 @@ and [`../reference/traits.md`](../reference/traits.md).
 
 Keep these lifetimes strictly separate—do not store one tier's data in another:
 
-| State tier | Stored in | Survives Save/Load? | Rewinds on Rollback? | Shared across Save slots? |
-| --- | --- | --- | --- | --- |
-| **Player Profile** (`profile.json`, `settings.json`) | Per-profile dir (`profiles/<id>/`) | Outside saves (live profile) | **No** (seen/unlocks monotonic; Profile Properties non-rewinding) | **Yes** (within same Profile; isolated across Profiles) |
-| **Authoritative Save** (`SessionState`) | `.ntsav` save file | **Yes** | **Yes** (restored via Hydration) | No (per save slot) |
-| **Rollback History** | In-memory ring buffer | **No** (cleared on Load) | N/A (provides rewind/rollforward) | No |
-| **Disposable Presentation** | Live host/VM/GPU | **No** (rebuilt from desired state) | **No** (retired/reset on restore) | No |
+| State tier                                           | Stored in                          | Survives Save/Load?                 | Rewinds on Rollback?                                              | Shared across Save slots?                               |
+| ---------------------------------------------------- | ---------------------------------- | ----------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------- |
+| **Player Profile** (`profile.json`, `settings.json`) | Per-profile dir (`profiles/<id>/`) | Outside saves (live profile)        | **No** (seen/unlocks monotonic; Profile Properties non-rewinding) | **Yes** (within same Profile; isolated across Profiles) |
+| **Authoritative Save** (`SessionState`)              | `.ntsav` save file                 | **Yes**                             | **Yes** (restored via Hydration)                                  | No (per save slot)                                      |
+| **Rollback History**                                 | In-memory ring buffer              | **No** (cleared on Load)            | N/A (provides rewind/rollforward)                                 | No                                                      |
+| **Disposable Presentation**                          | Live host/VM/GPU                   | **No** (rebuilt from desired state) | **No** (retired/reset on restore)                                 | No                                                      |
 
 - **Player Profile** holds seen-content ledger, Project-declared **Unlocks**, **Profile
   Properties**, and `RuntimeUserSettings` (scales, 5 bus volumes, playback prefs, `textLocale`,

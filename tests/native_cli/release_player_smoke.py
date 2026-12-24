@@ -33,6 +33,18 @@ def write_smoke_receipt(path, target, checks, detail, test):
     }, indent=2) + '\n', encoding='utf-8')
 
 
+def signal_group(pgid, sig):
+    """Signal a process group and report whether it still exists."""
+    try:
+        os.killpg(pgid, sig)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # macOS answers EPERM while only exited, unreaped members remain.
+        pass
+    return True
+
+
 def stop_player_group(process):
     """Kill the whole portable/AppImage process group, even if its leader exited."""
     if os.name == 'nt':
@@ -45,24 +57,17 @@ def stop_player_group(process):
                 process.wait(timeout=5)
         return
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(process.pid, sig)
-        except ProcessLookupError:
+        if not signal_group(process.pid, sig):
             break
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             process.poll()
-            try:
-                os.killpg(process.pid, 0)
-            except ProcessLookupError:
+            if not signal_group(process.pid, 0):
                 return
             time.sleep(.05)
     process.wait(timeout=5)
-    try:
-        os.killpg(process.pid, 0)
-    except ProcessLookupError:
-        return
-    raise AssertionError('Player process group survived cleanup')
+    if signal_group(process.pid, 0):
+        raise AssertionError('Player process group survived cleanup')
 
 
 def wait_for_player_loop(process, log_path, timeout=45):

@@ -1,4 +1,5 @@
 #include <noveltea/core/player_bootstrap.hpp>
+#include "noveltea/core/path_utf8.hpp"
 #include <noveltea/core/compiled_project.hpp>
 #include <noveltea/core/json_access.hpp>
 
@@ -464,7 +465,7 @@ PlayerBootstrapResult load_and_verify_player(const std::filesystem::path& config
     std::ifstream config_file(config_path, std::ios::binary);
     if (!config_file) {
         PlayerBootstrapResult result;
-        fail(result, PlayerBootstrapError::ConfigDiscovery, config_path.string(),
+        fail(result, PlayerBootstrapError::ConfigDiscovery, path_to_utf8(config_path),
              "player config was not found");
         return result;
     }
@@ -477,11 +478,11 @@ PlayerBootstrapResult load_and_verify_player(const std::filesystem::path& config
     auto result =
         verify_player_config_and_package(text, package_bytes, supported, compiled_features);
     if (package_bytes.empty() && result.diagnostics.empty())
-        fail(result, PlayerBootstrapError::PackageDiscovery, package_path.string(),
+        fail(result, PlayerBootstrapError::PackageDiscovery, path_to_utf8(package_path),
              "game package was not found or is empty");
     for (auto& diagnostic : result.diagnostics)
         if (diagnostic.path == "/package")
-            diagnostic.path = package_path.string();
+            diagnostic.path = path_to_utf8(package_path);
     return result;
 }
 
@@ -607,7 +608,8 @@ materialize_packaged_player(const std::filesystem::path& bootstrap_root,
     if (error) {
         std::filesystem::remove_all(temporary_root, error);
         if (output.bootstrap.diagnostics.empty())
-            fail(output.bootstrap, PlayerBootstrapError::Materialization, bootstrap_root.string(),
+            fail(output.bootstrap, PlayerBootstrapError::Materialization,
+                 path_to_utf8(bootstrap_root),
                  "could not atomically materialize the packaged game");
         return output;
     }
@@ -619,7 +621,7 @@ materialize_packaged_player(const std::filesystem::path& bootstrap_root,
         std::error_code entry_error;
         const bool is_directory = entry.is_directory(entry_error);
         if (!entry_error && is_directory && entry.path() != final_root &&
-            !entry.path().filename().string().starts_with(".incoming-"))
+            !path_to_utf8(entry.path().filename()).starts_with(".incoming-"))
             std::filesystem::remove_all(entry.path(), error);
     }
     output.bootstrap = load_and_verify_player(final_config, supported, compiled_features);

@@ -1,4 +1,5 @@
 #include "noveltea/assets/assets.hpp"
+#include "noveltea/core/path_utf8.hpp"
 
 #include <SDL3/SDL_iostream.h>
 #include <SDL3/SDL_log.h>
@@ -28,10 +29,10 @@ std::filesystem::path resolve_asset_path(const std::filesystem::path& relative)
 
 std::optional<std::vector<std::uint8_t>> read_binary_file(const std::filesystem::path& path)
 {
-    SDL_IOStream* in = SDL_IOFromFile(path.string().c_str(), "rb");
+    SDL_IOStream* in = SDL_IOFromFile(core::path_to_utf8(path).c_str(), "rb");
     if (!in) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[assets] failed to open %s",
-                     path.string().c_str());
+                     core::path_to_utf8(path).c_str());
         return std::nullopt;
     }
 
@@ -47,7 +48,7 @@ std::optional<std::vector<std::uint8_t>> read_binary_file(const std::filesystem:
         const size_t read = SDL_ReadIO(in, bytes.data(), bytes.size());
         if (read != bytes.size()) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[assets] incomplete read for %s",
-                         path.string().c_str());
+                         core::path_to_utf8(path).c_str());
             SDL_CloseIO(in);
             return std::nullopt;
         }

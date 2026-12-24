@@ -378,7 +378,7 @@ jobs:
           # provided by the regular Linux/native authoring test jobs.
           # The 300-second default bounds ordinary smoke/fuzz hangs. The
           # heavyweight native Project test has its own per-test CTest TIMEOUT.
-          xvfb-run -a ctest --test-dir build/linux-sanitize --output-on-failure \
+          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" ctest --test-dir build/linux-sanitize --output-on-failure \
             -L '^(asan-smoke|fuzz-smoke)$' --parallel 2 --timeout 300
 
       - name: Run GPU smoke tests under ASan and UBSan
@@ -386,7 +386,7 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
-          xvfb-run -a ctest --test-dir build/linux-sanitize --output-on-failure \
+          xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" ctest --test-dir build/linux-sanitize --output-on-failure \
             -R 'noveltea_(rmlui_(readback|feature_fixtures|resize_readback)_(capture|verify)|presentation_readback_(capture|verify)|world_(presentation|transition)_readback_(capture|verify)|(layout_scale|postprocess_scope|texture_sampling)_readback_(capture|verify)|sandbox_runtime_.*_smoke|native_video_texture_smoke)'
 
       - name: Publish trusted Extended compiler snapshot

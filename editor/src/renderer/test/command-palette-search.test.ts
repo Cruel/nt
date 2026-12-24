@@ -47,7 +47,10 @@ function project() {
   next.scripts.boot = {
     id: 'boot',
     label: 'Boot Script',
-    data: { kind: 'script-module', source: { kind: 'project-file', path: 'scripts/bootstrap.lua' } },
+    data: {
+      kind: 'script-module',
+      source: { kind: 'project-file', path: 'scripts/bootstrap.lua' },
+    },
   };
   next.editor.recordMetadata = {
     assets: { logo: { tags: ['Sarah'] } },

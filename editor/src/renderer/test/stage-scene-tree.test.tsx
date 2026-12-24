@@ -142,12 +142,10 @@ describe('StageSceneTree', () => {
       inputRegion: { shape: 'rect', rect: { x: -0.5, y: -0.5, width: 1, height: 1 } },
     });
 
-    // Empty state when no Video animations exist.
+    // Empty state when no Video Assets exist.
     fireEvent.click(screen.getByRole('button', { name: 'Add Stage node' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Video' }));
-    expect(
-      await screen.findByText('No video animations exist in this project yet.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Import a Video Asset to place it here.')).toBeInTheDocument();
   });
 
   it('supports filtering, inline visibility toggle, F2 rename, Ctrl+D duplicate, Del delete, and protected camera guard', async () => {

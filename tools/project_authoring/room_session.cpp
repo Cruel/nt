@@ -7333,8 +7333,11 @@ ProjectSession::save_owners(std::uint64_t revision, const std::vector<std::strin
             }
         }
         for (const auto& target : prepared.targets) {
-            const bool script = target.path.starts_with("scripts/") &&
-                                target.path.ends_with(".lua") && target.before_revision == "absent";
+            // Removed scripts must leave the inventory with the commit too. Waiting for the
+            // observer lets the next preparation reject the moved-from path as externally changed.
+            const bool script =
+                target.path.starts_with("scripts/") && target.path.ends_with(".lua") &&
+                (target.before_revision == "absent" || target.after_revision == "absent");
             if (!script &&
                 !(target.path.starts_with("records/layouts/") && analyzable_text_path(target.path)))
                 continue;

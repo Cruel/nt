@@ -1,5 +1,17 @@
 # #607: Project-wide editor control audit and coverage gate
 
+#927 records the controls added since the previous snapshot. The Stage scene tree,
+node inspectors, scrub fields, text inspector and viewport toolbar publish authored
+changes through Stage-owned manual-save semantic commands (S); search, expansion,
+popover, selection and uncommitted numeric drafts are local (O), and scrub fields
+debounce live commits. Stage video transport controls are preview-local (O). Scene
+video step fields and Stage playback fields replace the owning Scene instruction (S).
+Full Game Preview video quality, reset, resume, retry and background-task controls,
+the Asset "open" actions, and the Script Module source link are local (O).
+Evidence: `stage-scene-tree.test.tsx`, `stage-node-inspector.test.tsx`,
+`stage-text-inspector.test.tsx`, `stage-editor.test.tsx`, `scene-editor.test.tsx`
+and `full-game-preview-editor.test.tsx`.
+
 #784 adds Model Asset inspection refresh, scene/preview selection, binding
 drafts and cancellation, and Stage import dialog choices/review as local (O)
 controls. Binding Apply and Remove are Asset-owned manual-save semantic (S)

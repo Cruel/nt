@@ -37,6 +37,23 @@ def pixel(size=1):
             chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
 
 
+def crash_stack(executable, cwd, environment):
+    """Relaunch a crashed player under the console debugger to name the faulting code."""
+    debugger = (Path(os.environ.get('ProgramFiles(x86)', '')) /
+                'Windows Kits/10/Debuggers/x64/cdb.exe')
+    if not debugger.is_file():
+        return 'No crash stack: cdb.exe is not installed.'
+    try:
+        # -g and -G skip the loader breakpoints, so the commands run at the fault.
+        result = subprocess.run(
+            [str(debugger), '-g', '-G', '-c', '.lastevent; .ecxr; kn 40; q', str(executable)],
+            cwd=cwd, env=environment, capture_output=True, text=True, errors='replace',
+            timeout=90)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f'No crash stack: {error}'
+    return result.stdout[-8000:]
+
+
 @contextmanager
 def isolated_release_fixture():
     with tempfile.TemporaryDirectory(prefix='noveltea-native-windows-release-') as temporary:
@@ -234,12 +251,14 @@ with isolated_release_fixture() as root:
                         event = result.stdout[-6000:]
                     except (OSError, subprocess.TimeoutExpired):
                         pass
+                    stack = crash_stack(launch_exe, unrelated, launch_env) if launched.returncode else ''
                     raise AssertionError((
                         'Windows game renderer did not initialize or exited abnormally',
                         hex(launched.returncode) if launched.returncode is not None else 'running',
                         stdout_path.read_text(errors='replace')[-4000:],
                         stderr_path.read_text(errors='replace')[-4000:],
                         event,
+                        stack,
                     ))
             finally:
                 if launched.poll() is None:

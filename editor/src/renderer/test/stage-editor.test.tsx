@@ -612,7 +612,10 @@ describe('Stage editor viewport command boundary', () => {
     project.scripts.controller = {
       id: 'controller',
       label: 'Controller script',
-      data: { kind: 'script-module', source: { kind: 'project-file', path: 'scripts/bootstrap.lua' } },
+      data: {
+        kind: 'script-module',
+        source: { kind: 'project-file', path: 'scripts/bootstrap.lua' },
+      },
     };
     admitNativeRendererCommandFixture(project);
     render(<StageEditor tab={tab} />);
@@ -1386,7 +1389,8 @@ describe('Stage editor viewport command boundary', () => {
     } finally {
       Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
     }
-  }, 15_000);
+    // About a dozen sequential select interactions: 10 to 15 seconds under CI coverage.
+  }, 30_000);
 
   it('attaches a Model and promotes its root transform as one undoable command', async () => {
     const project = createAuthoringProject();
@@ -1933,6 +1937,8 @@ describe('Stage editor viewport command boundary', () => {
         autoplay: true,
         speed: 1,
         loop: true,
+        transparency: { mode: 'auto' },
+        filtering: 'linear',
       },
     },
     {

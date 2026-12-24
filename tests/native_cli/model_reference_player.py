@@ -59,6 +59,17 @@ def sample(observations, time_ms):
     return frame, output
 
 
+def exact_save(frame):
+    """Observe and save the state at frame.
+
+    A manual save writes the retained checkpoint, which coalesces clip time to one-second
+    steps. Pausing captures gameplay state at frame. Ambient clips run through a pause, so the
+    capture matches them as observed on the following frame.
+    """
+    return [(frame, "pause"), (frame, "observe-models"), (frame + 1, "observe-models"),
+            (frame + 1, "save"), (frame + 1, "resume")]
+
+
 def same_camera_and_stage(a, b):
     for field in ("cameraWorld", "view", "projection"):
         equal(a[field], b[field], 1e-6)
@@ -290,10 +301,10 @@ def run(player, package, output, scrub_dir):
         # Save the actual mounted sample, advance away from it, then
         # restore before another tick can change its logical clock.
         restored = capture(f"save-load-{time_ms}", enter + [
-            (frame, "observe-models"), (frame, "save"),
+            *exact_save(frame),
             (frame + 12, "observe-models"), (frame + 13, "load"),
             (frame + 13, "observe-models")], frame + 15)
-        saved = output_at(restored, frame)
+        saved = output_at(restored, frame + 1)
         changed = output_at(restored, frame + 12)
         loaded = output_at(restored, frame + 13)
         same_gameplay(live, saved)
@@ -327,11 +338,11 @@ def run(player, package, output, scrub_dir):
         # This specifically exercises rollback restoration of an existing
         # authored checkpoint, not automatic capture at arbitrary ticks.
         rewound = capture(f"rollback-{time_ms}", enter + [
-            (frame, "observe-models"), (frame, "save"),
-            (frame + 8, "load"), (frame + 12, "navigate:static"),
+            *exact_save(frame),
+            (frame + 8, "load"), (frame + 9, "resume"), (frame + 12, "navigate:static"),
             (frame + 20, "observe-models"), (frame + 21, "rollback"),
             (frame + 21, "observe-models")], frame + 24)
-        saved = output_at(rewound, frame)
+        saved = output_at(rewound, frame + 1)
         output_at(rewound, frame + 20, "static-multimaterial")
         back = output_at(rewound, frame + 21)
         same_gameplay(live, saved)
@@ -345,7 +356,7 @@ def run(player, package, output, scrub_dir):
         # shift the authored input region, including after save reconstruction.
         disposable = capture(f"disposable-{time_ms}", enter + [
             # The host admits Controller samples on the next presentation frame.
-            (frame - 2, "key:d"), (frame, "observe-models"), (frame, "save"),
+            (frame - 2, "key:d"), *exact_save(frame),
             (frame + 12, "load"), (frame + 12, "observe-models")], frame + 14)
         transient_sample = output_at(disposable, frame)
         restored_sample = output_at(disposable, frame + 12)
@@ -359,7 +370,7 @@ def run(player, package, output, scrub_dir):
         # after that tick, not the same host-frame number as the live leg.
         commit_frame = frame + 1
         durable = capture(f"durable-{time_ms}", enter + [
-            (frame - 2, "key:c"), (commit_frame, "observe-models"), (commit_frame, "save"),
+            (frame - 2, "key:c"), *exact_save(commit_frame),
             (commit_frame + 12, "load"), (commit_frame + 12, "observe-models")],
             commit_frame + 14)
         _, committed = sample(durable, time_ms)
@@ -377,16 +388,20 @@ def run(player, package, output, scrub_dir):
         # predecessor and dispatch the recorded batch at 30 Hz. Do not send
         # a second physical key event: its Lua pose query must not rerun.
         # Compare at the same logical Motion Track phase, not frame index.
-        replay_start = commit_frame + 12
+        # Pausing before the predecessor save captures it exactly (see exact_save) and holds
+        # gameplay for one tick, so the recorded commit lands one frame later.
+        record_frame = commit_frame + 1
+        replay_start = record_frame + 12
         replay = capture(f"semantic-replay-{time_ms}", enter + [
-            (frame - 6, "record-begin"), (frame - 4, "save"),
-            (frame - 2, "key:c"), (commit_frame, "observe-models"),
-            (commit_frame, "record-capture"),
+            (frame - 6, "record-begin"), (frame - 4, "pause"),
+            (frame - 3, "save"), (frame - 3, "resume"),
+            (frame - 1, "key:c"), (record_frame, "observe-models"),
+            (record_frame, "record-capture"),
             (replay_start, "load"), (replay_start, "rate-30"),
             (replay_start, "replay-begin"),
             (replay_start + 1, "replay-batches"),
         ] + observe(range(replay_start + 2, replay_start + 6)), replay_start + 7)
-        recorded = output_at(replay, commit_frame)
+        recorded = output_at(replay, record_frame)
         equal(prop(recorded)["motionUs"], time_ms * 1000, 1000)
         equal(prop(recorded)["pose"]["Door"][13], 1)
         _, reproduced = sample(
@@ -400,7 +415,9 @@ def run(player, package, output, scrub_dir):
                      [(32, "observe-models"), (33, "key:s"), (36, "observe-models")], 38)
     before = output_at(spawns, 32)
     after = output_at(spawns, 36)
-    retained = lambda output: {model["occurrence"]: model
+    # mtoonTime is the material animation clock, which advances between the two samples.
+    retained = lambda output: {model["occurrence"]: {k: v for k, v in model.items()
+                                                    if k != "mtoonTime"}
                               for model in output["models"] if model["transient"]}
     admitted, rejected = retained(before), retained(after)
     assert len(admitted) == 4, admitted

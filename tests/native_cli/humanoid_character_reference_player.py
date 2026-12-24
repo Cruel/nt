@@ -283,9 +283,12 @@ def run(cli, player, directory, *, replay_only=False):
          mtoonTimes={frame: {node: item["mtoonTime"] for node, item in models(record).items()}
                      for frame, record in paused.items()})
 
+    # A manual save writes the retained checkpoint, which coalesces clip time to one-second
+    # steps. Pausing captures a checkpoint of exactly the observed state.
     history = sample("history", enter + [
-        (48, "observe-models"), (48, "save"), (56, "observe-models"),
-        (59, "load"), (59, "observe-models"), (62, "navigate:humanoid"),
+        (47, "pause"), (48, "observe-models"), (48, "save"), (48, "resume"),
+        (56, "observe-models"),
+        (59, "load"), (59, "observe-models"), (60, "resume"), (62, "navigate:humanoid"),
         (68, "observe-models"), (70, "rollback"), (70, "observe-models")], 72)
     for frame in (48, 56, 59, 70):
         oracle(history[frame])
@@ -324,16 +327,15 @@ def run(cli, player, directory, *, replay_only=False):
     equal(phase(deflected), phase(models(live[65])["retarget"]), 1e-8)
     assert math.dist(spring_tip(deflected), spring_tip(models(live[65])["retarget"])) > .01
     teleported = models(windy[67])["retarget"]
-    # At the teleport boundary the visual sample leads the last published
-    # input sample by one frame. Compare to the upstream pose translated by
-    # the actual visual root displacement, not the old picking origin.
+    # The published input and visual poses both move in the teleport frame, so neither
+    # picking nor the spring reset is left at the old origin.
+    equal(teleported["pose"]["head"][13] - deflected["pose"]["head"][13], 3, 1e-5)
     offset = [v - a for v, a in zip(teleported["visualPose"]["head"][12:15],
                                     teleported["pose"]["head"][12:15])]
-    equal(offset, [0, 3, 0], 1e-5)
+    equal(offset, [0, 0, 0], 1e-5)
     hair = teleported["visualPose"]["hair"]
     tip = [hair[12 + i] - .2 * hair[4 + i] for i in range(3)]
-    expected_tip = [v + d for v, d in zip(teleported["pose"]["hairTip"][12:15], offset)]
-    assert math.dist(tip, expected_tip) <= .005
+    assert math.dist(tip, teleported["pose"]["hairTip"][12:15]) <= .005
     equal(models(windy[75])["retarget"]["stageWorld"][12:15], [-3, 3, 0], 1e-6)
     assert spring_deflection(models(windy[75])["retarget"]) > .005
     output(windy[85], "humanoid")

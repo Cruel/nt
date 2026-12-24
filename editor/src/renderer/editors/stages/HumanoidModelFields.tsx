@@ -48,6 +48,10 @@ function Choice({
     <div className="space-y-1">
       <span className="block text-[11px] text-muted-foreground">{label}</span>
       <Select
+        items={[
+          ...(hasUnknown ? [{ value, label: value }] : []),
+          ...options.map(({ key, label }) => ({ value: key, label })),
+        ]}
         value={empty !== undefined ? value || null : value}
         placeholderItem={empty}
         disabled={disabled}

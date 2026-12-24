@@ -115,7 +115,14 @@ export function BackgroundTasksPanel() {
               ? t('backgroundTasks.resumeProcessing')
               : t('backgroundTasks.pauseProcessing')}
           </Button>
-          <Select value={backgroundProcessing.resourcePreset} onValueChange={changePreset}>
+          <Select
+            items={BACKGROUND_RESOURCE_PRESETS.map((value) => ({
+              value,
+              label: t(`backgroundTasks.presets.${value}`),
+            }))}
+            value={backgroundProcessing.resourcePreset}
+            onValueChange={changePreset}
+          >
             <SelectTrigger
               className="h-7 w-36 text-xs"
               aria-label={t('backgroundTasks.resourcePreset')}

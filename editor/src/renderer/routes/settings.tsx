@@ -1591,6 +1591,10 @@ export function SettingsPage({
                     </p>
                   </div>
                   <Select
+                    items={[480, 720, 1080, 1440, 2160].map((height) => ({
+                      value: String(height),
+                      label: `${height}p`,
+                    }))}
                     value={String(videoCachePreferences.workingHeight)}
                     onValueChange={(value) =>
                       setVideoCachePreferences({
@@ -1620,6 +1624,10 @@ export function SettingsPage({
                     </p>
                   </div>
                   <Select
+                    items={BACKGROUND_RESOURCE_PRESETS.map((value) => ({
+                      value,
+                      label: t(`settings:workspace.videoCache.presets.${value}`),
+                    }))}
                     value={backgroundProcessingPreferences.resourcePreset}
                     onValueChange={(value) => {
                       if (

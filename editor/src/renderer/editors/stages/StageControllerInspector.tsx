@@ -106,6 +106,7 @@ function TypeFields({
       <div className="space-y-1">
         <span className="block text-[11px] text-muted-foreground">{label}</span>
         <Select
+          items={kinds.map((value) => ({ value, label: value }))}
           value={value.type}
           disabled={disabled}
           onValueChange={(type) => {
@@ -269,6 +270,9 @@ function DependencyFields({
           <div key={kind} className="space-y-1">
             <span className="block text-[11px] text-muted-foreground">{label}</span>
             <Select
+              items={options
+                .filter((option) => !ids.includes(option.id))
+                .map(({ id, label }) => ({ value: id, label }))}
               value={null}
               placeholderItem={t('stageController.addDependency')}
               disabled={disabled || options.every((option) => ids.includes(option.id))}
@@ -546,6 +550,7 @@ export function StageControllerInspector({
               {t('stageController.script')}
             </span>
             <Select
+              items={scripts.map(({ id, label }) => ({ value: id, label }))}
               value={selectedScript}
               placeholderItem={t('stageController.selectScript')}
               disabled={blocked || !scripts.length}
@@ -584,6 +589,12 @@ export function StageControllerInspector({
             <div className="flex items-center gap-1">
               <div className="min-w-0 flex-1">
                 <Select
+                  items={[
+                    ...(project.scripts[value.script.$ref.id]
+                      ? []
+                      : [{ value: value.script.$ref.id, label: value.script.$ref.id }]),
+                    ...scripts.map(({ id, label }) => ({ value: id, label })),
+                  ]}
                   value={value.script.$ref.id}
                   disabled={blocked}
                   onValueChange={(id) => {
@@ -635,6 +646,10 @@ export function StageControllerInspector({
                 {t('stageController.clock')}
               </span>
               <Select
+                items={[
+                  { value: 'gameplay' as const, label: t('stageController.gameplay') },
+                  { value: 'unscaled' as const, label: t('stageController.unscaled') },
+                ]}
                 value={value.clock ?? 'gameplay'}
                 disabled={blocked}
                 onValueChange={(clock) => {
@@ -655,6 +670,14 @@ export function StageControllerInspector({
                 {t('stageController.escape')}
               </span>
               <Select
+                items={[
+                  { value: 'shell-pause' as const, label: t('stageController.shellPause') },
+                  { value: 'cancel-activity' as const, label: t('stageController.cancelActivity') },
+                  {
+                    value: 'controller-input' as const,
+                    label: t('stageController.controllerInput'),
+                  },
+                ]}
                 value={value.escapeBehavior ?? 'shell-pause'}
                 disabled={blocked}
                 onValueChange={(escapeBehavior) => {

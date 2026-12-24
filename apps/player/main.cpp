@@ -2,6 +2,7 @@
 #include <SDL3/SDL_main.h>
 
 #include <noveltea/assets/asset_source.hpp>
+#include "noveltea/core/path_utf8.hpp"
 #include <noveltea/core/loading_progress.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/player_profile_storage.hpp>
@@ -843,7 +844,8 @@ int main(int argc, char** argv)
     std::ifstream config_file(path, std::ios::binary);
     if (!config_file) {
         bootstrap.diagnostics.push_back({noveltea::core::PlayerBootstrapError::ConfigDiscovery,
-                                         path.string(), "player config was not found"});
+                                         noveltea::core::path_to_utf8(path),
+                                         "player config was not found"});
     } else if (!g_web_package_bytes || g_web_package_bytes->empty()) {
         bootstrap.diagnostics.push_back({noveltea::core::PlayerBootstrapError::PackageDiscovery,
                                          "/package", "browser package handoff was not completed"});
@@ -878,8 +880,8 @@ int main(int argc, char** argv)
     for (const auto* child : {"profiles", "cache", "logs"})
         std::filesystem::create_directories(roots / child, error);
     if (error) {
-        bootstrap.diagnostics.push_back(
-            {noveltea::core::PlayerBootstrapError::WritableRoot, roots.string(), error.message()});
+        bootstrap.diagnostics.push_back({noveltea::core::PlayerBootstrapError::WritableRoot,
+                                         noveltea::core::path_to_utf8(roots), error.message()});
         return fail_startup(bootstrap);
     }
     std::ofstream log(roots / "logs" / "player.log", std::ios::app);

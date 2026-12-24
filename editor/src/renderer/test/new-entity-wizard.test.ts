@@ -244,6 +244,11 @@ describe('new entity wizard registry', () => {
     expect(newEntityWizardDefinition('scripts').supportLevel).toBe('typed');
     expect(
       newEntityWizardDefinition('scripts').buildPayload({ project, draft: draft('scripts') }),
-    ).toEqual({ data: { kind: 'script-module', source: { kind: 'project-file', path: `scripts/${draft('scripts').basics.entityId}.lua` } } });
+    ).toEqual({
+      data: {
+        kind: 'script-module',
+        source: { kind: 'project-file', path: `scripts/${draft('scripts').basics.entityId}.lua` },
+      },
+    });
   });
 });

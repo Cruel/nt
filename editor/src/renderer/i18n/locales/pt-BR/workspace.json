@@ -2138,22 +2138,14 @@
   "commandPalette": {
     "actions": {
       "togglePreview": {
-        "search": [
-          "alternar prévia",
-          "mostrar prévia",
-          "ocultar prévia"
-        ],
+        "search": ["alternar prévia", "mostrar prévia", "ocultar prévia"],
         "subtitle": "Mostrar ou ocultar a prévia do editor ativo",
         "title": "Exibir: Alternar prévia"
       },
       "saveAll": {
         "title": "Salvar tudo",
         "subtitle": "Salvar todos os itens alterados válidos do projeto",
-        "search": [
-          "salvar tudo",
-          "confirmar tudo",
-          "projeto"
-        ]
+        "search": ["salvar tudo", "confirmar tudo", "projeto"]
       },
       "assets": {
         "search": [
@@ -2168,20 +2160,12 @@
         "title": "Recursos"
       },
       "newProject": {
-        "search": [
-          "novo projeto",
-          "criar projeto",
-          "criar projeto noveltea"
-        ],
+        "search": ["novo projeto", "criar projeto", "criar projeto noveltea"],
         "subtitle": "Criar um novo projeto NovelTea",
         "title": "Novo Projeto"
       },
       "openProject": {
-        "search": [
-          "abrir projeto",
-          "abrir projeto existente",
-          "projetos recentes"
-        ],
+        "search": ["abrir projeto", "abrir projeto existente", "projetos recentes"],
         "subtitle": "Abrir um projeto existente",
         "title": "Abrir Projeto"
       },
@@ -2210,12 +2194,7 @@
         "title": "Configurações"
       },
       "keyboardShortcuts": {
-        "search": [
-          "hotkeys",
-          "keybindings",
-          "teclas de atalho",
-          "rebind"
-        ],
+        "search": ["hotkeys", "keybindings", "teclas de atalho", "rebind"],
         "subtitle": "Personalizar teclas de atalho",
         "title": "Atalhos de teclado"
       },
@@ -2254,12 +2233,7 @@
         "title": "Testes"
       },
       "variables": {
-        "search": [
-          "variáveis",
-          "estado flags",
-          "variables",
-          "state flags"
-        ],
+        "search": ["variáveis", "estado flags", "variables", "state flags"],
         "subtitle": "Abrir editor de variáveis",
         "title": "Variáveis"
       },
@@ -2276,11 +2250,7 @@
         "title": "Tipografia"
       },
       "traits": {
-        "search": [
-          "traits",
-          "propriedades reutilizáveis",
-          "property contracts"
-        ],
+        "search": ["traits", "propriedades reutilizáveis", "property contracts"],
         "subtitle": "Abrir editor de Traits",
         "title": "Traits"
       }

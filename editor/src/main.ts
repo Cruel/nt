@@ -2260,7 +2260,7 @@ void app.whenReady().then(async () => {
 
   guardedIpc.handle(
     IPC_CHANNELS.VIDEO_PREPARATION_STATUS,
-    (args) => videoPreparationStatusArgumentsSchema.parse(args),
+    (arguments_) => videoPreparationStatusArgumentsSchema.parse(arguments_),
     (session, assetId, demand) => {
       const job = videoJob(session, assetId);
       if (!job) return { state: 'idle' };
@@ -2271,12 +2271,12 @@ void app.whenReady().then(async () => {
   );
   guardedIpc.handle(
     IPC_CHANNELS.VIDEO_PREPARATION_SNAPSHOT,
-    (args) => videoPreparationSnapshotArgumentsSchema.parse(args),
+    (arguments_) => videoPreparationSnapshotArgumentsSchema.parse(arguments_),
     (session?: string | null) => videoQueue.snapshot(session ?? undefined),
   );
   guardedIpc.handle(
     IPC_CHANNELS.VIDEO_PREPARATION_CANCEL,
-    (args) => videoPreparationAssetActionArgumentsSchema.parse(args),
+    (arguments_) => videoPreparationAssetActionArgumentsSchema.parse(arguments_),
     (session, assetId) => {
       const job = videoJob(session, assetId);
       if (!job) return { state: 'idle' };
@@ -2285,7 +2285,7 @@ void app.whenReady().then(async () => {
   );
   guardedIpc.handle(
     IPC_CHANNELS.VIDEO_PREPARATION_RESUME,
-    (args) => videoPreparationAssetActionArgumentsSchema.parse(args),
+    (arguments_) => videoPreparationAssetActionArgumentsSchema.parse(arguments_),
     (session, assetId) => {
       const job = videoJob(session, assetId);
       if (!job) return { state: 'idle' };
@@ -2294,7 +2294,7 @@ void app.whenReady().then(async () => {
   );
   guardedIpc.handle(
     IPC_CHANNELS.VIDEO_PREPARATION_RETRY,
-    (args) => videoPreparationAssetActionArgumentsSchema.parse(args),
+    (arguments_) => videoPreparationAssetActionArgumentsSchema.parse(arguments_),
     (session, assetId) => {
       const job = videoJob(session, assetId);
       if (!job) return { state: 'idle' };
@@ -2303,14 +2303,14 @@ void app.whenReady().then(async () => {
   );
   guardedIpc.handle(
     IPC_CHANNELS.VIDEO_PREPARATION_RESUME_CANCELLED,
-    (args) => videoPreparationResumeCancelledArgumentsSchema.parse(args),
+    (arguments_) => videoPreparationResumeCancelledArgumentsSchema.parse(arguments_),
     (session: string, assetIds?: string[]) => ({
       resumed: videoQueue.resumeCancelled(session, assetIds),
     }),
   );
   guardedIpc.handle(
     IPC_CHANNELS.VIDEO_PREPARATION_SET_PAUSED,
-    (args) => videoPreparationSetPausedArgumentsSchema.parse(args),
+    (arguments_) => videoPreparationSetPausedArgumentsSchema.parse(arguments_),
     async (paused) => {
       const updated = videoQueue.setPaused(paused);
       const current = await loadNovelTeaUserPreferences();
@@ -2323,7 +2323,7 @@ void app.whenReady().then(async () => {
   );
   guardedIpc.handle(
     IPC_CHANNELS.VIDEO_PREPARE_FOR_EXPORT,
-    (args) => videoPrepareForExportArgumentsSchema.parse(args),
+    (arguments_) => videoPrepareForExportArgumentsSchema.parse(arguments_),
     async (projectSessionId, assetId, profileId?) => {
       const { root, asset, referenceResolution, videoSettings, platformVideoOverrides } =
         activeProjectSessions.requireActiveAsset(projectSessionId, assetId);
@@ -2394,7 +2394,7 @@ void app.whenReady().then(async () => {
   );
   guardedIpc.handle(
     IPC_CHANNELS.VIDEO_INSPECT_EXPORT_CACHE,
-    (args) => videoInspectExportCacheArgumentsSchema.parse(args),
+    (arguments_) => videoInspectExportCacheArgumentsSchema.parse(arguments_),
     async (projectSessionId, assetId, profileIds?) => {
       const { root, asset, referenceResolution, videoSettings, platformVideoOverrides } =
         activeProjectSessions.requireActiveAsset(projectSessionId, assetId);

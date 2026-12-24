@@ -569,12 +569,18 @@ bool RuntimePreviewController::install_placeholder_video(std::string_view payloa
         return false;
     };
     const auto parsed = core::json_access::parse(payload_json);
-    if (!parsed || !parsed->is_object() || !parsed->contains("sessionGeneration") ||
-        !parsed->contains("waitGeneration") || !parsed->contains("placeholderVideo") ||
-        !parsed->at("sessionGeneration").is_string() || !parsed->at("waitGeneration").is_string() ||
-        !parsed->at("placeholderVideo").is_object()) {
+    const auto invalid_payload = [&] {
         return fail("preview.placeholder_video_invalid_payload",
                     "Invalid placeholder video install payload.");
+    };
+    if (!parsed || !parsed->is_object())
+        return invalid_payload();
+    const auto* session = core::json_access::member(*parsed, "sessionGeneration");
+    const auto* wait = core::json_access::member(*parsed, "waitGeneration");
+    const auto* video = core::json_access::member(*parsed, "placeholderVideo");
+    if (!session || !wait || !video || !session->is_string() || !wait->is_string() ||
+        !video->is_object()) {
+        return invalid_payload();
     }
     const auto parse_u64 = [](std::string_view text) -> std::optional<std::uint64_t> {
         std::uint64_t value = 0;
@@ -583,40 +589,44 @@ bool RuntimePreviewController::install_placeholder_video(std::string_view payloa
             return std::nullopt;
         return value;
     };
-    const auto session_gen = parse_u64(parsed->at("sessionGeneration").as_string_view());
-    const auto wait_gen = parse_u64(parsed->at("waitGeneration").as_string_view());
+    const auto session_gen = parse_u64(session->as_string_view());
+    const auto wait_gen = parse_u64(wait->as_string_view());
     if (!session_gen || !wait_gen) {
         return fail("preview.placeholder_video_invalid_generation",
                     "Invalid placeholder video generation token.");
     }
-    const auto& pv = parsed->at("placeholderVideo");
-    if (!pv.contains("assetId") || !pv.at("assetId").is_string() || !pv.contains("durationMs") ||
-        !pv.at("durationMs").is_uint64() || !pv.contains("width") || !pv.at("width").is_uint64() ||
-        !pv.contains("height") || !pv.at("height").is_uint64() || !pv.contains("samples") ||
-        !pv.at("samples").is_array()) {
+    const auto* asset = core::json_access::member(*video, "assetId");
+    const auto* duration = core::json_access::member(*video, "durationMs");
+    const auto* width_value = core::json_access::member(*video, "width");
+    const auto* height_value = core::json_access::member(*video, "height");
+    const auto* sample_values = core::json_access::member(*video, "samples");
+    if (!asset || !asset->is_string() || !duration || !duration->is_uint64() || !width_value ||
+        !width_value->is_uint64() || !height_value || !height_value->is_uint64() ||
+        !sample_values || !sample_values->is_array()) {
         return fail("preview.placeholder_video_invalid_payload",
                     "Placeholder video requires verified assetId, durationMs, dimensions, and "
                     "samples.");
     }
-    const auto asset_id = core::AssetId::create(std::string(pv.at("assetId").as_string_view()));
+    const auto asset_id = core::AssetId::create(std::string(asset->as_string_view()));
     if (!asset_id) {
         return fail("preview.placeholder_video_invalid_payload",
                     "Placeholder video assetId is invalid.");
     }
-    const auto width = pv.at("width").as<std::uint64_t>();
-    const auto height = pv.at("height").as<std::uint64_t>();
+    const auto width = width_value->as<std::uint64_t>();
+    const auto height = height_value->as<std::uint64_t>();
     if (width == 0 || height == 0 || width > 8192 || height > 8192) {
         return fail("preview.placeholder_video_invalid_payload",
                     "Placeholder video dimensions are out of bounds.");
     }
     std::vector<core::PreparedVideoSample> samples;
-    for (const auto& entry : pv.at("samples").array_range()) {
-        if (!entry.is_object() || !entry.contains("durationMs") ||
-            !entry.at("durationMs").is_uint64()) {
+    for (const auto& entry : sample_values->array_range()) {
+        const auto* sample_duration =
+            entry.is_object() ? core::json_access::member(entry, "durationMs") : nullptr;
+        if (!sample_duration || !sample_duration->is_uint64()) {
             return fail("preview.placeholder_video_invalid_payload",
                         "Placeholder video sample durations must be positive integers.");
         }
-        const auto dur = entry.at("durationMs").as<std::uint64_t>();
+        const auto dur = sample_duration->as<std::uint64_t>();
         if (dur == 0) {
             return fail("preview.placeholder_video_invalid_payload",
                         "Placeholder video sample duration must be positive.");
@@ -624,13 +634,14 @@ bool RuntimePreviewController::install_placeholder_video(std::string_view payloa
         samples.push_back({.duration_ms = dur});
     }
     std::optional<std::string> source_revision;
-    if (pv.contains("sourceRevision") && pv.at("sourceRevision").is_string())
-        source_revision = std::string(pv.at("sourceRevision").as_string_view());
+    if (const auto* revision = core::json_access::member(*video, "sourceRevision");
+        revision && revision->is_string())
+        source_revision = std::string(revision->as_string_view());
     core::PlaceholderVideo placeholder{
         .asset = std::move(*asset_id.value_if()),
         .width = static_cast<std::uint16_t>(width),
         .height = static_cast<std::uint16_t>(height),
-        .duration_ms = pv.at("durationMs").as<std::uint64_t>(),
+        .duration_ms = duration->as<std::uint64_t>(),
         .samples = std::move(samples),
         .source_revision = std::move(source_revision),
     };

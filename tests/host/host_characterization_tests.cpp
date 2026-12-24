@@ -601,6 +601,15 @@ TEST_CASE("Engine settles a stationary LayoutSurface pointer after raster resize
          .load_title_screen = false,
          .enable_audio = false},
         {.fixed_delta_seconds = 0.016, .keep_runtime_running = true, .preview_widget = true}));
+    // Concurrent tests share the X server, and their windows move the real pointer in and out of
+    // this one. Keep only the synthetic pointer pushed below, which has no window.
+    SDL_SetEventFilter(
+        [](void*, SDL_Event* event) {
+            return event->type != SDL_EVENT_WINDOW_MOUSE_ENTER &&
+                   event->type != SDL_EVENT_WINDOW_MOUSE_LEAVE &&
+                   (event->type != SDL_EVENT_MOUSE_MOTION || event->motion.windowID == 0);
+        },
+        nullptr);
     EngineTooling::set_preview_running(engine, true);
     const auto panel_hovered = [&] {
         const auto snapshot = EngineTooling::devtools_snapshot(engine);

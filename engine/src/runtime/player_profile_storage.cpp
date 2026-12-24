@@ -1,4 +1,5 @@
 #include "noveltea/core/player_profile_storage.hpp"
+#include "noveltea/core/path_utf8.hpp"
 
 #include <array>
 #include <fstream>
@@ -12,7 +13,7 @@ Result<T, Diagnostics> io_error(std::string operation, const std::filesystem::pa
 {
     return Result<T, Diagnostics>::failure({Diagnostic{.code = "player_profile." + operation,
                                                        .message = std::move(message),
-                                                       .source_path = path.string()}});
+                                                       .source_path = path_to_utf8(path)}});
 }
 } // namespace
 
@@ -178,7 +179,7 @@ Result<std::set<PlayerProfileId>, Diagnostics> FilesystemPlayerProfileStorage::d
             break;
         if (!std::filesystem::is_directory(status))
             continue;
-        auto id = PlayerProfileId::create(iterator->path().filename().string());
+        auto id = PlayerProfileId::create(path_to_utf8(iterator->path().filename()));
         if (id)
             ids.insert(std::move(id).value());
     }

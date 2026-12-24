@@ -477,7 +477,7 @@ jobs:
       - name: Run exact native CTest shard
         env:
           SHARD: ${{ matrix.shard }}
-        run: xvfb-run -a python3 scripts/ci/linux-native-shards.py run "$SHARD"
+        run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" python3 scripts/ci/linux-native-shards.py run "$SHARD"
 
   linux-native-feature-lab:
     name: Linux Debug Feature Lab authored Tests
@@ -1964,7 +1964,9 @@ jobs:
   production-host-cli-macos:
     name: Production host CLI build (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    # Pull requests restore no compiler cache until a master push saves one, and a cold
+    # build on the three-core runner can take longer than 90 minutes.
+    timeout-minutes: 150
     outputs:
       cli-id: ${{ steps.cli-candidate.outputs.artifact-id }}
     env:
@@ -2511,10 +2513,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
       - uses: ./.github/actions/materialize-feature-lab
+      - name: Install pnpm for the Windows executable verifier
+        if: runner.os == 'Windows'
+        uses: pnpm/action-setup@v6
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
+      # The Windows export smoke reads the PE with the editor's pinned resedit package.
+      - name: Install editor dependencies for the Windows executable verifier
+        if: runner.os == 'Windows'
+        run: pnpm install --frozen-lockfile
       - name: Set up Linux display/graphics dependencies for actual player launch
         if: runner.os == 'Linux'
         uses: ./.github/actions/setup-linux-native
