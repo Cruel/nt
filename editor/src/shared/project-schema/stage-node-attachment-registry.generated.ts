@@ -205,4 +205,22 @@ export const stageNodeAttachmentRegistry = [
     billboard: true,
     commonContexts: ['empty'],
   },
+  {
+    id: 'compositing',
+    fields: ['compositing'],
+    spaces: ['canvas-2d', 'world-3d'],
+    cardinality: 'singleton',
+    group: '',
+    conflicts: ['model', 'layoutSurface'],
+    requires: [],
+    requiresAny: ['visual', 'mesh', 'flatten'],
+    autoPairRequires: [],
+    billboard: true,
+    commonContexts: ['empty', 'drawable', 'composition'],
+    blendModes: {
+      default: 'normal',
+      values: ['normal', 'add', 'screen', 'multiply'],
+      requiresTransparentMesh: ['add', 'screen', 'multiply'],
+    },
+  },
 ] as const;

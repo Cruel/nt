@@ -1,5 +1,6 @@
 #pragma once
 
+#include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "noveltea/math/geometry.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/render_surface.hpp"
@@ -92,6 +93,8 @@ struct QuadCommand {
     // normalized UV. Submitted as one triangle plus a degenerate triangle.
     std::optional<std::array<Vec2, 3>> overlay_triangle = std::nullopt;
     bool hotspot_unit_coverage = false;
+    // Fixed-function only: every Stage quad shader already writes premultiplied color.
+    stage_node_registry::BlendMode blend_mode = stage_node_registry::default_blend_mode;
 };
 
 class QuadBatch {

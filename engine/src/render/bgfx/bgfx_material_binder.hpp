@@ -85,6 +85,8 @@ resolve_renderer_draw_texture(const QuadCommand* command, bgfx::TextureHandle ne
                               const MaterialTextureAssignment* assignment = nullptr) noexcept;
 [[nodiscard]] PackedMaterialUniform pack_material_uniform(const ShaderUniformValue& value) noexcept;
 [[nodiscard]] std::optional<uint64_t> material_pipeline_state(ShaderRole role) noexcept;
+// Blend factors for a premultiplied source. One draw, never a backdrop copy.
+[[nodiscard]] uint64_t stage_blend_state(stage_node_registry::BlendMode mode) noexcept;
 [[nodiscard]] std::optional<uint64_t> material_pipeline_state(const MaterialDefinition& material,
                                                               bool mirrored) noexcept;
 [[nodiscard]] core::Mat4 engine_3d_normal_matrix(const core::Mat4& world) noexcept;

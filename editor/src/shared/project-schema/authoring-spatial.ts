@@ -1,4 +1,9 @@
-import { attachmentViolations, billboardViolation } from './stage-node-attachments';
+import {
+  attachmentViolations,
+  billboardViolation,
+  blendModeViolation,
+  stageBlendModes,
+} from './stage-node-attachments';
 import { z } from 'zod';
 import { nativeOperation } from './native-schema-operations';
 import { entityIdSchema } from './authoring-common';
@@ -147,6 +152,10 @@ const lightShadow = {
   shadowBias: nonnegative.optional(),
   shadowNormalBias: nonnegative.optional(),
 };
+export const spatialCompositingSchema = z
+  .object({ blendMode: z.enum(stageBlendModes).optional() })
+  .strict();
+
 export const spatialLightSchema = nativeOperation(
   'spatial.light-bounds',
   z
@@ -767,6 +776,7 @@ const nodeFields = z
     mesh: mesh.optional(),
     model: modelAttachmentSchema.optional(),
     light: spatialLightSchema.optional(),
+    compositing: spatialCompositingSchema.optional(),
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
     inputRegions: z.array(stageNamedInputRegionSchema).max(128).optional(),
@@ -871,6 +881,12 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
               code: 'custom',
               path: [...nodePath, attachment],
               message: 'Invalid Stage Node attachment: ' + attachment,
+            });
+          if (blendModeViolation(node))
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, 'compositing', 'blendMode'],
+              message: 'Blend Mode on a Mesh requires a transparent Mesh.',
             });
           if (node.mesh?.transparent && node.mesh.castShadows)
             ctx.addIssue({

@@ -95,6 +95,38 @@ nativeIt('strips default lighting fields from Save Contract but retains nondefau
   expect(nativeSaveContract(lit)).not.toBe(hash);
 });
 
+nativeIt('round-trips sparse Compositing and omits its default from the Save Contract', () => {
+  const contract = (compositing?: object, transparent?: boolean) => {
+    const wire = parseCompiledProjectWire({
+      ...minimalGolden,
+      stages: [
+        ...minimalGolden.stages,
+        {
+          id: 'world',
+          space: 'world-3d',
+          nodes: [
+            {
+              id: 'box',
+              mesh: { primitive: 'box', ...(transparent && { transparent }) },
+              ...(compositing && { compositing }),
+            },
+          ],
+        },
+      ],
+    });
+    const reparsed = parseCompiledProjectWire(JSON.parse(serializeCompiledProjectWire(wire)));
+    expect(reparsed.stages!.at(-1)!.nodes[0]!.compositing).toEqual(compositing);
+    return nativeSaveContract(wire);
+  };
+  // Shared oracle with native_disk_project_validation_tests.cpp.
+  const baseline = 'sc2:ff73a271a0b4153fe14e8c2186332293';
+  expect(contract()).toBe(baseline);
+  expect(contract({})).toBe(baseline);
+  expect(contract({ blendMode: 'normal' })).toBe(baseline);
+  const hashes = ['add', 'screen', 'multiply'].map((blendMode) => contract({ blendMode }, true));
+  expect(new Set([contract(undefined, true), ...hashes]).size).toBe(4);
+});
+
 it('rejects Canvas mounts of transitively light-bearing Compositions', () => {
   const wire = {
     ...minimalGolden,

@@ -6,28 +6,29 @@
 #include <string_view>
 
 namespace noveltea::stage_node_registry {
-enum class Attachment { visual, mesh, model, text, camera, light, layoutSurface, canvasLayout, composition, inputRegions, dropSurface, controller, reactiveDrivers, motion, flatten };
+enum class Attachment { visual, mesh, model, text, camera, light, layoutSurface, canvasLayout, composition, inputRegions, dropSurface, controller, reactiveDrivers, motion, flatten, compositing };
 struct Rule {
     std::string_view id;
     bool canvas, world, multi, billboard, primary;
-    std::uint32_t conflicts, requires_mask;
+    std::uint32_t conflicts, requires_mask, requires_any;
 };
-inline constexpr std::array<Rule, 15> rules{{
-    {"visual", true, true, false, true, true, 270, 0},
-    {"mesh", false, true, false, true, true, 397, 0},
-    {"model", false, true, false, true, true, 16779, 0},
-    {"text", true, true, false, true, true, 391, 0},
-    {"camera", true, true, false, false, false, 256, 0},
-    {"light", false, true, false, true, false, 256, 0},
-    {"layoutSurface", false, true, false, true, false, 256, 2},
-    {"canvasLayout", true, false, false, true, false, 270, 0},
-    {"composition", true, true, false, true, false, 255, 0},
-    {"inputRegions", true, true, true, true, false, 0, 0},
-    {"dropSurface", true, true, false, false, false, 0, 0},
-    {"controller", true, true, false, true, false, 0, 0},
-    {"reactiveDrivers", true, true, true, true, false, 0, 0},
-    {"motion", true, true, false, true, false, 0, 0},
-    {"flatten", true, false, false, true, false, 4, 0},
+inline constexpr std::array<Rule, 16> rules{{
+    {"visual", true, true, false, true, true, 270, 0, 0},
+    {"mesh", false, true, false, true, true, 397, 0, 0},
+    {"model", false, true, false, true, true, 49547, 0, 0},
+    {"text", true, true, false, true, true, 391, 0, 0},
+    {"camera", true, true, false, false, false, 256, 0, 0},
+    {"light", false, true, false, true, false, 256, 0, 0},
+    {"layoutSurface", false, true, false, true, false, 33024, 2, 0},
+    {"canvasLayout", true, false, false, true, false, 270, 0, 0},
+    {"composition", true, true, false, true, false, 255, 0, 0},
+    {"inputRegions", true, true, true, true, false, 0, 0, 0},
+    {"dropSurface", true, true, false, false, false, 0, 0, 0},
+    {"controller", true, true, false, true, false, 0, 0, 0},
+    {"reactiveDrivers", true, true, true, true, false, 0, 0, 0},
+    {"motion", true, true, false, true, false, 0, 0, 0},
+    {"flatten", true, false, false, true, false, 4, 0, 0},
+    {"compositing", true, true, false, true, false, 68, 0, 16387},
 }};
 inline constexpr bool canvas_allows_billboard = false;
 inline constexpr bool world_allows_billboard = true;
@@ -35,6 +36,23 @@ inline constexpr std::string_view layout_mesh_primitive = "plane";
 inline constexpr bool layout_allows_mesh_material = false;
 inline constexpr unsigned layout_max_regions = 1;
 inline constexpr bool layout_requires_rectangular_regions = true;
+enum class BlendMode : std::uint8_t { normal, add, screen, multiply };
+struct BlendModeRule {
+    std::string_view id;
+    BlendMode mode;
+    bool requires_transparent_mesh;
+};
+inline constexpr std::array<BlendModeRule, 4> blend_modes{{
+    {"normal", BlendMode::normal, false},
+    {"add", BlendMode::add, true},
+    {"screen", BlendMode::screen, true},
+    {"multiply", BlendMode::multiply, true},
+}};
+inline constexpr BlendMode default_blend_mode = BlendMode::normal;
+inline constexpr bool blend_mode_requires_transparent_mesh(BlendMode mode) noexcept
+{
+    return blend_modes[static_cast<unsigned>(mode)].requires_transparent_mesh;
+}
 using Counts = std::array<unsigned, rules.size()>;
 inline constexpr bool valid_billboard(bool canvas, bool world, bool billboard) noexcept
 {
@@ -83,7 +101,8 @@ inline constexpr InvalidAttachment validate(const Counts& counts, bool canvas, b
                 if ((present & r.conflicts) & (1u << j))
                     return {r.id, rules[j].id, r.primary && rules[j].primary};
         if ((!r.multi && counts[i] > 1) || (canvas && !r.canvas) || (world && !r.world) ||
-            (billboard && !r.billboard) || (present & r.requires_mask) != r.requires_mask)
+            (billboard && !r.billboard) || (present & r.requires_mask) != r.requires_mask ||
+            (r.requires_any && !(present & r.requires_any)))
             return {r.id, {}};
     }
     return {};

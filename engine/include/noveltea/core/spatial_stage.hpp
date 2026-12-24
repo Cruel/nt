@@ -10,6 +10,7 @@
 #include "noveltea/core/prepared_model.hpp"
 #include "noveltea/core/reactive_driver.hpp"
 #include "noveltea/core/spatial_math.hpp"
+#include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 
 #include <array>
@@ -541,8 +542,20 @@ struct StageControllerAttachment {
     bool operator==(const StageControllerAttachment&) const = default;
 };
 
-using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText,
-                                     DropSurface, StageControllerAttachment, Model, Light>;
+using StageBlendMode = stage_node_registry::BlendMode;
+
+// On a flattened Node this targets the completed group, never the Node's own drawable.
+struct Compositing {
+    StageBlendMode blend_mode = stage_node_registry::default_blend_mode;
+    bool operator==(const Compositing&) const = default;
+};
+
+using StageAttachment =
+    std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText, DropSurface,
+                 StageControllerAttachment, Model, Light, Compositing>;
+
+[[nodiscard]] StageBlendMode
+stage_blend_mode(std::span<const StageAttachment> attachments) noexcept;
 
 struct DropSurfaceClaim {
     StageMountSlotId mount;
@@ -1009,6 +1022,7 @@ struct CanvasSpriteDraw {
     // never a raster source. Keep culled draws available for editor framing.
     std::optional<StageText> text = std::nullopt;
     bool text_culled = false;
+    StageBlendMode blend_mode = stage_node_registry::default_blend_mode;
 };
 
 struct CanvasInputTarget {
@@ -1297,6 +1311,7 @@ struct WorldDraw {
     std::optional<LayoutSurface> layout_surface = std::nullopt;
     bool text_culled = false;
     WorldShadowParticipation shadows = {};
+    StageBlendMode blend_mode = stage_node_registry::default_blend_mode;
 };
 
 struct WorldInputTarget {

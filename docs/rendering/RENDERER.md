@@ -91,7 +91,16 @@ into shadows. Models, meshes and panels share this order.
 ### Canvas batching
 
 Up to 2,048 neighbouring quads merge into one draw when they use the default shader and the same
-texture, sampler, clip and view. Materials and alpha masks end a run. Never reorder quads to merge more.
+texture, sampler, clip, view and Blend Mode. Materials and alpha masks end a run. Never reorder quads to
+merge more.
+
+### Blend Modes
+
+`stage_blend_state()` (`bgfx_material_binder.cpp`) turns a
+[Blend Mode](../architecture/SPATIAL_STAGE_CONTRACTS.md#compositing) into blend factors for both spaces.
+Each mode is one draw and never reads or copies the backdrop, so Stage shaders must output premultiplied
+color. World draws that do not blend ignore it. An MToon outline uses the mode of its Mesh; highlights
+always use `normal`.
 
 ## Surfaces and views
 

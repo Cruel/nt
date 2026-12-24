@@ -420,7 +420,8 @@
       "controller": "Controlador",
       "reactiveDrivers": "Drivers reativos",
       "motion": "Movimento",
-      "flatten": "Achatar"
+      "flatten": "Achatar",
+      "compositing": "Composição de cores"
     },
     "summary": {
       "image": "Imagem: {{id}}",
@@ -503,6 +504,7 @@
       "removeAttachment": "Remover anexo {{name}}",
       "editVisual": "Editar visual do nó do palco",
       "editMesh": "Editar malha do nó do palco",
+      "editCompositing": "Editar composição de cores",
       "editCamera": "Editar câmera do nó do palco",
       "editLight": "Editar luz do nó do palco",
       "editLayoutSurface": "Editar superfície de layout do nó do palco",
@@ -599,6 +601,16 @@
       "layout": "Layout",
       "surface": "ID da Superfície",
       "material": "Material"
+    },
+    "compositing": {
+      "blendMode": "Modo de mesclagem",
+      "requiresTransparentMesh": "Adicionar, Tela e Multiplicar exigem uma malha transparente.",
+      "modes": {
+        "normal": "Normal",
+        "add": "Adicionar",
+        "screen": "Tela",
+        "multiply": "Multiplicar"
+      }
     },
     "canvasLayout": {
       "layout": "Layout",

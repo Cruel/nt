@@ -53,6 +53,10 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   `canvasLayout` on the mounting Node.
 - Composable non-drawables (`inputRegions`, `dropSurface`, `light`, `camera`, `controller`,
   `reactiveDrivers`, `motion`, `flatten`) combine per the registry's space/cardinality rules.
+- `compositing: { blendMode: normal | add | screen | multiply }` combines a Visual, Mesh or flattened
+  Canvas group with the backdrop without changing its Material. Artistic modes on a Mesh need
+  `transparent: true` or a Material with `alphaMode: blend`. On a `flatten` Node it targets the
+  finished group. Blend Stage Text by flattening it.
 
 ## Visuals, Input Regions, and picking
 

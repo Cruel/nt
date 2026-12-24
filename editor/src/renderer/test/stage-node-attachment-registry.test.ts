@@ -5,6 +5,7 @@ import {
   availableStageNodeAttachments,
   billboardViolation,
   inferStageNodeEditorContext,
+  stageBlendModes,
 } from '../../shared/project-schema/stage-node-attachments';
 import {
   compositionDataSchema,
@@ -175,6 +176,33 @@ describe('Stage Node attachment registry', () => {
     ).toContain('layoutSurface');
   });
 
+  it('targets Compositing at drawables and flattened groups only', () => {
+    const offered = (space: string, node: object) => {
+      const { common, advanced } = availableStageNodeAttachments(space, node);
+      return [...common, ...advanced].includes('compositing');
+    };
+    expect(offered('canvas-2d', { visualColor: '#fff' })).toBe(true);
+    expect(offered('world-3d', { mesh: { primitive: 'box' } })).toBe(true);
+    expect(offered('canvas-2d', { flatten: true })).toBe(true);
+    expect(offered('canvas-2d', { flatten: true, text: {} })).toBe(true);
+    expect(offered('canvas-2d', {})).toBe(false);
+    expect(offered('canvas-2d', { text: {} })).toBe(false);
+    expect(offered('world-3d', { model: {} })).toBe(false);
+    expect(offered('world-3d', { mesh: { primitive: 'plane' }, layoutSurface: {} })).toBe(false);
+
+    const parse = (node: object, space = 'world-3d') =>
+      stageDataSchema.safeParse({ kind: 'stage', space, nodes: [{ id: 'node', ...node }] }).success;
+    for (const blendMode of stageBlendModes) {
+      const compositing = { blendMode };
+      expect(parse({ visualColor: '#ffffff', compositing }, 'canvas-2d')).toBe(true);
+      expect(parse({ mesh: { primitive: 'box', transparent: true }, compositing })).toBe(true);
+      expect(parse({ mesh: { primitive: 'box' }, compositing })).toBe(blendMode === 'normal');
+      expect(parse({ compositing })).toBe(false);
+    }
+    expect(parse({ visualColor: '#ffffff', compositing: {} })).toBe(true);
+    expect(parse({ visualColor: '#ffffff', compositing: { blendMode: 'overlay' } })).toBe(false);
+  });
+
   it('groups valid + Add Attachment options contextually into Common and Advanced', () => {
     expect(inferStageNodeEditorContext({})).toBe('empty');
     expect(inferStageNodeEditorContext({ model: {} })).toBe('drawable');
@@ -207,6 +235,7 @@ describe('Stage Node attachment registry', () => {
       'controller',
       'reactiveDrivers',
       'motion',
+      'compositing',
     ]);
     expect(onVisual2d.advanced).toEqual(['camera', 'canvasLayout', 'flatten']);
     expect([...onVisual2d.common, ...onVisual2d.advanced]).not.toContain('mesh');

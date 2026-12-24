@@ -7,6 +7,10 @@ type Rule = (typeof stageNodeAttachmentRegistry)[number];
 export type StageNodeAttachmentId = Rule['id'];
 export type StageNodeEditorContext = 'empty' | 'drawable' | 'cameraLight' | 'composition';
 type Node = object;
+const compositingRule = stageNodeAttachmentRegistry.find((rule) => rule.id === 'compositing')!;
+export const stageBlendModes = compositingRule.blendModes.values;
+export type StageBlendMode = (typeof stageBlendModes)[number];
+export const defaultStageBlendMode: StageBlendMode = compositingRule.blendModes.default;
 const rules: readonly Rule[] = stageNodeAttachmentRegistry;
 const rulesById = new Map<StageNodeAttachmentId, Rule>(rules.map((rule) => [rule.id, rule]));
 
@@ -27,6 +31,12 @@ function conflicts(a: Rule, b: Rule): boolean {
   );
 }
 
+function requiresAnySatisfied(rule: Rule, active: readonly Rule[]): boolean {
+  if (!('requiresAny' in rule)) return true;
+  const ids: readonly string[] = rule.requiresAny;
+  return active.some((other) => ids.includes(other.id));
+}
+
 function allowedForValidation(
   space: string | undefined,
   rule: Rule,
@@ -37,7 +47,8 @@ function allowedForValidation(
     (!space || (rule.spaces as readonly string[]).includes(space)) &&
     (!billboard || rule.billboard) &&
     !active.some((other) => conflicts(rule, other)) &&
-    rule.requires.every((id) => active.some((other) => other.id === id))
+    rule.requires.every((id) => active.some((other) => other.id === id)) &&
+    requiresAnySatisfied(rule, active)
   );
 }
 
@@ -50,7 +61,8 @@ function allowedForAdd(
   if (
     (space && !(rule.spaces as readonly string[]).includes(space)) ||
     (billboard && !rule.billboard) ||
-    active.some((other) => conflicts(rule, other))
+    active.some((other) => conflicts(rule, other)) ||
+    !requiresAnySatisfied(rule, active)
   )
     return false;
   const autoPair = rule.autoPairRequires as readonly string[];
@@ -103,6 +115,29 @@ export function billboardViolation(space: string | undefined, node: Node): boole
   if (!hasBillboard(node) || !space) return false;
   const spaceRule = stageNodeSpaceRules[space as keyof typeof stageNodeSpaceRules];
   return spaceRule ? !spaceRule.billboard : false;
+}
+
+// Material Meshes take transparency from the Material alpha mode, which the native compiler checks.
+export function blendModeAllowed(node: Node, mode: StageBlendMode): boolean {
+  const { mesh } = node as { mesh?: { transparent?: boolean; materialApplication?: unknown } };
+  if (!mesh || mesh.transparent || mesh.materialApplication !== undefined) return true;
+  return !(compositingRule.blendModes.requiresTransparentMesh as readonly string[]).includes(mode);
+}
+
+export function blendModeViolation(node: Node): boolean {
+  const { compositing } = node as { compositing?: { blendMode?: StageBlendMode } };
+  return !blendModeAllowed(node, compositing?.blendMode ?? defaultStageBlendMode);
+}
+
+export function attachmentTargetMissing(id: StageNodeAttachmentId, node: Node): boolean {
+  const rule = rulesById.get(id);
+  return (
+    !!rule &&
+    !requiresAnySatisfied(
+      rule,
+      rules.filter((candidate) => present(node, candidate)),
+    )
+  );
 }
 
 export function inferStageNodeEditorContext(node: Node): StageNodeEditorContext {

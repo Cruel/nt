@@ -420,7 +420,8 @@
       "controller": "⟦Controller⟧",
       "reactiveDrivers": "⟦Reactive Drivers⟧",
       "motion": "⟦Motion⟧",
-      "flatten": "⟦Flatten⟧"
+      "flatten": "⟦Flatten⟧",
+      "compositing": "⟦Compositing⟧"
     },
     "summary": {
       "image": "⟦Image: {{id}}⟧",
@@ -503,6 +504,7 @@
       "removeAttachment": "⟦Remove {{name}} attachment⟧",
       "editVisual": "⟦Edit Stage node visual⟧",
       "editMesh": "⟦Edit Stage node mesh⟧",
+      "editCompositing": "⟦Edit Compositing⟧",
       "editCamera": "⟦Edit Stage node camera⟧",
       "editLight": "⟦Edit Stage node light⟧",
       "editLayoutSurface": "⟦Edit Stage node layout surface⟧",
@@ -599,6 +601,16 @@
       "layout": "⟦Layout⟧",
       "surface": "⟦Surface ID⟧",
       "material": "⟦Material⟧"
+    },
+    "compositing": {
+      "blendMode": "⟦Blend Mode⟧",
+      "requiresTransparentMesh": "⟦Add, Screen and Multiply need a transparent Mesh.⟧",
+      "modes": {
+        "normal": "⟦Normal⟧",
+        "add": "⟦Add⟧",
+        "screen": "⟦Screen⟧",
+        "multiply": "⟦Multiply⟧"
+      }
     },
     "canvasLayout": {
       "layout": "⟦Layout⟧",

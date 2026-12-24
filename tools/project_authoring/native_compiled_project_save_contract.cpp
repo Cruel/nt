@@ -251,6 +251,9 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
         for (auto& node : nodes.array_range()) {
             if (node.contains("light") && node.at("light").empty())
                 node.erase("light");
+            if (node.contains("compositing") &&
+                field_or(node.at("compositing"), "blendMode", "normal") == "normal")
+                node.erase("compositing");
             for (const auto* kind : {"mesh", "model"})
                 if (node.contains(kind))
                     for (const auto* key : {"castShadows", "receiveShadows"})

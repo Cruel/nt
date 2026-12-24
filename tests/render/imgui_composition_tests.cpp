@@ -2936,3 +2936,377 @@ TEST_CASE("Render surface executor schedules mixed intervals and retains complet
               "stage.effect_memory_capacity");
     }
 }
+
+namespace {
+using Rgba = std::array<double, 4>;
+
+// Premultiplied source over premultiplied destination, written from the published factor table.
+Rgba expected_blend(noveltea::core::StageBlendMode mode, const Rgba& source, const Rgba& target)
+{
+    using Mode = noveltea::core::StageBlendMode;
+    Rgba result{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        const double s = source[i], d = target[i];
+        result[i] = mode == Mode::normal   ? s + d * (1 - source[3])
+                    : mode == Mode::add    ? s + d
+                    : mode == Mode::screen ? s + d * (1 - s)
+                                           : s * d + d * (1 - source[3]);
+    }
+    result[3] = mode == Mode::add        ? source[3] + target[3]
+                : mode == Mode::multiply ? target[3]
+                                         : source[3] + target[3] * (1 - source[3]);
+    for (auto& channel : result)
+        channel = std::min(channel, 1.0);
+    return result;
+}
+
+constexpr std::uint16_t blend_size = 128;
+constexpr std::array blend_test_modes{
+    noveltea::core::StageBlendMode::normal, noveltea::core::StageBlendMode::add,
+    noveltea::core::StageBlendMode::screen, noveltea::core::StageBlendMode::multiply};
+constexpr std::array blend_test_alphas{0.0, 0.5, 1.0};
+
+void initialize_blend_fixture(DebugCompositionFixture& fixture)
+{
+    using namespace noveltea;
+    constexpr auto size = blend_size;
+    REQUIRE(fixture.platform.initialize(
+        {.title = "Blend Modes", .width = size, .height = size, .vsync = false}));
+    fixture.assets.mount_directory("system",
+                                   std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+    const auto handles = fixture.platform.native_window_handles();
+    const auto presentation = make_presentation_metrics(fixture.platform.surface(),
+                                                        {.reference = {.size = {size, size}}});
+    REQUIRE(presentation);
+    REQUIRE(fixture.renderer.initialize({.native_display = handles.display,
+                                         .native_window = handles.window,
+                                         .native_window_type = handles.type,
+                                         .presentation = presentation.value(),
+                                         .vsync = false,
+                                         .assets = &fixture.assets}));
+    fixture.color =
+        bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    fixture.readback = bgfx::createTexture2D(size, size, false, 1, bgfx::TextureFormat::RGBA8,
+                                             BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+    fixture.framebuffer = bgfx::createFrameBuffer(1, &fixture.color, false);
+    REQUIRE(bgfx::isValid(fixture.framebuffer));
+    REQUIRE(bgfx::isValid(fixture.readback));
+}
+
+void begin_blend_frame(DebugCompositionFixture& fixture)
+{
+    fixture.renderer.begin_frame();
+    bgfx::setViewFrameBuffer(noveltea::bgfx_backend::ViewWorldTargetContent, fixture.framebuffer);
+    bgfx::setViewClear(noveltea::bgfx_backend::ViewWorldTargetContent, BGFX_CLEAR_COLOR,
+                       0x00000000);
+}
+
+void read_blend_pixels(DebugCompositionFixture& fixture)
+{
+    fixture.renderer.end_frame();
+    bgfx::TextureRegion to, from;
+    to.init(fixture.readback, 0, 0, blend_size, blend_size);
+    from.init(fixture.color, 0, 0, blend_size, blend_size);
+    bgfx::blit(0, to, from);
+    fixture.pixels.resize(blend_size * blend_size);
+    const auto ready = bgfx::read(to, fixture.pixels.data());
+    for (unsigned i = 0; i < 16 && fixture.renderer.last_submitted_bgfx_frame() < ready; ++i)
+        fixture.renderer.end_frame();
+    REQUIRE(fixture.renderer.last_submitted_bgfx_frame() >= ready);
+}
+
+Rgba blend_cell(const DebugCompositionFixture& fixture, std::size_t column, std::size_t row,
+                std::size_t columns)
+{
+    const auto x = (2 * column + 1) * blend_size / (2 * columns);
+    const auto y = (2 * row + 1) * blend_size / (2 * blend_test_alphas.size());
+    const auto line = bgfx::getCaps()->originBottomLeft ? blend_size - 1 - y : y;
+    const auto& pixel = fixture.pixels[line * blend_size + x];
+    return {pixel[0] / 255.0, pixel[1] / 255.0, pixel[2] / 255.0, pixel[3] / 255.0};
+}
+
+void check_blend(const Rgba& actual, const Rgba& expected)
+{
+    for (std::size_t i = 0; i < 4; ++i) {
+        CAPTURE(i, actual[i], expected[i]);
+        CHECK(std::abs(actual[i] - expected[i]) <= 3.0 / 255.0);
+        CHECK(actual[i] <= actual[3] + 1.0 / 255.0);
+    }
+}
+} // namespace
+
+TEST_CASE("Canvas Stage outputs combine every Blend Mode over partial coverage",
+          "[gpu][spatial][blend-mode]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    struct ColorResources final : SpriteResourceResolver {
+        Result<PreparedSpriteVisual, Diagnostics>
+        resolve(std::optional<AssetId>, std::optional<core::MaterialId>, std::string_view) override
+        {
+            return Result<PreparedSpriteVisual, Diagnostics>::success({});
+        }
+    } resources;
+    bool isolated = false, grouped_sources = false, second_composite = false;
+    SECTION("adjacent direct draws") {}
+    SECTION("inside a flattened group") { isolated = true; }
+    SECTION("flattened sources nested in a flattened group") { isolated = grouped_sources = true; }
+    SECTION("group composited again over opaque artwork") { isolated = second_composite = true; }
+
+    constexpr auto size = blend_size;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+
+    const auto node = [](std::string id) {
+        return StageNode{.id = StageNodeId::create(id).value()};
+    };
+    const auto visual = [](Rect bounds, Color color) {
+        return core::Visual{
+            .source = std::nullopt, .material = std::nullopt, .color = color, .bounds = bounds};
+    };
+    const float width = size / float(blend_test_modes.size());
+    const float height = size / float(blend_test_alphas.size());
+    std::vector<StageNode> artwork;
+    for (std::size_t row = 1; row < blend_test_alphas.size(); ++row) {
+        auto backdrop = node("backdrop-" + std::to_string(row));
+        backdrop.attachments.emplace_back(
+            visual({0, row * height, size, height},
+                   {0.8f, 0.4f, 0.2f, static_cast<float>(blend_test_alphas[row])}));
+        artwork.push_back(std::move(backdrop));
+    }
+    for (std::size_t row = 0; row < blend_test_alphas.size(); ++row)
+        for (std::size_t column = 0; column < blend_test_modes.size(); ++column) {
+            const auto name = std::to_string(row) + "-" + std::to_string(column);
+            auto source = node("source-" + name);
+            source.attachments.emplace_back(Compositing{blend_test_modes[column]});
+            const auto drawable =
+                visual({column * width, row * height, width, height}, {0.5f, 1, 0.25f, 0.5f});
+            if (grouped_sources) {
+                source.flatten = true;
+                auto child = node("child-" + name);
+                child.attachments.emplace_back(drawable);
+                source.children.push_back(std::move(child));
+            } else {
+                source.attachments.emplace_back(drawable);
+            }
+            artwork.push_back(std::move(source));
+        }
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Canvas2D{{size, size}, 1, 100}});
+    std::vector<StageNode> nodes{camera};
+    if (second_composite) {
+        auto underlay = node("underlay");
+        underlay.attachments.emplace_back(visual({0, 0, size, size}, {0, 0, 1, 1}));
+        nodes.push_back(std::move(underlay));
+    }
+    if (isolated) {
+        auto group = node("group");
+        group.flatten = true;
+        group.children = std::move(artwork);
+        nodes.push_back(std::move(group));
+    } else {
+        std::ranges::move(artwork, std::back_inserter(nodes));
+    }
+    const Stage stage{StageId::create("blend").value(),
+                      StageSpace::Canvas2D,
+                      std::move(nodes),
+                      {{{{}, {camera.id}}, ViewportOutput{}}}};
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage.id, stage);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(
+        definitions, {{{owner, StageMountSlotId::create("blend").value()}, stage.id}}));
+    StagePresentationBackend backend(resources, [&](Rect viewport) {
+        return fixture.renderer.allocate_stage_surface(viewport);
+    });
+    const auto allocations = fixture.renderer.spatial_render_counters().color_target_allocations;
+    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                              PresentationSnapshotRevision::from_number(1), {size, size},
+                              [&](const RealizedStageFrame& frame) {
+                                  DirectCanvasDemand demand;
+                                  demand.add_frame(frame);
+                                  return fixture.renderer.admit_direct_canvas(demand.batches,
+                                                                              demand.quads);
+                              }));
+    // Only authored groups own a surface; a Blend Mode never adds one.
+    CHECK(fixture.renderer.spatial_render_counters().color_target_allocations - allocations ==
+          (isolated ? 1u : 0u) + (grouped_sources ? 12u : 0u));
+
+    begin_blend_frame(fixture);
+    const auto& output = backend.frame()->outputs.front();
+    if (direct_canvas_output(output)) {
+        CHECK_FALSE(isolated);
+        const QuadBatch* batches[] = {&output.batch};
+        auto prepared = fixture.renderer.prepare_direct_canvas(batches);
+        REQUIRE(prepared);
+        fixture.renderer.draw_direct_canvas(*prepared.value().front(), output.geometry.viewport,
+                                            WorldCompositionPass::Ordinary);
+    } else {
+        auto composed = compose_canvas_groups(output);
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(composed.passes));
+        fixture.renderer.draw_stage_canvas(composed.batch, output.geometry.viewport,
+                                           WorldCompositionPass::Ordinary);
+    }
+    read_blend_pixels(fixture);
+
+    const Rgba source{0.25, 0.5, 0.125, 0.5};
+    for (std::size_t row = 0; row < blend_test_alphas.size(); ++row)
+        for (std::size_t column = 0; column < blend_test_modes.size(); ++column) {
+            CAPTURE(row, column);
+            const double alpha = blend_test_alphas[row];
+            const Rgba target{0.8 * alpha, 0.4 * alpha, 0.2 * alpha, alpha};
+            auto expected = expected_blend(blend_test_modes[column], source, target);
+            if (second_composite)
+                expected = expected_blend(StageBlendMode::normal, expected, {0, 0, 1, 1});
+            check_blend(blend_cell(fixture, column, row, blend_test_modes.size()), expected);
+        }
+}
+
+TEST_CASE("World Mesh Material and Visual draws combine every Blend Mode",
+          "[gpu][spatial][blend-mode]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    constexpr auto size = blend_size;
+    const Rect viewport{0, 0, size, size};
+    bool primitive_mesh = false, material_mesh = false;
+    SECTION("World Visual") {}
+    SECTION("transparent Mesh") { primitive_mesh = true; }
+    SECTION("Mesh with a blended Engine3D Material") { primitive_mesh = material_mesh = true; }
+
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    ShaderMaterialProject materials;
+    const noveltea::MaterialId material_id("blend-pbr");
+    if (material_mesh) {
+        const std::string variant = fixture.renderer.active_shader_variant();
+        const auto base = "system:/shaders/bgfx/" + variant + "/engine_3d_pbr";
+        fixture.replay_program = BgfxShaderLoader(fixture.assets).load_resolved_program(base);
+        REQUIRE(bgfx::isValid(fixture.replay_program));
+        ShaderDefinition shader;
+        shader.id = ShaderId("blend-pbr");
+        shader.roles = {ShaderRole::Engine3D};
+        ShaderStageDefinition vertex, fragment;
+        vertex.stage = noveltea::ShaderStage::Vertex;
+        vertex.source.path = "engine:/world/vs_engine_3d.sc";
+        vertex.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".vs.bin")};
+        fragment.stage = noveltea::ShaderStage::Fragment;
+        fragment.compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + ".fs.bin")};
+        shader.stages = {std::move(vertex), std::move(fragment)};
+        shader.uniforms = {{.name = "u_baseColorFactor",
+                            .type = ShaderUniformType::Vec4,
+                            .default_value = std::array<float, 4>{1, 1, 1, .5f}},
+                           {.name = "u_pbrParams",
+                            .type = ShaderUniformType::Vec4,
+                            .default_value = std::array<float, 4>{0, 1, 0, 1}},
+                           {.name = "u_emissiveFactor",
+                            .type = ShaderUniformType::Vec4,
+                            .default_value = std::array<float, 4>{.2f, .6f, .05f, 1}}};
+        shader.samplers = {
+            {.name = "s_baseColor", .stage = 0},    {.name = "s_metallicRoughness", .stage = 1},
+            {.name = "s_normal", .stage = 2},       {.name = "s_occlusion", .stage = 3},
+            {.name = "s_emissive", .stage = 4},     {.name = "s_shadowMap0", .stage = 12},
+            {.name = "s_shadowMap1", .stage = 13},  {.name = "s_shadowMap2", .stage = 14},
+            {.name = "s_skinMatrices", .stage = 15}};
+        MaterialDefinition material;
+        material.id = material_id;
+        material.role = ShaderRole::Engine3D;
+        material.shader = shader.id;
+        material.alpha_mode = MaterialAlphaMode::Blend;
+        materials.shaders.push_back(std::move(shader));
+        materials.materials.push_back(std::move(material));
+        fixture.renderer.set_shader_material_project(&materials);
+        const auto resolution = resolve_material_shader_program(materials, material_id, variant);
+        REQUIRE(resolution.program);
+        const auto generation = fixture.assets.source_generation_on_owner();
+        const assets::MaterialAssetRequest material_request{.id = "blend-pbr"};
+        const assets::ShaderProgramAssetRequest program_request{.resolution = *resolution.program};
+        auto material_pin = std::make_shared<ReplayAssetPins<assets::MaterialAsset>>();
+        material_pin->value = {.definition = &materials.materials.front(), .id = "blend-pbr"};
+        material_pin->key = assets::make_material_cache_key(material_request, generation);
+        auto program_pin = std::make_shared<ReplayAssetPins<assets::ShaderProgramAsset>>();
+        program_pin->value.handle = fixture.replay_program.idx;
+        program_pin->key = assets::make_shader_program_cache_key(program_request, generation);
+        fixture.assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(
+            {{{material_request, material_pin->key}, material_pin->lease(material_pin)},
+             {{program_request, program_pin->key}, program_pin->lease(program_pin)}}));
+    }
+
+    const auto camera =
+        camera_matrices(CameraProjection{Orthographic3D{4, 0.1f, 100}}, identity_matrix, viewport);
+    REQUIRE(camera);
+    const auto at = [](float z) {
+        auto matrix = identity_matrix;
+        matrix[14] = z;
+        return matrix;
+    };
+    // The fifth column carries no source and measures the bare target.
+    constexpr std::size_t columns = blend_test_modes.size() + 1;
+    const float width = 4.f / columns, height = 4.f / blend_test_alphas.size();
+    const auto cell = [&](std::size_t column, std::size_t row) {
+        return Rect{-2 + column * width, 2 - (row + 1) * height, width, height};
+    };
+    WorldMeshBatch mesh{*camera, {}};
+    mesh.tone_mapping = ToneMapping::None;
+    for (std::size_t row = 1; row < blend_test_alphas.size(); ++row)
+        mesh.commands.push_back(
+            {.shape = Rect{-2, 2 - (row + 1) * height, 4, height},
+             .world = at(-5),
+             .color = {.8f, .4f, .2f, static_cast<float>(blend_test_alphas[row])},
+             .transparent = blend_test_alphas[row] < 1});
+    for (std::size_t row = 0; row < blend_test_alphas.size(); ++row)
+        for (std::size_t column = 0; column < blend_test_modes.size(); ++column) {
+            WorldMeshCommand command{.shape = cell(column, row),
+                                     .world = at(-3),
+                                     .color = {.5f, 1, .25f, .5f},
+                                     .transparent = true,
+                                     .blend_mode = blend_test_modes[column]};
+            command.primitive_mesh = primitive_mesh;
+            if (material_mesh) {
+                command.color = {1, 1, 1, 1};
+                command.material_binding.emplace().material = material_id;
+            }
+            mesh.commands.push_back(std::move(command));
+        }
+    // An opaque draw keeps its coverage even if a mode reaches it.
+    mesh.commands.push_back({.shape = Rect{-2, 1.9f, 4, .1f},
+                             .world = at(-2),
+                             .color = {1, 0, 0, 1},
+                             .blend_mode = StageBlendMode::multiply});
+    const auto surface = fixture.renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(surface);
+    const std::vector<StageSurfacePass> passes{{surface.value(), viewport, mesh}};
+    REQUIRE(fixture.renderer.validate_stage_surface_passes(passes));
+    begin_blend_frame(fixture);
+    const auto allocations = fixture.renderer.spatial_render_counters().depth_target_allocations;
+    REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+    CHECK(fixture.renderer.spatial_render_counters().depth_target_allocations - allocations == 1);
+    QuadBatch composite;
+    composite.draw({.rect = viewport, .surface_source = surface.value()->surface});
+    fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+    read_blend_pixels(fixture);
+
+    const auto source = blend_cell(fixture, 0, 0, columns);
+    CHECK(std::abs(source[3] - 0.5) <= 2.0 / 255.0);
+    CHECK(source[1] > 0.2);
+    if (!material_mesh)
+        check_blend(source, {0.25, 0.5, 0.125, 0.5});
+    for (std::size_t row = 0; row < blend_test_alphas.size(); ++row) {
+        const auto target = blend_cell(fixture, columns - 1, row, columns);
+        CHECK(std::abs(target[3] - blend_test_alphas[row]) <= 2.0 / 255.0);
+        for (std::size_t column = 0; column < blend_test_modes.size(); ++column) {
+            CAPTURE(row, column);
+            check_blend(blend_cell(fixture, column, row, columns),
+                        expected_blend(blend_test_modes[column], source, target));
+        }
+    }
+    const auto top = bgfx::getCaps()->originBottomLeft ? blend_size - 2 : 1;
+    CHECK(fixture.pixels[top * blend_size + blend_size / 2] ==
+          std::array<std::uint8_t, 4>{255, 0, 0, 255});
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
+}

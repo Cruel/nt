@@ -3540,6 +3540,73 @@ TEST_CASE("Canvas group flatten survives Composition mounting and shares resourc
     CHECK_FALSE(validate_stage_node(group));
 }
 
+TEST_CASE("Compositing targets drawables and completed groups with a sparse Blend Mode",
+          "[spatial][blend-mode]")
+{
+    const auto authored = [](std::vector<StageAttachment> attachments, StageBlendMode mode) {
+        auto result = node("target");
+        result.attachments = std::move(attachments);
+        result.attachments.emplace_back(Compositing{mode});
+        return result;
+    };
+    const Visual visual{
+        .source = std::nullopt, .color = Color{1, 1, 1, 1}, .bounds = {0, 0, 10, 10}};
+    const Mesh opaque{.primitive = MeshPrimitive::Box};
+    const Mesh transparent{.primitive = MeshPrimitive::Box, .transparent = true};
+    const StageText text{.content = {InlineText{"hi"}, TextMarkup::Plain},
+                         .bounds = {0, 0, 10, 10}};
+    const auto code = [](const StageNode& value, StageSpace space) {
+        const auto result = validate_stage_node(value, space);
+        return result ? std::string{} : result.error().front().code;
+    };
+    using enum StageBlendMode;
+    for (const auto mode : {normal, add, screen, multiply}) {
+        CHECK(code(authored({visual}, mode), StageSpace::Canvas2D).empty());
+        CHECK(code(authored({visual}, mode), StageSpace::World3D).empty());
+        CHECK(code(authored({transparent}, mode), StageSpace::World3D).empty());
+        CHECK(code(authored({opaque}, mode), StageSpace::World3D) ==
+              (mode == normal ? "" : "spatial.blend_mode_requires_transparency"));
+        CHECK(code(authored({}, mode), StageSpace::Canvas2D) == "spatial.attachment_conflict");
+        CHECK(code(authored({text}, mode), StageSpace::Canvas2D) == "spatial.attachment_conflict");
+        CHECK(code(authored({Model{.asset = id<AssetId>("hero")}}, mode), StageSpace::World3D) ==
+              "spatial.attachment_conflict");
+    }
+    auto grouped_text = authored({text}, multiply);
+    grouped_text.flatten = true;
+    CHECK(code(grouped_text, StageSpace::Canvas2D).empty());
+    auto duplicate = authored({visual}, add);
+    duplicate.attachments.emplace_back(Compositing{});
+    CHECK(code(duplicate, StageSpace::Canvas2D) == "spatial.attachment_conflict");
+    auto panel = authored(
+        {Mesh{.primitive = MeshPrimitive::Plane, .transparent = true},
+         LayoutSurface{.layout = id<LayoutId>("panel"), .surface = id<RenderSurfaceId>("panel")}},
+        normal);
+    CHECK(code(panel, StageSpace::World3D) == "spatial.attachment_conflict");
+
+    // The group is the only target: its own drawable must not be blended twice.
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    auto direct = authored({visual}, add);
+    auto group = authored({visual}, multiply);
+    group.id = id<StageNodeId>("group");
+    group.flatten = true;
+    SpatialDefinitions source;
+    const auto stage = id<StageId>("blend");
+    source.stages.emplace(stage, Stage{stage,
+                                       StageSpace::Canvas2D,
+                                       {camera, direct, group},
+                                       {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mount(shell(), "main", "blend")}));
+    const auto snapshot = occurrences.snapshot();
+    const auto frame = evaluate_canvas_output(snapshot.stages.front(), snapshot.outputs.front(),
+                                              {0, 0, 100, 100}, snapshot.desired);
+    REQUIRE(frame);
+    REQUIRE(frame.value().sprites.size() == 2);
+    CHECK(frame.value().sprites[0].blend_mode == add);
+    CHECK(frame.value().sprites[1].blend_mode == normal);
+}
+
 TEST_CASE("Raw Model humanoid Save V1 round-trips external clip identity and spatial intents",
           "[model-ozz][save-contract]")
 {

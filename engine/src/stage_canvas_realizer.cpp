@@ -51,6 +51,7 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
             QuadCommand composite;
             composite.rect = realized.geometry.viewport;
             composite.surface_source = surface.value()->surface;
+            composite.blend_mode = core::stage_blend_mode(node.attachments);
             if (node.grid_mesh)
                 composite.grid = std::array{node.grid_mesh->columns, node.grid_mesh->rows};
             RealizedStageOutput::Group entry{

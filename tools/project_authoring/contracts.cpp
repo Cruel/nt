@@ -1448,6 +1448,24 @@ class Validator {
                                   "Layout Surface requires an un-materialed plane and at most one "
                                   "rectangular Input Region.");
                     }
+                    if (node.contains("compositing") && node.at("compositing").is_object() &&
+                        node.contains("mesh") && node.at("mesh").is_object()) {
+                        const auto& compositing = node.at("compositing");
+                        const auto& mesh = node.at("mesh");
+                        const auto mode = compositing.contains("blendMode") &&
+                                                  compositing.at("blendMode").is_string()
+                                              ? compositing.at("blendMode").as<std::string>()
+                                              : std::string{};
+                        const bool transparent = mesh.contains("transparent") &&
+                                                 mesh.at("transparent").is_bool() &&
+                                                 mesh.at("transparent").as<bool>();
+                        if (!transparent && !mesh.contains("materialApplication") &&
+                            std::ranges::any_of(registry::blend_modes, [&](const auto& rule) {
+                                return rule.id == mode && rule.requires_transparent_mesh;
+                            }))
+                            issue(errors, location + "/compositing/blendMode", "semantic." + id,
+                                  "Blend Mode on a Mesh requires a transparent Mesh.");
+                    }
                     if (node.contains("mesh") && node.at("mesh").is_object()) {
                         const auto& mesh = node.at("mesh");
                         if (mesh.contains("materialApplication") && mesh.contains("transparent"))

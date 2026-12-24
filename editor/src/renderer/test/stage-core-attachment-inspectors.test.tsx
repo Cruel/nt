@@ -452,6 +452,30 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     );
   });
 
+  it('edits a sparse Blend Mode, gates it on Mesh transparency, and removes it with its target', async () => {
+    const project = createBaseProject('world-3d');
+    project.stages.hall!.data.nodes[2]!.compositing = {};
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'crate' }));
+    const node = () => useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2];
+
+    expect(screen.getByLabelText('Blend Mode')).toHaveValue('normal');
+    expect(screen.getByRole('option', { name: 'Add' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('switch', { name: 'Transparent (blend-only)' }));
+    await waitFor(() => expect(node()?.mesh?.transparent).toBe(true));
+    expect(screen.getByRole('option', { name: 'Add' })).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText('Blend Mode'), { target: { value: 'multiply' } });
+    await waitFor(() => expect(node()?.compositing).toEqual({ blendMode: 'multiply' }));
+    fireEvent.change(screen.getByLabelText('Blend Mode'), { target: { value: 'normal' } });
+    await waitFor(() => expect(node()?.compositing).toEqual({}));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Mesh' }));
+    await waitFor(() => expect(node()?.mesh).toBeUndefined());
+    expect(node()).not.toHaveProperty('compositing');
+  });
+
   it('edits World 3D Camera projection/FOV and Light ColorField, live-scrubs intensity/cones, and toggles nested Shadows', async () => {
     const flushRaf = stubRaf();
     admitNativeRendererCommandFixture(createBaseProject('world-3d'));

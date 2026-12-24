@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Activity,
+  Blend,
   Box,
   Camera,
   Code2,
@@ -56,6 +57,7 @@ const ATTACHMENT_ICON: Record<StageNodeAttachmentId, typeof Box> = {
   reactiveDrivers: Activity,
   motion: Film,
   flatten: Layers,
+  compositing: Blend,
 };
 
 const ATTACHMENT_LABEL_KEY: Record<StageNodeAttachmentId, string> = {
@@ -74,6 +76,7 @@ const ATTACHMENT_LABEL_KEY: Record<StageNodeAttachmentId, string> = {
   reactiveDrivers: 'stageInspector.attachments.reactiveDrivers',
   motion: 'stageInspector.attachments.motion',
   flatten: 'stageInspector.attachments.flatten',
+  compositing: 'stageInspector.attachments.compositing',
 };
 
 function collectLayoutSurfaceIds(
@@ -228,6 +231,8 @@ export function AddAttachmentPopover({
         };
       case 'flatten':
         return { flatten: true };
+      case 'compositing':
+        return { compositing: {} };
       default:
         return null;
     }

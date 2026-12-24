@@ -4356,6 +4356,8 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
                                 else if constexpr (std::is_same_v<T,
                                                                   core::StageControllerAttachment>)
                                     return "controller";
+                                else if constexpr (std::is_same_v<T, core::Compositing>)
+                                    return "compositing";
                                 else
                                     return "layout-surface";
                             },

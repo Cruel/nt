@@ -10,7 +10,7 @@ const validContexts = new Set(['empty', 'drawable', 'cameraLight', 'composition'
 const ids = attachments.map((r) => r.id);
 if (new Set(ids).size !== ids.length) throw new Error('Duplicate attachment ID');
 for (const r of attachments) {
-  for (const id of [...r.conflicts, ...r.requires, ...(r.autoPairRequires ?? [])])
+  for (const id of [...r.conflicts, ...r.requires, ...(r.requiresAny ?? []), ...(r.autoPairRequires ?? [])])
     if (!ids.includes(id)) throw new Error('Unknown attachment: ' + id);
   for (const id of r.autoPairRequires ?? [])
     if (!r.requires.includes(id)) throw new Error('autoPairRequires must be a subset of requires: ' + id);
@@ -20,6 +20,11 @@ for (const r of attachments) {
 
 const layoutPairing = attachments.find((r) => r.id === 'layoutSurface')?.pairing;
 if (!layoutPairing) throw new Error('Missing layoutSurface pairing contract');
+
+const blendModes = attachments.find((r) => r.id === 'compositing')?.blendModes;
+if (!blendModes) throw new Error('Missing compositing Blend Mode contract');
+for (const mode of [blendModes.default, ...blendModes.requiresTransparentMesh])
+  if (!blendModes.values.includes(mode)) throw new Error('Unknown Blend Mode: ' + mode);
 
 const mask = (names) => names.reduce((n, id) => n | (1 << ids.indexOf(id)), 0);
 
@@ -35,7 +40,7 @@ enum class Attachment { ${ids.join(', ')} };
 struct Rule {
     std::string_view id;
     bool canvas, world, multi, billboard, primary;
-    std::uint32_t conflicts, requires_mask;
+    std::uint32_t conflicts, requires_mask, requires_any;
 };
 inline constexpr std::array<Rule, ${ids.length}> rules{{
 ${attachments
@@ -55,6 +60,7 @@ ${attachments
       r.group === 'primary',
       mask(conflictIds),
       mask(r.requires),
+      mask(r.requiresAny ?? []),
     ].join(', ')}},`;
   })
   .join('\n')}
@@ -65,6 +71,22 @@ inline constexpr std::string_view layout_mesh_primitive = "${layoutPairing.meshP
 inline constexpr bool layout_allows_mesh_material = ${Boolean(layoutPairing.meshMaterial)};
 inline constexpr unsigned layout_max_regions = ${layoutPairing.maxInputRegions};
 inline constexpr bool layout_requires_rectangular_regions = ${Boolean(layoutPairing.rectangularRegions)};
+enum class BlendMode : std::uint8_t { ${blendModes.values.join(', ')} };
+struct BlendModeRule {
+    std::string_view id;
+    BlendMode mode;
+    bool requires_transparent_mesh;
+};
+inline constexpr std::array<BlendModeRule, ${blendModes.values.length}> blend_modes{{
+${blendModes.values
+  .map((mode) => `    {"${mode}", BlendMode::${mode}, ${blendModes.requiresTransparentMesh.includes(mode)}},`)
+  .join('\n')}
+}};
+inline constexpr BlendMode default_blend_mode = BlendMode::${blendModes.default};
+inline constexpr bool blend_mode_requires_transparent_mesh(BlendMode mode) noexcept
+{
+    return blend_modes[static_cast<unsigned>(mode)].requires_transparent_mesh;
+}
 using Counts = std::array<unsigned, rules.size()>;
 inline constexpr bool valid_billboard(bool canvas, bool world, bool billboard) noexcept
 {
@@ -113,7 +135,8 @@ inline constexpr InvalidAttachment validate(const Counts& counts, bool canvas, b
                 if ((present & r.conflicts) & (1u << j))
                     return {r.id, rules[j].id, r.primary && rules[j].primary};
         if ((!r.multi && counts[i] > 1) || (canvas && !r.canvas) || (world && !r.world) ||
-            (billboard && !r.billboard) || (present & r.requires_mask) != r.requires_mask)
+            (billboard && !r.billboard) || (present & r.requires_mask) != r.requires_mask ||
+            (r.requires_any && !(present & r.requires_any)))
             return {r.id, {}};
     }
     return {};

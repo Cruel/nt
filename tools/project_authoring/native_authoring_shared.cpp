@@ -4,6 +4,7 @@
 #include <noveltea/core/model_playback.hpp>
 #include <noveltea/core/model_playback_catalog.hpp>
 #include <noveltea/core/prepared_model_codec.hpp>
+#include <noveltea/core/stage_node_attachment_registry.generated.hpp>
 #if NOVELTEA_ENABLE_OZZ_ANIMATION
 #include "model_ozz_conversion.hpp"
 #endif
@@ -25,6 +26,7 @@
 #include <functional>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -106,6 +108,30 @@ Json sorted_strings(const Json& values)
     Json output = values;
     std::sort(output.array_range().begin(), output.array_range().end());
     return output;
+}
+
+struct AuthoredMaterialPipeline {
+    bool engine_3d = false;
+    std::optional<std::string> alpha_mode;
+};
+
+// The nearest authored alpha mode wins; none means the preset default, which is opaque.
+AuthoredMaterialPipeline authored_material_pipeline(const Json& project, std::string id)
+{
+    AuthoredMaterialPipeline result;
+    const auto& materials = object(project, "materials");
+    for (std::size_t depth = 0; depth < materials.size() && materials.contains(id); ++depth) {
+        const auto& data = materials.at(id).at("data");
+        if (!result.alpha_mode && data.contains("alphaMode"))
+            result.alpha_mode = data.at("alphaMode").as<std::string>();
+        const auto& base = data.at("base");
+        if (base.at("kind") != "material") {
+            result.engine_3d = base.at("preset").as<std::string>().starts_with("engine-3d");
+            break;
+        }
+        id = base.at("material").at("$ref").at("id").as<std::string>();
+    }
+    return result;
 }
 
 Json text(const Json& project, const NativeMessageProjection& messages, const Json& value,
@@ -3109,21 +3135,13 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                         if (entry->second.contains("alphaMode"))
                             return entry->second.at("alphaMode") == "blend";
                         if (entry->second.contains("materialApplication")) {
-                            const auto& materials = object(project, "materials");
-                            auto id = entry->second.at("materialApplication")
-                                          .at("material")
-                                          .at("id")
-                                          .as<std::string>();
-                            for (std::size_t depth = 0;
-                                 depth < materials.size() && materials.contains(id); ++depth) {
-                                const auto& data = materials.at(id).at("data");
-                                if (data.contains("alphaMode"))
-                                    return data.at("alphaMode") == "blend";
-                                const auto& base = data.at("base");
-                                if (base.at("kind") != "material")
-                                    break;
-                                id = base.at("material").at("$ref").at("id").as<std::string>();
-                            }
+                            const auto pipeline = authored_material_pipeline(
+                                project, entry->second.at("materialApplication")
+                                             .at("material")
+                                             .at("id")
+                                             .as<std::string>());
+                            if (pipeline.alpha_mode)
+                                return *pipeline.alpha_mode == "blend";
                         }
                     }
                     return record.prepared.model.materials[slot].alpha_mode ==
@@ -3731,6 +3749,24 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             if (mesh.contains("texture"))
                 mesh["texture"] = reference(mesh.at("texture"), "asset");
             lower_application(mesh);
+        }
+        // Opaque and masked Engine3D pipelines own their depth and coverage policy.
+        if (node.contains("compositing") && node.at("compositing").contains("blendMode")) {
+            const auto mode = string(node.at("compositing"), "blendMode");
+            const auto rule =
+                std::ranges::find_if(stage_node_registry::blend_modes,
+                                     [&](const auto& candidate) { return candidate.id == mode; });
+            const auto& owner = node.contains("mesh") ? node.at("mesh") : node;
+            if (rule != stage_node_registry::blend_modes.end() && rule->requires_transparent_mesh &&
+                owner.contains("materialApplication")) {
+                const auto pipeline = authored_material_pipeline(
+                    project,
+                    owner.at("materialApplication").at("material").at("id").as<std::string>());
+                if (pipeline.engine_3d && pipeline.alpha_mode.value_or("opaque") != "blend")
+                    throw NativeCompileDiagnostic(
+                        path + "/compositing/blendMode", "spatial.blend_mode_requires_transparency",
+                        "Blend Mode requires a Material with alpha mode blend.");
+            }
         }
         if (node.contains("layoutSurface")) {
             auto& surface = node["layoutSurface"];

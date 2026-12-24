@@ -36,6 +36,7 @@ public:
         bgfx::TextureHandle mask = BGFX_INVALID_HANDLE;
         std::optional<PreparedMaterialBindings> material;
         bool text = false;
+        stage_node_registry::BlendMode blend_mode = stage_node_registry::default_blend_mode;
     };
     QuadBatch commands;
     std::vector<Draw> draws;
@@ -180,11 +181,13 @@ struct QuadRunKey {
     bgfx::ViewId view = 0;
     uint16_t texture = UINT16_MAX;
     MaterialTextureSampler sampler = MaterialTextureSampler::ClampLinear;
+    stage_node_registry::BlendMode blend_mode = stage_node_registry::default_blend_mode;
     bool operator==(const QuadRunKey&) const = default;
 };
 
 // A single indexed submission preserves the order of translucent quads within a compatible run.
-// Different views, textures, samplers, or specialized shaders are strict ordering barriers.
+// Different views, textures, samplers, Blend Modes, or specialized shaders are strict ordering
+// barriers.
 bool submit_default_quad_run(RenderHost& host, std::span<const QuadCommand> run, QuadRunKey key,
                              float opacity, std::optional<RasterScissor> scissor,
                              uint16_t sampler_uniform, uint16_t quad_program)
@@ -213,8 +216,7 @@ bool submit_default_quad_run(RenderHost& host, std::span<const QuadCommand> run,
     RenderPassContext::bind_transient(tvb, tib);
     bgfx::setTexture(0, bgfx::UniformHandle{sampler_uniform}, bgfx::TextureHandle{key.texture},
                      bgfx_backend::bgfx_sampler_flags(key.sampler));
-    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
-                   BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | stage_blend_state(key.blend_mode));
     if (scissor) {
         bgfx::setScissor(static_cast<uint16_t>(scissor->x), static_cast<uint16_t>(scissor->y),
                          static_cast<uint16_t>(scissor->width),
@@ -252,7 +254,8 @@ bool submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacit
         const QuadRunKey key{.view = get_view(command),
                              .texture = textured ? handle.idx : fallback_texture,
                              .sampler = textured ? command.texture_sampler
-                                                 : MaterialTextureSampler::ClampLinear};
+                                                 : MaterialTextureSampler::ClampLinear,
+                             .blend_mode = command.blend_mode};
         std::size_t end = i + 1;
         while (end < commands.size() && end - i < max_quads) {
             const auto& next = commands[end];
@@ -265,7 +268,8 @@ bool submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacit
                                       .texture = next_textured ? next_handle.idx : fallback_texture,
                                       .sampler = next_textured
                                                      ? next.texture_sampler
-                                                     : MaterialTextureSampler::ClampLinear};
+                                                     : MaterialTextureSampler::ClampLinear,
+                                      .blend_mode = next.blend_mode};
             if (!(key == next_key))
                 break;
             ++end;
@@ -519,11 +523,13 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                 return false;
             prepared.bind();
             auto state = *bound.value().pipeline_state;
+            if (state & BGFX_STATE_BLEND_MASK)
+                state = (state & ~BGFX_STATE_BLEND_MASK) | stage_blend_state(command.blend_mode);
             if (pipeline.transparent_with_z_write)
                 state |= BGFX_STATE_WRITE_Z;
             if (outline) {
-                state |=
-                    BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
+                // The hull belongs to the drawable, so it combines the same way.
+                state = (state & ~BGFX_STATE_BLEND_MASK) | stage_blend_state(command.blend_mode);
                 state &= ~(BGFX_STATE_CULL_CW | BGFX_STATE_CULL_CCW);
                 state |= core::model_transform_mirrored(command.world) ? BGFX_STATE_CULL_CW
                                                                        : BGFX_STATE_CULL_CCW;
@@ -966,6 +972,7 @@ GeometrySubmission::retain_direct_canvas(std::span<const QuadBatch* const> batch
                               "Direct Canvas video alpha binding unavailable");
             RetainedDirectCanvasBatch::Draw draw;
             draw.first = i;
+            draw.blend_mode = command.blend_mode;
             if (command.text) {
                 if (!m_prepare_text || !command.text->layout)
                     return reject("stage.text_renderer_unavailable",
@@ -1004,7 +1011,7 @@ GeometrySubmission::retain_direct_canvas(std::span<const QuadBatch* const> batch
                     if (!last.text && !last.material && !bgfx::isValid(last.mask) &&
                         last.program.idx == draw.program.idx &&
                         last.texture.idx == draw.texture.idx && last.sampler == draw.sampler &&
-                        last.count < 2048) {
+                        last.blend_mode == draw.blend_mode && last.count < 2048) {
                         ++last.count;
                         continue;
                     }
@@ -1190,7 +1197,7 @@ void GeometrySubmission::submit_direct_canvas(const PreparedDirectCanvasBatch& b
                                  bgfx_sampler_flags(draw.sampler));
         }
         bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
-                       BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+                       stage_blend_state(draw.blend_mode));
         if (clip)
             bgfx::setScissor(
                 static_cast<std::uint16_t>(clip->x), static_cast<std::uint16_t>(clip->y),
@@ -1447,7 +1454,7 @@ bool GeometrySubmission::submit_material_quad(const QuadCommand& command, std::u
         return false;
 
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
-                   BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+                   stage_blend_state(command.blend_mode));
 
     if (raster_clip) {
         const RasterScissor raster_scissor = *raster_clip;
@@ -1684,7 +1691,7 @@ bool GeometrySubmission::submit_default_quad(const QuadCommand& command, std::ui
                          bgfx::TextureHandle{command.video_alpha_mask->handle},
                          bgfx_backend::bgfx_sampler_flags(sampler));
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
-                   BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+                   stage_blend_state(command.blend_mode));
 
     // Per-draw-call scissor from the current stack top.
     if (raster_clip) {
@@ -1720,7 +1727,7 @@ bool GeometrySubmission::submit_premultiplied_quad(const QuadCommand& command, s
                      bgfx_backend::bgfx_sampler_flags(command.texture_sampler));
     uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A;
     if (blend)
-        state |= BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
+        state |= stage_blend_state(command.blend_mode);
     bgfx::setState(state);
     if (raster_clip)
         bgfx::setScissor(static_cast<std::uint16_t>(raster_clip->x),

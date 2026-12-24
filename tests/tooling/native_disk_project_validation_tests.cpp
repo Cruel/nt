@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -132,6 +133,31 @@ TEST_CASE("World3D lighting defaults preserve the native and editor Save Contrac
     stage["nodes"][0].erase("light");
     stage["nodes"][0]["mesh"]["castShadows"] = false;
     CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
+}
+
+TEST_CASE("Default Compositing preserves the native and editor Save Contract", "[blend-mode]")
+{
+    auto document =
+        noveltea::core::json_access::parse(
+            read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                 "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"))
+            .value();
+    document["stages"].push_back(noveltea::core::json_access::parse(R"({
+        "id":"world","space":"world-3d","nodes":[{"id":"box","mesh":{"primitive":"box"}}]
+    })")
+                                     .value());
+    // Identical fixture and oracle in compiled-project-wire.test.ts.
+    const std::string baseline = "sc2:ff73a271a0b4153fe14e8c2186332293";
+    auto& box = document["stages"].at(document["stages"].size() - 1)["nodes"][0];
+    box["compositing"] = Json::object();
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == baseline);
+    box["compositing"]["blendMode"] = "normal";
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == baseline);
+    std::set<std::string> contracts{baseline};
+    for (const auto* mode : {"add", "screen", "multiply"}) {
+        box["compositing"]["blendMode"] = mode;
+        CHECK(contracts.insert(noveltea::cli::compiled_project_save_contract(document)).second);
+    }
 }
 
 TEST_CASE("Humanoid Save Contract preserves defaults and authoritative intent",
@@ -498,6 +524,51 @@ TEST_CASE("native project validation rejects unknown Controller action literals"
     CHECK(noveltea::core::json_access::dump(declared["downstreamDiagnostics"])
               .find("Unknown Input Action 'move_left'") == std::string::npos);
     CHECK(declared["valid"] == true);
+}
+
+TEST_CASE("native project validation requires a blended Material under an artistic Blend Mode",
+          "[stage][blend-mode]")
+{
+    Copy project(kMinimalProject);
+    std::filesystem::create_directories(project.root / "records/stages");
+    std::filesystem::create_directories(project.root / "records/materials");
+    const auto material = [&](std::string_view alpha) {
+        write(project.root / "records/materials/glow.yaml",
+              "id: glow\nlabel: Glow\ndata:\n  base: {kind: preset, preset: engine-3d-pbr}\n" +
+                  std::string(alpha));
+    };
+    const auto stage = [&](std::string_view mesh, std::string_view mode) {
+        write(project.root / "records/stages/lantern.yaml",
+              "id: lantern\nlabel: Lantern\ndata:\n  space: world-3d\n  nodes:\n"
+              "    - id: glass\n      mesh: {primitive: plane" +
+                  std::string(mesh) + "}\n      compositing: {blendMode: " + std::string(mode) +
+                  "}\n");
+    };
+    const auto validate = [&] {
+        return noveltea::core::json_access::dump(
+            disk_validate(project.root, "project-validate",
+                          jsoncons::json::object({{"includeFontCoverageInputs", true},
+                                                  {"compactValidationResponse", true},
+                                                  {"finalizeSourceGenerationProof", true}})));
+    };
+    const auto rejected = [&] {
+        const auto result = validate();
+        INFO(result);
+        return result.find("Blend Mode") != std::string::npos;
+    };
+    material("");
+    stage(", materialApplication: {material: glow}", "add");
+    CHECK(rejected());
+    stage(", materialApplication: {material: glow}", "normal");
+    CHECK_FALSE(rejected());
+    material("  alphaMode: blend\n");
+    stage(", materialApplication: {material: glow}", "add");
+    CHECK_FALSE(rejected());
+    CHECK(validate().find("\"valid\":true") != std::string::npos);
+    stage("", "multiply");
+    CHECK(rejected());
+    stage(", transparent: true", "multiply");
+    CHECK_FALSE(rejected());
 }
 
 TEST_CASE("working Drop Surface mask proofs follow overlays and tombstones", "[working-validation]")

@@ -1,5 +1,6 @@
 import { videoDisplaySize, videoVisual, aspectPreservingBounds } from './stage-visual-placement';
 import {
+  attachmentTargetMissing,
   attachmentViolations,
   billboardViolation,
 } from '../../../shared/project-schema/stage-node-attachments';
@@ -327,6 +328,7 @@ export function commitSpatialNodeField<
     | 'model'
     | 'mesh'
     | 'light'
+    | 'compositing'
     | 'inputRegion'
     | 'inputRegions',
 >(
@@ -678,6 +680,15 @@ export function commitSpatialNodeFieldsPatch(
           patches.push(...nativeFieldJsonPatches(toJsonValue(current), serialized, pointer));
         }
       }
+    }
+    // Compositing has no meaning without a drawable or flattened target, so it leaves with it.
+    if (
+      node.compositing !== undefined &&
+      !Object.hasOwn(patch, 'compositing') &&
+      attachmentTargetMissing('compositing', candidate)
+    ) {
+      delete candidate.compositing;
+      patches.push({ op: 'remove', path: buildJsonPointer([...pathParts, 'compositing']) });
     }
     if (!patches.length) {
       return {

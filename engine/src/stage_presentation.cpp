@@ -3727,6 +3727,7 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
         if (bindings == highlight.resources.end())
             return std::nullopt;
         command.material = bindings->second.material;
+        command.blend_mode = stage_node_registry::default_blend_mode;
         command.material_texture_overrides = bindings->second.texture_bindings;
         command.material_uniform_overrides.clear();
         if (const auto* authored =

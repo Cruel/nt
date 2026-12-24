@@ -125,8 +125,25 @@ Shading and material rules are in [ADR 0015](../adr/0015-world3d-lighting-materi
 ## Flattened groups
 
 A Canvas Node with `flatten` draws its children into one image. It may add a grid mesh (at most 65,536
-vertices) and one Material for the whole group. World Nodes cannot flatten. Work on compositing for
-other Nodes is planned in
+vertices) and one Material for the whole group. World Nodes cannot flatten.
+
+## Compositing
+
+`compositing.blendMode` sets how a drawable combines with what is already drawn: `normal` (default),
+`add`, `screen` or `multiply`. It never changes the Material.
+
+- Targets are Canvas and World Visuals, Meshes, and flattened Canvas groups. On a flattened Node it
+  applies once, to the finished group; put a drawable in a child Node to blend it inside. Stage Text
+  blends only through a group. Models and Layout Surfaces cannot use it.
+- Modes other than `normal` need a blended Mesh: `transparent: true`, or a Material with
+  `alphaMode: blend`. Otherwise validation reports a Blend Mode error. World Visuals with an Engine3D
+  Material follow the same Material rule.
+- `multiply` keeps the coverage underneath, so it leaves empty pixels empty.
+- Colors combine as drawn (display-referred SDR, premultiplied), with no gamma conversion.
+- An absent, empty or `normal` value does not change the Save Contract.
+
+Eligibility and the mode list come from `engine/contracts/stage-node-attachments.json`. Masks, blur,
+grading and deformation are planned in
 [Compositing and grid deformation](../rendering/plans/COMPOSITING_AND_GRID_DEFORMATION.md).
 
 ## Input Regions

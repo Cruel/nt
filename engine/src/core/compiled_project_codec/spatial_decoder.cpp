@@ -2,6 +2,7 @@
 
 #include "noveltea/core/spatial_stage.hpp"
 
+#include <algorithm>
 #include <limits>
 #include <charconv>
 #include <cmath>
@@ -1791,6 +1792,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "mesh",
                          "model",
                          "light",
+                         "compositing",
                          "camera",
                          "inputRegion",
                          "inputRegions",
@@ -1814,6 +1816,24 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     if (const auto* item = field(value, "light"))
         if (auto light = decode_light(decoder, *item, pointer_child(path, "light")))
             result.attachments.emplace_back(std::move(*light));
+    if (const auto* item = field(value, "compositing")) {
+        const auto p = pointer_child(path, "compositing");
+        if (decoder.object(*item, p, {"blendMode"})) {
+            Compositing compositing;
+            if (const auto* mode = field(*item, "blendMode")) {
+                const auto name = decoder.string(*mode, pointer_child(p, "blendMode"), true);
+                const auto& modes = stage_node_registry::blend_modes;
+                const auto found = std::ranges::find_if(
+                    modes, [&](const auto& rule) { return name && rule.id == *name; });
+                if (found != modes.end())
+                    compositing.blend_mode = found->mode;
+                else if (name)
+                    decoder.error(k_code_enum, "Unknown Blend Mode.",
+                                  pointer_child(p, "blendMode"));
+            }
+            result.attachments.emplace_back(compositing);
+        }
+    }
     if (const auto* item = field(value, "controller"))
         if (auto decoded = stage_controller(decoder, *item, pointer_child(path, "controller")))
             result.attachments.emplace_back(std::move(*decoded));

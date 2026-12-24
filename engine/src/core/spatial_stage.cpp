@@ -1527,6 +1527,14 @@ sample_drop_surface(const DropSurface& surface, const Mat4& stage_from_node,
     return Result<SampledDropPlacement, Diagnostics>::success(placement);
 }
 
+StageBlendMode stage_blend_mode(std::span<const StageAttachment> attachments) noexcept
+{
+    for (const auto& attachment : attachments)
+        if (const auto* compositing = std::get_if<Compositing>(&attachment))
+            return compositing->blend_mode;
+    return stage_node_registry::default_blend_mode;
+}
+
 Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                               std::optional<StageSpace> space)
 {
@@ -1606,6 +1614,8 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 return fail<void>("spatial.invalid_light",
                                   "Duplicate, invalid, or cross-space Light");
             light_seen = true;
+        } else if (std::holds_alternative<Compositing>(attachment)) {
+            add_count(A::compositing);
         } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
             add_count(A::inputRegions);
             rectangular_regions &= std::holds_alternative<Rect>(region->shape) &&
@@ -1926,6 +1936,11 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                   " and " + std::string(invalid.conflicts_with) + ".");
         return fail<void>(code, "Invalid Stage Node attachment: " + std::string(invalid.id));
     }
+    // A Material Mesh takes its alpha mode from the Material, which the compiler checks.
+    if (panel_mesh && !panel_mesh->material && !panel_mesh->transparent &&
+        registry::blend_mode_requires_transparent_mesh(stage_blend_mode(node.attachments)))
+        return fail<void>("spatial.blend_mode_requires_transparency",
+                          "Blend Mode on a Mesh requires a transparent Mesh");
     std::set<std::uint32_t> tracked;
     for (const auto& attachment : node.attachments) {
         const auto* region = std::get_if<InputRegion>(&attachment);
@@ -3814,6 +3829,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                       point(b.x + b.width, b.y + b.height), point(b.x, b.y + b.height)},
                      node.canvas,
                      projected});
+                if (!node.flatten)
+                    frame.sprites.back().blend_mode = stage_blend_mode(node.attachments);
             } else if (const auto* text = std::get_if<StageText>(&attachment)) {
                 const auto b = padded_text_bounds(*text, node.occurrence, samples);
                 if (!valid_rectangle(b))
@@ -4069,6 +4086,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             ordering.push_back({node.canvas, depth, blended, transform.local.billboard});
             frame.draws.push_back(
                 {node.occurrence, attachment_index, std::move(attachment), *world, shape, blended});
+            frame.draws.back().blend_mode = stage_blend_mode(node.attachments);
         };
         std::vector<WorldInputTarget> regions;
         for (std::size_t i = 0; i < node.attachments.size(); ++i) {

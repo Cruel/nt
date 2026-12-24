@@ -2,6 +2,7 @@ import { Group, Panel } from 'react-resizable-panels';
 import { useStageEditorLayout } from './useStageEditorLayout';
 import { PanelResizeSeparator } from '@/components/resize-separator';
 import {
+  Blend,
   Activity,
   Box,
   Camera,
@@ -94,6 +95,7 @@ import { StageCameraInspector } from './inspector/StageCameraInspector';
 import { StageLightInspector } from './inspector/StageLightInspector';
 import { StageLayoutSurfaceInspector } from './inspector/StageLayoutSurfaceInspector';
 import { StageCanvasLayoutInspector } from './inspector/StageCanvasLayoutInspector';
+import { StageCompositingInspector } from './inspector/StageCompositingInspector';
 import { AddAttachmentPopover } from './inspector/AddAttachmentPopover';
 import { StageMultiSelectInspector } from './inspector/StageMultiSelectInspector';
 import { StageTextInspector } from './StageTextInspector';
@@ -1860,6 +1862,56 @@ export function StageEditor({
                               node.light,
                               nextLight,
                               t('stageInspector.commands.editLight'),
+                            );
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ??
+                                    t('stageAttachments.rejected')),
+                            );
+                            return result.ok;
+                          } catch (reason: unknown) {
+                            setError(reason instanceof Error ? reason.message : String(reason));
+                            return false;
+                          }
+                        }}
+                      />
+                    </InspectorSection>
+                  )}
+
+                  {node.compositing && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.compositing')}
+                      icon={<Blend className="size-3.5 text-rose-400" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { compositing: undefined },
+                                'stageInspector.attachments.compositing',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.compositing'),
+                      })}
+                    >
+                      <StageCompositingInspector
+                        key={`compositing:${selection.key}`}
+                        node={node}
+                        compositing={node.compositing}
+                        disabled={nodeReadOnly}
+                        onCommit={async (nextCompositing) => {
+                          if (nodeReadOnly) return false;
+                          try {
+                            const result = await commitSpatialNodeField(
+                              collection,
+                              stageId,
+                              nodePath,
+                              'compositing',
+                              node.compositing,
+                              nextCompositing,
+                              t('stageInspector.commands.editCompositing'),
                             );
                             setError(
                               result.ok

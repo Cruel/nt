@@ -145,13 +145,16 @@ export function renderContractReferences(): Readonly<Record<string, string>> {
           rule.cardinality,
           rule.group || '—',
           names(rule.conflicts),
-          names(rule.requires),
+          rule.requiresAny ? `Any of ${names(rule.requiresAny)}` : names(rule.requires),
           rule.billboard ? 'Yes' : 'No',
         ),
       ),
       '',
       ...stage.attachments.flatMap((rule) =>
         rule.pairing ? [`### ${code(rule.id)} overlay pairing`, '', ...json(rule.pairing)] : [],
+      ),
+      ...stage.attachments.flatMap((rule) =>
+        rule.blendModes ? [`### ${code(rule.id)} Blend Modes`, '', ...json(rule.blendModes)] : [],
       ),
       'See the [checked Canvas Stage example](records/stages.md#minimal-yaml-source) for a colored backdrop and text on sibling Nodes.',
       '',

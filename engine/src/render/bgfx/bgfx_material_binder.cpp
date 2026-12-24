@@ -169,6 +169,25 @@ resolve_renderer_draw_texture(const QuadCommand* command, bgfx::TextureHandle ne
     return resolved;
 }
 
+uint64_t stage_blend_state(stage_node_registry::BlendMode mode) noexcept
+{
+    using Mode = stage_node_registry::BlendMode;
+    switch (mode) {
+    case Mode::add:
+        return BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_ONE);
+    case Mode::screen:
+        return BGFX_STATE_BLEND_FUNC_SEPARATE(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_COLOR,
+                                              BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
+    case Mode::multiply:
+        return BGFX_STATE_BLEND_FUNC_SEPARATE(BGFX_STATE_BLEND_DST_COLOR,
+                                              BGFX_STATE_BLEND_INV_SRC_ALPHA, BGFX_STATE_BLEND_ZERO,
+                                              BGFX_STATE_BLEND_ONE);
+    case Mode::normal:
+        break;
+    }
+    return BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
+}
+
 std::optional<uint64_t> material_pipeline_state(ShaderRole role) noexcept
 {
     if (role == ShaderRole::Engine3D) {

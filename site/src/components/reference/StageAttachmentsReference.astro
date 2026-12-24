@@ -46,7 +46,7 @@ const stage = reference.contracts['stage-attachments'];
             <td>{rule.cardinality}</td>
             <td>{rule.group || '—'}</td>
             <td>{rule.conflicts.length ? rule.conflicts.map((item) => <code>{item} </code>) : '—'}</td>
-            <td>{rule.requires.length ? rule.requires.map((item) => <code>{item} </code>) : '—'}</td>
+            <td>{'requiresAny' in rule && rule.requiresAny ? <>Any of {rule.requiresAny.map((item) => <code>{item} </code>)}</> : rule.requires.length ? rule.requires.map((item) => <code>{item} </code>) : '—'}</td>
             <td>{rule.billboard ? 'Yes' : 'No'}</td>
           </tr>
         ))}
@@ -70,6 +70,15 @@ const stage = reference.contracts['stage-attachments'];
         ))}
     </section>
   )}
+
+  {stage.attachments
+    .filter((rule) => 'blendModes' in rule && rule.blendModes)
+    .map((rule) => (
+      <section id={slugifyHeading(`blend-modes-${rule.id}`)}>
+        <h2><code>{rule.id}</code> Blend Modes</h2>
+        <Code code={JSON.stringify(rule.blendModes, null, 2)} lang="json" />
+      </section>
+    ))}
 </div>
 
 <style>
