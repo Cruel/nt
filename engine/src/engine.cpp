@@ -4365,6 +4365,8 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
                                     return "controller";
                                 else if constexpr (std::is_same_v<T, core::Compositing>)
                                     return "compositing";
+                                else if constexpr (std::is_same_v<T, core::Deformation>)
+                                    return "deformation";
                                 else
                                     return "layout-surface";
                             },

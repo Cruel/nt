@@ -4002,6 +4002,118 @@ TEST_CASE("Child clips and group bounds validate their rectangle and Color Matri
     CHECK(code(graded) == "spatial.invalid_color_matrix");
 }
 
+TEST_CASE("Deformation needs a grid, a stable group rectangle and values inside their domain",
+          "[spatial][deformation]")
+{
+    const auto code = [](const StageNode& value, StageSpace space = StageSpace::Canvas2D) {
+        const auto result = validate_stage_node(value, space);
+        return result ? std::string{} : result.error().front().code;
+    };
+    const auto swaying = [&](auto change) {
+        auto value = node("hair");
+        value.attachments.emplace_back(filled({0, 0, 10, 20}));
+        value.grid_mesh = GridMesh{4, 8};
+        SwayDeformation sway{.amplitude = 4};
+        change(sway);
+        value.attachments.emplace_back(Deformation{.behavior = sway});
+        return value;
+    };
+    const auto unchanged = [](auto&) {};
+    CHECK(code(swaying(unchanged)).empty());
+    CHECK(code(swaying(unchanged), StageSpace::World3D) == "spatial.attachment_conflict");
+    auto bare = swaying(unchanged);
+    bare.grid_mesh.reset();
+    CHECK(code(bare) == "spatial.deformation_requires_grid");
+
+    auto group = swaying(unchanged);
+    group.flatten = true;
+    CHECK(code(group) == "spatial.deformation_requires_bounds");
+    group.flatten_bounds = Rect{-5, -5, 20, 20};
+    CHECK(code(group).empty());
+
+    const float infinite = std::numeric_limits<float>::infinity();
+    const std::string invalid = "spatial.invalid_deformation";
+    CHECK(code(swaying([](auto& sway) { sway.direction = {}; })) == invalid);
+    CHECK(code(swaying([](auto& sway) { sway.amplitude = -1; })) == invalid);
+    CHECK(code(swaying([](auto& sway) { sway.frequency = 61; })) == invalid);
+    CHECK(code(swaying([&](auto& sway) { sway.phase = infinite; })) == invalid);
+    CHECK(code(swaying([](auto& sway) { sway.anchor.y = 1.5f; })) == invalid);
+}
+
+TEST_CASE("Sway holds its anchor line still and peaks at the farthest edge",
+          "[spatial][deformation]")
+{
+    const Deformation hair{.behavior =
+                               SwayDeformation{.amplitude = 6, .frequency = 2, .anchor = {.5f, 0}}};
+    const auto strength = [](const DeformationSample& sample, float u, float v) {
+        const float t = sample.lever[0] * u + sample.lever[1] * v + sample.lever[2];
+        return t * t;
+    };
+    const auto quarter = sample_deformation(hair, {30, 60}, .125);
+    CHECK(quarter.offset.x == Catch::Approx(.2f)); // 6 of 30 units.
+    CHECK(quarter.offset.y == Catch::Approx(0).margin(1e-6));
+    CHECK(strength(quarter, 0, 0) == Catch::Approx(0).margin(1e-6));
+    CHECK(strength(quarter, 1, 0) == Catch::Approx(0).margin(1e-6));
+    CHECK(strength(quarter, .3f, .5f) == Catch::Approx(.25));
+    CHECK(strength(quarter, .3f, 1) == Catch::Approx(1));
+    CHECK(sample_deformation(hair, {30, 60}, .375).offset.x == Catch::Approx(-.2f));
+
+    // The reach bounds every moment, also where the wave is momentarily zero.
+    const auto rest = sample_deformation(hair, {30, 60}, 0);
+    CHECK(rest.offset.x == Catch::Approx(0).margin(1e-6));
+    CHECK(rest.reach.x == Catch::Approx(.2f));
+
+    // Direction is an angle in local units, and phase shifts by degrees.
+    const Deformation leaf{
+        .behavior = SwayDeformation{
+            .direction = {3, 4}, .amplitude = 5, .frequency = 0, .phase = 90, .anchor = {1, 1}}};
+    const auto held = sample_deformation(leaf, {10, 20}, 1000);
+    CHECK(held.offset.x == Catch::Approx(.3f));
+    CHECK(held.offset.y == Catch::Approx(.2f));
+    CHECK(strength(held, 1, 1) == Catch::Approx(0).margin(1e-6));
+    for (const float u : {0.f, 1.f})
+        for (const float v : {0.f, 1.f})
+            CHECK(strength(held, u, v) <= 1.0001f);
+}
+
+TEST_CASE("Stage parameters resolve one address each and refuse the rest", "[spatial][parameters]")
+{
+    namespace registry = stage_node_registry;
+    using Error = registry::ParameterError;
+    using Writer = registry::ParameterWriter;
+    const auto error = [](registry::ParameterAddress address, Writer writer = Writer::authored) {
+        return registry::resolve_parameter(address, writer).error;
+    };
+    CHECK(error({"deformation", "sway", {}, "amplitude"}) == Error::none);
+    CHECK(error({"compositing", {}, {}, "mask.cutoff"}) == Error::none);
+    CHECK(error({"deformation", {}, {}, "amplitude"}) == Error::unknown_address);
+    CHECK(error({"deformation", "bend", {}, "amplitude"}) == Error::unknown_address);
+    CHECK(error({"compositing", {}, {}, "blendMode"}) == Error::unknown_address);
+    CHECK(error({"deformation", "sway", "r", "amplitude"}) == Error::invalid_influence);
+    CHECK(error({"deformation", "sway", {}, "amplitude"}, Writer::motionTrack) ==
+          Error::unsupported_writer);
+
+    // The struct defaults repeat the contract's, which the Save Contract omits.
+    const auto expected = [](std::string_view attachment, std::string_view behavior,
+                             std::string_view parameter) {
+        return registry::resolve_parameter({attachment, behavior, {}, parameter}, Writer::authored)
+            .descriptor->default_value;
+    };
+    const SwayDeformation sway;
+    const VisualMask mask{.image = AssetId::create("mask").value()};
+    using Pair = std::array<double, 2>;
+    CHECK(expected("deformation", "sway", "direction") == Pair{sway.direction.x, sway.direction.y});
+    CHECK(expected("deformation", "sway", "amplitude") == Pair{sway.amplitude});
+    CHECK(expected("deformation", "sway", "frequency") == Pair{sway.frequency});
+    CHECK(expected("deformation", "sway", "phase") == Pair{sway.phase});
+    CHECK(expected("deformation", "sway", "anchor") == Pair{sway.anchor.x, sway.anchor.y});
+    CHECK(expected("compositing", {}, "mask.offset") == Pair{mask.offset.x, mask.offset.y});
+    CHECK(expected("compositing", {}, "mask.scale") == Pair{mask.scale.x, mask.scale.y});
+    CHECK(expected("compositing", {}, "mask.rotation") == Pair{mask.rotation});
+    CHECK(expected("compositing", {}, "mask.cutoff") == Pair{mask.cutoff});
+    CHECK(expected("compositing", {}, "mask.feather") == Pair{mask.feather});
+}
+
 TEST_CASE("Visual Masks validate their target, transform and thresholds",
           "[spatial][compositing][visual-mask]")
 {

@@ -1778,6 +1778,13 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                                              core::compiled::AssetKind::Image,
                                                              current_diagnostics,
                                                              "mounted Stage Visual Mask");
+                        } else if (const auto* deformation =
+                                       std::get_if<core::Deformation>(&attachment)) {
+                            if (deformation->influence)
+                                m_index.m_impl->append_asset(current, deformation->influence->image,
+                                                             core::compiled::AssetKind::Image,
+                                                             current_diagnostics,
+                                                             "mounted Stage deformation influence");
                         } else if (const auto* mesh = std::get_if<core::Mesh>(&attachment)) {
                             if (mesh->texture)
                                 m_index.m_impl->append_asset(

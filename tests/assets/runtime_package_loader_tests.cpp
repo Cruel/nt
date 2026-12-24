@@ -390,7 +390,7 @@ TEST_CASE("loose compiled project strips shader sources before runtime package a
                    {{"display_name", "Custom"},
                     {"interface_contract", "noveltea.material-preset:engine-2d:1"},
                     {"interface_fingerprint",
-                     "sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c"},
+                     "sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714"},
                     {"stages",
                      jsoncons::json::object(
                          {{"vertex",
@@ -466,7 +466,7 @@ TEST_CASE("loose compiled project infers shader variants only from project binar
                    {{"display_name", "Preset"},
                     {"interface_contract", "noveltea.material-preset:engine-2d:1"},
                     {"interface_fingerprint",
-                     "sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c"},
+                     "sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714"},
                     {"stages",
                      jsoncons::json::object(
                          {{"vertex",
@@ -510,7 +510,7 @@ TEST_CASE("loose compiled project infers shader variants only from project binar
                    {{"display_name", "Custom"},
                     {"interface_contract", "noveltea.material-preset:engine-2d:1"},
                     {"interface_fingerprint",
-                     "sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c"},
+                     "sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714"},
                     {"stages",
                      jsoncons::json::object(
                          {{"vertex",

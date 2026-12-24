@@ -32,6 +32,34 @@ template<class T> T field_or(const Json& object, std::string_view key, T fallbac
     throw std::runtime_error("Invalid Save Contract field: " + std::string(key));
 }
 
+// Removes a numeric control that repeats the default in the parameter contract.
+void omit_default_parameter(Json& node,
+                            const noveltea::stage_node_registry::ParameterDescriptor& item)
+{
+    if (!node.contains(item.attachment))
+        return;
+    Json* owner = &node.at(item.attachment);
+    if (!item.behavior.empty() && field_or(*owner, "kind", std::string{}) != item.behavior)
+        return;
+    std::string_view name = item.parameter;
+    for (auto dot = name.find('.'); dot != name.npos; dot = name.find('.')) {
+        const auto key = name.substr(0, dot);
+        if (!owner->contains(key))
+            return;
+        owner = &owner->at(key);
+        name.remove_prefix(dot + 1);
+    }
+    if (!owner->contains(name))
+        return;
+    const auto& value = owner->at(name);
+    const bool neutral =
+        value.is_array() ? value.size() == 2 && value.at(0).as<double>() == item.default_value[0] &&
+                               value.at(1).as<double>() == item.default_value[1]
+                         : value.is_number() && value.as<double>() == item.default_value[0];
+    if (neutral)
+        owner->erase(name);
+}
+
 std::string field_or(const Json& object, std::string_view key, const char* fallback)
 {
     return field_or(object, key, std::string(fallback));
@@ -253,6 +281,22 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
         for (auto& node : nodes.array_range()) {
             if (node.contains("light") && node.at("light").empty())
                 node.erase("light");
+            for (const auto& item : noveltea::stage_node_registry::parameters)
+                omit_default_parameter(node, item);
+            if (node.contains("deformation")) {
+                namespace registry = noveltea::stage_node_registry;
+                auto& deformation = node.at("deformation");
+                if (field_or(deformation, "clock", "") == registry::default_deformation_clock)
+                    deformation.erase("clock");
+                if (deformation.contains("influence") &&
+                    field_or(deformation.at("influence"), "channel", "") ==
+                        registry::influence_channel[static_cast<std::size_t>(
+                            registry::default_influence_channel)])
+                    deformation.at("influence").erase("channel");
+                // Sway without amplitude is what a Node without the attachment does.
+                if (deformation.size() == 1 && field_or(deformation, "kind", "") == "sway")
+                    node.erase("deformation");
+            }
             if (node.contains("compositing")) {
                 auto& compositing = node.at("compositing");
                 if (field_or(compositing, "blendMode", "normal") == "normal")
@@ -275,12 +319,7 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                                             registry::default_visual_mask_coordinates)]);
                     omit("coverage", registry::visual_mask_coverage[static_cast<std::size_t>(
                                          registry::default_visual_mask_coverage)]);
-                    omit("offset", Json::parse("[0, 0]"));
-                    omit("scale", Json::parse("[1, 1]"));
-                    omit("rotation", 0);
                     omit("invert", false);
-                    omit("cutoff", 0.5);
-                    omit("feather", 0);
                 }
                 if (compositing.empty())
                     node.erase("compositing");

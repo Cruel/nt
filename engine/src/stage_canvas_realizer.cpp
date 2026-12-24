@@ -65,25 +65,65 @@ static Rect group_surface_area(const core::CanvasStageOutputFrame& geometry,
     return area;
 }
 
-core::Result<void, core::Diagnostics> prepare_visual_masks(RealizedStageOutput& output,
-                                                           const core::MountedStage& stage,
-                                                           SpriteResourceResolver& resources)
+core::Result<void, core::Diagnostics> prepare_effect_images(RealizedStageOutput& output,
+                                                            const core::MountedStage& stage,
+                                                            SpriteResourceResolver& resources)
 {
     using Result = core::Result<void, core::Diagnostics>;
+    const auto prepare = [&](const core::MountedStageNode& node, const core::AssetId& image,
+                             std::string_view context, auto& prepared, const char* code,
+                             const char* message) -> Result {
+        // The Engine2D request keeps stored bytes: both are linear data, never sRGB color.
+        auto resource = resources.resolve(
+            image, std::nullopt, std::string(context) + std::to_string(node.occurrence.number()));
+        if (!resource)
+            return Result::failure(std::move(resource).error());
+        if (!resource.value().texture)
+            return failure<void>(code, message);
+        prepared.insert_or_assign(node.occurrence, std::move(resource).value());
+        return Result::success();
+    };
     for (const auto& node : stage.nodes) {
-        const auto* mask = core::stage_visual_mask(node.attachments);
-        if (!mask || !mask->image())
-            continue;
-        // The Engine2D request keeps stored bytes: a mask is linear data, never sRGB color.
-        auto image = resources.resolve(*mask->image(), std::nullopt,
-                                       "stage/mask/" + std::to_string(node.occurrence.number()));
-        if (!image)
-            return Result::failure(std::move(image).error());
-        if (!image.value().texture)
-            return failure<void>("stage.visual_mask_missing", "Visual Mask image is not resident");
-        output.visual_masks.insert_or_assign(node.occurrence, std::move(image).value());
+        if (const auto* mask = core::stage_visual_mask(node.attachments); mask && mask->image())
+            if (auto result =
+                    prepare(node, *mask->image(), "stage/mask/", output.visual_masks,
+                            "stage.visual_mask_missing", "Visual Mask image is not resident");
+                !result)
+                return result;
+        if (const auto* deformation = core::stage_deformation(node.attachments);
+            deformation && deformation->influence)
+            if (auto result =
+                    prepare(node, deformation->influence->image, "stage/deformation/",
+                            output.deformation_weights, "stage.deformation_weights_missing",
+                            "Deformation influence image is not resident");
+                !result)
+                return result;
     }
     return Result::success();
+}
+
+DeformationDraw canvas_deformation(const RealizedStageOutput& output, core::StageOccurrenceId node,
+                                   const core::Deformation& deformation, Vec2 size,
+                                   const StageMotionNodeSamples* motion)
+{
+    double seconds = 0;
+    if (motion)
+        if (const auto found = motion->deformation_seconds.find(node);
+            found != motion->deformation_seconds.end())
+            seconds = found->second;
+    const auto sample = core::sample_deformation(deformation, size, seconds);
+    DeformationDraw draw{.offset = sample.offset, .reach = sample.reach, .lever = sample.lever};
+    if (deformation.influence) {
+        draw.weighted = true;
+        draw.channel = deformation.influence->channel;
+        if (const auto found = output.deformation_weights.find(node);
+            found != output.deformation_weights.end() && found->second.texture) {
+            draw.weights = Texture{found->second.texture->handle};
+            if (found->second.texture_lease)
+                found->second.texture_lease->mark_used_on_owner();
+        }
+    }
+    return draw;
 }
 
 static VisualMaskDraw visual_mask_draw(const RealizedStageOutput& output,
@@ -289,6 +329,11 @@ core::Result<void, core::Diagnostics> prepare_canvas(RealizedStageOutput& realiz
                 static_cast<float>(raster_scale(entry.surface->extent.width, area.width, width)),
                 static_cast<float>(
                     raster_scale(entry.surface->extent.height, area.height, height))};
+            if (const auto* deformation = core::stage_deformation(node.attachments);
+                deformation && node.flatten_bounds) {
+                entry.deformation = *deformation;
+                entry.deformation_size = {node.flatten_bounds->width, node.flatten_bounds->height};
+            }
             if (node.flatten_material) {
                 const auto& application = *node.flatten_material;
                 entry.application = application;
@@ -477,6 +522,9 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTe
                     core::StageMaterialReadback* readback)
 {
     for (auto& group : output.groups) {
+        if (group.deformation)
+            group.composite.deformation = canvas_deformation(output, group.node, *group.deformation,
+                                                             group.deformation_size, motion);
         group.controller_parameters.clear();
         group.motion_parameters.clear();
         if (motion && group.application)
@@ -507,6 +555,13 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTe
         if (draw.visual_mask)
             mask_canvas_draw(command, output, draw.node, *draw.visual_mask, draw.visual.bounds,
                              sprite.resource.video_content_rect.value_or(Rect{0, 0, 1, 1}));
+        if (draw.deformation) {
+            const auto fit = sprite.resource.video_content_rect.value_or(Rect{0, 0, 1, 1});
+            command.deformation = canvas_deformation(
+                output, draw.node, *draw.deformation,
+                {draw.visual.bounds.width * fit.width, draw.visual.bounds.height * fit.height},
+                motion);
+        }
         output.input_transforms_sampled |= output.geometry.admits_input && command.affine_corners &&
                                            *command.affine_corners != draw.corners;
         output.batch.draw(std::move(command));
@@ -692,7 +747,23 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
             const auto& command = item.command;
             if (frame.bounds)
                 break;
-            if (local && command.text) {
+            // Displaced artwork must stay inside the capture at every phase, not only now.
+            if (command.deformation) {
+                const Rect& r = command.rect;
+                const auto corners = command.affine_corners.value_or(
+                    std::array{Vec2{r.x, r.y}, Vec2{r.x + r.width, r.y},
+                               Vec2{r.x + r.width, r.y + r.height}, Vec2{r.x, r.y + r.height}});
+                const auto& reach = command.deformation->reach;
+                const auto along = [&](float Vec2::*axis) {
+                    return reach.x * std::abs(corners[1].*axis - corners[0].*axis) +
+                           reach.y * std::abs(corners[3].*axis - corners[0].*axis);
+                };
+                const Vec2 pad{along(&Vec2::x), along(&Vec2::y)};
+                for (const auto point : corners) {
+                    include({point.x - pad.x, point.y - pad.y});
+                    include({point.x + pad.x, point.y + pad.y});
+                }
+            } else if (local && command.text) {
                 for (const auto point :
                      stage_detail::transformed_corners(command.text->transform, command.rect))
                     include(point);

@@ -1450,6 +1450,10 @@ private:
                         if (compositing->mask && compositing->mask->image())
                             image(*compositing->mask->image(),
                                   location + "/compositing/mask/image");
+                    } else if (const auto* deformation = std::get_if<Deformation>(&attachment)) {
+                        if (deformation->influence)
+                            image(deformation->influence->image,
+                                  location + "/deformation/influence/image");
                     } else if (const auto* drop = std::get_if<DropSurface>(&attachment)) {
                         std::visit(
                             [&](const auto& geometry) {

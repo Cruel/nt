@@ -647,6 +647,13 @@
       "onClick": 2,
       "onCommit": 1
     },
+    "stages/inspector/StageDeformationInspector.tsx": {
+      "onChange": 3,
+      "onCommit": 1
+    },
+    "stages/inspector/StageImageSelect.tsx": {
+      "onChange": 1
+    },
     "stages/inspector/StageLayoutSurfaceInspector.tsx": {
       "onBlur": 1,
       "onChange": 3
@@ -678,6 +685,9 @@
       "onClick": 5,
       "onCommit": 7,
       "onError": 1
+    },
+    "stages/inspector/StageParameterField.tsx": {
+      "onCommit": 1
     },
     "stages/inspector/StageSurfaceSourceFields.tsx": {
       "onChange": 1,
@@ -774,7 +784,7 @@
       "onChangeOrientation": 1,
       "onChangeSnap": 1,
       "onClick": 11,
-      "onCommit": 9,
+      "onCommit": 10,
       "onCommitLayering": 1,
       "onCommitPatch": 1,
       "onCommitTransform": 1,
@@ -794,7 +804,7 @@
       "onPlayingChange": 1,
       "onPositionChange": 1,
       "onRegion": 1,
-      "onRemove": 15,
+      "onRemove": 16,
       "onRenamed": 1,
       "onResetView": 1,
       "onResize": 3,
@@ -967,7 +977,7 @@
     "stages/inspector/StageCompositingInspector.tsx": {
       "onChange": 1,
       "onClick": 1,
-      "onCommit": 3
+      "onCommit": 4
     },
     "stages/inspector/StageGridMeshField.tsx": {
       "onClick": 2,

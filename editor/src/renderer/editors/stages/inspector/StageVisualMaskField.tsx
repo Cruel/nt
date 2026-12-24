@@ -4,13 +4,13 @@ import { Switch } from '@/components/ui/switch';
 import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
 import {
-  maximumLocalEdge,
   visualMaskAllowed,
   visualMaskNeedsBounds,
   visualMaskRules,
 } from '../../../../shared/project-schema/stage-node-attachments';
 import type { SiblingOutput } from '../stage-room-contexts';
-import { ScrubNumberField } from './ScrubNumberField';
+import { StageImageSelect } from './StageImageSelect';
+import { StageParameterField } from './StageParameterField';
 import { StageSurfaceSourceFields } from './StageSurfaceSourceFields';
 
 type MaskData = NonNullable<NonNullable<StageNodeData['compositing']>['mask']>;
@@ -37,35 +37,25 @@ export function StageVisualMaskField({
   onCommit: (next: MaskData | undefined) => Promise<unknown>;
 }) {
   const { t } = useTranslation('workspace');
-  const images = project
-    ? Object.values(project.assets)
-        .filter((record) => record.data.kind === 'image')
-        .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id))
-    : [];
   const allowed = visualMaskAllowed(node);
   const needsBounds = visualMaskNeedsBounds(node);
   const coordinates = value?.coordinates ?? visualMaskRules.defaultCoordinates;
   const local = coordinates === 'local';
   const threshold = (value?.coverage ?? visualMaskRules.defaultCoverage) === 'threshold';
-  const offset = value?.offset ?? [0, 0];
-  const scale = value?.scale ?? [1, 1];
   // The image and the live output replace each other; every other setting stays.
   const { image: _image, output: _output, ...settings } = value ?? {};
   const patch = (next: Partial<MaskData>) => (value ? onCommit({ ...value, ...next }) : undefined);
 
   const number = (
-    label: string,
-    ariaLabel: string,
-    current: number,
-    commit: (next: number) => Partial<MaskData>,
-    options: { min?: number; max?: number; step: number },
+    name: 'offset' | 'scale' | 'rotation' | 'cutoff' | 'feather',
+    options: { step?: number; componentLabels?: readonly [string, string] } = {},
   ) => (
-    <ScrubNumberField
-      label={label}
-      ariaLabel={ariaLabel}
-      value={current}
+    <StageParameterField
+      address={{ attachment: 'compositing', parameter: `mask.${name}` }}
+      label={t(`stageInspector.compositing.mask.${name}`)}
+      value={value?.[name]}
       disabled={disabled}
-      onCommit={(next) => patch(commit(next))}
+      onCommit={(next) => patch({ [name]: next } as Partial<MaskData>)}
       {...options}
     />
   );
@@ -114,25 +104,14 @@ export function StageVisualMaskField({
           </Button>
         ) : null}
       </div>
-      <select
-        aria-label={t('stageInspector.compositing.mask.image')}
-        value={value?.image?.$ref.id ?? ''}
+      <StageImageSelect
+        label={t('stageInspector.compositing.mask.image')}
+        emptyLabel={t('stageInspector.compositing.mask.none')}
+        project={project}
+        value={value?.image}
         disabled={disabled || (!allowed && !value)}
-        onChange={(event) => {
-          const id = event.currentTarget.value;
-          void onCommit(
-            id ? { ...settings, image: { $ref: { collection: 'assets', id } } } : undefined,
-          );
-        }}
-        className={selectClass}
-      >
-        <option value="">{t('stageInspector.compositing.mask.none')}</option>
-        {images.map((record) => (
-          <option key={record.id} value={record.id}>
-            {record.label}
-          </option>
-        ))}
-      </select>
+        onChange={(image) => void onCommit(image ? { ...settings, image } : undefined)}
+      />
       {value?.output || (allowed && surfaces.length + siblings.length > 0) ? (
         <StageSurfaceSourceFields
           allowNone
@@ -168,36 +147,9 @@ export function StageVisualMaskField({
               {t('stageInspector.compositing.mask.requiresBounds')}
             </p>
           ) : null}
-          <div className="grid grid-cols-2 gap-1">
-            {([0, 1] as const).map((axis) => {
-              const label = axis ? 'Y' : 'X';
-              return (
-                <div key={label} className="space-y-1">
-                  {number(
-                    label,
-                    `${t('stageInspector.compositing.mask.offset')} ${label}`,
-                    offset[axis],
-                    (next) => ({ offset: axis ? [offset[0], next] : [next, offset[1]] }),
-                    { min: -maximumLocalEdge, max: maximumLocalEdge, step: local ? 1 : 0.01 },
-                  )}
-                  {number(
-                    axis ? 'H' : 'W',
-                    `${t('stageInspector.compositing.mask.scale')} ${label}`,
-                    scale[axis],
-                    (next) => ({ scale: axis ? [scale[0], next] : [next, scale[1]] }),
-                    { min: 0.001, max: maximumLocalEdge, step: 0.01 },
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          {number(
-            '°',
-            t('stageInspector.compositing.mask.rotation'),
-            value.rotation ?? 0,
-            (rotation) => ({ rotation }),
-            { step: 1 },
-          )}
+          {number('offset', { step: local ? 1 : undefined })}
+          {number('scale', { componentLabels: ['W', 'H'] })}
+          {number('rotation')}
           <label className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
             {t('stageInspector.compositing.mask.invert')}
             <Switch
@@ -214,20 +166,8 @@ export function StageVisualMaskField({
           )}
           {threshold ? (
             <div className="grid grid-cols-2 gap-1">
-              {number(
-                t('stageInspector.compositing.mask.cutoff'),
-                t('stageInspector.compositing.mask.cutoff'),
-                value.cutoff ?? 0.5,
-                (cutoff) => ({ cutoff }),
-                { min: 0, max: 1, step: 0.01 },
-              )}
-              {number(
-                t('stageInspector.compositing.mask.feather'),
-                t('stageInspector.compositing.mask.feather'),
-                value.feather ?? 0,
-                (feather) => ({ feather }),
-                { min: 0, max: 1, step: 0.01 },
-              )}
+              {number('cutoff')}
+              {number('feather')}
             </div>
           ) : null}
         </>

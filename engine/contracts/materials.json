@@ -71,7 +71,7 @@
             "stage": 15,
             "sourceOwnership": "renderer",
             "addressPolicy": ["clamp"],
-            "filterPolicy": ["nearest"],
+            "filterPolicy": ["linear"],
             "observation": "color"
           }
         ]

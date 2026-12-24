@@ -20,7 +20,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      SOURCE: public.ecr.aws/docker/library/node
+      # The digest is the same in each; a rate limited source falls through.
+      SOURCES: docker.io/library/node public.ecr.aws/docker/library/node
       TARGET: ghcr.io/cruel/nt-ci-node
       TAG: 24.18.0-bookworm
       # linux/amd64 manifest of the Docker Official Image.
@@ -36,6 +37,12 @@ jobs:
             echo "$TARGET@$DIGEST is already mirrored"
             exit 0
           fi
-          skopeo copy --preserve-digests --retry-times 5 \
-            "docker://$SOURCE@$DIGEST" "docker://$TARGET:$TAG"
-          skopeo inspect --raw "docker://$TARGET@$DIGEST" >/dev/null
+          for source in $SOURCES; do
+            if skopeo copy --preserve-digests --retry-times 2 \
+              "docker://$source@$DIGEST" "docker://$TARGET:$TAG"; then
+              skopeo inspect --raw "docker://$TARGET@$DIGEST" >/dev/null
+              exit 0
+            fi
+          done
+          echo "::error::No source registry served $DIGEST; rerun later"
+          exit 1

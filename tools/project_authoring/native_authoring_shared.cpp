@@ -114,6 +114,8 @@ Json sorted_strings(const Json& values)
 struct AuthoredMaterialPipeline {
     bool engine_3d = false;
     std::optional<std::string> alpha_mode;
+    // An authored vertex or varying stage replaces the engine's.
+    bool custom_geometry = false;
     // The program no longer ends in the engine's own fragment stage.
     bool custom_output = false;
 };
@@ -142,6 +144,7 @@ AuthoredMaterialPipeline authored_material_pipeline(const Json& project, std::st
             const bool engine_fragment =
                 !fragment || (result.engine_3d ? fragment->starts_with("engine:/world/")
                                                : *fragment == "engine:/fs_quad.sc");
+            result.custom_geometry = custom_geometry;
             result.custom_output = !engine_fragment || (!result.engine_3d && custom_geometry);
             break;
         }
@@ -3770,6 +3773,22 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             auto& mask = node["compositing"]["mask"];
             if (mask.contains("image"))
                 mask["image"] = reference(mask.at("image"), "asset");
+        }
+        if (node.contains("deformation")) {
+            auto& deformation = node["deformation"];
+            if (deformation.contains("influence"))
+                deformation["influence"]["image"] =
+                    reference(deformation.at("influence").at("image"), "asset");
+            const bool flattened = node.contains("flatten") && node.at("flatten").as<bool>();
+            const auto* field = flattened ? "flattenMaterialApplication" : "materialApplication";
+            if (node.contains(field) &&
+                authored_material_pipeline(project,
+                                           node.at(field).at("material").at("id").as<std::string>())
+                    .custom_geometry)
+                throw NativeCompileDiagnostic(
+                    path + "/deformation", "spatial.deformation_custom_vertex",
+                    "Deformation moves vertices itself, so the Material cannot have a custom "
+                    "vertex or varying shader. Flatten a parent group and deform that instead.");
         }
         const bool graded =
             node.contains("compositing") && node.at("compositing").contains("colorMatrix") &&

@@ -243,6 +243,9 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                     }
                     if (feature.signal)
                         append_signal_values(entry.edges, *feature.signal);
+                } else if constexpr (std::is_same_v<T, Deformation>) {
+                    if (feature.influence)
+                        entry.edges.insert(feature.influence->image);
                 } else if constexpr (std::is_same_v<T, Compositing>) {
                     if (feature.mask && feature.mask->image())
                         entry.edges.insert(*feature.mask->image());

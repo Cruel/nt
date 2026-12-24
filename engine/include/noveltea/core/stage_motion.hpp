@@ -27,6 +27,8 @@ struct StageMotionNodeSamples {
         Vec2 scale{1, 1};
     };
     std::map<StageOccurrenceId, ViewportOscillation> viewport_oscillation = {};
+    // Seconds since each deformation started, shared by every output that draws the occurrence.
+    std::map<StageOccurrenceId, double> deformation_seconds = {};
 };
 
 [[nodiscard]] Result<std::optional<std::pair<MotionTrack, MotionTrackRefKind>>, Diagnostics>

@@ -1732,16 +1732,71 @@ VisualMaskRows visual_mask_rows(const VisualMask& mask, Vec2 size, bool y_up) no
             row(-s * w / mh, c * h / mh, (c * y0 - s * x0) / mh + 0.5)};
 }
 
+const Deformation* stage_deformation(std::span<const StageAttachment> attachments) noexcept
+{
+    for (const auto& attachment : attachments)
+        if (const auto* deformation = std::get_if<Deformation>(&attachment))
+            return deformation;
+    return nullptr;
+}
+
+DeformationSample sample_deformation(const Deformation& deformation, Vec2 size,
+                                     double seconds) noexcept
+{
+    const auto& sway = std::get<SwayDeformation>(deformation.behavior);
+    const double length = std::hypot(double{sway.direction.x}, double{sway.direction.y});
+    if (!(length > 0) || !(size.x > 0) || !(size.y > 0))
+        return {};
+    const double dx = sway.direction.x / length, dy = sway.direction.y / length;
+    // Distance from the still line, in local units so the angle survives a non-square artwork.
+    const double a = -dy * size.x, b = dx * size.y;
+    const double c = -a * sway.anchor.x - b * sway.anchor.y;
+    const double farthest =
+        std::max({std::abs(c), std::abs(a + c), std::abs(b + c), std::abs(a + b + c)});
+    const double cycles =
+        std::fmod(seconds * sway.frequency, 1.0) + std::fmod(double{sway.phase}, 360.0) / 360.0;
+    const double wave = std::sin(cycles * 2 * std::numbers::pi);
+    const Vec2 reach{static_cast<float>(sway.amplitude * dx / size.x),
+                     static_cast<float>(sway.amplitude * dy / size.y)};
+    return {{static_cast<float>(reach.x * wave), static_cast<float>(reach.y * wave)},
+            {std::abs(reach.x), std::abs(reach.y)},
+            {static_cast<float>(a / farthest), static_cast<float>(b / farthest),
+             static_cast<float>(c / farthest)}};
+}
+
+static bool accepts_parameter(std::string_view attachment, std::string_view behavior,
+                              std::string_view parameter,
+                              std::initializer_list<double> value) noexcept
+{
+    namespace registry = stage_node_registry;
+    const auto found = registry::resolve_parameter({attachment, behavior, {}, parameter},
+                                                   registry::ParameterWriter::authored);
+    return found.descriptor &&
+           registry::parameter_accepts(*found.descriptor, {value.begin(), value.size()});
+}
+
 static bool valid_visual_mask(const VisualMask& mask) noexcept
 {
-    constexpr float limit = stage_node_registry::maximum_local_edge;
-    const auto bounded = [](float value) {
-        return std::isfinite(value) && std::abs(value) <= limit;
+    const auto accepts = [](std::string_view parameter, std::initializer_list<double> value) {
+        return accepts_parameter("compositing", {}, parameter, value);
     };
-    return bounded(mask.offset.x) && bounded(mask.offset.y) && bounded(mask.scale.x) &&
-           bounded(mask.scale.y) && mask.scale.x > 0 && mask.scale.y > 0 &&
-           std::isfinite(mask.rotation) && mask.cutoff >= 0 && mask.cutoff <= 1 &&
-           mask.feather >= 0 && mask.feather <= 1;
+    return accepts("mask.offset", {mask.offset.x, mask.offset.y}) &&
+           accepts("mask.scale", {mask.scale.x, mask.scale.y}) &&
+           accepts("mask.rotation", {mask.rotation}) && accepts("mask.cutoff", {mask.cutoff}) &&
+           accepts("mask.feather", {mask.feather});
+}
+
+static bool valid_deformation(const Deformation& deformation) noexcept
+{
+    const auto& sway = std::get<SwayDeformation>(deformation.behavior);
+    const auto accepts = [](std::string_view parameter, std::initializer_list<double> value) {
+        return accepts_parameter("deformation", "sway", parameter, value);
+    };
+    return (deformation.clock == LayoutClockDomain::Gameplay ||
+            deformation.clock == LayoutClockDomain::UnscaledPresentation) &&
+           accepts("direction", {sway.direction.x, sway.direction.y}) &&
+           accepts("amplitude", {sway.amplitude}) && accepts("frequency", {sway.frequency}) &&
+           accepts("phase", {sway.phase}) && accepts("anchor", {sway.anchor.x, sway.anchor.y});
 }
 
 Result<void, Diagnostics> validate_stage_node(const StageNode& node,
@@ -1856,6 +1911,17 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                 stage_color_matrix(node.attachments) || compositing->mask ||
                 compositing->blur_radius > 0)
                 add_count(A::compositing);
+        } else if (const auto* deformation = std::get_if<Deformation>(&attachment)) {
+            add_count(A::deformation);
+            if (!valid_deformation(*deformation))
+                return fail<void>("spatial.invalid_deformation",
+                                  "Deformation has a parameter outside its domain");
+            if (!node.grid_mesh)
+                return fail<void>("spatial.deformation_requires_grid",
+                                  "Deformation requires a gridMesh");
+            if (node.flatten && !node.flatten_bounds)
+                return fail<void>("spatial.deformation_requires_bounds",
+                                  "Deformation of a flattened group requires flattenBounds");
         } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
             add_count(A::inputRegions);
             rectangular_regions &= std::holds_alternative<Rect>(region->shape) &&
@@ -4310,6 +4376,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                     frame.sprites.back().color_matrix = stage_color_matrix(node.attachments);
                     if (const auto* mask = stage_visual_mask(node.attachments))
                         frame.sprites.back().visual_mask = *mask;
+                    if (const auto* deformation = stage_deformation(node.attachments))
+                        frame.sprites.back().deformation = *deformation;
                 }
                 if (!clips.empty())
                     frame.sprites.back().clip = clips[index];

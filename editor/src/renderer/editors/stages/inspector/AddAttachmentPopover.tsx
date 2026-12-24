@@ -18,6 +18,7 @@ import {
   SquareDashedMousePointer,
   Sun,
   Type,
+  Waves,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -41,6 +42,8 @@ import {
   availableStageNodeAttachments,
   uniqueSpatialId,
 } from '../spatial-record-editing';
+import { stageNodeGridMeshRules } from '../../../../shared/project-schema/stage-node-attachment-registry.generated';
+import { canvasSubtreeBounds } from '../canvas-subtree-bounds';
 import type { StageNodePresetId, StageSpace } from '../stage-node-presets';
 import { StageNodeRecordPickerDialog } from '../StageAddNodeMenu';
 
@@ -61,6 +64,7 @@ const ATTACHMENT_ICON: Record<StageNodeAttachmentId, typeof Box> = {
   motion: Film,
   flatten: Layers,
   compositing: Blend,
+  deformation: Waves,
 };
 
 const ATTACHMENT_LABEL_KEY: Record<StageNodeAttachmentId, string> = {
@@ -80,6 +84,7 @@ const ATTACHMENT_LABEL_KEY: Record<StageNodeAttachmentId, string> = {
   motion: 'stageInspector.attachments.motion',
   flatten: 'stageInspector.attachments.flatten',
   compositing: 'stageInspector.attachments.compositing',
+  deformation: 'stageInspector.attachments.deformation',
 };
 
 function collectLayoutSurfaceIds(
@@ -240,6 +245,21 @@ export function AddAttachmentPopover({
           compositing: attachmentTargetMissing('compositing', { ...node, compositing: {} })
             ? { clip: node.bounds ?? { x: 0, y: 0, width: 100, height: 100 } }
             : {},
+        };
+      case 'deformation':
+        return {
+          deformation: { kind: 'sway', amplitude: 10 },
+          gridMesh: node.gridMesh ?? { ...stageNodeGridMeshRules.suggested[1] },
+          ...(node.flatten && !node.flattenBounds
+            ? {
+                flattenBounds: canvasSubtreeBounds(node, project) ?? {
+                  x: 0,
+                  y: 0,
+                  width: 100,
+                  height: 100,
+                },
+              }
+            : {}),
         };
       default:
         return null;

@@ -571,6 +571,22 @@ TEST_CASE("Group bounds, child clips and Color Matrices enter the Save Contract 
           mask(""));
     CHECK(mask(R"(,"channel":"r")") != mask(""));
     CHECK(mask(R"(,"cutoff":0)") != mask(""));
+
+    const auto sway = [&](std::string_view fields) {
+        return contract(R"(,"deformation":{"kind":"sway")" + std::string(fields) + "}");
+    };
+    CHECK(sway("") == baseline);
+    CHECK(sway(R"(,"direction":[1,0],"amplitude":0,"frequency":0.5,"phase":0,"anchor":[0.5,0],)"
+               R"("clock":"gameplay")") == baseline);
+    CHECK(sway(R"(,"amplitude":4)") != baseline);
+    CHECK(sway(R"(,"frequency":0)") != baseline);
+    const auto weighted = [&](std::string_view fields) {
+        return sway(R"(,"influence":{"image":{"kind":"asset","id":"weights"})" +
+                    std::string(fields) + "}");
+    };
+    CHECK(weighted("") != baseline);
+    CHECK(weighted(R"(,"channel":"r")") == weighted(""));
+    CHECK(weighted(R"(,"channel":"g")") != weighted(""));
 }
 
 TEST_CASE("native project validation bounds local rectangles and refuses to grade custom shaders",
@@ -604,7 +620,8 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
         INFO(result);
         for (const auto* code :
              {"spatial.color_matrix_custom_fragment", "spatial.visual_mask_custom_fragment",
-              "spatial.visual_mask_requires_transparency", "requires flattenBounds",
+              "spatial.visual_mask_requires_transparency", "spatial.deformation_custom_vertex",
+              "Deformation requires gridMesh", "requires flattenBounds", "is outside its domain",
               "Visual Mask on a Mesh requires a transparent Mesh", "Local bounds must stay within",
               "Flatten bounds require a flattened group", "Blur requires a flattened group",
               "A child clip requires a Canvas Stage", "spatial.attachment_conflict"})
@@ -654,6 +671,27 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
     CHECK(validate("flatten: true, flattenBounds: {x: 0, 'y': 0, width: 10, height: 10}, "
                    "compositing: {" +
                    local + "}") == "valid");
+    const auto sway = [&](std::string_view fields) {
+        return "gridMesh: {columns: 4, rows: 4}, deformation: {kind: sway" + std::string(fields) +
+               "}";
+    };
+    const std::string visual = "visualColor: '#ffffff', ";
+    write(project.root / "shaders/bend.sc",
+          "$input a_position, a_texcoord0, a_color0\n$output v_texcoord0, v_color0\n"
+          "#include <bgfx_shader.sh>\nvoid main() { gl_Position = mul(u_modelViewProj, "
+          "vec4(a_position.xy, 0.0, 1.0)); v_texcoord0 = a_texcoord0; v_color0 = a_color0; }\n");
+    write(project.root / "records/materials/bent.yaml",
+          "id: bent\nlabel: Bent\ndata:\n  base: {kind: preset, preset: engine-2d}\n"
+          "  shader: {vertex: {kind: project, path: shaders/bend.sc}}\n");
+    CHECK(validate(visual + sway(", amplitude: 4")) == "valid");
+    CHECK(validate(visual + sway(", influence: {image: cursor-marked, channel: g}")) == "valid");
+    CHECK(validate(visual + sway(", influence: {image: absent}")) != "valid");
+    CHECK(validate(draw("custom", "") + ", " + sway("")) == "valid");
+    CHECK(validate(draw("bent", "") + ", " + sway("")) == "spatial.deformation_custom_vertex");
+    CHECK(validate(visual + "deformation: {kind: sway}") == "Deformation requires gridMesh");
+    CHECK(validate("flatten: true, " + sway("")) == "requires flattenBounds");
+    CHECK(validate(visual + sway(", direction: [0, 0]")) == "is outside its domain");
+    CHECK(validate(visual + sway(", anchor: [0, 1.5]")) != "valid");
     const auto mesh = [&](std::string_view fields) {
         return validate("mesh: {primitive: plane" + std::string(fields) + "}, compositing: {" +
                             mask + "}",

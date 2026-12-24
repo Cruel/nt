@@ -2,13 +2,16 @@ import { stageNodeGridMeshRules } from './stage-node-attachment-registry.generat
 import {
   attachmentViolations,
   billboardViolation,
+  deformationRules,
+  deformationViolation,
   gridMeshViolation,
   blendModeViolation,
   canvasBoundsViolations,
   blurViolation,
   maximumBlurRadius,
-  maximumLocalEdge,
   stageBlendModes,
+  resolveStageParameter,
+  stageParameterAccepts,
   visualMaskRules,
   visualMaskViolation,
 } from './stage-node-attachments';
@@ -160,8 +163,6 @@ const lightShadow = {
   shadowBias: nonnegative.optional(),
   shadowNormalBias: nonnegative.optional(),
 };
-const maskEdge = finite.min(-maximumLocalEdge).max(maximumLocalEdge);
-const maskScale = positive.max(maximumLocalEdge);
 // Shows a surface produced by a Stage output. `mount` names a sibling Stage Mount Slot of the
 // same Room, Session or Scene; without it the producer is this Stage mount.
 export const stageSurfaceSourceSchema = z
@@ -172,6 +173,53 @@ export const stageSurfaceSourceSchema = z
     flipY: z.boolean().optional(),
   })
   .strict();
+function stageParameter(attachment: string, behavior: string | undefined, parameter: string) {
+  const found = resolveStageParameter({ attachment, behavior, parameter }, 'authored');
+  if (typeof found === 'string') throw new Error(`Stage parameter ${parameter}: ${found}`);
+  return found;
+}
+function parameterComponent(attachment: string, behavior: string | undefined, parameter: string) {
+  const { minimum, exclusiveMinimum, maximum } = stageParameter(
+    attachment,
+    behavior,
+    parameter,
+  ).domain;
+  let schema = finite;
+  if (minimum !== undefined) schema = schema.min(minimum);
+  if (exclusiveMinimum !== undefined) schema = schema.gt(exclusiveMinimum);
+  return maximum === undefined ? schema : schema.max(maximum);
+}
+const maskNumber = (parameter: string) =>
+  parameterComponent('compositing', undefined, `mask.${parameter}`).optional();
+const maskPair = (parameter: string) => {
+  const component = parameterComponent('compositing', undefined, `mask.${parameter}`);
+  return z.tuple([component, component]).optional();
+};
+const swayNumber = (parameter: string) =>
+  parameterComponent('deformation', 'sway', parameter).optional();
+const swayPair = (parameter: string) => {
+  const component = parameterComponent('deformation', 'sway', parameter);
+  return z.tuple([component, component]).optional();
+};
+export const deformationSchemaFor = <T extends z.ZodType>(asset: T) =>
+  z
+    .object({
+      kind: z.literal('sway'),
+      direction: swayPair('direction'),
+      amplitude: swayNumber('amplitude'),
+      frequency: swayNumber('frequency'),
+      phase: swayNumber('phase'),
+      anchor: swayPair('anchor'),
+      clock: z.enum(deformationRules.clocks).optional(),
+      influence: z
+        .object({
+          image: asset,
+          channel: z.enum(deformationRules.influence.channels).optional(),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict();
 export const compositingSchemaFor = <T extends z.ZodType>(asset: T) =>
   z
     .object({
@@ -185,13 +233,13 @@ export const compositingSchemaFor = <T extends z.ZodType>(asset: T) =>
           output: stageSurfaceSourceSchema.optional(),
           channel: z.enum(visualMaskRules.channels).optional(),
           coordinates: z.enum(visualMaskRules.coordinates).optional(),
-          offset: z.tuple([maskEdge, maskEdge]).optional(),
-          scale: z.tuple([maskScale, maskScale]).optional(),
-          rotation: finite.optional(),
+          offset: maskPair('offset'),
+          scale: maskPair('scale'),
+          rotation: maskNumber('rotation'),
           invert: z.boolean().optional(),
           coverage: z.enum(visualMaskRules.coverage).optional(),
-          cutoff: finite.min(0).max(1).optional(),
-          feather: finite.min(0).max(1).optional(),
+          cutoff: maskNumber('cutoff'),
+          feather: maskNumber('feather'),
         })
         .strict()
         .optional(),
@@ -823,6 +871,7 @@ const nodeFields = z
     model: modelAttachmentSchema.optional(),
     light: spatialLightSchema.optional(),
     compositing: compositingSchemaFor(assetRefSchema).optional(),
+    deformation: deformationSchemaFor(assetRefSchema).optional(),
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
     inputRegions: z.array(stageNamedInputRegionSchema).max(128).optional(),
@@ -995,6 +1044,24 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
               code: 'custom',
               path: [...nodePath, ...violation.path],
               message: violation.message,
+            });
+          const deformation = deformationViolation(node);
+          if (deformation)
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, 'deformation'],
+              message: deformation,
+            });
+          const { direction } =
+            (node as { deformation?: { direction?: [number, number] } }).deformation ?? {};
+          if (
+            direction &&
+            !stageParameterAccepts(stageParameter('deformation', 'sway', 'direction'), direction)
+          )
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, 'deformation', 'direction'],
+              message: 'Sway direction must not be zero.',
             });
           const gridMesh = gridMeshViolation(value.space, node);
           if (gridMesh)

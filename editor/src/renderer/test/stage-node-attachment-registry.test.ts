@@ -11,7 +11,10 @@ import {
   inferStageNodeEditorContext,
   identityColorMatrix,
   maximumLocalEdge,
+  resolveStageParameter,
   stageBlendModes,
+  stageParameterAccepts,
+  stageParameters,
 } from '../../shared/project-schema/stage-node-attachments';
 import {
   compositionDataSchema,
@@ -322,6 +325,7 @@ describe('Stage Node attachment registry', () => {
       'reactiveDrivers',
       'motion',
       'compositing',
+      'deformation',
     ]);
     expect(onVisual2d.advanced).toEqual(['camera', 'canvasLayout', 'flatten']);
     expect([...onVisual2d.common, ...onVisual2d.advanced]).not.toContain('mesh');
@@ -331,6 +335,55 @@ describe('Stage Node attachment registry', () => {
     const onComposition = availableStageNodeAttachments('world-3d', { composition: {} });
     expect(onComposition.common).toEqual(['controller', 'reactiveDrivers', 'motion']);
     expect(onComposition.advanced).toEqual(['inputRegions', 'dropSurface']);
+  });
+
+  it('admits deformation on gridded Canvas artwork and bounded groups', () => {
+    const parse = (node: object, space = 'canvas-2d') =>
+      stageDataSchema.safeParse({ kind: 'stage', space, nodes: [{ id: 'node', ...node }] }).success;
+    const gridMesh = { columns: 4, rows: 4 };
+    const flattenBounds = { x: 0, y: 0, width: 10, height: 10 };
+    const visual = { visualColor: '#ffffff', gridMesh };
+    const deformation = { kind: 'sway', amplitude: 4 };
+    expect(parse({ ...visual, deformation })).toBe(true);
+    expect(parse({ ...visual, deformation }, 'world-3d')).toBe(false);
+    expect(parse({ visualColor: '#ffffff', deformation })).toBe(false);
+    expect(parse({ flatten: true, gridMesh, deformation })).toBe(false);
+    expect(parse({ flatten: true, flattenBounds, gridMesh, deformation })).toBe(true);
+    const influence = { image: { $ref: { collection: 'assets', id: 'weights' } }, channel: 'g' };
+    expect(parse({ ...visual, deformation: { ...deformation, influence } })).toBe(true);
+    for (const invalid of [
+      { kind: 'bend' },
+      { direction: [0, 0] },
+      { amplitude: -1 },
+      { frequency: 61 },
+      { anchor: [0, 2] },
+      { clock: 'ambient' },
+      { influence: { ...influence, channel: 'x' } },
+    ])
+      expect(parse({ ...visual, deformation: { ...deformation, ...invalid } })).toBe(false);
+  });
+
+  it('resolves one address per numeric control and refuses the rest', () => {
+    const sway = { attachment: 'deformation', behavior: 'sway' };
+    const direction = resolveStageParameter({ ...sway, parameter: 'direction' }, 'authored');
+    if (typeof direction === 'string') throw new Error(direction);
+    expect(direction).toMatchObject({ type: 'vector2', unit: 'direction', default: [1, 0] });
+    expect(stageParameterAccepts(direction, [0, 1])).toBe(true);
+    expect(stageParameterAccepts(direction, [0, 0])).toBe(false);
+    expect(stageParameterAccepts(direction, 1)).toBe(false);
+    expect(resolveStageParameter({ ...sway, parameter: 'speed' }, 'authored')).toBe(
+      'unknown-address',
+    );
+    expect(resolveStageParameter({ ...sway, influence: 'r', parameter: 'phase' }, 'authored')).toBe(
+      'invalid-influence',
+    );
+    expect(resolveStageParameter({ ...sway, parameter: 'phase' }, 'motion-track')).toBe(
+      'unsupported-writer',
+    );
+    expect(
+      stageParameters('compositing', undefined, 'authored').map(({ parameter }) => parameter),
+    ).toEqual(['mask.offset', 'mask.scale', 'mask.rotation', 'mask.cutoff', 'mask.feather']);
+    expect(stageParameters('deformation', 'sway', 'lua')).toEqual([]);
   });
 
   it('admits one grid mesh on each registered host and rejects every other drawable', () => {

@@ -40,6 +40,8 @@ public:
         std::optional<core::ColorMatrix> color_matrix;
         std::optional<std::array<float, 20>> visual_mask;
         bgfx::TextureHandle visual_mask_texture = BGFX_INVALID_HANDLE;
+        std::optional<std::array<float, 16>> deformation;
+        bgfx::TextureHandle deformation_weights = BGFX_INVALID_HANDLE;
         std::optional<Rect> clip;
     };
     QuadBatch commands;
@@ -115,6 +117,25 @@ void write_quad_vertices(const QuadCommand& command, float opacity, QuadVertex* 
         }
         vertices[3] = vertices[2];
     }
+}
+
+std::array<float, 16> pack_deformation(const QuadCommand& command)
+{
+    const auto& draw = *command.deformation;
+    QuadVertex corners[4];
+    write_quad_vertices(command, 1, corners);
+    const Rect& uv = command.uv;
+    const float width = uv.width != 0 ? uv.width : 1, height = uv.height != 0 ? uv.height : 1;
+    std::array<float, 16> result{1 / width, 1 / height, -uv.x / width, -uv.y / height};
+    const auto along = [&](float QuadVertex::*axis) {
+        return draw.offset.x * (corners[1].*axis - corners[0].*axis) +
+               draw.offset.y * (corners[3].*axis - corners[0].*axis);
+    };
+    result[4] = along(&QuadVertex::x);
+    result[5] = along(&QuadVertex::y);
+    std::ranges::copy(draw.lever, result.begin() + 8);
+    result[12 + static_cast<std::size_t>(draw.channel)] = 1;
+    return result;
 }
 
 bgfx::VertexLayout quad_vertex_layout()
@@ -707,12 +728,78 @@ bool GeometrySubmission::supports_visual_mask() noexcept
     return caps && caps->limits.maxTextureSamplers > canvas_visual_mask_stage;
 }
 
-std::uint16_t GeometrySubmission::effect_quad_program(const QuadCommand& command,
-                                                      std::uint16_t ordinary) const noexcept
+// The pinned bgfx GL backend leaves TEXTURE_VERTEX unset, but GL 3.3 and GLES 3.0 both guarantee
+// vertex access to filtered RGBA8.
+bool GeometrySubmission::supports_deformation_weights(const bgfx::Caps& caps) noexcept
 {
-    return command.visual_mask    ? m_masked_quad_program
-           : command.color_matrix ? m_graded_quad_program
-                                  : ordinary;
+    const auto format = caps.formats[bgfx::TextureFormat::RGBA8];
+    const bool gl = caps.rendererType == bgfx::RendererType::OpenGL ||
+                    caps.rendererType == bgfx::RendererType::OpenGLES;
+    return caps.limits.maxTextureSamplers > canvas_deform_weights_stage &&
+           (format & BGFX_CAPS_FORMAT_TEXTURE_2D) &&
+           (gl || (format & BGFX_CAPS_FORMAT_TEXTURE_VERTEX));
+}
+
+const EffectRejection* GeometrySubmission::reject_deformation(const QuadCommand& command) const
+{
+    if (!command.deformation)
+        return nullptr;
+    if (!command.grid)
+        return &deformation_grid_missing;
+    if (command.deformation->weighted) {
+        const auto& weights = command.deformation->weights;
+        if (!weights.valid() || !bgfx::isValid(bgfx::TextureHandle{weights.handle}))
+            return &deformation_weights_missing;
+        const auto* caps = bgfx::getCaps();
+        if (!caps || !supports_deformation_weights(*caps))
+            return &deformation_weights_unsupported;
+    }
+    if (command.material.valid() &&
+        !(m_shader_materials && m_render_host->shader_program_cache &&
+          material_accepts_deformation(*m_shader_materials, command.material,
+                                       m_render_host->shader_program_cache->active_variant())))
+        return &deformation_custom_vertex;
+    return nullptr;
+}
+
+void GeometrySubmission::set_deformation(const std::array<float, 16>& values,
+                                         bgfx::TextureHandle weights) const
+{
+    bgfx::setUniform(bgfx::UniformHandle{m_deformation_uniform}, values.data(), 4);
+    if (bgfx::isValid(weights))
+        bgfx::setTexture(canvas_deform_weights_stage, bgfx::UniformHandle{m_deformation_sampler},
+                         weights, bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+}
+
+std::uint16_t GeometrySubmission::deformed_program(const DeformationDraw& draw,
+                                                   ShaderProgramResolution resolution) const
+{
+    if (!m_render_host->shader_program_cache)
+        return UINT16_MAX;
+    resolution.key.variant = m_render_host->shader_program_cache->active_variant();
+    resolution.vertex.path = "system:/shaders/bgfx/" + resolution.key.variant +
+                             (draw.weighted ? "/weighted_quad.vs.bin" : "/deformed_quad.vs.bin");
+    return m_render_host->shader_program_cache->load_program(resolution).idx;
+}
+
+std::uint16_t GeometrySubmission::effect_quad_program(const QuadCommand& command,
+                                                      std::uint16_t ordinary) const
+{
+    const auto program = command.visual_mask    ? m_masked_quad_program
+                         : command.color_matrix ? m_graded_quad_program
+                                                : ordinary;
+    if (!command.deformation || !m_render_host->shader_program_cache)
+        return program;
+    const char* fragment = program == m_masked_quad_program          ? "masked_quad"
+                           : program == m_graded_quad_program        ? "graded_quad"
+                           : program == m_premultiplied_quad_program ? "premultiplied_quad"
+                           : program == m_video_alpha_program        ? "video_alpha"
+                                                                     : "quad";
+    ShaderProgramResolution resolution;
+    resolution.fragment.path = std::string("system:/shaders/bgfx/") +
+                               m_render_host->shader_program_cache->active_variant() + "/" +
+                               fragment + ".fs.bin";
+    return deformed_program(*command.deformation, std::move(resolution));
 }
 
 bool GeometrySubmission::accepts_fragment_effects(const MaterialId& material, bool world) const
@@ -1169,6 +1256,13 @@ GeometrySubmission::retain_direct_canvas(std::span<const QuadBatch* const> batch
                 draw.visual_mask = pack_visual_mask(command.visual_mask, command.uv);
                 draw.visual_mask_texture = {command.visual_mask->texture.handle};
             }
+            if (const auto* reason = reject_deformation(command))
+                return reject(reason->code, reason->message);
+            if (command.deformation) {
+                draw.deformation = pack_deformation(command);
+                if (command.deformation->weighted)
+                    draw.deformation_weights = {command.deformation->weights.handle};
+            }
             draw.clip = command.clip;
             if (command.text) {
                 if (!m_prepare_text || !command.text->layout)
@@ -1434,6 +1528,8 @@ void GeometrySubmission::submit_direct_canvas(const PreparedDirectCanvasBatch& b
         else {
             bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, draw.texture,
                              bgfx_sampler_flags(draw.sampler));
+            if (draw.deformation)
+                set_deformation(*draw.deformation, draw.deformation_weights);
             const bool effects = draw.color_matrix || draw.visual_mask;
             if (effects)
                 set_color_grade(draw.color_matrix, false, false);
@@ -1521,6 +1617,8 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_masked_world_mesh_program = shader_loader.load_program(SystemShader::MaskedWorldMesh).idx;
     m_visual_mask_uniform = bgfx::createUniform("u_visualMask", bgfx::UniformType::Vec4, 5).idx;
     m_visual_mask_sampler = bgfx::createUniform("s_visualMask", bgfx::UniformType::Sampler).idx;
+    m_deformation_uniform = bgfx::createUniform("u_deform", bgfx::UniformType::Vec4, 4).idx;
+    m_deformation_sampler = bgfx::createUniform("s_deformWeights", bgfx::UniformType::Sampler).idx;
     m_color_grade_uniform = bgfx::createUniform("u_colorGrade", bgfx::UniformType::Vec4, 6).idx;
     m_hotspot_alpha_program = shader_loader.load_program(SystemShader::HotspotAlpha).idx;
     m_hotspot_custom_program = shader_loader.load_program(SystemShader::HotspotCustom).idx;
@@ -1653,12 +1751,13 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
         if (bgfx::isValid(bgfx::ProgramHandle{program}))
             bgfx::destroy(bgfx::ProgramHandle{program});
     for (auto uniform : {m_stage_blur_uniform, m_color_grade_uniform, m_visual_mask_uniform,
-                         m_visual_mask_sampler})
+                         m_visual_mask_sampler, m_deformation_uniform, m_deformation_sampler})
         if (bgfx::isValid(bgfx::UniformHandle{uniform}))
             bgfx::destroy(bgfx::UniformHandle{uniform});
     m_masked_quad_program = m_masked_world_mesh_program = UINT16_MAX;
     m_stage_blur_program = m_stage_blur_uniform = UINT16_MAX;
     m_visual_mask_uniform = m_visual_mask_sampler = UINT16_MAX;
+    m_deformation_uniform = m_deformation_sampler = UINT16_MAX;
     m_graded_quad_program = m_graded_world_mesh_program = m_color_grade_uniform = UINT16_MAX;
     if (bgfx::isValid(bgfx::ProgramHandle{m_hotspot_alpha_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_hotspot_alpha_program});
@@ -1828,6 +1927,11 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
         return false;
     }
 
+    if (const auto* reason = hotspot_overlay ? nullptr : reject_deformation(command)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[%s] %s", reason->code, reason->message);
+        return false;
+    }
+
     const bool surface = command.surface_source || command.premultiplied_texture;
     if (!hotspot_overlay) {
         const auto mask = command.video_alpha_mask
@@ -1840,8 +1944,9 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
         // Source-compiled authored shaders are wrapped after their own main()
         // and bind the same renderer-owned sampler at reserved stage 13.
         bool system_quad = false;
+        ShaderProgramResolutionResult resolved;
         if (m_shader_materials && m_render_host->shader_program_cache) {
-            const auto resolved = resolve_material_shader_program(
+            resolved = resolve_material_shader_program(
                 *m_shader_materials, command.material,
                 m_render_host->shader_program_cache->active_variant());
             if (resolved.program)
@@ -1886,6 +1991,36 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
             if (!bgfx::isValid(bgfx::ProgramHandle{m_video_alpha_program}))
                 return false;
             bound.program = bgfx::ProgramHandle{m_video_alpha_program};
+        }
+        if (command.deformation) {
+            if (!effects)
+                bound.program = bgfx::ProgramHandle{
+                    system_quad
+                        ? effect_quad_program(command,
+                                              command.surface_source ? m_premultiplied_quad_program
+                                              : command.video_alpha_mask ? m_video_alpha_program
+                                                                         : m_quad_program)
+                        : deformed_program(*command.deformation, std::move(*resolved.program))};
+            if (!bgfx::isValid(bound.program))
+                return false;
+            const auto values = pack_deformation(command);
+            const auto weights = command.deformation->weighted
+                                     ? bgfx::TextureHandle{command.deformation->weights.handle}
+                                     : bgfx::TextureHandle{BGFX_INVALID_HANDLE};
+            if (!prepared)
+                set_deformation(values, weights);
+            else {
+                auto& binding = prepared->renderer_uniforms.emplace_back(
+                    PreparedMaterialBindings::RendererUniform{
+                        .handle = bgfx::UniformHandle{m_deformation_uniform}, .count = 4});
+                std::ranges::copy(values, binding.value.begin());
+                if (bgfx::isValid(weights))
+                    prepared->samplers.push_back(
+                        {canvas_deform_weights_stage, bgfx::UniformHandle{m_deformation_sampler},
+                         weights,
+                         static_cast<std::uint32_t>(
+                             bgfx_sampler_flags(MaterialTextureSampler::ClampLinear))});
+            }
         }
         const auto stage = static_cast<std::uint8_t>(system_quad ? 1 : 13);
         const auto flags =
@@ -1985,10 +2120,14 @@ bool GeometrySubmission::submit_default_quad(const QuadCommand& command, std::ui
     const auto program = bgfx::ProgramHandle{
         effect_quad_program(command, masked ? m_video_alpha_program : m_quad_program)};
     const bool effects = command.color_matrix || command.visual_mask;
-    if (!bgfx::isValid(program) || !bgfx::isValid(bgfx::UniformHandle{m_sampler}))
+    if (!bgfx::isValid(program) || !bgfx::isValid(bgfx::UniformHandle{m_sampler}) ||
+        reject_deformation(command))
         return false;
     if (!set_quad_buffers(command))
         return false;
+    if (command.deformation)
+        set_deformation(pack_deformation(command),
+                        bgfx::TextureHandle{command.deformation->weights.handle});
 
     const uint16_t texture = command.texture.handle;
     const bool use_texture = texture != UINT16_MAX && bgfx::isValid(bgfx::TextureHandle{texture});
@@ -2032,7 +2171,8 @@ bool GeometrySubmission::submit_premultiplied_quad(const QuadCommand& command, s
                                                    bool blend,
                                                    std::optional<RasterScissor> raster_clip)
 {
-    if (!m_render_host->bind_surface_quad(command) && !set_quad_buffers(command))
+    if (reject_deformation(command) ||
+        (!m_render_host->bind_surface_quad(command) && !set_quad_buffers(command)))
         return false;
 
     const uint16_t texture = command.texture.handle;
@@ -2044,6 +2184,9 @@ bool GeometrySubmission::submit_premultiplied_quad(const QuadCommand& command, s
 
     bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture},
                      bgfx_backend::bgfx_sampler_flags(command.texture_sampler));
+    if (command.deformation)
+        set_deformation(pack_deformation(command),
+                        bgfx::TextureHandle{command.deformation->weights.handle});
     if (command.visual_mask && !set_visual_mask(*command.visual_mask, command.uv))
         return false;
     if (command.color_matrix || command.visual_mask) {

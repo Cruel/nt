@@ -19,6 +19,8 @@ set(NOVELTEA_SHADER_PROGRAMS
     graded_world_mesh world/vs_mesh.sc fs_graded_quad.sc
     masked_quad vs_quad.sc fs_masked_quad.sc
     stage_blur vs_quad.sc fs_stage_blur.sc
+    deformed_quad vs_deformed_quad.sc fs_quad.sc
+    weighted_quad vs_weighted_quad.sc fs_quad.sc
     masked_world_mesh world/vs_masked_mesh.sc world/fs_masked_mesh.sc
     hotspot_alpha vs_quad.sc fs_hotspot_alpha.sc
     hotspot_custom vs_quad.sc fs_hotspot_custom.sc

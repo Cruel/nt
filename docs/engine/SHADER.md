@@ -49,7 +49,7 @@ If an authored Material parameter or texture key no longer exists in reflection,
 
 Built-in and custom programs are certified by the same checks.
 
-Custom `engine-2d` fragment shaders must contain exactly one `void main()`, counting copies in comments and `#if` branches, and not made by a macro. They must not mention `s_videoAlpha`, and must leave sampler stages 13–15 free. Those belong to the renderer: 13 for video alpha, 14 for the Visual Mask (`s_visualMask`) and 15 for deformation weights (`s_deformWeights`, not used yet). The compiler rewrites `main()` to apply the renderer's video alpha mask, and otherwise reports "no safe, unique main() to wrap".
+Custom `engine-2d` fragment shaders must contain exactly one `void main()`, counting copies in comments and `#if` branches, and not made by a macro. They must not mention `s_videoAlpha`, and must leave sampler stages 13–15 free. Those belong to the renderer: 13 for video alpha, 14 for the Visual Mask (`s_visualMask`) and 15 for deformation weights (`s_deformWeights`, read by the vertex stage). The compiler rewrites `main()` to apply the renderer's video alpha mask, and otherwise reports "no safe, unique main() to wrap".
 
 ## Source compilation
 

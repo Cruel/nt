@@ -478,6 +478,43 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     expect(node()).not.toHaveProperty('compositing');
   });
 
+  it('edits Sway inside its contract domain and picks an influence channel', async () => {
+    const project = createBaseProject('canvas-2d');
+    const { id } = project.stages.hall!.data.nodes[2]!;
+    project.stages.hall!.data.nodes[2] = {
+      id,
+      visualColor: '#ffffff',
+      gridMesh: { columns: 8, rows: 8 },
+      deformation: { kind: 'sway', amplitude: 10 },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: id }));
+    const deformation = () =>
+      useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.deformation;
+    const enter = (label: string, value: string) => {
+      const input = screen.getByLabelText(label);
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value } });
+      fireEvent.blur(input);
+    };
+    enter('Amplitude', '24');
+    await waitFor(() => expect(deformation()?.amplitude).toBe(24));
+    enter('Direction Y', '1');
+    await waitFor(() => expect(deformation()?.direction).toEqual([1, 1]));
+    fireEvent.change(screen.getByLabelText('Deformation Clock'), { target: { value: 'unscaled' } });
+    await waitFor(() => expect(deformation()?.clock).toBe('unscaled'));
+
+    expect(screen.queryByLabelText('Influence Channel')).toBeNull();
+    const image = { $ref: { collection: 'assets', id: 'tex' } };
+    fireEvent.change(screen.getByLabelText('Influence Image'), { target: { value: 'tex' } });
+    await waitFor(() => expect(deformation()?.influence).toEqual({ image }));
+    fireEvent.change(screen.getByLabelText('Influence Channel'), { target: { value: 'b' } });
+    await waitFor(() => expect(deformation()?.influence).toEqual({ image, channel: 'b' }));
+    fireEvent.change(screen.getByLabelText('Influence Image'), { target: { value: '' } });
+    await waitFor(() => expect(deformation()?.influence).toBeUndefined());
+  });
+
   it('edits a Visual Mask and offers Node coordinates only to bounded groups', async () => {
     const project = createBaseProject('canvas-2d');
     const { id } = project.stages.hall!.data.nodes[2]!;

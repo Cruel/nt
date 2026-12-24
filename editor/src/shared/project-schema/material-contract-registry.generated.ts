@@ -40,7 +40,7 @@ export const materialContractPresetIds = [
 ] as const;
 
 export const materialContractFingerprints = {
-  'engine-2d': 'sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c',
+  'engine-2d': 'sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714',
   'active-text': 'sha256:e99d39089af04deed8dffd0e4cf3c3868b9e6c6f4786d563e6838e03659d3f30',
   'typewriter-fade': 'sha256:99c6a184112baf8a4f3b119bc69d4dd25e2a09bcd1919ed3a441ca55e2d194f0',
   'fade-across': 'sha256:2948b499aa9dfa01e13f4b12be5217c702160c7f136adbdb136dd1b945b68432',

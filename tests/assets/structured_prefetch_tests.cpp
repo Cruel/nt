@@ -355,7 +355,7 @@ jsoncons::json shader_material_manifest()
         "sprite-shader":{
           "display_name":"Sprite",
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c",
+          "interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714",
           "roles":["engine-2d","postprocess"],
           "role_bindings":{},
           "stages":{
@@ -2740,6 +2740,65 @@ TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region depen
         find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
             return request.path == "project:/assets/images/alt.png";
         }));
+}
+
+TEST_CASE("Deformation influence images participate in readiness, prefetch and residency",
+          "[assets][structured-prefetch][spatial][deformation]")
+{
+    auto document = read_comprehensive_project();
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"aliases", jsoncons::json::array()},
+                                {"id", "weights"},
+                                {"kind", "image"},
+                                {"path", "assets/images/weights.png"},
+                                {"sampling", "linear"},
+                                {"width", 32},
+                                {"height", 32}}));
+    document["roomStageMounts"] =
+        noveltea::core::json_access::parse(
+            R"({"hall":[],"tower":[],"start":[{"slotId":"mounted","stage":{"kind":"stage","id":"canvas"}}]})")
+            .value();
+    document["stages"] = noveltea::core::json_access::parse(R"([
+      {"id":"canvas","space":"canvas-2d","nodes":[
+        {"id":"cam","camera":{"projection":"canvas-2d"}},
+        {"id":"sprite","bounds":{"x":0,"y":0,"width":100,"height":100},
+         "visual":{"kind":"image","image":{"kind":"asset","id":"image-main"}},
+         "gridMesh":{"columns":4,"rows":4},
+         "deformation":{"kind":"sway","amplitude":4,
+                        "influence":{"image":{"kind":"asset","id":"weights"},"channel":"g"}}}]}
+    ])")
+                             .value();
+    auto package = package_from_document(std::move(document), "deformation-influence.json");
+    const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42});
+    const assets::MandatoryAssetDependencyCollector collector(index);
+    core::StageOccurrences occurrences;
+    const core::StageMount mount{
+        {core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)},
+         id<core::StageMountSlotId>("mounted")},
+        id<core::StageId>("canvas")};
+    REQUIRE(occurrences.recompose(*package.project().spatial(), {mount}));
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    const auto is_weights = [](const auto& request) {
+        return request.path == "project:/assets/images/weights.png";
+    };
+    const auto mandatory = collector.collect({.current_presentation = &snapshot});
+    REQUIRE(mandatory.diagnostics.empty());
+    CHECK(find_request<assets::TextureAssetRequest>(mandatory.requests, is_weights));
+    const auto residency = collector.collect_spatial_residency(nullptr, snapshot.stages.get());
+    REQUIRE(residency.diagnostics.empty());
+    CHECK(find_request<assets::TextureAssetRequest>(residency.requests, is_weights));
+    runtime::FlowPredictionProjection projection;
+    projection.entries.push_back(
+        {.dependency =
+             core::compiled::FlowPredictionRoomDependency{.room = id<core::RoomId>("start")},
+         .provenance = {.root_kind = runtime::FlowPredictionRootKind::FlowExecution}});
+    const auto speculative = assets::resolve_flow_prediction(index, projection);
+    CHECK(std::ranges::any_of(speculative.candidates, [&](const auto& candidate) {
+        const auto* texture =
+            std::get_if<assets::TextureAssetRequest>(&candidate.descriptor.request);
+        return texture && is_weights(*texture);
+    }));
 }
 
 TEST_CASE("Input Region exact mask realizations participate in readiness, prefetch and residency",

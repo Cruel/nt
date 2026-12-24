@@ -501,6 +501,16 @@ evaluate_frame_ambient_samples(RealizedStageFrame& frame,
     }
     for (const auto& [key, text] : frame.texts)
         samples.eval.text_effect_padding.emplace(key.node, text.effect_padding);
+    for (auto& [occurrence, state] : frame.deformation_clocks) {
+        if (!clock)
+            continue;
+        const auto now = clock_time(*clock, state.clock);
+        if (initialize_epochs && !state.started_at)
+            state.started_at = now;
+        samples.deformation_seconds.emplace(
+            occurrence,
+            std::chrono::duration<double>(elapsed_since(now, state.started_at)).count());
+    }
     for (auto& [occ, motion] : frame.ambient_motions) {
         (void)occ;
         const auto stage = std::ranges::find_if(
@@ -1326,6 +1336,15 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 candidate->texts.emplace(StageSpriteKey{node.occurrence, i},
                                          std::move(prepared).value());
             }
+            if (const auto* deformation = core::stage_deformation(node.attachments)) {
+                RealizedStageFrame::DeformationClock state{.clock = deformation->clock};
+                if (previous)
+                    if (const auto old = previous->deformation_clocks.find(node.occurrence);
+                        old != previous->deformation_clocks.end() &&
+                        old->second.clock == state.clock)
+                        state.started_at = old->second.started_at;
+                candidate->deformation_clocks.emplace(node.occurrence, state);
+            }
             auto resolved = resolve_node_ambient_motion(*candidate->snapshot, stage, node);
             if (!resolved)
                 return Result::failure(std::move(resolved).error());
@@ -1382,7 +1401,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             prepared_tracks.emplace(inserted->second.track.id, &inserted->second);
         }
     }
-    if (!candidate->ambient_motions.empty() || !candidate->focused_model_playbacks.empty() ||
+    if (!candidate->ambient_motions.empty() || !candidate->deformation_clocks.empty() ||
+        !candidate->focused_model_playbacks.empty() ||
         !candidate->character_model_playbacks.empty()) {
         auto sampled =
             evaluate_frame_ambient_samples(*candidate, m_clock, false, m_focused_replacement);
@@ -1867,8 +1887,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         realized.samples_surfaces = std::ranges::any_of(stage->nodes, [](const auto& node) {
             return !core::stage_surface_uses(node.attachments).empty();
         });
-        if (auto masks = prepare_visual_masks(realized, *stage, m_resources); !masks)
-            return Result::failure(std::move(masks).error());
+        if (auto images = prepare_effect_images(realized, *stage, m_resources); !images)
+            return Result::failure(std::move(images).error());
         if (world) {
             auto prepared = prepare_world(realized, std::move(*world), output, allocate_depth);
             if (!prepared)
@@ -2020,10 +2040,11 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
             });
         });
     });
-    const StageMotionNodeSamples* motion =
-        frame.ambient_motions.empty() && frame.ambient_samples.eval.controllers.empty()
-            ? nullptr
-            : &frame.ambient_samples;
+    const StageMotionNodeSamples* motion = frame.ambient_motions.empty() &&
+                                                   frame.deformation_clocks.empty() &&
+                                                   frame.ambient_samples.eval.controllers.empty()
+                                               ? nullptr
+                                               : &frame.ambient_samples;
     for (auto& output : frame.outputs) {
         output.material_readback.reset();
         if (controllers)
@@ -2094,9 +2115,9 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
         !m_resources_dirty && !hotspots_changed && previous->viewport == viewport &&
         !previous->outputs.empty() && previous->layout_surfaces.empty() &&
         previous->layout_surface_materials.empty() && previous->ambient_motions.empty() &&
-        previous->character_model_playbacks.empty() && previous->highlights.empty() &&
-        previous->region_highlights.empty() && previous->animated_regions.empty() &&
-        previous->ambient_samples.eval.controllers.empty() &&
+        previous->deformation_clocks.empty() && previous->character_model_playbacks.empty() &&
+        previous->highlights.empty() && previous->region_highlights.empty() &&
+        previous->animated_regions.empty() && previous->ambient_samples.eval.controllers.empty() &&
         std::ranges::all_of(previous->outputs,
                             [](const auto& output) {
                                 return output.world && output.groups.empty() &&
@@ -2409,6 +2430,8 @@ void seed_fixed_sample_frame(RealizedStageFrame& frame, std::uint64_t sample_tim
     seed_fixed_sprite_epochs(frame.sprites);
     for (auto& [_, motion] : frame.ambient_motions)
         motion.started_at = std::chrono::microseconds{0};
+    for (auto& [_, state] : frame.deformation_clocks)
+        state.started_at = std::chrono::microseconds{0};
     for (auto& [_, playback] : frame.focused_model_playbacks) {
         playback.base.snap_humanoid_disposable();
         playback.gameplay_start = playback.ambient_start = std::chrono::microseconds{0};
@@ -2573,6 +2596,8 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
     }
     for (auto& [_, motion] : frame.ambient_motions)
         motion.started_at = epoch;
+    for (auto& [_, state] : frame.deformation_clocks)
+        state.started_at = epoch;
     for (auto& [_, playback] : frame.focused_model_playbacks) {
         if (playback.audition_initial)
             playback.base = *playback.audition_initial;
@@ -3163,8 +3188,8 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                  return state.pending &&
                         (!state.sampled_at || *state.sampled_at != clock_time(clock, state.clock));
              }));
-        if (!frame->ambient_motions.empty() || !frame->focused_model_playbacks.empty() ||
-            !frame->character_model_playbacks.empty() ||
+        if (!frame->ambient_motions.empty() || !frame->deformation_clocks.empty() ||
+            !frame->focused_model_playbacks.empty() || !frame->character_model_playbacks.empty() ||
             previous_controllers != controller_samples || spring_tick || pointer_changed ||
             damping_tick) {
             auto previous_samples = frame->ambient_samples;
@@ -3813,6 +3838,8 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
         command.blend_mode = stage_node_registry::default_blend_mode;
         command.color_matrix.reset();
         command.visual_mask.reset();
+        // A highlight marks the shape that picking uses.
+        command.deformation.reset();
         command.material_texture_overrides = bindings->second.texture_bindings;
         command.material_uniform_overrides.clear();
         if (const auto* authored =
