@@ -20,5 +20,6 @@ void main()
     vec3 normal = noveltea_3d_face_normal(v_worldNormal, gl_FrontFacing);
     vec3 rgb = noveltea_eval_toon_lighting(v_worldPos, normal, base.rgb,
                                           u_shadowTint.rgb, u_toonBands, u_toonSpecRim, u_rimColor.rgb);
-    gl_FragColor = noveltea_3d_output(noveltea_apply_tone_mapping(rgb + emissive, u_cameraWorldPos.w), base.a);
+    gl_FragColor = noveltea_3d_output(noveltea_apply_tone_mapping(rgb + emissive, u_cameraWorldPos.w), base.a) *
+        noveltea_visual_mask(v_texcoord0, v_worldPos);
 }

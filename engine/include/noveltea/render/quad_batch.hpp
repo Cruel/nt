@@ -61,6 +61,25 @@ struct MaterialTextureOverride {
     auto operator<=>(const MaterialTextureOverride&) const = default;
 };
 
+// A Visual Mask ready to bind. An invalid texture rejects the draw, so content never shows
+// unmasked.
+struct VisualMaskDraw {
+    Texture texture{};
+    // Rows to mask UV from (u, v, 1) across the drawn artwork, top-left origin, or from the
+    // Node-local (x, y, 1) position. Only World draws use positions.
+    std::array<float, 3> u{};
+    std::array<float, 3> v{};
+    bool from_position = false;
+    stage_node_registry::VisualMaskChannel channel =
+        stage_node_registry::default_visual_mask_channel;
+    stage_node_registry::VisualMaskCoverage coverage =
+        stage_node_registry::default_visual_mask_coverage;
+    bool invert = false;
+    float cutoff = 0.5f;
+    float feather = 0;
+    bool operator==(const VisualMaskDraw&) const = default;
+};
+
 struct QuadCommand {
     Rect rect{};
     Rect uv{0.0f, 0.0f, 1.0f, 1.0f};
@@ -99,6 +118,7 @@ struct QuadCommand {
     stage_node_registry::BlendMode blend_mode = stage_node_registry::default_blend_mode;
     // Rows R, G, B, A over straight (r, g, b, a, 1). `color.a` applies after it.
     std::optional<std::array<float, 20>> color_matrix = std::nullopt;
+    std::optional<VisualMaskDraw> visual_mask = std::nullopt;
     // Axis-aligned clip in the batch's logical coordinates. An empty one draws nothing.
     std::optional<Rect> clip = std::nullopt;
 };

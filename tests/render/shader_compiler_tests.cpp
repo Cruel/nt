@@ -54,7 +54,7 @@ noveltea::ShaderMaterialProject make_source_project(const std::filesystem::path&
       "shaders":{
         "sample_effect":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de",
+          "interface_fingerprint":"sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c",
           "stages":{
             "vertex":{"source":"project:/shaders/sample.vs.sc"},
             "fragment":{"source":"project:/shaders/sample.fs.sc"}
@@ -209,7 +209,7 @@ TEST_CASE("shader compiler compiles source_text through generated temporary sour
       "shaders":{
         "inline_effect":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de",
+          "interface_fingerprint":"sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c",
           "stages":{"fragment":{"source_text":"#include <bgfx_shader.sh>\nvoid main() { gl_FragColor = vec4(1.0); }\n"}},
           "roles":["engine-2d"],
           "role_bindings":{}
@@ -262,7 +262,7 @@ TEST_CASE("shader compiler reports missing source diagnostics without an externa
     const auto parsed = noveltea::parse_shader_material_project_json(R"json({
       "schema":"noveltea.shader-materials",
       "shaders":{
-        "missing_source":{"interface_contract":"noveltea.material-preset:engine-2d:1","interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de","stages":{"fragment":{"source":"project:/shaders/missing.fs.sc"}},"roles":["engine-2d"],"role_bindings":{}}
+        "missing_source":{"interface_contract":"noveltea.material-preset:engine-2d:1","interface_fingerprint":"sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c","stages":{"fragment":{"source":"project:/shaders/missing.fs.sc"}},"roles":["engine-2d"],"role_bindings":{}}
       },
       "materials":{}
     })json");
@@ -630,6 +630,27 @@ TEST_CASE("Material source programs certify renderer ABI and reflected sampler s
                    item.message.find("reserved stage 0") != std::string::npos &&
                    item.message.find("stage 2") != std::string::npos;
         }));
+
+    // Stages 13-15 belong to video alpha, the Visual Mask and deformation weights.
+    for (const auto* stage : {"13", "14", "15"}) {
+        write_text(options.project_root / "shaders" / "effect.fs.sc",
+                   std::string("$input v_texcoord0, v_color0\n"
+                               "#include <bgfx_shader.sh>\n"
+                               "SAMPLER2D(s_texColor, 0);\n"
+                               "SAMPLER2D(s_author, ") +
+                       stage +
+                       ");\n"
+                       "void main() { gl_FragColor = texture2D(s_texColor, v_texcoord0) * "
+                       "texture2D(s_author, v_texcoord0) * v_color0; }\n");
+        const auto collision = compiler.compile_source_program(request, options);
+        CAPTURE(stage);
+        CHECK_FALSE(collision.success());
+        CHECK(std::ranges::any_of(collision.diagnostics, [&](const auto& item) {
+            return item.code == noveltea::ShaderCompileDiagnosticCode::ContractViolation &&
+                   item.message.find("'s_author' uses renderer-reserved stage " +
+                                     std::string(stage)) != std::string::npos;
+        }));
+    }
 
     auto stale_contract = request;
     stale_contract.interface_fingerprint =

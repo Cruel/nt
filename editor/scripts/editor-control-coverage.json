@@ -128,7 +128,7 @@
     },
     "stages": {
       "disposition": "read-only preview preparation status, local selection, mode, grid visibility, manipulation tool/axis/orientation, new-node drafts, Composition test inputs and preview space; resident preview-only playhead, timeline and Model clip audition; speculative timeline retiming and field drafts with atomic native owner-scoped CommandBus commits including Model Node lanes; Composition Contract drafts applied in one native owner-scoped command; native record-owned node tree and mounted Composition input mutations; Model attachment, root ownership, texture/clip/node override and tracked region edits through native owner-scoped commands; speculative native transform with explicit CommandBus release; local Stage Node reference search and viewport picking into automatically committed valid gaze and IK edits",
-      "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx, src/renderer/test/motion-track-timeline.test.tsx, src/renderer/test/stage-node-selector.test.tsx, src/renderer/test/stage-surface-output-inspectors.test.tsx, src/renderer/test/room-preview-pooling.test.tsx"
+      "evidence": "src/renderer/test/stage-editor.test.tsx, src/renderer/test/composition-editor.test.tsx, src/renderer/test/motion-track-timeline.test.tsx, src/renderer/test/stage-node-selector.test.tsx, src/renderer/test/stage-surface-output-inspectors.test.tsx, src/renderer/test/stage-core-attachment-inspectors.test.tsx, src/renderer/test/room-preview-pooling.test.tsx"
     },
     "tests": {
       "disposition": "native test fields and semantic step edits",
@@ -700,6 +700,12 @@
       "onScrub": 11,
       "onScrubCancel": 11,
       "onValueChange": 1
+    },
+    "stages/inspector/StageVisualMaskField.tsx": {
+      "onChange": 2,
+      "onCheckedChange": 1,
+      "onClick": 1,
+      "onCommit": 1
     },
     "stages/inspector/VecField.tsx": {
       "onCommit": 1,

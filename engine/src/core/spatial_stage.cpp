@@ -10,6 +10,7 @@
 #include "noveltea/vrm/humanoid.hpp"
 #include "noveltea/vrm/constraints.hpp"
 
+#include <numbers>
 #include <algorithm>
 #include <atomic>
 #include <charconv>
@@ -1672,6 +1673,43 @@ std::optional<ColorMatrix> stage_color_matrix(std::span<const StageAttachment> a
                : std::nullopt;
 }
 
+const VisualMask* stage_visual_mask(std::span<const StageAttachment> attachments) noexcept
+{
+    const auto* compositing = stage_compositing(attachments);
+    return compositing && compositing->mask ? &*compositing->mask : nullptr;
+}
+
+VisualMaskRows visual_mask_rows(const VisualMask& mask, Vec2 size, bool y_up) noexcept
+{
+    const bool local = mask.coordinates == stage_node_registry::VisualMaskCoordinates::local;
+    // Rotate in local units so a non-square mask keeps its shape. UV space runs y down.
+    const double up = local && y_up ? -1 : 1;
+    const double angle = up * mask.rotation * std::numbers::pi / 180;
+    const double c = std::cos(angle), s = std::sin(angle);
+    const double w = size.x, h = size.y;
+    const double ox = local ? mask.offset.x : mask.offset.x * w;
+    const double oy = local ? up * mask.offset.y : mask.offset.y * h;
+    const double x0 = -0.5 * w - ox, y0 = -0.5 * h - oy;
+    const double mw = w * mask.scale.x, mh = h * mask.scale.y;
+    const auto row = [](double a, double b, double d) {
+        return std::array{static_cast<float>(a), static_cast<float>(b), static_cast<float>(d)};
+    };
+    return {row(c * w / mw, s * h / mw, (c * x0 + s * y0) / mw + 0.5),
+            row(-s * w / mh, c * h / mh, (c * y0 - s * x0) / mh + 0.5)};
+}
+
+static bool valid_visual_mask(const VisualMask& mask) noexcept
+{
+    constexpr float limit = stage_node_registry::maximum_local_edge;
+    const auto bounded = [](float value) {
+        return std::isfinite(value) && std::abs(value) <= limit;
+    };
+    return bounded(mask.offset.x) && bounded(mask.offset.y) && bounded(mask.scale.x) &&
+           bounded(mask.scale.y) && mask.scale.x > 0 && mask.scale.y > 0 &&
+           std::isfinite(mask.rotation) && mask.cutoff >= 0 && mask.cutoff <= 1 &&
+           mask.feather >= 0 && mask.feather <= 1;
+}
+
 Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                               std::optional<StageSpace> space)
 {
@@ -1763,9 +1801,20 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                      [](float value) { return std::isfinite(value); }))
                 return fail<void>("spatial.invalid_color_matrix",
                                   "Color Matrix requires finite values");
+            if (compositing->mask) {
+                if (!valid_visual_mask(*compositing->mask))
+                    return fail<void>("spatial.invalid_visual_mask",
+                                      "A Visual Mask requires a finite transform, a positive scale "
+                                      "and a cutoff and feather between 0 and 1");
+                if (node.flatten && !node.flatten_bounds &&
+                    compositing->mask->coordinates == registry::VisualMaskCoordinates::local)
+                    return fail<void>("spatial.visual_mask_requires_bounds",
+                                      "A local-space Visual Mask on a flattened group requires "
+                                      "flattenBounds");
+            }
             // A clip alone needs no drawable. Output effects always do.
             if (!compositing->clip || compositing->blend_mode != registry::default_blend_mode ||
-                stage_color_matrix(node.attachments))
+                stage_color_matrix(node.attachments) || compositing->mask)
                 add_count(A::compositing);
         } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
             add_count(A::inputRegions);
@@ -4092,6 +4141,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                 if (!node.flatten) {
                     frame.sprites.back().blend_mode = stage_blend_mode(node.attachments);
                     frame.sprites.back().color_matrix = stage_color_matrix(node.attachments);
+                    if (const auto* mask = stage_visual_mask(node.attachments))
+                        frame.sprites.back().visual_mask = *mask;
                 }
                 if (!clips.empty())
                     frame.sprites.back().clip = clips[index];
@@ -4352,13 +4403,16 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             const bool controller_transparent = controller != samples.controllers.end() &&
                                                 controller->second.opacity &&
                                                 *controller->second.opacity < 1.0;
-            const bool blended = transparent || controller_transparent ||
+            const auto* mask = stage_visual_mask(node.attachments);
+            const bool blended = transparent || controller_transparent || mask ||
                                  transform.local.billboard != Billboard::None;
             ordering.push_back({node.canvas, depth, blended, transform.local.billboard});
             frame.draws.push_back(
                 {node.occurrence, attachment_index, std::move(attachment), *world, shape, blended});
             frame.draws.back().blend_mode = stage_blend_mode(node.attachments);
             frame.draws.back().color_matrix = stage_color_matrix(node.attachments);
+            if (mask)
+                frame.draws.back().visual_mask = *mask;
         };
         std::vector<WorldInputTarget> regions;
         for (std::size_t i = 0; i < node.attachments.size(); ++i) {

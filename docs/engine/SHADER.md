@@ -49,7 +49,7 @@ If an authored Material parameter or texture key no longer exists in reflection,
 
 Built-in and custom programs are certified by the same checks.
 
-Custom `engine-2d` fragment shaders must contain exactly one `void main()`, counting copies in comments and `#if` branches, and not made by a macro. They must not mention `s_videoAlpha`, and must leave sampler stage 15 free. The compiler rewrites `main()` to apply the renderer's video alpha mask, and otherwise reports "no safe, unique main() to wrap".
+Custom `engine-2d` fragment shaders must contain exactly one `void main()`, counting copies in comments and `#if` branches, and not made by a macro. They must not mention `s_videoAlpha`, and must leave sampler stages 13–15 free. Those belong to the renderer: 13 for video alpha, 14 for the Visual Mask (`s_visualMask`) and 15 for deformation weights (`s_deformWeights`, not used yet). The compiler rewrites `main()` to apply the renderer's video alpha mask, and otherwise reports "no safe, unique main() to wrap".
 
 ## Source compilation
 
@@ -136,9 +136,9 @@ and scalar intensity; spot/shadow packs inner and outer cone cosines and the sha
 Shadow matrices map world positions into normalized texture coordinates; the shadow parameters
 pack bias, normal bias, inverse resolution and active mask. Three separate point/clamp shadow
 samplers at stages 12–14 avoid dynamic sampler indexing. Texture stages 0–4 are the fixed
-base-color, metallic-roughness, normal, occlusion and emissive slots; custom samplers use 5–11
+base-color, metallic-roughness, normal, occlusion and emissive slots; custom samplers use 5–10
 except for the MToon preset's shade, shading-shift, matcap, rim, outline-width and UV-mask
-samplers at 5–10. The Material contract registry defines their authoritative names and semantics.
+samplers at 5–10. Stage 11 is the renderer-owned Visual Mask, `s_visualMask`. The Material contract registry defines their authoritative names and semantics.
 Stage 15 is renderer-owned for the vertex-stage `s_skinMatrices` RGBA32F point/clamp atlas.
 `u_skinParams.xyz` specifies the texel-centered palette row, inverse atlas width (1/768),
 and whether skinning is active. This reservation is independent of 2D video alpha.

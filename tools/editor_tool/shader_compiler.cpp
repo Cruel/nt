@@ -129,7 +129,7 @@ vec4 v_color0     : COLOR0;
     static const std::regex early_return{R"(\breturn\s*;)"};
     const auto covered = std::regex_replace(body, early_return, "{ " + mask + " return; }");
     std::string wrapped = original.substr(0, begin);
-    wrapped += "\n// Renderer-owned optional WebP alpha mask.\nSAMPLER2D(s_videoAlpha, 15);\n";
+    wrapped += "\n// Renderer-owned optional WebP alpha mask.\nSAMPLER2D(s_videoAlpha, 13);\n";
     wrapped += original.substr(begin, brace + 1 - begin);
     wrapped += covered;
     wrapped += "\n" + mask + "\n";
@@ -509,10 +509,14 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
             continue;
         }
         if (input.kind == ShaderReflectedInputKind::SampledImage) {
-            if (role.id == "engine-3d" &&
-                (input.register_index > 15 ||
-                 (input.register_index == 15 &&
-                  (input.name != "s_skinMatrices" || stage != ShaderStage::Vertex)))) {
+            if (input.register_index > 15) {
+                add_contract_diagnostic(diagnostics, stage, source_path,
+                                        "Sampler '" + input.name +
+                                            "' exceeds the portable limit of 16 sampler stages.");
+                valid = false;
+            }
+            if (role.id == "engine-3d" && input.register_index == 15 &&
+                (input.name != "s_skinMatrices" || stage != ShaderStage::Vertex)) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
                                         "Engine3D stage 15 is reserved for vertex skin matrices.");
                 valid = false;
@@ -2075,7 +2079,7 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
 #else
     identity_input << "shaderc=unavailable\n";
 #endif
-    identity_input << "video-alpha-wrapper=engine-2d-v1:" << wrap_video_alpha << '\n';
+    identity_input << "video-alpha-wrapper=engine-2d-stage-13:" << wrap_video_alpha << '\n';
     identity_input << "interface=" << request.interface_contract << '\n';
     identity_input << "interface_fingerprint=" << request.interface_fingerprint << '\n';
     identity_input << "varying=" << effective_varying.identity << '\n'
@@ -2278,15 +2282,6 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                     // authorable Material interface or exposed reflection.
                     std::erase_if(reflected->inputs,
                                   [](const auto& input) { return input.name == "s_videoAlpha"; });
-                }
-                if (wrap_video_alpha &&
-                    std::ranges::any_of(reflected->inputs, [](const auto& input) {
-                        return input.kind == ShaderReflectedInputKind::SampledImage &&
-                               input.register_index == 15;
-                    })) {
-                    add_contract_diagnostic(result.diagnostics, stage.stage, stage.source.path,
-                                            "Sampler stage 15 is reserved for video alpha.");
-                    return false;
                 }
                 if (preset_contract != nullptr && role_contract != nullptr &&
                     !validate_reflected_contract(*preset_contract, *role_contract, stage.stage,

@@ -43,6 +43,36 @@
             "addressPolicy": ["clamp", "repeat"],
             "filterPolicy": ["inherit", "nearest", "linear"],
             "observation": "rgba-color"
+          },
+          {
+            "name": "s_videoAlpha",
+            "semantic": "engine.video_alpha",
+            "physicalType": "texture2d",
+            "stage": 13,
+            "sourceOwnership": "renderer",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["linear"],
+            "observation": "color"
+          },
+          {
+            "name": "s_visualMask",
+            "semantic": "engine.visual_mask",
+            "physicalType": "texture2d",
+            "stage": 14,
+            "sourceOwnership": "renderer",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["linear"],
+            "observation": "color"
+          },
+          {
+            "name": "s_deformWeights",
+            "semantic": "engine.deform_weights",
+            "physicalType": "texture2d",
+            "stage": 15,
+            "sourceOwnership": "renderer",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["nearest"],
+            "observation": "color"
           }
         ]
       },
@@ -495,6 +525,13 @@
             "stage": "fragment"
           },
           {
+            "name": "u_visualMask",
+            "physicalType": "vec4",
+            "semantic": "engine.world3d.visualMask",
+            "arraySize": 5,
+            "stage": "fragment"
+          },
+          {
             "name": "u_cameraWorldPos",
             "physicalType": "vec4",
             "semantic": "engine.world3d.cameraWorldPos",
@@ -793,6 +830,16 @@
             "observation": "linear-data"
           },
           {
+            "name": "s_visualMask",
+            "semantic": "engine.visual_mask",
+            "physicalType": "texture2d",
+            "stage": 11,
+            "sourceOwnership": "renderer",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["linear"],
+            "observation": "color"
+          },
+          {
             "name": "s_shadowMap0",
             "semantic": "engine.shadowMap0",
             "physicalType": "texture2d",
@@ -871,7 +918,12 @@
         "standardUniforms": {}
       },
       "capabilities": {
-        "samplers": { "s_texColor": "required" }
+        "samplers": {
+          "s_texColor": "required",
+          "s_videoAlpha": "disabled",
+          "s_visualMask": "disabled",
+          "s_deformWeights": "disabled"
+        }
       },
       "defaultParameters": {},
       "preview": {
@@ -1407,6 +1459,7 @@
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
           "u_colorGrade": "optional",
+          "u_visualMask": "optional",
           "u_cameraWorldPos": "disabled",
           "u_hemiSky": "disabled",
           "u_hemiGround": "disabled",
@@ -1428,6 +1481,7 @@
           "s_normal": "disabled",
           "s_occlusion": "disabled",
           "s_emissive": "optional",
+          "s_visualMask": "optional",
           "s_shadowMap0": "disabled",
           "s_shadowMap1": "disabled",
           "s_shadowMap2": "disabled",
@@ -1481,6 +1535,7 @@
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
           "u_colorGrade": "optional",
+          "u_visualMask": "optional",
           "u_cameraWorldPos": "optional",
           "u_hemiSky": "optional",
           "u_hemiGround": "optional",
@@ -1502,6 +1557,7 @@
           "s_normal": "optional",
           "s_occlusion": "optional",
           "s_emissive": "optional",
+          "s_visualMask": "optional",
           "s_shadowMap0": "optional",
           "s_shadowMap1": "optional",
           "s_shadowMap2": "optional",
@@ -1564,6 +1620,7 @@
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
           "u_colorGrade": "optional",
+          "u_visualMask": "optional",
           "u_cameraWorldPos": "optional",
           "u_hemiSky": "optional",
           "u_hemiGround": "optional",
@@ -1585,6 +1642,7 @@
           "s_normal": "disabled",
           "s_occlusion": "disabled",
           "s_emissive": "optional",
+          "s_visualMask": "optional",
           "s_shadowMap0": "optional",
           "s_shadowMap1": "optional",
           "s_shadowMap2": "optional",
@@ -1674,6 +1732,7 @@
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
           "u_colorGrade": "optional",
+          "u_visualMask": "optional",
           "u_cameraWorldPos": "optional",
           "u_hemiSky": "optional",
           "u_hemiGround": "optional",
@@ -1695,6 +1754,7 @@
           "s_normal": "optional",
           "s_occlusion": "disabled",
           "s_emissive": "optional",
+          "s_visualMask": "optional",
           "s_shadowMap0": "optional",
           "s_shadowMap1": "optional",
           "s_shadowMap2": "optional",

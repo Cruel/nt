@@ -5,7 +5,10 @@ import {
   gridMeshViolation,
   blendModeViolation,
   canvasBoundsViolations,
+  maximumLocalEdge,
   stageBlendModes,
+  visualMaskRules,
+  visualMaskViolation,
 } from './stage-node-attachments';
 import { z } from 'zod';
 import { nativeOperation } from './native-schema-operations';
@@ -155,13 +158,31 @@ const lightShadow = {
   shadowBias: nonnegative.optional(),
   shadowNormalBias: nonnegative.optional(),
 };
-export const spatialCompositingSchema = z
-  .object({
-    blendMode: z.enum(stageBlendModes).optional(),
-    clip: rect.optional(),
-    colorMatrix: z.array(finite).length(20).optional(),
-  })
-  .strict();
+const maskEdge = finite.min(-maximumLocalEdge).max(maximumLocalEdge);
+const maskScale = positive.max(maximumLocalEdge);
+export const compositingSchemaFor = <T extends z.ZodType>(asset: T) =>
+  z
+    .object({
+      blendMode: z.enum(stageBlendModes).optional(),
+      clip: rect.optional(),
+      colorMatrix: z.array(finite).length(20).optional(),
+      mask: z
+        .object({
+          image: asset,
+          channel: z.enum(visualMaskRules.channels).optional(),
+          coordinates: z.enum(visualMaskRules.coordinates).optional(),
+          offset: z.tuple([maskEdge, maskEdge]).optional(),
+          scale: z.tuple([maskScale, maskScale]).optional(),
+          rotation: finite.optional(),
+          invert: z.boolean().optional(),
+          coverage: z.enum(visualMaskRules.coverage).optional(),
+          cutoff: finite.min(0).max(1).optional(),
+          feather: finite.min(0).max(1).optional(),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict();
 
 export const spatialLightSchema = nativeOperation(
   'spatial.light-bounds',
@@ -796,7 +817,7 @@ const nodeFields = z
     mesh: mesh.optional(),
     model: modelAttachmentSchema.optional(),
     light: spatialLightSchema.optional(),
-    compositing: spatialCompositingSchema.optional(),
+    compositing: compositingSchemaFor(assetRefSchema).optional(),
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
     inputRegions: z.array(stageNamedInputRegionSchema).max(128).optional(),
@@ -950,6 +971,13 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
               code: 'custom',
               path: [...nodePath, 'compositing', 'blendMode'],
               message: 'Blend Mode on a Mesh requires a transparent Mesh.',
+            });
+          const maskViolation = visualMaskViolation(node);
+          if (maskViolation)
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, ...maskViolation.path],
+              message: maskViolation.message,
             });
           for (const violation of canvasBoundsViolations(value.space, node))
             ctx.addIssue({

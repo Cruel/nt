@@ -355,7 +355,7 @@ jsoncons::json shader_material_manifest()
         "sprite-shader":{
           "display_name":"Sprite",
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de",
+          "interface_fingerprint":"sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c",
           "roles":["engine-2d","postprocess"],
           "role_bindings":{},
           "stages":{

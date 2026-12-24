@@ -100,6 +100,19 @@ void bind_stage_surface(Command& command, const std::optional<core::StageSurface
     command.uv = core::reflect_surface_uv(*source, command.uv);
 }
 
+[[nodiscard]] core::Result<void, core::Diagnostics>
+prepare_visual_masks(RealizedStageOutput& output, const core::MountedStage& stage,
+                     SpriteResourceResolver& resources);
+// `bounds` is the Node-local base rectangle and `fit` the part of it that the artwork covers.
+[[nodiscard]] VisualMaskDraw canvas_visual_mask(const RealizedStageOutput& output,
+                                                core::StageOccurrenceId node,
+                                                const core::VisualMask& mask, Rect bounds,
+                                                Rect fit = {0, 0, 1, 1});
+[[nodiscard]] VisualMaskDraw world_visual_mask(const RealizedStageOutput& output,
+                                               core::StageOccurrenceId node,
+                                               const core::VisualMask& mask,
+                                               const core::WorldPrimitive& shape);
+
 const assets::TextureAsset* displayed_texture(const StageSpriteResource& sprite);
 Color multiply_color(Color a, Color b);
 void apply_controller_material_parameters(

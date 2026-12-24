@@ -626,7 +626,34 @@
       "saturation": "⟦Saturation⟧",
       "hue": "⟦Hue⟧",
       "tint": "⟦Tint⟧",
-      "matrix": "⟦Color Matrix⟧"
+      "matrix": "⟦Color Matrix⟧",
+      "mask": {
+        "title": "⟦Visual Mask⟧",
+        "image": "⟦Mask Image⟧",
+        "none": "⟦No Mask⟧",
+        "remove": "⟦Remove Visual Mask⟧",
+        "channel": "⟦Channel⟧",
+        "coordinates": "⟦Coordinates⟧",
+        "coverage": "⟦Coverage⟧",
+        "offset": "⟦Mask Offset⟧",
+        "scale": "⟦Mask Scale⟧",
+        "rotation": "⟦Mask Rotation⟧",
+        "invert": "⟦Invert⟧",
+        "cutoff": "⟦Cutoff⟧",
+        "feather": "⟦Feather⟧",
+        "requiresTransparentMesh": "⟦A mask needs a transparent Mesh.⟧",
+        "requiresBounds": "⟦Node coordinates need Flatten bounds on this group.⟧",
+        "options": {
+          "r": "⟦Red⟧",
+          "g": "⟦Green⟧",
+          "b": "⟦Blue⟧",
+          "a": "⟦Alpha⟧",
+          "artwork": "⟦Artwork⟧",
+          "local": "⟦Node⟧",
+          "continuous": "⟦Continuous⟧",
+          "threshold": "⟦Threshold⟧"
+        }
+      }
     },
     "canvasLayout": {
       "layout": "⟦Layout⟧",

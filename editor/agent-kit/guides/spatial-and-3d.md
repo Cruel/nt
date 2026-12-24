@@ -64,6 +64,11 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
 - `compositing.colorMatrix` (same targets) is 20 numbers: rows R, G, B, A over `(r, g, b, a, 1)`.
   It cannot grade a Material with a custom fragment shader; put that Node in a `flatten` parent and
   grade the parent.
+- `compositing.mask: {image: mask-asset, channel: r}` (same targets) hides artwork with one image
+  channel (`a` by default). Optional: `coordinates: artwork|local`, `offset`, `scale`, `rotation`,
+  `invert`, and `coverage: threshold` with `cutoff` and `feather`. `invert: true` with an offset and a
+  small scale cuts a hole. Like `colorMatrix`, it cannot target a custom fragment shader. A Mesh needs
+  `transparent: true` or `alphaMode: blend`; `local` on a `flatten` Node needs `flattenBounds`.
 - `compositing.clip: {x, y, width, height}` (`canvas-2d`) cuts the Node's descendants, not the Node or
   its Input Regions. It works on an empty container. If the clip can rotate, also set
   `flatten: true` and `flattenBounds`, or validation at load fails.

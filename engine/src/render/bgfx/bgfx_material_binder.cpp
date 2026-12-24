@@ -247,6 +247,7 @@ std::array<float, 24> pack_color_grade(const std::optional<core::ColorMatrix>& m
                                        bool premultiplied_source) noexcept
 {
     std::array<float, 24> result{};
+    result[23] = premultiplied_source ? 1.f : 0.f;
     if (!matrix)
         return result;
     for (std::size_t row = 0; row < 4; ++row) {
@@ -257,7 +258,42 @@ std::array<float, 24> pack_color_grade(const std::optional<core::ColorMatrix>& m
     result[20] = 1;
     result[21] = keep_alpha ? 1.f : 0.f;
     result[22] = opacity;
-    result[23] = premultiplied_source ? 1.f : 0.f;
+    return result;
+}
+
+std::array<float, 20> pack_visual_mask(const std::optional<VisualMaskDraw>& mask, Rect uv,
+                                       const core::Mat4* world) noexcept
+{
+    std::array<float, 20> result{};
+    if (!mask)
+        return result;
+    const std::array rows{&mask->u, &mask->v};
+    const float width = uv.width != 0 ? uv.width : 1, height = uv.height != 0 ? uv.height : 1;
+    const auto inverse = mask->from_position && world ? core::inverse_affine(*world) : std::nullopt;
+    for (std::size_t row = 0; row < rows.size(); ++row) {
+        const auto [a, b, d] = *rows[row];
+        auto* out = result.data() + row * 4;
+        if (!mask->from_position) {
+            out[0] = a / width;
+            out[1] = b / height;
+            out[3] = d - out[0] * uv.x - out[1] * uv.y;
+        } else if (inverse) {
+            for (std::size_t column = 0; column < 4; ++column)
+                out[column] = a * (*inverse)[column * 4] + b * (*inverse)[column * 4 + 1];
+            out[3] += d;
+        } else {
+            out[0] = a;
+            out[1] = b;
+            out[3] = d;
+        }
+    }
+    result[8 + static_cast<std::size_t>(mask->channel)] = 1;
+    result[12] = 1;
+    result[13] = mask->invert ? 1.f : 0.f;
+    result[14] = mask->coverage == stage_node_registry::VisualMaskCoverage::threshold ? 1.f : 0.f;
+    result[15] = mask->from_position ? 1.f : 0.f;
+    result[16] = mask->cutoff;
+    result[17] = mask->feather;
     return result;
 }
 
@@ -268,8 +304,9 @@ static std::array<float, 24> pack_world_color_grade(const WorldMeshCommand& comm
                             command.transparent ? command.color.a : 1.f, false);
 }
 
-bool material_accepts_color_matrix(const ShaderMaterialProject& project, const MaterialId& material,
-                                   std::string_view variant, bool world)
+bool material_accepts_fragment_effects(const ShaderMaterialProject& project,
+                                       const MaterialId& material, std::string_view variant,
+                                       bool world)
 {
     const auto resolved = resolve_material_shader_program(project, material, variant);
     if (!resolved.program)
@@ -292,6 +329,9 @@ Engine3DMaterialInputs pack_world_material_inputs(const WorldMeshBatch& batch,
     result.world_transform = command.world;
     result.mtoon_view = batch.camera.view;
     result.color_grade = pack_world_color_grade(command);
+    result.visual_mask = pack_visual_mask(command.visual_mask, command.uv, &command.world);
+    if (command.visual_mask)
+        result.visual_mask_texture = {command.visual_mask->texture.handle};
     result.mtoon_elapsed_seconds = batch.mtoon_time(command);
     if (command.model) {
         result.skin_params = command.model->skin_params;
@@ -615,6 +655,14 @@ bool BgfxMaterialBinder::bind_unmaterialed_world_mesh(const WorldMeshCommand& co
     const auto rotation = uniform_handle("u_uvRotation");
     const auto alpha = uniform_handle("u_alphaParams");
     const auto grade = uniform_handle("u_colorGrade", bgfx::UniformType::Vec4, 6);
+    const auto mask_uniform = uniform_handle("u_visualMask", bgfx::UniformType::Vec4, 5);
+    const auto mask_sampler = sampler_handle("s_visualMask");
+    const auto mask_texture = command.visual_mask
+                                  ? bgfx::TextureHandle{command.visual_mask->texture.handle}
+                                  : m_neutral_draw_texture;
+    if (!bgfx::isValid(mask_uniform) || !bgfx::isValid(mask_sampler) ||
+        !bgfx::isValid(mask_texture))
+        return false;
     const auto base_sampler = sampler_handle("s_baseColor");
     const auto emissive_sampler = sampler_handle("s_emissive");
     if (!bgfx::isValid(texture) || !bgfx::isValid(m_neutral_draw_texture) ||
@@ -638,6 +686,10 @@ bool BgfxMaterialBinder::bind_unmaterialed_world_mesh(const WorldMeshCommand& co
     bgfx::setUniform(alpha, alpha_mode);
     const auto grading = pack_world_color_grade(command);
     bgfx::setUniform(grade, grading.data(), 6);
+    const auto masking = pack_visual_mask(command.visual_mask, command.uv, &command.world);
+    bgfx::setUniform(mask_uniform, masking.data(), 5);
+    bgfx::setTexture(world_visual_mask_stage, mask_sampler, mask_texture,
+                     bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
     bgfx::setTexture(0, base_sampler, texture, bgfx_sampler_flags(command.texture_sampler));
     bgfx::setTexture(4, emissive_sampler, m_neutral_draw_texture,
                      bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
@@ -689,7 +741,7 @@ bool BgfxMaterialBinder::bind_model_pbr(const WorldMeshCommand& command,
         !bind("u_baseColorFactor", base) || !bind("u_pbrParams", factors) ||
         !bind("u_emissiveFactor", emissive) || !bind("u_uvTransform", part.uv_transform) ||
         !bind("u_uvRotation", rotation) || !bind("u_alphaParams", alpha) ||
-        !bind("u_colorGrade", world.color_grade) ||
+        !bind("u_colorGrade", world.color_grade) || !bind("u_visualMask", world.visual_mask) ||
         !bind("u_cameraWorldPos", world.camera_world_pos) || !bind("u_hemiSky", world.hemi_sky) ||
         !bind("u_hemiGround", world.hemi_ground) || !bind("u_lightPosType", world.light_pos_type) ||
         !bind("u_lightDirRange", world.light_dir_range) ||
@@ -755,6 +807,11 @@ bool BgfxMaterialBinder::bind_model_pbr(const WorldMeshCommand& command,
         // Use the immutable typed texture's slot-specific sampler flags.
         bgfx::setTexture(stage, sampler, texture);
     }
+    const auto mask_sampler = sampler_handle("s_visualMask");
+    if (!bgfx::isValid(mask_sampler))
+        return false;
+    bgfx::setTexture(world_visual_mask_stage, mask_sampler, white,
+                     bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
     constexpr std::array<std::string_view, 3> shadows{"s_shadowMap0", "s_shadowMap1",
                                                       "s_shadowMap2"};
     for (std::uint8_t index = 0; index < shadows.size(); ++index) {
@@ -865,13 +922,13 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
         for (const auto& sampler : resolution.samplers) {
             const auto* slot = find_contract_sampler(inputs.role, sampler.name);
             if (sampler.stage > 15 || used_stages[sampler.stage] || sampler.binding ||
-                (slot ? sampler.stage != slot->stage : sampler.stage < 5 || sampler.stage > 11))
+                (slot ? sampler.stage != slot->stage : sampler.stage < 5 || sampler.stage > 10))
                 return reject("invalid Engine3D sampler '" + sampler.name + "'");
             used_stages[sampler.stage] = true;
         }
         for (const auto& surface : inputs.surface_samplers) {
             const auto* slot = find_contract_sampler(inputs.role, surface.name);
-            if (!slot || slot->source_ownership != "renderer" ||
+            if (!slot || !slot->semantic.starts_with("engine.shadowMap") ||
                 std::ranges::count_if(inputs.surface_samplers, [&](const auto& other) {
                     return surface.name == other.name;
                 }) != 1)
@@ -899,7 +956,8 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                                 assignment->inherit_filter)) ||
                 std::ranges::any_of(inputs.occurrence_texture_overrides,
                                     [&](const auto& entry) { return entry.name == slot.name; }))
-                return reject("Engine3D shadow sampler cannot be overridden");
+                return reject("Engine3D renderer sampler '" + std::string(slot.name) +
+                              "' cannot be overridden");
         }
         const auto bind_renderer = [&](std::string_view name, std::span<const float> value) {
             const auto slot = std::ranges::find_if(
@@ -935,6 +993,7 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             !bind_renderer("u_uvRotation", world.uv_rotation) ||
             !bind_renderer("u_alphaParams", alpha) ||
             !bind_renderer("u_colorGrade", world.color_grade) ||
+            !bind_renderer("u_visualMask", world.visual_mask) ||
             !bind_renderer("u_cameraWorldPos", world.camera_world_pos) ||
             !bind_renderer("u_hemiSky", world.hemi_sky) ||
             !bind_renderer("u_hemiGround", world.hemi_ground) ||
@@ -1029,7 +1088,7 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
         if (engine_3d) {
             const auto* slot = find_contract_sampler(inputs.role, sampler.name);
             if (slot && slot->source_ownership == "renderer") {
-                if (slot->name == "s_skinMatrices") {
+                if (slot->semantic == "engine.skinMatrices") {
                     const auto& world = *inputs.engine_3d;
                     const auto texture = bgfx::isValid(world.skin_texture) ? world.skin_texture
                                                                            : m_neutral_draw_texture;
@@ -1039,8 +1098,23 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                         return {};
                     continue;
                 }
-                const auto shadow_index = static_cast<std::size_t>(slot->stage - 12);
                 const auto& world = *inputs.engine_3d;
+                if (slot->semantic == "engine.visual_mask") {
+                    const bool masked = world.visual_mask[12] > 0.5f;
+                    if ((masked && !bgfx::isValid(world.visual_mask_texture)) ||
+                        !bind_texture(slot->stage, sampler.name,
+                                      masked ? world.visual_mask_texture : m_neutral_draw_texture,
+                                      bgfx_sampler_flags(MaterialTextureSampler::ClampLinear)))
+                        return {};
+                    continue;
+                }
+                constexpr std::array<std::string_view, 3> shadow_semantics{
+                    "engine.shadowMap0", "engine.shadowMap1", "engine.shadowMap2"};
+                const auto shadow = std::ranges::find(shadow_semantics, slot->semantic);
+                if (shadow == shadow_semantics.end())
+                    return {};
+                const auto shadow_index =
+                    static_cast<std::size_t>(shadow - shadow_semantics.begin());
                 const bool active = static_cast<float>(shadow_index) < world.hemi_ground[3] &&
                                     world.shadow_params[shadow_index * 4 + 3] > 0.5f;
                 if (active && surface == inputs.surface_samplers.end()) {

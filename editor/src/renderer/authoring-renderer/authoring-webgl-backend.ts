@@ -371,10 +371,9 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
         (sampler) => sampler.sourceOwnership === 'renderer',
       ) ?? [];
     const rendererSamplerNames = new Set(rendererSamplers.map((sampler) => sampler.name));
-    let textureUnit = rendererSamplers.reduce(
-      (next, sampler) => Math.max(next, sampler.stage + 1),
-      0,
-    );
+    // Reserved stages can sit at the top of the 16-unit range, so fill the gaps between them.
+    const reservedUnits = new Set(rendererSamplers.map((sampler) => sampler.stage));
+    let textureUnit = 0;
     for (const rendererSampler of rendererSamplers) {
       const textureResource = draw.rendererTextures?.[rendererSampler.name];
       if (!textureResource) continue;
@@ -412,6 +411,7 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
         policy?.colorSpace === 'srgb',
       );
       if (!texture) continue;
+      while (reservedUnits.has(textureUnit)) textureUnit += 1;
       gl.activeTexture(gl.TEXTURE0 + textureUnit);
       gl.bindTexture(gl.TEXTURE_2D, texture);
       const sampler = gl.getUniformLocation(program, name);

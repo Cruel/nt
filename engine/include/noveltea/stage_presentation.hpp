@@ -103,6 +103,8 @@ struct RealizedStageOutput {
     RenderSurfaceLease surface = nullptr;
     // Producers that come before this output. Transition samples rebind from these.
     StageSurfaceLeases stage_surfaces = {};
+    // Resident mask images of every masked Node, including hidden ones.
+    std::map<core::StageOccurrenceId, PreparedSpriteVisual> visual_masks = {};
     bool input_transforms_sampled = false;
     struct MotionSample {
         std::optional<core::AnimationMotionId> motion;

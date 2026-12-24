@@ -111,8 +111,13 @@ always use `normal`.
   pixels, rounded to the nearest edge. bgfx scissors are top-left on every backend: do not flip again.
 - Canvas grading uses separate programs (`graded_quad`, `graded_world_mesh`), so ordinary draws pay
   nothing. Engine3D fragments grade in their shared output through `u_colorGrade`.
-- A color matrix on a program with a custom fragment fails with `stage.color_matrix_custom_fragment`
-  before anything is drawn.
+- A Visual Mask on Canvas uses `masked_quad`, which also grades. Unlit World draws use
+  `masked_world_mesh`. Engine3D fragments test `u_visualMask` first, so unmasked draws never fetch.
+- `pack_visual_mask()` maps the UVs the vertices carry, after surface orientation, to mask UVs. Local
+  World masks use the position instead.
+- A color matrix or mask on a program with a custom fragment fails with
+  `stage.color_matrix_custom_fragment` or `stage.visual_mask_custom_fragment` before anything is drawn.
+  A mask without a resident image fails with `stage.visual_mask_missing`.
 
 ## Surfaces and views
 

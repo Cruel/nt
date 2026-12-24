@@ -626,7 +626,34 @@
       "saturation": "Saturação",
       "hue": "Matiz",
       "tint": "Tonalidade",
-      "matrix": "Matriz de cor"
+      "matrix": "Matriz de cor",
+      "mask": {
+        "title": "Máscara visual",
+        "image": "Imagem da máscara",
+        "none": "Sem máscara",
+        "remove": "Remover máscara visual",
+        "channel": "Canal",
+        "coordinates": "Coordenadas",
+        "coverage": "Cobertura",
+        "offset": "Deslocamento da máscara",
+        "scale": "Escala da máscara",
+        "rotation": "Rotação da máscara",
+        "invert": "Inverter",
+        "cutoff": "Corte",
+        "feather": "Suavização",
+        "requiresTransparentMesh": "Uma máscara exige uma malha transparente.",
+        "requiresBounds": "Coordenadas do nó exigem limites de achatamento neste grupo.",
+        "options": {
+          "r": "Vermelho",
+          "g": "Verde",
+          "b": "Azul",
+          "a": "Alfa",
+          "artwork": "Arte",
+          "local": "Nó",
+          "continuous": "Contínua",
+          "threshold": "Limiar"
+        }
+      }
     },
     "canvasLayout": {
       "layout": "Layout",

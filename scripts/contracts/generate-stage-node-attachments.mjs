@@ -26,6 +26,17 @@ if (!blendModes) throw new Error('Missing compositing Blend Mode contract');
 const compositing = attachments.find((r) => r.id === 'compositing');
 if (!(compositing.maximumLocalEdge > 0) || !compositing.childClip?.spaces.length)
   throw new Error('Invalid compositing clip contract');
+const { visualMask } = compositing;
+for (const [values, fallback] of [
+  ['channels', 'defaultChannel'],
+  ['coordinates', 'defaultCoordinates'],
+  ['coverage', 'defaultCoverage'],
+])
+  if (!visualMask?.[values]?.includes(visualMask[fallback]))
+    throw new Error('Invalid Visual Mask contract: ' + values);
+const maskEnum = (name, table, values, fallback) => `enum class ${name} : std::uint8_t { ${values.join(', ')} };
+inline constexpr std::array<std::string_view, ${values.length}> ${table}{{${values.map((v) => `"${v}"`).join(', ')}}};
+inline constexpr ${name} default_${table} = ${name}::${fallback};`;
 for (const mode of [blendModes.default, ...blendModes.requiresTransparentMesh])
   if (!blendModes.values.includes(mode)) throw new Error('Unknown Blend Mode: ' + mode);
 const gridFits = ({ columns, rows }) =>
@@ -102,6 +113,10 @@ inline constexpr BlendMode default_blend_mode = BlendMode::${blendModes.default}
 inline constexpr float maximum_local_edge = ${compositing.maximumLocalEdge}.0f;
 inline constexpr bool canvas_allows_child_clip = ${compositing.childClip.spaces.includes('canvas-2d')};
 inline constexpr bool world_allows_child_clip = ${compositing.childClip.spaces.includes('world-3d')};
+${maskEnum('VisualMaskChannel', 'visual_mask_channel', visualMask.channels, visualMask.defaultChannel)}
+${maskEnum('VisualMaskCoordinates', 'visual_mask_coordinates', visualMask.coordinates, visualMask.defaultCoordinates)}
+${maskEnum('VisualMaskCoverage', 'visual_mask_coverage', visualMask.coverage, visualMask.defaultCoverage)}
+inline constexpr bool visual_mask_requires_transparent_mesh = ${Boolean(visualMask.requiresTransparentMesh)};
 inline constexpr bool blend_mode_requires_transparent_mesh(BlendMode mode) noexcept
 {
     return blend_modes[static_cast<unsigned>(mode)].requires_transparent_mesh;

@@ -211,6 +211,35 @@ describe('Stage Node attachment registry', () => {
     expect(parse({ visualColor: '#ffffff', compositing: { blendMode: 'overlay' } })).toBe(false);
   });
 
+  it('admits Visual Masks on transparent drawables and bounded local-space groups', () => {
+    const parse = (node: object, space = 'canvas-2d') =>
+      stageDataSchema.safeParse({ kind: 'stage', space, nodes: [{ id: 'node', ...node }] }).success;
+    const mask = { image: { $ref: { collection: 'assets', id: 'mask' } } };
+    const local = { mask: { ...mask, coordinates: 'local' } };
+    const bounds = { x: 0, y: 0, width: 10, height: 10 };
+    expect(parse({ visualColor: '#ffffff', compositing: { mask } })).toBe(true);
+    expect(parse({ visualColor: '#ffffff', compositing: { mask } }, 'world-3d')).toBe(true);
+    expect(parse({ compositing: { mask } })).toBe(false);
+    expect(parse({ compositing: { mask, clip: bounds } })).toBe(false);
+    expect(parse({ mesh: { primitive: 'plane' }, compositing: { mask } }, 'world-3d')).toBe(false);
+    expect(
+      parse({ mesh: { primitive: 'plane', transparent: true }, compositing: { mask } }, 'world-3d'),
+    ).toBe(true);
+    expect(parse({ flatten: true, compositing: { mask } })).toBe(true);
+    expect(parse({ flatten: true, compositing: local })).toBe(false);
+    expect(parse({ flatten: true, flattenBounds: bounds, compositing: local })).toBe(true);
+    for (const invalid of [
+      { channel: 'x' },
+      { scale: [0, 1] },
+      { cutoff: 2 },
+      { feather: -1 },
+      { rows: [] },
+    ])
+      expect(
+        parse({ visualColor: '#ffffff', compositing: { mask: { ...mask, ...invalid } } }),
+      ).toBe(false);
+  });
+
   it('admits clip-only Compositing on Canvas containers and bounds local rectangles', () => {
     const parse = (node: object, space = 'canvas-2d') =>
       stageDataSchema.safeParse({ kind: 'stage', space, nodes: [{ id: 'node', ...node }] }).success;

@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
 import { Button } from '@/components/ui/button';
 import {
@@ -11,12 +12,14 @@ import {
 } from '../../../../shared/project-schema/stage-node-attachments';
 import { StageColorMatrixField } from './StageColorMatrixField';
 import { StageRectFields } from './StageRectFields';
+import { StageVisualMaskField } from './StageVisualMaskField';
 
 type CompositingData = NonNullable<StageNodeData['compositing']>;
 
 export interface StageCompositingInspectorProps {
   node: StageNodeData;
   space: string | undefined;
+  project: AuthoringProject | null | undefined;
   compositing: CompositingData;
   disabled: boolean;
   onCommit: (next: CompositingData) => Promise<boolean>;
@@ -25,6 +28,7 @@ export interface StageCompositingInspectorProps {
 export function StageCompositingInspector({
   node,
   space,
+  project,
   compositing,
   disabled,
   onCommit,
@@ -69,14 +73,26 @@ export function StageCompositingInspector({
           {t('stageInspector.compositing.requiresTarget')}
         </p>
       ) : (
-        <StageColorMatrixField
-          value={compositing.colorMatrix}
-          disabled={outputDisabled}
-          onCommit={(colorMatrix) => {
-            const { colorMatrix: _old, ...rest } = compositing;
-            return onCommit(colorMatrix ? { ...rest, colorMatrix } : rest);
-          }}
-        />
+        <>
+          <StageColorMatrixField
+            value={compositing.colorMatrix}
+            disabled={outputDisabled}
+            onCommit={(colorMatrix) => {
+              const { colorMatrix: _old, ...rest } = compositing;
+              return onCommit(colorMatrix ? { ...rest, colorMatrix } : rest);
+            }}
+          />
+          <StageVisualMaskField
+            node={node}
+            project={project}
+            value={compositing.mask}
+            disabled={outputDisabled}
+            onCommit={(mask) => {
+              const { mask: _old, ...rest } = compositing;
+              return onCommit(mask ? { ...rest, mask } : rest);
+            }}
+          />
+        </>
       )}
       {childClipAllowed(space) || clip ? (
         <div className="space-y-1">

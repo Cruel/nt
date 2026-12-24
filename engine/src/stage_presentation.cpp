@@ -1861,6 +1861,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             }
         }
         RealizedStageOutput realized{std::move(geometry), {}};
+        if (auto masks = prepare_visual_masks(realized, *stage, m_resources); !masks)
+            return Result::failure(std::move(masks).error());
         if (world) {
             auto prepared = prepare_world(realized, std::move(*world), output, allocate_depth);
             if (!prepared)
@@ -3803,6 +3805,7 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
         command.material = bindings->second.material;
         command.blend_mode = stage_node_registry::default_blend_mode;
         command.color_matrix.reset();
+        command.visual_mask.reset();
         command.material_texture_overrides = bindings->second.texture_bindings;
         command.material_uniform_overrides.clear();
         if (const auto* authored =

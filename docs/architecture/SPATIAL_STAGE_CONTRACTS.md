@@ -140,7 +140,7 @@ Without `flattenBounds`, the group draws in Stage output coordinates, so its ima
 ## Compositing
 
 `compositing` changes how a finished drawable reaches the screen, never its Material. The color matrix
-applies first, then opacity, then the Blend Mode.
+applies first, then the mask, then opacity, then the Blend Mode.
 
 ### Blend Mode
 
@@ -187,8 +187,35 @@ contrast, saturation, hue and tint controls only calculate this matrix; it is al
   a flattened parent instead.
 - The identity matrix does nothing and does not change the Save Contract.
 
-Eligibility and the mode list come from `engine/contracts/stage-node-attachments.json`. Masks, blur
-and deformation are planned in
+### Visual Mask
+
+`mask` hides artwork with one channel of an Image Asset. Only `image` is required.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `channel` | `a` | `r`, `g`, `b` or `a`, read as stored linear data |
+| `coordinates` | `artwork` | `artwork` follows the drawn image's UVs. `local` stays fixed in the Node's space |
+| `offset` | `[0, 0]` | Fractions of the artwork (y down), or Node-local units along the Node's axes |
+| `scale`, `rotation` | `[1, 1]`, `0` | Size against the base rectangle and turn in degrees, both around the mask's center |
+| `invert` | `false` | Swaps shown and hidden |
+| `coverage` | `continuous` | `continuous` uses the value as is. `threshold` compares it with `cutoff` |
+| `cutoff`, `feather` | `0.5`, `0` | Values at or above the cutoff show. A feather is a smoothstep of that full width around it |
+
+- The mask starts exactly on the artwork, or on the Node-local bounds. `sourceUv` and scrolling move the
+  artwork's texture, not the mask.
+- Outside the mask rectangle the value is 0 before `invert`, so an inverted, offset mask cuts a hole and
+  leaves the rest visible.
+- Targets are the Blend Mode targets. A flattened group is masked once, after its children, and needs
+  `flattenBounds` for `local` coordinates (`spatial.visual_mask_requires_bounds`).
+- A masked Mesh must be transparent, or use a Material with `alphaMode: blend`. A masked World draw
+  sorts with the other blended draws.
+- A custom fragment shader cannot be masked, with the same limits as the color matrix
+  (`spatial.visual_mask_custom_fragment`). Mask a flattened parent instead.
+- The image is mandatory: a Stage does not appear until it is loaded, and never unmasked.
+- Direct drawables need no extra surface. Video alpha masks and Input Regions are independent.
+
+Eligibility, the mode list and the mask options come from
+`engine/contracts/stage-node-attachments.json`. Blur and deformation are planned in
 [Compositing and grid deformation](../rendering/plans/COMPOSITING_AND_GRID_DEFORMATION.md).
 
 ## Grid mesh

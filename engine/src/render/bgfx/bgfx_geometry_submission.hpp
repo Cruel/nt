@@ -24,10 +24,18 @@ struct QuadLayerViews {
     [[nodiscard]] bgfx::ViewId for_layer(GameLayer layer) const noexcept;
 };
 
-inline constexpr struct {
+struct EffectRejection {
     const char* code;
     const char* message;
-} color_matrix_custom_fragment{
+};
+inline constexpr EffectRejection visual_mask_custom_fragment{
+    "stage.visual_mask_custom_fragment",
+    "Visual Mask cannot process a custom fragment shader. Flatten the node and mask the group."};
+inline constexpr EffectRejection visual_mask_missing{"stage.visual_mask_missing",
+                                                     "Visual Mask image is not resident"};
+inline constexpr EffectRejection visual_mask_sampler_limit{
+    "stage.visual_mask_sampler_limit", "Visual Mask requires a device with 15 texture samplers"};
+inline constexpr EffectRejection color_matrix_custom_fragment{
     "stage.color_matrix_custom_fragment",
     "Color Matrix cannot process a custom fragment shader. Flatten the node and grade the group."};
 
@@ -80,7 +88,8 @@ public:
     bool submit_world_mesh(std::uint16_t view, const WorldMeshCommand&, const WorldMeshBatch&,
                            bool outline);
     // Automatic grading runs only inside an engine fragment.
-    [[nodiscard]] bool accepts_color_matrix(const MaterialId&, bool world) const;
+    [[nodiscard]] static bool supports_visual_mask() noexcept;
+    [[nodiscard]] bool accepts_fragment_effects(const MaterialId&, bool world) const;
     bool shadow_ready() const noexcept;
     bool submit_shadow_caster(std::uint16_t view, const WorldMeshCommand&);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
@@ -139,6 +148,10 @@ private:
     bool submit_quad(const QuadCommand&, std::uint16_t view, float opacity,
                      std::optional<RasterScissor> clip, bool require_complete, bool explicit_clip,
                      std::optional<StageTextRasterTarget> target);
+    // False when the mask image is not resident; the draw must then be dropped.
+    [[nodiscard]] bool set_visual_mask(const VisualMaskDraw&, Rect uv) const;
+    [[nodiscard]] std::uint16_t effect_quad_program(const QuadCommand&,
+                                                    std::uint16_t ordinary) const noexcept;
     void set_color_grade(const std::optional<core::ColorMatrix>&, bool keep_alpha,
                          bool premultiplied_source) const;
     bool submit_default_quad(const QuadCommand&, std::uint16_t view,
@@ -193,6 +206,10 @@ private:
     uint16_t m_graded_quad_program = UINT16_MAX;
     uint16_t m_graded_world_mesh_program = UINT16_MAX;
     uint16_t m_color_grade_uniform = UINT16_MAX;
+    uint16_t m_masked_quad_program = UINT16_MAX;
+    uint16_t m_masked_world_mesh_program = UINT16_MAX;
+    uint16_t m_visual_mask_uniform = UINT16_MAX;
+    uint16_t m_visual_mask_sampler = UINT16_MAX;
     uint16_t m_hotspot_alpha_program = UINT16_MAX;
     uint16_t m_hotspot_custom_program = UINT16_MAX;
     uint16_t m_checker_texture = UINT16_MAX;

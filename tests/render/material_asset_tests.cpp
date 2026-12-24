@@ -239,7 +239,7 @@ TEST_CASE("Engine2D renderer sampler accepts source-less independent policy")
       "shaders":{
         "fx":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de",
+          "interface_fingerprint":"sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_texColor":{"type":"texture2d","stage":0,"binding":null}},
           "roles":["engine-2d"],
@@ -662,7 +662,7 @@ TEST_CASE("material validation reports refs values and roles")
       "shaders":{
         "soft_noise":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de",
+          "interface_fingerprint":"sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_noise":{"type":"texture2d","stage":3,"binding":null}},
           "roles":["engine-2d"],
@@ -679,7 +679,7 @@ TEST_CASE("material validation reports refs values and roles")
       "shaders":{
         "soft_noise":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de",
+          "interface_fingerprint":"sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_noise":{"type":"texture2d","stage":3,"binding":null}},
           "roles":["engine-2d"],
@@ -902,11 +902,18 @@ TEST_CASE("Material contract registry exposes stable V1 identities and renderer-
 
     const auto* engine_role = noveltea::material_role_contract("engine-2d");
     REQUIRE(engine_role != nullptr);
-    REQUIRE(engine_role->samplers.size() == 1);
+    REQUIRE(engine_role->samplers.size() == 4);
     CHECK(engine_role->samplers[0].name == "s_texColor");
     CHECK(engine_role->samplers[0].semantic == "engine.draw_texture");
     CHECK(engine_role->samplers[0].stage == 0);
     CHECK(engine_role->samplers[0].source_ownership == "renderer");
+    constexpr std::array<std::pair<std::string_view, std::uint8_t>, 3> reserved{
+        {{"s_videoAlpha", 13}, {"s_visualMask", 14}, {"s_deformWeights", 15}}};
+    for (std::size_t i = 0; i < reserved.size(); ++i) {
+        CHECK(engine_role->samplers[i + 1].name == reserved[i].first);
+        CHECK(engine_role->samplers[i + 1].stage == reserved[i].second);
+        CHECK(engine_role->samplers[i + 1].source_ownership == "renderer");
+    }
 
     const auto* active_text_role = noveltea::material_role_contract("active-text");
     REQUIRE(active_text_role != nullptr);
@@ -1015,7 +1022,7 @@ TEST_CASE("packaged shader contract fingerprints must match the runtime registry
         "quad":{
           "display_name":"Quad",
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de",
+          "interface_fingerprint":"sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c",
           "stages":{},
           "uniforms":{},
           "samplers":{},
@@ -1044,7 +1051,7 @@ TEST_CASE("packaged shader contract fingerprints must match the runtime registry
     CHECK(has_code(empty_fingerprint, MaterialDiagnosticCode::MissingRequiredField));
 
     document["shaders"]["quad"]["interface_fingerprint"] =
-        "sha256:0ff3996860a38318d9e2c3f8edc8de25224c2ffdebff41ea87dbd172a35662de";
+        "sha256:94cddf360f2eeff2f3d1f0180db012a07b9cfdaaaf4b2ab36b573ce7be24042c";
     document["shaders"]["quad"]["interface_contract"] = "";
     const auto empty_contract =
         noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(document));

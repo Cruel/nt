@@ -2,6 +2,7 @@
 #include "color_matrix.hpp"
 #include "source_authority.hpp"
 #include "noveltea/core/json_access.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 
 #include <algorithm>
 #include <array>
@@ -259,6 +260,26 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                 if (compositing.contains("colorMatrix") &&
                     authoring::is_identity_color_matrix(compositing.at("colorMatrix")))
                     compositing.erase("colorMatrix");
+                if (compositing.contains("mask")) {
+                    auto& mask = compositing.at("mask");
+                    const auto omit = [&](const char* name, const auto& neutral) {
+                        if (mask.contains(name) && mask.at(name) == Json(neutral))
+                            mask.erase(name);
+                    };
+                    namespace registry = noveltea::stage_node_registry;
+                    omit("channel", registry::visual_mask_channel[static_cast<std::size_t>(
+                                        registry::default_visual_mask_channel)]);
+                    omit("coordinates", registry::visual_mask_coordinates[static_cast<std::size_t>(
+                                            registry::default_visual_mask_coordinates)]);
+                    omit("coverage", registry::visual_mask_coverage[static_cast<std::size_t>(
+                                         registry::default_visual_mask_coverage)]);
+                    omit("offset", Json::parse("[0, 0]"));
+                    omit("scale", Json::parse("[1, 1]"));
+                    omit("rotation", 0);
+                    omit("invert", false);
+                    omit("cutoff", 0.5);
+                    omit("feather", 0);
+                }
                 if (compositing.empty())
                     node.erase("compositing");
             }

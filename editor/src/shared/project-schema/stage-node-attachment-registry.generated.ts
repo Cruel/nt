@@ -259,6 +259,15 @@ export const stageNodeAttachmentRegistry = [
       spaces: ['canvas-2d'],
     },
     maximumLocalEdge: 1048576,
+    visualMask: {
+      channels: ['r', 'g', 'b', 'a'],
+      defaultChannel: 'a',
+      coordinates: ['artwork', 'local'],
+      defaultCoordinates: 'artwork',
+      coverage: ['continuous', 'threshold'],
+      defaultCoverage: 'continuous',
+      requiresTransparentMesh: true,
+    },
     blendModes: {
       default: 'normal',
       values: ['normal', 'add', 'screen', 'multiply'],

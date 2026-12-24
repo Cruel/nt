@@ -44,6 +44,10 @@ const char* system_shader_name(SystemShader shader)
         return "graded_quad";
     case SystemShader::GradedWorldMesh:
         return "graded_world_mesh";
+    case SystemShader::MaskedQuad:
+        return "masked_quad";
+    case SystemShader::MaskedWorldMesh:
+        return "masked_world_mesh";
     case SystemShader::HotspotAlpha:
         return "hotspot_alpha";
     case SystemShader::HotspotCustom:

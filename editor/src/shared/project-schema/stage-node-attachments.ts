@@ -12,6 +12,7 @@ const compositingRule = stageNodeAttachmentRegistry.find((rule) => rule.id === '
 export const stageBlendModes = compositingRule.blendModes.values;
 export type StageBlendMode = (typeof stageBlendModes)[number];
 export const defaultStageBlendMode: StageBlendMode = compositingRule.blendModes.default;
+export const visualMaskRules = compositingRule.visualMask;
 export const maximumLocalEdge = compositingRule.maximumLocalEdge;
 /** Row-major rows R, G, B, A over (r, g, b, a, 1). */
 export const identityColorMatrix: readonly number[] = Array.from({ length: 20 }, (_, index) =>
@@ -48,10 +49,16 @@ export function isIdentityColorMatrix(matrix: readonly number[] | undefined): bo
 // A clip alone needs no drawable. Output effects always do.
 function clipOnly(node: Node): boolean {
   const { compositing } = node as {
-    compositing?: { blendMode?: string; clip?: unknown; colorMatrix?: readonly number[] };
+    compositing?: {
+      blendMode?: string;
+      clip?: unknown;
+      colorMatrix?: readonly number[];
+      mask?: unknown;
+    };
   };
   return (
     compositing?.clip !== undefined &&
+    compositing.mask === undefined &&
     (compositing.blendMode ?? defaultStageBlendMode) === defaultStageBlendMode &&
     isIdentityColorMatrix(compositing.colorMatrix)
   );
@@ -154,6 +161,39 @@ export function blendModeAllowed(node: Node, mode: StageBlendMode): boolean {
 export function blendModeViolation(node: Node): boolean {
   const { compositing } = node as { compositing?: { blendMode?: StageBlendMode } };
   return !blendModeAllowed(node, compositing?.blendMode ?? defaultStageBlendMode);
+}
+
+/** Material Meshes take transparency from the Material, which the native compiler checks. */
+export function visualMaskAllowed(node: Node): boolean {
+  const { mesh } = node as { mesh?: { transparent?: boolean; materialApplication?: unknown } };
+  return (
+    !visualMaskRules.requiresTransparentMesh ||
+    !mesh ||
+    !!mesh.transparent ||
+    mesh.materialApplication !== undefined
+  );
+}
+
+export function visualMaskNeedsBounds(node: Node): boolean {
+  const { flatten, flattenBounds } = node as { flatten?: boolean; flattenBounds?: unknown };
+  return !!flatten && flattenBounds === undefined;
+}
+
+export function visualMaskViolation(node: Node): { path: string[]; message: string } | null {
+  const { compositing } = node as { compositing?: { mask?: { coordinates?: string } } };
+  const mask = compositing?.mask;
+  if (!mask) return null;
+  if (!visualMaskAllowed(node))
+    return {
+      path: ['compositing', 'mask'],
+      message: 'A Visual Mask on a Mesh requires a transparent Mesh.',
+    };
+  if (mask.coordinates === 'local' && visualMaskNeedsBounds(node))
+    return {
+      path: ['compositing', 'mask', 'coordinates'],
+      message: 'A local-space Visual Mask on a flattened group requires flattenBounds.',
+    };
+  return null;
 }
 
 export function attachmentTargetMissing(id: StageNodeAttachmentId, node: Node): boolean {

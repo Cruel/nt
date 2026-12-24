@@ -561,12 +561,33 @@ using ColorMatrix = std::array<float, 20>;
 inline constexpr ColorMatrix identity_color_matrix{1, 0, 0, 0, 0, 0, 1, 0, 0, 0,
                                                    0, 0, 1, 0, 0, 0, 0, 0, 1, 0};
 
+// One Image Asset channel that hides artwork. The mask rectangle starts on the drawn artwork, or on
+// the Node-local bounds, then scales and turns around its centre and moves by `offset`: fractions
+// of the artwork (y down), or Node-local units along the Node's axes.
+struct VisualMask {
+    AssetId image;
+    stage_node_registry::VisualMaskChannel channel =
+        stage_node_registry::default_visual_mask_channel;
+    stage_node_registry::VisualMaskCoordinates coordinates =
+        stage_node_registry::default_visual_mask_coordinates;
+    Vec2 offset{};
+    Vec2 scale{1, 1};
+    float rotation = 0; // Degrees.
+    bool invert = false;
+    stage_node_registry::VisualMaskCoverage coverage =
+        stage_node_registry::default_visual_mask_coverage;
+    float cutoff = 0.5f;
+    float feather = 0;
+    bool operator==(const VisualMask&) const = default;
+};
+
 // On a flattened Node this targets the completed group, never the Node's own drawable.
 struct Compositing {
     StageBlendMode blend_mode = stage_node_registry::default_blend_mode;
     // Node-local. Constrains children only, never the Node's own drawable.
     std::optional<Rect> clip = std::nullopt;
     std::optional<ColorMatrix> color_matrix = std::nullopt;
+    std::optional<VisualMask> mask = std::nullopt;
     bool operator==(const Compositing&) const = default;
 };
 
@@ -581,6 +602,17 @@ stage_compositing(std::span<const StageAttachment> attachments) noexcept;
 // Empty for an absent or identity matrix, so a neutral grade costs nothing.
 [[nodiscard]] std::optional<ColorMatrix>
 stage_color_matrix(std::span<const StageAttachment> attachments) noexcept;
+[[nodiscard]] const VisualMask*
+stage_visual_mask(std::span<const StageAttachment> attachments) noexcept;
+
+// Rows from (u, v, 1) on the base rectangle, top-left origin, to mask UV. `size` is the base
+// rectangle in Node-local units; `y_up` says which way its Node-local y axis points.
+struct VisualMaskRows {
+    std::array<float, 3> u;
+    std::array<float, 3> v;
+};
+[[nodiscard]] VisualMaskRows visual_mask_rows(const VisualMask& mask, Vec2 size,
+                                              bool y_up) noexcept;
 
 struct DropSurfaceClaim {
     StageMountSlotId mount;
@@ -1097,6 +1129,7 @@ struct CanvasSpriteDraw {
     StageBlendMode blend_mode = stage_node_registry::default_blend_mode;
     std::optional<GridMesh> grid_mesh = std::nullopt;
     std::optional<ColorMatrix> color_matrix = std::nullopt;
+    std::optional<VisualMask> visual_mask = std::nullopt;
     // Intersected ancestor clips in the coordinates of the enclosing group frame.
     std::optional<Rect> clip = std::nullopt;
 };
@@ -1403,6 +1436,7 @@ struct WorldDraw {
     StageBlendMode blend_mode = stage_node_registry::default_blend_mode;
     std::optional<ColorMatrix> color_matrix = std::nullopt;
     std::optional<GridMesh> grid_mesh = std::nullopt;
+    std::optional<VisualMask> visual_mask = std::nullopt;
 };
 
 struct WorldInputTarget {

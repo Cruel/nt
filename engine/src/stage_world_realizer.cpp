@@ -617,6 +617,8 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                            : mesh ? mesh->surface
                                   : std::nullopt,
                            output);
+        if (draw.visual_mask)
+            command.visual_mask = world_visual_mask(output, draw.node, *draw.visual_mask, shape);
         commands.push_back(std::move(command));
     }
     if (!output.surface) {

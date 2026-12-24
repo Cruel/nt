@@ -1937,11 +1937,11 @@ TEST_CASE("World Stage surfaces depth test indexed primitives and composite with
                             .type = ShaderUniformType::Vec4,
                             .default_value = std::array<float, 4>{0, 0, 0, 1}}};
         shader.samplers = {
-            {.name = "s_baseColor", .stage = 0},    {.name = "s_metallicRoughness", .stage = 1},
-            {.name = "s_normal", .stage = 2},       {.name = "s_occlusion", .stage = 3},
-            {.name = "s_emissive", .stage = 4},     {.name = "s_shadowMap0", .stage = 12},
-            {.name = "s_shadowMap1", .stage = 13},  {.name = "s_shadowMap2", .stage = 14},
-            {.name = "s_skinMatrices", .stage = 15}};
+            {.name = "s_baseColor", .stage = 0},     {.name = "s_metallicRoughness", .stage = 1},
+            {.name = "s_normal", .stage = 2},        {.name = "s_occlusion", .stage = 3},
+            {.name = "s_emissive", .stage = 4},      {.name = "s_shadowMap0", .stage = 12},
+            {.name = "s_shadowMap1", .stage = 13},   {.name = "s_shadowMap2", .stage = 14},
+            {.name = "s_skinMatrices", .stage = 15}, {.name = "s_visualMask", .stage = 11}};
         if (mtoon_shadow) {
             shader.interface_contract = "noveltea.material-preset:engine-3d-mtoon:1";
             std::erase_if(shader.uniforms,
@@ -3486,13 +3486,16 @@ TEST_CASE("Canvas Stage outputs combine every Blend Mode over partial coverage",
 namespace {
 struct ColorResources final : noveltea::SpriteResourceResolver {
     std::optional<noveltea::core::MaterialId> material;
+    noveltea::Texture image{};
     noveltea::core::Result<noveltea::PreparedSpriteVisual, noveltea::core::Diagnostics>
-    resolve(std::optional<noveltea::core::AssetId>,
+    resolve(std::optional<noveltea::core::AssetId> asset,
             std::optional<noveltea::core::MaterialId> requested, std::string_view) override
     {
         noveltea::PreparedSpriteVisual prepared;
         if (requested)
             prepared.material = noveltea::MaterialId(requested->text());
+        if (asset && image.valid())
+            prepared.texture = noveltea::assets::TextureAsset{.handle = image.handle};
         return noveltea::core::Result<noveltea::PreparedSpriteVisual,
                                       noveltea::core::Diagnostics>::success(std::move(prepared));
     }
@@ -3627,14 +3630,15 @@ constexpr noveltea::Color empty_color{0, 0, 0, 0};
 } // namespace
 
 namespace {
-// Lends the renderer a blended PBR Material whose base color has half alpha.
-void bind_blend_pbr(DebugCompositionFixture& fixture, noveltea::ShaderMaterialProject& materials)
+// Lends the renderer a blended Engine3D Material whose base color has half alpha.
+void bind_blend_pbr(DebugCompositionFixture& fixture, noveltea::ShaderMaterialProject& materials,
+                    const std::string& preset = "pbr")
 {
     using namespace noveltea;
     using namespace noveltea::bgfx_backend;
     const noveltea::MaterialId material_id("blend-pbr");
     const std::string variant = fixture.renderer.active_shader_variant();
-    const auto base = "system:/shaders/bgfx/" + variant + "/engine_3d_pbr";
+    const auto base = "system:/shaders/bgfx/" + variant + "/engine_3d_" + preset;
     fixture.replay_program = BgfxShaderLoader(fixture.assets).load_resolved_program(base);
     REQUIRE(bgfx::isValid(fixture.replay_program));
     ShaderDefinition shader;
@@ -3657,11 +3661,39 @@ void bind_blend_pbr(DebugCompositionFixture& fixture, noveltea::ShaderMaterialPr
                         .type = ShaderUniformType::Vec4,
                         .default_value = std::array<float, 4>{.2f, .6f, .05f, 1}}};
     shader.samplers = {
-        {.name = "s_baseColor", .stage = 0},    {.name = "s_metallicRoughness", .stage = 1},
-        {.name = "s_normal", .stage = 2},       {.name = "s_occlusion", .stage = 3},
-        {.name = "s_emissive", .stage = 4},     {.name = "s_shadowMap0", .stage = 12},
-        {.name = "s_shadowMap1", .stage = 13},  {.name = "s_shadowMap2", .stage = 14},
-        {.name = "s_skinMatrices", .stage = 15}};
+        {.name = "s_baseColor", .stage = 0},     {.name = "s_metallicRoughness", .stage = 1},
+        {.name = "s_normal", .stage = 2},        {.name = "s_occlusion", .stage = 3},
+        {.name = "s_emissive", .stage = 4},      {.name = "s_shadowMap0", .stage = 12},
+        {.name = "s_shadowMap1", .stage = 13},   {.name = "s_shadowMap2", .stage = 14},
+        {.name = "s_skinMatrices", .stage = 15}, {.name = "s_visualMask", .stage = 11}};
+    if (preset != "pbr") {
+        std::erase_if(shader.uniforms,
+                      [](const auto& uniform) { return uniform.name == "u_pbrParams"; });
+        std::erase_if(shader.samplers, [&](const auto& sampler) {
+            return sampler.stage == 1 || sampler.stage == 3 ||
+                   (preset == "toon" && sampler.stage == 2);
+        });
+        std::vector<std::pair<std::string, std::array<float, 4>>> defaults;
+        if (preset == "toon")
+            defaults = {{"u_shadowTint", {.5f, .5f, .5f, 1}},
+                        {"u_toonBands", {2, .5f, 0, 0}},
+                        {"u_toonSpecRim", {0, 1, 0, 1}},
+                        {"u_rimColor", {0, 0, 0, 1}}};
+        else {
+            shader.interface_contract = "noveltea.material-preset:engine-3d-mtoon:1";
+            defaults = {{"u_mtoonShadeColor", {0, 0, 0, 1}},   {"u_mtoonShading", {0, 1, .9f, .9f}},
+                        {"u_mtoonMatcapColor", {1, 1, 1, 1}},  {"u_mtoonRimColor", {0, 0, 0, 1}},
+                        {"u_mtoonRimParams", {5, 0, 1, 0}},    {"u_mtoonUvAnimation", {0, 0, 0, 0}},
+                        {"u_mtoonOutlineColor", {0, 0, 0, 1}}, {"u_mtoonPipeline", {0, 0, 0, 0}}};
+            std::uint8_t stage = 5;
+            for (const auto* name : {"s_mtoonShade", "s_mtoonShadingShift", "s_mtoonMatcap",
+                                     "s_mtoonRim", "s_mtoonOutlineWidth", "s_mtoonUvMask"})
+                shader.samplers.push_back({.name = name, .stage = stage++});
+        }
+        for (const auto& [name, value] : defaults)
+            shader.uniforms.push_back(
+                {.name = name, .type = ShaderUniformType::Vec4, .default_value = value});
+    }
     MaterialDefinition material;
     material.id = material_id;
     material.role = ShaderRole::Engine3D;
@@ -3960,6 +3992,25 @@ TEST_CASE("Canvas Color Matrix accepts engine fragments and rejects custom ones"
     CHECK(direct(command(true, true)) == expected);
     CHECK(offscreen(command(true, true)) == expected);
     CHECK(offscreen(command(true, false)).empty());
+    auto masked = command(true, false);
+    fixture.sprite_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                                   bgfx::copy("\xff\xff\xff\xff", 4));
+    REQUIRE(bgfx::isValid(fixture.sprite_texture));
+    masked.visual_mask =
+        VisualMaskDraw{.texture = {fixture.sprite_texture.idx}, .u = {1, 0, 0}, .v = {0, 1, 0}};
+    const std::string mask_expected = custom ? "stage.visual_mask_custom_fragment" : "";
+    // The admitted reservation holds one draw per frame.
+    fixture.renderer.end_frame();
+    begin_blend_frame(fixture);
+    CHECK(direct(masked) == mask_expected);
+    CHECK(offscreen(masked) == mask_expected);
+    masked.material = {};
+    fixture.renderer.end_frame();
+    begin_blend_frame(fixture);
+    CHECK(direct(masked).empty());
+    masked.visual_mask->texture = {};
+    CHECK(direct(masked) == "stage.visual_mask_missing");
+    CHECK(offscreen(masked) == "stage.visual_mask_missing");
 
     // The engine composite of a custom-shaded group stays gradable.
     QuadCommand composite = command(false, true);
@@ -4060,6 +4111,361 @@ TEST_CASE("World Visual and Mesh draws grade display color before opacity",
                         expected_grade(matrix, plain, alphas[column]));
         }
     }
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
+}
+
+namespace {
+// Quadrants TL, TR, BL, BR of each packed channel. Alpha stays off its default to expose any
+// premultiplied or converted sampling.
+constexpr std::array<std::array<std::uint8_t, 4>, 4> mask_channels{
+    {{255, 0, 0, 0}, {0, 255, 0, 0}, {64, 128, 191, 255}, {255, 255, 255, 128}}};
+
+struct MaskTexture {
+    bgfx::TextureHandle handle = BGFX_INVALID_HANDLE;
+    MaskTexture()
+    {
+        constexpr std::uint16_t size = 64;
+        std::vector<std::uint8_t> texels(size * size * 4);
+        for (std::size_t y = 0; y < size; ++y)
+            for (std::size_t x = 0; x < size; ++x)
+                for (std::size_t channel = 0; channel < 4; ++channel)
+                    texels[(y * size + x) * 4 + channel] =
+                        mask_channels[channel][(y >= size / 2) * 2 + (x >= size / 2)];
+        handle = bgfx::createTexture2D(
+            size, size, false, 1, bgfx::TextureFormat::RGBA8, 0,
+            bgfx::copy(texels.data(), static_cast<std::uint32_t>(texels.size())));
+        REQUIRE(bgfx::isValid(handle));
+    }
+    ~MaskTexture() { bgfx::destroy(handle); }
+    MaskTexture(const MaskTexture&) = delete;
+    MaskTexture& operator=(const MaskTexture&) = delete;
+};
+
+noveltea::core::VisualMask visual_mask(noveltea::stage_node_registry::VisualMaskChannel channel)
+{
+    return {.image = noveltea::core::AssetId::create("mask").value(), .channel = channel};
+}
+
+void check_mask_quadrants(const DebugCompositionFixture& fixture, noveltea::Rect area,
+                          const std::array<double, 4>& coverage, const Rgba& color)
+{
+    for (std::size_t quadrant = 0; quadrant < 4; ++quadrant) {
+        CAPTURE(quadrant);
+        Rgba expected = color;
+        for (auto& value : expected)
+            value *= coverage[quadrant];
+        check_pixel(fixture, static_cast<int>(area.x + area.width * (quadrant % 2 ? .75f : .25f)),
+                    static_cast<int>(area.y + area.height * (quadrant / 2 ? .75f : .25f)),
+                    expected);
+    }
+}
+} // namespace
+
+TEST_CASE("Canvas Visual Masks follow the artwork, cut moving holes and need no surface",
+          "[gpu][spatial][compositing][visual-mask]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using Channel = stage_node_registry::VisualMaskChannel;
+    using Coordinates = stage_node_registry::VisualMaskCoordinates;
+    using Coverage = stage_node_registry::VisualMaskCoverage;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    const MaskTexture image;
+    CanvasRender render{fixture};
+    render.resources.image = {image.handle.idx};
+    const Color source{.8f, .4f, .2f, .5f};
+    const Rgba shown{.4, .2, .1, .5};
+    const Rect full{0, 0, blend_size, blend_size};
+    const auto masked = [&](std::string id, Rect bounds, const VisualMask& mask) {
+        auto node = canvas_artwork(std::move(id), bounds, source);
+        node.attachments.emplace_back(Compositing{.mask = mask});
+        return node;
+    };
+
+    SECTION("each channel reads its own stored value")
+    {
+        std::vector<CanvasNode> nodes;
+        for (std::size_t channel = 0; channel < 4; ++channel)
+            nodes.push_back(masked("channel-" + std::to_string(channel),
+                                   {float(channel % 2 * 64), float(channel / 2 * 64), 64, 64},
+                                   visual_mask(static_cast<Channel>(channel))));
+        // Cropping and subdividing the artwork must not move the mask.
+        std::get<core::Visual>(nodes[1].attachments.front()).source_uv = {.25f, .5f, .5f, .25f};
+        nodes[2].grid_mesh = GridMesh{5, 3};
+        render(std::move(nodes));
+        CHECK(render.surfaces == 0);
+        for (std::size_t channel = 0; channel < 4; ++channel) {
+            CAPTURE(channel);
+            std::array<double, 4> coverage;
+            for (std::size_t i = 0; i < 4; ++i)
+                coverage[i] = mask_channels[channel][i] / 255.0;
+            check_mask_quadrants(fixture,
+                                 {float(channel % 2 * 64), float(channel / 2 * 64), 64, 64},
+                                 coverage, shown);
+        }
+    }
+    SECTION("an inverted, offset and turned mask cuts a hole")
+    {
+        auto mask = visual_mask(Channel::a);
+        mask.invert = true;
+        mask.scale = {.25f, .25f};
+        const bool local = GENERATE(false, true);
+        CAPTURE(local);
+        mask.coordinates = local ? Coordinates::local : Coordinates::artwork;
+        mask.offset = local ? Vec2{32, -16} : Vec2{.25f, -.125f};
+        // Center 96,48 with a half size of 16. The BR quadrant hides half.
+        render({masked("hole", full, mask)});
+        CHECK(render.surfaces == 0);
+        check_mask_quadrants(fixture, {80, 32, 32, 32}, {0, 0, 0, 127 / 255.0}, shown);
+        for (const auto& [x, y] : {std::pair{76, 48}, {116, 48}, {96, 28}, {96, 68}, {10, 120}})
+            check_pixel(fixture, x, y, shown);
+        // A quarter turn clockwise on screen moves BR to BL.
+        mask.rotation = 90;
+        render({masked("hole", full, mask)});
+        check_mask_quadrants(fixture, {80, 32, 32, 32}, {0, 0, 127 / 255.0, 0}, shown);
+        check_pixel(fixture, 116, 48, shown);
+    }
+    SECTION("threshold is inclusive and feather is centered on the cutoff")
+    {
+        auto hard = visual_mask(Channel::b);
+        hard.coverage = Coverage::threshold;
+        auto exact = hard;
+        exact.cutoff = 1;
+        // Outside the mask the raw sample is zero, which a zero cutoff includes.
+        auto outside = hard;
+        outside.cutoff = 0;
+        outside.offset = {4, 0};
+        auto feather = hard;
+        feather.feather = 1;
+        render({masked("hard", {0, 0, 64, 64}, hard), masked("exact", {64, 0, 64, 64}, exact),
+                masked("outside", {0, 64, 64, 64}, outside),
+                masked("feather", {64, 64, 64, 64}, feather)});
+        check_mask_quadrants(fixture, {0, 0, 64, 64}, {0, 1, 1, 1}, shown);
+        check_mask_quadrants(fixture, {64, 0, 64, 64}, {0, 0, 0, 1}, shown);
+        check_mask_quadrants(fixture, {0, 64, 64, 64}, {1, 1, 1, 1}, shown);
+        std::array<double, 4> soft;
+        for (std::size_t i = 0; i < 4; ++i) {
+            const double value = mask_channels[2][i] / 255.0;
+            soft[i] = value * value * (3 - 2 * value);
+        }
+        check_mask_quadrants(fixture, {64, 64, 64, 64}, soft, shown);
+    }
+    SECTION("color grading runs before the mask")
+    {
+        auto node = masked("graded", full, visual_mask(Channel::a));
+        std::get<Compositing>(node.attachments.back()).color_matrix = grade_matrices.back();
+        render({node});
+        CHECK(render.surfaces == 0);
+        check_mask_quadrants(
+            fixture, full, {1, 1, 1, 128 / 255.0},
+            expected_grade(grade_matrices.back(), {source.r, source.g, source.b, 1}, source.a));
+    }
+    SECTION("a flattened group is masked once in its own frame")
+    {
+        const bool local = GENERATE(false, true);
+        const bool graded = GENERATE(false, true);
+        const bool nested = GENERATE(false, true);
+        CAPTURE(local, graded, nested);
+        auto mask = visual_mask(Channel::b);
+        if (local) {
+            // The left half of the group carries the whole mask.
+            mask.coordinates = Coordinates::local;
+            mask.scale = {.5f, 1};
+            mask.offset = {-16, 0};
+        }
+        auto group = canvas_node("group");
+        group.flatten = true;
+        group.flatten_bounds = Rect{-32, -16, 64, 32};
+        group.transform.position = {64, 64, 0};
+        Compositing effect{.mask = mask};
+        if (graded)
+            effect.color_matrix = grade_matrices.back();
+        group.attachments.emplace_back(effect);
+        group.children = {canvas_artwork("child", {-100, -100, 200, 200}, source)};
+        if (nested) {
+            auto parent = canvas_node("parent");
+            parent.flatten = true;
+            parent.flatten_bounds = full;
+            parent.children = {group};
+            group = std::move(parent);
+        }
+        const auto color =
+            graded ? expected_grade(grade_matrices.back(), {source.r, source.g, source.b, source.a})
+                   : shown;
+        for (const float camera : {0.f, 40.f}) {
+            CAPTURE(camera);
+            if (nested && camera != 0)
+                break;
+            render({group}, {.position = {camera, 0, 0}});
+            CHECK(render.surfaces == (nested ? 2 : 1));
+            check_mask_quadrants(fixture, {32 - camera, 48, local ? 32.f : 64.f, 32},
+                                 {64 / 255.0, 128 / 255.0, 191 / 255.0, 1}, color);
+            if (local)
+                check_pixel(fixture, static_cast<int>(80 - camera), 56, {});
+        }
+    }
+}
+
+TEST_CASE("World Visual Masks cover every engine shading path with and without shadows",
+          "[gpu][spatial][compositing][visual-mask]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    using Channel = stage_node_registry::VisualMaskChannel;
+    std::string preset;
+    bool primitive_mesh = true, surface_source = false, box = false, shadows = false;
+    SECTION("World Visual") { primitive_mesh = false; }
+    SECTION("primitive Mesh") {}
+    SECTION("primitive box Mesh") { box = true; }
+    SECTION("live surface") { surface_source = true; }
+    SECTION("transparent PBR") { preset = "pbr"; }
+    SECTION("transparent PBR with three shadow maps")
+    {
+        preset = "pbr";
+        shadows = true;
+    }
+    SECTION("toon") { preset = "toon"; }
+    SECTION("toon with three shadow maps")
+    {
+        preset = "toon";
+        shadows = true;
+    }
+#if NOVELTEA_ENABLE_MODEL_VRM
+    SECTION("MToon") { preset = "mtoon"; }
+    SECTION("MToon with three shadow maps")
+    {
+        preset = "mtoon";
+        shadows = true;
+    }
+#endif
+    CAPTURE(preset, shadows);
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    const MaskTexture image;
+    ShaderMaterialProject materials;
+    if (!preset.empty())
+        bind_blend_pbr(fixture, materials, preset);
+    const Rect viewport{0, 0, blend_size, blend_size};
+    const auto camera =
+        camera_matrices(CameraProjection{Orthographic3D{4, 0.1f, 100}}, identity_matrix, viewport);
+    REQUIRE(camera);
+
+    // Left column: plain. Right column: masked by artwork UV, then by Node-local position.
+    WorldMeshBatch mesh{*camera, {}};
+    mesh.tone_mapping = ToneMapping::None;
+    std::optional<StageSurfacePass> producer;
+    if (surface_source) {
+        auto lease = fixture.renderer.allocate_stage_surface(viewport);
+        REQUIRE(lease);
+        QuadBatch content;
+        content.draw_colored_quad(viewport, {.8f, .3f, .1f, .5f});
+        producer = StageSurfacePass{std::move(lease).value(), viewport, std::move(content)};
+    }
+    // A Node moved and scaled away from its local origin.
+    auto world = identity_matrix;
+    world[0] = world[5] = 2;
+    world[14] = -3;
+    // Local position rows for bounds 0..1 (x) by -1..0 or 0..1 (y): u = x, v = top - y.
+    const auto place = [&](std::size_t row, std::size_t column) {
+        const Rect shape{column ? 0.f : -1.f, row ? -1.f : 0.f, 1, 1};
+        WorldMeshCommand command{.shape = shape,
+                                 .world = world,
+                                 .color = {.8f, .3f, .1f, .5f},
+                                 .transparent = true,
+                                 .surface_source = std::nullopt};
+        if (box)
+            command.shape = InputBox{{shape.x, shape.y, -.1f}, {shape.x + 1, shape.y + 1, 0}};
+        command.primitive_mesh = primitive_mesh;
+        if (producer) {
+            command.color = {1, 1, 1, 1};
+            command.surface_source = producer->target->surface;
+        }
+        if (!preset.empty()) {
+            command.color = {1, 1, 1, 1};
+            command.material_binding.emplace().material = noveltea::MaterialId("blend-pbr");
+            command.shadows.receive = shadows;
+        }
+        if (column) {
+            VisualMaskDraw mask{.texture = {image.handle.idx},
+                                .u = {1, 0, 0},
+                                .v = {0, 1, 0},
+                                .channel = Channel::b};
+            if (row) {
+                mask.from_position = true;
+                mask.v = {0, -1, 0};
+            }
+            command.visual_mask = mask;
+        }
+        mesh.commands.push_back(std::move(command));
+    };
+    for (std::size_t row = 0; row < 2; ++row)
+        for (std::size_t column = 0; column < 2; ++column)
+            place(row, column);
+    if (shadows)
+        for (std::uint64_t light = 1; light <= 3; ++light) {
+            Light sun;
+            sun.kind = LightKind::Directional;
+            sun.cast_shadows = true;
+            sun.shadow_resolution = 64;
+            sun.shadow_extent = 8;
+            mesh.lighting.direct.push_back(
+                {StageOccurrenceId::from_number(light), sun, {.05f, .05f, .05f}, {}, {0, 0, -1}});
+        }
+    if (shadows) {
+        // Behind the draws, so the maps are filled without shading them.
+        auto far = identity_matrix;
+        far[14] = -6;
+        WorldMeshCommand caster{.shape = Rect{-2, -2, .1f, .1f},
+                                .world = far,
+                                .color = {0, 0, 0, 1},
+                                .surface_source = std::nullopt};
+        caster.shadows.cast = true;
+        mesh.commands.push_back(std::move(caster));
+    }
+    const auto surface = fixture.renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(surface);
+    std::vector<StageSurfacePass> passes;
+    if (producer)
+        passes.push_back(*producer);
+    passes.push_back({surface.value(), viewport, mesh});
+    REQUIRE(fixture.renderer.validate_stage_surface_passes(passes));
+    begin_blend_frame(fixture);
+    const auto before = fixture.renderer.spatial_render_counters().passes;
+    REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+    CHECK(fixture.renderer.spatial_render_counters().passes - before ==
+          1u + (producer ? 1u : 0u) + (shadows ? 3u : 0u));
+    QuadBatch composite;
+    composite.draw({.rect = viewport, .surface_source = surface.value()->surface});
+    fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+    read_blend_pixels(fixture);
+    for (int row = 0; row < 2; ++row)
+        for (int quadrant = 0; quadrant < 4; ++quadrant) {
+            CAPTURE(row, quadrant);
+            const int x = 16 + quadrant % 2 * 32, y = row * 64 + 16 + quadrant / 2 * 32;
+            auto expected = canvas_pixel(fixture, x, y);
+            CHECK(expected[3] > .4);
+            CHECK(expected[0] + expected[1] > .1);
+            const auto coverage = [](int cell) {
+                return mask_channels[2][static_cast<std::size_t>(cell)] / 255.0;
+            };
+            double factor = coverage(quadrant);
+            if (box) {
+                // Front and back faces both blend. Back-face artwork UVs run the other way.
+                const double back = coverage(row ? quadrant : quadrant ^ 1);
+                factor = (1 - (1 - .5 * factor) * (1 - .5 * back)) / .75;
+            }
+            for (auto& value : expected)
+                value *= factor;
+            check_pixel(fixture, x + 64, y, expected);
+        }
+    // A mask whose image is not resident is refused, never drawn unmasked.
+    std::get<WorldMeshBatch>(passes.back().content).commands[1].visual_mask->texture = {};
+    const auto missing = fixture.renderer.validate_stage_surface_passes(passes);
+    REQUIRE_FALSE(missing);
+    CHECK(missing.error().front().code == "stage.visual_mask_missing");
     fixture.renderer.set_shader_material_project(nullptr);
     fixture.assets.clear_supplemental_leases_on_owner();
 }

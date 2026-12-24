@@ -92,5 +92,6 @@ void main()
         rgb = u_mtoonOutlineColor.rgb *
             mix(vec3_splat(1.0), rgb, clamp(u_mtoonOutlineColor.a, 0.0, 1.0));
     }
-    gl_FragColor = coverage * noveltea_3d_output(noveltea_apply_tone_mapping(rgb, u_cameraWorldPos.w), base.a);
+    gl_FragColor = coverage * noveltea_3d_output(noveltea_apply_tone_mapping(rgb, u_cameraWorldPos.w), base.a) *
+        noveltea_visual_mask(v_texcoord0, v_worldPos);
 }

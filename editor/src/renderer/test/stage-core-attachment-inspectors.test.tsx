@@ -478,6 +478,35 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     expect(node()).not.toHaveProperty('compositing');
   });
 
+  it('edits a Visual Mask and offers Node coordinates only to bounded groups', async () => {
+    const project = createBaseProject('canvas-2d');
+    const { id } = project.stages.hall!.data.nodes[2]!;
+    project.stages.hall!.data.nodes[2] = { id, flatten: true, compositing: {} };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: id }));
+    const mask = () =>
+      useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2]?.compositing?.mask;
+    const image = { $ref: { collection: 'assets', id: 'tex' } };
+
+    fireEvent.change(screen.getByLabelText('Mask Image'), { target: { value: 'tex' } });
+    await waitFor(() => expect(mask()).toEqual({ image }));
+    expect(screen.getByRole('option', { name: 'Node' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Channel'), { target: { value: 'g' } });
+    await waitFor(() => expect(mask()).toEqual({ image, channel: 'g' }));
+    expect(screen.queryByLabelText('Cutoff')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Coverage'), { target: { value: 'threshold' } });
+    await waitFor(() => expect(mask()?.coverage).toBe('threshold'));
+    const feather = screen.getByLabelText('Feather');
+    fireEvent.focus(feather);
+    fireEvent.change(feather, { target: { value: '0.25' } });
+    fireEvent.blur(feather);
+    await waitFor(() => expect(mask()?.feather).toBe(0.25));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Visual Mask' }));
+    await waitFor(() => expect(mask()).toBeUndefined());
+  });
+
   it('bakes color adjustments into one stored matrix and keeps a clip when its target goes', async () => {
     const project = createBaseProject('canvas-2d');
     const target = project.stages.hall!.data.nodes[2]!;

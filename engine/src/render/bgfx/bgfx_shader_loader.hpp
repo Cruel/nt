@@ -31,6 +31,8 @@ enum class SystemShader {
     PremultipliedQuad,
     GradedQuad,
     GradedWorldMesh,
+    MaskedQuad,
+    MaskedWorldMesh,
     HotspotAlpha,
     HotspotCustom,
     Text,

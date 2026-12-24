@@ -1,6 +1,6 @@
 # Keep Compositing and Deformation independent of Material selection
 
-Status: accepted design for [Visual Compositing and Grid Deformation](../rendering/plans/PRESENTATION_ROADMAP.md#1-visual-compositing--grid-deformation). Compositing Blend Modes, child clips, color matrices and explicit group bounds are implemented; the rest is pending.
+Status: accepted design for [Visual Compositing and Grid Deformation](../rendering/plans/PRESENTATION_ROADMAP.md#1-visual-compositing--grid-deformation). Compositing Blend Modes, child clips, color matrices, Visual Masks from Image Assets and explicit group bounds are implemented; the rest is pending.
 
 Use separate singleton Compositing and Deformation attachments under [ADR 0019](0019-stage-node-attachment-registry-and-exclusivity.md). One Compositing attachment gives the Inspector and bindings a single target across drawable kinds. When a Canvas node also flattens its subtree, that target is the completed group. Authors can use a child node to control a drawable inside the group independently.
 

@@ -610,6 +610,10 @@ std::vector<Draw> rebuild_canvas_items(const RealizedStageFrame& frame,
         auto command = stage_detail::canvas_sprite(draw, sprite, geometry, frame.viewport, clock,
                                                    ignored, false, &samples, readback);
         stage_detail::bind_stage_surface(command, draw.visual.surface, output);
+        if (draw.visual_mask)
+            command.visual_mask = stage_detail::canvas_visual_mask(
+                output, draw.node, *draw.visual_mask, draw.visual.bounds,
+                sprite.resource.video_content_rect.value_or(Rect{0, 0, 1, 1}));
         auto sprite_draw = draw;
         if (command.affine_corners)
             sprite_draw.corners = *command.affine_corners;

@@ -28,5 +28,6 @@ void main()
     vec3 emissive = texture2D(s_emissive, uv).rgb * u_emissiveFactor.rgb * u_emissiveFactor.a;
     vec3 rgb = noveltea_eval_pbr_lighting(v_worldPos, normal, base.rgb,
                                          mr.b * u_pbrParams.x, mr.g * u_pbrParams.y, occlusion);
-    gl_FragColor = noveltea_3d_output(noveltea_apply_tone_mapping(rgb + emissive, u_cameraWorldPos.w), base.a);
+    gl_FragColor = noveltea_3d_output(noveltea_apply_tone_mapping(rgb + emissive, u_cameraWorldPos.w), base.a) *
+        noveltea_visual_mask(v_texcoord0, v_worldPos);
 }

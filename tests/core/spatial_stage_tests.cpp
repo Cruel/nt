@@ -3843,6 +3843,49 @@ TEST_CASE("Child clips and group bounds validate their rectangle and Color Matri
     CHECK(code(graded) == "spatial.invalid_color_matrix");
 }
 
+TEST_CASE("Visual Masks validate their target, transform and thresholds",
+          "[spatial][compositing][visual-mask]")
+{
+    const auto code = [](const StageNode& value, StageSpace space = StageSpace::Canvas2D) {
+        const auto result = validate_stage_node(value, space);
+        return result ? std::string{} : result.error().front().code;
+    };
+    const VisualMask base{.image = AssetId::create("mask").value()};
+    const auto drawable = [&](const VisualMask& mask) {
+        auto value = node("masked");
+        value.attachments.emplace_back(filled({0, 0, 10, 10}));
+        value.attachments.emplace_back(Compositing{.mask = mask});
+        return value;
+    };
+    CHECK(code(drawable(base)).empty());
+    CHECK(code(drawable(base), StageSpace::World3D).empty());
+    const float infinite = std::numeric_limits<float>::infinity();
+    const auto invalid = [&](auto change) {
+        auto mask = base;
+        change(mask);
+        return code(drawable(mask)) == "spatial.invalid_visual_mask";
+    };
+    CHECK(invalid([&](auto& mask) { mask.offset.x = infinite; }));
+    CHECK(invalid([](auto& mask) { mask.scale.y = 0; }));
+    CHECK(invalid([&](auto& mask) { mask.rotation = infinite; }));
+    CHECK(invalid([](auto& mask) { mask.cutoff = 1.5f; }));
+    CHECK(invalid([](auto& mask) { mask.feather = -.1f; }));
+
+    // A mask needs artwork, even next to a clip that does not.
+    auto empty = clipped("clip", {0, 0, 10, 10}, {});
+    std::get<Compositing>(empty.attachments.front()).mask = base;
+    CHECK(code(empty) == "spatial.attachment_conflict");
+
+    auto local = base;
+    local.coordinates = stage_node_registry::VisualMaskCoordinates::local;
+    auto group = node("group");
+    group.flatten = true;
+    group.attachments.emplace_back(Compositing{.mask = local});
+    CHECK(code(group) == "spatial.visual_mask_requires_bounds");
+    group.flatten_bounds = Rect{0, 0, 10, 10};
+    CHECK(code(group).empty());
+}
+
 TEST_CASE("Child clips intersect along ancestors and never touch the owner or its input",
           "[spatial][compositing]")
 {

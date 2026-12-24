@@ -442,20 +442,28 @@ StageSurfaceExecutor::validate_stage_surface_passes(std::span<const StageSurface
     if (passes.empty())
         return Result::success();
     for (const auto& pass : passes) {
-        bool custom_fragment = false;
+        const EffectRejection* rejected = nullptr;
+        const auto check = [&](const auto& command, const MaterialId* material, bool world) {
+            if (rejected || (!command.color_matrix && !command.visual_mask))
+                return;
+            if (material && !m_geometry.accepts_fragment_effects(*material, world))
+                rejected = command.color_matrix ? &color_matrix_custom_fragment
+                                                : &visual_mask_custom_fragment;
+            else if (command.visual_mask && !command.visual_mask->texture.valid())
+                rejected = &visual_mask_missing;
+            else if (command.visual_mask && !GeometrySubmission::supports_visual_mask())
+                rejected = &visual_mask_sampler_limit;
+        };
         if (const auto* quads = std::get_if<QuadBatch>(&pass.content))
-            custom_fragment = std::ranges::any_of(quads->commands(), [&](const auto& command) {
-                return command.color_matrix && command.material.valid() &&
-                       !m_geometry.accepts_color_matrix(command.material, false);
-            });
+            for (const auto& command : quads->commands())
+                check(command, command.material.valid() ? &command.material : nullptr, false);
         else if (const auto* world = std::get_if<WorldMeshBatch>(&pass.content))
-            custom_fragment = std::ranges::any_of(world->commands, [&](const auto& command) {
-                return command.color_matrix && command.material_binding &&
-                       !m_geometry.accepts_color_matrix(command.material_binding->material, true);
-            });
-        if (custom_fragment)
-            return Result::failure({{.code = color_matrix_custom_fragment.code,
-                                     .message = color_matrix_custom_fragment.message}});
+            for (const auto& command : world->commands)
+                check(command,
+                      command.material_binding ? &command.material_binding->material : nullptr,
+                      true);
+        if (rejected)
+            return Result::failure({{.code = rejected->code, .message = rejected->message}});
         const auto* material = std::get_if<LayoutSurfaceMaterialBatch>(&pass.content);
         if (!material)
             continue;

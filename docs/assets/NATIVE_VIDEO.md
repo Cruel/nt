@@ -96,7 +96,7 @@ use 8-bit 4:2:0 color. These are safety limits, not support for old formats.
 - The displayed alpha is kept on the CPU for `visual-alpha` hit testing. It is not authored separately.
 - An authored Engine2D Material runs first, then the renderer multiplies its premultiplied output by the
   mask. `tools/editor_tool/shader_compiler.cpp` adds this step when compiling the Material, using sampler
-  stage 15, which authors cannot use.
+  stage 13, which authors cannot use.
 - An external mask can replace the embedded one. See [Animation](../engine/ANIMATION.md).
 
 Preparation reads color and alpha from the same immutable copy of the source, and their sample times must

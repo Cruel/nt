@@ -91,6 +91,8 @@ NtWorldVertex noveltea_3d_world_vertex(vec3 pos, vec3 normal, vec4 tangent,
 }
 #else
 #include "noveltea_color_grade.sc"
+#define NOVELTEA_VISUAL_MASK_3D
+#include "noveltea_visual_mask.sc"
 
 uniform vec4 u_uvTransform;
 uniform vec4 u_uvRotation;

@@ -57,6 +57,31 @@ describe('Material contract registry projection', () => {
     }
   });
 
+  it('reserves Visual Mask and deformation stages without exceeding sixteen samplers', () => {
+    const stages = (id: string) =>
+      Object.fromEntries(
+        materialContractRegistry.roles
+          .find((role) => role.id === id)!
+          .reservedInterface.samplers.map((sampler) => [sampler.name, sampler.stage]),
+      );
+    expect(stages('engine-2d')).toMatchObject({
+      s_videoAlpha: 13,
+      s_visualMask: 14,
+      s_deformWeights: 15,
+    });
+    expect(stages('engine-3d')).toMatchObject({
+      s_visualMask: 11,
+      s_shadowMap0: 12,
+      s_skinMatrices: 15,
+    });
+    for (const role of materialContractRegistry.roles)
+      expect(Math.max(...role.reservedInterface.samplers.map(({ stage }) => stage))).toBeLessThan(
+        16,
+      );
+    const canvas = materialContractRegistry.presets.find((preset) => preset.id === 'engine-2d')!;
+    expect(canvas.capabilities.samplers).toMatchObject({ s_deformWeights: 'disabled' });
+  });
+
   it('projects the canonical renderer-owned Engine2D draw texture contract without exposing it as author configuration', () => {
     const role = materialContractRegistry.roles.find((candidate) => candidate.id === 'engine-2d');
     expect(role?.reservedInterface.samplers).toContainEqual({
@@ -106,6 +131,7 @@ describe('Material contract registry projection', () => {
       ['s_mtoonRim', 8],
       ['s_mtoonOutlineWidth', 9],
       ['s_mtoonUvMask', 10],
+      ['s_visualMask', 11],
       ['s_shadowMap0', 12],
       ['s_shadowMap1', 13],
       ['s_shadowMap2', 14],

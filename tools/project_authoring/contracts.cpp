@@ -1414,11 +1414,34 @@ class Validator {
                                   "A child clip requires a Canvas Stage.");
                         local_bounds(compositing, "clip", location + "/compositing/clip");
                         // A clip alone needs no drawable. Output effects always do.
-                        if ((!compositing.contains("blendMode") ||
+                        if (!compositing.contains("mask") &&
+                            (!compositing.contains("blendMode") ||
                              compositing.at("blendMode") == "normal") &&
                             (!compositing.contains("colorMatrix") ||
                              is_identity_color_matrix(compositing.at("colorMatrix"))))
                             counts[static_cast<unsigned>(A::compositing)] = 0;
+                    }
+                    if (node.contains("compositing") && node.at("compositing").is_object() &&
+                        node.at("compositing").contains("mask") &&
+                        node.at("compositing").at("mask").is_object()) {
+                        const auto& mask = node.at("compositing").at("mask");
+                        if (counts[static_cast<unsigned>(A::flatten)] &&
+                            !node.contains("flattenBounds") && mask.contains("coordinates") &&
+                            mask.at("coordinates") == "local")
+                            issue(errors, location + "/compositing/mask/coordinates",
+                                  "semantic." + id,
+                                  "A local-space Visual Mask on a flattened group requires "
+                                  "flattenBounds.");
+                        const Json none = Json::object();
+                        const auto& mesh = node.contains("mesh") && node.at("mesh").is_object()
+                                               ? node.at("mesh")
+                                               : none;
+                        if (registry::visual_mask_requires_transparent_mesh &&
+                            node.contains("mesh") && !mesh.contains("materialApplication") &&
+                            !(mesh.contains("transparent") && mesh.at("transparent").is_bool() &&
+                              mesh.at("transparent").as<bool>()))
+                            issue(errors, location + "/compositing/mask", "semantic." + id,
+                                  "A Visual Mask on a Mesh requires a transparent Mesh.");
                     }
                     bool billboard = false;
                     if (node.contains("transform") && node.at("transform").is_object()) {

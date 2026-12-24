@@ -3766,19 +3766,37 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
                 mesh["texture"] = reference(mesh.at("texture"), "asset");
             lower_application(mesh);
         }
-        if (node.contains("compositing") && node.at("compositing").contains("colorMatrix") &&
-            !authoring::is_identity_color_matrix(node.at("compositing").at("colorMatrix"))) {
+        if (node.contains("compositing") && node.at("compositing").contains("mask")) {
+            auto& mask = node["compositing"]["mask"];
+            mask["image"] = reference(mask.at("image"), "asset");
+        }
+        const bool graded =
+            node.contains("compositing") && node.at("compositing").contains("colorMatrix") &&
+            !authoring::is_identity_color_matrix(node.at("compositing").at("colorMatrix"));
+        const bool masked = node.contains("compositing") && node.at("compositing").contains("mask");
+        if (graded || masked) {
             const bool flattened = node.contains("flatten") && node.at("flatten").as<bool>();
             const auto& owner = !flattened && node.contains("mesh") ? node.at("mesh") : node;
             const auto* field = flattened ? "flattenMaterialApplication" : "materialApplication";
-            if (owner.contains(field) &&
-                authored_material_pipeline(
-                    project, owner.at(field).at("material").at("id").as<std::string>())
-                    .custom_output)
-                throw NativeCompileDiagnostic(
-                    path + "/compositing/colorMatrix", "spatial.color_matrix_custom_fragment",
-                    "A Color Matrix cannot be applied automatically to a custom shader. Flatten "
-                    "a parent group and grade that instead.");
+            if (owner.contains(field)) {
+                const auto pipeline = authored_material_pipeline(
+                    project, owner.at(field).at("material").at("id").as<std::string>());
+                if (pipeline.custom_output && graded)
+                    throw NativeCompileDiagnostic(
+                        path + "/compositing/colorMatrix", "spatial.color_matrix_custom_fragment",
+                        "A Color Matrix cannot be applied automatically to a custom shader. "
+                        "Flatten a parent group and grade that instead.");
+                if (pipeline.custom_output)
+                    throw NativeCompileDiagnostic(
+                        path + "/compositing/mask", "spatial.visual_mask_custom_fragment",
+                        "A Visual Mask cannot be applied automatically to a custom shader. "
+                        "Flatten a parent group and mask that instead.");
+                if (masked && pipeline.engine_3d &&
+                    pipeline.alpha_mode.value_or("opaque") != "blend")
+                    throw NativeCompileDiagnostic(
+                        path + "/compositing/mask", "spatial.visual_mask_requires_transparency",
+                        "A Visual Mask requires a Material with alpha mode blend.");
+            }
         }
         // Opaque and masked Engine3D pipelines own their depth and coverage policy.
         if (node.contains("compositing") && node.at("compositing").contains("blendMode")) {

@@ -557,6 +557,17 @@ TEST_CASE("Group bounds, child clips and Color Matrices enter the Save Contract 
         baseline, clipped, contract(R"(,"compositing":{"colorMatrix":)" + graded + "}"),
         contract(R"(,"flattenBounds":)" + rect)};
     CHECK(contracts.size() == 4);
+
+    const auto mask = [&](std::string_view fields) {
+        return contract(R"(,"compositing":{"mask":{"image":{"kind":"asset","id":"mask"})" +
+                        std::string(fields) + "}}");
+    };
+    CHECK(mask("") != baseline);
+    CHECK(mask(R"(,"channel":"a","coordinates":"artwork","coverage":"continuous","offset":[0,0],)"
+               R"("scale":[1,1],"rotation":0,"invert":false,"cutoff":0.5,"feather":0)") ==
+          mask(""));
+    CHECK(mask(R"(,"channel":"r")") != mask(""));
+    CHECK(mask(R"(,"cutoff":0)") != mask(""));
 }
 
 TEST_CASE("native project validation bounds local rectangles and refuses to grade custom shaders",
@@ -589,7 +600,9 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
                                                   {"finalizeSourceGenerationProof", true}})));
         INFO(result);
         for (const auto* code :
-             {"spatial.color_matrix_custom_fragment", "Local bounds must stay within",
+             {"spatial.color_matrix_custom_fragment", "spatial.visual_mask_custom_fragment",
+              "spatial.visual_mask_requires_transparency", "requires flattenBounds",
+              "Visual Mask on a Mesh requires a transparent Mesh", "Local bounds must stay within",
               "Flatten bounds require a flattened group", "A child clip requires a Canvas Stage",
               "spatial.attachment_conflict"})
             if (result.find(code) != std::string::npos)
@@ -615,6 +628,34 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
     CHECK(validate(group("custom")) == rejected);
     CHECK(validate("flatten: true, compositing: {" + matrix + "}, children: [{id: child, " +
                    draw("custom", "") + "}]") == "valid");
+
+    // The mask image is a mandatory, typed dependency, and only engine fragments accept one.
+    const auto feature_lab =
+        std::filesystem::path(NOVELTEA_SOURCE_DIR) / "tests/projects/feature-lab";
+    std::filesystem::create_directories(project.root / "records/assets");
+    std::filesystem::create_directories(project.root / "assets/images");
+    std::filesystem::copy_file(feature_lab / "assets/images/cursor-marked.png",
+                               project.root / "assets/images/cursor-marked.png");
+    std::filesystem::copy_file(feature_lab / "records/assets/cursor-marked.yaml",
+                               project.root / "records/assets/cursor-marked.yaml");
+    const std::string mask = "mask: {image: cursor-marked, channel: r, invert: true}";
+    const std::string local = "mask: {image: cursor-marked, coordinates: local}";
+    CHECK(validate(draw("plain", mask)) == "valid");
+    CHECK(validate(draw("plain", "mask: {image: absent}")) != "valid");
+    CHECK(validate(draw("custom", mask)) == "spatial.visual_mask_custom_fragment");
+    CHECK(validate("flatten: true, compositing: {" + mask + "}, children: [{id: child, " +
+                   draw("custom", "") + "}]") == "valid");
+    CHECK(validate("flatten: true, compositing: {" + local + "}") == "requires flattenBounds");
+    CHECK(validate("flatten: true, flattenBounds: {x: 0, 'y': 0, width: 10, height: 10}, "
+                   "compositing: {" +
+                   local + "}") == "valid");
+    const auto mesh = [&](std::string_view fields) {
+        return validate("mesh: {primitive: plane" + std::string(fields) + "}, compositing: {" +
+                            mask + "}",
+                        "world-3d");
+    };
+    CHECK(mesh("") == "Visual Mask on a Mesh requires a transparent Mesh");
+    CHECK(mesh(", transparent: true") == "valid");
 
     CHECK(validate("compositing: {clip: {x: 0, 'y': 0, width: 10, height: 10}}") == "valid");
     CHECK(validate("compositing: {clip: {x: 0, 'y': 0, width: 10, height: 10}, blendMode: add}") ==

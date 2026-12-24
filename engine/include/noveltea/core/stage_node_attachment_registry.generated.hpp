@@ -53,6 +53,16 @@ inline constexpr BlendMode default_blend_mode = BlendMode::normal;
 inline constexpr float maximum_local_edge = 1048576.0f;
 inline constexpr bool canvas_allows_child_clip = true;
 inline constexpr bool world_allows_child_clip = false;
+enum class VisualMaskChannel : std::uint8_t { r, g, b, a };
+inline constexpr std::array<std::string_view, 4> visual_mask_channel{{"r", "g", "b", "a"}};
+inline constexpr VisualMaskChannel default_visual_mask_channel = VisualMaskChannel::a;
+enum class VisualMaskCoordinates : std::uint8_t { artwork, local };
+inline constexpr std::array<std::string_view, 2> visual_mask_coordinates{{"artwork", "local"}};
+inline constexpr VisualMaskCoordinates default_visual_mask_coordinates = VisualMaskCoordinates::artwork;
+enum class VisualMaskCoverage : std::uint8_t { continuous, threshold };
+inline constexpr std::array<std::string_view, 2> visual_mask_coverage{{"continuous", "threshold"}};
+inline constexpr VisualMaskCoverage default_visual_mask_coverage = VisualMaskCoverage::continuous;
+inline constexpr bool visual_mask_requires_transparent_mesh = true;
 inline constexpr bool blend_mode_requires_transparent_mesh(BlendMode mode) noexcept
 {
     return blend_modes[static_cast<unsigned>(mode)].requires_transparent_mesh;

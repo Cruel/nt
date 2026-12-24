@@ -1,0 +1,24 @@
+#include "bgfx_shader.sh"
+#include "noveltea_color_grade.sc"
+#include "noveltea_visual_mask.sc"
+
+SAMPLER2D(s_texColor, 0);
+SAMPLER2D(s_videoAlpha, 1);
+
+vec4 noveltea_masked_quad(vec2 texcoord, vec4 color, vec3 position)
+{
+    vec4 texel = texture2D(s_texColor, texcoord);
+    bool graded = u_colorGrade[5].x > 0.5;
+    bool premultiplied = u_colorGrade[5].w > 0.5;
+    if (graded && premultiplied)
+        texel = noveltea_unpremultiply_alpha(texel);
+    float coverage = texture2D(s_videoAlpha, texcoord).r;
+    vec4 result;
+    if (graded)
+        result = noveltea_color_grade(vec4(texel.rgb * color.rgb, texel.a * coverage));
+    else if (premultiplied)
+        result = vec4(texel.rgb * color.rgb, texel.a) * coverage;
+    else
+        result = noveltea_premultiply_alpha(vec4(texel.rgb * color.rgb, texel.a * coverage));
+    return result * color.a * noveltea_visual_mask(texcoord, position);
+}

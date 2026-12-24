@@ -1771,6 +1771,13 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                                           "mounted Stage LayoutSurface");
                             if (layout->material)
                                 append_application(*layout->material, authored);
+                        } else if (const auto* compositing =
+                                       std::get_if<core::Compositing>(&attachment)) {
+                            if (compositing->mask)
+                                m_index.m_impl->append_asset(current, compositing->mask->image,
+                                                             core::compiled::AssetKind::Image,
+                                                             current_diagnostics,
+                                                             "mounted Stage Visual Mask");
                         } else if (const auto* mesh = std::get_if<core::Mesh>(&attachment)) {
                             if (mesh->texture)
                                 m_index.m_impl->append_asset(

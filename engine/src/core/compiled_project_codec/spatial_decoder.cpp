@@ -159,6 +159,55 @@ std::optional<Id> reference_field(Decoder& decoder, const Json& value, const std
     return item ? decode_reference<Id>(decoder, *item, pointer_child(path, key), kind)
                 : std::nullopt;
 }
+std::optional<VisualMask> decode_visual_mask(Decoder& decoder, const Json& value,
+                                             const std::string& path)
+{
+    if (!decoder.object(value, path,
+                        {"image", "channel", "coordinates", "offset", "scale", "rotation", "invert",
+                         "coverage", "cutoff", "feather"}))
+        return std::nullopt;
+    auto image = reference_field<AssetId>(decoder, value, path, "image", "asset", true);
+    if (!image)
+        return std::nullopt;
+    VisualMask mask{.image = std::move(*image)};
+    const auto choice = [&](const char* key, const auto& names, auto& target) {
+        const auto* item = field(value, key);
+        if (!item)
+            return;
+        const auto name = decoder.string(*item, pointer_child(path, key), true);
+        const auto found = name ? std::ranges::find(names, *name) : names.end();
+        if (found != names.end())
+            target = static_cast<std::remove_reference_t<decltype(target)>>(found - names.begin());
+        else if (name)
+            decoder.error(k_code_enum, "Unknown Visual Mask option.", pointer_child(path, key));
+    };
+    choice("channel", stage_node_registry::visual_mask_channel, mask.channel);
+    choice("coordinates", stage_node_registry::visual_mask_coordinates, mask.coordinates);
+    choice("coverage", stage_node_registry::visual_mask_coverage, mask.coverage);
+    const auto pair = [&](const char* key, Vec2& target) {
+        const auto* item = field(value, key);
+        if (!item)
+            return;
+        const auto p = pointer_child(path, key);
+        if (!item->is_array() || item->size() != 2)
+            decoder.error(k_code_type, "Expected two numbers.", p);
+        else
+            target = {number(decoder, item->at(0), pointer_index(p, 0)),
+                      number(decoder, item->at(1), pointer_index(p, 1))};
+    };
+    pair("offset", mask.offset);
+    pair("scale", mask.scale);
+    const auto scalar = [&](const char* key, float& target) {
+        if (const auto* item = field(value, key))
+            target = number(decoder, *item, pointer_child(path, key));
+    };
+    scalar("rotation", mask.rotation);
+    scalar("cutoff", mask.cutoff);
+    scalar("feather", mask.feather);
+    if (const auto* invert = field(value, "invert"))
+        mask.invert = decoder.boolean(*invert, pointer_child(path, "invert")).value_or(false);
+    return mask;
+}
 
 std::optional<StageNodeAddress> stage_address(Decoder& decoder, const Json& value,
                                               const std::string& path);
@@ -1835,7 +1884,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
             result.attachments.emplace_back(std::move(*light));
     if (const auto* item = field(value, "compositing")) {
         const auto p = pointer_child(path, "compositing");
-        if (decoder.object(*item, p, {"blendMode", "clip", "colorMatrix"})) {
+        if (decoder.object(*item, p, {"blendMode", "clip", "colorMatrix", "mask"})) {
             Compositing compositing;
             if (const auto* mode = field(*item, "blendMode")) {
                 const auto name = decoder.string(*mode, pointer_child(p, "blendMode"), true);
@@ -1860,7 +1909,9 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                         matrix[i] = number(decoder, values->at(i),
                                            pointer_child(matrix_path, std::to_string(i)));
             }
-            result.attachments.emplace_back(compositing);
+            if (const auto* mask = field(*item, "mask"))
+                compositing.mask = decode_visual_mask(decoder, *mask, pointer_child(p, "mask"));
+            result.attachments.emplace_back(std::move(compositing));
         }
     }
     if (const auto* item = field(value, "controller"))

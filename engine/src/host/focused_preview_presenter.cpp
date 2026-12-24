@@ -3206,6 +3206,9 @@ FocusedPreviewPresenter::prepare_stage_state(
                 if (const auto* visual = std::get_if<core::Visual>(&attachment)) {
                     require_visual(visual->source, visual_alpha);
                     require_material(visual->material);
+                } else if (const auto* compositing = std::get_if<core::Compositing>(&attachment)) {
+                    if (compositing->mask)
+                        require_image(compositing->mask->image, false);
                 } else if (const auto* mesh = std::get_if<core::Mesh>(&attachment)) {
                     if (mesh->texture)
                         require_image(*mesh->texture, visual_alpha);
