@@ -53,6 +53,7 @@ import {
 
 const finite = z.number().finite();
 const positive = finite.positive();
+const vec2 = z.tuple([finite, finite]);
 const vec3 = z.tuple([finite, finite, finite]);
 const size3 = z.tuple([positive, positive, positive]);
 const reactiveTransformTarget = {
@@ -62,6 +63,24 @@ const reactiveTransformTarget = {
 const reactiveMaterialTarget = {
   property: z.literal('materialParameter'),
   parameter: z.string().min(1),
+  clock: reactiveTransformTarget.clock,
+};
+const reactiveStageScalarPaths = stageParameterPaths('reactive-driver').filter((path) => {
+  const found = resolveStageParameterPath(path, 'reactive-driver');
+  return typeof found !== 'string' && found.type === 'number';
+});
+const reactiveStageVectorPaths = stageParameterPaths('reactive-driver').filter((path) => {
+  const found = resolveStageParameterPath(path, 'reactive-driver');
+  return typeof found !== 'string' && found.type === 'vector2';
+});
+const reactiveStageScalarTarget = {
+  property: z.literal('stageParameter'),
+  parameter: z.enum(reactiveStageScalarPaths as [string, ...string[]]),
+  clock: reactiveTransformTarget.clock,
+};
+const reactiveStageVectorTarget = {
+  property: z.literal('stageParameter'),
+  parameter: z.enum(reactiveStageVectorPaths as [string, ...string[]]),
   clock: reactiveTransformTarget.clock,
 };
 const nonnegative = finite.nonnegative();
@@ -122,6 +141,8 @@ const reactiveFilters = <T extends z.ZodRawShape, A extends z.ZodType, B extends
 export const reactiveDriverSchema = z.union([
   reactiveFilters(reactiveTransformTarget, vec3, z.tuple([nonnegative, nonnegative, nonnegative])),
   reactiveFilters(reactiveMaterialTarget, finite, nonnegative),
+  reactiveFilters(reactiveStageScalarTarget, finite, nonnegative),
+  reactiveFilters(reactiveStageVectorTarget, vec2, z.tuple([nonnegative, nonnegative])),
 ]);
 const rect = z.object({ x: finite, y: finite, width: positive, height: positive }).strict();
 export const spatialVisualColorSchema = z

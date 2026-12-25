@@ -1296,6 +1296,17 @@ private:
                         speech && speech->speaker)
                         require(m_characters, *speech->speaker, "character",
                                 item(location + "/reactiveDrivers", j) + "/speaker");
+                    if (driver.property == ReactiveProperty::StageParameter) {
+                        if (!stage_parameter_descriptor(
+                                driver.parameter,
+                                stage_node_registry::ParameterWriter::reactiveDriver) ||
+                            !stage_parameter(node.attachments, node.flatten, driver.parameter))
+                            error("spatial.invalid_reactive_stage_parameter",
+                                  "Reactive Driver requires a compatible Compositing or "
+                                  "Deformation parameter on its Stage Node.",
+                                  item(location + "/reactiveDrivers", j) + "/parameter");
+                        continue;
+                    }
                     if (driver.property != ReactiveProperty::MaterialParameter)
                         continue;
                     std::size_t matches = 0;

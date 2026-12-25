@@ -710,6 +710,66 @@ data:
       expect(compiled.motionTracks).toMatchObject([{ id: 'bob', root: { kind: 'vertical' } }]);
     },
   );
+  it('validates StageParameter Reactive Drivers across scalar and vector2 descriptors', () => {
+    const valid = [
+      {
+        type: 'pointer-parallax',
+        property: 'stageParameter',
+        parameter: 'compositing.blurRadius',
+        axisScale: 8,
+        maxOffset: 64,
+      },
+      {
+        type: 'pointer-parallax',
+        property: 'stageParameter',
+        parameter: 'compositing.mask.offset',
+        axisScale: [4, -2],
+        maxOffset: 20,
+      },
+      {
+        type: 'speech-reactive',
+        property: 'stageParameter',
+        parameter: 'deformation.weightedTransform.r.rotation',
+        amplitude: 15,
+      },
+      {
+        type: 'noise-drift',
+        property: 'stageParameter',
+        parameter: 'deformation.interactiveRipple.center',
+        frequencyHz: 1.5,
+        amplitude: [0.1, 0.2],
+      },
+    ];
+    for (const driver of valid) expect(reactiveDriverSchema.safeParse(driver).success).toBe(true);
+    const invalid = [
+      // Wrong arity: vector2 on scalar parameter
+      {
+        type: 'pointer-parallax',
+        property: 'stageParameter',
+        parameter: 'compositing.blurRadius',
+        axisScale: [1, 2],
+        maxOffset: 10,
+      },
+      // Wrong arity: scalar on vector2 parameter
+      {
+        type: 'pointer-parallax',
+        property: 'stageParameter',
+        parameter: 'compositing.mask.offset',
+        axisScale: 1,
+        maxOffset: 10,
+      },
+      // Structural / disallowed parameter
+      {
+        type: 'pointer-parallax',
+        property: 'stageParameter',
+        parameter: 'compositing.blendMode',
+        axisScale: 1,
+        maxOffset: 10,
+      },
+    ];
+    for (const driver of invalid)
+      expect(reactiveDriverSchema.safeParse(driver).success).toBe(false);
+  });
   it('round-trips Stage nodes, typed references, and recursive children', () => {
     const stage = stageRecordSchema.parse(decodeSparseRecordYaml('stages', stageSource));
     expect(stage.data.nodes[1]?.mesh?.texture).toEqual({

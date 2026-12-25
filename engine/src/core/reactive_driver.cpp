@@ -1,5 +1,7 @@
 #include "noveltea/core/reactive_driver.hpp"
 
+#include "noveltea/core/stage_parameter.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -13,8 +15,26 @@ Components components(const ReactiveValue& value)
 {
     if (const auto* scalar = std::get_if<double>(&value))
         return {*scalar, 0, 0};
+    if (const auto* pair = std::get_if<Vec2>(&value))
+        return {pair->x, pair->y, 0};
     const auto vector = std::get<Vec3>(value);
     return {vector.x, vector.y, vector.z};
+}
+
+std::size_t reactive_arity(const ReactiveDriver& driver) noexcept
+{
+    if (driver.property == ReactiveProperty::MaterialParameter)
+        return driver.parameter.empty() ? 0 : 1;
+    if (driver.property == ReactiveProperty::StageParameter) {
+        const auto* descriptor = stage_parameter_descriptor(
+            driver.parameter, stage_node_registry::ParameterWriter::reactiveDriver);
+        if (!descriptor)
+            return 0;
+        return descriptor->type == stage_node_registry::ParameterType::number ? 1 : 2;
+    }
+    if (driver.property <= ReactiveProperty::Pivot && driver.parameter.empty())
+        return 3;
+    return 0;
 }
 
 bool positive(double value) { return std::isfinite(value) && value > 0; }
@@ -24,10 +44,12 @@ double unit_activity(double value)
     return std::isfinite(value) ? std::clamp(value, 0.0, 1.0) : 0;
 }
 
-bool finite_value(const ReactiveValue& value, bool scalar, bool nonnegative = false)
+bool finite_value(const ReactiveValue& value, std::size_t arity, bool nonnegative = false)
 {
-    return scalar == std::holds_alternative<double>(value) &&
-           std::ranges::all_of(components(value), [&](double v) {
+    const bool matches = (arity == 1 && std::holds_alternative<double>(value)) ||
+                         (arity == 2 && std::holds_alternative<Vec2>(value)) ||
+                         (arity == 3 && std::holds_alternative<Vec3>(value));
+    return matches && std::ranges::all_of(components(value), [&](double v) {
                return std::isfinite(v) && (!nonnegative || v >= 0);
            });
 }
@@ -208,17 +230,15 @@ bool step_speech_speaking(SpeechSpeakingState& state, SpeechSyncMode mode, doubl
 
 bool valid_reactive_driver(const ReactiveDriver& driver)
 {
-    const bool scalar = driver.property == ReactiveProperty::MaterialParameter;
-    if (driver.property > ReactiveProperty::MaterialParameter ||
-        (scalar ? driver.parameter.empty() : !driver.parameter.empty()) ||
-        (driver.clock != LayoutClockDomain::Gameplay &&
-         driver.clock != LayoutClockDomain::UnscaledPresentation))
+    const auto arity = reactive_arity(driver);
+    if (arity == 0 || (driver.clock != LayoutClockDomain::Gameplay &&
+                       driver.clock != LayoutClockDomain::UnscaledPresentation))
         return false;
     return std::visit(
         [&](const auto& filter) {
             using T = std::decay_t<decltype(filter)>;
             if constexpr (std::is_same_v<T, PointerParallax>)
-                return finite_value(filter.axis_scale, scalar) && positive(filter.max_offset) &&
+                return finite_value(filter.axis_scale, arity) && positive(filter.max_offset) &&
                        std::isfinite(filter.smooth_time_ms) && filter.smooth_time_ms >= 0;
             else if constexpr (std::is_same_v<T, ReactiveSpring>)
                 return positive(filter.stiffness) && positive(filter.damping_ratio) &&
@@ -227,8 +247,7 @@ bool valid_reactive_driver(const ReactiveDriver& driver)
                 return positive(filter.smooth_time_ms) &&
                        (!filter.max_speed || positive(*filter.max_speed));
             else if constexpr (std::is_same_v<T, NoiseDrift>)
-                return positive(filter.frequency_hz) &&
-                       finite_value(filter.amplitude, scalar, true);
+                return positive(filter.frequency_hz) && finite_value(filter.amplitude, arity, true);
             else
                 return (filter.source == SpeechSyncMode::Auto ||
                         filter.source == SpeechSyncMode::Voice ||
@@ -238,7 +257,7 @@ bool valid_reactive_driver(const ReactiveDriver& driver)
                        std::isfinite(filter.attack_ms) && filter.attack_ms >= 0 &&
                        filter.attack_ms <= 1000 && std::isfinite(filter.release_ms) &&
                        filter.release_ms >= 0 && filter.release_ms <= 2000 &&
-                       finite_value(filter.amplitude, scalar);
+                       finite_value(filter.amplitude, arity);
         },
         driver.filter);
 }
@@ -295,9 +314,12 @@ ReactiveValue step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterS
                                    const ReactiveValue& target, Vec2 pointer, double dt,
                                    std::uint64_t seed, bool static_scrub, SpeechSignalSample speech)
 {
-    const bool scalar = driver.property == ReactiveProperty::MaterialParameter;
-    const ReactiveValue neutral = scalar ? ReactiveValue{0.0} : ReactiveValue{Vec3{}};
-    if (static_scrub || !valid_reactive_driver(driver) || !finite_value(target, scalar)) {
+    const auto arity = reactive_arity(driver);
+    const ReactiveValue neutral = arity == 1   ? ReactiveValue{0.0}
+                                  : arity == 2 ? ReactiveValue{Vec2{}}
+                                               : ReactiveValue{Vec3{}};
+    if (static_scrub || arity == 0 || !valid_reactive_driver(driver) ||
+        !finite_value(target, arity)) {
         state = {};
         return neutral;
     }
@@ -386,8 +408,10 @@ ReactiveValue step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterS
         state = {};
         return neutral;
     }
-    if (scalar)
+    if (arity == 1)
         return offset[0];
+    if (arity == 2)
+        return Vec2{static_cast<float>(offset[0]), static_cast<float>(offset[1])};
     return Vec3{static_cast<float>(offset[0]), static_cast<float>(offset[1]),
                 static_cast<float>(offset[2])};
 }

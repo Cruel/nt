@@ -12,9 +12,10 @@ enum class ReactiveProperty {
     Rotation,
     Scale,
     Pivot,
-    MaterialParameter
+    MaterialParameter,
+    StageParameter
 };
-using ReactiveValue = std::variant<double, Vec3>;
+using ReactiveValue = std::variant<double, Vec2, Vec3>;
 
 // Host-resolved sample for one speaker (or the global aggregate), never persisted.
 struct SpeechSignalSample {

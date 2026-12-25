@@ -478,9 +478,15 @@ describe('Stage Node attachment registry', () => {
     expect(resolveStageParameter({ ...sway, influence: 'r', parameter: 'phase' }, 'authored')).toBe(
       'invalid-influence',
     );
-    expect(resolveStageParameter({ ...sway, parameter: 'phase' }, 'reactive-driver')).toBe(
-      'unsupported-writer',
+    expect(resolveStageParameter({ ...sway, parameter: 'phase' }, 'reactive-driver')).toMatchObject(
+      { type: 'number', unit: 'degrees' },
     );
+    expect(
+      resolveStageParameter({ ...sway, parameter: 'phase' }, 'stage-controller'),
+    ).toMatchObject({ type: 'number', unit: 'degrees' });
+    expect(
+      resolveStageParameter({ ...sway, parameter: 'phase' }, 'disallowed-writer' as never),
+    ).toBe('unsupported-writer');
     expect(
       stageParameters('compositing', undefined, 'authored').map(({ parameter }) => parameter),
     ).toEqual([
@@ -491,14 +497,26 @@ describe('Stage Node attachment registry', () => {
       'mask.cutoff',
       'mask.feather',
     ]);
-    expect(stageParameters('deformation', 'sway', 'reactive-driver')).toEqual([]);
+    expect(
+      stageParameters('deformation', 'sway', 'reactive-driver').map(({ parameter }) => parameter),
+    ).toEqual(['direction', 'amplitude', 'frequency', 'phase', 'anchor']);
+    expect(
+      stageParameters('deformation', 'sway', 'stage-controller').map(({ parameter }) => parameter),
+    ).toEqual(['direction', 'amplitude', 'frequency', 'phase', 'anchor']);
   });
 
   it('gives every run-time writer the same canonical paths', () => {
     const paths = stageParameterPaths('authored');
     expect(paths).toContain('compositing.blurRadius');
     expect(paths).toContain('deformation.sway.amplitude');
-    for (const writer of ['composition-input', 'motion-track', 'scene', 'lua'] as const)
+    for (const writer of [
+      'composition-input',
+      'motion-track',
+      'scene',
+      'lua',
+      'reactive-driver',
+      'stage-controller',
+    ] as const)
       expect(stageParameterPaths(writer)).toEqual(paths);
     for (const path of paths)
       expect(resolveStageParameterPath(path, 'lua')).toMatchObject({ writers: expect.anything() });

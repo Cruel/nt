@@ -1982,3 +1982,76 @@ TEST_CASE("Finite blur motion leaves zero only with surfaces reserved at publica
     CHECK(settled.front().blur_radius == 0);
     CHECK(surface == surfaces);
 }
+
+TEST_CASE("Reactive StageParameter drivers reserve full blur range and apply visual-only offsets "
+          "after controller overrides",
+          "[reactive-driver][stage-parameter][blur]")
+{
+    MotionTestResources resources;
+    const auto mount =
+        StageMountKey{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                      id<StageMountSlotId>("main")};
+    StageNode camera{.id = id<StageNodeId>("cam")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{500.0f, 300.0f}, 1.0f}});
+    StageNode group{
+        .id = id<StageNodeId>("group"), .flatten = true, .flatten_bounds = Rect{0, 0, 200, 120}};
+    group.attachments.emplace_back(
+        Compositing{.mask = VisualMask{.source = id<AssetId>("sprite-a"), .cutoff = 0.25f}});
+    group.reactive_drivers.push_back(
+        ReactiveDriver{ReactiveProperty::StageParameter, std::string{stage_blur_parameter},
+                       LayoutClockDomain::Gameplay, PointerParallax{20.0, 64.0, 0.0}});
+    group.reactive_drivers.push_back(
+        ReactiveDriver{ReactiveProperty::StageParameter, "compositing.mask.cutoff",
+                       LayoutClockDomain::Gameplay, PointerParallax{0.2, 1.0, 0.0}});
+    StageNode sprite{.id = id<StageNodeId>("sprite")};
+    sprite.attachments.emplace_back(Visual{.source = compiled::ImageVisual{id<AssetId>("sprite-a")},
+                                           .bounds = Rect{0, 0, 200, 120}});
+    group.children.push_back(std::move(sprite));
+
+    SpatialDefinitions spatial;
+    spatial.stages.emplace(
+        id<StageId>("stage"),
+        Stage{id<StageId>("stage"),
+              StageSpace::Canvas2D,
+              {std::move(camera), std::move(group)},
+              {{StageNodeAddress{{}, {id<StageNodeId>("cam")}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(spatial, {{mount, id<StageId>("stage")}}));
+    const auto rev = PresentationSnapshotRevision::from_number(1);
+    std::uint16_t surface_id = 0;
+    StagePresentationBackend stages(resources, [&](Rect) {
+        ++surface_id;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{surface_id, surface_id}, {500, 300}}));
+    });
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()), rev,
+                             Size{500.0f, 300.0f}));
+    stages.realize(make_clock(0, 0));
+    REQUIRE(stages.frame());
+    const auto& neutral = stages.frame()->outputs;
+    REQUIRE(neutral.size() == 1);
+    REQUIRE(neutral.front().groups.size() == 1);
+    // Unbounded blur range is pre-reserved at publication for the reactive blur driver.
+    CHECK(neutral.front().groups.front().blur_range.maximum ==
+          stage_node_registry::maximum_blur_radius);
+    CHECK(neutral.front().groups.front().blur_radius == 0.0f);
+
+    // First sample initializes the parallax filter at neutral.
+    const auto init =
+        stages.sample_reactive(*stages.frame(), neutral, make_clock(0, 0), Vec2{375, 150});
+    REQUIRE(init);
+    CHECK(init->outputs.front().groups.front().blur_radius == 0.0f);
+    // Second sample at pointer x = 375/500 -> normalized +0.5 -> +10 blur, +0.1 cutoff.
+    const auto moved =
+        stages.sample_reactive(*stages.frame(), neutral, make_clock(16, 16), Vec2{375, 150});
+    REQUIRE(moved);
+    CHECK(moved->outputs.front().groups.front().blur_radius == Catch::Approx(10.0f));
+    const auto group_occ = neutral.front().groups.front().node;
+    CHECK(moved->outputs.front().geometry.groups.at(group_occ).visual_mask->cutoff ==
+          Catch::Approx(0.35f));
+    // Logical neutral frame remains completely untouched (disposable input never leaks).
+    CHECK(stages.frame()->outputs.front().groups.front().blur_radius == 0.0f);
+    CHECK(stages.frame()->outputs.front().geometry.groups.at(group_occ).visual_mask->cutoff ==
+          Catch::Approx(0.25f));
+}

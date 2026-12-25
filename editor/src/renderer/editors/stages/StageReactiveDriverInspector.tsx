@@ -15,12 +15,23 @@ import { usePendingInputStore } from '@/workbench/pending-input-store';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
 import type { StageNodeData } from '../../../shared/project-schema/authoring-spatial';
+import {
+  resolveStageParameterPath,
+  stageNodeParameterPaths,
+} from '../../../shared/project-schema/stage-node-attachments';
 import { DurableStageInput, type StageFieldScope } from './DurableStageInput';
 
 type Driver = NonNullable<StageNodeData['reactiveDrivers']>[number];
 type SpeechDriver = Extract<Driver, { type: 'speech-reactive' }>;
 
-const properties = ['position', 'rotationDeg', 'scale', 'pivot', 'materialParameter'] as const;
+const properties = [
+  'position',
+  'rotationDeg',
+  'scale',
+  'pivot',
+  'materialParameter',
+  'stageParameter',
+] as const;
 const speechNumbers = [
   { key: 'threshold', fallback: 0.03, min: 0, max: 0.95 },
   { key: 'gain', fallback: 1, min: Number.MIN_VALUE, max: 16 },
@@ -78,6 +89,11 @@ export function StageReactiveDriverInspector({
     ),
   );
   const parameters = availableParameters(node, project);
+  const stageParameters = stageNodeParameterPaths(node, 'reactive-driver');
+  const stageParameterType = (path: string): 'number' | 'vector2' => {
+    const found = resolveStageParameterPath(path, 'reactive-driver');
+    return typeof found !== 'string' && found.type === 'vector2' ? 'vector2' : 'number';
+  };
   const update = (index: number, driver: Driver) =>
     onCommit(drivers.map((candidate, i) => (index === i ? driver : candidate)));
   const number = (
@@ -119,11 +135,25 @@ export function StageReactiveDriverInspector({
         parameter: parameters[0]!,
         amplitude: Array.isArray(amplitude) ? amplitude[0] : amplitude,
       };
+    if (property === 'stageParameter') {
+      const parameter = stageParameters[0]!;
+      const scalar = stageParameterType(parameter) === 'number';
+      const first = Array.isArray(amplitude) ? amplitude[0] : amplitude;
+      const second = Array.isArray(amplitude) ? amplitude[1] : 0;
+      return {
+        ...rest,
+        property,
+        parameter,
+        amplitude: scalar ? first : ([first, second] as [number, number]),
+      } as SpeechDriver;
+    }
     const { parameter: _parameter, ...fields } = rest as typeof rest & { parameter?: string };
     return {
       ...fields,
       property,
-      amplitude: Array.isArray(amplitude) ? amplitude : [amplitude, 0, 0],
+      amplitude: Array.isArray(amplitude)
+        ? [amplitude[0], amplitude[1], amplitude[2] ?? 0]
+        : [amplitude, 0, 0],
     };
   };
   return (
@@ -185,9 +215,12 @@ export function StageReactiveDriverInspector({
                         key={property}
                         value={property}
                         disabled={
-                          property === 'materialParameter' &&
-                          parameters.length === 0 &&
-                          driver.property !== property
+                          (property === 'materialParameter' &&
+                            parameters.length === 0 &&
+                            driver.property !== property) ||
+                          (property === 'stageParameter' &&
+                            stageParameters.length === 0 &&
+                            driver.property !== property)
                         }
                       >
                         {t(`reactiveDrivers.${property}`)}
@@ -196,20 +229,40 @@ export function StageReactiveDriverInspector({
                   </SelectContent>
                 </Select>
               </div>
-              {driver.property === 'materialParameter' && (
+              {(driver.property === 'materialParameter' ||
+                driver.property === 'stageParameter') && (
                 <div className="space-y-1">
                   <span className="block text-[11px] text-muted-foreground">
                     {t('reactiveDrivers.parameter')}
                   </span>
                   <Select
-                    items={[...new Set([driver.parameter, ...parameters])].map((value) => ({
+                    items={[
+                      ...new Set([
+                        driver.parameter,
+                        ...(driver.property === 'stageParameter' ? stageParameters : parameters),
+                      ]),
+                    ].map((value) => ({
                       value,
                       label: value,
                     }))}
                     value={driver.parameter}
                     disabled={disabled}
                     onValueChange={(parameter) => {
-                      if (parameter) void update(index, { ...driver, parameter });
+                      if (!parameter) return;
+                      if (driver.property === 'stageParameter') {
+                        const scalar = stageParameterType(parameter) === 'number';
+                        const first = Array.isArray(driver.amplitude)
+                          ? driver.amplitude[0]
+                          : driver.amplitude;
+                        const second = Array.isArray(driver.amplitude) ? driver.amplitude[1] : 0;
+                        void update(index, {
+                          ...driver,
+                          parameter,
+                          amplitude: scalar ? first : ([first, second] as [number, number]),
+                        } as SpeechDriver);
+                      } else {
+                        void update(index, { ...driver, parameter });
+                      }
                     }}
                   >
                     <SelectTrigger
@@ -220,7 +273,12 @@ export function StageReactiveDriverInspector({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {[...new Set([driver.parameter, ...parameters])].map((parameter) => (
+                      {[
+                        ...new Set([
+                          driver.parameter,
+                          ...(driver.property === 'stageParameter' ? stageParameters : parameters),
+                        ]),
+                      ].map((parameter) => (
                         <SelectItem key={parameter} value={parameter}>
                           {parameter}
                         </SelectItem>
@@ -347,30 +405,41 @@ export function StageReactiveDriverInspector({
                   ),
                 )}
               </div>
-              {driver.property === 'materialParameter' ? (
+              {typeof driver.amplitude === 'number' ? (
                 number(
                   index,
                   t('reactiveDrivers.amplitude'),
                   ['amplitude'],
                   driver.amplitude,
-                  (amplitude) => update(index, { ...driver, amplitude }),
+                  (amplitude) => update(index, { ...driver, amplitude } as SpeechDriver),
                 )
               ) : (
-                <div className="grid grid-cols-3 gap-1">
-                  {driver.amplitude.map((value, axis) =>
-                    number(
-                      index,
-                      t('reactiveDrivers.axisAmplitude', { axis: ['X', 'Y', 'Z'][axis] }),
-                      ['amplitude', String(axis)],
-                      value,
-                      (next) => {
-                        const amplitude = [...driver.amplitude] as [number, number, number];
-                        amplitude[axis] = next;
-                        return update(index, { ...driver, amplitude });
-                      },
-                    ),
-                  )}
-                </div>
+                (() => {
+                  const vectorAmplitude = driver.amplitude;
+                  return (
+                    <div
+                      className={
+                        vectorAmplitude.length === 2
+                          ? 'grid grid-cols-2 gap-1'
+                          : 'grid grid-cols-3 gap-1'
+                      }
+                    >
+                      {vectorAmplitude.map((value, axis) =>
+                        number(
+                          index,
+                          t('reactiveDrivers.axisAmplitude', { axis: ['X', 'Y', 'Z'][axis] }),
+                          ['amplitude', String(axis)],
+                          value,
+                          (next) => {
+                            const amplitude = [...vectorAmplitude];
+                            amplitude[axis] = next;
+                            return update(index, { ...driver, amplitude } as SpeechDriver);
+                          },
+                        ),
+                      )}
+                    </div>
+                  );
+                })()
               )}
             </>
           )}

@@ -2619,7 +2619,8 @@ RuntimeSession::rebind_controller_replay(const core::ControllerCommandBatchInput
                 using T = std::decay_t<decltype(item)>;
                 if constexpr (std::is_same_v<T, core::ControllerTransformCommand> ||
                               std::is_same_v<T, core::ControllerModelCommand> ||
-                              std::is_same_v<T, core::ControllerLightCommand>)
+                              std::is_same_v<T, core::ControllerLightCommand> ||
+                              std::is_same_v<T, core::ControllerStageParametersCommand>)
                     return node(item.key, item.occurrence);
                 else if constexpr (std::is_same_v<T, core::MountedCompositionSignal>)
                     return node(item.instance, item.occurrence);
@@ -4359,6 +4360,11 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                                                                       core::ControllerLightCommand>)
                                         return candidate.set_stage_node_light(m_project, item.key,
                                                                               item.patch);
+                                    else if constexpr (std::is_same_v<
+                                                           Command,
+                                                           core::ControllerStageParametersCommand>)
+                                        return candidate.set_stage_node_parameters(
+                                            m_project, item.key, item.patch);
                                     else
                                         return candidate.set_stage_node_transform(
                                             m_project, item.key, item.transform);

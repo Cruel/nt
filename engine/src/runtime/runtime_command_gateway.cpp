@@ -644,6 +644,8 @@ RuntimeCommandGateway::controller_candidate(std::span<const core::ControllerComm
                     return candidate.set_stage_node_transform(m_project, item.key, item.transform);
                 } else if constexpr (std::is_same_v<T, core::ControllerLightCommand>) {
                     return candidate.set_stage_node_light(m_project, item.key, item.patch);
+                } else if constexpr (std::is_same_v<T, core::ControllerStageParametersCommand>) {
+                    return candidate.set_stage_node_parameters(m_project, item.key, item.patch);
                 } else if constexpr (std::is_same_v<T, core::ControllerModelCommand>) {
                     const auto* node = m_services
                                            ? core::mounted_stage_node(

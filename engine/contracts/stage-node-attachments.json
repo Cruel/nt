@@ -399,11 +399,22 @@
         "maximumRadius": 64
       },
       "visualMask": {
-        "channels": ["r", "g", "b", "a"],
+        "channels": [
+          "r",
+          "g",
+          "b",
+          "a"
+        ],
         "defaultChannel": "a",
-        "coordinates": ["artwork", "local"],
+        "coordinates": [
+          "artwork",
+          "local"
+        ],
         "defaultCoordinates": "artwork",
-        "coverage": ["continuous", "threshold"],
+        "coverage": [
+          "continuous",
+          "threshold"
+        ],
         "defaultCoverage": "continuous",
         "requiresTransparentMesh": true
       },
@@ -449,13 +460,46 @@
         "drawable"
       ],
       "requiresGridMesh": true,
-      "behaviors": ["sway", "weightedTransform", "bend", "wave", "expand", "displacementMap", "interactiveRipple"],
-      "displacement": { "channels": ["r", "g", "b"], "defaultChannels": ["r", "g", "b"] },
-      "ripple": { "centerModes": ["parameter", "pointer"], "defaultCenterMode": "parameter" },
-      "clocks": ["gameplay", "unscaled"],
+      "behaviors": [
+        "sway",
+        "weightedTransform",
+        "bend",
+        "wave",
+        "expand",
+        "displacementMap",
+        "interactiveRipple"
+      ],
+      "displacement": {
+        "channels": [
+          "r",
+          "g",
+          "b"
+        ],
+        "defaultChannels": [
+          "r",
+          "g",
+          "b"
+        ]
+      },
+      "ripple": {
+        "centerModes": [
+          "parameter",
+          "pointer"
+        ],
+        "defaultCenterMode": "parameter"
+      },
+      "clocks": [
+        "gameplay",
+        "unscaled"
+      ],
       "defaultClock": "gameplay",
       "influence": {
-        "channels": ["r", "g", "b", "a"],
+        "channels": [
+          "r",
+          "g",
+          "b",
+          "a"
+        ],
         "defaultChannel": "r"
       }
     }
@@ -481,21 +525,31 @@
       "mask-coordinates",
       "ratio"
     ],
-    "influences": ["r", "g", "b", "a"],
+    "influences": [
+      "r",
+      "g",
+      "b",
+      "a"
+    ],
     "descriptors": [
       {
         "attachment": "compositing",
         "parameter": "blurRadius",
         "type": "number",
         "unit": "logical-pixels",
-        "domain": { "minimum": 0, "maximum": 64 },
+        "domain": {
+          "minimum": 0,
+          "maximum": 64
+        },
         "default": 0,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -503,14 +557,22 @@
         "parameter": "mask.offset",
         "type": "vector2",
         "unit": "mask-coordinates",
-        "domain": { "minimum": -1048576, "maximum": 1048576 },
-        "default": [0, 0],
+        "domain": {
+          "minimum": -1048576,
+          "maximum": 1048576
+        },
+        "default": [
+          0,
+          0
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -518,14 +580,22 @@
         "parameter": "mask.scale",
         "type": "vector2",
         "unit": "ratio",
-        "domain": { "exclusiveMinimum": 0, "maximum": 1048576 },
-        "default": [1, 1],
+        "domain": {
+          "exclusiveMinimum": 0,
+          "maximum": 1048576
+        },
+        "default": [
+          1,
+          1
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -540,7 +610,9 @@
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -548,14 +620,19 @@
         "parameter": "mask.cutoff",
         "type": "number",
         "unit": "ratio",
-        "domain": { "minimum": 0, "maximum": 1 },
+        "domain": {
+          "minimum": 0,
+          "maximum": 1
+        },
         "default": 0.5,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -563,14 +640,19 @@
         "parameter": "mask.feather",
         "type": "number",
         "unit": "ratio",
-        "domain": { "minimum": 0, "maximum": 1 },
+        "domain": {
+          "minimum": 0,
+          "maximum": 1
+        },
         "default": 0,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -579,14 +661,23 @@
         "parameter": "direction",
         "type": "vector2",
         "unit": "direction",
-        "domain": { "minimum": -1048576, "maximum": 1048576, "nonzero": true },
-        "default": [1, 0],
+        "domain": {
+          "minimum": -1048576,
+          "maximum": 1048576,
+          "nonzero": true
+        },
+        "default": [
+          1,
+          0
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -595,14 +686,19 @@
         "parameter": "amplitude",
         "type": "number",
         "unit": "local",
-        "domain": { "minimum": 0, "maximum": 1048576 },
+        "domain": {
+          "minimum": 0,
+          "maximum": 1048576
+        },
         "default": 0,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -611,14 +707,19 @@
         "parameter": "frequency",
         "type": "number",
         "unit": "hertz",
-        "domain": { "minimum": 0, "maximum": 60 },
+        "domain": {
+          "minimum": 0,
+          "maximum": 60
+        },
         "default": 0.5,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -634,7 +735,9 @@
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -643,14 +746,22 @@
         "parameter": "anchor",
         "type": "vector2",
         "unit": "artwork",
-        "domain": { "minimum": 0, "maximum": 1 },
-        "default": [0.5, 0],
+        "domain": {
+          "minimum": 0,
+          "maximum": 1
+        },
+        "default": [
+          0.5,
+          0
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -659,15 +770,28 @@
         "parameter": "pivot",
         "type": "vector2",
         "unit": "artwork",
-        "domain": { "minimum": -16, "maximum": 16 },
-        "default": [0.5, 0.5],
-        "influences": ["r", "g", "b", "a"],
+        "domain": {
+          "minimum": -16,
+          "maximum": 16
+        },
+        "default": [
+          0.5,
+          0.5
+        ],
+        "influences": [
+          "r",
+          "g",
+          "b",
+          "a"
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -676,15 +800,28 @@
         "parameter": "translation",
         "type": "vector2",
         "unit": "local",
-        "domain": { "minimum": -1048576, "maximum": 1048576 },
-        "default": [0, 0],
-        "influences": ["r", "g", "b", "a"],
+        "domain": {
+          "minimum": -1048576,
+          "maximum": 1048576
+        },
+        "default": [
+          0,
+          0
+        ],
+        "influences": [
+          "r",
+          "g",
+          "b",
+          "a"
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -693,15 +830,28 @@
         "parameter": "scale",
         "type": "vector2",
         "unit": "ratio",
-        "domain": { "minimum": -1024, "maximum": 1024 },
-        "default": [1, 1],
-        "influences": ["r", "g", "b", "a"],
+        "domain": {
+          "minimum": -1024,
+          "maximum": 1024
+        },
+        "default": [
+          1,
+          1
+        ],
+        "influences": [
+          "r",
+          "g",
+          "b",
+          "a"
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -712,13 +862,20 @@
         "unit": "degrees",
         "domain": {},
         "default": 0,
-        "influences": ["r", "g", "b", "a"],
+        "influences": [
+          "r",
+          "g",
+          "b",
+          "a"
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -727,14 +884,23 @@
         "parameter": "axis",
         "type": "vector2",
         "unit": "direction",
-        "domain": { "minimum": -1048576, "maximum": 1048576, "nonzero": true },
-        "default": [0, 1],
+        "domain": {
+          "minimum": -1048576,
+          "maximum": 1048576,
+          "nonzero": true
+        },
+        "default": [
+          0,
+          1
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -743,14 +909,22 @@
         "parameter": "pivot",
         "type": "vector2",
         "unit": "artwork",
-        "domain": { "minimum": -16, "maximum": 16 },
-        "default": [0.5, 0],
+        "domain": {
+          "minimum": -16,
+          "maximum": 16
+        },
+        "default": [
+          0.5,
+          0
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -759,14 +933,19 @@
         "parameter": "angle",
         "type": "number",
         "unit": "degrees",
-        "domain": { "minimum": -360, "maximum": 360 },
+        "domain": {
+          "minimum": -360,
+          "maximum": 360
+        },
         "default": 0,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -775,14 +954,19 @@
         "parameter": "falloff",
         "type": "number",
         "unit": "ratio",
-        "domain": { "minimum": 0.0625, "maximum": 16 },
+        "domain": {
+          "minimum": 0.0625,
+          "maximum": 16
+        },
         "default": 1,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -798,7 +982,9 @@
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -807,14 +993,23 @@
         "parameter": "direction",
         "type": "vector2",
         "unit": "direction",
-        "domain": { "minimum": -1048576, "maximum": 1048576, "nonzero": true },
-        "default": [1, 0],
+        "domain": {
+          "minimum": -1048576,
+          "maximum": 1048576,
+          "nonzero": true
+        },
+        "default": [
+          1,
+          0
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -823,14 +1018,19 @@
         "parameter": "amplitude",
         "type": "number",
         "unit": "local",
-        "domain": { "minimum": 0, "maximum": 1048576 },
+        "domain": {
+          "minimum": 0,
+          "maximum": 1048576
+        },
         "default": 0,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -839,14 +1039,19 @@
         "parameter": "wavelength",
         "type": "number",
         "unit": "local",
-        "domain": { "minimum": 0.001, "maximum": 1048576 },
+        "domain": {
+          "minimum": 0.001,
+          "maximum": 1048576
+        },
         "default": 100,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -855,14 +1060,19 @@
         "parameter": "speed",
         "type": "number",
         "unit": "local-per-second",
-        "domain": { "minimum": -1048576, "maximum": 1048576 },
+        "domain": {
+          "minimum": -1048576,
+          "maximum": 1048576
+        },
         "default": 0,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -878,7 +1088,9 @@
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -894,7 +1106,9 @@
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -903,14 +1117,22 @@
         "parameter": "pivot",
         "type": "vector2",
         "unit": "artwork",
-        "domain": { "minimum": -16, "maximum": 16 },
-        "default": [0.5, 0.5],
+        "domain": {
+          "minimum": -16,
+          "maximum": 16
+        },
+        "default": [
+          0.5,
+          0.5
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -919,14 +1141,22 @@
         "parameter": "scale",
         "type": "vector2",
         "unit": "ratio",
-        "domain": { "minimum": 0, "maximum": 1024 },
-        "default": [1, 1],
+        "domain": {
+          "minimum": 0,
+          "maximum": 1024
+        },
+        "default": [
+          1,
+          1
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -935,14 +1165,19 @@
         "parameter": "strength",
         "type": "number",
         "unit": "ratio",
-        "domain": { "minimum": 0, "maximum": 1 },
+        "domain": {
+          "minimum": 0,
+          "maximum": 1
+        },
         "default": 1,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -951,14 +1186,22 @@
         "parameter": "amplitude",
         "type": "vector2",
         "unit": "local",
-        "domain": { "minimum": -1048576, "maximum": 1048576 },
-        "default": [0, 0],
+        "domain": {
+          "minimum": -1048576,
+          "maximum": 1048576
+        },
+        "default": [
+          0,
+          0
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -967,14 +1210,19 @@
         "parameter": "depth",
         "type": "number",
         "unit": "local",
-        "domain": { "minimum": -1048576, "maximum": 1048576 },
+        "domain": {
+          "minimum": -1048576,
+          "maximum": 1048576
+        },
         "default": 0,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -983,14 +1231,22 @@
         "parameter": "uvOffset",
         "type": "vector2",
         "unit": "artwork",
-        "domain": { "minimum": -1024, "maximum": 1024 },
-        "default": [0, 0],
+        "domain": {
+          "minimum": -1024,
+          "maximum": 1024
+        },
+        "default": [
+          0,
+          0
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -999,14 +1255,22 @@
         "parameter": "uvScale",
         "type": "vector2",
         "unit": "ratio",
-        "domain": { "minimum": 0.001, "maximum": 1024 },
-        "default": [1, 1],
+        "domain": {
+          "minimum": 0.001,
+          "maximum": 1024
+        },
+        "default": [
+          1,
+          1
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -1022,7 +1286,9 @@
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -1031,14 +1297,22 @@
         "parameter": "center",
         "type": "vector2",
         "unit": "artwork",
-        "domain": { "minimum": -16, "maximum": 16 },
-        "default": [0.5, 0.5],
+        "domain": {
+          "minimum": -16,
+          "maximum": 16
+        },
+        "default": [
+          0.5,
+          0.5
+        ],
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -1047,14 +1321,19 @@
         "parameter": "radius",
         "type": "number",
         "unit": "local",
-        "domain": { "minimum": 0, "maximum": 1048576 },
+        "domain": {
+          "minimum": 0,
+          "maximum": 1048576
+        },
         "default": 100,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -1063,14 +1342,19 @@
         "parameter": "amplitude",
         "type": "number",
         "unit": "local",
-        "domain": { "minimum": 0, "maximum": 1048576 },
+        "domain": {
+          "minimum": 0,
+          "maximum": 1048576
+        },
         "default": 0,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -1079,14 +1363,19 @@
         "parameter": "wavelength",
         "type": "number",
         "unit": "local",
-        "domain": { "minimum": 0.001, "maximum": 1048576 },
+        "domain": {
+          "minimum": 0.001,
+          "maximum": 1048576
+        },
         "default": 100,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -1095,14 +1384,19 @@
         "parameter": "speed",
         "type": "number",
         "unit": "local-per-second",
-        "domain": { "minimum": -1048576, "maximum": 1048576 },
+        "domain": {
+          "minimum": -1048576,
+          "maximum": 1048576
+        },
         "default": 0,
         "writers": [
           "authored",
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       },
       {
@@ -1118,7 +1412,9 @@
           "composition-input",
           "motion-track",
           "scene",
-          "lua"
+          "lua",
+          "reactive-driver",
+          "stage-controller"
         ]
       }
     ]

@@ -1,6 +1,7 @@
 #include "host/stage_controller_clock.hpp"
 #include "noveltea/script/stage_controller_context.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 namespace noveltea::host {
@@ -50,6 +51,159 @@ TEST_CASE("Controller Light samples merge sparsely in owner order", "[lighting]"
     CHECK(merged.at(occurrence).light.range == 7.f);
     CHECK(merged.at(occurrence).light.enabled == false);
     CHECK_FALSE(parent.at(occurrence).light.enabled);
+}
+
+TEST_CASE("Controller Stage Parameter samples merge sparsely with innermost controller winning",
+          "[stage-parameter][stage-controller]")
+{
+    const auto occurrence = core::StageOccurrenceId::from_number(1);
+    script::ControllerSamples outer, inner, merged;
+    outer[occurrence].stage_parameters["compositing.blurRadius"] = 8.0;
+    outer[occurrence].stage_parameters["compositing.mask.cutoff"] = 0.25;
+    inner[occurrence].stage_parameters["compositing.blurRadius"] = 16.0;
+    inner[occurrence].stage_parameters["deformation.weightedTransform.r.translation"] =
+        std::array<double, 2>{4.0, -2.0};
+    script::merge_controller_samples(merged, outer);
+    script::merge_controller_samples(merged, inner);
+    CHECK(std::get<double>(merged.at(occurrence).stage_parameters.at("compositing.blurRadius")) ==
+          16.0);
+    CHECK(std::get<double>(merged.at(occurrence).stage_parameters.at("compositing.mask.cutoff")) ==
+          0.25);
+    CHECK(std::get<std::array<double, 2>>(
+              merged.at(occurrence)
+                  .stage_parameters.at("deformation.weightedTransform.r.translation")) ==
+          std::array<double, 2>{4.0, -2.0});
+}
+
+TEST_CASE("StageControllerContext enforces parameter domains, privacy, transients, activity "
+          "authority, and atomic rejection on unisolated clips",
+          "[stage-parameter][stage-controller]")
+{
+    const auto make_id = [](const char* text) { return core::StageNodeId::create(text).value(); };
+    core::SpatialDefinitions defs;
+    auto camera = core::StageNode{.id = make_id("cam")};
+    camera.attachments.emplace_back(core::Camera{core::Canvas2D{{200, 200}, 1}});
+
+    auto ctrl_root = core::StageNode{.id = make_id("ctrl")};
+    ctrl_root.attachments.emplace_back(
+        core::StageControllerAttachment{core::ScriptId::create("ctrl").value()});
+
+    auto target = core::StageNode{.id = make_id("target")};
+    target.flatten = true;
+    target.flatten_bounds = Rect{0, 0, 100, 100};
+    target.grid_mesh = core::GridMesh{2, 2};
+    target.attachments.emplace_back(core::Compositing{
+        .mask = core::VisualMask{.source = core::AssetId::create("mask").value(), .cutoff = 0.4f}});
+    core::WeightedTransformDeformation weighted;
+    weighted.slots[0] = core::WeightedTransformSlot{.rotation = 10.0f};
+    target.attachments.emplace_back(core::Deformation{
+        .behavior = weighted,
+        .influence = core::DeformationInfluence{core::AssetId::create("weights").value()}});
+    ctrl_root.children.push_back(target);
+
+    auto clip_only = core::StageNode{.id = make_id("clip-only")};
+    clip_only.attachments.emplace_back(core::Visual{
+        .source = std::nullopt, .color = Color{1, 1, 1, 1}, .bounds = Rect{0, 0, 50, 50}});
+    clip_only.attachments.emplace_back(core::Compositing{
+        .clip = Rect{0, 0, 50, 50},
+        .mask = core::VisualMask{.source = core::AssetId::create("mask").value(), .cutoff = 0.3f}});
+    ctrl_root.children.push_back(clip_only);
+
+    auto priv_inner = core::StageNode{.id = make_id("inner")};
+    priv_inner.flatten = true;
+    priv_inner.flatten_bounds = Rect{0, 0, 40, 40};
+    core::Composition comp{.id = core::CompositionId::create("priv").value(),
+                           .nodes = {priv_inner}};
+    defs.compositions.emplace(comp.id, comp);
+
+    auto comp_mount = core::StageNode{.id = make_id("comp-mount")};
+    comp_mount.composition = comp.id;
+    ctrl_root.children.push_back(comp_mount);
+
+    auto outside = core::StageNode{.id = make_id("outside")};
+    outside.flatten = true;
+    outside.flatten_bounds = Rect{0, 0, 40, 40};
+
+    const auto stage_id = core::StageId::create("stage").value();
+    defs.stages.emplace(stage_id, core::Stage{stage_id,
+                                              core::StageSpace::Canvas2D,
+                                              {camera, ctrl_root, outside},
+                                              {{{{}, {make_id("cam")}}, core::ViewportOutput{}}}});
+    core::StageMount mount{
+        {core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)},
+         core::StageMountSlotId::create("main").value()},
+        stage_id,
+        std::nullopt};
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(defs, {mount}));
+    auto snapshot = occurrences.snapshot();
+    const auto& nodes = snapshot.stages.front().nodes;
+    const auto find_node = [&](const char* name) {
+        const auto it = std::ranges::find_if(nodes, [&](const auto& n) {
+            return !n.key.address.terminal.empty() && n.key.address.terminal.back().text() == name;
+        });
+        REQUIRE(it != nodes.end());
+        return it->occurrence;
+    };
+    const auto owner_occ = find_node("ctrl");
+    const auto target_occ = find_node("target");
+    const auto clip_occ = find_node("clip-only");
+    const auto priv_occ = find_node("inner");
+    const auto outside_occ = find_node("outside");
+    const auto stale_occ = core::StageOccurrenceId::from_number(999999);
+
+    core::StageEvaluationSamples eval_samples;
+    auto batch = std::make_shared<runtime::ControllerCommandBatch>(
+        core::ControllerCommandBatchInput{owner_occ, nodes[1].key, {}});
+    script::StageControllerContext ctx(owner_occ);
+    ctx.begin(snapshot, eval_samples, batch);
+
+    // Valid read/write on owned node across mask, blur, and active weighted slot 'r'.
+    CHECK(std::get<double>(*ctx.stage_parameter(target_occ, "compositing.mask.cutoff")) ==
+          Catch::Approx(0.4));
+    CHECK(
+        ctx.set_stage_parameters(target_occ, {{"compositing.blurRadius", 12.0},
+                                              {"compositing.mask.cutoff", 0.75},
+                                              {"deformation.weightedTransform.r.rotation", 45.0}}));
+    CHECK(std::get<double>(*ctx.stage_parameter(target_occ, "compositing.blurRadius")) ==
+          Catch::Approx(12.0));
+    CHECK(std::get<double>(*ctx.stage_parameter(target_occ, "compositing.mask.cutoff")) ==
+          Catch::Approx(0.75));
+    CHECK(std::get<double>(*ctx.stage_parameter(
+              target_occ, "deformation.weightedTransform.r.rotation")) == Catch::Approx(45.0));
+
+    // Inactive weighted slot 'g' is rejected; stale handle, outside node, and private Composition
+    // interior are all rejected.
+    CHECK_FALSE(
+        ctx.set_stage_parameters(target_occ, {{"deformation.weightedTransform.g.rotation", 10.0}}));
+    CHECK_FALSE(ctx.set_stage_parameters(stale_occ, {{"compositing.blurRadius", 4.0}}));
+    CHECK_FALSE(ctx.set_stage_parameters(outside_occ, {{"compositing.blurRadius", 4.0}}));
+    CHECK_FALSE(ctx.set_stage_parameters(priv_occ, {{"compositing.blurRadius", 4.0}}));
+    CHECK_FALSE(ctx.stage_parameter(priv_occ, "compositing.blurRadius").has_value());
+
+    // Atomic rejection on unisolated clip: blurRadius fails and mask.cutoff is NOT committed.
+    CHECK_FALSE(ctx.set_stage_parameters(
+        clip_occ, {{"compositing.mask.cutoff", 0.9}, {"compositing.blurRadius", 4.0}}));
+    CHECK(std::get<double>(*ctx.stage_parameter(clip_occ, "compositing.mask.cutoff")) ==
+          Catch::Approx(0.3));
+
+    // Permitted durable commit in Ambient batch, and empty patch clears overrides.
+    CHECK(ctx.commit_stage_parameters(target_occ, {{"compositing.mask.cutoff", 0.6}}));
+    CHECK(ctx.commit_stage_parameters(target_occ, {}));
+    CHECK_FALSE(ctx.commit_stage_parameters(priv_occ, {{"compositing.blurRadius", 2.0}}));
+    ctx.end();
+
+    // Preview / Activity authority rejects durable commits while still permitting disposable
+    // writes.
+    auto preview_batch = std::make_shared<runtime::ControllerCommandBatch>(
+        core::ControllerCommandBatchInput{owner_occ, nodes[1].key, {}});
+    script::StageControllerContext activity_ctx(owner_occ);
+    activity_ctx.set_preview_activity_inputs({});
+    activity_ctx.begin(snapshot, eval_samples, preview_batch);
+    CHECK(activity_ctx.set_stage_parameters(target_occ, {{"compositing.blurRadius", 6.0}}));
+    CHECK_FALSE(
+        activity_ctx.commit_stage_parameters(target_occ, {{"compositing.blurRadius", 6.0}}));
+    activity_ctx.end();
 }
 
 TEST_CASE("Stage Controller clock clamps variable updates and bounds fixed-step catch-up")

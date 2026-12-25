@@ -2178,20 +2178,29 @@ struct WriteStageParameter {
 };
 } // namespace
 
-std::optional<StageParameterValue> stage_parameter(std::span<const StageAttachment> attachments,
-                                                   bool flatten, std::string_view path) noexcept
+std::optional<StageParameterValue> stage_parameter(const VisualMask* mask,
+                                                   const Deformation* deformation,
+                                                   std::optional<float> blur_radius,
+                                                   std::string_view path) noexcept
 {
     std::optional<StageParameterValue> result;
     const ReadStageParameter read{result};
     if (path == stage_blur_parameter) {
-        if (flatten)
-            result = double{stage_blur_radius(attachments)};
-    } else if (const auto* mask = stage_visual_mask(attachments);
-               !mask || !visit_mask_parameter(*mask, path, read)) {
-        if (const auto* deformation = stage_deformation(attachments))
+        if (blur_radius)
+            result = double{*blur_radius};
+    } else if (!mask || !visit_mask_parameter(*mask, path, read)) {
+        if (deformation)
             visit_deformation_parameter(*deformation, path, read);
     }
     return result;
+}
+
+std::optional<StageParameterValue> stage_parameter(std::span<const StageAttachment> attachments,
+                                                   bool flatten, std::string_view path) noexcept
+{
+    return stage_parameter(stage_visual_mask(attachments), stage_deformation(attachments),
+                           flatten ? std::optional{stage_blur_radius(attachments)} : std::nullopt,
+                           path);
 }
 
 bool set_stage_parameter(std::vector<StageAttachment>& attachments, bool flatten,
@@ -2255,6 +2264,18 @@ StageParameterOverride evaluate_stage_parameters(const MountedStageNode& node,
                                                     ? add_stage_parameter(*base, value)
                                                     : value,
                                                 *base));
+        }
+    }
+    if (const auto controller = samples.controllers.find(node.occurrence);
+        controller != samples.controllers.end()) {
+        for (const auto& [path, value] : controller->second.stage_parameters) {
+            const auto found = result.find(path);
+            const auto base = found != result.end()
+                                  ? std::optional{found->second}
+                                  : stage_parameter(node.attachments, node.flatten, path);
+            if (!base)
+                continue;
+            result.insert_or_assign(path, constrain_stage_parameter(path, value, *base));
         }
     }
     return result;
@@ -4029,9 +4050,33 @@ Result<std::set<StageOccurrenceId>, Diagnostics> stage_blur_writers(const StageS
 {
     using Result = core::Result<std::set<StageOccurrenceId>, Diagnostics>;
     std::set<StageOccurrenceId> writers;
+    std::map<StageOccurrenceId, const MountedStageNode*> by_occurrence;
+    for (const auto& node : stage.nodes)
+        by_occurrence.emplace(node.occurrence, &node);
+    const auto has_same_scope_controller = [&](const MountedStageNode& node) {
+        for (const auto* cursor = &node; cursor;) {
+            if (cursor->key.address.composition_instances != node.key.address.composition_instances)
+                return false;
+            if (std::ranges::any_of(cursor->attachments, [](const auto& attachment) {
+                    return std::holds_alternative<StageControllerAttachment>(attachment);
+                }))
+                return true;
+            if (!cursor->parent)
+                return false;
+            const auto parent = by_occurrence.find(*cursor->parent);
+            cursor = parent == by_occurrence.end() ? nullptr : parent->second;
+        }
+        return false;
+    };
     for (const auto& node : stage.nodes) {
         if (node.flatten &&
-            (node.reserve_blur || node.desired_parameters.contains(stage_blur_parameter)))
+            (node.reserve_blur || node.desired_parameters.contains(stage_blur_parameter) ||
+             std::ranges::any_of(node.reactive_drivers,
+                                 [](const auto& driver) {
+                                     return driver.property == ReactiveProperty::StageParameter &&
+                                            driver.parameter == stage_blur_parameter;
+                                 }) ||
+             (!node.transient && has_same_scope_controller(node))))
             writers.insert(node.occurrence);
         auto resolved = resolve_node_ambient_motion(snapshot, stage, node);
         if (!resolved)

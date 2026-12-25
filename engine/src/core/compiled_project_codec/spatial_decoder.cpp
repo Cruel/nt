@@ -43,6 +43,18 @@ bool boolean_field(Decoder& decoder, const Json& value, const std::string& path,
     return item ? decoder.boolean(*item, pointer_child(path, key)).value_or(fallback) : fallback;
 }
 
+Vec2 vector2(Decoder& decoder, const Json& value, const std::string& path)
+{
+    if (!value.is_array() || value.size() != 2) {
+        decoder.error(k_code_type, "Expected two spatial coordinates.", path);
+        return {};
+    }
+    const auto* x_val = json_access::element(value, 0);
+    const auto* y_val = json_access::element(value, 1);
+    return {x_val ? number(decoder, *x_val, pointer_index(path, 0)) : 0.0f,
+            y_val ? number(decoder, *y_val, pointer_index(path, 1)) : 0.0f};
+}
+
 Vec3 vector3(Decoder& decoder, const Json& value, const std::string& path)
 {
     if (!value.is_array() || value.size() != 3) {
@@ -1703,7 +1715,8 @@ std::optional<ReactiveDriver> reactive_driver(Decoder& decoder, const Json& valu
                                                   {"rotationDeg", P::Rotation},
                                                   {"scale", P::Scale},
                                                   {"pivot", P::Pivot},
-                                                  {"materialParameter", P::MaterialParameter}})
+                                                  {"materialParameter", P::MaterialParameter},
+                                                  {"stageParameter", P::StageParameter}})
                         : std::nullopt;
     if (!property)
         return std::nullopt;
@@ -1727,6 +1740,13 @@ std::optional<ReactiveDriver> reactive_driver(Decoder& decoder, const Json& valu
         const auto p = pointer_child(path, name);
         if (*property == P::MaterialParameter)
             return item ? decoder.finite_number(*item, p).value_or(0) : 0.;
+        if (*property == P::StageParameter) {
+            const auto* descriptor = stage_parameter_descriptor(
+                result.parameter, stage_node_registry::ParameterWriter::reactiveDriver);
+            if (!descriptor || descriptor->type == stage_node_registry::ParameterType::number)
+                return item ? decoder.finite_number(*item, p).value_or(0) : 0.;
+            return item ? vector2(decoder, *item, p) : Vec2{};
+        }
         return item ? vector3(decoder, *item, p) : Vec3{};
     };
     if (type == "pointer-parallax")

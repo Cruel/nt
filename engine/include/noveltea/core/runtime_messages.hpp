@@ -178,6 +178,12 @@ struct ControllerLightCommand {
     LightOverride patch;
     bool operator==(const ControllerLightCommand&) const = default;
 };
+struct ControllerStageParametersCommand {
+    StageOccurrenceId occurrence;
+    StageNodeKey key;
+    StageParameterOverride patch;
+    bool operator==(const ControllerStageParametersCommand&) const = default;
+};
 struct ControllerMoveInteractable {
     InteractableInstanceId instance;
     compiled::InteractableLocation location;
@@ -416,7 +422,7 @@ struct ControllerAudioCommand {
 using ControllerCommand =
     std::variant<ControllerPropertyCommand, ControllerTransformCommand, ControllerStateCommand,
                  ControllerTransition, MountedCompositionSignal, ControllerAudioCommand,
-                 ControllerModelCommand, ControllerLightCommand>;
+                 ControllerModelCommand, ControllerLightCommand, ControllerStageParametersCommand>;
 struct ControllerCommandBatchInput {
     StageOccurrenceId occurrence;
     StageNodeKey key;

@@ -5856,3 +5856,110 @@ TEST_CASE("Stage attachment registry enforces exclusivity, pairings, and billboa
         CHECK(rejected.error().front().code == "spatial.attachment_conflict");
     }
 }
+
+TEST_CASE("Stage parameter evaluation honors controller precedence, blur reservation, and "
+          "unisolated clip atomicity",
+          "[spatial][stage-parameter]")
+{
+    SpatialDefinitions source;
+    auto camera = node("camera");
+    camera.attachments.emplace_back(Camera{Canvas2D{{200, 200}, 1}});
+
+    auto controller_root = node("ctrl");
+    controller_root.attachments.emplace_back(StageControllerAttachment{id<ScriptId>("ctrl")});
+
+    auto group = node("group");
+    group.flatten = true;
+    group.flatten_bounds = Rect{0, 0, 100, 100};
+    group.grid_mesh = GridMesh{2, 2};
+    group.attachments.emplace_back(
+        Compositing{.mask = VisualMask{.source = id<AssetId>("mask"), .cutoff = 0.2f}});
+    group.attachments.emplace_back(
+        Deformation{.behavior = SwayDeformation{.direction = {1, 0}, .amplitude = 4.0f}});
+    controller_root.children.push_back(group);
+
+    auto reactive_group = node("reactive-group");
+    reactive_group.flatten = true;
+    reactive_group.flatten_bounds = Rect{0, 0, 100, 100};
+    reactive_group.reactive_drivers.push_back(
+        ReactiveDriver{ReactiveProperty::StageParameter, std::string{stage_blur_parameter},
+                       LayoutClockDomain::Gameplay, PointerParallax{8.0, 64.0, 0.0}});
+
+    auto unisolated_clip = node("clip-only");
+    unisolated_clip.attachments.emplace_back(
+        Visual{.source = std::nullopt, .color = Color{1, 1, 1, 1}, .bounds = Rect{0, 0, 50, 50}});
+    unisolated_clip.attachments.emplace_back(
+        Compositing{.clip = Rect{0, 0, 50, 50},
+                    .mask = VisualMask{.source = id<AssetId>("mask"), .cutoff = 0.3f}});
+
+    // Private composition child with flatten should NOT be reserved by an outer StageController.
+    auto comp_inner = node("inner");
+    comp_inner.flatten = true;
+    comp_inner.flatten_bounds = Rect{0, 0, 50, 50};
+    Composition comp{.id = id<CompositionId>("priv"), .nodes = {comp_inner}};
+    source.compositions.emplace(comp.id, comp);
+
+    auto comp_mount = node("comp-mount");
+    comp_mount.composition = comp.id;
+    controller_root.children.push_back(comp_mount);
+
+    const auto stage_id = id<StageId>("canvas");
+    source.stages.emplace(stage_id,
+                          Stage{stage_id,
+                                StageSpace::Canvas2D,
+                                {camera, controller_root, reactive_group, unisolated_clip},
+                                {{address({"camera"}), ViewportOutput{}}}});
+    const auto mounted = mount(shell(), "main", "canvas");
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {mounted}));
+
+    const auto& stage = occurrences.snapshot().stages.front();
+    const auto find_occ = [&](const std::string& name) {
+        const auto it = std::ranges::find_if(stage.nodes, [&](const auto& n) {
+            return !n.key.address.terminal.empty() && n.key.address.terminal.back().text() == name;
+        });
+        REQUIRE(it != stage.nodes.end());
+        return it;
+    };
+    const auto group_it = find_occ("group");
+    const auto reactive_it = find_occ("reactive-group");
+    const auto clip_it = find_occ("clip-only");
+    const auto inner_it = find_occ("inner");
+
+    // Evaluation layer precedence: authored < desired < replace < finite < additive < controller.
+    StageEvaluationSamples samples;
+    samples.parameter_motion_replace[group_it->occurrence]["deformation.sway.amplitude"] = 10.0;
+    samples.parameter_motion_finite[group_it->occurrence]["deformation.sway.amplitude"] = 12.0;
+    samples.parameter_motion_additive[group_it->occurrence]["deformation.sway.amplitude"] = 3.0;
+    auto pre_ctrl = evaluate_stage_parameters(*group_it, samples);
+    CHECK(std::get<double>(pre_ctrl.at("deformation.sway.amplitude")) == Catch::Approx(15.0));
+
+    samples.controllers[group_it->occurrence].stage_parameters["deformation.sway.amplitude"] = 22.0;
+    samples.controllers[group_it->occurrence].stage_parameters["compositing.blurRadius"] = 12.0;
+    // Zero direction falls back to base direction (1, 0).
+    samples.controllers[group_it->occurrence].stage_parameters["deformation.sway.direction"] =
+        std::array<double, 2>{0.0, 0.0};
+    auto post_ctrl = evaluate_stage_parameters(*group_it, samples);
+    CHECK(std::get<double>(post_ctrl.at("deformation.sway.amplitude")) == Catch::Approx(22.0));
+    CHECK(std::get<double>(post_ctrl.at("compositing.blurRadius")) == Catch::Approx(12.0));
+    CHECK(std::get<std::array<double, 2>>(post_ctrl.at("deformation.sway.direction")) ==
+          std::array<double, 2>{1.0, 0.0});
+
+    // Blur reservation: reserved for controller-scoped flattened group and reactive-driver group,
+    // NOT for private composition interior or unisolated clip.
+    const auto writers = stage_blur_writers(occurrences.snapshot(), stage);
+    REQUIRE(writers);
+    CHECK(writers.value().contains(group_it->occurrence));
+    CHECK(writers.value().contains(reactive_it->occurrence));
+    CHECK_FALSE(writers.value().contains(clip_it->occurrence));
+    CHECK_FALSE(writers.value().contains(inner_it->occurrence));
+
+    // Unisolated clip rejects blurRadius atomically without mutating mask.cutoff.
+    auto clip_attachments = clip_it->attachments;
+    CHECK_FALSE(apply_stage_parameters(
+        clip_attachments, clip_it->flatten,
+        {{"compositing.mask.cutoff", 0.8}, {std::string{stage_blur_parameter}, 4.0}}));
+    // Verify copy semantics: original unisolated_clip attachments remain untouched.
+    CHECK(std::get<double>(*stage_parameter(clip_it->attachments, clip_it->flatten,
+                                            "compositing.mask.cutoff")) == Catch::Approx(0.3));
+}

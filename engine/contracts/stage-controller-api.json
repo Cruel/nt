@@ -887,6 +887,43 @@
           "description": "Queues a durable sparse desired Light update in the Ambient batch. Rejected in preview and under Activity authority."
         },
         {
+          "name": "parameter",
+          "params": [
+            {
+              "name": "path",
+              "type": "string"
+            }
+          ],
+          "returnConvention": "query",
+          "authority": "any",
+          "description": "Reads an evaluated Compositing or Deformation numeric parameter by canonical path (such as `compositing.mask.cutoff` or `deformation.sway.amplitude`). Returns a number or `{ x, y }` table."
+        },
+        {
+          "name": "set_parameters",
+          "params": [
+            {
+              "name": "patch",
+              "type": "table"
+            }
+          ],
+          "returnConvention": "mutation",
+          "authority": "any",
+          "description": "Applies sparse frame-local Compositing or Deformation parameter writes after Motion Tracks. Keys are canonical parameter paths; vector2 values are `{ x, y }` tables. Rejects the entire patch atomically if any target or value is invalid."
+        },
+        {
+          "name": "commit_parameters",
+          "params": [
+            {
+              "name": "patch",
+              "type": "table"
+            }
+          ],
+          "returnConvention": "mutation",
+          "authority": "ambient-batch",
+          "counterpart": "set_parameters",
+          "description": "Queues a durable sparse desired Compositing or Deformation parameter update in the Ambient batch. An empty table clears saved overrides. Rejected in preview, under Activity authority, on transient nodes and on Composition-expanded nodes."
+        },
+        {
           "name": "destroy",
           "params": [],
           "returnConvention": "mutation",

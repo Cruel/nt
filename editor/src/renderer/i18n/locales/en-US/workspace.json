@@ -34,6 +34,7 @@
     "scale": "Scale",
     "pivot": "Pivot",
     "materialParameter": "Material parameter",
+    "stageParameter": "Stage parameter",
     "parameter": "Parameter",
     "source": "Source",
     "auto": "Auto",

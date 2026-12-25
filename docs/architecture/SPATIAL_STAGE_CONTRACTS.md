@@ -417,17 +417,26 @@ or `{x=, y=}` in Lua.
 - **Motion Track:** a `stageParameter` keyframe lane, or an `oscillate` segment of kind `parameter`.
 - **Scene and Lua:** `set-stage-parameters` and `noveltea.stages.set_parameters` merge a sparse patch
   into the saved override. An empty patch clears it. Zero is a value, not an absence.
+- **Stage Controller:** `node:parameter(path)` reads the evaluated value, `node:set_parameters(patch)`
+  applies disposable frame-local overrides (innermost controller wins), and `node:commit_parameters(patch)`
+  queues a durable Ambient-batch override (an empty patch clears). Invalid patches reject atomically
+  without partial state, enforcing stale handles, ownership, private Compositions, transients and Activity
+  restrictions.
+- **Reactive Driver:** a `stageParameter` driver applies visual-only scalar or `[x, y]` offsets after
+  controller overrides, staying neutral on static scrub and out of saves and picking.
 
 A Node must already carry the setting: a mask for `mask.*`, the same deformation kind, the
 same slot for `weightedTransform.*`, `flatten` for blur.
 Anything else is refused before publication, as is a value outside its range. Values apply in this
-order: authored or bound, saved override, replacing tracks, finite operations, additive tracks. Blends
+order: authored or bound, saved override, replacing tracks, finite operations, additive tracks,
+Stage Controller overrides, and Reactive Driver offsets. Blends
 may leave the range on the way; the result is clamped back into it. A committing operation saves the
 clamped value, so playing and skipping end the same.
 
 A group whose blur can change while shown reserves filter surfaces for the full 0–64 range, even at
 radius 0, and counts toward the four blurred groups. Writers are a bound or saved radius, an ambient
-track, and a running finite operation. Capacity is therefore refused when the revision is published,
+track, a running finite operation, a Reactive Driver targeting `compositing.blurRadius`, and a
+same-scope Stage Controller. Capacity is therefore refused when the revision is published,
 never in the middle of a tween.
 
 ## Grid mesh

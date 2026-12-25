@@ -584,6 +584,7 @@ Vec3 transform_channel(const core::Transform& pose, core::ReactiveProperty prope
     case P::Pivot:
         return pose.pivot;
     case P::MaterialParameter:
+    case P::StageParameter:
         return {};
     }
     return {};
@@ -616,6 +617,7 @@ void apply_reactive_offset(core::Transform& pose, core::ReactiveProperty propert
         candidate.pivot = add(pose.pivot);
         break;
     case P::MaterialParameter:
+    case P::StageParameter:
         return;
     }
     // A disposable offset must not invalidate an otherwise admissible pose.
@@ -3540,7 +3542,8 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
             auto pose = base;
             for (std::size_t j = 0; j < node.reactive_drivers.size(); ++j) {
                 const auto& driver = node.reactive_drivers[j];
-                if (driver.property != core::ReactiveProperty::MaterialParameter)
+                if (driver.property != core::ReactiveProperty::MaterialParameter &&
+                    driver.property != core::ReactiveProperty::StageParameter)
                     apply_reactive_offset(
                         pose, driver.property,
                         std::get<Vec3>(step(node, j, transform_channel(base, driver.property))));
@@ -3596,6 +3599,58 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                                    std::get<double>(step(node, i, static_cast<double>(base))));
             }
         };
+        const auto stage_parameters = [&](const core::MountedStageNode& node, float* blur_radius,
+                                          std::optional<core::VisualMask>& mask,
+                                          std::optional<core::Deformation>& deformation) -> bool {
+            core::StageParameterOverride pre_bases;
+            core::StageParameterOverride accumulated;
+            bool changed = false;
+            for (std::size_t i = 0; i < node.reactive_drivers.size(); ++i) {
+                const auto& driver = node.reactive_drivers[i];
+                if (driver.property != core::ReactiveProperty::StageParameter)
+                    continue;
+                auto base_it = pre_bases.find(driver.parameter);
+                if (base_it == pre_bases.end()) {
+                    const auto current = core::stage_parameter(
+                        mask ? &*mask : nullptr, deformation ? &*deformation : nullptr,
+                        blur_radius ? std::optional{*blur_radius} : std::nullopt, driver.parameter);
+                    if (!current)
+                        continue;
+                    base_it = pre_bases.emplace(driver.parameter, *current).first;
+                    accumulated.emplace(driver.parameter, *current);
+                }
+                const core::ReactiveValue reactive_base =
+                    std::holds_alternative<double>(base_it->second)
+                        ? core::ReactiveValue{std::get<double>(base_it->second)}
+                        : core::ReactiveValue{
+                              Vec2{static_cast<float>(
+                                       std::get<std::array<double, 2>>(base_it->second)[0]),
+                                   static_cast<float>(
+                                       std::get<std::array<double, 2>>(base_it->second)[1])}};
+                const auto sampled_offset = step(node, i, reactive_base);
+                const core::StageParameterValue delta =
+                    std::holds_alternative<double>(sampled_offset)
+                        ? core::StageParameterValue{std::get<double>(sampled_offset)}
+                        : core::StageParameterValue{std::array<double, 2>{
+                              std::get<Vec2>(sampled_offset).x, std::get<Vec2>(sampled_offset).y}};
+                auto& acc = accumulated.at(driver.parameter);
+                acc = core::constrain_stage_parameter(
+                    driver.parameter, core::add_stage_parameter(acc, delta), base_it->second);
+                changed = true;
+            }
+            if (!changed)
+                return false;
+            if (blur_radius) {
+                if (const auto found = accumulated.find(core::stage_blur_parameter);
+                    found != accumulated.end())
+                    *blur_radius = static_cast<float>(std::get<double>(found->second));
+            }
+            if (mask)
+                core::apply_stage_parameters(*mask, accumulated);
+            if (deformation)
+                core::apply_stage_parameters(*deformation, accumulated);
+            return true;
+        };
         if (output.world) {
             auto& world = output.world->geometry;
             auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
@@ -3640,6 +3695,17 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                 draw.world = batch.commands[i].world = resolved_matrix;
                 if (auto& binding = batch.commands[i].material_binding)
                     material(draw.node, *binding);
+                if (stage_parameters(*definition->second, nullptr, draw.visual_mask,
+                                     draw.deformation)) {
+                    if (draw.deformation && batch.commands[i].grid)
+                        if (const auto* plane = std::get_if<Rect>(&draw.shape))
+                            batch.commands[i].deformation = deformation_draw(
+                                output, draw.node, *draw.deformation, {plane->width, plane->height},
+                                true, &source.ambient_samples);
+                    if (draw.visual_mask)
+                        mask_world_draw(batch.commands[i], output, draw.node, *draw.visual_mask,
+                                        draw.shape);
+                }
                 if (auto& paint = batch.commands[i].text) {
                     const auto& text = std::get<core::StageText>(draw.attachment);
                     auto logical_to_world = core::identity_matrix;
@@ -3730,13 +3796,58 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                                 core::multiply(*view, found->second));
                         }
                         material(draw.node, command);
+                        if (const auto definition = nodes.find(draw.node);
+                            definition != nodes.end() &&
+                            stage_parameters(*definition->second, nullptr, draw.visual_mask,
+                                             draw.deformation)) {
+                            Rect fit{0, 0, 1, 1};
+                            if (const auto sprite =
+                                    source.sprites.find({draw.node, draw.attachment_index});
+                                sprite != source.sprites.end() &&
+                                sprite->second.resource.video_content_rect)
+                                fit = *sprite->second.resource.video_content_rect;
+                            if (draw.visual_mask)
+                                mask_canvas_draw(command, output, draw.node, *draw.visual_mask,
+                                                 draw.visual.bounds, fit);
+                            if (draw.deformation)
+                                command.deformation =
+                                    deformation_draw(output, draw.node, *draw.deformation,
+                                                     {draw.visual.bounds.width * fit.width,
+                                                      draw.visual.bounds.height * fit.height},
+                                                     false, &source.ambient_samples);
+                        }
                     }
                 }
                 batch.draw(std::move(command));
             }
             output.batch = std::move(batch);
-            for (auto& group : output.groups)
+            for (auto& group : output.groups) {
                 material(group.node, group.composite);
+                const auto definition = nodes.find(group.node);
+                if (definition == nodes.end())
+                    continue;
+                const auto geom = output.geometry.groups.find(group.node);
+                float blur = group.blur_radius;
+                auto mask =
+                    geom != output.geometry.groups.end() ? geom->second.visual_mask : std::nullopt;
+                if (stage_parameters(*definition->second, &blur, mask, group.deformation)) {
+                    group.blur_radius = std::min(blur, group.blur_range.maximum);
+                    if (geom != output.geometry.groups.end()) {
+                        geom->second.blur_radius = group.blur_radius;
+                        geom->second.visual_mask = mask;
+                        geom->second.deformation = group.deformation;
+                    }
+                    if (mask && group.composite.visual_mask)
+                        mask_canvas_draw(group.composite, output, group.node, *mask,
+                                         geom != output.geometry.groups.end() && geom->second.bounds
+                                             ? *geom->second.bounds
+                                             : output.geometry.viewport);
+                    if (group.deformation)
+                        group.composite.deformation = deformation_draw(
+                            output, group.node, *group.deformation, group.deformation_size, false,
+                            &source.ambient_samples);
+                }
+            }
         }
     }
     return sampled;

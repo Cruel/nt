@@ -960,6 +960,81 @@ template<bool Durable> int light_patch(lua_State* state)
     return 1;
 }
 
+int read_stage_parameter(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto path = string_arg(state, 2);
+    const auto value =
+        handle && path ? handle->context->stage_parameter(handle->id, *path) : std::nullopt;
+    if (!value)
+        return rejected(state, "spatial.controller_parameter_unavailable");
+    if (const auto* number = std::get_if<double>(&*value)) {
+        lua_pushnumber(state, *number);
+        return 1;
+    }
+    const auto pair = std::get<std::array<double, 2>>(*value);
+    lua_createtable(state, 0, 2);
+    lua_pushnumber(state, pair[0]);
+    lua_setfield(state, -2, "x");
+    lua_pushnumber(state, pair[1]);
+    lua_setfield(state, -2, "y");
+    return 1;
+}
+
+template<bool Durable> int stage_parameter_patch(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    const auto reject = [&] {
+        return rejected(state, "spatial.controller_parameter_patch_denied");
+    };
+    if (!handle || lua_type(state, 2) != LUA_TTABLE)
+        return reject();
+    core::StageParameterOverride patch;
+    lua_pushnil(state);
+    while (lua_next(state, 2)) {
+        const auto path = string_arg(state, -2);
+        if (!path)
+            return reject();
+        core::StageParameterValue parsed;
+        if (lua_type(state, -1) == LUA_TNUMBER) {
+            parsed = lua_tonumber(state, -1);
+        } else if (lua_type(state, -1) == LUA_TTABLE) {
+            std::optional<double> x, y;
+            std::size_t count = 0;
+            lua_pushnil(state);
+            while (lua_next(state, -2)) {
+                ++count;
+                const auto field = string_arg(state, -2);
+                if (!field || lua_type(state, -1) != LUA_TNUMBER)
+                    return reject();
+                if (*field == "x")
+                    x = lua_tonumber(state, -1);
+                else if (*field == "y")
+                    y = lua_tonumber(state, -1);
+                else
+                    return reject();
+                lua_pop(state, 1);
+            }
+            if (!x || !y || count != 2)
+                return reject();
+            parsed = std::array<double, 2>{*x, *y};
+        } else {
+            return reject();
+        }
+        if (!core::valid_stage_parameter(*path, parsed,
+                                         stage_node_registry::ParameterWriter::stageController))
+            return reject();
+        patch.insert_or_assign(std::string(*path), parsed);
+        lua_pop(state, 1);
+    }
+    const bool accepted = Durable ? handle->context->commit_stage_parameters(handle->id, patch)
+                                  : handle->context->set_stage_parameters(handle->id, patch);
+    if (!accepted)
+        return reject();
+    lua_pushboolean(state, true);
+    return 1;
+}
+
 std::optional<std::string> signal_string(lua_State* state, int index)
 {
     if (lua_type(state, index) != LUA_TSTRING)
@@ -2047,6 +2122,7 @@ void merge_controller_samples(ControllerSamples& target, const ControllerSamples
         if (value.camera_fov)
             destination.camera_fov = value.camera_fov;
         core::merge_light_override(destination.light, value.light);
+        core::merge_stage_parameters(destination.stage_parameters, value.stage_parameters);
         for (const auto& [parameter, parameter_value] : value.material_parameters)
             destination.material_parameters.insert_or_assign(parameter, parameter_value);
         for (const auto& [region, admits] : value.region_admission)
@@ -2439,8 +2515,10 @@ void StageControllerContext::end() noexcept
 
 void StageControllerContext::clear_light_samples() noexcept
 {
-    for (auto& [_, sample] : m_writes)
+    for (auto& [_, sample] : m_writes) {
         sample.light = {};
+        sample.stage_parameters.clear();
+    }
     std::erase_if(m_writes,
                   [](const auto& entry) { return entry.second == core::StageControllerSample{}; });
 }
@@ -3443,6 +3521,76 @@ bool StageControllerContext::commit_light(core::StageOccurrenceId id,
     return static_cast<bool>(m_batch->append(core::ControllerLightCommand{id, target->key, patch}));
 }
 
+std::optional<core::StageParameterValue>
+StageControllerContext::stage_parameter(core::StageOccurrenceId id, std::string_view path) const
+{
+    const auto* owner = resolve(m_owner);
+    const auto* target = resolve(id);
+    if (!owner || !target || target->transient ||
+        target->key.address.composition_instances != owner->key.address.composition_instances ||
+        !core::stage_parameter_descriptor(path,
+                                          stage_node_registry::ParameterWriter::stageController))
+        return std::nullopt;
+    const auto base = core::stage_parameter(target->attachments, target->flatten, path);
+    if (!base)
+        return std::nullopt;
+    if (const auto written = m_writes.find(id); written != m_writes.end()) {
+        if (const auto found = written->second.stage_parameters.find(path);
+            found != written->second.stage_parameters.end())
+            return core::constrain_stage_parameter(path, found->second, *base);
+    }
+    const auto evaluated = core::evaluate_stage_parameters(*target, *m_base_samples);
+    if (const auto found = evaluated.find(path); found != evaluated.end())
+        return found->second;
+    return base;
+}
+
+bool StageControllerContext::set_stage_parameters(core::StageOccurrenceId id,
+                                                  const core::StageParameterOverride& patch)
+{
+    const auto* owner = resolve(m_owner);
+    const auto* target = resolve(id);
+    if (!owner || !target || target->transient ||
+        target->key.address.composition_instances != owner->key.address.composition_instances ||
+        !core::valid_stage_parameters(patch, stage_node_registry::ParameterWriter::stageController))
+        return false;
+    auto attachments = target->attachments;
+    if (!core::apply_stage_parameters(attachments, target->flatten, patch))
+        return false;
+    core::merge_stage_parameters(m_writes[id].stage_parameters, patch);
+    return true;
+}
+
+bool StageControllerContext::commit_stage_parameters(core::StageOccurrenceId id,
+                                                     const core::StageParameterOverride& patch)
+{
+    const auto* owner = resolve(m_owner);
+    const auto* target = resolve(id);
+    if (m_preview || m_preview_inputs || !m_batch || !m_batch->active() || !owner || !target ||
+        target->transient || m_snapshot->activity ||
+        !target->key.address.composition_instances.empty() ||
+        !core::valid_stage_parameters(patch, stage_node_registry::ParameterWriter::stageController))
+        return false;
+    auto combined = target->desired_parameters;
+    for (const auto& prior : m_batch->commands())
+        if (const auto* item = std::get_if<core::ControllerStageParametersCommand>(&prior);
+            item && item->key == target->key && item->occurrence == id) {
+            if (item->patch.empty())
+                combined.clear();
+            else
+                core::merge_stage_parameters(combined, item->patch);
+        }
+    if (patch.empty())
+        combined.clear();
+    else
+        core::merge_stage_parameters(combined, patch);
+    auto attachments = target->attachments;
+    if (!core::apply_stage_parameters(attachments, target->flatten, combined))
+        return false;
+    return static_cast<bool>(
+        m_batch->append(core::ControllerStageParametersCommand{id, target->key, patch}));
+}
+
 const core::CompositionSignal* StageControllerContext::signal_contract(std::string_view name) const
 {
     const auto* owner = resolve(m_owner);
@@ -3605,6 +3753,9 @@ void bind_stage_controller_context(lua_State* state, int environment,
         {"commit_transform", commit_transform},
         {"set_light", light_patch<false>},
         {"commit_light", light_patch<true>},
+        {"parameter", read_stage_parameter},
+        {"set_parameters", stage_parameter_patch<false>},
+        {"commit_parameters", stage_parameter_patch<true>},
         {"destroy", destroy_node},
         {"node", child_node},
         {"model_node", model_node},

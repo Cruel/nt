@@ -207,6 +207,12 @@ public:
     [[nodiscard]] bool commit_transform(core::StageOccurrenceId id);
     [[nodiscard]] bool set_light(core::StageOccurrenceId id, const core::LightOverride& patch);
     [[nodiscard]] bool commit_light(core::StageOccurrenceId id, const core::LightOverride& patch);
+    [[nodiscard]] std::optional<core::StageParameterValue>
+    stage_parameter(core::StageOccurrenceId id, std::string_view path) const;
+    [[nodiscard]] bool set_stage_parameters(core::StageOccurrenceId id,
+                                            const core::StageParameterOverride& patch);
+    [[nodiscard]] bool commit_stage_parameters(core::StageOccurrenceId id,
+                                               const core::StageParameterOverride& patch);
     [[nodiscard]] const core::CompositionSignal* signal_contract(std::string_view name) const;
     [[nodiscard]] bool emit_signal(std::string name, core::CompositionInputs payload);
     [[nodiscard]] bool set_cursor(std::string name);

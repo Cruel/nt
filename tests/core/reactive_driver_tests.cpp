@@ -483,3 +483,64 @@ TEST_CASE("Reactive drift is deterministic and bounded with an occurrence-indepe
     }
     CHECK(different);
 }
+
+TEST_CASE("Reactive filters validate and step StageParameter scalar and vector2 channels",
+          "[reactive-driver][stage-parameter]")
+{
+    const auto make_param = [](std::string path, auto filter) {
+        return ReactiveDriver{ReactiveProperty::StageParameter, std::move(path),
+                              LayoutClockDomain::Gameplay, std::move(filter)};
+    };
+    // Valid scalar and vector2 descriptors across behaviors, weighted slots, mask and blur.
+    for (const std::string& scalar_path :
+         {"compositing.blurRadius", "compositing.mask.cutoff", "compositing.mask.feather",
+          "compositing.mask.rotation", "deformation.sway.amplitude",
+          "deformation.weightedTransform.r.rotation", "deformation.bend.angle",
+          "deformation.wave.phase", "deformation.expand.strength",
+          "deformation.displacementMap.depth", "deformation.interactiveRipple.amplitude"}) {
+        CHECK(valid_reactive_driver(make_param(scalar_path, PointerParallax{1.5, 10.0, 0.0})));
+        CHECK(valid_reactive_driver(make_param(scalar_path, NoiseDrift{2.0, 0.5})));
+        CHECK(valid_reactive_driver(make_param(scalar_path, SpeechReactive{.amplitude = 1.0})));
+        CHECK_FALSE(
+            valid_reactive_driver(make_param(scalar_path, PointerParallax{Vec2{1, 1}, 10.0, 0.0})));
+        CHECK_FALSE(valid_reactive_driver(
+            make_param(scalar_path, PointerParallax{Vec3{1, 1, 1}, 10.0, 0.0})));
+    }
+    for (const std::string& vec2_path :
+         {"compositing.mask.offset", "compositing.mask.scale", "deformation.sway.direction",
+          "deformation.weightedTransform.g.translation", "deformation.weightedTransform.a.scale",
+          "deformation.bend.pivot", "deformation.wave.direction", "deformation.expand.scale",
+          "deformation.displacementMap.amplitude", "deformation.interactiveRipple.center"}) {
+        CHECK(valid_reactive_driver(make_param(vec2_path, PointerParallax{Vec2{2, -3}, 10.0, 0})));
+        CHECK(valid_reactive_driver(make_param(vec2_path, NoiseDrift{2.0, Vec2{0.5f, 0.25f}})));
+        CHECK(valid_reactive_driver(
+            make_param(vec2_path, SpeechReactive{.amplitude = Vec2{0.5f, -0.25f}})));
+        CHECK_FALSE(valid_reactive_driver(make_param(vec2_path, PointerParallax{1.0, 10.0, 0.0})));
+        CHECK_FALSE(valid_reactive_driver(
+            make_param(vec2_path, PointerParallax{Vec3{1, 1, 1}, 10.0, 0.0})));
+    }
+    // Reject structural, unknown, and invalid-slot paths.
+    for (const std::string& bad_path :
+         {"", "compositing.blendMode", "compositing.colorMatrix", "deformation.sway.speed",
+          "deformation.weightedTransform.x.rotation", "deformation.weightedTransform.rotation"}) {
+        CHECK_FALSE(valid_reactive_driver(make_param(bad_path, PointerParallax{1.0, 10.0, 0.0})));
+        CHECK_FALSE(
+            valid_reactive_driver(make_param(bad_path, PointerParallax{Vec2{1, 1}, 10.0, 0.0})));
+    }
+
+    // Stepping a 2D vector2 pointer parallax driver and scrubbing neutral.
+    const auto vec_driver =
+        make_param("compositing.mask.offset", PointerParallax{Vec2{4.0f, -2.0f}, 10.0, 0.0});
+    ReactiveFilterState state;
+    CHECK(std::get<Vec2>(step_reactive_driver(vec_driver, state, Vec2{1, 2}, Vec2{0.5f, 0.5f}, 0,
+                                              42)) == Vec2{0, 0});
+    const auto moved = std::get<Vec2>(
+        step_reactive_driver(vec_driver, state, Vec2{1, 2}, Vec2{0.5f, 0.5f}, 0.016, 42));
+    CHECK(moved.x == Catch::Approx(2.0f));
+    CHECK(moved.y == Catch::Approx(-1.0f));
+    // Static scrub returns neutral and resets filter state.
+    const auto scrubbed = std::get<Vec2>(
+        step_reactive_driver(vec_driver, state, Vec2{1, 2}, Vec2{0.5f, 0.5f}, 0.016, 42, true));
+    CHECK(scrubbed == Vec2{0, 0});
+    CHECK_FALSE(state.initialized);
+}
