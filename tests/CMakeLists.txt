@@ -339,6 +339,7 @@ add_executable(noveltea_script_lua_tests
     script/typed_runtime_session_cinematic_playback_tests.cpp
     script/typed_runtime_session_command_builder_tests.cpp
     script/typed_runtime_session_dialogue_choice_tests.cpp
+    script/typed_runtime_session_fixture.cpp
     script/typed_runtime_session_flow_tests.cpp
     script/typed_runtime_session_layout_profile_tests.cpp
     script/typed_runtime_session_lighting_stage_params_tests.cpp
