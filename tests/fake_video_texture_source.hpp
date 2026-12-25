@@ -1,5 +1,6 @@
 #pragma once
 
+#include "noveltea/assets/asset_request_orchestrator.hpp"
 #include "noveltea/assets/typed_assets.hpp"
 
 namespace noveltea::test {

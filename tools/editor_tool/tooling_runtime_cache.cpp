@@ -3,6 +3,7 @@
 
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/shader_binary_integrity.hpp>
+#include <noveltea/core/compiled_project.hpp>
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/prepared_model_codec.hpp>
 

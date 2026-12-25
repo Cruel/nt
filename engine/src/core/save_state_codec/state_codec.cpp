@@ -1316,51 +1316,50 @@ Result<SaveState, Diagnostics> decode_save_state_wire_impl(const jsoncons::json&
         !saved_timers || !saved_completions || !saved_presentation || !saved_mode ||
         !saved_frames || !saved_blocker || !saved_detached_flows || !saved_execution_provenance)
         return Result<SaveState, Diagnostics>::failure(d.take());
-    return Result<SaveState, Diagnostics>::success(
-        SaveState{std::move(*saved_metadata),
-                  std::chrono::milliseconds(*milliseconds),
-                  *saved_random_state,
-                  *saved_next_runtime_instance_id,
-                  *saved_room_entry_sequence,
-                  std::move(*saved_runtime_rooms),
-                  std::move(*saved_runtime_characters),
-                  std::move(*saved_runtime_interactables),
-                  std::move(*saved_overrides),
-                  std::move(*saved_characters),
-                  std::move(*saved_interactables),
-                  std::move(*saved_active_room_visit),
-                  std::move(*saved_room_visits),
-                  std::move(*saved_line_history),
-                  std::move(*saved_choice_history),
-                  std::move(*saved_log),
-                  std::move(*saved_timers),
-                  std::move(*saved_completions),
-                  std::move(saved_presentation->stage_desired),
-                  std::move(saved_presentation->stage_features),
-                  std::move(saved_presentation->stage_motion),
-                  std::move(saved_presentation->model_motion_phases),
-                  std::move(saved_presentation->model_playback),
-                  std::move(saved_presentation->stage_composition_inputs),
-                  std::move(saved_presentation->motion_selections),
-                  std::move(saved_presentation->material_selections),
-                  std::move(saved_presentation->material_parameters),
-                  std::move(saved_presentation->postprocess_effects),
-                  std::move(saved_presentation->desired_mounted_stages),
-                  std::move(saved_presentation->layouts),
-                  std::move(saved_presentation->layout_state_slots),
-                  std::move(saved_presentation->desired_audio),
-                  std::move(saved_presentation->desired_audio_filters),
-                  std::move(saved_presentation->presented_text),
-                  std::move(saved_presentation->active_choice),
-                  std::move(*saved_mode),
-                  std::move(*saved_frames),
-                  std::move(*saved_blocker),
-                  std::move(*saved_detached_flows),
-                  std::move(*saved_execution_provenance),
-                  std::move(saved_presentation->stage_lights),
-                  std::move(saved_presentation->stage_parameters),
-                  std::move(saved_presentation->controlled_playback),
-                  std::move(saved_presentation->cinematics)});
+    SaveState save(std::move(*saved_metadata), std::move(*saved_mode));
+    save.play_time = std::chrono::milliseconds(*milliseconds);
+    save.random_state = *saved_random_state;
+    save.next_runtime_instance_id = *saved_next_runtime_instance_id;
+    save.room_entry_sequence = *saved_room_entry_sequence;
+    save.runtime_rooms = std::move(*saved_runtime_rooms);
+    save.runtime_characters = std::move(*saved_runtime_characters);
+    save.runtime_interactables = std::move(*saved_runtime_interactables);
+    save.property_overrides = std::move(*saved_overrides);
+    save.characters = std::move(*saved_characters);
+    save.interactables = std::move(*saved_interactables);
+    save.active_room_visit = std::move(*saved_active_room_visit);
+    save.room_visits = std::move(*saved_room_visits);
+    save.dialogue_line_history = std::move(*saved_line_history);
+    save.dialogue_choice_history = std::move(*saved_choice_history);
+    save.text_log = std::move(*saved_log);
+    save.logical_timers = std::move(*saved_timers);
+    save.pending_timer_completions = std::move(*saved_completions);
+    save.stage_desired = std::move(saved_presentation->stage_desired);
+    save.stage_features = std::move(saved_presentation->stage_features);
+    save.stage_motion = std::move(saved_presentation->stage_motion);
+    save.model_motion_phases = std::move(saved_presentation->model_motion_phases);
+    save.model_playback = std::move(saved_presentation->model_playback);
+    save.stage_composition_inputs = std::move(saved_presentation->stage_composition_inputs);
+    save.motion_selections = std::move(saved_presentation->motion_selections);
+    save.material_selections = std::move(saved_presentation->material_selections);
+    save.material_parameters = std::move(saved_presentation->material_parameters);
+    save.postprocess_effects = std::move(saved_presentation->postprocess_effects);
+    save.desired_mounted_stages = std::move(saved_presentation->desired_mounted_stages);
+    save.mounted_layouts = std::move(saved_presentation->layouts);
+    save.layout_state_slots = std::move(saved_presentation->layout_state_slots);
+    save.desired_audio = std::move(saved_presentation->desired_audio);
+    save.desired_audio_filters = std::move(saved_presentation->desired_audio_filters);
+    save.presented_text = std::move(saved_presentation->presented_text);
+    save.active_choice = std::move(saved_presentation->active_choice);
+    save.flow_stack = std::move(*saved_frames);
+    save.blocker = std::move(*saved_blocker);
+    save.detached_flows = std::move(*saved_detached_flows);
+    save.execution_provenance = std::move(*saved_execution_provenance);
+    save.stage_lights = std::move(saved_presentation->stage_lights);
+    save.stage_parameters = std::move(saved_presentation->stage_parameters);
+    save.controlled_playback = std::move(saved_presentation->controlled_playback);
+    save.cinematics = std::move(saved_presentation->cinematics);
+    return Result<SaveState, Diagnostics>::success(std::move(save));
 }
 
 Result<SaveState, Diagnostics> decode_save_state_impl(const CompiledProject& project,

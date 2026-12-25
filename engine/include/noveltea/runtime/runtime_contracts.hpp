@@ -51,6 +51,13 @@ struct RuntimeDialogueExecutionSnapshot {
 };
 
 struct RuntimePublication {
+    explicit RuntimePublication(RuntimePublicationRevision revision);
+    ~RuntimePublication();
+    RuntimePublication(const RuntimePublication&);
+    RuntimePublication& operator=(const RuntimePublication&);
+    RuntimePublication(RuntimePublication&&) noexcept;
+    RuntimePublication& operator=(RuntimePublication&&) noexcept;
+
     RuntimePublicationRevision revision;
     core::TypedRuntimeUIViewState gameplay_ui;
     core::RuntimePresentationSnapshot presentation;
@@ -108,6 +115,13 @@ struct RuntimeBudgetOutcome {
 };
 
 struct RuntimeDispatchResult {
+    RuntimeDispatchResult();
+    ~RuntimeDispatchResult();
+    RuntimeDispatchResult(const RuntimeDispatchResult&);
+    RuntimeDispatchResult& operator=(const RuntimeDispatchResult&);
+    RuntimeDispatchResult(RuntimeDispatchResult&&) noexcept;
+    RuntimeDispatchResult& operator=(RuntimeDispatchResult&&) noexcept;
+
     RuntimeInputDisposition disposition = RuntimeInputDisposition::Unhandled;
     std::optional<core::RuntimeInputMessage> session_replacement_request;
     std::optional<core::RuntimePresentationSnapshot> presentation_predecessor;

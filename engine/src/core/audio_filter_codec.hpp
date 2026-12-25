@@ -1,7 +1,8 @@
 #pragma once
 
 #include "json_decoder.hpp"
-#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/audio_filter_parameters.hpp"
+#include "noveltea/core/compiled_types.hpp"
 
 namespace noveltea::core {
 

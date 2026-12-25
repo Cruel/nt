@@ -1,5 +1,7 @@
 #include "noveltea/core/save_state.hpp"
+#include "noveltea/core/session_state.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/spatial_stage_persistence.hpp"
 
 #include <algorithm>
 #include <type_traits>
@@ -362,50 +364,20 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
     for (const auto& detached : session.m_detached_flow_executions)
         register_stack(detached.context.flow_stack);
 
-    SaveState save{
-        .metadata = {.project = project.identity().id,
-                     .project_version = project.identity().version,
-                     .save_contract = project.save_contract()},
-        .play_time = session.m_play_time,
-        .random_state = session.m_random_state,
-        .next_runtime_instance_id = session.m_next_runtime_instance_id,
-        .room_entry_sequence = session.m_room_entry_sequence,
-        .runtime_rooms = {},
-        .runtime_characters = {},
-        .runtime_interactables = {},
-        .property_overrides = {},
-        .characters = session.m_character_world,
-        .interactables = session.m_interactables,
-        .active_room_visit = session.m_room_visit,
-        .room_visits = {},
-        .dialogue_line_history = {},
-        .dialogue_choice_history = {},
-        .text_log = session.m_text_log,
-        .logical_timers = {},
-        .pending_timer_completions = {},
-        .stage_desired = {},
-        .stage_features = {},
-        .stage_motion = {},
-        .model_motion_phases = {},
-        .model_playback = {},
-        .stage_composition_inputs = {},
-        .motion_selections = {},
-        .material_selections = {},
-        .material_parameters = {},
-        .postprocess_effects = {},
-        .desired_mounted_stages = {},
-        .mounted_layouts = {},
-        .layout_state_slots = {},
-        .desired_audio = {},
-        .desired_audio_filters = {},
-        .presented_text = session.m_presented_text,
-        .active_choice = session.m_active_choice,
-        .mode = session.m_mode,
-        .flow_stack = {},
-        .blocker = std::nullopt,
-        .detached_flows = {},
-        .execution_provenance = {},
-    };
+    SaveState save(SaveStateMetadata{.project = project.identity().id,
+                                     .project_version = project.identity().version,
+                                     .save_contract = project.save_contract()},
+                   session.m_mode);
+    save.play_time = session.m_play_time;
+    save.random_state = session.m_random_state;
+    save.next_runtime_instance_id = session.m_next_runtime_instance_id;
+    save.room_entry_sequence = session.m_room_entry_sequence;
+    save.characters = session.m_character_world;
+    save.interactables = session.m_interactables;
+    save.active_room_visit = session.m_room_visit;
+    save.text_log = session.m_text_log;
+    save.presented_text = session.m_presented_text;
+    save.active_choice = session.m_active_choice;
 
     save.runtime_rooms.reserve(session.m_runtime_rooms.size());
     for (const auto& value : session.m_runtime_rooms)
@@ -823,6 +795,49 @@ Result<SaveState, Diagnostics> make_save_state(const CompiledProject& project,
     if (!diagnostics.empty())
         return Result<SaveState, Diagnostics>::failure(std::move(diagnostics));
     return Result<SaveState, Diagnostics>::success(std::move(save));
+}
+
+SaveState::SaveState(SaveStateMetadata metadata_value, RuntimeMode mode_value)
+    : metadata(std::move(metadata_value)), mode(std::move(mode_value))
+{
+}
+
+SaveState::~SaveState() = default;
+SaveState::SaveState(const SaveState&) = default;
+SaveState& SaveState::operator=(const SaveState&) = default;
+SaveState::SaveState(SaveState&&) noexcept = default;
+SaveState& SaveState::operator=(SaveState&&) noexcept = default;
+
+SavedStageNodeKey saved_stage_feature_key(const SavedStageFeature& feature)
+{
+    return std::visit(
+        [](const auto& value) -> SavedStageNodeKey {
+            using T = std::decay_t<decltype(value)>;
+            const auto occurrence = [&]() -> StageNodeMaterialOccurrence {
+                if constexpr (std::is_same_v<T, SavedBackgroundOverride>)
+                    return stage_background_material();
+                else if constexpr (std::is_same_v<T, SavedCameraView>)
+                    return stage_material_occurrence({{}, {StageNodeId::create("camera").value()}});
+                else if constexpr (std::is_same_v<T, SavedActorPresentation>) {
+                    return stage_material_occurrence(std::visit(
+                        [](const auto& key) -> StageNodeAddress {
+                            using K = std::decay_t<decltype(key)>;
+                            if constexpr (std::is_same_v<K, SavedSceneActorKey>)
+                                return {{},
+                                        {stage_semantic_node("scene-actor", key.owner.scene,
+                                                             key.slot)}};
+                            else
+                                return stage_actor_address(ActorPresentationKey{key});
+                        },
+                        value.key));
+                } else if constexpr (std::is_same_v<T, SavedPresentationProp>)
+                    return stage_prop_material(value.instance);
+                else
+                    return stage_environment_material(value.instance);
+            }();
+            return {value.owner, occurrence.slot, occurrence.address};
+        },
+        feature);
 }
 
 } // namespace noveltea::core

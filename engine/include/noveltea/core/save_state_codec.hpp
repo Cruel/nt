@@ -1,6 +1,7 @@
 #pragma once
 
-#include "noveltea/core/save_state.hpp"
+#include "noveltea/core/diagnostic.hpp"
+#include "noveltea/core/result.hpp"
 #include "noveltea/core/save_state_text_codec.hpp"
 
 #include <jsoncons/json.hpp>
@@ -9,6 +10,9 @@
 #include <string_view>
 
 namespace noveltea::core {
+
+class CompiledProject;
+struct SaveState;
 
 // The codec is the sole JSON boundary for the typed save contract. It validates and decodes
 // SaveState values but does not restore SessionState; restoration is owned by the runtime/Flow

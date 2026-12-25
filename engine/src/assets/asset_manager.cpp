@@ -1,4 +1,6 @@
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/asset_request_orchestrator.hpp"
+#include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/data_asset_codec.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
@@ -2205,6 +2207,71 @@ std::vector<std::string> AssetManager::describe_mounts() const
         }
     }
     return result;
+}
+
+TextureAssetRequest material_texture_request(ShaderRole role, std::string_view name,
+                                             std::string_view source,
+                                             MaterialTextureSampler sampler,
+                                             TextureColorSpace color_space)
+{
+    TextureAssetRequest request{.path = std::string(source),
+                                .sampler = physical_texture_sampler(sampler)};
+    if (color_space == TextureColorSpace::Srgb ||
+        (role == ShaderRole::Engine3D &&
+         (name == "s_baseColor" || name == "s_emissive" || name == "s_mtoonShade" ||
+          name == "s_mtoonMatcap" || name == "s_mtoonRim"))) {
+        const bool nearest = request.sampler == MaterialTextureSampler::ClampNearest;
+        core::PreparedModelTextureSlot slot{};
+        slot.wrap_u = slot.wrap_v = core::ModelWrap::ClampToEdge;
+        request.model_sampling =
+            model_texture_sampling(slot,
+                                   nearest ? core::compiled::ImageSampling::Nearest
+                                           : core::compiled::ImageSampling::Linear,
+                                   TextureColorSpace::Srgb);
+    }
+    return request;
+}
+
+TextureAssetRequest
+material_texture_override_request(const MaterialDefinition& material, std::string_view name,
+                                  std::string_view source,
+                                  std::optional<MaterialTextureSampler> image_sampler)
+{
+    const auto assignment =
+        std::ranges::find(material.textures, name, &MaterialTextureAssignment::sampler);
+    const bool declared = assignment != material.textures.end();
+    const auto slot_sampler =
+        declared ? assignment->filtering : MaterialTextureSampler::ClampLinear;
+    return material_texture_request(
+        material.role, name, source,
+        material.role == ShaderRole::Engine3D ? slot_sampler : image_sampler.value_or(slot_sampler),
+        declared ? assignment->color_space : TextureColorSpace::Linear);
+}
+
+core::DiagnosticResult<TextureAssetRequest> resolve_model_texture_request(
+    const core::CompiledProject& project, std::string_view locale,
+    const core::PreparedModelTextureSlot& slot, std::string_view embedded_path,
+    const std::optional<core::AssetId>& asset_binding,
+    const std::optional<core::AssetId>& occurrence_override, TextureColorSpace color_space)
+{
+    using Output = core::DiagnosticResult<TextureAssetRequest>;
+    const auto& selected = occurrence_override ? occurrence_override : asset_binding;
+    std::optional<core::compiled::ImageSampling> sampling;
+    std::string_view path = embedded_path;
+    if (selected) {
+        const auto* image = project.resolve_asset(*selected, locale);
+        if (!image || image->kind != core::compiled::AssetKind::Image || !image->sampling)
+            return Output::failure({"assets.model_texture.invalid_image",
+                                    "Model texture must resolve to an Image Asset."});
+        path = image->path;
+        sampling = image->sampling;
+    }
+    const auto parsed = AssetPath::parse_with_default_namespace(path);
+    if (!parsed || parsed->empty() || parsed->namespace_name() != "project")
+        return Output::failure({"assets.model_texture.invalid_path",
+                                "Model texture requires a valid project resource path."});
+    return Output::success({.path = parsed->logical_path(),
+                            .model_sampling = model_texture_sampling(slot, sampling, color_space)});
 }
 
 } // namespace noveltea::assets

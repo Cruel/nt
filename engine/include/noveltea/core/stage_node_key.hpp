@@ -40,6 +40,19 @@ struct StageNodeKey {
     auto operator<=>(const StageNodeKey&) const = default;
 };
 
+using StageOccurrenceId = SessionSequence<struct StageOccurrenceIdTag>;
+
+// Ephemeral occurrence protects the durable instance address against remounts.
+// Payload values are the effective values at emission, never authoring references.
+struct MountedCompositionSignal {
+    StageNodeKey instance;
+    StageOccurrenceId occurrence;
+    CompositionId composition;
+    std::string signal;
+    CompositionInputs payload;
+    bool operator==(const MountedCompositionSignal&) const = default;
+};
+
 using StageDesiredState = std::map<StageNodeKey, TransformOverride>;
 using StageLightState = std::map<StageNodeKey, LightOverride>;
 using StageParameterState = std::map<StageNodeKey, StageParameterOverride>;
@@ -64,11 +77,8 @@ using DesiredStageFeature =
                  DesiredPresentationProp, DesiredPresentationEnvironment>;
 using StageFeatureState = std::map<StageNodeKey, DesiredStageFeature>;
 
-[[nodiscard]] inline StageNodeKey stage_feature_key(const PresentationOwner& owner,
-                                                    const StageNodeMaterialOccurrence& occurrence)
-{
-    return {{owner, occurrence.slot}, occurrence.address};
-}
+[[nodiscard]] StageNodeKey stage_feature_key(const PresentationOwner& owner,
+                                             const StageNodeMaterialOccurrence& occurrence);
 
 [[nodiscard]] inline StageNodeKey stage_background_key(const PresentationOwner& owner)
 {
@@ -95,24 +105,7 @@ stage_environment_key(const PresentationOwner& owner,
 {
     return stage_feature_key(owner, stage_environment_material(instance));
 }
-[[nodiscard]] inline StageNodeKey stage_feature_key(const DesiredStageFeature& feature)
-{
-    return std::visit(
-        [](const auto& value) -> StageNodeKey {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, DesiredBackgroundOverride>)
-                return stage_background_key(value.owner);
-            else if constexpr (std::is_same_v<T, DesiredCameraView>)
-                return stage_camera_key(value.owner);
-            else if constexpr (std::is_same_v<T, DesiredActorPresentation>)
-                return stage_actor_key(value.owner, value.key);
-            else if constexpr (std::is_same_v<T, DesiredPresentationProp>)
-                return stage_prop_key(value.owner, value.instance);
-            else
-                return stage_environment_key(value.owner, value.instance);
-        },
-        feature);
-}
+[[nodiscard]] StageNodeKey stage_feature_key(const DesiredStageFeature& feature);
 
 template<class Feature, class Store> [[nodiscard]] auto stage_features(Store& store)
 {

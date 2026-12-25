@@ -5,6 +5,7 @@
 #include "noveltea/audio/audio_backend.hpp"
 
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/asset_request_orchestrator.hpp"
 #include "assets/asset_preparation_io.hpp"
 
 #define MINIAUDIO_IMPLEMENTATION

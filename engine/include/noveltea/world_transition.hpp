@@ -1,9 +1,12 @@
 #pragma once
 
 #include "noveltea/animation/tween_service.hpp"
-#include "noveltea/presentation/presentation_coordinator.hpp"
+#include "noveltea/core/motion_track.hpp"
+#include "noveltea/core/presentation_operation_contracts.hpp"
 #include "noveltea/core/runtime_clock.hpp"
-#include "noveltea/world_presentation.hpp"
+#include "noveltea/core/stage_node_key.hpp"
+#include "noveltea/math/geometry.hpp"
+#include "noveltea/presentation/presentation_coordinator.hpp"
 
 #include <chrono>
 #include <optional>

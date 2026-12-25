@@ -15,12 +15,9 @@ TEST_CASE("runtime dispatch result classifies acceptance and publication presenc
     const auto revision = runtime::RuntimePublicationRevision::from_number(7);
     REQUIRE(revision.has_value());
 
-    runtime::RuntimeDispatchResult result{
-        .disposition = runtime::RuntimeInputDisposition::Handled,
-        .publication =
-            runtime::RuntimePublication{
-                .revision = *revision, .gameplay_ui = {}, .presentation = {}, .observations = {}},
-    };
+    runtime::RuntimeDispatchResult result;
+    result.disposition = runtime::RuntimeInputDisposition::Handled;
+    result.publication.emplace(*revision);
 
     CHECK(result.accepted());
     REQUIRE(result.has_publication());

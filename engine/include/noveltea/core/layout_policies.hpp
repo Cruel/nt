@@ -1,6 +1,6 @@
 #pragma once
 
-#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
 
 namespace noveltea::core {

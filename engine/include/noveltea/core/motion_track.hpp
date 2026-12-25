@@ -1,6 +1,6 @@
 #pragma once
 
-#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/motion_loop.hpp"

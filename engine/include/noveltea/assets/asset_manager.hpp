@@ -1,10 +1,13 @@
 #pragma once
 
-#include "noveltea/assets/asset_request_orchestrator.hpp"
+#include "noveltea/assets/asset_request.hpp"
+#include "noveltea/assets/asset_residency.hpp"
 #include "noveltea/assets/asset_source.hpp"
 #include "noveltea/assets/resource_aliases.hpp"
 #include "noveltea/assets/typed_assets.hpp"
-#include "noveltea/runtime/runtime_ports.hpp"
+#include "noveltea/core/asset_telemetry.hpp"
+#include "noveltea/jobs/job_executor.hpp"
+#include "noveltea/runtime/script_source_port.hpp"
 
 #include <filesystem>
 #include <cstdint>
@@ -21,6 +24,8 @@ class CompiledProject;
 } // namespace noveltea::core
 
 namespace noveltea::assets {
+
+template<class Asset> class AssetRequestHandle;
 
 [[nodiscard]] FontAssetConfig project_font_config(const core::CompiledProject& project,
                                                   std::string_view locale);

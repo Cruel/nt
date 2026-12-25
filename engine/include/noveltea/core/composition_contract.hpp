@@ -1,10 +1,13 @@
 #pragma once
 
-#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/composition_value.hpp"
 
 #include <map>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace noveltea::core {
 

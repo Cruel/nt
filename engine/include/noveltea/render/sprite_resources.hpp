@@ -4,6 +4,7 @@
 #include "noveltea/active_text_playback.hpp"
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/render/quad_batch.hpp"
 
 #include <memory>

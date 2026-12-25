@@ -1,6 +1,7 @@
 #pragma once
 
-#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/diagnostic.hpp"
+#include "noveltea/core/result.hpp"
 
 #include <jsoncons/json_fwd.hpp>
 
@@ -8,6 +9,12 @@
 #include <string_view>
 
 namespace noveltea::core {
+
+class CompiledProject;
+namespace compiled {
+struct LocalizationCatalog;
+struct Typography;
+} // namespace compiled
 
 // Strictly decodes and semantically links noveltea.compiled.project format version 1. The input
 // JSON is a boundary value only and is never retained by the returned project.

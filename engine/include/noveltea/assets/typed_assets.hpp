@@ -3,7 +3,7 @@
 #include "noveltea/assets/asset_source.hpp"
 #include "noveltea/assets/region_mask_coverage.hpp"
 #include "noveltea/audio/audio_types.hpp"
-#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/core/prepared_model.hpp"
 #include "noveltea/core/typography.hpp"
@@ -21,6 +21,10 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace noveltea::core {
+class CompiledProject;
+} // namespace noveltea::core
 
 namespace noveltea::assets {
 
@@ -161,75 +165,27 @@ physical_texture_sampler(MaterialTextureSampler sampler) noexcept
 
 // sRGB slots use the same decoding and linear-light mip generation as imported
 // Model textures. The Engine3D color channels are always sRGB.
-[[nodiscard]] inline TextureAssetRequest
-material_texture_request(ShaderRole role, std::string_view name, std::string_view source,
-                         MaterialTextureSampler sampler, TextureColorSpace color_space)
-{
-    TextureAssetRequest request{.path = std::string(source),
-                                .sampler = physical_texture_sampler(sampler)};
-    if (color_space == TextureColorSpace::Srgb ||
-        (role == ShaderRole::Engine3D &&
-         (name == "s_baseColor" || name == "s_emissive" || name == "s_mtoonShade" ||
-          name == "s_mtoonMatcap" || name == "s_mtoonRim"))) {
-        const bool nearest = request.sampler == MaterialTextureSampler::ClampNearest;
-        core::PreparedModelTextureSlot slot{};
-        slot.wrap_u = slot.wrap_v = core::ModelWrap::ClampToEdge;
-        request.model_sampling =
-            model_texture_sampling(slot,
-                                   nearest ? core::compiled::ImageSampling::Nearest
-                                           : core::compiled::ImageSampling::Linear,
-                                   TextureColorSpace::Srgb);
-    }
-    return request;
-}
+[[nodiscard]] TextureAssetRequest material_texture_request(ShaderRole role, std::string_view name,
+                                                           std::string_view source,
+                                                           MaterialTextureSampler sampler,
+                                                           TextureColorSpace color_space);
 
 // Outside Engine3D an override keeps the replacement image's own filtering, as
 // its ordinary lease does. Engine3D slots choose their filtering themselves.
-[[nodiscard]] inline TextureAssetRequest
+[[nodiscard]] TextureAssetRequest
 material_texture_override_request(const MaterialDefinition& material, std::string_view name,
                                   std::string_view source,
-                                  std::optional<MaterialTextureSampler> image_sampler)
-{
-    const auto assignment =
-        std::ranges::find(material.textures, name, &MaterialTextureAssignment::sampler);
-    const bool declared = assignment != material.textures.end();
-    const auto slot_sampler =
-        declared ? assignment->filtering : MaterialTextureSampler::ClampLinear;
-    return material_texture_request(
-        material.role, name, source,
-        material.role == ShaderRole::Engine3D ? slot_sampler : image_sampler.value_or(slot_sampler),
-        declared ? assignment->color_space : TextureColorSpace::Linear);
-}
+                                  std::optional<MaterialTextureSampler> image_sampler);
 
 // Resolve the winning Image Asset first, then combine its physical sampling
 // with the slot's address mode and semantic color space.
-[[nodiscard]] inline core::DiagnosticResult<TextureAssetRequest>
+[[nodiscard]] core::DiagnosticResult<TextureAssetRequest>
 resolve_model_texture_request(const core::CompiledProject& project, std::string_view locale,
                               const core::PreparedModelTextureSlot& slot,
                               std::string_view embedded_path,
                               const std::optional<core::AssetId>& asset_binding,
                               const std::optional<core::AssetId>& occurrence_override,
-                              TextureColorSpace color_space = TextureColorSpace::Srgb)
-{
-    using Output = core::DiagnosticResult<TextureAssetRequest>;
-    const auto& selected = occurrence_override ? occurrence_override : asset_binding;
-    std::optional<core::compiled::ImageSampling> sampling;
-    std::string_view path = embedded_path;
-    if (selected) {
-        const auto* image = project.resolve_asset(*selected, locale);
-        if (!image || image->kind != core::compiled::AssetKind::Image || !image->sampling)
-            return Output::failure({"assets.model_texture.invalid_image",
-                                    "Model texture must resolve to an Image Asset."});
-        path = image->path;
-        sampling = image->sampling;
-    }
-    const auto parsed = AssetPath::parse_with_default_namespace(path);
-    if (!parsed || parsed->empty() || parsed->namespace_name() != "project")
-        return Output::failure({"assets.model_texture.invalid_path",
-                                "Model texture requires a valid project resource path."});
-    return Output::success({.path = parsed->logical_path(),
-                            .model_sampling = model_texture_sampling(slot, sampling, color_space)});
-}
+                              TextureColorSpace color_space = TextureColorSpace::Srgb);
 
 struct TextureAlphaCoverage {
     std::uint16_t width = 0;

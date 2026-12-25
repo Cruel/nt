@@ -336,22 +336,11 @@ RuntimeExecutor::runtime_ui_view(std::string_view runtime_locale)
         if (locale.supported)
             locale_view.available_locales.push_back(core::runtime_locale_option(locale));
     }
-    core::TypedRuntimeUIViewState view{.mode = runtime_mode_name(m_state),
-                                       .gameplay_paused = m_state.gameplay_paused(),
-                                       .effective_gameplay_pause = {},
-                                       .locale = std::move(locale_view),
-                                       .scene = std::nullopt,
-                                       .dialogue = std::nullopt,
-                                       .room = std::nullopt,
-                                       .interaction = std::nullopt,
-                                       .inventory = {},
-                                       .text_log = {m_state.text_log()},
-                                       .maps = {},
-                                       .selected_subjects = {},
-                                       .verb_offers = {},
-                                       .verb_menu_open = false,
-                                       .command_builder = {},
-                                       .can_continue = false};
+    core::TypedRuntimeUIViewState view;
+    view.mode = runtime_mode_name(m_state);
+    view.gameplay_paused = m_state.gameplay_paused();
+    view.locale = std::move(locale_view);
+    view.text_log = {m_state.text_log()};
     auto inventory = inventory_view(runtime_locale);
     auto* inventory_value = inventory.value_if();
     if (inventory_value == nullptr)

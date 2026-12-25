@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/save_state.hpp"
 #include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"

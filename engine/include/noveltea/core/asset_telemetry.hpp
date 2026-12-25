@@ -3,7 +3,7 @@
 #include "noveltea/assets/asset_residency.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/loading_progress.hpp"
-#include "noveltea/core/runtime_presentation_contracts.hpp"
+#include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/jobs/job_types.hpp"
 
 #include <array>

@@ -897,38 +897,35 @@ Result<CompiledProject, Diagnostics> link(compiled::wire::SharedProject wire,
         std::move(wire.settings.dialogue_line_meta_shape),
         wire.settings.rollback};
 
-    auto result = CompiledProject::create(compiled::CompiledProjectInput{
-        .identity = std::move(wire.identity),
-        .settings = std::move(settings),
-        .entrypoint = std::move(wire.entrypoint),
-        .flow_prediction = std::move(wire.flow_prediction),
-        .bootstrap_module = std::move(wire.bootstrap_module),
-        .save_contract = std::move(wire.save_contract),
-        .localization = std::move(wire.localization),
-        .properties = std::move(properties),
-        .traits = std::move(traits),
-        .archetypes = std::move(archetypes),
-        .inventories = std::move(wire.inventories),
-        .assets = std::move(wire.assets),
-        .animations = std::move(wire.animations),
-        .layouts = std::move(wire.layouts),
-        .material_interfaces = std::move(wire.material_interfaces),
-        .scripts = std::move(wire.scripts),
-        .characters = std::move(characters),
-        .rooms = std::move(rooms),
-        .interactables = std::move(interactables),
-        .interactable_instances = std::move(interactable_instances),
-        .verbs = std::move(verbs),
-        .interactions = std::move(interactions),
-        .undefined_interaction_program = std::move(wire.undefined_interaction_program),
-        .scenes = std::move(scenes),
-        .dialogues = std::move(dialogues),
-        .maps = std::move(maps),
-        .spatial = std::move(wire.spatial),
-        .typography = std::move(wire.typography),
-        .profile_declarations = std::move(wire.profile_declarations),
-        .input_actions = std::move(wire.input_actions),
-    });
+    compiled::CompiledProjectInput input(
+        std::move(wire.identity), std::move(settings), std::move(wire.entrypoint),
+        std::move(wire.bootstrap_module), std::move(wire.save_contract),
+        std::move(wire.localization));
+    input.flow_prediction = std::move(wire.flow_prediction);
+    input.properties = std::move(properties);
+    input.traits = std::move(traits);
+    input.archetypes = std::move(archetypes);
+    input.inventories = std::move(wire.inventories);
+    input.assets = std::move(wire.assets);
+    input.animations = std::move(wire.animations);
+    input.layouts = std::move(wire.layouts);
+    input.material_interfaces = std::move(wire.material_interfaces);
+    input.scripts = std::move(wire.scripts);
+    input.characters = std::move(characters);
+    input.rooms = std::move(rooms);
+    input.interactables = std::move(interactables);
+    input.interactable_instances = std::move(interactable_instances);
+    input.verbs = std::move(verbs);
+    input.interactions = std::move(interactions);
+    input.undefined_interaction_program = std::move(wire.undefined_interaction_program);
+    input.scenes = std::move(scenes);
+    input.dialogues = std::move(dialogues);
+    input.maps = std::move(maps);
+    input.spatial = std::move(wire.spatial);
+    input.typography = std::move(wire.typography);
+    input.profile_declarations = std::move(wire.profile_declarations);
+    input.input_actions = std::move(wire.input_actions);
+    auto result = CompiledProject::create(std::move(input));
     if (result)
         return result;
     append(diagnostics, result.error(), source_path);

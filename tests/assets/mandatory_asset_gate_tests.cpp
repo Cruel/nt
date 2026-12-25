@@ -2,6 +2,7 @@
 
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/asset_request_orchestrator.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/jobs/cooperative_job_executor.hpp"
 #include "noveltea/jobs/sdl_thread_pool_job_executor.hpp"

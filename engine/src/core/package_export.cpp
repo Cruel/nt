@@ -1,4 +1,5 @@
 #include <noveltea/core/package_export.hpp>
+#include <noveltea/core/compiled_project.hpp>
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/json_access.hpp>
 #include <noveltea/core/player_bootstrap.hpp>

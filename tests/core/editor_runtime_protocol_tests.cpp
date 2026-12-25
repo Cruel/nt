@@ -171,10 +171,12 @@ noveltea::runtime::RuntimePublication publication(TypedRuntimeUIViewState view,
 {
     RuntimePresentationSnapshot presentation;
     presentation.revision = PresentationSnapshotRevision::from_number(presentation_revision);
-    return {.revision = *noveltea::runtime::RuntimePublicationRevision::from_number(revision),
-            .gameplay_ui = std::move(view),
-            .presentation = std::move(presentation),
-            .observations = {std::move(observations)}};
+    noveltea::runtime::RuntimePublication value(
+        *noveltea::runtime::RuntimePublicationRevision::from_number(revision));
+    value.gameplay_ui = std::move(view);
+    value.presentation = std::move(presentation);
+    value.observations = {std::move(observations)};
+    return value;
 }
 
 jsoncons::json focused_room_document()

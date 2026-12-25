@@ -1,4 +1,5 @@
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/asset_request_orchestrator.hpp"
 #include "noveltea/audio/audio_backend.hpp"
 #include "noveltea/jobs/job_executor.hpp"
 

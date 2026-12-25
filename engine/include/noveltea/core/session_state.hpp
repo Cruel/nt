@@ -3,6 +3,7 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/flow.hpp"
+#include "noveltea/core/flow_handles.hpp"
 #include "noveltea/core/model_playback.hpp"
 #include "noveltea/core/property.hpp"
 #include "noveltea/core/presentation_operation_contracts.hpp"
@@ -56,13 +57,6 @@ struct LogicalTimerCompletion {
     std::uint64_t occurrences;
 };
 
-struct RoomMode {
-    RoomId room;
-};
-struct FlowMode {};
-struct EndedMode {};
-using RuntimeMode = std::variant<RoomMode, FlowMode, EndedMode>;
-
 struct FlowExecutionContext {
     RuntimeMode mode;
     FlowStack flow_stack;
@@ -79,24 +73,6 @@ struct DetachedFlowExecution {
     FlowExecutionContext context;
 };
 
-enum class ExecutionRelationship : std::uint8_t {
-    Root,
-    Call,
-    Continue,
-    Detached,
-    Interaction,
-    Navigation,
-};
-
-enum class ExecutionState : std::uint8_t {
-    Running,
-    Waiting,
-    Suspended,
-    Completed,
-    Cancelled,
-    Failed,
-};
-
 struct ExecutionProvenance {
     FlowFrameId frame;
     std::optional<FlowFrameId> parent;
@@ -111,11 +87,7 @@ namespace session_state_detail {
 
 class FlowState {
 protected:
-    FlowState(RuntimeMode mode, FlowStack flow_stack, std::uint64_t next_frame_id)
-        : m_mode(std::move(mode)), m_flow_stack(std::move(flow_stack)),
-          m_next_frame_id(next_frame_id)
-    {
-    }
+    FlowState(RuntimeMode mode, FlowStack flow_stack, std::uint64_t next_frame_id);
 
     RuntimeMode m_mode;
     FlowStack m_flow_stack;
@@ -139,13 +111,7 @@ protected:
                   std::vector<RuntimeCharacterConfiguration> character_configurations,
                   std::vector<RuntimeInteractableConfiguration> interactable_configurations,
                   std::vector<CharacterWorldState> characters,
-                  std::vector<InteractableState> interactables)
-        : m_runtime_rooms(std::move(rooms)),
-          m_runtime_characters(std::move(character_configurations)),
-          m_runtime_interactables(std::move(interactable_configurations)),
-          m_character_world(std::move(characters)), m_interactables(std::move(interactables))
-    {
-    }
+                  std::vector<InteractableState> interactables);
 
     std::vector<PropertyOverride> m_property_overrides;
     std::vector<RuntimeRoomConfiguration> m_runtime_rooms;
@@ -163,11 +129,7 @@ protected:
 class PresentationState {
 protected:
     PresentationState(PresentationSessionId presentation_session,
-                      ShellPresentationScopeId shell_presentation_scope)
-        : m_presentation_session(presentation_session),
-          m_shell_presentation_scope(shell_presentation_scope)
-    {
-    }
+                      ShellPresentationScopeId shell_presentation_scope);
 
     PresentationSessionId m_presentation_session;
     ShellPresentationScopeId m_shell_presentation_scope;
@@ -229,6 +191,11 @@ class SessionState : private session_state_detail::FlowState,
                      private session_state_detail::TimeState {
 public:
     SessionState() = delete;
+    ~SessionState();
+    SessionState(const SessionState&);
+    SessionState& operator=(const SessionState&);
+    SessionState(SessionState&&) noexcept;
+    SessionState& operator=(SessionState&&) noexcept;
 
     [[nodiscard]] static Result<SessionState, Diagnostics> create(const CompiledProject& project);
 
@@ -729,29 +696,7 @@ private:
                  std::vector<CharacterWorldState> characters,
                  std::vector<InteractableState> interactables, std::uint64_t next_frame_id,
                  PresentationSessionId presentation_session,
-                 ShellPresentationScopeId shell_presentation_scope)
-        : FlowState(std::move(mode), std::move(flow_stack), next_frame_id),
-          GameplayState(std::move(rooms), std::move(character_configurations),
-                        std::move(interactable_configurations), std::move(characters),
-                        std::move(interactables)),
-          PresentationState(presentation_session, shell_presentation_scope)
-    {
-        if (!m_flow_stack.empty()) {
-            const auto root = flow_frame_id(m_flow_stack.front());
-            m_execution_provenance.reserve(m_flow_stack.size());
-            for (std::size_t index = 0; index < m_flow_stack.size(); ++index) {
-                const auto frame = flow_frame_id(m_flow_stack[index]);
-                const auto parent = index == 0
-                                        ? std::optional<FlowFrameId>{}
-                                        : std::optional{flow_frame_id(m_flow_stack[index - 1])};
-                m_execution_provenance.push_back(ExecutionProvenance{
-                    frame, parent, root,
-                    index == 0 ? ExecutionRelationship::Root : ExecutionRelationship::Call, parent,
-                    index + 1 == m_flow_stack.size() ? ExecutionState::Running
-                                                     : ExecutionState::Suspended});
-            }
-        }
-    }
+                 ShellPresentationScopeId shell_presentation_scope);
 
     [[nodiscard]] static Result<RoomVisitInstanceId, Diagnostics> allocate_room_visit_instance_id();
     void reconcile_continuous_stages(const CompiledProject& project, const RoomId& room,

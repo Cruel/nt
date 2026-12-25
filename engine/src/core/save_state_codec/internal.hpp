@@ -2,6 +2,7 @@
 
 #include "../json_decoder.hpp"
 
+#include "noveltea/core/save_state.hpp"
 #include "noveltea/core/save_state_codec.hpp"
 
 #include <algorithm>

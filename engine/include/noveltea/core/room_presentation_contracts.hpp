@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/feature_view.hpp"
+#include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_light.hpp"
@@ -187,14 +188,6 @@ struct ResolvedRoomActor {
     bool visible = true;
     std::int32_t order = 0;
 };
-
-struct DynamicRoomInteractableOccurrenceId {
-    InteractableInstanceId interactable;
-    auto operator<=>(const DynamicRoomInteractableOccurrenceId&) const = default;
-};
-
-using ResolvedRoomInteractableOccurrenceId =
-    std::variant<RoomInteractableEntryId, DynamicRoomInteractableOccurrenceId>;
 
 struct ResolvedRoomInteractable {
     ResolvedRoomInteractableOccurrenceId occurrence;

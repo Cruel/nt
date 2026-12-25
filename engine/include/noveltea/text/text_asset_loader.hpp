@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/asset_request_orchestrator.hpp"
 #include "noveltea/text/font.hpp"
 
 #include <cstdint>

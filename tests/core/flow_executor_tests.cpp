@@ -148,32 +148,23 @@ CompiledProject make_project(compiled::Entrypoint entrypoint)
     compiled::InteractionDefinition interaction{{id<InteractionId>("room-actions")},
                                                 {std::move(rule)}};
 
-    compiled::CompiledProjectInput input{
-        .identity = {id<ProjectId>("flow-test"), "Flow", "1.0", "", ""},
-        .settings = {{compiled::ReferenceResolution{1920, 1080}, "#000000",
-                      compiled::WorldRasterPolicy::Capped},
-                     {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
-                     {},
-                     {false, true, "Start", "", std::nullopt}},
-        .entrypoint = std::move(entrypoint),
-        .bootstrap_module = id<ScriptId>("bootstrap"),
-        .save_contract = "sc2:00000000000000000000000000000000",
-        .localization = {"en", "en", {{"en", std::nullopt, true}}, {{"en", {}}}},
-        .properties = {flag_property()},
-        .traits = {},
-        .assets = {},
-        .layouts = {},
-        .scripts = {{id<ScriptId>("bootstrap"), compiled::InlineLuaSource{"return {}"}}},
-        .characters = {},
-        .rooms = {make_room(hall, std::move(exits)), make_room(garden)},
-        .interactables = {},
-        .verbs = {std::move(verb)},
-        .interactions = {std::move(interaction)},
-        .scenes = {make_scene(id<SceneId>("opening"), "opening-a", "opening-b"),
-                   make_scene(id<SceneId>("nested"), "nested-a", "nested-b")},
-        .dialogues = {make_dialogue(id<DialogueId>("greeting"))},
-        .maps = {},
-    };
+    compiled::CompiledProjectInput input({id<ProjectId>("flow-test"), "Flow", "1.0", "", ""},
+                                         {{compiled::ReferenceResolution{1920, 1080}, "#000000",
+                                           compiled::WorldRasterPolicy::Capped},
+                                          {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
+                                          {},
+                                          {false, true, "Start", "", std::nullopt}},
+                                         std::move(entrypoint), id<ScriptId>("bootstrap"),
+                                         "sc2:00000000000000000000000000000000",
+                                         {"en", "en", {{"en", std::nullopt, true}}, {{"en", {}}}});
+    input.properties = {flag_property()};
+    input.scripts = {{id<ScriptId>("bootstrap"), compiled::InlineLuaSource{"return {}"}}};
+    input.rooms = {make_room(hall, std::move(exits)), make_room(garden)};
+    input.verbs = {std::move(verb)};
+    input.interactions = {std::move(interaction)};
+    input.scenes = {make_scene(id<SceneId>("opening"), "opening-a", "opening-b"),
+                    make_scene(id<SceneId>("nested"), "nested-a", "nested-b")};
+    input.dialogues = {make_dialogue(id<DialogueId>("greeting"))};
     auto result = CompiledProject::create(std::move(input));
     REQUIRE(result);
     return std::move(result).value();
@@ -834,31 +825,18 @@ TEST_CASE("child-call cursor validation rejects incoherent Dialogue and Room pos
 TEST_CASE("Room lifecycle stages are atomic and cannot be skipped")
 {
     const auto hall = id<RoomId>("hall");
-    compiled::CompiledProjectInput input{
-        .identity = {id<ProjectId>("hook-test"), "Hooks", "1.0", "", ""},
-        .settings = {{compiled::ReferenceResolution{1920, 1080}, "#000000",
-                      compiled::WorldRasterPolicy::Capped},
-                     {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
-                     {},
-                     {false, true, "Start", "", std::nullopt}},
-        .entrypoint = hall,
-        .bootstrap_module = id<ScriptId>("bootstrap"),
-        .save_contract = "sc2:00000000000000000000000000000000",
-        .localization = {"en", "en", {{"en", std::nullopt, true}}, {{"en", {}}}},
-        .properties = {flag_property()},
-        .traits = {},
-        .assets = {},
-        .layouts = {},
-        .scripts = {{id<ScriptId>("bootstrap"), compiled::InlineLuaSource{"return {}"}}},
-        .characters = {},
-        .rooms = {make_room(hall)},
-        .interactables = {},
-        .verbs = {},
-        .interactions = {},
-        .scenes = {},
-        .dialogues = {},
-        .maps = {},
-    };
+    compiled::CompiledProjectInput input({id<ProjectId>("hook-test"), "Hooks", "1.0", "", ""},
+                                         {{compiled::ReferenceResolution{1920, 1080}, "#000000",
+                                           compiled::WorldRasterPolicy::Capped},
+                                          {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
+                                          {},
+                                          {false, true, "Start", "", std::nullopt}},
+                                         hall, id<ScriptId>("bootstrap"),
+                                         "sc2:00000000000000000000000000000000",
+                                         {"en", "en", {{"en", std::nullopt, true}}, {{"en", {}}}});
+    input.properties = {flag_property()};
+    input.scripts = {{id<ScriptId>("bootstrap"), compiled::InlineLuaSource{"return {}"}}};
+    input.rooms = {make_room(hall)};
     auto project_result = CompiledProject::create(std::move(input));
     REQUIRE(project_result);
     auto project = std::move(project_result).value();

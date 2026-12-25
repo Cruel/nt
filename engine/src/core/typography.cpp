@@ -1,4 +1,5 @@
 #include "noveltea/core/typography.hpp"
+#include "noveltea/core/compiled_project.hpp"
 
 #include <algorithm>
 #include <cmath>

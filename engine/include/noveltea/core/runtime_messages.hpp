@@ -5,13 +5,15 @@
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/core/flow.hpp"
+#include "noveltea/core/flow_handles.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/presentation_operation_contracts.hpp"
+#include "noveltea/core/runtime_instance.hpp"
 #include "noveltea/core/runtime_value.hpp"
 #include "noveltea/core/session_operation_id.hpp"
-#include "noveltea/core/session_state.hpp"
+#include "noveltea/core/spatial_math.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 #include "noveltea/core/typed_save_slot_store.hpp"
-#include "noveltea/core/spatial_stage.hpp"
 
 #include <chrono>
 #include <compare>
@@ -435,12 +437,7 @@ struct RecordedControllerBatch {
     std::size_t ordinal;
     std::size_t step_index;
     ControllerCommandBatchInput input;
-    [[nodiscard]] ControllerCommandBatchInput replay_input() const
-    {
-        auto result = input;
-        result.replay_ordinal = ordinal;
-        return result;
-    }
+    [[nodiscard]] ControllerCommandBatchInput replay_input() const;
     bool operator==(const RecordedControllerBatch&) const = default;
 };
 struct LayoutSignalInput {

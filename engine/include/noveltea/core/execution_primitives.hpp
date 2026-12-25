@@ -134,7 +134,7 @@ struct Condition {
                      LocationComparisonCondition, InventoryQuantityComparisonCondition,
                      LuaPredicate, ProfileUnlockedCondition, ProfilePropertyComparison>;
 
-    Condition() : value(Always{}) {}
+    Condition();
     template<class T> Condition(T item) : value(std::move(item)) {}
 
     Value value;

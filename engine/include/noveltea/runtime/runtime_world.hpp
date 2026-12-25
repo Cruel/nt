@@ -3,8 +3,11 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/core/runtime_messages.hpp"
-#include "noveltea/core/session_state.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+
+namespace noveltea::core {
+class SessionState;
+} // namespace noveltea::core
 
 namespace noveltea::runtime {
 

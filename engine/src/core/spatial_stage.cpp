@@ -1,5 +1,7 @@
 #include "noveltea/core/stage_controller_resources.hpp"
+#include "noveltea/core/session_state.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/spatial_stage_persistence.hpp"
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "noveltea/core/session_random.hpp"
 #include "noveltea/core/spatial_region_coverage.hpp"
@@ -3691,8 +3693,10 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
         auto expanded = expansion.expand(stage);
         if (!expanded)
             return Result<StageOccurrences, Diagnostics>::failure(std::move(expanded.error()));
-        MountedStage mounted{mount.key,           stage.id, stage.space, {}, stage.outputs,
-                             stage.motion_tracks, {},       mount.reset};
+        MountedStage mounted(mount.key, stage.id, stage.space);
+        mounted.outputs = stage.outputs;
+        mounted.motion_tracks = stage.motion_tracks;
+        mounted.reset = mount.reset;
         mounted.tone_mapping = stage.tone_mapping;
         mounted.spring_wind = stage.spring_wind;
         const auto prior = std::ranges::find(m_snapshot.stages, mount.key, &MountedStage::key);
@@ -7216,5 +7220,23 @@ resolve_ripple_pointer_uvs(std::span<const RipplePointerOutput> outputs,
     }
     return result;
 }
+
+MountedStage::MountedStage(StageMountKey key_value, StageId stage_value, StageSpace space_value)
+    : key(std::move(key_value)), stage(std::move(stage_value)), space(space_value)
+{
+}
+
+MountedStage::~MountedStage() = default;
+MountedStage::MountedStage(const MountedStage&) = default;
+MountedStage& MountedStage::operator=(const MountedStage&) = default;
+MountedStage::MountedStage(MountedStage&&) noexcept = default;
+MountedStage& MountedStage::operator=(MountedStage&&) noexcept = default;
+
+StageSnapshot::StageSnapshot() = default;
+StageSnapshot::~StageSnapshot() = default;
+StageSnapshot::StageSnapshot(const StageSnapshot&) = default;
+StageSnapshot& StageSnapshot::operator=(const StageSnapshot&) = default;
+StageSnapshot::StageSnapshot(StageSnapshot&&) noexcept = default;
+StageSnapshot& StageSnapshot::operator=(StageSnapshot&&) noexcept = default;
 
 } // namespace noveltea::core

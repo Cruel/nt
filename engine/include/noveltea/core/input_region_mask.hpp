@@ -1,8 +1,18 @@
 #pragma once
 
-#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/domain_ids.hpp"
+
+#include <compare>
+#include <cstdint>
+#include <optional>
 
 namespace noveltea::core {
+
+enum class InputMaskMode : std::uint8_t {
+    Alpha,
+    AlphaOrLuminance,
+    Indexed
+};
 
 // Integer Rec.709 approximation in authored (nonlinear) channel space.
 [[nodiscard]] constexpr std::uint8_t mask_luminance(std::uint8_t r, std::uint8_t g,

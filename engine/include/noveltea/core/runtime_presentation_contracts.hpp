@@ -144,6 +144,13 @@ struct PresentationHotspot {
 };
 
 struct RuntimePresentationSnapshot {
+    RuntimePresentationSnapshot();
+    ~RuntimePresentationSnapshot();
+    RuntimePresentationSnapshot(const RuntimePresentationSnapshot&);
+    RuntimePresentationSnapshot& operator=(const RuntimePresentationSnapshot&);
+    RuntimePresentationSnapshot(RuntimePresentationSnapshot&&) noexcept;
+    RuntimePresentationSnapshot& operator=(RuntimePresentationSnapshot&&) noexcept;
+
     PresentationSnapshotRevision revision = PresentationSnapshotRevision::from_number(0);
     PresentationRuntimeMode mode = PresentationRuntimeMode::Flow;
     std::optional<RoomId> current_room;

@@ -1,11 +1,12 @@
 #pragma once
 
-#include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/property.hpp"
 #include "noveltea/core/result.hpp"
-#include "noveltea/core/session_state.hpp"
 
 namespace noveltea::core {
+
+class CompiledProject;
+class SessionState;
 
 class PropertyResolver {
 public:

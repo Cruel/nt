@@ -6,6 +6,7 @@
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/spatial_region_coverage.hpp"
+#include "noveltea/core/spatial_stage_persistence.hpp"
 #include "noveltea/core/stage_motion.hpp"
 #include "noveltea/vrm/spring_bones.hpp"
 

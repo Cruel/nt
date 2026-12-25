@@ -1,6 +1,5 @@
 #pragma once
 
-#include "noveltea/core/save_state.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/runtime/runtime_world.hpp"
 
@@ -10,6 +9,8 @@
 #include <variant>
 
 namespace noveltea::core {
+
+struct SaveState;
 
 struct FlowBlockedOutcome {
     FlowBlocker blocker;

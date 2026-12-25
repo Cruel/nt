@@ -1,0 +1,636 @@
+#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/execution_primitives.hpp"
+#include "noveltea/core/feature_state.hpp"
+#include "noveltea/core/feature_view.hpp"
+#include "noveltea/core/gameplay_references.hpp"
+#include "noveltea/core/layout_contracts.hpp"
+#include "noveltea/core/presentation_operation_contracts.hpp"
+#include "noveltea/core/property.hpp"
+#include "noveltea/core/runtime_instance.hpp"
+#include "noveltea/core/runtime_presentation_contracts.hpp"
+#include "noveltea/core/stage_node_key.hpp"
+#include "noveltea/core/video_motion_markers.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <ranges>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+namespace noveltea::core {
+
+RuntimeRoomConfiguration::RuntimeRoomConfiguration(
+    RoomId id_value, bool declared_value, RuntimeConfigurationSource birth_source_value,
+    std::optional<RuntimeConfigurationSource> structural_override_source_value,
+    RuntimeInstanceProvenance provenance_value, compiled::RoomDefinition birth_configuration_value,
+    std::optional<compiled::RoomDefinition> structural_override_value,
+    std::vector<RuntimeRoomExitTargetOverride> birth_exit_target_overrides_value,
+    std::vector<RuntimeRoomExitTargetOverride> structural_override_exit_target_overrides_value,
+    std::vector<RuntimeRoomExitTargetOverride> exit_target_overrides_value)
+    : id(std::move(id_value)), declared(declared_value),
+      birth_source(std::move(birth_source_value)),
+      structural_override_source(std::move(structural_override_source_value)),
+      provenance(std::move(provenance_value)),
+      birth_configuration(std::move(birth_configuration_value)),
+      structural_override(std::move(structural_override_value)),
+      birth_exit_target_overrides(std::move(birth_exit_target_overrides_value)),
+      structural_override_exit_target_overrides(
+          std::move(structural_override_exit_target_overrides_value)),
+      exit_target_overrides(std::move(exit_target_overrides_value))
+{
+}
+
+RuntimeRoomConfiguration::~RuntimeRoomConfiguration() = default;
+RuntimeRoomConfiguration::RuntimeRoomConfiguration(const RuntimeRoomConfiguration&) = default;
+RuntimeRoomConfiguration&
+RuntimeRoomConfiguration::operator=(const RuntimeRoomConfiguration&) = default;
+RuntimeRoomConfiguration::RuntimeRoomConfiguration(RuntimeRoomConfiguration&&) noexcept = default;
+RuntimeRoomConfiguration&
+RuntimeRoomConfiguration::operator=(RuntimeRoomConfiguration&&) noexcept = default;
+
+RuntimePresentationSnapshot::RuntimePresentationSnapshot() = default;
+RuntimePresentationSnapshot::~RuntimePresentationSnapshot() = default;
+RuntimePresentationSnapshot::RuntimePresentationSnapshot(const RuntimePresentationSnapshot&) =
+    default;
+RuntimePresentationSnapshot&
+RuntimePresentationSnapshot::operator=(const RuntimePresentationSnapshot&) = default;
+RuntimePresentationSnapshot::RuntimePresentationSnapshot(RuntimePresentationSnapshot&&) noexcept =
+    default;
+RuntimePresentationSnapshot&
+RuntimePresentationSnapshot::operator=(RuntimePresentationSnapshot&&) noexcept = default;
+
+TypedRuntimeUIViewState::TypedRuntimeUIViewState() = default;
+TypedRuntimeUIViewState::~TypedRuntimeUIViewState() = default;
+TypedRuntimeUIViewState::TypedRuntimeUIViewState(const TypedRuntimeUIViewState&) = default;
+TypedRuntimeUIViewState&
+TypedRuntimeUIViewState::operator=(const TypedRuntimeUIViewState&) = default;
+TypedRuntimeUIViewState::TypedRuntimeUIViewState(TypedRuntimeUIViewState&&) noexcept = default;
+TypedRuntimeUIViewState&
+TypedRuntimeUIViewState::operator=(TypedRuntimeUIViewState&&) noexcept = default;
+
+compiled::InteractableDefinition realize_declared_interactable_configuration(
+    const compiled::InteractableDefinition& definition,
+    const compiled::InteractableInstanceDeclaration& declaration)
+{
+    auto effective = definition;
+    auto& traits = effective.identity.traits;
+    for (const auto& removed : declaration.trait_removes)
+        std::erase(traits, removed);
+    for (const auto& added : declaration.trait_adds)
+        if (std::find(traits.begin(), traits.end(), added) == traits.end())
+            traits.push_back(added);
+    std::ranges::sort(traits, {}, [](const auto& id) { return id.text(); });
+
+    auto& assignments = effective.identity.property_assignments;
+    for (const auto& local : declaration.local_properties) {
+        const auto contract = std::find_if(
+            effective.properties.begin(), effective.properties.end(),
+            [&](const auto& value) { return value.property_id == local.contract.property_id; });
+        if (contract == effective.properties.end())
+            effective.properties.push_back(local.contract);
+        const auto assignment =
+            std::find_if(assignments.begin(), assignments.end(), [&](const auto& value) {
+                return value.property_id() == local.contract.property_id;
+            });
+        auto local_value = make_property_definition(PropertyDefinitionInput{
+            .id = local.contract.property_id,
+            .value_type = local.contract.value_type,
+            .nullable = local.contract.nullable,
+            .default_value = std::nullopt,
+            .scope = PropertyScope::Identity,
+            .allowed_owners = {PropertyOwnerKind::Interactable},
+            .exact_owner = std::nullopt,
+            .label = local.contract.label,
+            .description = local.contract.description,
+        });
+        if (!local_value)
+            continue;
+        auto value = make_property_assignment(PropertyOwnerKind::Interactable,
+                                              *local_value.value_if(), local.value);
+        if (!value)
+            continue;
+        if (assignment == assignments.end())
+            assignments.push_back(*value.value_if());
+        else
+            *assignment = *value.value_if();
+    }
+    for (const auto& override : declaration.property_overrides) {
+        const auto found =
+            std::find_if(assignments.begin(), assignments.end(), [&](const auto& value) {
+                return value.property_id() == override.property_id();
+            });
+        if (found == assignments.end())
+            assignments.push_back(override);
+        else
+            *found = override;
+    }
+    std::ranges::sort(assignments, {},
+                      [](const auto& value) { return value.property_id().text(); });
+
+    if (declaration.material_override)
+        effective.presentation.material = declaration.material_override;
+    for (const auto& override : declaration.material_parameters) {
+        const auto found =
+            std::ranges::find_if(effective.presentation.material_parameters,
+                                 [&](const auto& value) { return value.name == override.name; });
+        if (found == effective.presentation.material_parameters.end())
+            effective.presentation.material_parameters.push_back(override);
+        else
+            *found = override;
+    }
+    for (const auto& override : declaration.material_textures) {
+        const auto found =
+            std::ranges::find_if(effective.presentation.material_textures,
+                                 [&](const auto& value) { return value.name == override.name; });
+        if (found == effective.presentation.material_textures.end())
+            effective.presentation.material_textures.push_back(override);
+        else
+            *found = override;
+    }
+    std::ranges::sort(effective.presentation.material_parameters, {},
+                      [](const auto& value) { return value.name; });
+    std::ranges::sort(effective.presentation.material_textures, {},
+                      [](const auto& value) { return value.name; });
+
+    for (const auto& override : declaration.feature_overrides) {
+        const auto feature = std::ranges::find_if(
+            effective.features, [&](const compiled::FeatureDefinition& candidate) {
+                return candidate.identity.id == override.feature_id;
+            });
+        if (feature == effective.features.end())
+            continue;
+        auto& feature_traits = feature->identity.traits;
+        for (const auto& removed : override.trait_removes)
+            std::erase(feature_traits, removed);
+        for (const auto& added : override.trait_adds)
+            if (std::find(feature_traits.begin(), feature_traits.end(), added) ==
+                feature_traits.end())
+                feature_traits.push_back(added);
+        std::ranges::sort(feature_traits, {}, [](const auto& id) { return id.text(); });
+
+        auto& feature_assignments = feature->identity.property_assignments;
+        for (const auto& property_override : override.property_overrides) {
+            const auto found = std::find_if(
+                feature_assignments.begin(), feature_assignments.end(), [&](const auto& value) {
+                    return value.property_id() == property_override.property_id();
+                });
+            if (found == feature_assignments.end())
+                feature_assignments.push_back(property_override);
+            else
+                *found = property_override;
+        }
+        std::ranges::sort(feature_assignments, {},
+                          [](const auto& value) { return value.property_id().text(); });
+    }
+    return effective;
+}
+
+Condition::Condition() : value(Always{}) {}
+
+StageNodeId stage_qualified_node_id(std::string_view kind,
+                                    std::span<const std::string_view> components)
+{
+    std::string name(kind);
+    for (const auto component : components) {
+        name.push_back('-');
+        name += std::to_string(component.size());
+        name.push_back('-');
+        name.append(component);
+    }
+    return StageNodeId::create(std::move(name)).value();
+}
+
+StageNodeAddress stage_actor_address(const ActorPresentationKey& key)
+{
+    const auto node = std::visit(
+        [](const auto& value) -> StageNodeId {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, CharacterActorKey>)
+                return stage_semantic_node("character", value.character);
+            else if constexpr (std::is_same_v<T, RoomCastActorKey>)
+                return stage_semantic_node("cast", value.room, value.entry);
+            else if constexpr (std::is_same_v<T, SceneActorKey>)
+                // The Stage mount owner supplies the invocation identity.
+                // Embedding a transient frame number here would invalidate saved paths.
+                return stage_semantic_node("scene-actor", value.owner.scene, value.slot);
+            else
+                return stage_semantic_node("scoped-actor", value.instance);
+        },
+        key);
+    return {{}, {node}};
+}
+
+StageNodeAddress stage_actor_layer_address(const ActorPresentationKey& key,
+                                           const CharacterPresentationLayerId& layer)
+{
+    auto address = stage_actor_address(key);
+    address.terminal.push_back(stage_semantic_node("layer", layer));
+    return address;
+}
+
+MaterialParameterTarget material_parameter_target(const MaterialOccurrence& value)
+{
+    return std::visit([](const auto& occurrence) -> MaterialParameterTarget { return occurrence; },
+                      value);
+}
+
+std::optional<MaterialOccurrence> concrete_material_occurrence(const MaterialParameterTarget& value)
+{
+    return std::visit(
+        [](const auto& target) -> std::optional<MaterialOccurrence> {
+            if constexpr (std::is_constructible_v<MaterialOccurrence, decltype(target)>)
+                return MaterialOccurrence{target};
+            else
+                return std::nullopt;
+        },
+        value);
+}
+
+StageNodeKey stage_feature_key(const PresentationOwner& owner,
+                               const StageNodeMaterialOccurrence& occurrence)
+{
+    return {{owner, occurrence.slot}, occurrence.address};
+}
+
+StageNodeKey stage_feature_key(const DesiredStageFeature& feature)
+{
+    return std::visit(
+        [](const auto& value) -> StageNodeKey {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, DesiredBackgroundOverride>)
+                return stage_background_key(value.owner);
+            else if constexpr (std::is_same_v<T, DesiredCameraView>)
+                return stage_camera_key(value.owner);
+            else if constexpr (std::is_same_v<T, DesiredActorPresentation>)
+                return stage_actor_key(value.owner, value.key);
+            else if constexpr (std::is_same_v<T, DesiredPresentationProp>)
+                return stage_prop_key(value.owner, value.instance);
+            else
+                return stage_environment_key(value.owner, value.instance);
+        },
+        feature);
+}
+
+TransitionGroupStageNodeMutation stage_node_mutation(DesiredStageFeature replacement)
+{
+    auto key = stage_feature_key(replacement);
+    return {std::move(key), std::move(replacement)};
+}
+
+TransitionGroupLayoutMutation layout_mutation(DesiredMountedLayout replacement)
+{
+    LayoutOperationTarget key{replacement.key, replacement.owner};
+    return {std::move(key), std::move(replacement)};
+}
+
+PropertyDefinition::PropertyDefinition(PropertyDefinitionInput input)
+    : m_id(std::move(input.id)), m_value_type(std::move(input.value_type)),
+      m_nullable(input.nullable), m_default_value(std::move(input.default_value)),
+      m_scope(input.scope), m_allowed_owners(std::move(input.allowed_owners)),
+      m_exact_owner(std::move(input.exact_owner)), m_label(std::move(input.label)),
+      m_description(std::move(input.description))
+{
+}
+
+PropertyOwnerKind property_owner_kind(const PropertyOwnerRef& owner) noexcept
+{
+    return std::visit(
+        [](const auto& id) {
+            using T = std::decay_t<decltype(id)>;
+            if constexpr (std::is_same_v<T, RoomId>)
+                return PropertyOwnerKind::Room;
+            else if constexpr (std::is_same_v<T, CharacterId>)
+                return PropertyOwnerKind::Character;
+            else if constexpr (std::is_same_v<T, InteractableInstanceId>)
+                return PropertyOwnerKind::Interactable;
+            else if constexpr (std::is_same_v<T, RoomFeatureRef> ||
+                               std::is_same_v<T, InteractableFeatureRef>)
+                return PropertyOwnerKind::Feature;
+            else
+                static_assert(std::is_same_v<T, void>, "Unhandled property owner type");
+        },
+        owner);
+}
+
+PropertyTargetRef property_target(const PropertyOwnerRef& owner)
+{
+    return std::visit([](const auto& id) { return PropertyTargetRef{id}; }, owner);
+}
+
+std::optional<PropertyOwnerRef> property_target_owner(const PropertyTargetRef& target) noexcept
+{
+    return std::visit(
+        [](const auto& value) -> std::optional<PropertyOwnerRef> {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, GlobalPropertyTarget>)
+                return std::nullopt;
+            else
+                return PropertyOwnerRef{value};
+        },
+        target);
+}
+
+std::optional<PropertyOwnerKind>
+property_target_owner_kind(const PropertyTargetRef& target) noexcept
+{
+    if (std::holds_alternative<GlobalPropertyTarget>(target))
+        return std::nullopt;
+    return std::visit(
+        [](const auto& value) -> std::optional<PropertyOwnerKind> {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, GlobalPropertyTarget>)
+                return std::nullopt;
+            else
+                return property_owner_kind(PropertyOwnerRef{value});
+        },
+        target);
+}
+
+bool property_value_matches(const PropertyDefinition& definition,
+                            const RuntimeValue& value) noexcept
+{
+    if (!runtime_value_is_finite(value))
+        return false;
+    if (std::holds_alternative<std::monostate>(value))
+        return definition.nullable();
+    return std::visit(
+        [&value](const auto& type) {
+            using T = std::decay_t<decltype(type)>;
+            if constexpr (std::is_same_v<T, BooleanPropertyType>)
+                return std::holds_alternative<bool>(value);
+            else if constexpr (std::is_same_v<T, IntegerPropertyType>)
+                return std::holds_alternative<std::int64_t>(value);
+            else if constexpr (std::is_same_v<T, NumberPropertyType>)
+                return std::holds_alternative<std::int64_t>(value) ||
+                       std::holds_alternative<double>(value);
+            else if constexpr (std::is_same_v<T, StringPropertyType>)
+                return std::holds_alternative<std::string>(value);
+            else if constexpr (std::is_same_v<T, MessagePropertyType>)
+                return std::holds_alternative<MessageRef>(value);
+            else {
+                const auto* string = std::get_if<std::string>(&value);
+                return string != nullptr && std::find(type.values.begin(), type.values.end(),
+                                                      *string) != type.values.end();
+            }
+        },
+        definition.value_type());
+}
+
+Result<PropertyDefinition, Diagnostics> make_property_definition(PropertyDefinitionInput input)
+{
+    const bool exact_identity =
+        input.scope == PropertyScope::Identity && input.exact_owner.has_value();
+    if (input.scope > PropertyScope::Identity ||
+        (input.scope == PropertyScope::Global &&
+         (!input.default_value || !input.allowed_owners.empty() ||
+          input.exact_owner.has_value())) ||
+        (input.scope == PropertyScope::Identity && !exact_identity &&
+         input.allowed_owners.empty()) ||
+        (exact_identity && !input.allowed_owners.empty()))
+        return Result<PropertyDefinition, Diagnostics>::failure(Diagnostics{
+            Diagnostic{.code = "domain.invalid_property_definition",
+                       .message = "Global Properties require a default and no owner; identity "
+                                  "Properties require either owner kinds or one exact owner"}});
+    for (const auto owner : input.allowed_owners) {
+        if (owner > PropertyOwnerKind::Feature)
+            return Result<PropertyDefinition, Diagnostics>::failure(
+                Diagnostics{Diagnostic{.code = "domain.invalid_property_definition",
+                                       .message = "Property owner kind is invalid"}});
+    }
+    std::sort(input.allowed_owners.begin(), input.allowed_owners.end());
+    if (std::adjacent_find(input.allowed_owners.begin(), input.allowed_owners.end()) !=
+        input.allowed_owners.end())
+        return Result<PropertyDefinition, Diagnostics>::failure(
+            Diagnostics{Diagnostic{.code = "domain.invalid_property_definition",
+                                   .message = "Property owner kinds must be unique"}});
+
+    if (auto* enumeration = std::get_if<EnumPropertyType>(&input.value_type)) {
+        if (enumeration->values.empty() ||
+            std::any_of(enumeration->values.begin(), enumeration->values.end(),
+                        [](const std::string& value) { return value.empty(); }))
+            return Result<PropertyDefinition, Diagnostics>::failure(
+                Diagnostics{Diagnostic{.code = "domain.invalid_property_definition",
+                                       .message = "Enum values cannot be empty"}});
+        auto sorted_values = enumeration->values;
+        std::sort(sorted_values.begin(), sorted_values.end());
+        if (std::adjacent_find(sorted_values.begin(), sorted_values.end()) != sorted_values.end())
+            return Result<PropertyDefinition, Diagnostics>::failure(
+                Diagnostics{Diagnostic{.code = "domain.invalid_property_definition",
+                                       .message = "Enum values must be unique"}});
+    }
+
+    PropertyDefinition definition(std::move(input));
+    if (definition.default_value() &&
+        !property_value_matches(definition, *definition.default_value()))
+        return Result<PropertyDefinition, Diagnostics>::failure(
+            Diagnostics{Diagnostic{.code = "domain.invalid_property_definition",
+                                   .message = "Property default is invalid"}});
+    return Result<PropertyDefinition, Diagnostics>::success(std::move(definition));
+}
+
+Result<PropertyAssignment, Diagnostics>
+make_property_assignment(PropertyOwnerKind owner_kind, const PropertyDefinition& definition,
+                         RuntimeValue value)
+{
+    const bool owner_allowed =
+        definition.exact_owner()
+            ? property_owner_kind(*definition.exact_owner()) == owner_kind
+            : std::binary_search(definition.allowed_owners().begin(),
+                                 definition.allowed_owners().end(), owner_kind);
+    if (!owner_allowed || !property_value_matches(definition, value))
+        return Result<PropertyAssignment, Diagnostics>::failure(Diagnostics{
+            Diagnostic{.code = "domain.invalid_property_assignment",
+                       .message = "Property assignment does not match its declaration"}});
+    return Result<PropertyAssignment, Diagnostics>::success(
+        PropertyAssignment(definition.id(), std::move(value)));
+}
+
+Result<PropertyOverride, Diagnostics> make_property_override(PropertyTargetRef target,
+                                                             const PropertyDefinition& definition,
+                                                             RuntimeValue value)
+{
+    const auto owner_kind = property_target_owner_kind(target);
+    const bool target_allowed =
+        definition.is_global() ? !owner_kind.has_value()
+        : definition.exact_owner()
+            ? property_target(*definition.exact_owner()) == target
+            : owner_kind.has_value() &&
+                  std::binary_search(definition.allowed_owners().begin(),
+                                     definition.allowed_owners().end(), *owner_kind);
+    if (!target_allowed || !property_value_matches(definition, value))
+        return Result<PropertyOverride, Diagnostics>::failure(Diagnostics{
+            Diagnostic{.code = "domain.invalid_property_override",
+                       .message = "Property override does not match its declaration or target"}});
+    return Result<PropertyOverride, Diagnostics>::success(
+        PropertyOverride(std::move(target), definition.id(), std::move(value)));
+}
+
+bool persistable_value_matches(const LayoutStateShape& shape,
+                               const PersistableValue& value) noexcept
+{
+    if (std::holds_alternative<std::monostate>(value.value))
+        return shape.nullable;
+    switch (shape.type) {
+    case LayoutStateShapeType::Boolean:
+        return std::holds_alternative<bool>(value.value);
+    case LayoutStateShapeType::Integer:
+        return std::holds_alternative<std::int64_t>(value.value);
+    case LayoutStateShapeType::Number:
+        if (const auto* number = std::get_if<double>(&value.value))
+            return std::isfinite(*number);
+        return std::holds_alternative<std::int64_t>(value.value);
+    case LayoutStateShapeType::String:
+        return std::holds_alternative<std::string>(value.value);
+    case LayoutStateShapeType::Array: {
+        const auto* array = std::get_if<PersistableValue::Array>(&value.value);
+        if (!array || shape.items.size() != 1)
+            return false;
+        for (const auto& item : *array) {
+            if (!persistable_value_matches(shape.items.front(), item))
+                return false;
+        }
+        return true;
+    }
+    case LayoutStateShapeType::Object: {
+        const auto* object = std::get_if<PersistableValue::Object>(&value.value);
+        if (!object)
+            return false;
+        for (std::size_t index = 0; index < object->size(); ++index) {
+            const auto& [name, member] = (*object)[index];
+            if (name.empty())
+                return false;
+            for (std::size_t other = index + 1; other < object->size(); ++other) {
+                if ((*object)[other].first == name)
+                    return false;
+            }
+            const auto field =
+                std::find_if(shape.fields.begin(), shape.fields.end(), [&](const auto& candidate) {
+                    return candidate.id == name && candidate.shape.size() == 1;
+                });
+            if (field == shape.fields.end() ||
+                !persistable_value_matches(field->shape.front(), member))
+                return false;
+        }
+        for (const auto& field : shape.fields) {
+            if (!field.required)
+                continue;
+            const auto present =
+                std::find_if(object->begin(), object->end(),
+                             [&](const auto& member) { return member.first == field.id; });
+            if (present == object->end())
+                return false;
+        }
+        return true;
+    }
+    }
+    return false;
+}
+
+bool layout_state_shape_valid(const LayoutStateShape& shape) noexcept
+{
+    if (shape.default_value && !persistable_value_matches(shape, *shape.default_value))
+        return false;
+    if (shape.type == LayoutStateShapeType::Array) {
+        return shape.fields.empty() && shape.items.size() == 1 &&
+               layout_state_shape_valid(shape.items.front());
+    }
+    if (shape.type == LayoutStateShapeType::Object) {
+        if (!shape.items.empty())
+            return false;
+        for (std::size_t index = 0; index < shape.fields.size(); ++index) {
+            if (!valid_strong_id(shape.fields[index].id, StrongIdSyntax::KebabOrSnakeCase) ||
+                shape.fields[index].shape.size() != 1 ||
+                !layout_state_shape_valid(shape.fields[index].shape.front()))
+                return false;
+            for (std::size_t other = index + 1; other < shape.fields.size(); ++other) {
+                if (shape.fields[index].id == shape.fields[other].id)
+                    return false;
+            }
+        }
+        return true;
+    }
+    return shape.items.empty() && shape.fields.empty();
+}
+
+bool layout_contract_value_matches(const LayoutContractValueShape& shape,
+                                   const RuntimeValue& value) noexcept
+{
+    if (std::holds_alternative<std::monostate>(value))
+        return shape.nullable;
+    switch (shape.type) {
+    case LayoutContractValueType::Boolean:
+        return std::holds_alternative<bool>(value);
+    case LayoutContractValueType::Integer:
+        return std::holds_alternative<std::int64_t>(value);
+    case LayoutContractValueType::Number:
+        return std::holds_alternative<std::int64_t>(value) || std::holds_alternative<double>(value);
+    case LayoutContractValueType::String:
+        return std::holds_alternative<std::string>(value);
+    }
+    return false;
+}
+
+namespace compiled {
+
+std::string inventory_ref_key(const InventoryRef& inventory)
+{
+    std::string prefix = std::visit(
+        [](const auto& owner) -> std::string {
+            using T = std::decay_t<decltype(owner)>;
+            if constexpr (std::is_same_v<T, ProjectInventoryOwner>)
+                return "project";
+            else if constexpr (std::is_same_v<T, CharacterInventoryOwner>)
+                return "character:" + owner.character.text();
+            else if constexpr (std::is_same_v<T, InteractableInventoryOwner>)
+                return "interactable:" + owner.interactable.text();
+            else if constexpr (std::is_same_v<T, RoomFeatureRef>)
+                return "room-feature:" + owner.room.text() + ":" + owner.feature_id.text();
+            else
+                return "interactable-feature:" + owner.interactable.text() + ":" +
+                       owner.feature_id.text();
+        },
+        inventory.owner);
+    return prefix + ":" + inventory.inventory_id.text();
+}
+
+void project_video_markers(SpriteAnimationMotion& motion,
+                           const std::vector<AnimationMarker>& shared)
+{
+    for (const auto& marker : shared) {
+        if (std::ranges::find(motion.markers, marker.id, &AnimationMarker::id) !=
+            motion.markers.end())
+            continue;
+        if (const auto time = motion_marker_time(motion, marker.id, std::nullopt, &shared))
+            motion.markers.push_back({marker.id, *time});
+    }
+}
+
+SpriteAnimationMotion localized_video_motion(const CompiledProject& project,
+                                             SpriteAnimationMotion motion, std::string_view locale)
+{
+    if (motion.video)
+        project_video_markers(motion, project.resolve_video_markers(*motion.video, locale));
+    return motion;
+}
+
+bool valid_selection(const SpriteAnimationMotion& motion, const MotionPlaybackPolicy& policy,
+                     const AssetResource* asset)
+{
+    if (!asset || asset->markers.empty())
+        return motion_policy_valid_for_selection(motion, policy);
+    auto projected = motion;
+    project_video_markers(projected, asset->markers);
+    return motion_policy_valid_for_selection(projected, policy);
+}
+
+bool valid_selection(const CompiledProject& project, const SpriteAnimationMotion& motion,
+                     const MotionPlaybackPolicy& policy)
+{
+    return valid_selection(motion, policy,
+                           motion.video ? project.find_asset(*motion.video) : nullptr);
+}
+
+} // namespace compiled
+
+} // namespace noveltea::core

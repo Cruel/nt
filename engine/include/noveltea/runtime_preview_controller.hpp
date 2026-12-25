@@ -1,7 +1,7 @@
 #pragma once
 
 #include "noveltea/audio/audio_types.hpp"
-#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
 #include "noveltea/core/runtime_messages.hpp"

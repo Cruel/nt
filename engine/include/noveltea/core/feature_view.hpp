@@ -253,6 +253,13 @@ struct RuntimeLocaleView {
 };
 
 struct TypedRuntimeUIViewState {
+    TypedRuntimeUIViewState();
+    ~TypedRuntimeUIViewState();
+    TypedRuntimeUIViewState(const TypedRuntimeUIViewState&);
+    TypedRuntimeUIViewState& operator=(const TypedRuntimeUIViewState&);
+    TypedRuntimeUIViewState(TypedRuntimeUIViewState&&) noexcept;
+    TypedRuntimeUIViewState& operator=(TypedRuntimeUIViewState&&) noexcept;
+
     std::string mode;
     // Authored/session source reported by Game.paused() and persisted by the runtime policy.
     bool gameplay_paused = false;

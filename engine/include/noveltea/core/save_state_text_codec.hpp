@@ -1,11 +1,15 @@
 #pragma once
 
-#include "noveltea/core/save_state.hpp"
+#include "noveltea/core/diagnostic.hpp"
+#include "noveltea/core/result.hpp"
 
 #include <string>
 #include <string_view>
 
 namespace noveltea::core {
+
+class CompiledProject;
+struct SaveState;
 
 [[nodiscard]] Result<void, Diagnostics> validate_save_state(const CompiledProject& project,
                                                             const SaveState& save,

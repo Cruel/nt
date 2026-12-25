@@ -1,6 +1,6 @@
 #pragma once
 
-#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/accessibility_settings.hpp"
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/input_actions.hpp"
 #include "noveltea/core/result.hpp"

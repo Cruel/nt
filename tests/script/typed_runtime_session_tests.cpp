@@ -4,6 +4,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/save_state.hpp"
 #include "noveltea/core/save_state_text_codec.hpp"
 #include "noveltea/script/script_runtime.hpp"
 #include "noveltea/script/stage_controller_context.hpp"

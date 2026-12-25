@@ -42,21 +42,19 @@ inline core::CompiledProject text_icon_project()
     const auto variant = AssetId::create("flag-fr").value();
     const auto image = compiled::AssetKind::Image;
     const auto linear = compiled::ImageSampling::Linear;
-    auto project = CompiledProject::create(
-        {.identity = {ProjectId::create("icons").value(), "Icons", "1.0", "Author", "Test"},
-         .settings = {{compiled::ReferenceResolution{1920, 1080}, "#000000",
-                       compiled::WorldRasterPolicy::Capped},
-                      {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
-                      {},
-                      {true, true, "Start", "", std::nullopt}},
-         .entrypoint = room,
-         .bootstrap_module = script,
-         .save_contract = "sc2:00000000000000000000000000000000",
-         .localization = {"en",
-                          "en",
-                          {{"en", std::nullopt, true}, {"fr", std::nullopt, true}},
-                          {{"en", {}}, {"fr", {}}}},
-         .assets = {{AssetId::create("flag").value(),
+    compiled::CompiledProjectInput input(
+        {ProjectId::create("icons").value(), "Icons", "1.0", "Author", "Test"},
+        {{compiled::ReferenceResolution{1920, 1080}, "#000000",
+          compiled::WorldRasterPolicy::Capped},
+         {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
+         {},
+         {true, true, "Start", "", std::nullopt}},
+        room, script, "sc2:00000000000000000000000000000000",
+        {"en",
+         "en",
+         {{"en", std::nullopt, true}, {"fr", std::nullopt, true}},
+         {{"en", {}}, {"fr", {}}}});
+    input.assets = {{AssetId::create("flag").value(),
                      image,
                      "assets/flag.png",
                      {},
@@ -64,14 +62,15 @@ inline core::CompiledProject text_icon_project()
                      32,
                      16,
                      {{"fr", compiled::LocalizedAssetRealizationState::Variant, variant}}},
-                    {variant, image, "assets/flag-fr.png", {}, linear, 16, 32, {}}},
-         .scripts = {{script, compiled::InlineLuaSource{"return {}"}}},
-         .rooms = {{.identity = {room, {}, {}},
-                    .display_name = "Room",
-                    .description = TextContent{InlineText{"Room"}, TextMarkup::Plain},
-                    .background = {std::nullopt, std::nullopt, compiled::BackgroundFit::Cover,
-                                   std::nullopt},
-                    .lifecycle = {Always{}, Always{}}}}});
+                    {variant, image, "assets/flag-fr.png", {}, linear, 16, 32, {}}};
+    input.scripts = {{script, compiled::InlineLuaSource{"return {}"}}};
+    input.rooms = {
+        {.identity = {room, {}, {}},
+         .display_name = "Room",
+         .description = TextContent{InlineText{"Room"}, TextMarkup::Plain},
+         .background = {std::nullopt, std::nullopt, compiled::BackgroundFit::Cover, std::nullopt},
+         .lifecycle = {Always{}, Always{}}}};
+    auto project = CompiledProject::create(std::move(input));
     if (!project)
         for (const auto& error : project.error())
             WARN(error.message);

@@ -5,6 +5,7 @@
 #include "native_runtime_asset_references.hpp"
 #include "native_runtime_paths.hpp"
 #include "native_runtime_preparation_profile.hpp"
+#include <noveltea/core/compiled_project.hpp>
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/json_access.hpp>
 #include "tooling_native_project_downstream_validation.hpp"

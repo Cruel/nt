@@ -1,3 +1,4 @@
+#include <noveltea/core/compiled_project.hpp>
 #include <noveltea/core/typography.hpp>
 
 #include <catch2/catch_test_macros.hpp>

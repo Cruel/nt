@@ -8,7 +8,7 @@
 #include "noveltea/surface.hpp"
 #include "noveltea/render/render_surface.hpp"
 #include "noveltea/ui_render_configuration.hpp"
-#include "noveltea/devtools_snapshot.hpp"
+#include "noveltea/devtools_rmlui_snapshot.hpp"
 #if NOVELTEA_ENABLE_DEVTOOLS
 #include "noveltea/devtools_console.hpp"
 #endif

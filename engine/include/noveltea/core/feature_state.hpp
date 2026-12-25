@@ -6,6 +6,7 @@
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/flow.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/core/spatial_math.hpp"
 
 #include <chrono>
@@ -21,62 +22,6 @@
 #include <vector>
 
 namespace noveltea::core {
-
-struct RoomVisitInstanceTag;
-struct PresentationSessionTag;
-struct ShellPresentationScopeTag;
-using RoomVisitInstanceId = SessionSequence<RoomVisitInstanceTag>;
-using PresentationSessionId = SessionSequence<PresentationSessionTag>;
-using ShellPresentationScopeId = SessionSequence<ShellPresentationScopeTag>;
-
-struct ScenePresentationOwner {
-    FlowFrameId invocation;
-    SceneId scene;
-    auto operator<=>(const ScenePresentationOwner&) const = default;
-};
-
-struct DialoguePresentationOwner {
-    FlowFrameId invocation;
-    DialogueId dialogue;
-    auto operator<=>(const DialoguePresentationOwner&) const = default;
-};
-
-struct CurrentRoomPresentationOwner {
-    RoomVisitInstanceId visit;
-    RoomId room;
-    auto operator<=>(const CurrentRoomPresentationOwner&) const = default;
-};
-
-struct RoomPresentationOwner {
-    RoomId room;
-    auto operator<=>(const RoomPresentationOwner&) const = default;
-};
-
-struct SessionPresentationOwner {
-    PresentationSessionId session;
-    auto operator<=>(const SessionPresentationOwner&) const = default;
-};
-
-struct ShellPresentationOwner {
-    ShellPresentationScopeId scope;
-    auto operator<=>(const ShellPresentationOwner&) const = default;
-};
-
-struct ContinuousStagePresentationOwner {
-    StageId stage;
-    auto operator<=>(const ContinuousStagePresentationOwner&) const = default;
-};
-
-using PresentationOwner =
-    std::variant<ScenePresentationOwner, DialoguePresentationOwner, CurrentRoomPresentationOwner,
-                 RoomPresentationOwner, SessionPresentationOwner, ShellPresentationOwner,
-                 ContinuousStagePresentationOwner>;
-
-struct StageMountKey {
-    PresentationOwner owner;
-    StageMountSlotId slot;
-    auto operator<=>(const StageMountKey&) const = default;
-};
 
 struct DesiredMountedStage {
     StageMountKey key;
@@ -96,62 +41,8 @@ struct DesiredMountedStage {
            bounds.x + bounds.width <= 1 && bounds.y + bounds.height <= 1;
 }
 
-[[nodiscard]] inline bool valid_dynamic_stage_owner(const PresentationOwner& owner)
-{
-    return std::holds_alternative<SessionPresentationOwner>(owner) ||
-           std::holds_alternative<ScenePresentationOwner>(owner) ||
-           std::holds_alternative<CurrentRoomPresentationOwner>(owner) ||
-           std::holds_alternative<RoomPresentationOwner>(owner);
-}
-
-enum class PresentationAuthority : std::uint8_t {
-    Gameplay,
-    Shell,
-};
-
-inline PresentationAuthority presentation_authority(const PresentationOwner& owner) noexcept
-{
-    return std::holds_alternative<ShellPresentationOwner>(owner) ? PresentationAuthority::Shell
-                                                                 : PresentationAuthority::Gameplay;
-}
-
-struct CharacterActorKey {
-    CharacterId character;
-    auto operator<=>(const CharacterActorKey&) const = default;
-};
-
-struct RoomCastActorKey {
-    RoomId room;
-    RoomCastEntryId entry;
-    auto operator<=>(const RoomCastActorKey&) const = default;
-};
-
-struct SceneActorKey {
-    ScenePresentationOwner owner;
-    ActorSlotId slot;
-    auto operator<=>(const SceneActorKey&) const = default;
-};
-
-struct ScopedActorKey {
-    StrongId<struct ScopedActorInstanceTag> instance;
-    auto operator<=>(const ScopedActorKey&) const = default;
-};
-
-using ActorPresentationKey =
-    std::variant<CharacterActorKey, RoomCastActorKey, SceneActorKey, ScopedActorKey>;
-
-[[nodiscard]] inline StageNodeId
-stage_qualified_node_id(std::string_view kind, std::span<const std::string_view> components)
-{
-    std::string name(kind);
-    for (const auto component : components) {
-        name.push_back('-');
-        name += std::to_string(component.size());
-        name.push_back('-');
-        name.append(component);
-    }
-    return StageNodeId::create(std::move(name)).value();
-}
+[[nodiscard]] StageNodeId stage_qualified_node_id(std::string_view kind,
+                                                  std::span<const std::string_view> components);
 
 template<class... Ids>
 [[nodiscard]] StageNodeId stage_semantic_node(std::string_view kind, const Ids&... ids)
@@ -160,37 +51,12 @@ template<class... Ids>
     return stage_qualified_node_id(kind, components);
 }
 
-[[nodiscard]] inline StageNodeAddress stage_actor_address(const ActorPresentationKey& key)
-{
-    const auto node = std::visit(
-        [](const auto& value) -> StageNodeId {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, CharacterActorKey>)
-                return stage_semantic_node("character", value.character);
-            else if constexpr (std::is_same_v<T, RoomCastActorKey>)
-                return stage_semantic_node("cast", value.room, value.entry);
-            else if constexpr (std::is_same_v<T, SceneActorKey>)
-                // The Stage mount owner supplies the invocation identity.
-                // Embedding a transient frame number here would invalidate saved paths.
-                return stage_semantic_node("scene-actor", value.owner.scene, value.slot);
-            else
-                return stage_semantic_node("scoped-actor", value.instance);
-        },
-        key);
-    return {{}, {node}};
-}
+[[nodiscard]] StageNodeAddress stage_actor_address(const ActorPresentationKey& key);
 
-[[nodiscard]] inline StageNodeAddress
-stage_actor_layer_address(const ActorPresentationKey& key,
-                          const CharacterPresentationLayerId& layer)
-{
-    auto address = stage_actor_address(key);
-    address.terminal.push_back(stage_semantic_node("layer", layer));
-    return address;
-}
+[[nodiscard]] StageNodeAddress stage_actor_layer_address(const ActorPresentationKey& key,
+                                                         const CharacterPresentationLayerId& layer);
 
 using PresentationPropInstanceId = StrongId<struct PresentationPropInstanceTag>;
-using PresentationEnvironmentInstanceId = StrongId<struct PresentationEnvironmentInstanceTag>;
 using PresentationEnvironmentStopKey = StrongId<struct PresentationEnvironmentStopKeyTag>;
 using DesiredAudioReplacementKey = StrongId<struct DesiredAudioReplacementKeyTag>;
 using ScopedLayoutInstanceId = StrongId<struct ScopedLayoutInstanceTag>;
@@ -264,24 +130,9 @@ using MaterialParameterTarget =
 using MaterialOccurrence = std::variant<StageNodeMaterialOccurrence, LayoutMaterialOccurrence,
                                         PostprocessMaterialOccurrence>;
 
-[[nodiscard]] inline MaterialParameterTarget
-material_parameter_target(const MaterialOccurrence& value)
-{
-    return std::visit([](const auto& occurrence) -> MaterialParameterTarget { return occurrence; },
-                      value);
-}
-[[nodiscard]] inline std::optional<MaterialOccurrence>
-concrete_material_occurrence(const MaterialParameterTarget& value)
-{
-    return std::visit(
-        [](const auto& target) -> std::optional<MaterialOccurrence> {
-            if constexpr (std::is_constructible_v<MaterialOccurrence, decltype(target)>)
-                return MaterialOccurrence{target};
-            else
-                return std::nullopt;
-        },
-        value);
-}
+[[nodiscard]] MaterialParameterTarget material_parameter_target(const MaterialOccurrence& value);
+[[nodiscard]] std::optional<MaterialOccurrence>
+concrete_material_occurrence(const MaterialParameterTarget& value);
 
 // Semantic authoring instructions lower at the state boundary. These helpers
 // create the same addresses as the Room projection, not a second occurrence family.
@@ -592,8 +443,6 @@ struct InteractableState {
     std::uint64_t quantity = 1;
     std::optional<DynamicRoomOccurrence> dynamic_room_occurrence;
 };
-
-using CharacterWorldLocation = compiled::CharacterInitialWorldLocation;
 
 struct CharacterWorldState {
     CharacterId character;

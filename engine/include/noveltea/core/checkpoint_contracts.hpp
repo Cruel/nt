@@ -1,7 +1,9 @@
 #pragma once
 
+#include "noveltea/core/diagnostic.hpp"
+#include "noveltea/core/flow_handles.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
-#include "noveltea/core/save_state.hpp"
+#include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/core/typed_save_slot_id.hpp"
 
 #include <chrono>

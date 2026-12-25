@@ -3,6 +3,7 @@
 #include "host/presentation_layout_reconciler.hpp"
 #include "script/lua/script_runtime_internal.hpp"
 
+#include "noveltea/assets/asset_request_orchestrator.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/session_state.hpp"

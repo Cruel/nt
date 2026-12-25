@@ -13,6 +13,7 @@
 #include "native_runtime_media.hpp"
 #include "source_authority.hpp"
 #include <noveltea/core/compiled_project_codec.hpp>
+#include <noveltea/core/save_state.hpp>
 #include <noveltea/core/save_state_codec.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
 #include <noveltea/core/prepared_model_paths.hpp>

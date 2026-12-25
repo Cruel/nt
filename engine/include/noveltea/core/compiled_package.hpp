@@ -212,138 +212,10 @@ prepared_video_duration_ms(const ResolvedPreparedVideoMotion& motion) noexcept
     return duration > 0 ? std::optional{duration} : std::nullopt;
 }
 
-[[nodiscard]] inline std::optional<ResolvedPreparedVideoMotion> resolve_prepared_video_motion(
+[[nodiscard]] std::optional<ResolvedPreparedVideoMotion> resolve_prepared_video_motion(
     const PreparedVideo& video,
     const std::optional<compiled::VideoAnimationSourceRange>& source_range = std::nullopt,
-    const std::optional<compiled::VideoFrameSampling>& frame_sampling = std::nullopt)
-{
-    const auto source_duration = prepared_video_duration_ms(video);
-    if (!source_duration || video.samples.empty())
-        return std::nullopt;
-    std::vector<std::uint64_t> source_starts;
-    source_starts.reserve(video.samples.size());
-    std::uint64_t cursor = 0;
-    for (const auto& sample : video.samples) {
-        source_starts.push_back(cursor);
-        cursor += sample.duration_ms;
-    }
-    std::size_t first = 0;
-    std::size_t end = video.samples.size();
-    std::uint64_t range_start = 0;
-    std::uint64_t logical_endpoint = *source_duration;
-    if (source_range) {
-        if (source_range->end_ms <= source_range->start_ms)
-            return std::nullopt;
-        range_start = source_range->start_ms;
-        const std::uint64_t range_end = source_range->end_ms;
-        while (first + 1 < video.samples.size() && source_starts[first + 1] <= range_start)
-            ++first;
-        end = first + 1;
-        while (end < video.samples.size() && source_starts[end] < range_end)
-            ++end;
-        logical_endpoint = range_end - range_start;
-    }
-    if (logical_endpoint == 0 || first >= end)
-        return std::nullopt;
-
-    ResolvedPreparedVideoMotion resolved{
-        .content_hash = video.content_hash,
-        .browser_video = video.browser_video,
-        .alpha_webp = video.alpha_webp,
-        .source_duration_ms = *source_duration,
-        .frames = {},
-    };
-    const auto mode =
-        frame_sampling ? frame_sampling->mode : compiled::VideoFrameSamplingMode::Source;
-    if (mode == compiled::VideoFrameSamplingMode::Source) {
-        resolved.frames.reserve(end - first);
-        for (std::size_t s = first; s < end; ++s) {
-            const std::uint64_t from = s == first ? 0 : (source_starts[s] - range_start);
-            const std::uint64_t to =
-                s + 1 < end ? (source_starts[s + 1] - range_start) : logical_endpoint;
-            if (to <= from)
-                return std::nullopt;
-            resolved.frames.push_back(
-                {to - from, s, source_starts[s], video.samples[s].duration_ms});
-        }
-    } else if (mode == compiled::VideoFrameSamplingMode::RetainPercent) {
-        if (!frame_sampling->percent || *frame_sampling->percent < 1 ||
-            *frame_sampling->percent > 100)
-            return std::nullopt;
-        const std::size_t count = end - first;
-        const std::size_t kept = std::min<std::size_t>(
-            count, std::max<std::size_t>(
-                       1, static_cast<std::size_t>(std::llround(
-                              static_cast<double>(count) * (*frame_sampling->percent) / 100.0))));
-        std::vector<std::size_t> kept_indices;
-        kept_indices.reserve(kept);
-        if (kept == 1) {
-            kept_indices.push_back(first);
-        } else if (kept < count) {
-            const std::size_t last = count - 1;
-            const std::size_t intervals = kept - 1;
-            for (std::size_t n = 0; n < count; ++n) {
-                if (n == 0 || n == last || (n * intervals) / last > ((n - 1) * intervals) / last)
-                    kept_indices.push_back(first + n);
-            }
-        } else {
-            for (std::size_t s = first; s < end; ++s)
-                kept_indices.push_back(s);
-        }
-        resolved.frames.reserve(kept_indices.size());
-        for (std::size_t k = 0; k < kept_indices.size(); ++k) {
-            const std::size_t s = kept_indices[k];
-            const std::uint64_t from = k == 0 ? 0 : (source_starts[s] - range_start);
-            const std::uint64_t to = k + 1 < kept_indices.size()
-                                         ? (source_starts[kept_indices[k + 1]] - range_start)
-                                         : logical_endpoint;
-            if (to <= from)
-                return std::nullopt;
-            resolved.frames.push_back(
-                {to - from, s, source_starts[s], video.samples[s].duration_ms});
-        }
-    } else if (mode == compiled::VideoFrameSamplingMode::TargetFps) {
-        if (!frame_sampling->fps || frame_sampling->fps->numerator == 0 ||
-            frame_sampling->fps->denominator == 0)
-            return std::nullopt;
-        const long double step_ms = 1000.0L *
-                                    static_cast<long double>(frame_sampling->fps->denominator) /
-                                    static_cast<long double>(frame_sampling->fps->numerator);
-        if (!std::isfinite(step_ms) || step_ms <= 0.0L)
-            return std::nullopt;
-        std::vector<std::uint64_t> trimmed_starts;
-        trimmed_starts.reserve(end - first);
-        for (std::size_t s = first; s < end; ++s)
-            trimmed_starts.push_back(s == first ? 0 : (source_starts[s] - range_start));
-        std::size_t local = 0;
-        for (std::uint64_t k = 0;; ++k) {
-            const std::uint64_t from =
-                static_cast<std::uint64_t>(std::llround(static_cast<long double>(k) * step_ms));
-            if (k > 0 && from >= logical_endpoint)
-                break;
-            const std::uint64_t next_rounded =
-                static_cast<std::uint64_t>(std::llround(static_cast<long double>(k + 1) * step_ms));
-            const std::uint64_t to =
-                next_rounded < logical_endpoint ? next_rounded : logical_endpoint;
-            if (to <= from)
-                continue;
-            const long double cutoff = (static_cast<long double>(k) + 0.5L) * step_ms;
-            while (local + 1 < trimmed_starts.size() &&
-                   static_cast<long double>(trimmed_starts[local + 1]) < cutoff)
-                ++local;
-            const std::size_t s = first + local;
-            resolved.frames.push_back(
-                {to - from, s, source_starts[s], video.samples[s].duration_ms});
-            if (resolved.frames.size() > 65536)
-                return std::nullopt;
-            if (to >= logical_endpoint)
-                break;
-        }
-    } else {
-        return std::nullopt;
-    }
-    return resolved.frames.empty() ? std::nullopt : std::optional{std::move(resolved)};
-}
+    const std::optional<compiled::VideoFrameSampling>& frame_sampling = std::nullopt);
 
 constexpr std::uint64_t video_mask_duration_tolerance_ms = 34;
 
@@ -393,25 +265,10 @@ placeholder_video_duration_ms(const PlaceholderVideo& placeholder) noexcept
     return duration > 0 ? std::optional{duration} : std::nullopt;
 }
 
-[[nodiscard]] inline std::optional<ResolvedPreparedVideoMotion> resolve_placeholder_video_motion(
+[[nodiscard]] std::optional<ResolvedPreparedVideoMotion> resolve_placeholder_video_motion(
     const PlaceholderVideo& placeholder,
     const std::optional<compiled::VideoAnimationSourceRange>& source_range = std::nullopt,
-    const std::optional<compiled::VideoFrameSampling>& frame_sampling = std::nullopt)
-{
-    const auto duration = placeholder_video_duration_ms(placeholder);
-    if (!duration || (source_range && source_range->end_ms > *duration))
-        return std::nullopt;
-    PreparedVideo view{
-        .asset = placeholder.asset,
-        .content_hash = "placeholder:" + placeholder.asset.text(),
-        .browser_video = {.path = {}, .width = placeholder.width, .height = placeholder.height},
-        .samples = placeholder.samples,
-    };
-    auto resolved = resolve_prepared_video_motion(view, source_range, frame_sampling);
-    if (resolved)
-        resolved->is_placeholder = true;
-    return resolved;
-}
+    const std::optional<compiled::VideoFrameSampling>& frame_sampling = std::nullopt);
 
 [[nodiscard]] inline std::optional<ResolvedPreparedVideoMotion>
 resolve_direct_placeholder_video_motion(const PlaceholderVideo& placeholder,

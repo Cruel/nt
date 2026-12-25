@@ -3992,4 +3992,66 @@ Result<void, Diagnostics> SessionState::present_choice(const CompiledProject& pr
     return Result<void, Diagnostics>::success();
 }
 
+SessionState::~SessionState() = default;
+SessionState::SessionState(const SessionState&) = default;
+SessionState& SessionState::operator=(const SessionState&) = default;
+SessionState::SessionState(SessionState&&) noexcept = default;
+SessionState& SessionState::operator=(SessionState&&) noexcept = default;
+
+namespace session_state_detail {
+
+FlowState::FlowState(RuntimeMode mode, FlowStack flow_stack, std::uint64_t next_frame_id)
+    : m_mode(std::move(mode)), m_flow_stack(std::move(flow_stack)), m_next_frame_id(next_frame_id)
+{
+}
+
+GameplayState::GameplayState(
+    std::vector<RuntimeRoomConfiguration> rooms,
+    std::vector<RuntimeCharacterConfiguration> character_configurations,
+    std::vector<RuntimeInteractableConfiguration> interactable_configurations,
+    std::vector<CharacterWorldState> characters, std::vector<InteractableState> interactables)
+    : m_runtime_rooms(std::move(rooms)), m_runtime_characters(std::move(character_configurations)),
+      m_runtime_interactables(std::move(interactable_configurations)),
+      m_character_world(std::move(characters)), m_interactables(std::move(interactables))
+{
+}
+
+PresentationState::PresentationState(PresentationSessionId presentation_session,
+                                     ShellPresentationScopeId shell_presentation_scope)
+    : m_presentation_session(presentation_session),
+      m_shell_presentation_scope(shell_presentation_scope)
+{
+}
+
+} // namespace session_state_detail
+
+SessionState::SessionState(
+    RuntimeMode mode, FlowStack flow_stack, std::vector<RuntimeRoomConfiguration> rooms,
+    std::vector<RuntimeCharacterConfiguration> character_configurations,
+    std::vector<RuntimeInteractableConfiguration> interactable_configurations,
+    std::vector<CharacterWorldState> characters, std::vector<InteractableState> interactables,
+    std::uint64_t next_frame_id, PresentationSessionId presentation_session,
+    ShellPresentationScopeId shell_presentation_scope)
+    : FlowState(std::move(mode), std::move(flow_stack), next_frame_id),
+      GameplayState(std::move(rooms), std::move(character_configurations),
+                    std::move(interactable_configurations), std::move(characters),
+                    std::move(interactables)),
+      PresentationState(presentation_session, shell_presentation_scope)
+{
+    if (!m_flow_stack.empty()) {
+        const auto root = flow_frame_id(m_flow_stack.front());
+        m_execution_provenance.reserve(m_flow_stack.size());
+        for (std::size_t index = 0; index < m_flow_stack.size(); ++index) {
+            const auto frame = flow_frame_id(m_flow_stack[index]);
+            const auto parent = index == 0 ? std::optional<FlowFrameId>{}
+                                           : std::optional{flow_frame_id(m_flow_stack[index - 1])};
+            m_execution_provenance.push_back(ExecutionProvenance{
+                frame, parent, root,
+                index == 0 ? ExecutionRelationship::Root : ExecutionRelationship::Call, parent,
+                index + 1 == m_flow_stack.size() ? ExecutionState::Running
+                                                 : ExecutionState::Suspended});
+        }
+    }
+}
+
 } // namespace noveltea::core

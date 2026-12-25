@@ -233,35 +233,23 @@ CompiledProject project()
         {{id<PropertyId>("light"), NumberPropertyType{}, false, {}, RuntimeValue{1.0}, "light", ""},
          {id<PropertyId>("note"), StringPropertyType{}, true, {}, std::nullopt, "note", ""}}));
 
-    compiled::CompiledProjectInput input{
-        .identity = {id<ProjectId>("session-test"), "Session", "1.0", "", ""},
-        .settings = {{compiled::ReferenceResolution{1920, 1080}, "#000000",
-                      compiled::WorldRasterPolicy::Capped},
-                     {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
-                     {},
-                     {false, true, "Start", "", std::nullopt}},
-        .entrypoint = child,
-        .bootstrap_module = id<ScriptId>("bootstrap"),
-        .save_contract = "sc2:00000000000000000000000000000000",
-        .localization = {"en", "en", {{"en", std::nullopt, true}}, {{"en", {}}}},
-        .properties = std::move(properties),
-        .traits = std::move(traits),
-        .assets = {},
-        .layouts = {},
-        .material_interfaces = {{id<MaterialId>("int-material"),
-                                 compiled::MaterialRole::Engine2D,
-                                 {{"u_index", compiled::MaterialParameterType::Int,
-                                   std::nullopt}}}},
-        .scripts = {{id<ScriptId>("bootstrap"), compiled::InlineLuaSource{"return {}"}}},
-        .characters = {},
-        .rooms = std::move(rooms),
-        .interactables = {},
-        .verbs = {},
-        .interactions = {},
-        .scenes = {},
-        .dialogues = {},
-        .maps = {},
-    };
+    compiled::CompiledProjectInput input({id<ProjectId>("session-test"), "Session", "1.0", "", ""},
+                                         {{compiled::ReferenceResolution{1920, 1080}, "#000000",
+                                           compiled::WorldRasterPolicy::Capped},
+                                          {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
+                                          {},
+                                          {false, true, "Start", "", std::nullopt}},
+                                         child, id<ScriptId>("bootstrap"),
+                                         "sc2:00000000000000000000000000000000",
+                                         {"en", "en", {{"en", std::nullopt, true}}, {{"en", {}}}});
+    input.properties = std::move(properties);
+    input.traits = std::move(traits);
+    input.material_interfaces = {
+        {id<MaterialId>("int-material"),
+         compiled::MaterialRole::Engine2D,
+         {{"u_index", compiled::MaterialParameterType::Int, std::nullopt}}}};
+    input.scripts = {{id<ScriptId>("bootstrap"), compiled::InlineLuaSource{"return {}"}}};
+    input.rooms = std::move(rooms);
     auto result = CompiledProject::create(std::move(input));
     REQUIRE(result);
     return std::move(result).value();

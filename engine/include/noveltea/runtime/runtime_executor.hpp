@@ -1,6 +1,5 @@
 #pragma once
 
-#include "noveltea/core/save_state.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/core/shared_evaluator.hpp"
@@ -18,6 +17,8 @@
 #include <variant>
 
 namespace noveltea::core {
+
+struct SaveState;
 
 [[nodiscard]] Result<CharacterGestureOperation, Diagnostics> make_character_gesture_operation(
     const CompiledProject& project, const RuntimePresentationSnapshot& snapshot,

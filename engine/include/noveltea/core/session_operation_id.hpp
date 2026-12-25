@@ -1,6 +1,6 @@
 #pragma once
 
-#include "noveltea/core/flow.hpp"
+#include "noveltea/core/flow_handles.hpp"
 
 #include <compare>
 #include <atomic>

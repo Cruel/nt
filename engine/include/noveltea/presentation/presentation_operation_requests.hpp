@@ -1,6 +1,5 @@
 #pragma once
 
-#include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/presentation_operation_contracts.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"

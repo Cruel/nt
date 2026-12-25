@@ -6,6 +6,7 @@
 
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/asset_request_orchestrator.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/assets/prepared_video_texture.hpp"
 #include "noveltea/assets/structured_prefetch.hpp"
@@ -13,6 +14,7 @@
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/feature_contract_graph.hpp"
 #include "noveltea/core/flow_executor.hpp"
+#include "noveltea/core/save_state.hpp"
 #include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/core/spatial_stage.hpp"

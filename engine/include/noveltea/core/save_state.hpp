@@ -1,6 +1,16 @@
 #pragma once
 
-#include "noveltea/core/session_state.hpp"
+#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/feature_state.hpp"
+#include "noveltea/core/flow.hpp"
+#include "noveltea/core/flow_handles.hpp"
+#include "noveltea/core/model_playback.hpp"
+#include "noveltea/core/presentation_operation_contracts.hpp"
+#include "noveltea/core/property.hpp"
+#include "noveltea/core/result.hpp"
+#include "noveltea/core/room_presentation_contracts.hpp"
+#include "noveltea/core/runtime_instance.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -13,6 +23,8 @@
 #include <vector>
 
 namespace noveltea::core {
+
+class SessionState;
 
 struct SaveStateMetadata {
     ProjectId project;
@@ -286,37 +298,7 @@ using SavedStageFeature =
                  SavedPresentationProp, SavedPresentationEnvironment>;
 using SavedStageFeatureState = std::map<SavedStageNodeKey, SavedStageFeature>;
 
-[[nodiscard]] inline SavedStageNodeKey saved_stage_feature_key(const SavedStageFeature& feature)
-{
-    return std::visit(
-        [](const auto& value) -> SavedStageNodeKey {
-            using T = std::decay_t<decltype(value)>;
-            const auto occurrence = [&]() -> StageNodeMaterialOccurrence {
-                if constexpr (std::is_same_v<T, SavedBackgroundOverride>)
-                    return stage_background_material();
-                else if constexpr (std::is_same_v<T, SavedCameraView>)
-                    return stage_material_occurrence({{}, {StageNodeId::create("camera").value()}});
-                else if constexpr (std::is_same_v<T, SavedActorPresentation>) {
-                    return stage_material_occurrence(std::visit(
-                        [](const auto& key) -> StageNodeAddress {
-                            using K = std::decay_t<decltype(key)>;
-                            if constexpr (std::is_same_v<K, SavedSceneActorKey>)
-                                return {{},
-                                        {stage_semantic_node("scene-actor", key.owner.scene,
-                                                             key.slot)}};
-                            else
-                                return stage_actor_address(ActorPresentationKey{key});
-                        },
-                        value.key));
-                } else if constexpr (std::is_same_v<T, SavedPresentationProp>)
-                    return stage_prop_material(value.instance);
-                else
-                    return stage_environment_material(value.instance);
-            }();
-            return {value.owner, occurrence.slot, occurrence.address};
-        },
-        feature);
-}
+[[nodiscard]] SavedStageNodeKey saved_stage_feature_key(const SavedStageFeature& feature);
 
 struct SavedMaterialWideMaterialOccurrence {
     auto operator<=>(const SavedMaterialWideMaterialOccurrence&) const = default;
@@ -479,6 +461,13 @@ struct SavedCinematic {
 };
 
 struct SaveState {
+    explicit SaveState(SaveStateMetadata metadata, RuntimeMode mode = FlowMode{});
+    ~SaveState();
+    SaveState(const SaveState&);
+    SaveState& operator=(const SaveState&);
+    SaveState(SaveState&&) noexcept;
+    SaveState& operator=(SaveState&&) noexcept;
+
     SaveStateMetadata metadata;
     std::chrono::milliseconds play_time{0};
     std::uint64_t random_state = 0;

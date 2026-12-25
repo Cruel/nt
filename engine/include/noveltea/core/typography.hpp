@@ -1,10 +1,75 @@
 #pragma once
 
-#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/compiled_types.hpp"
+#include "noveltea/core/diagnostic.hpp"
+#include "noveltea/core/result.hpp"
 
 #include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace noveltea::core::compiled {
+
+struct Localization;
+
+struct FontFamilyDefinition {
+    AssetId regular;
+    std::optional<AssetId> bold;
+    std::optional<AssetId> italic;
+    std::optional<AssetId> bold_italic;
+    bool synthetic_styles = true;
+};
+
+struct TextOutline {
+    MaterialColorValue color;
+    double size = 0;
+};
+struct TextShadow {
+    MaterialColorValue color;
+    Vector2 offset{};
+    double softness = 0;
+};
+struct TextGlow {
+    MaterialColorValue color;
+    double radius = 0;
+    double intensity = 1;
+};
+
+struct TextStyleFields {
+    std::optional<FontFamilyId> font_family;
+    std::optional<double> size;
+    std::optional<MaterialColorValue> color;
+    std::optional<double> line_height;
+    std::optional<double> letter_spacing;
+    std::map<std::string, std::uint32_t> open_type_features;
+    std::optional<TextOutline> outline;
+    std::optional<TextShadow> shadow;
+    std::optional<TextGlow> glow;
+    std::optional<MaterialApplication> material;
+};
+
+struct TextLocaleOverride {
+    std::optional<FontFamilyId> font_family;
+    std::optional<double> size_scale;
+    std::optional<double> line_height;
+    std::optional<double> letter_spacing;
+};
+
+struct TextStyleDefinition {
+    std::optional<TextStyleId> extends;
+    TextStyleFields fields;
+    std::map<std::string, TextLocaleOverride> locale_overrides;
+};
+
+struct Typography {
+    std::optional<FontFamilyId> default_font_family;
+    std::optional<TextStyleId> default_style;
+    std::vector<FontFamilyId> fallback_font_stack;
+    std::map<FontFamilyId, FontFamilyDefinition> font_families;
+    std::map<TextStyleId, TextStyleDefinition> styles;
+};
 
 struct TypographyInlineOverride {
     std::optional<TextStyleId> style;

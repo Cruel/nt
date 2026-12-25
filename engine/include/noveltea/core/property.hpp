@@ -78,14 +78,7 @@ public:
 private:
     friend Result<PropertyDefinition, Diagnostics>
         make_property_definition(PropertyDefinitionInput);
-    explicit PropertyDefinition(PropertyDefinitionInput input)
-        : m_id(std::move(input.id)), m_value_type(std::move(input.value_type)),
-          m_nullable(input.nullable), m_default_value(std::move(input.default_value)),
-          m_scope(input.scope), m_allowed_owners(std::move(input.allowed_owners)),
-          m_exact_owner(std::move(input.exact_owner)), m_label(std::move(input.label)),
-          m_description(std::move(input.description))
-    {
-    }
+    explicit PropertyDefinition(PropertyDefinitionInput input);
     PropertyId m_id;
     PropertyValueType m_value_type;
     bool m_nullable;
@@ -144,60 +137,15 @@ struct MissingPropertyValue {
 };
 using PropertyLookupResult = std::variant<RuntimeValue, MissingPropertyValue>;
 
-[[nodiscard]] inline PropertyOwnerKind property_owner_kind(const PropertyOwnerRef& owner) noexcept
-{
-    return std::visit(
-        [](const auto& id) {
-            using T = std::decay_t<decltype(id)>;
-            if constexpr (std::is_same_v<T, RoomId>)
-                return PropertyOwnerKind::Room;
-            else if constexpr (std::is_same_v<T, CharacterId>)
-                return PropertyOwnerKind::Character;
-            else if constexpr (std::is_same_v<T, InteractableInstanceId>)
-                return PropertyOwnerKind::Interactable;
-            else if constexpr (std::is_same_v<T, RoomFeatureRef> ||
-                               std::is_same_v<T, InteractableFeatureRef>)
-                return PropertyOwnerKind::Feature;
-            else
-                static_assert(std::is_same_v<T, void>, "Unhandled property owner type");
-        },
-        owner);
-}
+[[nodiscard]] PropertyOwnerKind property_owner_kind(const PropertyOwnerRef& owner) noexcept;
 
-[[nodiscard]] inline PropertyTargetRef property_target(const PropertyOwnerRef& owner)
-{
-    return std::visit([](const auto& id) { return PropertyTargetRef{id}; }, owner);
-}
+[[nodiscard]] PropertyTargetRef property_target(const PropertyOwnerRef& owner);
 
-[[nodiscard]] inline std::optional<PropertyOwnerRef>
-property_target_owner(const PropertyTargetRef& target) noexcept
-{
-    return std::visit(
-        [](const auto& value) -> std::optional<PropertyOwnerRef> {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, GlobalPropertyTarget>)
-                return std::nullopt;
-            else
-                return PropertyOwnerRef{value};
-        },
-        target);
-}
+[[nodiscard]] std::optional<PropertyOwnerRef>
+property_target_owner(const PropertyTargetRef& target) noexcept;
 
-[[nodiscard]] inline std::optional<PropertyOwnerKind>
-property_target_owner_kind(const PropertyTargetRef& target) noexcept
-{
-    if (std::holds_alternative<GlobalPropertyTarget>(target))
-        return std::nullopt;
-    return std::visit(
-        [](const auto& value) -> std::optional<PropertyOwnerKind> {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, GlobalPropertyTarget>)
-                return std::nullopt;
-            else
-                return property_owner_kind(PropertyOwnerRef{value});
-        },
-        target);
-}
+[[nodiscard]] std::optional<PropertyOwnerKind>
+property_target_owner_kind(const PropertyTargetRef& target) noexcept;
 
 [[nodiscard]] inline bool runtime_value_is_finite(const RuntimeValue& value) noexcept
 {
@@ -205,125 +153,19 @@ property_target_owner_kind(const PropertyTargetRef& target) noexcept
     return number == nullptr || std::isfinite(*number);
 }
 
-[[nodiscard]] inline bool property_value_matches(const PropertyDefinition& definition,
-                                                 const RuntimeValue& value) noexcept
-{
-    if (!runtime_value_is_finite(value))
-        return false;
-    if (std::holds_alternative<std::monostate>(value))
-        return definition.nullable();
-    return std::visit(
-        [&value](const auto& type) {
-            using T = std::decay_t<decltype(type)>;
-            if constexpr (std::is_same_v<T, BooleanPropertyType>)
-                return std::holds_alternative<bool>(value);
-            else if constexpr (std::is_same_v<T, IntegerPropertyType>)
-                return std::holds_alternative<std::int64_t>(value);
-            else if constexpr (std::is_same_v<T, NumberPropertyType>)
-                return std::holds_alternative<std::int64_t>(value) ||
-                       std::holds_alternative<double>(value);
-            else if constexpr (std::is_same_v<T, StringPropertyType>)
-                return std::holds_alternative<std::string>(value);
-            else if constexpr (std::is_same_v<T, MessagePropertyType>)
-                return std::holds_alternative<MessageRef>(value);
-            else {
-                const auto* string = std::get_if<std::string>(&value);
-                return string != nullptr && std::find(type.values.begin(), type.values.end(),
-                                                      *string) != type.values.end();
-            }
-        },
-        definition.value_type());
-}
+[[nodiscard]] bool property_value_matches(const PropertyDefinition& definition,
+                                          const RuntimeValue& value) noexcept;
 
-[[nodiscard]] inline Result<PropertyDefinition, Diagnostics>
-make_property_definition(PropertyDefinitionInput input)
-{
-    const bool exact_identity =
-        input.scope == PropertyScope::Identity && input.exact_owner.has_value();
-    if (input.scope > PropertyScope::Identity ||
-        (input.scope == PropertyScope::Global &&
-         (!input.default_value || !input.allowed_owners.empty() ||
-          input.exact_owner.has_value())) ||
-        (input.scope == PropertyScope::Identity && !exact_identity &&
-         input.allowed_owners.empty()) ||
-        (exact_identity && !input.allowed_owners.empty()))
-        return Result<PropertyDefinition, Diagnostics>::failure(Diagnostics{
-            Diagnostic{.code = "domain.invalid_property_definition",
-                       .message = "Global Properties require a default and no owner; identity "
-                                  "Properties require either owner kinds or one exact owner"}});
-    for (const auto owner : input.allowed_owners) {
-        if (owner > PropertyOwnerKind::Feature)
-            return Result<PropertyDefinition, Diagnostics>::failure(
-                Diagnostics{Diagnostic{.code = "domain.invalid_property_definition",
-                                       .message = "Property owner kind is invalid"}});
-    }
-    std::sort(input.allowed_owners.begin(), input.allowed_owners.end());
-    if (std::adjacent_find(input.allowed_owners.begin(), input.allowed_owners.end()) !=
-        input.allowed_owners.end())
-        return Result<PropertyDefinition, Diagnostics>::failure(
-            Diagnostics{Diagnostic{.code = "domain.invalid_property_definition",
-                                   .message = "Property owner kinds must be unique"}});
+[[nodiscard]] Result<PropertyDefinition, Diagnostics>
+make_property_definition(PropertyDefinitionInput input);
 
-    if (auto* enumeration = std::get_if<EnumPropertyType>(&input.value_type)) {
-        if (enumeration->values.empty() ||
-            std::any_of(enumeration->values.begin(), enumeration->values.end(),
-                        [](const std::string& value) { return value.empty(); }))
-            return Result<PropertyDefinition, Diagnostics>::failure(
-                Diagnostics{Diagnostic{.code = "domain.invalid_property_definition",
-                                       .message = "Enum values cannot be empty"}});
-        auto sorted_values = enumeration->values;
-        std::sort(sorted_values.begin(), sorted_values.end());
-        if (std::adjacent_find(sorted_values.begin(), sorted_values.end()) != sorted_values.end())
-            return Result<PropertyDefinition, Diagnostics>::failure(
-                Diagnostics{Diagnostic{.code = "domain.invalid_property_definition",
-                                       .message = "Enum values must be unique"}});
-    }
-
-    PropertyDefinition definition(std::move(input));
-    if (definition.default_value() &&
-        !property_value_matches(definition, *definition.default_value()))
-        return Result<PropertyDefinition, Diagnostics>::failure(
-            Diagnostics{Diagnostic{.code = "domain.invalid_property_definition",
-                                   .message = "Property default is invalid"}});
-    return Result<PropertyDefinition, Diagnostics>::success(std::move(definition));
-}
-
-[[nodiscard]] inline Result<PropertyAssignment, Diagnostics>
+[[nodiscard]] Result<PropertyAssignment, Diagnostics>
 make_property_assignment(PropertyOwnerKind owner_kind, const PropertyDefinition& definition,
-                         RuntimeValue value)
-{
-    const bool owner_allowed =
-        definition.exact_owner()
-            ? property_owner_kind(*definition.exact_owner()) == owner_kind
-            : std::binary_search(definition.allowed_owners().begin(),
-                                 definition.allowed_owners().end(), owner_kind);
-    if (!owner_allowed || !property_value_matches(definition, value))
-        return Result<PropertyAssignment, Diagnostics>::failure(Diagnostics{
-            Diagnostic{.code = "domain.invalid_property_assignment",
-                       .message = "Property assignment does not match its declaration"}});
-    return Result<PropertyAssignment, Diagnostics>::success(
-        PropertyAssignment(definition.id(), std::move(value)));
-}
+                         RuntimeValue value);
 
-[[nodiscard]] inline Result<PropertyOverride, Diagnostics>
+[[nodiscard]] Result<PropertyOverride, Diagnostics>
 make_property_override(PropertyTargetRef target, const PropertyDefinition& definition,
-                       RuntimeValue value)
-{
-    const auto owner_kind = property_target_owner_kind(target);
-    const bool target_allowed =
-        definition.is_global() ? !owner_kind.has_value()
-        : definition.exact_owner()
-            ? property_target(*definition.exact_owner()) == target
-            : owner_kind.has_value() &&
-                  std::binary_search(definition.allowed_owners().begin(),
-                                     definition.allowed_owners().end(), *owner_kind);
-    if (!target_allowed || !property_value_matches(definition, value))
-        return Result<PropertyOverride, Diagnostics>::failure(Diagnostics{
-            Diagnostic{.code = "domain.invalid_property_override",
-                       .message = "Property override does not match its declaration or target"}});
-    return Result<PropertyOverride, Diagnostics>::success(
-        PropertyOverride(std::move(target), definition.id(), std::move(value)));
-}
+                       RuntimeValue value);
 
 [[nodiscard]] inline Result<PropertyOverride, Diagnostics>
 make_dynamic_property_override(PropertyTargetRef target, PropertyId property, RuntimeValue value)

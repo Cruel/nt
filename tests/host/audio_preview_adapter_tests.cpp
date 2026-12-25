@@ -1,6 +1,7 @@
 #include "host/audio_preview_adapter.hpp"
 
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/asset_request_orchestrator.hpp"
 #include "noveltea/assets/asset_residency.hpp"
 #include "noveltea/audio/audio_backend.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"

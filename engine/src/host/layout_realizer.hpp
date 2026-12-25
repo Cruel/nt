@@ -4,8 +4,9 @@
 #include "host/layout_realization_contracts.hpp"
 
 #include "noveltea/assets/asset_manager.hpp"
-#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 #include "noveltea/presentation/runtime_layout_manager.hpp"
 #include "noveltea/script/script_runtime.hpp"
 
@@ -19,6 +20,10 @@
 #include <vector>
 
 namespace noveltea {
+
+namespace core {
+class CompiledProject;
+} // namespace core
 
 class RuntimeUI;
 

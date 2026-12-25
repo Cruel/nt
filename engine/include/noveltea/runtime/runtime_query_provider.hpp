@@ -1,10 +1,11 @@
 #pragma once
 
-#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/diagnostic.hpp"
+#include "noveltea/core/layout_contracts.hpp"
+#include "noveltea/core/property.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/runtime_capability_types.hpp"
-#include "noveltea/core/session_state.hpp"
 #include "noveltea/runtime/runtime_identity.hpp"
 
 #include <string>

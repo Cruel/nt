@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/asset_request_orchestrator.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
 #if NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER
 #include "core/editor_asset_profiler_service.hpp"

@@ -1,4 +1,6 @@
 #include "noveltea/core/property_resolver.hpp"
+#include "noveltea/core/compiled_project.hpp"
+#include "noveltea/core/session_state.hpp"
 
 #include <algorithm>
 #include <string>

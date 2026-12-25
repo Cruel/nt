@@ -1,4 +1,5 @@
 #include "noveltea/presentation/room_presentation.hpp"
+#include "noveltea/core/session_state.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 
 #include "noveltea/runtime/runtime_capabilities.hpp"

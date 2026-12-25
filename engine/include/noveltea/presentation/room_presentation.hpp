@@ -1,7 +1,6 @@
 #pragma once
 
 #include "noveltea/core/room_presentation_contracts.hpp"
-#include "noveltea/core/session_state.hpp"
 #include "noveltea/runtime/runtime_world.hpp"
 
 #include <functional>
@@ -10,6 +9,9 @@
 #include <string_view>
 
 namespace noveltea::core {
+
+class CompiledProject;
+class SessionState;
 
 enum class RoomPresentationResolveMode : std::uint8_t {
     ActiveVisit,

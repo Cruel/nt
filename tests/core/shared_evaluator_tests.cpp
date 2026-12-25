@@ -52,46 +52,29 @@ CompiledProject make_project()
         .placements = {},
         .exits = {},
     };
-    compiled::CompiledProjectInput input{
-        .identity = {id<ProjectId>("evaluation-test"), "Evaluation", "1.0", "", ""},
-        .settings = {{compiled::ReferenceResolution{1920, 1080}, "#000000",
-                      compiled::WorldRasterPolicy::Capped},
-                     {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
-                     {},
-                     {false, true, "Start", "", std::nullopt}},
-        .entrypoint = id<RoomId>("hall"),
-        .bootstrap_module = id<ScriptId>("bootstrap"),
-        .save_contract = "sc2:00000000000000000000000000000000",
-        .localization = {"en",
-                         "en",
-                         {{"en", std::nullopt, true},
-                          {"fr", std::nullopt, true},
-                          {"de", std::string{"fr"}, true}},
-                         {compiled::LocalizationCatalog{
-                              "en", {{0, "Hello"}, {1, "Default"}, {2, "Fallback"}}},
-                          compiled::LocalizationCatalog{"fr", {{0, "Bonjour"}, {2, "Secours"}}},
-                          compiled::LocalizationCatalog{"de", {{0, "Hallo"}}}}},
-        .properties = {global_property("flag", BooleanPropertyType{}, RuntimeValue{false}),
-                       global_property("count", IntegerPropertyType{},
-                                       RuntimeValue{std::int64_t{3}}),
-                       global_property("ratio", NumberPropertyType{}, RuntimeValue{1.5}),
-                       global_property("name", StringPropertyType{},
-                                       RuntimeValue{std::string{"beta"}}),
-                       global_property("mood", EnumPropertyType{{"calm", "tense"}},
-                                       RuntimeValue{std::string{"calm"}})},
-        .traits = {},
-        .assets = {},
-        .layouts = {},
-        .scripts = {{id<ScriptId>("bootstrap"), compiled::InlineLuaSource{"return {}"}}},
-        .characters = {},
-        .rooms = {std::move(room)},
-        .interactables = {},
-        .verbs = {},
-        .interactions = {},
-        .scenes = {},
-        .dialogues = {},
-        .maps = {},
-    };
+    compiled::CompiledProjectInput input(
+        {id<ProjectId>("evaluation-test"), "Evaluation", "1.0", "", ""},
+        {{compiled::ReferenceResolution{1920, 1080}, "#000000",
+          compiled::WorldRasterPolicy::Capped},
+         {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
+         {},
+         {false, true, "Start", "", std::nullopt}},
+        id<RoomId>("hall"), id<ScriptId>("bootstrap"), "sc2:00000000000000000000000000000000",
+        {"en",
+         "en",
+         {{"en", std::nullopt, true}, {"fr", std::nullopt, true}, {"de", std::string{"fr"}, true}},
+         {compiled::LocalizationCatalog{"en", {{0, "Hello"}, {1, "Default"}, {2, "Fallback"}}},
+          compiled::LocalizationCatalog{"fr", {{0, "Bonjour"}, {2, "Secours"}}},
+          compiled::LocalizationCatalog{"de", {{0, "Hallo"}}}}});
+    input.properties = {
+        global_property("flag", BooleanPropertyType{}, RuntimeValue{false}),
+        global_property("count", IntegerPropertyType{}, RuntimeValue{std::int64_t{3}}),
+        global_property("ratio", NumberPropertyType{}, RuntimeValue{1.5}),
+        global_property("name", StringPropertyType{}, RuntimeValue{std::string{"beta"}}),
+        global_property("mood", EnumPropertyType{{"calm", "tense"}},
+                        RuntimeValue{std::string{"calm"}})};
+    input.scripts = {{id<ScriptId>("bootstrap"), compiled::InlineLuaSource{"return {}"}}};
+    input.rooms = {std::move(room)};
     auto result = CompiledProject::create(std::move(input));
     REQUIRE(result);
     return std::move(result).value();

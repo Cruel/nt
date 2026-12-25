@@ -1,8 +1,8 @@
 #pragma once
 
 #include "noveltea/core/checkpoint_contracts.hpp"
+#include "noveltea/core/flow.hpp"
 #include "noveltea/core/result.hpp"
-#include "noveltea/core/save_state.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -16,6 +16,7 @@
 
 namespace noveltea::core {
 class CompiledProject;
+struct SaveState;
 class SessionState;
 class TypedSaveSlotStore;
 } // namespace noveltea::core
@@ -187,7 +188,7 @@ private:
     [[nodiscard]] std::optional<RollbackBoundary>
     rollback_boundary(const core::SessionState& session) const;
     void capture_rollback(const core::SessionState& session,
-                          std::optional<core::SaveState> projection = std::nullopt);
+                          std::optional<core::SaveState> projection);
     [[nodiscard]] core::Diagnostics
     validate_reconstructibility(const RuntimeCheckpointFacts& facts) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>

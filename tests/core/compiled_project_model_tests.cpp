@@ -203,31 +203,20 @@ compiled::CompiledProjectInput project_input()
           "Ambient light",
           "Room lighting intensity."}},
     });
-    return compiled::CompiledProjectInput{
-        .identity = {id<ProjectId>("sample-project"), "Sample", "1.0", "Author", "Description"},
-        .settings = {{compiled::ReferenceResolution{1920, 1080}, "#000000",
-                      compiled::WorldRasterPolicy::Capped},
-                     {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
-                     {},
-                     {true, true, "Start", "", std::nullopt}},
-        .entrypoint = child_id,
-        .bootstrap_module = id<ScriptId>("bootstrap"),
-        .save_contract = "sc2:00000000000000000000000000000000",
-        .localization = {"en", "en", {{"en", std::nullopt, true}}, {{"en", {}}}},
-        .properties = std::move(properties),
-        .traits = std::move(traits),
-        .assets = {},
-        .layouts = {},
-        .scripts = {{id<ScriptId>("bootstrap"), compiled::InlineLuaSource{"return {}"}}},
-        .characters = {},
-        .rooms = std::move(rooms),
-        .interactables = {},
-        .verbs = {},
-        .interactions = {},
-        .scenes = {},
-        .dialogues = {},
-        .maps = {},
-    };
+    compiled::CompiledProjectInput input(
+        {id<ProjectId>("sample-project"), "Sample", "1.0", "Author", "Description"},
+        {{compiled::ReferenceResolution{1920, 1080}, "#000000",
+          compiled::WorldRasterPolicy::Capped},
+         {{true, 1.0, 2.0}, {true, 1.0, 2.0}},
+         {},
+         {true, true, "Start", "", std::nullopt}},
+        child_id, id<ScriptId>("bootstrap"), "sc2:00000000000000000000000000000000",
+        {"en", "en", {{"en", std::nullopt, true}}, {{"en", {}}}});
+    input.properties = std::move(properties);
+    input.traits = std::move(traits);
+    input.scripts = {{id<ScriptId>("bootstrap"), compiled::InlineLuaSource{"return {}"}}};
+    input.rooms = std::move(rooms);
+    return input;
 }
 } // namespace
 

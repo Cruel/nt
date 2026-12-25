@@ -2518,17 +2518,16 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
                 std::move(m_stage_occurrences));
         m_stage_occurrences = std::move(*stages.candidate);
     }
-    runtime::RuntimePublication publication{.revision = m_next_publication_revision,
-                                            .gameplay_ui = std::move(gameplay_ui),
-                                            .presentation = std::move(presentation_value),
-                                            .observations = std::move(observations),
-                                            .gameplay_instances = std::move(gameplay_instances),
-                                            .prediction_context = std::move(prediction_context),
-                                            .active_scene = std::move(active_scene),
-                                            .active_dialogue = std::move(active_dialogue),
-                                            .resident_room_prediction =
-                                                std::move(resident_room_prediction),
-                                            .stages = std::move(published_stages)};
+    runtime::RuntimePublication publication(m_next_publication_revision);
+    publication.gameplay_ui = std::move(gameplay_ui);
+    publication.presentation = std::move(presentation_value);
+    publication.observations = std::move(observations);
+    publication.gameplay_instances = std::move(gameplay_instances);
+    publication.prediction_context = std::move(prediction_context);
+    publication.active_scene = std::move(active_scene);
+    publication.active_dialogue = std::move(active_dialogue);
+    publication.resident_room_prediction = std::move(resident_room_prediction);
+    publication.stages = std::move(published_stages);
     m_next_publication_revision = *subsequent;
     m_current_publication = publication;
     if (!m_pending_operation_publication)

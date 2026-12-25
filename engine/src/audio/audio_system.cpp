@@ -1,6 +1,7 @@
 #include "noveltea/audio/audio_system.hpp"
 
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/assets/asset_request_orchestrator.hpp"
 
 #include <algorithm>
 #include <cstdio>

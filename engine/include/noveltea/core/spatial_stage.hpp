@@ -1,6 +1,5 @@
 #pragma once
 
-#include "noveltea/core/save_state.hpp"
 #include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/core/model_playback.hpp"
@@ -26,7 +25,6 @@ namespace noveltea::core {
 
 using InputRegionId = StrongId<struct InputRegionIdTag>;
 using RenderSurfaceId = StrongId<struct RenderSurfaceIdTag>;
-using StageOccurrenceId = SessionSequence<struct StageOccurrenceIdTag>;
 
 enum class StageSpace {
     Canvas2D,
@@ -1074,6 +1072,13 @@ struct MountedStageNode {
 };
 
 struct MountedStage {
+    MountedStage(StageMountKey key, StageId stage, StageSpace space);
+    ~MountedStage();
+    MountedStage(const MountedStage&);
+    MountedStage& operator=(const MountedStage&);
+    MountedStage(MountedStage&&) noexcept;
+    MountedStage& operator=(MountedStage&&) noexcept;
+
     StageMountKey key;
     StageId stage;
     StageSpace space;
@@ -1177,6 +1182,13 @@ struct MissingStageSurface {
 };
 
 struct StageSnapshot {
+    StageSnapshot();
+    ~StageSnapshot();
+    StageSnapshot(const StageSnapshot&);
+    StageSnapshot& operator=(const StageSnapshot&);
+    StageSnapshot(StageSnapshot&&) noexcept;
+    StageSnapshot& operator=(StageSnapshot&&) noexcept;
+
     struct Activity {
         StageMountKey mount;
         PresentationSessionId session;
@@ -1243,17 +1255,6 @@ canonical_interactable_visible(const StageSnapshot& snapshot,
                                const InteractableInstanceId& instance, Size reference);
 [[nodiscard]] const MountedStageNode* mounted_stage_node(const StageSnapshot& stages,
                                                          const StageNodeKey& key);
-
-// Ephemeral occurrence protects the durable instance address against remounts.
-// Payload values are the effective values at emission, never authoring references.
-struct MountedCompositionSignal {
-    StageNodeKey instance;
-    StageOccurrenceId occurrence;
-    CompositionId composition;
-    std::string signal;
-    CompositionInputs payload;
-    bool operator==(const MountedCompositionSignal&) const = default;
-};
 
 [[nodiscard]] std::optional<MountedCompositionSignal>
 resolve_mounted_composition_signal(const StageSnapshot& snapshot, const StageNodeKey& source,
@@ -1977,19 +1978,6 @@ struct StageProjectionTransaction {
     std::vector<StageNodeKey> missing_desired = {};
     std::vector<StageNodeKey> missing_desired_motion = {};
 };
-
-[[nodiscard]] Result<SavedStageDesiredState, Diagnostics>
-save_stage_desired_state(const StageDesiredState& desired, const SessionState& session,
-                         const SavedFrameMap& frames);
-
-struct RestoredStageDesiredState {
-    StageDesiredState desired;
-    Diagnostics diagnostics;
-};
-
-[[nodiscard]] RestoredStageDesiredState
-restore_stage_desired_state(const SavedStageDesiredState& saved, const StageOccurrences& mounted,
-                            const SessionState& session, const RestoredFrameMap& frames);
 
 using StageTransformSamples = std::map<StageOccurrenceId, TransformOverride>;
 using StageBoundsSamples = std::map<StageOccurrenceId, Rect>;

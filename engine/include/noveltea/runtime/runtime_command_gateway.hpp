@@ -7,7 +7,6 @@
 #include "noveltea/core/property_resolver.hpp"
 #include "noveltea/core/runtime_capability_types.hpp"
 #include "noveltea/core/runtime_messages.hpp"
-#include "noveltea/core/session_state.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
 #include "noveltea/runtime/runtime_commands.hpp"
 #include "noveltea/runtime/runtime_contracts.hpp"
@@ -18,6 +17,10 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace noveltea::core {
+class SessionState;
+} // namespace noveltea::core
 
 namespace noveltea::runtime {
 

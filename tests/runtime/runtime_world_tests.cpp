@@ -1,6 +1,7 @@
 #include "../support/json_catch_string_makers.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 #include "noveltea/core/property_resolver.hpp"
+#include "noveltea/core/save_state.hpp"
 #include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/core/session_random.hpp"

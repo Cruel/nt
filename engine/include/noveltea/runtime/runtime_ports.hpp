@@ -12,6 +12,7 @@
 #include "noveltea/core/wait.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
 #include "noveltea/runtime/runtime_commands.hpp"
+#include "noveltea/runtime/script_source_port.hpp"
 
 #include <compare>
 #include <optional>
@@ -204,20 +205,6 @@ public:
     virtual void invalidate_capabilities(CapabilityGeneration generation) noexcept = 0;
     virtual void set_runtime_locale(std::string_view) noexcept {}
     virtual void synchronize_runtime_localization(const core::compiled::Localization&) {}
-};
-
-struct ScriptSourceError {
-    std::string message;
-    bool operator==(const ScriptSourceError&) const = default;
-};
-
-class ScriptSourcePort {
-public:
-    virtual ~ScriptSourcePort() = default;
-    [[nodiscard]] virtual core::Result<std::string, ScriptSourceError>
-    read_script_source(std::string_view logical_path) const = 0;
-    [[nodiscard]] virtual core::Result<core::PersistableValue, std::string>
-    read_data_asset(std::string_view logical_path) const = 0;
 };
 
 class ScriptCertificationPort {

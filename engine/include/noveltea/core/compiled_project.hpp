@@ -1,5 +1,10 @@
 #pragma once
+#include "noveltea/core/accessibility_settings.hpp"
+#include "noveltea/core/compiled_types.hpp"
+#include "noveltea/core/input_region_mask.hpp"
+#include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/core/stage_playback.hpp"
+#include "noveltea/core/typography.hpp"
 
 #include "noveltea/core/audio_loop_range.hpp"
 #include "noveltea/core/cinematic_playback.hpp"
@@ -38,7 +43,6 @@
 #include <vector>
 
 namespace noveltea::core {
-using DesiredAudioInstanceId = StrongId<struct DesiredAudioInstanceTag>;
 struct SpatialDefinitions;
 struct ModelSpawnCatalog;
 struct RoomSpatialConfiguration;
@@ -68,11 +72,6 @@ enum class SpeechSyncMode {
 enum class StageDuringModalActivity : std::uint8_t {
     Hide,
     Visible
-};
-enum class InputMaskMode : std::uint8_t {
-    Alpha,
-    AlphaOrLuminance,
-    Indexed
 };
 enum class MeshPrimitive {
     Box,
@@ -120,19 +119,6 @@ template<class Id> struct PropertyBearingDefinition {
     Id id;
     std::vector<TraitId> traits;
     std::vector<PropertyAssignment> property_assignments;
-};
-
-struct Vector2 {
-    double x;
-    double y;
-    bool operator==(const Vector2&) const = default;
-};
-struct NormalizedRect {
-    double x;
-    double y;
-    double width;
-    double height;
-    bool operator==(const NormalizedRect&) const = default;
 };
 
 struct StageMountDeclaration {
@@ -205,49 +191,6 @@ struct LocalizationCatalog {
     std::string locale;
     std::vector<LocalizationEntry> entries;
 };
-enum class PluralOperand : std::uint8_t {
-    N,
-    I,
-    V,
-    W,
-    F,
-    T,
-    E
-};
-struct PluralRange {
-    double minimum = 0.0;
-    double maximum = 0.0;
-};
-struct PluralRelation {
-    PluralOperand operand = PluralOperand::N;
-    std::optional<std::uint64_t> modulo;
-    bool negated = false;
-    std::vector<PluralRange> ranges;
-};
-struct PluralRule {
-    std::string category;
-    std::vector<std::vector<PluralRelation>> alternatives;
-};
-struct LocaleNumberFormat {
-    std::string decimal_separator = ".";
-    std::string group_separator = ",";
-    std::uint8_t primary_group_size = 3;
-    std::uint8_t secondary_group_size = 3;
-    std::array<std::string, 10> digits{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
-};
-struct LocaleDefinition {
-    std::string locale;
-    std::optional<std::string> parent_locale;
-    bool supported = false;
-    std::string native_name;
-    std::string display_name;
-    bool right_to_left = false;
-    std::vector<FontFamilyId> font_stack;
-    std::vector<std::string> plural_categories{"other"};
-    std::vector<PluralRule> plural_rules;
-    LocaleNumberFormat number_format;
-    std::optional<std::string> catalog_path;
-};
 struct Localization {
     std::string source_locale;
     std::string default_locale;
@@ -272,20 +215,6 @@ struct InventoryDefinition {
     InventoryId id;
     std::string label;
     bool operator==(const InventoryDefinition&) const = default;
-};
-enum class AssetKind : std::uint8_t {
-    Image,
-    Font,
-    Audio,
-    Video,
-    Text,
-    Data,
-    Binary,
-    Model
-};
-enum class ImageSampling : std::uint8_t {
-    Linear,
-    Nearest
 };
 enum class LocalizedAssetRealizationState : std::uint8_t {
     Source,
@@ -341,13 +270,6 @@ resolve_audio_loop_range(const AssetResource& physical_asset,
 {
     return resolve_audio_loop_range(physical_asset.audio_loop, policy);
 }
-struct InlineLayoutSource {
-    std::string text;
-};
-struct AssetLayoutSource {
-    AssetId asset;
-};
-using LayoutSource = std::variant<InlineLayoutSource, AssetLayoutSource>;
 enum class LayoutKind : std::uint8_t {
     Document,
     Fragment
@@ -406,34 +328,10 @@ enum class MaterialRole : std::uint8_t {
     Transition,
     Engine3D,
 };
-enum class MaterialParameterType : std::uint8_t {
-    Float,
-    Vec2,
-    Vec3,
-    Vec4,
-    Color,
-    Int,
-    Bool,
-};
 enum class MaterialPostprocessScope : std::uint8_t {
     World,
     FullGameViewport,
 };
-struct MaterialColorValue {
-    double r = 1.0;
-    double g = 1.0;
-    double b = 1.0;
-    double a = 1.0;
-    bool operator==(const MaterialColorValue&) const = default;
-};
-using MaterialParameterValue =
-    std::variant<double, std::array<double, 2>, std::array<double, 3>, std::array<double, 4>,
-                 MaterialColorValue, std::int64_t, bool>;
-inline constexpr std::int64_t material_int_exact_limit = 16'777'216;
-[[nodiscard]] inline constexpr bool material_int_is_exact(std::int64_t value) noexcept
-{
-    return value >= -material_int_exact_limit && value <= material_int_exact_limit;
-}
 struct MaterialParameterDeclaration {
     std::string name;
     MaterialParameterType type = MaterialParameterType::Float;
@@ -448,104 +346,6 @@ struct MaterialInterfaceResource {
     std::optional<std::vector<ModelTextureChannel>> model_texture_channels = std::nullopt;
     bool requires_model_vrm = false;
     bool operator==(const MaterialInterfaceResource&) const = default;
-};
-
-enum class MaterialApplicationStandardFacet : std::uint8_t {
-    OccurrenceTime,
-    PaintWidth,
-    PaintHeight,
-    ViewportWidth,
-    ViewportHeight,
-    CameraZoom,
-};
-struct MaterialApplicationLiteralSource {
-    MaterialParameterValue value;
-    bool operator==(const MaterialApplicationLiteralSource&) const = default;
-};
-struct MaterialApplicationPropertySource {
-    PropertyId property;
-    bool operator==(const MaterialApplicationPropertySource&) const = default;
-};
-struct MaterialApplicationStandardFacetSource {
-    MaterialApplicationStandardFacet facet = MaterialApplicationStandardFacet::OccurrenceTime;
-    bool operator==(const MaterialApplicationStandardFacetSource&) const = default;
-};
-using MaterialApplicationParameterSource =
-    std::variant<MaterialApplicationLiteralSource, MaterialApplicationPropertySource,
-                 MaterialApplicationStandardFacetSource>;
-struct MaterialApplicationParameterOverride {
-    std::string name;
-    MaterialParameterType type = MaterialParameterType::Float;
-    MaterialApplicationParameterSource source;
-    bool operator==(const MaterialApplicationParameterOverride&) const = default;
-};
-struct MaterialApplicationTextureOverride {
-    std::string name;
-    AssetId source;
-    bool operator==(const MaterialApplicationTextureOverride&) const = default;
-};
-struct MaterialApplication {
-    MaterialId material;
-    std::vector<MaterialApplicationParameterOverride> parameters;
-    std::vector<MaterialApplicationTextureOverride> textures;
-    bool operator==(const MaterialApplication&) const = default;
-};
-
-struct FontFamilyDefinition {
-    AssetId regular;
-    std::optional<AssetId> bold;
-    std::optional<AssetId> italic;
-    std::optional<AssetId> bold_italic;
-    bool synthetic_styles = true;
-};
-
-struct TextOutline {
-    MaterialColorValue color;
-    double size = 0;
-};
-struct TextShadow {
-    MaterialColorValue color;
-    Vector2 offset{};
-    double softness = 0;
-};
-struct TextGlow {
-    MaterialColorValue color;
-    double radius = 0;
-    double intensity = 1;
-};
-
-struct TextStyleFields {
-    std::optional<FontFamilyId> font_family;
-    std::optional<double> size;
-    std::optional<MaterialColorValue> color;
-    std::optional<double> line_height;
-    std::optional<double> letter_spacing;
-    std::map<std::string, std::uint32_t> open_type_features;
-    std::optional<TextOutline> outline;
-    std::optional<TextShadow> shadow;
-    std::optional<TextGlow> glow;
-    std::optional<MaterialApplication> material;
-};
-
-struct TextLocaleOverride {
-    std::optional<FontFamilyId> font_family;
-    std::optional<double> size_scale;
-    std::optional<double> line_height;
-    std::optional<double> letter_spacing;
-};
-
-struct TextStyleDefinition {
-    std::optional<TextStyleId> extends;
-    TextStyleFields fields;
-    std::map<std::string, TextLocaleOverride> locale_overrides;
-};
-
-struct Typography {
-    std::optional<FontFamilyId> default_font_family;
-    std::optional<TextStyleId> default_style;
-    std::vector<FontFamilyId> fallback_font_stack;
-    std::map<FontFamilyId, FontFamilyDefinition> font_families;
-    std::map<TextStyleId, TextStyleDefinition> styles;
 };
 
 struct AspectRatio {
@@ -769,31 +569,6 @@ struct DisplaySettings {
     std::string bar_color;
     WorldRasterPolicy world_raster_policy;
 };
-struct AccessibilityScalePolicy {
-    bool enabled;
-    double minimum;
-    double maximum;
-};
-struct AccessibilitySettings {
-    AccessibilityScalePolicy ui_scale;
-    AccessibilityScalePolicy text_scale;
-};
-enum class SystemLayoutRole : std::uint8_t {
-    Title,
-    GameHud,
-    PauseMenu,
-    LoadMenu,
-    SettingsMenu,
-    Modal,
-    DebugOverlay,
-    SaveMenu,
-    TextLog,
-    CommandBuilder,
-    SceneText,
-    SceneChoice,
-    Dialogue,
-    Licenses
-};
 struct SystemLayout {
     SystemLayoutRole role;
     std::optional<LayoutId> layout;
@@ -804,13 +579,6 @@ struct TitleScreenSettings {
     std::string start_label;
     std::string subtitle;
     std::optional<AssetId> title_image;
-};
-enum class AudioPurpose : std::uint8_t {
-    Music,
-    Ambience,
-    Voice,
-    SoundEffect,
-    UiSound
 };
 struct AudioPurposeMixSettings {
     double volume = 1.0;
@@ -1224,7 +992,6 @@ struct CharacterDefaults {
     std::optional<CharacterAppearanceId> appearance_id;
     std::optional<CharacterIdleId> idle_id;
 };
-using CharacterInitialWorldLocation = std::variant<UnplacedLocation, RoomLocation>;
 struct CharacterInitialWorldState {
     CharacterInitialWorldLocation location;
     bool enabled;
@@ -1251,20 +1018,6 @@ struct FeatureDefinition {
     std::vector<OwnerPropertyContract> properties;
     std::vector<InventoryDefinition> inventories;
 };
-struct CharacterInteractionSubject {
-    CharacterId character;
-    bool operator==(const CharacterInteractionSubject&) const = default;
-};
-struct InteractableInteractionSubject {
-    InteractableInstanceId interactable;
-    bool operator==(const InteractableInteractionSubject&) const = default;
-};
-struct FeatureInteractionSubject {
-    FeatureRef feature;
-    bool operator==(const FeatureInteractionSubject&) const = default;
-};
-using InteractionSubject = std::variant<CharacterInteractionSubject, InteractableInteractionSubject,
-                                        FeatureInteractionSubject>;
 
 struct FullReachability {
     bool operator==(const FullReachability&) const = default;
@@ -1318,15 +1071,6 @@ struct InteractableHotspotRef {
     auto operator<=>(const InteractableHotspotRef&) const = default;
 };
 using HotspotRef = std::variant<RoomHotspotRef, InteractableHotspotRef>;
-struct RoomHotspotOwnerRef {
-    RoomId room;
-    auto operator<=>(const RoomHotspotOwnerRef&) const = default;
-};
-struct InteractableHotspotOwnerRef {
-    InteractableInstanceId interactable;
-    auto operator<=>(const InteractableHotspotOwnerRef&) const = default;
-};
-using HotspotOwnerRef = std::variant<RoomHotspotOwnerRef, InteractableHotspotOwnerRef>;
 struct DefaultHotspotHighlight {
     auto operator<=>(const DefaultHotspotHighlight&) const = default;
 };
@@ -1600,7 +1344,6 @@ struct RoomDefinition {
     std::shared_ptr<const RoomSpatialConfiguration> spatial_configuration = {};
 };
 
-using InteractableLocation = std::variant<InventoryLocation, UnplacedLocation, RoomLocation>;
 // Placement and transform belong to the mounted Stage occurrence.
 struct InteractableMesh {
     MeshPrimitive primitive;
@@ -2070,7 +1813,6 @@ struct WaitAudioInstruction {
     SceneStepId event;
     bool skippable;
 };
-enum class LayoutSlot : std::uint8_t;
 struct WaitLayoutSignalInstruction {
     SceneStepId id;
     std::optional<Condition> condition;
@@ -2124,12 +1866,6 @@ enum class LayoutAction : std::uint8_t {
     Show,
     Hide,
     Swap
-};
-enum class LayoutSlot : std::uint8_t {
-    Hud,
-    DialogueBox,
-    Overlay,
-    Custom
 };
 enum class LayoutTransition : std::uint8_t {
     None,
@@ -3112,6 +2848,15 @@ struct FlowPredictionIndex {
 };
 
 struct CompiledProjectInput {
+    CompiledProjectInput(ProjectIdentity identity, RuntimeSettings settings, Entrypoint entrypoint,
+                         ScriptId bootstrap_module, std::string save_contract,
+                         Localization localization);
+    ~CompiledProjectInput();
+    CompiledProjectInput(const CompiledProjectInput&);
+    CompiledProjectInput& operator=(const CompiledProjectInput&);
+    CompiledProjectInput(CompiledProjectInput&&) noexcept;
+    CompiledProjectInput& operator=(CompiledProjectInput&&) noexcept;
+
     ProjectIdentity identity;
     RuntimeSettings settings;
     Entrypoint entrypoint;
@@ -3151,6 +2896,11 @@ namespace noveltea::core {
 class CompiledProject {
 public:
     CompiledProject() = delete;
+    ~CompiledProject();
+    CompiledProject(const CompiledProject&);
+    CompiledProject& operator=(const CompiledProject&);
+    CompiledProject(CompiledProject&&) noexcept;
+    CompiledProject& operator=(CompiledProject&&) noexcept;
 
     [[nodiscard]] static Result<CompiledProject, Diagnostics>
     create(compiled::CompiledProjectInput input);

@@ -1803,4 +1803,32 @@ FIND(dialogue, dialogues, DialogueId, compiled::DialogueDefinition)
 FIND(map, maps, MapId, compiled::MapDefinition)
 #undef FIND
 
+namespace compiled {
+
+CompiledProjectInput::CompiledProjectInput(ProjectIdentity identity_value,
+                                           RuntimeSettings settings_value,
+                                           Entrypoint entrypoint_value,
+                                           ScriptId bootstrap_module_value,
+                                           std::string save_contract_value,
+                                           Localization localization_value)
+    : identity(std::move(identity_value)), settings(std::move(settings_value)),
+      entrypoint(std::move(entrypoint_value)), bootstrap_module(std::move(bootstrap_module_value)),
+      save_contract(std::move(save_contract_value)), localization(std::move(localization_value))
+{
+}
+
+CompiledProjectInput::~CompiledProjectInput() = default;
+CompiledProjectInput::CompiledProjectInput(const CompiledProjectInput&) = default;
+CompiledProjectInput& CompiledProjectInput::operator=(const CompiledProjectInput&) = default;
+CompiledProjectInput::CompiledProjectInput(CompiledProjectInput&&) noexcept = default;
+CompiledProjectInput& CompiledProjectInput::operator=(CompiledProjectInput&&) noexcept = default;
+
+} // namespace compiled
+
+CompiledProject::~CompiledProject() = default;
+CompiledProject::CompiledProject(const CompiledProject&) = default;
+CompiledProject& CompiledProject::operator=(const CompiledProject&) = default;
+CompiledProject::CompiledProject(CompiledProject&&) noexcept = default;
+CompiledProject& CompiledProject::operator=(CompiledProject&&) noexcept = default;
+
 } // namespace noveltea::core

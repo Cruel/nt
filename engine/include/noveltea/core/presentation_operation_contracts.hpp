@@ -510,16 +510,7 @@ struct TransitionGroupLayoutMutation {
 using TransitionGroupTargetMutation =
     std::variant<TransitionGroupStageNodeMutation, TransitionGroupLayoutMutation>;
 
-[[nodiscard]] inline TransitionGroupStageNodeMutation
-stage_node_mutation(DesiredStageFeature replacement)
-{
-    auto key = stage_feature_key(replacement);
-    return {std::move(key), std::move(replacement)};
-}
-[[nodiscard]] inline TransitionGroupLayoutMutation layout_mutation(DesiredMountedLayout replacement)
-{
-    LayoutOperationTarget key{replacement.key, replacement.owner};
-    return {std::move(key), std::move(replacement)};
-}
+[[nodiscard]] TransitionGroupStageNodeMutation stage_node_mutation(DesiredStageFeature replacement);
+[[nodiscard]] TransitionGroupLayoutMutation layout_mutation(DesiredMountedLayout replacement);
 
 } // namespace noveltea::core

@@ -1,5 +1,6 @@
 #include "noveltea/runtime/runtime_session.hpp"
 
+#include "noveltea/core/save_state.hpp"
 #include "noveltea/core/save_state_text_codec.hpp"
 #include "noveltea/runtime/runtime_executor.hpp"
 

@@ -4,7 +4,7 @@
 #include "host/vn_playback_controller.hpp"
 #include "ui/rmlui/active_text_presenter.hpp"
 #include "ui/rmlui/rmlui_host.hpp"
-#include "noveltea/devtools_snapshot.hpp"
+#include "noveltea/devtools_rmlui_snapshot.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -14,9 +14,7 @@
 #include <vector>
 
 #include "noveltea/active_text_layout.hpp"
-#include "noveltea/world_presentation.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
-#include "noveltea/presentation/presentation_coordinator.hpp"
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/runtime_shell_contracts.hpp"
@@ -51,6 +49,7 @@ enum class RuntimeLayoutBuiltinDocument : std::uint8_t;
 struct RuntimeSystemLayoutDocumentBinding;
 } // namespace presentation
 struct ShaderMaterialProject;
+struct WorldPointerEvent;
 
 class RuntimeUI final : public host::RuntimeUiHost {
 public:

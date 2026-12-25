@@ -4,6 +4,7 @@
 #include "assets/asset_preparation_io.hpp"
 #include "media/native_video_decoder.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
+#include "noveltea/assets/asset_request_orchestrator.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
 #include "render/bgfx/bgfx_renderer_internal.hpp"
 
