@@ -6,6 +6,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/patch-bgfx-miniz.cmake")
 # not Emscripten-clean. Keep bimg_decode available, including WebP, while excluding encode tooling.
 set(patch_file "cmake/bimg/CMakeLists.txt")
 file(READ "${patch_file}" content)
+set(original_content "${content}")
 
 set(encoder_third_parties_before
     "include(3rdparty/etc2.cmake)\ninclude(3rdparty/nvtt.cmake)")
@@ -34,13 +35,16 @@ else()
     endif()
 endif()
 
-file(WRITE "${patch_file}" "${content}")
+if(NOT content STREQUAL original_content)
+    file(WRITE "${patch_file}" "${content}")
+endif()
 
 # Emscripten pthread builds do not return function pointers for these WebGL 2 core entry points
 # through emscripten_webgl2_get_proc_address(), although the statically linked wrappers exist.
 # Supply those wrappers after bgfx's normal import pass when necessary.
 set(html5_context_file "bgfx/src/glcontext_html5.cpp")
 file(READ "${html5_context_file}" html5_context_content)
+set(html5_context_original "${html5_context_content}")
 
 set(webgl2_static_declarations_before
     "extern \"C\" void* emscripten_webgl2_get_proc_address(const char *name_);\n\nnamespace bgfx")
@@ -81,4 +85,34 @@ else()
     endif()
 endif()
 
-file(WRITE "${html5_context_file}" "${html5_context_content}")
+if(NOT html5_context_content STREQUAL html5_context_original)
+    file(WRITE "${html5_context_file}" "${html5_context_content}")
+endif()
+
+# WebGL 2 forbids rendering to floating-point textures and renderbuffers alike unless
+# EXT_color_buffer_float (or EXT_color_buffer_half_float for RGBA16F) is enabled.
+# Upstream bgfx's isFramebufferFormatValidPerSpec only checks those extensions when
+# _writeOnly is true, causing texture-backed framebuffer queries to unconditionally
+# report BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER on unsupported WebGL 2 devices.
+set(renderer_gl_file "bgfx/src/renderer_gl.cpp")
+if(NOT EXISTS "${renderer_gl_file}")
+    message(FATAL_ERROR "bgfx GL renderer source not found: ${renderer_gl_file}")
+endif()
+file(READ "${renderer_gl_file}" renderer_gl_content)
+
+set(webgl_float_fb_before
+    "\t\t\t// EXT_color_buffer_float renderbuffer formats\n\t\t\tcase TextureFormat::R16F:\n\t\t\tcase TextureFormat::RG16F:\n\t\t\tcase TextureFormat::R32F:\n\t\t\tcase TextureFormat::RG32F:\n\t\t\tcase TextureFormat::RG11B10F:\n\t\t\t\tif (_writeOnly)\n\t\t\t\t{\n\t\t\t\t\treturn emscripten_webgl_enable_extension(ctx, \"EXT_color_buffer_float\");\n\t\t\t\t}\n\n\t\t\t\treturn !_srgb;\n\n\t\t\tcase TextureFormat::RGBA16F:\n\t\t\t\tif (_writeOnly && emscripten_webgl_enable_extension(ctx, \"EXT_color_buffer_half_float\") )\n\t\t\t\t{\n\t\t\t\t\treturn true;\n\t\t\t\t}\n\t\t\t\t[[fallthrough]];\n\n\t\t\tcase TextureFormat::RGBA32F:\n\t\t\t\tif (_writeOnly)\n\t\t\t\t{\n\t\t\t\t\treturn emscripten_webgl_enable_extension(ctx, \"EXT_color_buffer_float\") || emscripten_webgl_enable_extension(ctx, \"WEBGL_color_buffer_float\");\n\t\t\t\t}\n\n\t\t\t\treturn !_srgb;")
+set(webgl_float_fb_after
+    "\t\t\t// EXT_color_buffer_float / EXT_color_buffer_half_float framebuffer formats\n\t\t\tcase TextureFormat::R16F:\n\t\t\tcase TextureFormat::RG16F:\n\t\t\tcase TextureFormat::R32F:\n\t\t\tcase TextureFormat::RG32F:\n\t\t\tcase TextureFormat::RG11B10F:\n\t\t\t\treturn !_srgb\n\t\t\t\t\t&& emscripten_webgl_enable_extension(ctx, \"EXT_color_buffer_float\");\n\n\t\t\tcase TextureFormat::RGBA16F:\n\t\t\t\treturn !_srgb\n\t\t\t\t\t&& (emscripten_webgl_enable_extension(ctx, \"EXT_color_buffer_float\")\n\t\t\t\t\t || emscripten_webgl_enable_extension(ctx, \"EXT_color_buffer_half_float\") );\n\n\t\t\tcase TextureFormat::RGBA32F:\n\t\t\t\treturn !_srgb\n\t\t\t\t\t&& (emscripten_webgl_enable_extension(ctx, \"EXT_color_buffer_float\")\n\t\t\t\t\t || emscripten_webgl_enable_extension(ctx, \"WEBGL_color_buffer_float\") );")
+
+string(FIND "${renderer_gl_content}" "${webgl_float_fb_before}" webgl_float_fb_index)
+if(NOT webgl_float_fb_index EQUAL -1)
+    string(REPLACE "${webgl_float_fb_before}" "${webgl_float_fb_after}"
+                   renderer_gl_content "${renderer_gl_content}")
+    file(WRITE "${renderer_gl_file}" "${renderer_gl_content}")
+else()
+    string(FIND "${renderer_gl_content}" "${webgl_float_fb_after}" patched_webgl_float_fb_index)
+    if(patched_webgl_float_fb_index EQUAL -1)
+        message(FATAL_ERROR "Unable to patch bgfx WebGL 2 float framebuffer capability checks")
+    endif()
+endif()

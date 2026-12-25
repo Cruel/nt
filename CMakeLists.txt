@@ -427,6 +427,19 @@ elseif(NOVELTEA_FETCH_BGFX)
     endif()
 
     FetchContent_MakeAvailable(bgfx.cmake)
+    if(EMSCRIPTEN)
+        # Apply on every configure as well as first fetch: an existing build
+        # directory's fetched bgfx tree may predate updates to this Emscripten patch.
+        FetchContent_GetProperties(bgfx.cmake SOURCE_DIR NOVELTEA_BGFX_EMSCRIPTEN_SOURCE_DIR)
+        execute_process(
+            COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-emscripten.cmake
+            WORKING_DIRECTORY "${NOVELTEA_BGFX_EMSCRIPTEN_SOURCE_DIR}"
+            RESULT_VARIABLE NOVELTEA_BGFX_EMSCRIPTEN_PATCH_RESULT
+        )
+        if(NOT NOVELTEA_BGFX_EMSCRIPTEN_PATCH_RESULT EQUAL 0)
+            message(FATAL_ERROR "Cannot apply pinned bgfx Emscripten compatibility patch")
+        endif()
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Android")
         # Apply on every configure as well as first fetch: an existing Gradle
         # .cxx source cache may predate this Android-only EGL lifecycle fix.
