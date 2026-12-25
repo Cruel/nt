@@ -1,0 +1,31 @@
+id: rig-face-motion
+label: Facial weighted transform motion
+data:
+  durationMs: 2000
+  loop: loop
+  root:
+    type: parallel
+    durationMs: 2000
+    children:
+      - type: keyframes
+        durationMs: 2000
+        target: self
+        property: stageParameter
+        parameter: deformation.weightedTransform.r.rotation
+        frames:
+          - {timeMs: 0, value: 0}
+          - {timeMs: 500, value: 6}
+          - {timeMs: 1000, value: 0}
+          - {timeMs: 1500, value: -6}
+          - {timeMs: 2000, value: 0}
+      - type: keyframes
+        durationMs: 2000
+        target: self
+        property: stageParameter
+        parameter: deformation.weightedTransform.a.rotation
+        frames:
+          - {timeMs: 0, value: 0}
+          - {timeMs: 500, value: -4}
+          - {timeMs: 1000, value: 0}
+          - {timeMs: 1500, value: 4}
+          - {timeMs: 2000, value: 0}

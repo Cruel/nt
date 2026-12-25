@@ -1,0 +1,8 @@
+id: window-frame
+label: Window frame cutout
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/window-frame.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 256, height: 256, hasAlpha: true, orientation: 1}

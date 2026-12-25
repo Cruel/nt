@@ -1,0 +1,12 @@
+id: window-environment
+label: Window environment (Source A)
+data:
+  displayName: Window environment (Source A)
+  description: Composited window with clipping, packed and inverted masks, all blend modes, grading, nested flattening, animated blur, and shared live monitor fed by Room A.
+  stages:
+    - {slotId: producer, stage: monitor-producer-a}
+    - {slotId: witness, stage: window-environment}
+  exits:
+    - {id: prev, label: Character rig, direction: west, target: character-rig}
+    - {id: source-b, label: Source B, direction: north, target: window-environment-b}
+    - {id: next, label: World fabric and foliage, direction: east, target: world-fabric-foliage}

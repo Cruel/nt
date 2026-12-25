@@ -1,0 +1,8 @@
+id: feed-source-b
+label: Room B live feed source
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/feed-source-b.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 256, height: 144, hasAlpha: false, orientation: 1}

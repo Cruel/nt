@@ -1,0 +1,11 @@
+id: window-environment-b
+label: Window environment (Source B)
+data:
+  displayName: Window environment (Source B)
+  description: Alternate Room mounting producer Stage B under the same sibling slot ID to expose stale live feeds across source changes.
+  stages:
+    - {slotId: producer, stage: monitor-producer-b}
+    - {slotId: witness, stage: window-environment}
+  exits:
+    - {id: source-a, label: Source A, direction: south, target: window-environment}
+    - {id: next, label: World fabric and foliage, direction: east, target: world-fabric-foliage}

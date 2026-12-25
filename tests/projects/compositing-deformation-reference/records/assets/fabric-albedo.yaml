@@ -1,0 +1,8 @@
+id: fabric-albedo
+label: Woven fabric albedo
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/fabric-albedo.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 128, height: 128, hasAlpha: false, orientation: 1}

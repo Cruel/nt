@@ -1,0 +1,15 @@
+id: rig-breath-motion
+label: Torso breathing expand motion
+data:
+  durationMs: 2000
+  loop: loop
+  root:
+    type: keyframes
+    durationMs: 2000
+    target: self
+    property: stageParameter
+    parameter: deformation.expand.strength
+    frames:
+      - {timeMs: 0, value: 0.1}
+      - {timeMs: 1000, value: 0.9}
+      - {timeMs: 2000, value: 0.1}

@@ -1,0 +1,8 @@
+id: mtoon-outline-width
+label: MToon uniform outline width
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/mtoon-outline-width.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 64, height: 64, hasAlpha: false, orientation: 1}

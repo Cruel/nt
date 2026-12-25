@@ -1,0 +1,15 @@
+id: monitor-producer-b
+label: Room B asymmetric feed producer
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    - id: source-b
+      bounds: {x: 0, "y": 0, width: 1280, height: 720}
+      visual: {kind: image, image: feed-source-b}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: surface, surface: feed, width: 256, height: 144}

@@ -1,0 +1,10 @@
+id: world-fabric-foliage
+label: World fabric and foliage
+data:
+  displayName: World fabric and foliage
+  description: Lit and unlit World planes exercising sway, bend, wave, displacement map, interactive ripple, edge culling, three shadow maps, and worst-case outlined masked MToon.
+  stages:
+    - {slotId: witness, stage: world-fabric-foliage}
+  exits:
+    - {id: prev, label: Window environment, direction: west, target: window-environment}
+    - {id: next, label: Character rig, direction: east, target: character-rig}

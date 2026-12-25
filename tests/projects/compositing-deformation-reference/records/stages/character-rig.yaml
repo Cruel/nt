@@ -1,0 +1,93 @@
+id: character-rig
+label: Illustrated face and hair rig
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    - id: backdrop
+      bounds: {x: 0, "y": 0, width: 1280, height: 720}
+      visualColor: "#1e2430"
+    - id: mask-card-r
+      bounds: {x: 40, "y": 90, width: 110, height: 110}
+      visualColor: "#e8eef8"
+      compositing:
+        mask: {image: character-mask, channel: r, coordinates: artwork, coverage: threshold, cutoff: 0.5, feather: 0.05}
+    - id: mask-card-g
+      bounds: {x: 170, "y": 90, width: 110, height: 110}
+      visualColor: "#ff90a4"
+      compositing:
+        mask: {image: character-mask, channel: g, coordinates: artwork, coverage: continuous}
+    - id: mask-card-b
+      bounds: {x: 40, "y": 220, width: 110, height: 110}
+      visualColor: "#90d5ff"
+      compositing:
+        mask: {image: character-mask, channel: b, coordinates: artwork, coverage: threshold, cutoff: 0.5, feather: 0.04}
+    - id: mask-card-a
+      bounds: {x: 170, "y": 220, width: 110, height: 110}
+      visualColor: "#b8f29c"
+      compositing:
+        mask: {image: character-mask, channel: a, coordinates: artwork, coverage: continuous}
+    - id: mask-raw-panel
+      bounds: {x: 40, "y": 380, width: 240, height: 240}
+      visual: {kind: image, image: character-mask}
+    - id: rig-root
+      bounds: {x: 380, "y": 100, width: 520, height: 520}
+      inputRegion:
+        shape: rect
+        rect: {x: 380, "y": 100, width: 520, height: 520}
+        target: {kind: feature, room: character-rig, feature: inspect-rig}
+      children:
+        - id: torso
+          bounds: {x: 380, "y": 100, width: 520, height: 520}
+          visual: {kind: image, image: character-torso}
+          gridMesh: {columns: 8, rows: 8}
+          deformation:
+            kind: expand
+            pivot: [0.5, 0.85]
+            scale: [1.08, 1.06]
+            strength: 0.1
+            influence: {image: sway-weight, channel: r}
+          motion: {track: rig-breath-motion}
+        - id: hair
+          bounds: {x: 380, "y": 100, width: 520, height: 520}
+          visual: {kind: image, image: character-hair}
+          gridMesh: {columns: 8, rows: 12}
+          deformation:
+            kind: sway
+            direction: [1, 0]
+            amplitude: 16
+            frequency: 0.5
+            phase: 0
+            anchor: [0.5, 0]
+            clock: gameplay
+            influence: {image: sway-weight, channel: r}
+        - id: face
+          bounds: {x: 380, "y": 100, width: 520, height: 520}
+          visual: {kind: image, image: character-portrait}
+          gridMesh: {columns: 16, rows: 16}
+          deformation:
+            kind: weightedTransform
+            influence: {image: character-weights}
+            r: {pivot: [0.5, 0.33], translation: [0, -8], scale: [1, 1], rotation: 0}
+            g: {pivot: [0.5, 0.51], translation: [0, 0], scale: [1.08, 1.03], rotation: 0}
+            b: {pivot: [0.5, 0.62], translation: [0, 5], scale: [1.05, 0.94], rotation: 0}
+            a: {pivot: [0.5, 0.76], translation: [0, 8], scale: [0.97, 1.05], rotation: 0}
+          motion: {track: rig-face-motion}
+        - id: face-mark
+          bounds: {x: 380, "y": 100, width: 520, height: 520}
+          visualColor: "#ff6b81"
+          compositing:
+            blendMode: multiply
+            mask: {image: character-mask, channel: g, coordinates: artwork, coverage: continuous}
+    - id: weights-raw-panel
+      bounds: {x: 980, "y": 90, width: 240, height: 240}
+      visual: {kind: image, image: character-weights}
+    - id: cutout-preview-panel
+      bounds: {x: 980, "y": 380, width: 240, height: 240}
+      visual: {kind: image, image: character-portrait}
+      compositing:
+        mask: {image: character-mask, channel: b, coordinates: artwork, coverage: threshold, cutoff: 0.5, feather: 0.05}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

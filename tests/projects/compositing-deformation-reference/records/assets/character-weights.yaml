@@ -1,0 +1,8 @@
+id: character-weights
+label: Four-channel planar weights
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/character-weights.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 64, height: 64, hasAlpha: true, orientation: 1}

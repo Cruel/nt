@@ -1,0 +1,122 @@
+id: window-environment
+label: Composited window and live monitor
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    - id: local-cam
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    - id: backdrop
+      bounds: {x: 0, "y": 0, width: 1280, height: 720}
+      visualColor: "#1b2029"
+    - id: window-clip
+      compositing:
+        clip: {x: 40, "y": 60, width: 520, height: 420}
+      children:
+        - id: window-sky
+          bounds: {x: 0, "y": 0, width: 640, height: 560}
+          visualColor: "#213659"
+        - id: window-rain
+          bounds: {x: 40, "y": 60, width: 520, height: 420}
+          visual: {kind: image, image: rain-streaks}
+          gridMesh: {columns: 8, rows: 8}
+          deformation:
+            kind: wave
+            direction: [0, 1]
+            amplitude: 8
+            wavelength: 90
+            speed: 60
+            phase: 0
+            clock: gameplay
+        - id: window-packed-mask
+          bounds: {x: 70, "y": 90, width: 190, height: 190}
+          visual: {kind: image, image: blend-swatch}
+          compositing:
+            mask: {image: packed-mask, channel: g, coordinates: artwork, coverage: continuous, feather: 0.15}
+        - id: window-inverted-mask
+          bounds: {x: 310, "y": 90, width: 190, height: 190}
+          visual: {kind: image, image: blend-swatch}
+          compositing:
+            mask: {image: packed-mask, channel: a, coordinates: local, offset: [0.08, -0.05], invert: true, coverage: threshold, cutoff: 0.5, feather: 0.08}
+        - id: window-checker-mask
+          bounds: {x: 190, "y": 290, width: 190, height: 170}
+          visual: {kind: image, image: blend-swatch}
+          compositing:
+            mask: {image: packed-mask, channel: b, coordinates: artwork, coverage: threshold, cutoff: 0.5, feather: 0.02}
+    - id: window-frame
+      bounds: {x: 40, "y": 60, width: 520, height: 420}
+      visual: {kind: image, image: window-frame}
+    - id: monitor-local
+      bounds: {x: 40, "y": 510, width: 256, height: 144}
+      visualOutput: {surface: local-feed}
+    - id: monitor-mask-backdrop
+      bounds: {x: 320, "y": 510, width: 240, height: 144}
+      visualColor: "#263242"
+    - id: monitor-mask-live
+      bounds: {x: 320, "y": 510, width: 240, height: 144}
+      visual: {kind: image, image: blend-swatch}
+      compositing:
+        mask: {output: {surface: feed, mount: producer}, channel: r, coordinates: local}
+    - id: blend-backdrop
+      bounds: {x: 610, "y": 40, width: 630, height: 160}
+      visual: {kind: image, image: backdrop-checker}
+    - id: blend-normal
+      bounds: {x: 620, "y": 50, width: 140, height: 140}
+      visual: {kind: image, image: blend-swatch}
+      compositing: {blendMode: normal}
+    - id: blend-add
+      bounds: {x: 775, "y": 50, width: 140, height: 140}
+      visual: {kind: image, image: blend-swatch}
+      compositing: {blendMode: add}
+    - id: blend-screen
+      bounds: {x: 930, "y": 50, width: 140, height: 140}
+      visual: {kind: image, image: blend-swatch}
+      compositing: {blendMode: screen}
+    - id: blend-multiply
+      bounds: {x: 1085, "y": 50, width: 140, height: 140}
+      visual: {kind: image, image: blend-swatch}
+      compositing: {blendMode: multiply}
+    - id: outer-group
+      flatten: true
+      flattenBounds: {x: 610, "y": 230, width: 630, height: 220}
+      compositing:
+        colorMatrix: [1.15, 0.1, 0, 0, 0.04, 0, 0.92, 0.08, 0, 0, 0, 0.05, 0.8, 0, 0.02, 0, 0, 0, 1, 0]
+      motion: {track: env-blur-pulse}
+      children:
+        - id: outer-bg
+          bounds: {x: 630, "y": 250, width: 240, height: 180}
+          visual: {kind: image, image: backdrop-checker}
+        - id: inner-group
+          flatten: true
+          flattenBounds: {x: 900, "y": 250, width: 310, height: 180}
+          compositing:
+            blendMode: screen
+            mask: {image: packed-mask, channel: g, coordinates: local}
+          children:
+            - id: inner-a
+              bounds: {x: 920, "y": 270, width: 160, height: 140}
+              visualColor: "#d95f4a"
+            - id: inner-b
+              bounds: {x: 1010, "y": 290, width: 160, height: 120}
+              visualColor: "#42a5f5"
+    - id: monitor-shared-1
+      bounds: {x: 610, "y": 500, width: 288, height: 162}
+      visualOutput: {surface: feed, mount: producer}
+    - id: monitor-shared-2
+      bounds: {x: 930, "y": 500, width: 288, height: 162}
+      visualOutput: {surface: feed, mount: producer, flipX: true}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
+    - camera: {compositionInstances: [], terminal: [local-cam]}
+      target:
+        kind: surface
+        surface: local-feed
+        width: 256
+        height: 144
+        exclude:
+          - {compositionInstances: [], terminal: [monitor-local]}
+          - {compositionInstances: [], terminal: [monitor-shared-1]}
+          - {compositionInstances: [], terminal: [monitor-shared-2]}
+          - {compositionInstances: [], terminal: [monitor-mask-live]}

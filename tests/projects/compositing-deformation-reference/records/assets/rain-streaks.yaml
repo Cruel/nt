@@ -1,0 +1,8 @@
+id: rain-streaks
+label: Rain streaks layer
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/rain-streaks.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 256, height: 256, hasAlpha: true, orientation: 1}

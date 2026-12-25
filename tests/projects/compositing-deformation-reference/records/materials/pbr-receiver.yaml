@@ -1,0 +1,7 @@
+id: pbr-receiver
+label: Diffuse PBR shadow receiver
+data:
+  base: {kind: preset, preset: engine-3d-pbr}
+  parameters:
+    u_baseColorFactor: {value: [0.58, 0.62, 0.68, 1]}
+    u_pbrParams: {value: [0, 0.85, 1, 1]}

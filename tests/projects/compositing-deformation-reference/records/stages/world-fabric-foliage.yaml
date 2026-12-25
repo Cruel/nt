@@ -1,0 +1,132 @@
+id: world-fabric-foliage
+label: Lit and unlit World fabric and foliage
+data:
+  space: world-3d
+  toneMapping: none
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 12]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: detail-camera
+      transform: {position: [-1.2, -2.0, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 2.9, near: 0.1, far: 100}
+    - id: fill
+      light: {kind: hemisphere, skyColor: "#dce6f5", groundColor: "#485260", intensity: 0.35}
+    - id: shadow-dir-1
+      transform: {position: [3, 4, 9], rotationDeg: [-28, -32, 0]}
+      light: {kind: directional, color: "#fff8eb", intensity: 1.0, castShadows: true, shadowExtent: 10, shadowFar: 30, shadowResolution: 512}
+    - id: shadow-spot-1
+      transform: {position: [-4, 2.5, 6], rotationDeg: [-20, 15, 0]}
+      light: {kind: spot, color: "#ffd8a8", intensity: 18, range: 20, innerConeAngleDeg: 22, outerConeAngleDeg: 38, castShadows: true, shadowResolution: 512}
+    - id: shadow-spot-2
+      transform: {position: [4, 2.2, 6], rotationDeg: [-18, -15, 0]}
+      light: {kind: spot, color: "#a8d8ff", intensity: 14, range: 20, innerConeAngleDeg: 20, outerConeAngleDeg: 35, castShadows: true, shadowResolution: 512}
+    - id: receiver
+      transform: {position: [0, 0, -1.2]}
+      mesh: {primitive: plane, size: [16, 9, 1], materialApplication: {material: pbr-receiver}, receiveShadows: true}
+    - id: foliage-unlit
+      transform: {position: [-5.5, 2.0, 0.8]}
+      mesh: {primitive: plane, size: [2.6, 2.6, 1], texture: foliage-albedo, transparent: true, castShadows: false}
+      gridMesh: {columns: 16, rows: 16}
+      deformation:
+        kind: sway
+        direction: [1, 0]
+        amplitude: 0.25
+        frequency: 0.6
+        phase: 0
+        anchor: [0.5, 0]
+        clock: gameplay
+        influence: {image: sway-weight, channel: r}
+    - id: fabric-bend
+      transform: {position: [-1.9, 2.0, 0.8]}
+      mesh: {primitive: plane, size: [2.6, 2.6, 1], materialApplication: {material: pbr-fabric}, castShadows: true, receiveShadows: true}
+      gridMesh: {columns: 16, rows: 16}
+      deformation:
+        kind: bend
+        axis: [0, 1]
+        pivot: [0.5, 0]
+        angle: 35
+        falloff: 1
+        tilt: 0.25
+        influence: {image: sway-weight, channel: r}
+    - id: fabric-wave
+      transform: {position: [1.9, 2.0, 0.8]}
+      mesh: {primitive: plane, size: [2.6, 2.6, 1], materialApplication: {material: pbr-fabric}, castShadows: true, receiveShadows: true}
+      gridMesh: {columns: 16, rows: 16}
+      deformation:
+        kind: wave
+        direction: [1, 0]
+        amplitude: 0.22
+        wavelength: 1.5
+        speed: 1.2
+        phase: 0
+        tilt: 0.2
+        clock: gameplay
+        influence: {image: sway-weight, channel: r}
+    - id: mtoon-worst-case
+      transform: {position: [5.4, 2.0, 0.8]}
+      mesh: {primitive: plane, size: [2.6, 2.6, 1], materialApplication: {material: mtoon-outlined}, castShadows: true, receiveShadows: true}
+      gridMesh: {columns: 16, rows: 16}
+      compositing:
+        mask: {image: packed-mask, channel: g, coordinates: artwork, coverage: continuous, feather: 0.1}
+      deformation:
+        kind: weightedTransform
+        influence: {image: character-weights}
+        r: {pivot: [0.5, 0.3], translation: [0, 0.15], scale: [1, 1], rotation: 0}
+        g: {pivot: [0.5, 0.5], translation: [0, 0], scale: [1.06, 1.02], rotation: 8}
+        b: {pivot: [0.5, 0.65], translation: [0, -0.05], scale: [1.08, 0.94], rotation: 0}
+        a: {pivot: [0.5, 0.8], translation: [0.1, 0], scale: [1, 1], rotation: 0}
+    - id: fabric-displacement
+      transform: {position: [-5.2, -2.0, 0.8]}
+      mesh: {primitive: plane, size: [2.6, 2.6, 1], materialApplication: {material: pbr-panel}, castShadows: true, receiveShadows: true}
+      gridMesh: {columns: 24, rows: 24}
+      deformation:
+        kind: displacementMap
+        influence: {image: displacement-map}
+        channels: [r, g, b]
+        alphaInfluence: true
+        amplitude: [0.25, 0.25]
+        depth: 0.35
+        uvOffset: [0, 0]
+        uvScale: [1, 1]
+        uvRotation: 0
+    - id: ripple-plane
+      transform: {position: [-1.2, -2.0, 0.6]}
+      mesh: {primitive: plane, size: [2.8, 2.8, 1], materialApplication: {material: pbr-panel}, receiveShadows: true, castShadows: false}
+      gridMesh: {columns: 24, rows: 24}
+      deformation:
+        kind: interactiveRipple
+        centerMode: pointer
+        center: [0.5, 0.5]
+        radius: 1.2
+        amplitude: 0.18
+        wavelength: 0.5
+        speed: 2.0
+        phase: 0
+        clock: gameplay
+    - id: pip-monitor
+      transform: {position: [3.2, -2.0, 0.6]}
+      mesh: {primitive: plane, size: [3.2, 1.8, 1], output: {surface: detail}}
+    - id: edge-sway
+      transform: {position: [7.45, -2.0, 0.8]}
+      mesh: {primitive: plane, size: [1.4, 2.2, 1], texture: fabric-albedo}
+      gridMesh: {columns: 8, rows: 8}
+      deformation:
+        kind: sway
+        direction: [-1, 0]
+        amplitude: 0.45
+        frequency: 0.5
+        phase: 0
+        anchor: [0.5, 0]
+        clock: gameplay
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
+    - camera: {compositionInstances: [], terminal: [detail-camera]}
+      target:
+        kind: surface
+        surface: detail
+        width: 320
+        height: 180
+        exclude:
+          - {compositionInstances: [], terminal: [pip-monitor]}

@@ -1,0 +1,11 @@
+id: character-rig
+label: Character rig
+data:
+  displayName: Character rig
+  description: Illustrated face and hair rig with four weighted planar influences, breathing, sway, mask channels, and stable undeformed hits.
+  stages:
+    - {slotId: witness, stage: character-rig}
+  features:
+    - {id: inspect-rig, label: Inspect rig, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: next, label: Window environment, direction: east, target: window-environment}

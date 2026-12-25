@@ -1,0 +1,9 @@
+id: pbr-panel
+label: Lit neutral grid panel PBR
+data:
+  base: {kind: preset, preset: engine-3d-pbr}
+  parameters:
+    u_baseColorFactor: {value: [1, 1, 1, 1]}
+    u_pbrParams: {value: [0, 0.55, 1, 1]}
+  textures:
+    s_baseColor: {source: white-panel}
