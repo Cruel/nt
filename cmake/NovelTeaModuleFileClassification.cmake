@@ -417,6 +417,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/devtools/imgui_bgfx.cpp
     engine/src/devtools/imgui_bgfx.hpp
     engine/src/engine.cpp
+    engine/src/engine_default_paths.cpp
+    engine/src/engine_default_paths.hpp
     engine/src/host/audio_preview_adapter.cpp
     engine/src/host/audio_preview_adapter.hpp
     engine/src/host/cursor_presentation.cpp

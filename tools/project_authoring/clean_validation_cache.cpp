@@ -1,3 +1,4 @@
+#include "native_validation_fingerprint.generated.hpp"
 #include "room_session.hpp"
 #include "validation_work_instrumentation.hpp"
 #include <noveltea/core/fingerprint.hpp>

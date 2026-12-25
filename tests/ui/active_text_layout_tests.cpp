@@ -16,8 +16,8 @@ namespace {
 assets::AssetManager make_assets()
 {
     assets::AssetManager assets;
-    assets.mount_directory("project", NOVELTEA_SOURCE_DIR "/apps/sandbox/assets");
-    assets.mount_directory("system", NOVELTEA_SOURCE_DIR "/engine/assets/system");
+    assets.mount_directory("project", std::string(NOVELTEA_SOURCE_DIR) + "/apps/sandbox/assets");
+    assets.mount_directory("system", std::string(NOVELTEA_SOURCE_DIR) + "/engine/assets/system");
     return assets;
 }
 
@@ -53,7 +53,8 @@ TEST_CASE("ActiveTextLayout reveals UTF-8 glyphs without splitting codepoints")
 TEST_CASE("ActiveTextLayout respects hard stops and formatting inside potential ligatures")
 {
     auto assets = make_assets();
-    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets");
+    assets.mount_directory("lab",
+                           std::string(NOVELTEA_SOURCE_DIR) + "/tests/projects/feature-lab/assets");
     text::TextEngine engine(assets);
     REQUIRE(engine.register_font_family(FontFamilyDesc{
         .alias = "test-ligature", .regular = FontDesc{"lab:/fonts/DejaVuSans.ttf"}}));
@@ -175,7 +176,8 @@ TEST_CASE(
     "ActiveTextLayout preserves HarfBuzz ligatures and combining clusters in mixed direction text")
 {
     auto assets = make_assets();
-    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets");
+    assets.mount_directory("lab",
+                           std::string(NOVELTEA_SOURCE_DIR) + "/tests/projects/feature-lab/assets");
     text::TextEngine engine(assets);
     const auto font = engine.load_font(FontDesc{"lab:/fonts/DejaVuSans.ttf"});
     REQUIRE(font);

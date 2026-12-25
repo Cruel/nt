@@ -20,8 +20,8 @@ namespace {
 assets::AssetManager make_assets()
 {
     assets::AssetManager assets;
-    assets.mount_directory("project", NOVELTEA_SOURCE_DIR "/apps/sandbox/assets");
-    assets.mount_directory("system", NOVELTEA_SOURCE_DIR "/engine/assets/system");
+    assets.mount_directory("project", std::string(NOVELTEA_SOURCE_DIR) + "/apps/sandbox/assets");
+    assets.mount_directory("system", std::string(NOVELTEA_SOURCE_DIR) + "/engine/assets/system");
     return assets;
 }
 
@@ -397,7 +397,7 @@ TEST_CASE("StyledText preserves synthetic font style on positioned glyphs")
 TEST_CASE("StyledText resolves missing shaped clusters through ordered fallback families")
 {
     auto assets = make_assets();
-    assets.mount_directory("fixtures", NOVELTEA_SOURCE_DIR "/tests/assets/fonts");
+    assets.mount_directory("fixtures", std::string(NOVELTEA_SOURCE_DIR) + "/tests/assets/fonts");
     noveltea::text::TextEngine engine(assets);
 
     FontFamilyDesc body;
@@ -707,7 +707,8 @@ TEST_CASE("TextEngine synthetic raster style has a distinct cache key and bitmap
 TEST_CASE("Real style faces take precedence over synthetic glyph rasterization")
 {
     auto assets = make_assets();
-    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets/fonts");
+    assets.mount_directory("lab", std::string(NOVELTEA_SOURCE_DIR) +
+                                      "/tests/projects/feature-lab/assets/fonts");
     noveltea::text::TextEngine engine(assets);
     FontFamilyDesc family;
     family.alias = "real-faces";
@@ -1090,7 +1091,7 @@ TEST_CASE("SDF glyphs have canonical dimensions, signed coverage and a zero guar
 {
     using namespace noveltea::text;
     auto assets = make_assets();
-    assets.mount_directory("fixtures", NOVELTEA_SOURCE_DIR "/tests/assets/fonts");
+    assets.mount_directory("fixtures", std::string(NOVELTEA_SOURCE_DIR) + "/tests/assets/fonts");
     TextEngine engine(assets);
     const auto font = engine.load_font(FontDesc{std::string(kSystemFontAsset)});
     REQUIRE(font);
@@ -1194,7 +1195,8 @@ TEST_CASE("OpenType feature tags reach both plain and styled shaping")
 {
     using namespace noveltea::text;
     auto assets = make_assets();
-    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets/fonts");
+    assets.mount_directory("lab", std::string(NOVELTEA_SOURCE_DIR) +
+                                      "/tests/projects/feature-lab/assets/fonts");
     TextEngine engine(assets);
     FontFamilyDesc family;
     family.alias = "body";
@@ -1262,7 +1264,8 @@ TEST_CASE("Explicit smcp and tnum tags activate their own OpenType substitutions
 {
     using namespace noveltea::text;
     auto assets = make_assets();
-    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets/fonts");
+    assets.mount_directory("lab", std::string(NOVELTEA_SOURCE_DIR) +
+                                      "/tests/projects/feature-lab/assets/fonts");
     TextEngine engine(assets);
     const FontDesc source{"lab:/DejaVuSans.ttf"};
     const auto original = engine.load_font(source);
@@ -1424,7 +1427,8 @@ TEST_CASE("Inline images keep one visual cluster and expand the line around its 
     auto assets = make_assets();
     text::TextEngine engine(assets);
     REQUIRE(register_liberation_regular(engine));
-    assets.mount_directory("lab", NOVELTEA_SOURCE_DIR "/tests/projects/feature-lab/assets/fonts");
+    assets.mount_directory("lab", std::string(NOVELTEA_SOURCE_DIR) +
+                                      "/tests/projects/feature-lab/assets/fonts");
     REQUIRE(engine.register_font_family(
         FontFamilyDesc{.alias = "hebrew", .regular = FontDesc{"lab:/DejaVuSans.ttf"}}));
     StyledText text;

@@ -204,69 +204,25 @@ if(TARGET noveltea_content AND TARGET noveltea_runtime)
 endif()
 # One deterministic semantic fingerprint for all host binaries, irrespective
 # of whether the session is linked into the daemon or the Node-API addon.
-# Tracked content changes force reconfiguration; old exact-result caches miss.
-file(GLOB NOVELTEA_NATIVE_VALIDATION_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/*.hpp")
-list(FILTER NOVELTEA_NATIVE_VALIDATION_SOURCES EXCLUDE REGEX "(_certify|authoring_node_addon)\\.cpp$")
-# This directory is also configured standalone for the Node-API authoring addon.
-# Normalize the shared root VERSION path without assuming CMAKE_SOURCE_DIR is
-# the repository root, and without adding a ../.. alias to Ninja dependencies.
-file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../VERSION" _noveltea_repository_version)
-list(APPEND NOVELTEA_NATIVE_VALIDATION_SOURCES
-    "${NOVELTEA_NATIVE_SCHEMA_DIRECTORY}/contracts.json" "${NOVELTEA_MATERIAL_REGISTRY}"
-    "${_noveltea_repository_version}")
-# The ledger also carries external-stage evidence. Bind it to the shipped
-# native validators, shader/font implementations, and pinned dependency configuration.
-file(GLOB_RECURSE _ledger_native_inputs CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/src/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/include/*.hpp")
-file(GLOB _ledger_tool_inputs CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/../editor_tool/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../editor_tool/*.hpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/*.cmake")
-file(GLOB _ledger_embedded_shader_inputs CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/shaders/bgfx/*.sc")
-foreach(input IN LISTS _ledger_native_inputs _ledger_tool_inputs _ledger_embedded_shader_inputs)
-    file(REAL_PATH "${input}" canonical_input)
-    list(APPEND NOVELTEA_NATIVE_VALIDATION_SOURCES "${canonical_input}")
-endforeach()
-list(REMOVE_DUPLICATES NOVELTEA_NATIVE_VALIDATION_SOURCES)
-list(SORT NOVELTEA_NATIVE_VALIDATION_SOURCES)
-# Normalize host processor aliases (e.g. MSVC AMD64 vs MinGW x86_64) and omit
-# compiler ID/version so the production CLI and Electron addon share saved
-# validation evidence even when built with distinct ABI-floor toolchains.
-string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _noveltea_validation_arch)
-if(_noveltea_validation_arch STREQUAL "amd64")
-    set(_noveltea_validation_arch "x86_64")
-elseif(_noveltea_validation_arch STREQUAL "aarch64")
-    set(_noveltea_validation_arch "arm64")
-endif()
-set(NOVELTEA_NATIVE_VALIDATION_SOURCE_IDENTITIES
-    "${CMAKE_SYSTEM_NAME};${_noveltea_validation_arch};")
-foreach(input IN LISTS NOVELTEA_NATIVE_VALIDATION_SOURCES)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${input}")
-    file(SHA256 "${input}" digest)
-    # Cache compatibility must not depend on which CI/worktree path compiled
-    # the CLI or editor binary. Only stable source-relative names and bytes.
-    if(input STREQUAL "${NOVELTEA_NATIVE_SCHEMA_DIRECTORY}/contracts.json")
-        # Generated contracts live in each host's independent build directory.
-        # Their bytes are authoritative, but the directory is not semantic.
-        set(relative_input "generated/contracts.json")
-    else()
-        file(RELATIVE_PATH relative_input "${CMAKE_CURRENT_SOURCE_DIR}" "${input}")
-    endif()
-    string(APPEND NOVELTEA_NATIVE_VALIDATION_SOURCE_IDENTITIES "${relative_input}:${digest};")
-endforeach()
-# Hash pinned package/toolchain configuration without placing vcpkg's own
-# manifest inputs in directory-level CONFIGURE_DEPENDS: the vcpkg toolchain
-# already owns those dependencies and duplicates produce invalid Ninja rules.
-foreach(input IN ITEMS "vcpkg.json" "vcpkg-configuration.json" "CMakePresets.json")
-    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/../../${input}" digest)
-    string(APPEND NOVELTEA_NATIVE_VALIDATION_SOURCE_IDENTITIES "${input}:${digest};")
-endforeach()
-string(SHA256 NOVELTEA_NATIVE_VALIDATION_FINGERPRINT "${NOVELTEA_NATIVE_VALIDATION_SOURCE_IDENTITIES}")
-set_source_files_properties(clean_validation_cache.cpp PROPERTIES COMPILE_DEFINITIONS
-    "NOVELTEA_NATIVE_VALIDATION_FINGERPRINT=\"${NOVELTEA_NATIVE_VALIDATION_FINGERPRINT}\"")
+# Refreshed at build time so editing C++/CMake/shader files does not force a
+# CMake reconfigure; the header updates only when the digest changes.
+# Placed outside generated/ because generate-native-schema.mjs owns that
+# directory and rejects unexpected files inside it on reconfigure.
+set(NOVELTEA_NATIVE_VALIDATION_FINGERPRINT_HEADER
+    "${CMAKE_CURRENT_BINARY_DIR}/native_validation_fingerprint.generated.hpp")
+add_custom_target(noveltea_native_validation_fingerprint
+    COMMAND "${CMAKE_COMMAND}"
+        "-DAUTHORING_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DREPO_ROOT=${NOVELTEA_NATIVE_SCHEMA_REPOSITORY_ROOT}"
+        "-DCONTRACTS_JSON=${NOVELTEA_NATIVE_SCHEMA_DIRECTORY}/contracts.json"
+        "-DMATERIAL_REGISTRY=${NOVELTEA_MATERIAL_REGISTRY}"
+        "-DSYSTEM_NAME=${CMAKE_SYSTEM_NAME}"
+        "-DSYSTEM_PROCESSOR=${CMAKE_SYSTEM_PROCESSOR}"
+        "-DOUTPUT_HEADER=${NOVELTEA_NATIVE_VALIDATION_FINGERPRINT_HEADER}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/GenerateNativeValidationFingerprint.cmake"
+    BYPRODUCTS "${NOVELTEA_NATIVE_VALIDATION_FINGERPRINT_HEADER}"
+    VERBATIM)
+add_dependencies(noveltea_project_authoring_session noveltea_native_validation_fingerprint)
 # Only an explicitly requested host build creates the Node-API module.
 # The editor packages it as a separate host-only resource for certification;
 # it is never linked into players or the CLI daemon.

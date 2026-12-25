@@ -62,6 +62,12 @@ function(noveltea_apply_policy_warnings target)
             target_compile_options("${target}" PRIVATE
                 -Wno-gnu-zero-variadic-macro-arguments)
         endif()
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            # libstdc++ 12's std::stable_sort instantiates deprecated std::get_temporary_buffer
+            # inside bits/stl_tempbuf.h, which Clang diagnoses under -Werror.
+            target_compile_options("${target}" PRIVATE
+                -Wno-error=deprecated-declarations)
+        endif()
         if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
            CMAKE_BUILD_TYPE MATCHES "Release|RelWithDebInfo|MinSizeRel")
             # GCC's aggressive release optimizer reports false positives for

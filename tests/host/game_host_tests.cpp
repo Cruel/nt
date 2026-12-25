@@ -5749,7 +5749,7 @@ TEST_CASE("Stage Controller rollback discards disposable state while preserving 
         .temporary_bytes = 64 * 1024 * 1024,
     });
     REQUIRE(assets.configure_async_requests(executor, residency));
-    assets.mount_directory("system", NOVELTEA_SOURCE_DIR "/engine/assets/system");
+    assets.mount_directory("system", std::string(NOVELTEA_SOURCE_DIR) + "/engine/assets/system");
     text::TextEngine text_engine(assets);
     text::TextFontAssetLoader fonts(assets, text_engine);
     assets.bind_font_loader(&fonts);
@@ -6308,7 +6308,7 @@ TEST_CASE("GameHost saves, loads and rolls back an asynchronous movie behind dia
         .temporary_bytes = 64 * 1024 * 1024,
     });
     REQUIRE(assets.configure_async_requests(executor, residency));
-    assets.mount_directory("system", NOVELTEA_SOURCE_DIR "/engine/assets/system");
+    assets.mount_directory("system", std::string(NOVELTEA_SOURCE_DIR) + "/engine/assets/system");
     text::TextEngine text_engine(assets);
     text::TextFontAssetLoader fonts(assets, text_engine);
     assets.bind_font_loader(&fonts);

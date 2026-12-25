@@ -17,7 +17,10 @@ root so it can resolve the relative debug paths used with automatic ccache. Run
 `pnpm build:debug <binary>` from the root for the same GDB setup.
 
 Local Linux Debug builds use split DWARF, compressed debug sections, LLD, and thin private archives where
-supported. Keep the objects and `.dwo` files with the build for linking and debugging. To switch an
+supported. Keep the objects and `.dwo` files with the build for linking and debugging. For faster
+incremental C++ rebuilds on hosts with Clang 22 installed, use the `linux-clang-debug` preset
+(`build/linux-clang-debug/`), which pairs `clang++-22` and `lld` with `NOVELTEA_ENABLE_PCH=ON`
+shared `REUSE_FROM` precompiled headers (default `OFF` on GCC and CI). To switch an
 old Makefiles build to Ninja, remove its generated build files before reconfiguring.
 Ninja link pools limit concurrent links. Use `LINK_POOL_SIZE` to tune the pool in
 `scripts/run-tests.sh`. If a Makefiles build runs short of memory during linking, build one
@@ -45,6 +48,10 @@ configuration and restores automatic path normalization and per-build statistics
 
 Reuse the same relative preset directory in each worktree. Automatic native Linux and Web Debug
 builds map debug paths relative to the worktree, allowing matching objects to hit across worktrees.
+The automatic launcher enables `CCACHE_INODECACHE=1` and
+`CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime` so shared Clang
+precompiled headers and consuming `.cpp` objects achieve direct-mode cross-worktree hits; worktree
+paths are confined to small path-accessor translation units rather than target-wide `-D` macros.
 Start native debugging from the worktree root; use the worktree root for relative Web DWARF
 compilation directories as well. Out-of-tree builds, shared package producers, Android SDK paths and
 coverage profiles can retain absolute paths. The automatic launcher disables hard links and leaves
@@ -97,4 +104,4 @@ See [CMake options](CMAKE_OPTIONS.md) for cache settings and [Build and Verify](
 for routine build commands. For cache changes, run `node --test scripts/build-cache*.test.mjs`.
 Set `EMSDK` or `ANDROID_NDK_HOME` to include the corresponding compiler cache probe.
 
-<!-- not-in-repo: build/linux-debug/ build/linux-authoring-release/ -->
+<!-- not-in-repo: build/linux-debug/ build/linux-clang-debug/ build/linux-authoring-release/ -->

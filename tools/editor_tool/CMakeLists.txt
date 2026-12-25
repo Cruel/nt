@@ -23,25 +23,6 @@ if(MSVC)
     target_compile_options(noveltea_shader_tooling PRIVATE /Zc:__cplusplus /Zc:preprocessor)
 endif()
 
-add_library(noveltea_text_tooling STATIC
-    "${CMAKE_SOURCE_DIR}/engine/src/text/text_engine.cpp"
-    "${CMAKE_SOURCE_DIR}/engine/src/text/text_breaks.cpp"
-)
-set_target_properties(noveltea_text_tooling PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_compile_features(noveltea_text_tooling PUBLIC cxx_std_20)
-target_include_directories(noveltea_text_tooling
-    PUBLIC "${CMAKE_SOURCE_DIR}/engine/include"
-    PRIVATE "${CMAKE_SOURCE_DIR}/engine/src"
-)
-target_link_libraries(noveltea_text_tooling PRIVATE
-    noveltea_text_freetype
-    noveltea_text_harfbuzz
-    noveltea_text_sheenbidi
-    noveltea_text_unibreak
-)
-noveltea_apply_runtime_compiler_policy(noveltea_text_tooling)
-noveltea_apply_policy_warnings(noveltea_text_tooling)
-
 add_library(noveltea_tooling_native STATIC
     tooling_daemon_broker.cpp
     tooling_daemon_broker.hpp
@@ -77,39 +58,16 @@ add_library(noveltea_tooling_native STATIC
     tooling_native_dispatch.cpp
     tooling_image.cpp
     tooling_alpha_encoder.cpp
-    "${CMAKE_SOURCE_DIR}/engine/src/media/animated_webp_alpha.cpp"
     tooling_filesystem.cpp
     tooling_runtime_cache.cpp
     font_coverage_tool.cpp
     font_inspection_tool.cpp
     tooling_archive.cpp
-    "${CMAKE_SOURCE_DIR}/engine/src/core/editor_playback_expectations.cpp"
-    "${CMAKE_SOURCE_DIR}/engine/src/core/editor_runtime_protocol.cpp"
 )
-# These engine-owned sources are reused by host tooling but remain part of the shipped runtime policy
-# domain. Apply the runtime compiler policy to them only; the surrounding tooling target keeps the
-# normal host exception/RTTI model required by embedded shaderc.
-set(_NOVELTEA_TOOLING_RUNTIME_SOURCES
-    "${CMAKE_SOURCE_DIR}/engine/src/core/editor_playback_expectations.cpp"
-    "${CMAKE_SOURCE_DIR}/engine/src/core/editor_runtime_protocol.cpp"
-    "${CMAKE_SOURCE_DIR}/engine/src/media/animated_webp_alpha.cpp")
-foreach(_source IN LISTS _NOVELTEA_TOOLING_RUNTIME_SOURCES)
-    if(MSVC)
-        set_property(SOURCE "${_source}" APPEND PROPERTY
-            COMPILE_OPTIONS /GR- /EHs-c- /Zc:__cplusplus /Zc:preprocessor
-                "/FI${CMAKE_SOURCE_DIR}/engine/include/noveltea/core/compiler_policy.hpp")
-        set_property(SOURCE "${_source}" APPEND PROPERTY COMPILE_DEFINITIONS _HAS_EXCEPTIONS=0)
-    else()
-        set_property(SOURCE "${_source}" APPEND PROPERTY
-            COMPILE_OPTIONS -fno-exceptions -fno-rtti
-                "-include${CMAKE_SOURCE_DIR}/engine/include/noveltea/core/compiler_policy.hpp")
-    endif()
-endforeach()
 if(MSVC)
-    # Tooling native and the protocol exceed the standard COFF section limit in MSVC builds.
+    # Tooling native exceeds the standard COFF section limit in MSVC builds.
     set_property(SOURCE
         tooling_native.cpp
-        "${CMAKE_SOURCE_DIR}/engine/src/core/editor_runtime_protocol.cpp"
         APPEND PROPERTY COMPILE_OPTIONS /bigobj)
 endif()
 set_target_properties(noveltea_tooling_native PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -118,8 +76,9 @@ target_link_libraries(noveltea_tooling_native PUBLIC
     noveltea_runtime
     noveltea_presentation
     noveltea_script_lua
+    noveltea_editor_protocol
     noveltea_shader_tooling
-    noveltea_text_tooling
+    noveltea_text_core
     PRIVATE noveltea_project_authoring_session noveltea_model_preparation
             noveltea_bimg_texturec_embedded noveltea_jsoncons miniz::miniz
             noveltea_text_freetype)
@@ -329,13 +288,25 @@ target_link_libraries(noveltea_narrative PRIVATE
     FastFloat::fast_float)
 noveltea_apply_policy_warnings(noveltea_narrative)
 
+add_library(noveltea_cli_platform_stage STATIC native_cli_platform_stage.cpp)
+set_target_properties(noveltea_cli_platform_stage PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_features(noveltea_cli_platform_stage PUBLIC cxx_std_20)
+target_include_directories(noveltea_cli_platform_stage
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
+    PRIVATE "${CMAKE_SOURCE_DIR}/tools/project_authoring"
+            "${CMAKE_BINARY_DIR}/tools/project_authoring")
+target_link_libraries(noveltea_cli_platform_stage
+    PUBLIC noveltea_tooling_native noveltea_cli_windows_pe miniz::miniz
+    PRIVATE noveltea_jsoncons)
+noveltea_apply_policy_warnings(noveltea_cli_platform_stage)
+
 add_executable(noveltea-native-cli EXCLUDE_FROM_ALL
     native_cli.cpp native_cli_daemon.cpp native_cli_agent.cpp native_cli_media.cpp native_cli_comfyui.cpp
     native_working_validation_worker.cpp native_working_runtime_artifacts.cpp
     native_cli_render.cpp
     native_cli_narrative_coverage.cpp
     native_cli_narrative_report.cpp
-    native_cli_platform.cpp native_cli_platform_stage.cpp
+    native_cli_platform.cpp
     native_cli_comfyui_http.cpp
     "${_native_comfyui_header}"
     "${_native_agent_kit_header}" native_cli_test_catalog.cpp)
@@ -347,7 +318,7 @@ target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_CURRENT_SOURCE_D
 target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_SOURCE_DIR}/tools/project_authoring")
 target_include_directories(noveltea-native-cli PRIVATE "${CMAKE_BINARY_DIR}/tools/project_authoring")
 target_link_libraries(noveltea-native-cli PRIVATE noveltea_tooling_native noveltea_native_project_compiler
-    noveltea_focused_preview_preparation
+    noveltea_focused_preview_preparation noveltea_cli_platform_stage
     noveltea_jsoncons miniz::miniz noveltea_cli_windows_pe noveltea_narrative)
 add_executable(noveltea-focused-preparation-certify EXCLUDE_FROM_ALL
     "${CMAKE_SOURCE_DIR}/tests/tooling/focused_preview_preparation_tests.cpp")
@@ -548,28 +519,25 @@ if(BUILD_TESTING)
 endif()
 if(BUILD_TESTING OR NOVELTEA_CLI_CROSS_HOST_EXPORT_CERTIFY)
     add_executable(noveltea-cli-platform-publication-certify
-        "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_platform_publication_tests.cpp"
-        native_cli_platform_stage.cpp)
+        "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_platform_publication_tests.cpp")
     target_link_libraries(noveltea-cli-platform-publication-certify PRIVATE
-        noveltea_tooling_native noveltea_cli_windows_pe noveltea_jsoncons miniz::miniz)
+        noveltea_cli_platform_stage noveltea_tooling_native noveltea_cli_windows_pe noveltea_jsoncons miniz::miniz)
     target_include_directories(noveltea-cli-platform-publication-certify PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     noveltea_apply_policy_warnings(noveltea-cli-platform-publication-certify)
     add_test(NAME native_cli_platform_publication
         COMMAND noveltea-cli-platform-publication-certify)
     add_executable(noveltea-cli-macos-export-certify
-        "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_macos_export_tests.cpp"
-        native_cli_platform_stage.cpp)
+        "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_macos_export_tests.cpp")
     target_link_libraries(noveltea-cli-macos-export-certify PRIVATE
-        noveltea_tooling_native noveltea_cli_windows_pe noveltea_jsoncons miniz::miniz)
+        noveltea_cli_platform_stage noveltea_tooling_native noveltea_cli_windows_pe noveltea_jsoncons miniz::miniz)
     target_include_directories(noveltea-cli-macos-export-certify PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     noveltea_apply_policy_warnings(noveltea-cli-macos-export-certify)
     add_test(NAME native_cli_macos_export
         COMMAND noveltea-cli-macos-export-certify)
     add_executable(noveltea-cli-android-export-certify
-        "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_android_export_tests.cpp"
-        native_cli_platform_stage.cpp)
+        "${CMAKE_SOURCE_DIR}/tests/tooling/native_cli_android_export_tests.cpp")
     target_link_libraries(noveltea-cli-android-export-certify PRIVATE
-        noveltea_tooling_native noveltea_cli_windows_pe noveltea_jsoncons miniz::miniz)
+        noveltea_cli_platform_stage noveltea_tooling_native noveltea_cli_windows_pe noveltea_jsoncons miniz::miniz)
     target_include_directories(noveltea-cli-android-export-certify PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     noveltea_apply_policy_warnings(noveltea-cli-android-export-certify)
     add_test(NAME native_cli_android_export

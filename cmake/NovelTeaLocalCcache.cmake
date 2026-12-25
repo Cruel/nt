@@ -58,7 +58,9 @@ endif()
 set(_noveltea_ccache_environment
     --unset=CCACHE_HARDLINK
     "CCACHE_BASEDIR=${_noveltea_ccache_base}"
-    CCACHE_NOHARDLINK=1)
+    CCACHE_NOHARDLINK=1
+    CCACHE_INODECACHE=1
+    "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime")
 if(NOT DEFINED ENV{CCACHE_STATSLOG})
     file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/reports")
     list(APPEND _noveltea_ccache_environment "CCACHE_STATSLOG=${CMAKE_BINARY_DIR}/reports/ccache.stats")

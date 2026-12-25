@@ -514,8 +514,8 @@ TEST_CASE("ActiveTextPresenter reacquires its font after project font generation
     noveltea::jobs::InlineJobExecutor executor;
     auto residency = std::make_shared<noveltea::assets::AssetResidencyManager>(font_test_budget());
     noveltea::assets::AssetManager assets;
-    assets.mount_directory("project", NOVELTEA_SOURCE_DIR "/engine/assets/system");
-    assets.mount_directory("system", NOVELTEA_SOURCE_DIR "/engine/assets/system");
+    assets.mount_directory("project", std::string(NOVELTEA_SOURCE_DIR) + "/engine/assets/system");
+    assets.mount_directory("system", std::string(NOVELTEA_SOURCE_DIR) + "/engine/assets/system");
     REQUIRE(assets.configure_async_requests(executor, residency));
 
     noveltea::core::Diagnostics diagnostics;
@@ -613,7 +613,7 @@ TEST_CASE("ActiveTextPresenter pins each image through reveal and releases on pa
     const auto project = test::text_icon_project();
     jobs::InlineJobExecutor executor;
     assets::AssetManager assets;
-    assets.mount_directory("system", NOVELTEA_SOURCE_DIR "/engine/assets/system");
+    assets.mount_directory("system", std::string(NOVELTEA_SOURCE_DIR) + "/engine/assets/system");
     REQUIRE(assets.configure_async_requests(
         executor, std::make_shared<assets::AssetResidencyManager>(font_test_budget())));
     text::TextEngine text_engine(assets);

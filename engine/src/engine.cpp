@@ -1,3 +1,4 @@
+#include "engine_default_paths.hpp"
 #include "host/engine_impl.hpp"
 #include "host/stage_draw_plan.hpp"
 
@@ -973,7 +974,7 @@ std::filesystem::path default_system_asset_root()
             return packaged / "system";
         }
     }
-    return NOVELTEA_DEFAULT_RUNTIME_ASSET_ROOT;
+    return engine_paths::default_runtime_asset_root();
 #elif defined(NOVELTEA_PLATFORM_WEB)
     return "/assets/system";
 #else
@@ -991,11 +992,7 @@ std::filesystem::path default_project_asset_root()
             return packaged / "project";
         }
     }
-#if defined(NOVELTEA_DEFAULT_PROJECT_ASSET_ROOT)
-    return NOVELTEA_DEFAULT_PROJECT_ASSET_ROOT;
-#else
-    return NOVELTEA_DEFAULT_RUNTIME_ASSET_ROOT;
-#endif
+    return engine_paths::default_project_asset_root();
 #elif defined(NOVELTEA_PLATFORM_WEB)
     return "/assets/project";
 #else
@@ -1021,7 +1018,7 @@ std::filesystem::path sdl_pref_path()
 std::filesystem::path default_cache_asset_root()
 {
 #if defined(NOVELTEA_PLATFORM_DESKTOP)
-    return NOVELTEA_DEFAULT_CACHE_ASSET_ROOT;
+    return engine_paths::default_cache_asset_root();
 #else
     return sdl_pref_path() / "cache";
 #endif

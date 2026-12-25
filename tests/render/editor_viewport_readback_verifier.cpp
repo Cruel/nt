@@ -43,7 +43,7 @@ struct Fixture {
                                      .width = size,
                                      .height = size,
                                      .vsync = false}));
-        assets.mount_directory("system", NOVELTEA_TEST_RUNTIME_ASSET_ROOT "/system");
+        assets.mount_directory("system", std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
         assets.mount_directory("system", NOVELTEA_TEST_EDITOR_ASSET_ROOT);
         const auto handles = platform.native_window_handles();
         const auto presentation =

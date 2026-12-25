@@ -87,6 +87,58 @@ target_link_libraries(noveltea_script_lua
         sol2::sol2
 )
 
+# --- Graphics-free shared engine components (reused by host tooling) ---
+
+add_library(noveltea_editor_protocol STATIC
+    src/core/editor_runtime_protocol.cpp
+    src/core/editor_playback_expectations.cpp
+    src/media/animated_webp_alpha.cpp
+)
+noveltea_configure_internal_module(noveltea_editor_protocol)
+if(MSVC)
+    # Editor runtime protocol exceeds the standard COFF object section count.
+    set_property(SOURCE src/core/editor_runtime_protocol.cpp
+        APPEND PROPERTY COMPILE_OPTIONS /bigobj)
+endif()
+target_compile_definitions(noveltea_editor_protocol PRIVATE
+    NOVELTEA_ENABLE_EDITOR_VIEWPORT=$<BOOL:${NOVELTEA_ENABLE_EDITOR_VIEWPORT}>
+)
+target_link_libraries(noveltea_editor_protocol
+    PRIVATE
+        noveltea_content
+        noveltea_runtime
+        noveltea_presentation
+        noveltea_jsoncons
+)
+if(TARGET bgfx::bimg)
+    target_link_libraries(noveltea_editor_protocol PRIVATE bgfx::bimg)
+elseif(TARGET bimg::bimg)
+    target_link_libraries(noveltea_editor_protocol PRIVATE bimg::bimg)
+elseif(TARGET bimg)
+    target_link_libraries(noveltea_editor_protocol PRIVATE bimg)
+endif()
+if(TARGET bgfx::bimg_decode)
+    target_link_libraries(noveltea_editor_protocol PRIVATE bgfx::bimg_decode)
+elseif(TARGET bimg_decode)
+    target_link_libraries(noveltea_editor_protocol PRIVATE bimg_decode)
+endif()
+if(TARGET bx::bx)
+    target_link_libraries(noveltea_editor_protocol PRIVATE bx::bx)
+endif()
+
+add_library(noveltea_text_core STATIC
+    src/text/text_engine.cpp
+    src/text/text_breaks.cpp
+)
+noveltea_configure_internal_module(noveltea_text_core)
+target_link_libraries(noveltea_text_core
+    PRIVATE
+        noveltea_text_freetype
+        noveltea_text_harfbuzz
+        noveltea_text_sheenbidi
+        noveltea_text_unibreak
+)
+
 # --- Engine target ---
 
 noveltea_module_sources(NOVELTEA_ENGINE_FILES noveltea_engine)
@@ -95,8 +147,13 @@ list(REMOVE_ITEM NOVELTEA_ENGINE_FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/editor_asset_profiler_service.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/editor_asset_profiler_json.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/editor_asset_profiler_json.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/editor_playback_expectations.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/editor_runtime_protocol.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/media/animated_webp_alpha.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/render/bgfx/editor_asset_profiler_renderer_memory.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/render/bgfx/editor_asset_profiler_renderer_memory.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/text/text_breaks.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/text/text_engine.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/devtools/imgui_bgfx.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/ui_debug_imgui.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/ui_debug_stub.cpp"
@@ -110,16 +167,19 @@ endif()
 add_library(noveltea_engine STATIC ${NOVELTEA_ENGINE_FILES})
 noveltea_configure_internal_module(noveltea_engine)
 if(MSVC)
-    # Focused preview, GameHost, Engine, and editor runtime protocol exceed the
-    # standard COFF object section count in Debug and Release.
+    # Focused preview, GameHost, and Engine exceed the standard COFF object
+    # section count in Debug and Release.
     set_property(SOURCE
         src/engine.cpp
-        src/core/editor_runtime_protocol.cpp
         src/host/focused_preview_presenter.cpp
         src/host/game_host.cpp
         APPEND PROPERTY COMPILE_OPTIONS /bigobj)
 endif()
-target_link_libraries(noveltea_engine PRIVATE noveltea_xxhash)
+target_link_libraries(noveltea_engine PRIVATE
+    noveltea_editor_protocol
+    noveltea_text_core
+    noveltea_xxhash
+)
 if(NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER)
     target_sources(noveltea_engine PRIVATE
         src/core/editor_asset_profiler_service.cpp
@@ -339,7 +399,7 @@ else()
     target_compile_definitions(noveltea_engine PRIVATE NOVELTEA_PLATFORM_DESKTOP)
 endif()
 
-set_property(SOURCE src/engine.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+set_property(SOURCE src/engine_default_paths.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     NOVELTEA_DEFAULT_RUNTIME_ASSET_ROOT="${CMAKE_BINARY_DIR}/runtime-assets/system"
     NOVELTEA_DEFAULT_PROJECT_ASSET_ROOT="${CMAKE_BINARY_DIR}/runtime-assets/project"
     NOVELTEA_DEFAULT_CACHE_ASSET_ROOT="${CMAKE_BINARY_DIR}/cache"
@@ -489,4 +549,74 @@ set_property(SOURCE src/core/player_bootstrap.cpp src/stage_presentation.cpp src
     NOVELTEA_ENABLE_MODEL_VRM=$<BOOL:${NOVELTEA_ENABLE_MODEL_VRM}>)
 if(NOVELTEA_ENABLE_OZZ_ANIMATION)
     target_link_libraries(noveltea_engine PRIVATE noveltea_model_ozz)
+endif()
+
+# --- Shared Clang precompiled headers (opt-in; default ON for local Clang Debug) ---
+
+if(NOVELTEA_ENABLE_PCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set(_noveltea_pch_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    file(MAKE_DIRECTORY "${_noveltea_pch_dir}")
+    set(_noveltea_pch_runtime_src "${_noveltea_pch_dir}/pch_runtime_anchor.cpp")
+    set(_noveltea_pch_engine_src "${_noveltea_pch_dir}/pch_engine_anchor.cpp")
+    file(GENERATE OUTPUT "${_noveltea_pch_runtime_src}"
+        CONTENT "// Shared PCH anchor for NovelTea runtime and presentation targets.\n")
+    file(GENERATE OUTPUT "${_noveltea_pch_engine_src}"
+        CONTENT "// Shared PCH anchor for NovelTea engine and matching test targets.\n")
+
+    # Include only #ifndef-guarded standard library and external headers in
+    # shared PCH anchors so a cached PCH from another worktree never collides
+    # with #pragma once project headers on a cache-miss compile, and editing
+    # project headers does not invalidate the PCH.
+    set(_noveltea_pch_std_headers
+        <algorithm>
+        <array>
+        <chrono>
+        <cmath>
+        <cstddef>
+        <cstdint>
+        <filesystem>
+        <functional>
+        <limits>
+        <map>
+        <memory>
+        <optional>
+        <set>
+        <span>
+        <string>
+        <string_view>
+        <unordered_map>
+        <unordered_set>
+        <utility>
+        <variant>
+        <vector>
+    )
+
+    add_library(noveltea_pch_runtime STATIC EXCLUDE_FROM_ALL "${_noveltea_pch_runtime_src}")
+    noveltea_configure_internal_module(noveltea_pch_runtime)
+    target_precompile_headers(noveltea_pch_runtime PRIVATE
+        ${_noveltea_pch_std_headers}
+    )
+    foreach(_target IN ITEMS noveltea_content noveltea_runtime noveltea_presentation)
+        target_precompile_headers(${_target} REUSE_FROM noveltea_pch_runtime)
+    endforeach()
+
+    add_library(noveltea_pch_engine STATIC EXCLUDE_FROM_ALL "${_noveltea_pch_engine_src}")
+    noveltea_configure_internal_module(noveltea_pch_engine)
+    target_link_libraries(noveltea_pch_engine PRIVATE
+        noveltea_runtime
+        noveltea_content
+        noveltea_domain
+        noveltea_jsoncons
+    )
+    if(TARGET bx::bx)
+        target_link_libraries(noveltea_pch_engine PRIVATE bx::bx)
+    endif()
+    target_precompile_headers(noveltea_pch_engine PRIVATE
+        ${_noveltea_pch_std_headers}
+        <jsoncons/json.hpp>
+    )
+    foreach(_target IN ITEMS noveltea_editor_protocol noveltea_engine)
+        target_precompile_headers(${_target} REUSE_FROM noveltea_pch_engine)
+    endforeach()
+    message(STATUS "NovelTea shared Clang PCH enabled (noveltea_pch_runtime, noveltea_pch_engine)")
 endif()

@@ -645,6 +645,27 @@ include("${CMAKE_SOURCE_DIR}/cmake/NovelTeaJsoncons.cmake")
 if(COMMAND noveltea_enable_private_thin_archives)
     noveltea_enable_private_thin_archives()
 endif()
+set(_noveltea_pch_default OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND
+   CMAKE_BUILD_TYPE STREQUAL "Debug" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND
+   NOT DEFINED ENV{CI} AND NOT DEFINED ENV{GITHUB_ACTIONS} AND
+   NOT NOVELTEA_ENABLE_SANITIZERS AND NOT NOVELTEA_ENABLE_COVERAGE)
+    set(_noveltea_pch_default ON)
+endif()
+option(NOVELTEA_ENABLE_PCH "Use shared Clang precompiled headers for local Debug builds" ${_noveltea_pch_default})
+if(NOVELTEA_ENABLE_PCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
+    # CMake's default Clang PCH flags wrap <PCH_HEADER>/<PCH_FILE> in -Xclang,
+    # preventing ccache CCACHE_BASEDIR from normalizing them across worktrees,
+    # and Clang's AST reader otherwise stats the producing worktree's paths.
+    # Use a distinct .clang.pch suffix with direct driver -include/-include-pch
+    # flags and embedded PCH inputs so rebuilds stay warning-free and both .pch
+    # and consuming .cpp objects achieve direct-mode cross-worktree ccache hits.
+    set(CMAKE_PCH_EXTENSION .clang.pch)
+    set(CMAKE_CXX_COMPILE_OPTIONS_CREATE_PCH
+        -Xclang -emit-pch -Xclang -fmodules-embed-all-files -include <PCH_HEADER> -x c++-header)
+    set(CMAKE_CXX_COMPILE_OPTIONS_USE_PCH
+        -include-pch <PCH_FILE> -Xclang -fno-validate-pch)
+endif()
 add_subdirectory(engine)
 
 function(noveltea_attach_generated_shaders target)

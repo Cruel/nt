@@ -1,5 +1,38 @@
 include(Catch)
 
+# Keep worktree-specific paths in one small generated TU so test objects
+# stay shareable across worktrees in ccache.
+set(NOVELTEA_TEST_PATHS_SOURCE_DIR "${CMAKE_SOURCE_DIR}")
+set(NOVELTEA_TEST_PATHS_RUNTIME_ASSET_ROOT "${NOVELTEA_RUNTIME_ASSET_ROOT}")
+set(NOVELTEA_TEST_PATHS_DOC_EXAMPLES "${CMAKE_CURRENT_BINARY_DIR}/doc-examples")
+set(NOVELTEA_TEST_PATHS_VRM_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/vrm-fixtures")
+if(TARGET noveltea-engine-worker)
+    set(NOVELTEA_TEST_PATHS_ENGINE_WORKER "$<TARGET_FILE:noveltea-engine-worker>")
+else()
+    set(NOVELTEA_TEST_PATHS_ENGINE_WORKER "")
+endif()
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_build_paths.cpp.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/test_build_paths.cpp.configured"
+    @ONLY)
+file(GENERATE
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/test_build_paths.cpp"
+    INPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/test_build_paths.cpp.configured")
+add_library(noveltea_test_build_paths STATIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_build_paths.hpp"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/test_build_paths.cpp")
+target_compile_features(noveltea_test_build_paths PUBLIC cxx_std_20)
+set_target_properties(noveltea_test_build_paths PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(noveltea_test_build_paths PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+    target_compile_options(noveltea_test_build_paths INTERFACE
+        $<$<COMPILE_LANGUAGE:CXX>:/FItest_build_paths.hpp>)
+else()
+    target_compile_options(noveltea_test_build_paths INTERFACE
+        $<$<COMPILE_LANGUAGE:CXX>:SHELL:-include test_build_paths.hpp>)
+endif()
+noveltea_apply_runtime_compiler_policy(noveltea_test_build_paths)
+
 # Tests that construct JSON wire fixtures are explicit boundary consumers.
 
 option(NOVELTEA_ENABLE_EXTERNAL_MODEL_TESTS "Run offline practical-model render tests" OFF)
@@ -74,9 +107,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 
     add_executable(noveltea_rmlui_font_raster_default_tests
         cmake/rmlui_font_raster_default_tests.cpp)
-    target_compile_definitions(noveltea_rmlui_font_raster_default_tests PRIVATE
-        NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-    target_link_libraries(noveltea_rmlui_font_raster_default_tests PRIVATE RmlUi::Core)
+    target_link_libraries(noveltea_rmlui_font_raster_default_tests PRIVATE
+        RmlUi::Core
+        noveltea_test_build_paths)
     add_test(
         NAME noveltea_rmlui_font_raster_default
         COMMAND noveltea_rmlui_font_raster_default_tests)
@@ -86,9 +119,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(noveltea_rmlui_dynamic_fallback_patch_tests
         cmake/rmlui_dynamic_fallback_patch_tests.cpp)
     target_compile_definitions(noveltea_rmlui_dynamic_fallback_patch_tests PRIVATE
-        NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
         NOVELTEA_EXPECTED_RMLUI_PATCH_REVISION="${NOVELTEA_RMLUI_PATCH_REVISION}")
-    target_link_libraries(noveltea_rmlui_dynamic_fallback_patch_tests PRIVATE RmlUi::Core)
+    target_link_libraries(noveltea_rmlui_dynamic_fallback_patch_tests PRIVATE
+        RmlUi::Core
+        noveltea_test_build_paths)
     add_test(
         NAME noveltea_rmlui_dynamic_fallback_patch
         COMMAND noveltea_rmlui_dynamic_fallback_patch_tests)
@@ -195,9 +229,6 @@ target_include_directories(noveltea_content_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/engine/src"
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
-target_compile_definitions(noveltea_content_tests PRIVATE
-    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-)
 set_property(SOURCE core/player_bootstrap_tests.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     NOVELTEA_ENABLE_MODEL_3D=$<BOOL:${NOVELTEA_ENABLE_MODEL_3D}>
     NOVELTEA_ENABLE_OZZ_ANIMATION=$<BOOL:${NOVELTEA_ENABLE_OZZ_ANIMATION}>
@@ -206,6 +237,7 @@ target_link_libraries(noveltea_content_tests PRIVATE
     noveltea_content
     noveltea_domain
     noveltea_jsoncons
+    noveltea_test_build_paths
     # This lower-layer test binary has no bimg provider, so it intentionally links
     # the standalone miniz implementation used by the content codecs under test.
     miniz::miniz
@@ -227,8 +259,6 @@ if(TARGET noveltea_model_preparation)
     add_custom_target(noveltea_vrm_fixtures DEPENDS
         "${vrm_fixture_dir}/avatar.vrm" "${vrm_fixture_dir}/animation.vrma")
     add_dependencies(noveltea_content_tests noveltea_vrm_fixtures)
-    target_compile_definitions(noveltea_content_tests PRIVATE
-        NOVELTEA_VRM_FIXTURE_DIR="${vrm_fixture_dir}")
 endif()
 catch_discover_tests(noveltea_content_tests)
 
@@ -245,14 +275,12 @@ add_executable(noveltea_runtime_tests
     script/runtime_checkpoint_service_tests.cpp
 )
 target_include_directories(noveltea_runtime_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_definitions(noveltea_runtime_tests PRIVATE
-    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-)
 target_link_libraries(noveltea_runtime_tests PRIVATE
     noveltea_runtime
     noveltea_content
     noveltea_domain
     noveltea_jsoncons
+    noveltea_test_build_paths
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_runtime_tests)
@@ -282,15 +310,13 @@ if(NOVELTEA_ENABLE_EDITOR_VIEWPORT)
         "${CMAKE_SOURCE_DIR}/apps/editor_preview")
 endif()
 target_include_directories(noveltea_presentation_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_compile_definitions(noveltea_presentation_tests PRIVATE
-    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-)
 target_link_libraries(noveltea_presentation_tests PRIVATE
     noveltea_presentation
     noveltea_runtime
     noveltea_content
     noveltea_domain
     noveltea_jsoncons
+    noveltea_test_build_paths
     Catch2::Catch2WithMain
 )
 if(TARGET ozz_offline AND TARGET noveltea_model_preparation)
@@ -315,7 +341,6 @@ target_include_directories(noveltea_script_lua_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 target_compile_definitions(noveltea_script_lua_tests PRIVATE
-    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     SOL_NO_EXCEPTIONS=1
     SOL_NO_RTTI=1
     SOL_ALL_SAFETIES_ON=1
@@ -329,6 +354,7 @@ target_link_libraries(noveltea_script_lua_tests PRIVATE
     Lua::Lua
     sol2::sol2
     noveltea_jsoncons
+    noveltea_test_build_paths
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_script_lua_tests)
@@ -357,13 +383,10 @@ target_include_directories(noveltea_host_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/engine/src"
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
-target_compile_definitions(noveltea_host_tests PRIVATE
-    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-    NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}"
-)
 target_link_libraries(noveltea_host_tests PRIVATE
     noveltea_engine
     noveltea_jsoncons
+    noveltea_test_build_paths
     Lua::Lua
     Catch2::Catch2WithMain
 )
@@ -374,7 +397,7 @@ if(TARGET noveltea-runtime-cache-publish-certify AND NOT CMAKE_CROSSCOMPILING
         add_dependencies(noveltea_host_tests noveltea-stage-engine-worker)
     endif()
     set(_example_root "${CMAKE_CURRENT_BINARY_DIR}/doc-examples")
-    target_compile_definitions(noveltea_host_tests PRIVATE NOVELTEA_DOC_EXAMPLES="${_example_root}")
+    target_compile_definitions(noveltea_host_tests PRIVATE NOVELTEA_HAS_DOC_EXAMPLES=1)
     foreach(_example IN ITEMS stage-activity-puzzle model-articulation audio-voice-speech)
         set(_source "${CMAKE_CURRENT_SOURCE_DIR}/doc-examples/${_example}")
         set(_compiled "${_example_root}/${_example}/compiled.json")
@@ -397,11 +420,8 @@ catch_discover_tests(noveltea_host_tests)
 add_executable(noveltea_fixture_c_scrub_tests host/fixture_c_scrub_tests.cpp)
 target_include_directories(noveltea_fixture_c_scrub_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/engine/src")
-target_compile_definitions(noveltea_fixture_c_scrub_tests PRIVATE
-    NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}"
-    )
 target_link_libraries(noveltea_fixture_c_scrub_tests PRIVATE
-    noveltea_engine noveltea_jsoncons Catch2::Catch2WithMain)
+    noveltea_engine noveltea_jsoncons noveltea_test_build_paths Catch2::Catch2WithMain)
 noveltea_attach_runtime_assets(noveltea_fixture_c_scrub_tests)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET noveltea-stage-engine-worker AND
@@ -562,12 +582,10 @@ add_executable(noveltea_daemon_tests
 target_include_directories(noveltea_daemon_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/tools/editor_tool"
 )
-target_compile_definitions(noveltea_daemon_tests PRIVATE
-    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-)
 target_link_libraries(noveltea_daemon_tests PRIVATE
     noveltea_daemon_test_support
     noveltea_jsoncons
+    noveltea_test_build_paths
     Catch2::Catch2WithMain
 )
 noveltea_apply_policy_warnings(noveltea_daemon_tests)
@@ -620,14 +638,12 @@ target_include_directories(noveltea_runtime_cache_probe_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/tools/editor_tool"
     "${CMAKE_SOURCE_DIR}/engine/include"
 )
-target_compile_definitions(noveltea_runtime_cache_probe_tests PRIVATE
-    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-)
 target_link_libraries(noveltea_runtime_cache_probe_tests PRIVATE
     noveltea_runtime_cache_test_support
     noveltea_project_authoring_session
     noveltea_content
     noveltea_jsoncons
+    noveltea_test_build_paths
     Catch2::Catch2WithMain
 )
 noveltea_apply_policy_warnings(noveltea_runtime_cache_probe_tests)
@@ -653,13 +669,10 @@ if(TARGET noveltea_tooling_native)
     target_include_directories(noveltea_tooling_tests PRIVATE
         "${CMAKE_SOURCE_DIR}/tools/editor_tool"
     )
-    target_compile_definitions(noveltea_tooling_tests PRIVATE
-        NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        NOVELTEA_TEST_ENGINE_WORKER="$<TARGET_FILE:noveltea-engine-worker>"
-    )
     target_link_libraries(noveltea_tooling_tests PRIVATE
         noveltea_tooling_native
         noveltea_jsoncons
+        noveltea_test_build_paths
         Catch2::Catch2WithMain
     )
     noveltea_apply_policy_warnings(noveltea_tooling_tests)
@@ -678,10 +691,10 @@ add_executable(noveltea_text_tests
     text/text_engine_tests.cpp
 )
 target_include_directories(noveltea_text_tests PRIVATE "${CMAKE_SOURCE_DIR}/engine/src")
-target_compile_definitions(noveltea_text_tests PRIVATE NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(noveltea_text_tests PRIVATE
     noveltea_engine
     noveltea_text_unibreak
+    noveltea_test_build_paths
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_text_tests)
@@ -712,11 +725,9 @@ add_executable(noveltea_asset_tests
 if(NOT EMSCRIPTEN)
     target_sources(noveltea_asset_tests PRIVATE assets/native_video_decoder_tests.cpp)
     add_executable(noveltea_native_video_texture_smoke render/native_video_texture_smoke.cpp)
-    target_link_libraries(noveltea_native_video_texture_smoke PRIVATE noveltea_engine bgfx::bgfx)
+    target_link_libraries(noveltea_native_video_texture_smoke PRIVATE
+        noveltea_engine bgfx::bgfx noveltea_test_build_paths)
     noveltea_apply_runtime_compiler_policy(noveltea_native_video_texture_smoke)
-    target_compile_definitions(noveltea_native_video_texture_smoke PRIVATE
-        NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-        NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}")
     noveltea_attach_generated_shaders(noveltea_native_video_texture_smoke)
     noveltea_attach_runtime_assets(noveltea_native_video_texture_smoke)
     find_program(NOVELTEA_VIDEO_XVFB_RUN xvfb-run)
@@ -731,12 +742,12 @@ if(NOT EMSCRIPTEN)
 endif()
 target_include_directories(noveltea_asset_tests PRIVATE "${CMAKE_SOURCE_DIR}/engine/src")
 target_compile_definitions(noveltea_asset_tests PRIVATE
-    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER=$<BOOL:${NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER}>
 )
 target_link_libraries(noveltea_asset_tests PRIVATE
     noveltea_engine
     noveltea_jsoncons
+    noveltea_test_build_paths
     bgfx::bgfx
     miniz::miniz
     Catch2::Catch2WithMain
@@ -770,12 +781,12 @@ target_include_directories(noveltea_asset_telemetry_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/engine/src"
 )
 target_compile_definitions(noveltea_asset_telemetry_tests PRIVATE
-    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER=$<BOOL:${NOVELTEA_ENABLE_EDITOR_ASSET_PROFILER}>
 )
 target_link_libraries(noveltea_asset_telemetry_tests PRIVATE
     noveltea_engine
     noveltea_jsoncons
+    noveltea_test_build_paths
     bgfx::bgfx
     miniz::miniz
     Catch2::Catch2WithMain
@@ -813,11 +824,11 @@ add_executable(noveltea_render_backend_tests
 )
 target_include_directories(noveltea_render_backend_tests PRIVATE "${CMAKE_SOURCE_DIR}/engine/src")
 target_compile_definitions(noveltea_render_backend_tests PRIVATE
-    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     NOVELTEA_ENABLE_MODEL_VRM=$<BOOL:${NOVELTEA_ENABLE_MODEL_VRM}>)
 target_link_libraries(noveltea_render_backend_tests PRIVATE
     noveltea_engine
     noveltea_jsoncons
+    noveltea_test_build_paths
     bgfx::bgfx
     Catch2::Catch2WithMain
 )
@@ -829,8 +840,6 @@ endif()
 get_target_property(NOVELTEA_ENGINE_DEFINITIONS noveltea_engine COMPILE_DEFINITIONS)
 if("NOVELTEA_HAS_IMGUI" IN_LIST NOVELTEA_ENGINE_DEFINITIONS)
     target_sources(noveltea_render_backend_tests PRIVATE render/imgui_composition_tests.cpp)
-    target_compile_definitions(noveltea_render_backend_tests PRIVATE
-        NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}")
 endif()
 noveltea_attach_generated_shaders(noveltea_render_backend_tests)
 noveltea_attach_runtime_assets(noveltea_render_backend_tests)
@@ -849,10 +858,9 @@ if(NOVELTEA_ENABLE_EDITOR_VIEWPORT AND NOT EMSCRIPTEN)
     target_include_directories(noveltea_editor_viewport_readback_verifier PRIVATE
         "${CMAKE_SOURCE_DIR}/engine/src")
     target_compile_definitions(noveltea_editor_viewport_readback_verifier PRIVATE
-        NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}"
         NOVELTEA_TEST_EDITOR_ASSET_ROOT="${_editor_test_assets}")
     target_link_libraries(noveltea_editor_viewport_readback_verifier PRIVATE
-        noveltea_engine bgfx::bgfx Catch2::Catch2WithMain)
+        noveltea_engine bgfx::bgfx noveltea_test_build_paths Catch2::Catch2WithMain)
     noveltea_attach_generated_shaders(noveltea_editor_viewport_readback_verifier)
     noveltea_attach_runtime_assets(noveltea_editor_viewport_readback_verifier)
     add_test(NAME noveltea_editor_viewport_readback_verifier
@@ -887,12 +895,10 @@ target_include_directories(noveltea_ui_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/engine/src"
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
-target_compile_definitions(noveltea_ui_tests PRIVATE
-    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-)
 target_link_libraries(noveltea_ui_tests PRIVATE
     noveltea_engine
     noveltea_jsoncons
+    noveltea_test_build_paths
     Catch2::Catch2WithMain
 )
 catch_discover_tests(noveltea_ui_tests)
@@ -911,13 +917,10 @@ target_include_directories(noveltea_ui_backend_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/engine/src"
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
-target_compile_definitions(noveltea_ui_backend_tests PRIVATE
-    NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-    NOVELTEA_TEST_RUNTIME_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}"
-)
 target_link_libraries(noveltea_ui_backend_tests PRIVATE
     noveltea_engine
     noveltea_jsoncons
+    noveltea_test_build_paths
     miniz::miniz
     RmlUi::Core
     rmlui_bgfx::rmlui_bgfx
@@ -1364,12 +1367,11 @@ if(NOVELTEA_BUILD_FUZZERS)
 
     add_executable(noveltea_fuzz_compiled_project_decoder
         fuzz/compiled_project_decoder_fuzz.cpp)
-    target_compile_definitions(noveltea_fuzz_compiled_project_decoder PRIVATE
-        NOVELTEA_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
     target_link_libraries(noveltea_fuzz_compiled_project_decoder PRIVATE
         noveltea_domain
         noveltea_content
         noveltea_jsoncons
+        noveltea_test_build_paths
     )
     noveltea_configure_fuzz_target(noveltea_fuzz_compiled_project_decoder)
     if(NOT NOVELTEA_USE_LIBFUZZER)
@@ -1382,6 +1384,75 @@ if(NOVELTEA_BUILD_FUZZERS)
 endif()
 
 # --- No committed shader headers check ---
+
+if(NOVELTEA_ENABLE_PCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set(_noveltea_pch_tests_src "${CMAKE_CURRENT_BINARY_DIR}/generated/pch_tests_anchor.cpp")
+    file(GENERATE OUTPUT "${_noveltea_pch_tests_src}"
+        CONTENT "// Shared PCH anchor for NovelTea Catch2 test targets.\n")
+    add_library(noveltea_pch_tests STATIC EXCLUDE_FROM_ALL "${_noveltea_pch_tests_src}")
+    target_compile_features(noveltea_pch_tests PUBLIC cxx_std_20)
+    target_include_directories(noveltea_pch_tests PRIVATE
+        "${CMAKE_SOURCE_DIR}/engine/include"
+        "${CMAKE_SOURCE_DIR}/engine/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+    target_link_libraries(noveltea_pch_tests PRIVATE
+        noveltea_runtime
+        noveltea_content
+        noveltea_domain
+        noveltea_jsoncons
+        noveltea_test_build_paths
+        Catch2::Catch2WithMain
+    )
+    noveltea_apply_runtime_compiler_policy(noveltea_pch_tests)
+    target_precompile_headers(noveltea_pch_tests PRIVATE
+        <algorithm>
+        <array>
+        <chrono>
+        <cmath>
+        <cstddef>
+        <cstdint>
+        <filesystem>
+        <functional>
+        <limits>
+        <map>
+        <memory>
+        <optional>
+        <set>
+        <span>
+        <string>
+        <string_view>
+        <unordered_map>
+        <unordered_set>
+        <utility>
+        <variant>
+        <vector>
+        <catch2/catch_test_macros.hpp>
+        <jsoncons/json.hpp>
+    )
+    foreach(_target IN ITEMS
+            noveltea_content_tests
+            noveltea_runtime_tests
+            noveltea_presentation_tests
+            noveltea_host_tests
+            noveltea_ui_tests)
+        if(TARGET ${_target})
+            target_precompile_headers(${_target} REUSE_FROM noveltea_pch_tests)
+        endif()
+    endforeach()
+    if(TARGET noveltea_pch_engine)
+        foreach(_target IN ITEMS
+                noveltea_asset_tests
+                noveltea_asset_telemetry_tests
+                noveltea_render_backend_tests
+                noveltea_ui_backend_tests)
+            if(TARGET ${_target})
+                set_target_properties(${_target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+                target_precompile_headers(${_target} REUSE_FROM noveltea_pch_engine)
+            endif()
+        endforeach()
+    endif()
+endif()
 
 add_test(
     NAME noveltea_no_committed_shader_headers

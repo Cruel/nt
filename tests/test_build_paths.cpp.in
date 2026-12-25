@@ -1,0 +1,30 @@
+#include "test_build_paths.hpp"
+
+namespace noveltea::test_paths {
+
+const char* source_dir() noexcept
+{
+    return R"ntpath(@NOVELTEA_TEST_PATHS_SOURCE_DIR@)ntpath";
+}
+
+const char* runtime_asset_root() noexcept
+{
+    return R"ntpath(@NOVELTEA_TEST_PATHS_RUNTIME_ASSET_ROOT@)ntpath";
+}
+
+const char* doc_examples() noexcept
+{
+    return R"ntpath(@NOVELTEA_TEST_PATHS_DOC_EXAMPLES@)ntpath";
+}
+
+const char* vrm_fixture_dir() noexcept
+{
+    return R"ntpath(@NOVELTEA_TEST_PATHS_VRM_FIXTURE_DIR@)ntpath";
+}
+
+const char* engine_worker() noexcept
+{
+    return R"ntpath(@NOVELTEA_TEST_PATHS_ENGINE_WORKER@)ntpath";
+}
+
+} // namespace noveltea::test_paths

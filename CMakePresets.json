@@ -26,6 +26,18 @@
             }
         },
         {
+            "name": "linux-clang-debug",
+            "displayName": "Linux Clang Debug",
+            "description": "Debug build for Linux desktop using Clang 22, LLD, and shared precompiled headers",
+            "inherits": "linux-debug",
+            "binaryDir": "${sourceDir}/build/linux-clang-debug",
+            "cacheVariables": {
+                "VCPKG_INSTALLED_DIR": "${sourceDir}/build/linux-clang-debug/vcpkg_installed",
+                "CMAKE_C_COMPILER": "clang-22",
+                "CMAKE_CXX_COMPILER": "clang++-22"
+            }
+        },
+        {
             "name": "linux-benchmark-debug",
             "displayName": "Linux Graphics Benchmark Debug",
             "description": "Isolated debug configuration for the standalone graphics benchmark",
@@ -410,6 +422,10 @@
             "configurePreset": "linux-debug"
         },
         {
+            "name": "linux-clang-debug",
+            "configurePreset": "linux-clang-debug"
+        },
+        {
             "name": "linux-benchmark-debug",
             "configurePreset": "linux-benchmark-debug"
         },
@@ -516,6 +532,15 @@
         {
             "name": "web-profile",
             "configurePreset": "web-profile"
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "linux-clang-debug",
+            "configurePreset": "linux-clang-debug",
+            "output": {
+                "outputOnFailure": true
+            }
         }
     ]
 }
