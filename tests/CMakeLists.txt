@@ -334,7 +334,20 @@ add_executable(noveltea_script_lua_tests
     script/typed_interaction_execution_tests.cpp
     script/typed_map_execution_tests.cpp
     script/typed_room_execution_tests.cpp
-    script/typed_runtime_session_tests.cpp
+    script/typed_runtime_session_audio_tests.cpp
+    script/typed_runtime_session_cinematic_control_save_tests.cpp
+    script/typed_runtime_session_cinematic_playback_tests.cpp
+    script/typed_runtime_session_command_builder_tests.cpp
+    script/typed_runtime_session_dialogue_choice_tests.cpp
+    script/typed_runtime_session_flow_tests.cpp
+    script/typed_runtime_session_layout_profile_tests.cpp
+    script/typed_runtime_session_lighting_stage_params_tests.cpp
+    script/typed_runtime_session_locale_tests.cpp
+    script/typed_runtime_session_model_tests.cpp
+    script/typed_runtime_session_rollback_lifecycle_tests.cpp
+    script/typed_runtime_session_room_interaction_tests.cpp
+    script/typed_runtime_session_script_api_tests.cpp
+    script/typed_runtime_session_stage_controller_tests.cpp
 )
 target_include_directories(noveltea_script_lua_tests PRIVATE
     "${CMAKE_SOURCE_DIR}/engine/src"

@@ -144,7 +144,7 @@ in an isolated Lua environment and leave nothing behind.
 
 - `tests/core/runtime_presentation_tests.cpp` (`noveltea_presentation_tests`): resolution, projection
 - `tests/core/flow_executor_tests.cpp` (same target): navigation order
-- `tests/script/typed_runtime_session_tests.cpp` (`noveltea_script_lua_tests`): hooks, refresh, loading
+- `tests/script/typed_runtime_session_*_tests.cpp` (`noveltea_script_lua_tests`): hooks, refresh, loading
 - `tests/host/static_focused_render_tests.cpp` (`noveltea_host_tests`): focused preview
 
 Test both failure sides of the commit, a load in the middle of a visit, and one Character shown by cast

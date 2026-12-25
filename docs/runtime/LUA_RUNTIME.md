@@ -76,7 +76,7 @@ Elsewhere:
 4. Bind it in one of the two binding files above. If you add a new table, also remove it in the
    matching `clear_` function there.
 5. Extend `tests/script/script_runtime_tests.cpp`, including a denied profile and a bad argument. Test
-   its game effect in `tests/script/typed_runtime_session_tests.cpp`.
+   its game effect in `tests/script/typed_runtime_session_*_tests.cpp`.
 6. Update `editor/agent-kit/technical/LUA.md` only if authors need a rule the contract cannot express.
 
 For a visual or audio request, also follow the

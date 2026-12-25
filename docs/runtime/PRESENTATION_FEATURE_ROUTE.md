@@ -114,7 +114,7 @@ a script never resumes, check these steps in order.
 ## 5. Tests
 
 - Operation rules: `tests/core/presentation_coordinator_tests.cpp`
-- Session behavior, waits and saves: `tests/script/typed_runtime_session_tests.cpp`
+- Session behavior, waits and saves: `tests/script/typed_runtime_session_*_tests.cpp`
 - Audio and video delivery: `tests/script/runtime_audio_adapter_tests.cpp`
 - Drawing of a new effect: `tests/render/world_transition_tests.cpp`
 - Scene instructions: `tests/script/typed_execution_kernel_tests.cpp`

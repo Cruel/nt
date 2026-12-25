@@ -42,7 +42,7 @@ Steps 1–4 define the field. Steps 5–8 take it to the engine. Skip 5–8 if o
 9. Add the control to `editor/src/renderer/editors/<record>/`.
 10. Test the schema in `editor/src/renderer/test/authoring-<record>.test.ts` (Interactables use
     `authoring-schema-strictness.test.ts` there), native rules in the `*_certify.cpp` file, and running
-    behavior in `tests/script/typed_runtime_session_tests.cpp`.
+    behavior in `tests/script/typed_runtime_session_*_tests.cpp`.
     Change the native golden Projects only when their compiled output changes.
 11. Update the record's page in this folder.
 

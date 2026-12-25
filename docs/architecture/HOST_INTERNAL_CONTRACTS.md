@@ -144,8 +144,8 @@ A refactor may move these tests but must keep what they check.
 | A failed or partial initialization shuts down cleanly | `tests/host/host_characterization_tests.cpp`, `tests/script/script_runtime_tests.cpp` |
 | A failed game creation leaves no UI or presentation binding | `tests/script/compiled_runtime_tests.cpp`, `tests/host/game_host_tests.cpp` |
 | Load, reset, reload and shutdown order, and generations | `tests/host/game_host_tests.cpp` |
-| UI and presentation get the same publication | `tests/script/typed_runtime_session_tests.cpp`, `tests/host/game_host_tests.cpp` |
-| Nested dispatch is rejected and completions arrive later | `tests/script/typed_runtime_session_tests.cpp`, `tests/script/runtime_audio_adapter_tests.cpp`, `tests/core/presentation_coordinator_tests.cpp` |
+| UI and presentation get the same publication | `tests/script/typed_runtime_session_*_tests.cpp`, `tests/host/game_host_tests.cpp` |
+| Nested dispatch is rejected and completions arrive later | `tests/script/typed_runtime_session_*_tests.cpp`, `tests/script/runtime_audio_adapter_tests.cpp`, `tests/core/presentation_coordinator_tests.cpp` |
 | Input order, actions, touch and focus | `tests/host/host_input_router_tests.cpp` |
 | Mounted Layout identity, order and policy | `tests/ui/runtime_layout_manager_tests.cpp`, `tests/host/layout_realizer_tests.cpp` |
 | An RmlUi reload keeps the mounted state | `tests/ui/runtime_ui_lifecycle_integration_tests.cpp` |

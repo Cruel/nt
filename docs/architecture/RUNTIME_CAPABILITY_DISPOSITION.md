@@ -14,19 +14,19 @@ repeated.
 | SCR-01 | Immediate Lua returns a typed value or a diagnostic with traceback. It cannot yield. | `ScriptRuntime` | `script/script_runtime_tests.cpp` |
 | SCR-02 | Yielding Lua suspends one exact frame and invocation. Only the matching handle resumes or cancels it. Coroutines are never saved. | `ScriptRuntime`, `FlowExecutor` | `script/script_runtime_tests.cpp`, `script/typed_execution_kernel_tests.cpp` |
 | SCR-03 | Waits and timers follow session time and are saved as logical records. | `RuntimeExecutor`, `FlowExecutor` | `core/shared_evaluator_tests.cpp`, `core/save_state_tests.cpp` |
-| SCR-04 | Random draws, including `math.random`, use saved deterministic session state. An invalid range does not consume a draw. | `SessionState` | `core/session_state_tests.cpp`, `script/typed_runtime_session_tests.cpp` |
+| SCR-04 | Random draws, including `math.random`, use saved deterministic session state. An invalid range does not consume a draw. | `SessionState` | `core/session_state_tests.cpp`, `script/typed_runtime_session_*_tests.cpp` |
 | SCR-05 | Lua reads typed definition summaries. A missing or wrong-kind ID fails. | `bind_typed_script_host.cpp` | `script/script_runtime_tests.cpp` |
 | SCR-06 | Lua reads and writes Variables (Global Properties) with exact types. Invalid writes change nothing. | `SessionState` | `script/script_runtime_tests.cpp`, `core/session_state_tests.cpp` |
 | SCR-07 | Lua reads, sets and clears identity Properties. | `RuntimeWorld`, `SessionState` | `script/script_runtime_tests.cpp`, `core/session_state_tests.cpp` |
-| SCR-08 | Lua reads and changes Character and Interactable Location. Invalid destinations and containment cycles fail. | `RuntimeWorld` | `script/typed_runtime_session_tests.cpp`, `core/session_state_tests.cpp` |
+| SCR-08 | Lua reads and changes Character and Interactable Location. Invalid destinations and containment cycles fail. | `RuntimeWorld` | `script/typed_runtime_session_*_tests.cpp`, `core/session_state_tests.cpp` |
 | SCR-09 | Lua starts, calls, replaces, returns from and ends Flow, and requests navigation. | `FlowExecutor` | `script/script_runtime_tests.cpp`, `core/flow_executor_tests.cpp` |
-| SCR-10 | Lua drives choices, exits, selection and Interactions with the same meaning as player input. | `RuntimeSession` | `script/typed_runtime_session_tests.cpp` |
+| SCR-10 | Lua drives choices, exits, selection and Interactions with the same meaning as player input. | `RuntimeSession` | `script/typed_runtime_session_*_tests.cpp` |
 | SCR-11 | Lua activates a Map Connection, which queues ordinary navigation. Map view state belongs to the Layout. | `RuntimeCommandGateway` | `script/typed_map_execution_tests.cpp` |
-| SCR-12 | Lua sets reserved Layout slots and mounts custom Layouts with owner, policy and optional fades. | `RuntimeCommandGateway`, `RuntimeLayoutManager` | `script/typed_runtime_session_tests.cpp`, `ui/runtime_layout_manager_tests.cpp` |
-| SCR-13 | Lua pauses, resumes and queries gameplay. Pause is not saved. | `SessionState` | `core/gameplay_pause_tests.cpp`, `script/typed_runtime_session_tests.cpp` |
+| SCR-12 | Lua sets reserved Layout slots and mounts custom Layouts with owner, policy and optional fades. | `RuntimeCommandGateway`, `RuntimeLayoutManager` | `script/typed_runtime_session_*_tests.cpp`, `ui/runtime_layout_manager_tests.cpp` |
+| SCR-13 | Lua pauses, resumes and queries gameplay. Pause is not saved. | `SessionState` | `core/gameplay_pause_tests.cpp`, `script/typed_runtime_session_*_tests.cpp` |
 | SCR-14 | Lua controls desired Music and Ambience separately from one-shot playback. | `RuntimeSession`, `RuntimeAudioAdapter` | `script/runtime_audio_adapter_tests.cpp` |
 | SCR-15 | Lua sends a notification. A failed command is reported. | `RuntimeSession` | `script/script_runtime_tests.cpp` |
-| SCR-16 | Lua appends to or clears the Text Log with validated metadata. | `SessionState` | `script/typed_runtime_session_tests.cpp` |
+| SCR-16 | Lua appends to or clears the Text Log with validated metadata. | `SessionState` | `script/typed_runtime_session_*_tests.cpp` |
 | SCR-17 | Save, load and autosave use typed slots. Failure leaves the live game unchanged. | `RuntimeCheckpointService` | `script/runtime_checkpoint_service_tests.cpp` |
 | SCR-18 | The Bootstrap Module runs before the entrypoint and cannot yield. Failure starts nothing. | `RunningGame` | `script/compiled_runtime_tests.cpp` |
 
@@ -36,7 +36,7 @@ repeated.
 | --- | --- | --- | --- |
 | FLOW-01 | One frame stack with ordered calls, returns, replacement, blockers and faults. | `FlowExecutor` | `core/flow_executor_tests.cpp` |
 | ROOM-01 | Room entry runs its hooks in order and commits once, or fails without a half transition. | `RuntimeExecutor`, `FlowExecutor` | `script/typed_room_execution_tests.cpp` |
-| ROOM-02 | Player, Lua, Map and playback navigation share one path with stable exit IDs. | `RuntimeSession` | `script/typed_runtime_session_tests.cpp` |
+| ROOM-02 | Player, Lua, Map and playback navigation share one path with stable exit IDs. | `RuntimeSession` | `script/typed_runtime_session_*_tests.cpp` |
 | ROOM-03 | Placement, visibility and selection produce a typed Room view. Invalid state is rejected. | `RoomPresentationResolver` | `script/typed_room_execution_tests.cpp` |
 | MAP-01 | A Map shows Room topology and holds no gameplay state. | `RuntimeExecutor` | `script/typed_map_execution_tests.cpp`, `ui/rmlui_custom_components_tests.cpp` |
 | DIA-01 | Dialogue runs blocks, segments, effects, conditions, redirects and choices. | `runtime_executor_dialogue.cpp` | `script/typed_dialogue_execution_tests.cpp` |

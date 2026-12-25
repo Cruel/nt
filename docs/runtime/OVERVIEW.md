@@ -80,7 +80,7 @@ saved. Add a field only for engine behavior.
     `tools/project_authoring/native_compiled_project_save_contract.cpp`.
 11. List new producer or reader files under `save-file` in
     `cmake/schema_version_policy/contracts.tsv`. Do not add defaults for old saves.
-12. Extend `tests/core/save_state_tests.cpp` and `tests/script/typed_runtime_session_tests.cpp`.
+12. Extend `tests/core/save_state_tests.cpp` and `tests/script/typed_runtime_session_*_tests.cpp`.
 
 ### Add a presentation feature
 
@@ -105,7 +105,7 @@ First choose [state or operation](STATE_AND_PLAYBACK.md#presentation-hand-off). 
 3. For authored tests, add it to `editor/src/shared/project-schema/authoring-tests.ts` and
    `tools/editor_tool/native_cli_test_catalog.cpp`.
 4. For player UI, send it from `engine/src/ui/rmlui/runtime_ui_action_gateway.cpp`.
-5. Test in `tests/script/typed_runtime_session_tests.cpp` and
+5. Test in `tests/script/typed_runtime_session_*_tests.cpp` and
    `tests/core/editor_runtime_protocol_tests.cpp`.
 6. Update [preview communication](../editor/preview/ENGINE_PREVIEW_COMMUNICATION.md) and
    [Test](../engine/TEST.md). Say there whether saved tests can record it.

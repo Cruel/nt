@@ -224,7 +224,7 @@ exit instead of adding a duplicate.
   loading, state, execution, and input/output behavior.
 - `tests/core/flow_executor_tests.cpp` covers hook ordering, commit behavior, and failed transitions.
 - `tests/script/typed_room_execution_tests.cpp` and
-  `tests/script/typed_runtime_session_tests.cpp` cover Room views, navigation, and typed inputs.
+  `tests/script/typed_runtime_session_*_tests.cpp` cover Room views, navigation, and typed inputs.
 - `tests/core/session_state_tests.cpp` covers Room state, placements, Trait-backed Property resolution,
   and owner-local overrides.
 - `tests/core/save_state_tests.cpp` covers definition-derived Room-loop reconstruction, desired Camera
