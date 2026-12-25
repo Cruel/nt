@@ -102,6 +102,19 @@ document.
 the user's settings by `editor/src/shared/user-config.ts`. A change waits until the current gesture ends.
 Showing the hit regions is only for the Settings demo and is never saved.
 
+## Viewport inspection
+
+The Stage viewport toolbar provides a selection-scoped **Inspect** menu for editor-local diagnostics under
+`NOVELTEA_ENABLE_EDITOR_VIEWPORT`: final output, solo R/G/B/A, Visual Mask coverage, deformation weights
+(with channel selection), unclipped content and compositing bypass, plus neutral and displaced grid
+wireframes, conservative bounds, Render Surface previews and committed native resource costs.
+
+- `set-stage-viewport-inspection` carries `projectInstanceId`, `recordId`, `revision`, `requestSeq` and
+  `selectionPath` (including nested Composition instances) and returns a `stage-viewport-inspection`
+  snapshot from the committed native presentation (`engine/include/noveltea/stage_viewport_inspection.hpp`).
+- Stale commands are rejected. Diagnostic state is never persisted to Project source, user settings,
+  Undo history, exports or saves, and is excluded from release players.
+
 ## Camera
 
 - Moving around changes only a view of the Stage. It never edits the authored camera, saves anything or enters

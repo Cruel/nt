@@ -72,11 +72,12 @@ function harness(previewMode = 'stage') {
       '\nconst bridge = {\n      ' +
       widget.slice(appliedStart, appliedEnd) +
       '\n    };' +
-      '\nthis.api = { setStageEditConfiguration, rebaseStageEditConfiguration, stagePointerDown, stagePointerMove, stagePointerUp, cancelStageDrag, stageLostPointerCapture, applyStageHostInput, releasedIds: () => [...stageReleasedIds], previewMode: () => previewMode, completeFocusedDocument: (completion, message = {}) => { focusedApplySequence = completion.applySequence; focusedPendingRequests.set(completion.requestId, { message, document: {} }); bridge.focusedDocumentApplied(completion); } };',
+      '\nthis.api = { setStageEditConfiguration, applyStageViewportInspection, rebaseStageEditConfiguration, stagePointerDown, stagePointerMove, stagePointerUp, cancelStageDrag, stageLostPointerCapture, applyStageHostInput, releasedIds: () => [...stageReleasedIds], previewMode: () => previewMode, completeFocusedDocument: (completion, message = {}) => { focusedApplySequence = completion.applySequence; focusedPendingRequests.set(completion.requestId, { message, document: {} }); bridge.focusedDocumentApplied(completion); } };',
     context,
   );
   const api = context.api as {
     setStageEditConfiguration(configuration: unknown): void;
+    applyStageViewportInspection(message: unknown): void;
     rebaseStageEditConfiguration(
       revision: string,
       retiredOverlayIds?: string[],
@@ -1504,6 +1505,121 @@ describe('Stage viewport widget gesture transport', () => {
     api.setStageEditConfiguration(null);
     expect(String(replaceState.mock.calls.at(-1)?.[2])).toContain(
       'previewShortcuts=passive-preview',
+    );
+  });
+
+  it('forwards set-stage-viewport-inspection to native exports, rejects stale results, and clears on null', async () => {
+    const snapshot = {
+      projectInstanceId: 'proj',
+      recordId: 'stage-a',
+      revision: 'rev-1',
+      requestSeq: 1,
+      selectionPath: ['sprite'],
+      mode: 'visual-mask',
+      weightChannel: 'all',
+      selectionResolved: true,
+      hasCompositing: true,
+      hasVisualMask: true,
+      hasDeformation: false,
+      hasDeformationWeights: false,
+      hasGrid: false,
+      gridCols: 0,
+      gridRows: 0,
+      hasLocalGroupBounds: false,
+      isClipped: false,
+      missingContext: false,
+      surfacePoolUsed: 1,
+      surfacePoolCapacity: 32,
+      producerUsed: 1,
+      producerCapacity: 24,
+      viewUsed: 2,
+      viewCapacity: 48,
+      effectWorkingSetBytes: 65536,
+      effectWorkingSetCapacityBytes: 268435456,
+      flattenedGroups: 0,
+      maxFlattenDepth: 0,
+      blurredGroups: 0,
+      liveOutputSurfaces: 1,
+      surfaces: [],
+      diagnostics: [],
+    };
+    const { api, ccall, send } = harness();
+    ccall.mockImplementation((name: string, ...args: unknown[]) => {
+      if (name === 'noveltea_viewport_inspection_set') {
+        const callArgs = args[2] as unknown[];
+        const parsed = JSON.parse(String(callArgs[0])) as { requestSeq: number };
+        return parsed.requestSeq === 1 ? JSON.stringify(snapshot) : '';
+      }
+      return 1;
+    });
+
+    api.applyStageViewportInspection({
+      version: 1,
+      type: 'set-stage-viewport-inspection',
+      requestId: 'insp-1',
+      inspection: {
+        projectInstanceId: 'proj',
+        recordId: 'stage-a',
+        revision: 'rev-1',
+        requestSeq: 1,
+        selectionPath: ['sprite'],
+        mode: 'visual-mask',
+        weightChannel: 'all',
+        showNeutralGrid: true,
+        showDisplacedGrid: false,
+        showConservativeBounds: true,
+        showRenderSurfacePreview: false,
+      },
+    });
+    expect(send).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        type: 'stage-viewport-inspection',
+        requestId: 'insp-1',
+        snapshot: expect.objectContaining({ mode: 'visual-mask', surfacePoolUsed: 1 }),
+      }),
+    );
+    expect(send).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ type: 'command-result', requestId: 'insp-1', ok: true }),
+    );
+
+    // Stale command returns empty string from native decoder -> command-result ok: false.
+    send.mockClear();
+    api.applyStageViewportInspection({
+      version: 1,
+      type: 'set-stage-viewport-inspection',
+      requestId: 'insp-stale',
+      inspection: {
+        projectInstanceId: 'proj',
+        recordId: 'stage-a',
+        revision: 'rev-1',
+        requestSeq: 2,
+        selectionPath: ['sprite'],
+        mode: 'solo-r',
+        weightChannel: 'all',
+        showNeutralGrid: false,
+        showDisplacedGrid: false,
+        showConservativeBounds: false,
+        showRenderSurfacePreview: false,
+      },
+    });
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'command-result', requestId: 'insp-stale', ok: false }),
+    );
+
+    // Clearing inspection invokes native clear and succeeds.
+    send.mockClear();
+    ccall.mockClear();
+    api.applyStageViewportInspection({
+      version: 1,
+      type: 'set-stage-viewport-inspection',
+      requestId: 'insp-clear',
+      inspection: null,
+    });
+    expect(ccall).toHaveBeenCalledWith('noveltea_viewport_inspection_clear', null, [], []);
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'command-result', requestId: 'insp-clear', ok: true }),
     );
   });
 });

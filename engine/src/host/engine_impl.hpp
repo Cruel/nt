@@ -229,6 +229,10 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
 #endif
     };
     std::optional<FocusedStageOverlayRegistration> m_focused_stage_overlay;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    std::optional<core::editor::StageViewportInspectionRequest> m_focused_stage_inspection;
+    std::uint64_t m_focused_stage_inspection_generation = 0;
+#endif
     StageTransitionBackend m_stage_transitions;
     AudioSystem m_audio;
     PresentationSettings m_presentation_settings{};

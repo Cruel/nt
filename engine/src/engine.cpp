@@ -18,6 +18,9 @@
 #include "noveltea/boundary/running_game_loader.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+#include "noveltea/stage_viewport_inspection.hpp"
+#endif
 #include "platform/sdl/sdl_platform.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 
@@ -5365,8 +5368,27 @@ void Engine::Impl::render()
                 std::ranges::any_of(committed_frame->outputs,
                                     [](const auto& output) { return output.world.has_value(); }))
                 input_sample = committed_frame->outputs;
-            auto plan =
-                prepare_stage_outputs(reactive(draw_frame->outputs), revision, allow_disposable);
+            const auto& base_outputs = reactive(draw_frame->outputs);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+            std::optional<std::vector<RealizedStageOutput>> inspected_outputs;
+            if (&stage_backend == &m_focused_stage && focused_stage_edit_active() &&
+                m_focused_stage_inspection &&
+                m_focused_stage_inspection_generation == m_focused_stage.generation() &&
+                m_focused_stage_inspection->mode !=
+                    core::editor::StageViewportInspectionMode::Final &&
+                draw_frame && draw_frame->snapshot) {
+                inspected_outputs = base_outputs;
+                editor_inspection::apply_focused_stage_inspection(
+                    *inspected_outputs, *draw_frame->snapshot, *m_focused_stage_inspection,
+                    m_preview_host.focused_content_owner().composition_adapter);
+            }
+            auto plan = prepare_stage_outputs(inspected_outputs ? *inspected_outputs : base_outputs,
+                                              revision, allow_disposable);
+            if (inspected_outputs)
+                plan.has_direct = false;
+#else
+            auto plan = prepare_stage_outputs(base_outputs, revision, allow_disposable);
+#endif
             // Tooling geometry is disposable and must not replace gameplay input.
             pin_sample(plan, committed_frame->outputs);
             return append_panels(std::move(plan), draw_frame->outputs);
@@ -7154,6 +7176,32 @@ std::optional<Rect> EngineTooling::focused_camera_preview(const Engine& engine)
     const auto& impl = *engine.m_impl;
     return impl.focused_stage_edit_active() ? impl.m_camera_preview : std::nullopt;
 }
+
+bool EngineTooling::set_focused_stage_inspection(
+    Engine& engine, std::uint64_t generation,
+    std::optional<core::editor::StageViewportInspectionRequest> request)
+{
+    const auto view = focused_stage_view(engine);
+    if (!view || view->generation != generation)
+        return false;
+    if (request) {
+        if (request->project_instance_id != view->project_instance_id ||
+            request->record_id != view->record_id || request->revision != view->revision)
+            return false;
+        engine.m_impl->m_focused_stage_inspection = std::move(request);
+        engine.m_impl->m_focused_stage_inspection_generation = generation;
+    } else {
+        engine.m_impl->m_focused_stage_inspection.reset();
+        engine.m_impl->m_focused_stage_inspection_generation = 0;
+    }
+    return true;
+}
+
+void EngineTooling::clear_focused_stage_inspection(Engine& engine) noexcept
+{
+    engine.m_impl->m_focused_stage_inspection.reset();
+    engine.m_impl->m_focused_stage_inspection_generation = 0;
+}
 #endif
 
 void EngineTooling::clear_focused_stage_overlay(Engine& engine) noexcept
@@ -7161,6 +7209,8 @@ void EngineTooling::clear_focused_stage_overlay(Engine& engine) noexcept
     auto& impl = *engine.m_impl;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     const bool was_edit = impl.m_focused_stage_overlay.has_value();
+    impl.m_focused_stage_inspection.reset();
+    impl.m_focused_stage_inspection_generation = 0;
 #endif
     impl.m_focused_stage_overlay.reset();
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

@@ -32,6 +32,7 @@ struct StageTransformDeltaRequest;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 struct StageTransientPatchRequest;
 struct StageTransientClearRequest;
+struct StageViewportInspectionRequest;
 #endif
 struct FocusedPreviewSampleTimeRequest;
 struct FocusedControllerRequest;
@@ -245,6 +246,10 @@ public:
         Size authored;
     };
     static std::optional<CameraPreviewMetrics> focused_camera_preview_metrics(const Engine& engine);
+    [[nodiscard]] static bool set_focused_stage_inspection(
+        Engine& engine, std::uint64_t generation,
+        std::optional<core::editor::StageViewportInspectionRequest> request);
+    static void clear_focused_stage_inspection(Engine& engine) noexcept;
 #endif
     [[nodiscard]] static const RealizedStageFrame*
     focused_stage_sampled_frame(const Engine& engine);

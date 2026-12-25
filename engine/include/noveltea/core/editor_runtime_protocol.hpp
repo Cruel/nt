@@ -238,6 +238,98 @@ decode_patched_stage_preview_document(std::string_view base_stage_data_json,
 [[nodiscard]] std::string update_stage_json_direct_transforms(std::string_view base_stage_data_json,
                                                               const StageTransformDelta& delta,
                                                               bool composition_adapter = false);
+
+enum class StageViewportInspectionMode : std::uint8_t {
+    Final,
+    SoloR,
+    SoloG,
+    SoloB,
+    SoloA,
+    VisualMask,
+    DeformationWeights,
+    Unclipped,
+    CompositingBypass,
+};
+
+enum class StageViewportWeightChannel : std::uint8_t {
+    All,
+    R,
+    G,
+    B,
+    A,
+};
+
+struct StageViewportInspectionRequest {
+    std::string project_instance_id;
+    std::string record_id;
+    std::string revision;
+    std::uint64_t request_seq = 0;
+    std::vector<std::string> selection_path;
+    StageViewportInspectionMode mode = StageViewportInspectionMode::Final;
+    StageViewportWeightChannel weight_channel = StageViewportWeightChannel::All;
+    bool show_neutral_grid = false;
+    bool show_displaced_grid = false;
+    bool show_conservative_bounds = false;
+    bool show_render_surface_preview = false;
+
+    bool operator==(const StageViewportInspectionRequest&) const = default;
+};
+
+struct StageViewportInspectionSurfaceEntry {
+    std::string kind;
+    std::string label;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint64_t bytes = 0;
+    std::uint16_t filter_views = 0;
+    bool depth = false;
+
+    bool operator==(const StageViewportInspectionSurfaceEntry&) const = default;
+};
+
+struct StageViewportInspectionSnapshot {
+    std::string project_instance_id;
+    std::string record_id;
+    std::string revision;
+    std::uint64_t request_seq = 0;
+    std::vector<std::string> selection_path;
+    StageViewportInspectionMode mode = StageViewportInspectionMode::Final;
+    StageViewportWeightChannel weight_channel = StageViewportWeightChannel::All;
+    bool selection_resolved = false;
+    bool has_compositing = false;
+    bool has_visual_mask = false;
+    bool has_deformation = false;
+    bool has_deformation_weights = false;
+    bool has_grid = false;
+    std::uint16_t grid_cols = 0;
+    std::uint16_t grid_rows = 0;
+    bool has_local_group_bounds = false;
+    bool is_clipped = false;
+    bool missing_context = false;
+    std::uint16_t surface_pool_used = 0;
+    std::uint16_t surface_pool_capacity = 32;
+    std::uint16_t producer_used = 0;
+    std::uint16_t producer_capacity = 24;
+    std::uint16_t view_used = 0;
+    std::uint16_t view_capacity = 48;
+    std::uint64_t effect_working_set_bytes = 0;
+    std::uint64_t effect_working_set_capacity_bytes = 256ull * 1024 * 1024;
+    std::uint16_t flattened_groups = 0;
+    std::uint16_t max_flatten_depth = 0;
+    std::uint16_t blurred_groups = 0;
+    std::uint16_t live_output_surfaces = 0;
+    std::vector<StageViewportInspectionSurfaceEntry> surfaces;
+    std::vector<std::string> diagnostics;
+
+    bool operator==(const StageViewportInspectionSnapshot&) const = default;
+};
+
+[[nodiscard]] Result<StageViewportInspectionRequest, Diagnostics>
+decode_stage_viewport_inspection_request_text(std::string_view request_text,
+                                              const FocusedEditorDocumentLimits& limits = {});
+
+[[nodiscard]] std::string
+encode_stage_viewport_inspection_snapshot_text(const StageViewportInspectionSnapshot& snapshot);
 #endif
 
 // Host focused preparation uses the same typed Asset/Layout resource codec

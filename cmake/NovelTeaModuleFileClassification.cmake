@@ -373,6 +373,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/text/text_style.hpp
     engine/include/noveltea/world_presentation.hpp
     engine/include/noveltea/stage_presentation.hpp
+    engine/include/noveltea/stage_viewport_inspection.hpp
     engine/include/noveltea/stage_input.hpp
     engine/include/noveltea/stage_transition.hpp
     engine/include/noveltea/world_transition.hpp

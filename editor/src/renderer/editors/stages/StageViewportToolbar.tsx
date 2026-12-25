@@ -5,6 +5,7 @@ import {
   Focus,
   Grid3X3,
   HelpCircle,
+  Layers,
   Magnet,
   Maximize,
   MousePointer2,
@@ -20,9 +21,15 @@ import { useCommandHotkeyLabels } from '@/hotkeys/use-command-hotkey-label';
 import type { ViewportHotkeyId } from '../../../shared/editor-hotkeys';
 import { ScrubNumberField } from './inspector/ScrubNumberField';
 import {
+  defaultStageViewportInspectionOptions,
+  isStageViewportInspectionActive,
   isStageViewportSnapConfig,
   type StageViewportEditConfig,
+  type StageViewportInspectionMode,
+  type StageViewportInspectionOptions,
+  type StageViewportInspectionSnapshot,
   type StageViewportSnapConfig,
+  type StageViewportWeightChannel,
 } from '../../../shared/preview-protocol';
 
 type ViewportTool = NonNullable<StageViewportEditConfig['tool']>;
@@ -54,6 +61,38 @@ const iconButtonClass =
 
 const selectClass =
   'h-7 rounded border border-input bg-background px-1.5 text-xs text-foreground disabled:opacity-50';
+
+const INSPECTION_MODES: ReadonlyArray<{
+  value: StageViewportInspectionMode;
+  label: string;
+}> = [
+  { value: 'final', label: 'Final output' },
+  { value: 'solo-r', label: 'Solo R' },
+  { value: 'solo-g', label: 'Solo G' },
+  { value: 'solo-b', label: 'Solo B' },
+  { value: 'solo-a', label: 'Solo A' },
+  { value: 'visual-mask', label: 'Visual Mask coverage' },
+  { value: 'deformation-weights', label: 'Deformation weights' },
+  { value: 'unclipped', label: 'Unclipped content' },
+  { value: 'compositing-bypass', label: 'Compositing bypass' },
+];
+
+const WEIGHT_CHANNELS: ReadonlyArray<{
+  value: StageViewportWeightChannel;
+  label: string;
+}> = [
+  { value: 'all', label: 'All' },
+  { value: 'r', label: 'R' },
+  { value: 'g', label: 'G' },
+  { value: 'b', label: 'B' },
+  { value: 'a', label: 'A' },
+];
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${bytes} B`;
+}
 
 function ToolbarDivider() {
   return <div aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border" />;
@@ -89,6 +128,10 @@ export function StageViewportToolbar({
   onChangeSnap,
   onFrame,
   onResetView,
+  inspection = defaultStageViewportInspectionOptions(),
+  inspectionSnapshot = null,
+  onChangeInspection,
+  onResetInspection,
 }: {
   edit: boolean;
   onTogglePreview: () => void;
@@ -119,6 +162,10 @@ export function StageViewportToolbar({
   onChangeSnap: (next: StageViewportSnapConfig) => void;
   onFrame: () => void;
   onResetView: () => void;
+  inspection?: StageViewportInspectionOptions;
+  inspectionSnapshot?: StageViewportInspectionSnapshot | null;
+  onChangeInspection?: (next: StageViewportInspectionOptions) => void;
+  onResetInspection?: () => void;
 }) {
   const { t } = useTranslation('workspace');
   const formatCommandHotkey = useCommandHotkeyLabels();
@@ -362,6 +409,225 @@ export function StageViewportToolbar({
               <Maximize className="size-3.5" />
             </button>
           </div>
+
+          {onChangeInspection && (
+            <>
+              <ToolbarDivider />
+              <Popover>
+                <PopoverTrigger
+                  aria-label="Viewport inspection"
+                  title="Viewport inspection (selection-scoped diagnostics)"
+                  aria-pressed={isStageViewportInspectionActive(inspection)}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                >
+                  <Layers className="size-3.5" />
+                  <span>Inspect</span>
+                  {isStageViewportInspectionActive(inspection) && (
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 rounded-full bg-amber-500"
+                    />
+                  )}
+                  <ChevronDown className="size-3" />
+                </PopoverTrigger>
+                <PopoverContent
+                  side="bottom"
+                  align="start"
+                  className="w-80 space-y-3 p-3 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-foreground">Viewport Inspection</span>
+                    {isStageViewportInspectionActive(inspection) && onResetInspection && (
+                      <button
+                        type="button"
+                        className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                        onClick={onResetInspection}
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-muted-foreground">
+                      Selection View Mode
+                    </div>
+                    <div
+                      className="grid grid-cols-2 gap-1"
+                      role="radiogroup"
+                      aria-label="Selection inspection view mode"
+                    >
+                      {INSPECTION_MODES.map((entry) => (
+                        <button
+                          key={entry.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={inspection.mode === entry.value}
+                          onClick={() =>
+                            onChangeInspection({ ...inspection, mode: entry.value })
+                          }
+                          className={`rounded border px-2 py-1 text-left text-[11px] transition-colors ${
+                            inspection.mode === entry.value
+                              ? 'border-accent bg-accent text-accent-foreground'
+                              : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
+                          }`}
+                        >
+                          {entry.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {inspection.mode === 'deformation-weights' && (
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-medium text-muted-foreground">
+                        Weight Channel
+                      </div>
+                      <div
+                        className="flex items-center gap-1"
+                        role="radiogroup"
+                        aria-label="Deformation weight channel"
+                      >
+                        {WEIGHT_CHANNELS.map((channel) => (
+                          <button
+                            key={channel.value}
+                            type="button"
+                            role="radio"
+                            aria-checked={inspection.weightChannel === channel.value}
+                            onClick={() =>
+                              onChangeInspection({
+                                ...inspection,
+                                weightChannel: channel.value,
+                              })
+                            }
+                            className={`flex-1 rounded border px-1.5 py-0.5 text-center text-[11px] ${
+                              inspection.weightChannel === channel.value
+                                ? 'border-accent bg-accent text-accent-foreground'
+                                : 'border-border bg-background text-muted-foreground hover:bg-muted'
+                            }`}
+                          >
+                            {channel.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5 border-t pt-2">
+                    <div className="text-[11px] font-medium text-muted-foreground">
+                      Diagnostic Overlays
+                    </div>
+                    {(
+                      [
+                        ['showNeutralGrid', 'Neutral grid wireframe'],
+                        ['showDisplacedGrid', 'Displaced grid wireframe'],
+                        ['showConservativeBounds', 'Conservative bounds'],
+                        ['showRenderSurfacePreview', 'Render Surface previews'],
+                      ] as const
+                    ).map(([field, label]) => (
+                      <label
+                        key={field}
+                        className="flex cursor-pointer items-center gap-2 text-[11px] text-foreground"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={inspection[field]}
+                          onChange={(event) =>
+                            onChangeInspection({
+                              ...inspection,
+                              [field]: event.currentTarget.checked,
+                            })
+                          }
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+
+                  {inspectionSnapshot && (
+                    <div className="space-y-1.5 border-t pt-2">
+                      <div className="text-[11px] font-medium text-muted-foreground">
+                        Native Resource Costs
+                      </div>
+                      <dl className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px]">
+                        <dt className="text-muted-foreground">Surface pool</dt>
+                        <dd className="text-right font-mono">
+                          {inspectionSnapshot.surfacePoolUsed} /{' '}
+                          {inspectionSnapshot.surfacePoolCapacity}
+                        </dd>
+                        <dt className="text-muted-foreground">Producers</dt>
+                        <dd className="text-right font-mono">
+                          {inspectionSnapshot.producerUsed} /{' '}
+                          {inspectionSnapshot.producerCapacity}
+                        </dd>
+                        <dt className="text-muted-foreground">Producer views</dt>
+                        <dd className="text-right font-mono">
+                          {inspectionSnapshot.viewUsed} / {inspectionSnapshot.viewCapacity}
+                        </dd>
+                        <dt className="text-muted-foreground">Effect memory</dt>
+                        <dd className="text-right font-mono">
+                          {formatBytes(inspectionSnapshot.effectWorkingSetBytes)} /{' '}
+                          {formatBytes(inspectionSnapshot.effectWorkingSetCapacityBytes)}
+                        </dd>
+                        <dt className="text-muted-foreground">Flattened / Blurred</dt>
+                        <dd className="text-right font-mono">
+                          {inspectionSnapshot.flattenedGroups} (d
+                          {inspectionSnapshot.maxFlattenDepth}) /{' '}
+                          {inspectionSnapshot.blurredGroups}
+                        </dd>
+                        {inspectionSnapshot.hasGrid && (
+                          <>
+                            <dt className="text-muted-foreground">Selected grid</dt>
+                            <dd className="text-right font-mono">
+                              {inspectionSnapshot.gridCols}×{inspectionSnapshot.gridRows}
+                            </dd>
+                          </>
+                        )}
+                      </dl>
+
+                      {inspectionSnapshot.surfaces.length > 0 && (
+                        <div className="space-y-0.5 pt-1">
+                          <div className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                            Committed Surfaces
+                          </div>
+                          <ul className="max-h-24 space-y-0.5 overflow-y-auto font-mono text-[10px] text-muted-foreground">
+                            {inspectionSnapshot.surfaces.map((surface, index) => (
+                              <li
+                                key={`${surface.kind}-${surface.label}-${index}`}
+                                className="flex items-center justify-between gap-2"
+                              >
+                                <span className="truncate">
+                                  [{surface.kind}] {surface.label}
+                                </span>
+                                <span className="shrink-0">
+                                  {surface.width}×{surface.height} ({formatBytes(surface.bytes)})
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {inspectionSnapshot.diagnostics.length > 0 && (
+                        <div
+                          role="status"
+                          className={`rounded border p-1.5 text-[11px] ${
+                            inspectionSnapshot.missingContext
+                              ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                              : 'border-border bg-muted/40 text-muted-foreground'
+                          }`}
+                        >
+                          {inspectionSnapshot.diagnostics.map((message, index) => (
+                            <div key={index}>{message}</div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </PopoverContent>
+              </Popover>
+            </>
+          )}
         </>
       )}
 

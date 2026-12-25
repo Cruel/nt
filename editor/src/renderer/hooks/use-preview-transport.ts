@@ -19,6 +19,8 @@ import {
   type FocusedControllerInputs,
   type FocusedControllerState,
   type StageViewportEditConfig,
+  type StageViewportInspectionConfig,
+  type StageViewportInspectionSnapshot,
   type WorldViewportStyle,
   type StageViewportInput,
   type PreviewToEditorMessage,
@@ -49,12 +51,20 @@ interface PendingRequest {
   resolve: (value?: unknown) => void;
   reject: (error: Error) => void;
   timeout: number;
-  expectedPayload?: 'asset-profiler' | 'debug-report' | 'focused-document';
+  expectedPayload?:
+    | 'asset-profiler'
+    | 'debug-report'
+    | 'focused-document'
+    | 'stage-viewport-inspection';
   hasRetiredOverlayIds?: boolean;
   player?:
     | { kind: 'handle'; leaseId: string; transportGeneration: number }
     | { kind: 'operation'; handle: PreviewPlayerHandle; operation: PreviewPlayerOperation['type'] };
-  payload?: AssetProfilerWirePayload | DevtoolsDebugReport | AppliedPreviewDocumentResult;
+  payload?:
+    | AssetProfilerWirePayload
+    | DevtoolsDebugReport
+    | AppliedPreviewDocumentResult
+    | StageViewportInspectionSnapshot;
 }
 
 const FOCUSED_PREVIEW_COMMAND_TIMEOUT_MS = 30_000;
@@ -130,6 +140,18 @@ export function usePreviewTransport({
       cameraPreferenceListeners.current.add(listener);
       return () => {
         cameraPreferenceListeners.current.delete(listener);
+      };
+    },
+    [],
+  );
+  const inspectionListeners = useRef(
+    new Set<(snapshot: StageViewportInspectionSnapshot) => void>(),
+  );
+  const subscribeStageViewportInspection = useCallback(
+    (listener: (snapshot: StageViewportInspectionSnapshot) => void) => {
+      inspectionListeners.current.add(listener);
+      return () => {
+        inspectionListeners.current.delete(listener);
       };
     },
     [],
@@ -274,6 +296,13 @@ export function usePreviewTransport({
             }
           }
           onErrorRef.current('Preview sent an unsupported protocol message.');
+          return;
+        }
+        if (message.type === 'stage-viewport-inspection') {
+          const pending = pendingRef.current.get(message.requestId);
+          if (pending?.expectedPayload === 'stage-viewport-inspection' && !pending.payload)
+            pending.payload = message.snapshot;
+          for (const listener of inspectionListeners.current) listener(message.snapshot);
           return;
         }
         if (message.type === 'stage-camera-preview-preferences') {
@@ -889,6 +918,16 @@ export function usePreviewTransport({
         }
       },
       subscribeStageCameraPreviewPreferences,
+      subscribeStageViewportInspection,
+      setStageViewportInspection: (
+        inspection: StageViewportInspectionConfig | null,
+      ): Promise<StageViewportInspectionSnapshot | null> =>
+        inspection === null
+          ? send({ type: 'set-stage-viewport-inspection', inspection: null }).then(() => null)
+          : (send(
+              { type: 'set-stage-viewport-inspection', inspection },
+              { expectedPayload: 'stage-viewport-inspection' },
+            ) as Promise<StageViewportInspectionSnapshot>),
       setStageCameraPreview: (preferences: CameraPreviewPlacement | null) =>
         send({ type: 'set-stage-camera-preview', preferences }),
       resetStageWorkspaceCamera: () => send({ type: 'reset-stage-workspace-camera' }),
@@ -932,6 +971,7 @@ export function usePreviewTransport({
       subscribeFocusedControllerState,
       sendStageInput,
       subscribeStageCameraPreviewPreferences,
+      subscribeStageViewportInspection,
       measureProjectViewport,
     ],
   );

@@ -1,4 +1,5 @@
 #include "viewport_edit_overlay.hpp"
+#include "noveltea/stage_viewport_inspection.hpp"
 #include "viewport_zoom_motion.hpp"
 #include "viewport_camera_preview.hpp"
 
@@ -3491,4 +3492,260 @@ TEST_CASE("3D navigation switches orthographic workspace cameras to framing-matc
     CHECK(view.world[12] == Approx(0.0f).margin(1e-4f));
     CHECK(view.world[13] == Approx(0.85f).margin(1e-4f));
     CHECK(view.world[14] == Approx(expected_distance).margin(1e-3f));
+}
+
+TEST_CASE("Viewport inspection transforms, wireframes, conservative bounds, and surface costs "
+          "stay editor-local and respect nested Compositions",
+          "[viewport-edit][viewport-inspection]")
+{
+    using namespace noveltea::core;
+    using namespace noveltea::core::editor;
+    using namespace noveltea::editor_inspection;
+
+    // Build a Stage with a direct sprite, a flattened Canvas group, and a nested Composition.
+    StageNode rig_child{.id = id<StageNodeId>("hair")};
+    rig_child.canvas_bounds = Rect{0, 0, 100, 80};
+    rig_child.grid_mesh = GridMesh{4, 2};
+    rig_child.attachments.emplace_back(Visual{
+        .bounds = {0, 0, 100, 80},
+        .surface = StageSurfaceSource{.surface = id<RenderSurfaceId>("sibling-feed"),
+                                      .mount = id<StageMountSlotId>("sibling")},
+    });
+    rig_child.attachments.emplace_back(Compositing{
+        .blend_mode = stage_node_registry::BlendMode::multiply,
+        .clip = Rect{10, 10, 80, 60},
+        .mask = VisualMask{.source = StageSurfaceSource{.surface = id<RenderSurfaceId>("mask-feed"),
+                                                        .mount = id<StageMountSlotId>("sibling")}},
+    });
+    rig_child.attachments.emplace_back(Deformation{
+        .behavior = SwayDeformation{.direction = {1, 0}, .amplitude = 12},
+        .influence = DeformationInfluence{.image = id<AssetId>("weights-img")},
+    });
+
+    const auto comp_id = id<CompositionId>("char-rig");
+    StageNode rig_instance{.id = id<StageNodeId>("rig")};
+    rig_instance.composition = comp_id;
+
+    StageNode other_node{.id = id<StageNodeId>("backdrop")};
+    other_node.attachments.emplace_back(
+        Visual{.color = Color{0.2f, 0.3f, 0.4f, 1.0f}, .bounds = {0, 0, 200, 200}});
+
+    StageNode camera{.id = id<StageNodeId>("cam")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{960, 540}, 1, 100}});
+
+    const auto stage_id = id<StageId>("main");
+    const auto sibling_stage_id = id<StageId>("sibling-stage");
+    StageNode sibling_cam{.id = id<StageNodeId>("sib-cam")};
+    sibling_cam.attachments.emplace_back(Camera{Canvas2D{{256, 256}, 1, 100}});
+    SpatialDefinitions source;
+    source.compositions.emplace(comp_id, Composition{comp_id, {rig_child}});
+    source.stages.emplace(sibling_stage_id,
+                          Stage{sibling_stage_id,
+                                StageSpace::Canvas2D,
+                                {sibling_cam},
+                                {{{{}, {sibling_cam.id}},
+                                  SurfaceOutput{.surface = id<RenderSurfaceId>("sibling-feed")}},
+                                 {{{}, {sibling_cam.id}},
+                                  SurfaceOutput{.surface = id<RenderSurfaceId>("mask-feed")}}}});
+    source.stages.emplace(stage_id, Stage{stage_id,
+                                          StageSpace::Canvas2D,
+                                          {camera, rig_instance, other_node},
+                                          {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           stage_id};
+    const StageMount sibling_mount{
+        {ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+         id<StageMountSlotId>("sibling")},
+        sibling_stage_id};
+    const auto recomposed = occurrences.recompose(source, {sibling_mount, mount});
+    INFO((recomposed ? std::string{} : recomposed.error().front().message));
+    REQUIRE(recomposed);
+    auto snapshot_ptr = std::make_shared<StageSnapshot>(occurrences.snapshot());
+
+    const auto hair_addr = resolve_inspection_address(
+        std::array<std::string, 3>{"rig", "composition:", "hair"}, false);
+    REQUIRE(hair_addr.has_value());
+    const auto* hair_node = find_mounted_node(*snapshot_ptr, *hair_addr);
+    REQUIRE(hair_node != nullptr);
+
+    const auto backdrop_addr =
+        resolve_inspection_address(std::array<std::string, 1>{"backdrop"}, false);
+    REQUIRE(backdrop_addr.has_value());
+    const auto* backdrop_node = find_mounted_node(*snapshot_ptr, *backdrop_addr);
+    REQUIRE(backdrop_node != nullptr);
+
+    // Construct a committed RealizedStageFrame with sprites, a flattened blurred group,
+    // and a live Render Surface lease.
+    noveltea::RealizedStageFrame frame;
+    frame.snapshot = snapshot_ptr;
+    frame.viewport = {960, 540};
+
+    const auto& cam_node = snapshot_ptr->stages.front().nodes.front();
+    noveltea::RealizedStageOutput output{.geometry = CanvasStageOutputFrame{
+                                             .stage = mount.key,
+                                             .camera = cam_node.occurrence,
+                                             .viewport = {0, 0, 960, 540},
+                                         }};
+
+    noveltea::QuadCommand hair_cmd;
+    hair_cmd.rect = {100, 50, 100, 80};
+    hair_cmd.color = {1, 0.5f, 0.25f, 0.8f};
+    hair_cmd.texture = noveltea::Texture{7};
+    hair_cmd.blend_mode = stage_node_registry::BlendMode::multiply;
+    hair_cmd.clip = Rect{110, 60, 80, 60};
+    hair_cmd.grid = noveltea::GridSize{4, 2};
+    hair_cmd.visual_mask = noveltea::VisualMaskDraw{.texture = noveltea::Texture{9}};
+    hair_cmd.deformation = noveltea::DeformationDraw{
+        .weighted = true,
+        .weights = noveltea::Texture{11},
+        .channel = stage_node_registry::InfluenceChannel::g,
+        .offset = {0.2f, 0.0f},
+        .reach = {0.25f, 0.1f},
+        .lever = {0.0f, 1.0f, 0.0f},
+    };
+
+    noveltea::QuadCommand backdrop_cmd;
+    backdrop_cmd.rect = {0, 0, 200, 200};
+    backdrop_cmd.color = {0.2f, 0.3f, 0.4f, 1.0f};
+    backdrop_cmd.clip = Rect{0, 0, 200, 200};
+
+    output.batch.draw(hair_cmd);
+    output.batch.draw(backdrop_cmd);
+    output.geometry.sprites.push_back(CanvasSpriteDraw{.node = hair_node->occurrence});
+    output.geometry.sprites.push_back(CanvasSpriteDraw{.node = backdrop_node->occurrence});
+
+    auto group_lease = std::make_shared<const noveltea::RetainedRenderSurface>(
+        noveltea::RetainedRenderSurface{.surface = {1, 10}, .extent = {256, 128}});
+    noveltea::RealizedStageOutput::Group group{
+        .node = hair_node->occurrence,
+        .parent = std::nullopt,
+        .placement = {},
+        .surface = group_lease,
+        .composite = hair_cmd,
+        .material = {},
+        .texture_leases = {},
+        .blur_radius = 6.0f,
+        .blur_range = {.minimum = 0.0f, .maximum = 6.0f},
+    };
+    group.composite.surface_source = group_lease->surface;
+    output.groups.push_back(group);
+
+    frame.outputs.push_back(output);
+
+    // 1. Resource cost & missing-context snapshot on nested Composition occurrence.
+    StageViewportInspectionRequest req;
+    req.project_instance_id = "proj-1";
+    req.record_id = "main";
+    req.revision = "rev-1";
+    req.request_seq = 1;
+    req.selection_path = {"rig", "composition:", "hair"};
+    req.mode = StageViewportInspectionMode::VisualMask;
+    req.show_neutral_grid = true;
+    req.show_displaced_grid = true;
+    req.show_conservative_bounds = true;
+    req.show_render_surface_preview = true;
+
+    const auto snap = build_stage_viewport_inspection_snapshot(frame, req, false);
+    CHECK(snap.selection_resolved);
+    CHECK(snap.has_compositing);
+    CHECK(snap.has_visual_mask);
+    CHECK(snap.has_deformation);
+    CHECK(snap.has_deformation_weights);
+    CHECK(snap.has_grid);
+    CHECK(snap.grid_cols == 4);
+    CHECK(snap.grid_rows == 2);
+    CHECK(snap.has_local_group_bounds);
+    CHECK(snap.is_clipped);
+    CHECK(snap.missing_context);
+    CHECK(snap.surface_pool_used == 1);
+    CHECK(snap.producer_used == 1);
+    CHECK(snap.view_used == 4); // 2 base + 2 blur filter views
+    CHECK(snap.flattened_groups == 1);
+    CHECK(snap.max_flatten_depth == 1);
+    CHECK(snap.blurred_groups == 1);
+    CHECK(snap.effect_working_set_bytes == 256u * 128u * 4u * 3u); // group + 2 blur intermediates
+    REQUIRE(snap.surfaces.size() == 1);
+    CHECK(snap.surfaces.front().kind == "group");
+    CHECK_FALSE(snap.diagnostics.empty());
+
+    // 2. Solo R transforms selected occurrence only; committed frame remains untouched.
+    {
+        auto copy = frame.outputs;
+        auto solo_req = req;
+        solo_req.mode = StageViewportInspectionMode::SoloR;
+        apply_focused_stage_inspection(copy, *snapshot_ptr, solo_req, false);
+        REQUIRE(copy[0].batch.commands().size() == 2);
+        CHECK(copy[0].batch.commands()[0].color_matrix.has_value());
+        CHECK((*copy[0].batch.commands()[0].color_matrix)[0] == Approx(1.0f));
+        CHECK((*copy[0].batch.commands()[0].color_matrix)[19] == Approx(1.0f));
+        CHECK_FALSE(copy[0].batch.commands()[1].color_matrix.has_value());
+        CHECK_FALSE(frame.outputs[0].batch.commands()[0].color_matrix.has_value());
+    }
+
+    // 3. Visual Mask coverage inserts dark backing + white masked draw for selected occurrence.
+    {
+        auto copy = frame.outputs;
+        apply_focused_stage_inspection(copy, *snapshot_ptr, req, false);
+        REQUIRE(copy[0].batch.commands().size() == 3);
+        CHECK_FALSE(copy[0].batch.commands()[0].visual_mask.has_value());
+        CHECK(copy[0].batch.commands()[1].visual_mask.has_value());
+        CHECK(copy[0].batch.commands()[1].color.r == Approx(1.0f));
+        CHECK(copy[0].groups[0].blur_radius == Approx(0.0f));
+    }
+
+    // 4. Deformation weights binds weight texture with channel matrix.
+    {
+        auto copy = frame.outputs;
+        auto weights_req = req;
+        weights_req.mode = StageViewportInspectionMode::DeformationWeights;
+        weights_req.weight_channel = StageViewportWeightChannel::G;
+        apply_focused_stage_inspection(copy, *snapshot_ptr, weights_req, false);
+        CHECK(copy[0].batch.commands()[0].texture.handle == 11);
+        REQUIRE(copy[0].batch.commands()[0].color_matrix.has_value());
+        CHECK((*copy[0].batch.commands()[0].color_matrix)[1] == Approx(1.0f));
+    }
+
+    // 5. Unclipped clears clip on selected occurrence while preserving unrelated node clip.
+    {
+        auto copy = frame.outputs;
+        auto unclip_req = req;
+        unclip_req.mode = StageViewportInspectionMode::Unclipped;
+        apply_focused_stage_inspection(copy, *snapshot_ptr, unclip_req, false);
+        CHECK_FALSE(copy[0].batch.commands()[0].clip.has_value());
+        CHECK(copy[0].batch.commands()[1].clip.has_value());
+        CHECK_FALSE(copy[0].groups[0].composite.clip.has_value());
+    }
+
+    // 6. Compositing bypass resets blend, mask, matrix, and group blur locally.
+    {
+        auto copy = frame.outputs;
+        auto bypass_req = req;
+        bypass_req.mode = StageViewportInspectionMode::CompositingBypass;
+        apply_focused_stage_inspection(copy, *snapshot_ptr, bypass_req, false);
+        CHECK(copy[0].batch.commands()[0].blend_mode == stage_node_registry::default_blend_mode);
+        CHECK_FALSE(copy[0].batch.commands()[0].visual_mask.has_value());
+        CHECK_FALSE(copy[0].batch.commands()[0].color_matrix.has_value());
+        CHECK(copy[0].groups[0].blur_radius == Approx(0.0f));
+    }
+
+    // 7. Conservative bounds expands by deformation reach + blur radius.
+    const Rect conservative = compute_canvas_conservative_bounds(hair_cmd, 6.0f);
+    CHECK(conservative.x == Approx(100.0f - 25.0f - 6.0f));
+    CHECK(conservative.y == Approx(50.0f - 8.0f - 6.0f));
+    CHECK(conservative.width == Approx(100.0f + 2.0f * (25.0f + 6.0f)));
+    CHECK(conservative.height == Approx(80.0f + 2.0f * (8.0f + 6.0f)));
+
+    // 8. Overlays emit neutral grid, displaced grid, conservative bounds, and surface preview quad.
+    noveltea::QuadBatch overlay_batch;
+    append_inspection_canvas_overlays(overlay_batch, frame, req, false, 1.5f);
+    // 4x2 grid has (4+1)*2 + (2+1)*4 = 22 segments each for neutral + displaced = 44,
+    // plus 4 bounds edges + 1 preview backdrop + 1 surface_source preview + 4 preview border = 54.
+    CHECK(overlay_batch.commands().size() == 54);
+    const auto preview_count =
+        std::ranges::count_if(overlay_batch.commands(), [&](const auto& cmd) {
+            return cmd.surface_source == group_lease->surface;
+        });
+    CHECK(preview_count == 1);
 }

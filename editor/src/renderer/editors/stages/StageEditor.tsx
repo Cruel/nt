@@ -62,6 +62,9 @@ import {
   effectiveViewportShortcutBindings,
   type StageViewportEditConfig,
   type ViewportBounds,
+  defaultStageViewportInspectionOptions,
+  type StageViewportInspectionOptions,
+  type StageViewportInspectionSnapshot,
   type ViewportTransform,
 } from '../../../shared/preview-protocol';
 import { usePreferencesStore } from '@/stores/preferences-store';
@@ -318,8 +321,16 @@ export function StageEditor({
   const [playAllStartedAtMs, setPlayAllStartedAtMs] = useState<number | null>(null);
   const playAllVideos = playAllStartedAtMs !== null;
   const [videoPreviewPositions, setVideoPreviewPositions] = useState<Record<string, number>>({});
+  const [inspection, setInspection] = useState<StageViewportInspectionOptions>(() =>
+    defaultStageViewportInspectionOptions(),
+  );
+  const [inspectionSnapshot, setInspectionSnapshot] =
+    useState<StageViewportInspectionSnapshot | null>(null);
+  const inspectionSeqRef = useRef(0);
   useEffect(() => {
     setPlayAllStartedAtMs(null);
+    setInspection(defaultStageViewportInspectionOptions());
+    setInspectionSnapshot(null);
   }, [edit, stageId]);
   const backgroundTasks = useBackgroundProcessingStore((state) => state.snapshot.tasks);
   const inputs = useMemo(
@@ -806,6 +817,13 @@ export function StageEditor({
       queue.dispose();
       setActiveReadout(null);
       void lease.send((controller) => controller.setStageViewportEdit(null)).catch(() => undefined);
+      void lease
+        .send((controller) =>
+          controller.setStageViewportInspection
+            ? controller.setStageViewportInspection(null)
+            : Promise.resolve(null),
+        )
+        .catch(() => undefined);
     };
   }, [
     edit,
@@ -818,6 +836,61 @@ export function StageEditor({
     inputs,
     tab.id,
     cancelPick,
+  ]);
+  useEffect(() => {
+    if (
+      !edit ||
+      !lease ||
+      !proof ||
+      proof.inputs !== inputs ||
+      proof.projectRevision !== projectRevision ||
+      proof.result.projectInstanceId !== projectInstanceId ||
+      workingRevision === null ||
+      proof.result.recordId !== stageId ||
+      proof.result.kind !== rootKind
+    )
+      return;
+    const configuredSelection = layersRef.current.find(
+      (layer) => layer.key === selectedKeysRef.current.at(-1),
+    );
+    const selectionPath = configuredSelection ? (JSON.parse(configuredSelection.key) as string[]) : [];
+    const requestSeq = ++inspectionSeqRef.current;
+    void lease
+      .send((controller) =>
+        controller.setStageViewportInspection
+          ? controller.setStageViewportInspection({
+              projectInstanceId,
+              recordId: stageId,
+              revision: proof.result.revision,
+              requestSeq,
+              selectionPath,
+              ...inspection,
+            })
+          : Promise.resolve(null),
+      )
+      .then((snapshot) => {
+        if (
+          !snapshot ||
+          snapshot.projectInstanceId !== projectInstanceId ||
+          snapshot.recordId !== stageId ||
+          snapshot.requestSeq < inspectionSeqRef.current
+        )
+          return;
+        setInspectionSnapshot(snapshot);
+      })
+      .catch(() => undefined);
+  }, [
+    edit,
+    lease,
+    proof,
+    inputs,
+    projectRevision,
+    projectInstanceId,
+    workingRevision,
+    stageId,
+    rootKind,
+    selectionEpoch,
+    inspection,
   ]);
   useEffect(() => {
     if (
@@ -1252,6 +1325,10 @@ export function StageEditor({
                     .send((controller) => controller.resetStageWorkspaceCamera())
                     .catch(() => undefined);
               }}
+              inspection={inspection}
+              inspectionSnapshot={inspectionSnapshot}
+              onChangeInspection={setInspection}
+              onResetInspection={() => setInspection(defaultStageViewportInspectionOptions())}
             />
             <StageRoomContextBar
               missing={missingSurfaces}

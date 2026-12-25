@@ -4494,6 +4494,266 @@ std::string update_stage_json_direct_transforms(std::string_view base_stage_data
     }
     return json_access::dump(document);
 }
+
+namespace {
+
+std::optional<StageViewportInspectionMode>
+parse_viewport_inspection_mode(std::string_view value) noexcept
+{
+    if (value == "final")
+        return StageViewportInspectionMode::Final;
+    if (value == "solo-r")
+        return StageViewportInspectionMode::SoloR;
+    if (value == "solo-g")
+        return StageViewportInspectionMode::SoloG;
+    if (value == "solo-b")
+        return StageViewportInspectionMode::SoloB;
+    if (value == "solo-a")
+        return StageViewportInspectionMode::SoloA;
+    if (value == "visual-mask")
+        return StageViewportInspectionMode::VisualMask;
+    if (value == "deformation-weights")
+        return StageViewportInspectionMode::DeformationWeights;
+    if (value == "unclipped")
+        return StageViewportInspectionMode::Unclipped;
+    if (value == "compositing-bypass")
+        return StageViewportInspectionMode::CompositingBypass;
+    return std::nullopt;
+}
+
+std::string_view viewport_inspection_mode_name(StageViewportInspectionMode mode) noexcept
+{
+    switch (mode) {
+    case StageViewportInspectionMode::Final:
+        return "final";
+    case StageViewportInspectionMode::SoloR:
+        return "solo-r";
+    case StageViewportInspectionMode::SoloG:
+        return "solo-g";
+    case StageViewportInspectionMode::SoloB:
+        return "solo-b";
+    case StageViewportInspectionMode::SoloA:
+        return "solo-a";
+    case StageViewportInspectionMode::VisualMask:
+        return "visual-mask";
+    case StageViewportInspectionMode::DeformationWeights:
+        return "deformation-weights";
+    case StageViewportInspectionMode::Unclipped:
+        return "unclipped";
+    case StageViewportInspectionMode::CompositingBypass:
+        return "compositing-bypass";
+    }
+    return "final";
+}
+
+std::optional<StageViewportWeightChannel>
+parse_viewport_weight_channel(std::string_view value) noexcept
+{
+    if (value == "all")
+        return StageViewportWeightChannel::All;
+    if (value == "r")
+        return StageViewportWeightChannel::R;
+    if (value == "g")
+        return StageViewportWeightChannel::G;
+    if (value == "b")
+        return StageViewportWeightChannel::B;
+    if (value == "a")
+        return StageViewportWeightChannel::A;
+    return std::nullopt;
+}
+
+std::string_view viewport_weight_channel_name(StageViewportWeightChannel channel) noexcept
+{
+    switch (channel) {
+    case StageViewportWeightChannel::All:
+        return "all";
+    case StageViewportWeightChannel::R:
+        return "r";
+    case StageViewportWeightChannel::G:
+        return "g";
+    case StageViewportWeightChannel::B:
+        return "b";
+    case StageViewportWeightChannel::A:
+        return "a";
+    }
+    return "all";
+}
+
+} // namespace
+
+Result<StageViewportInspectionRequest, Diagnostics>
+decode_stage_viewport_inspection_request_text(std::string_view request_text,
+                                              const FocusedEditorDocumentLimits& limits)
+{
+    using ResultType = Result<StageViewportInspectionRequest, Diagnostics>;
+    if (request_text.size() > limits.max_request_bytes)
+        return ResultType::failure({error("editor_preview.size_limit",
+                                          "Viewport inspection request exceeds size limit.")});
+    const auto parsed = json_access::parse(request_text);
+    if (!parsed || !parsed->is_object())
+        return ResultType::failure(
+            {error("editor_preview.malformed_json", "Malformed viewport inspection JSON.")});
+    const auto& document = *parsed;
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("stage-viewport-inspection");
+    {
+        Diagnostics unknown_fields;
+        exact_fields(document,
+                     {"projectInstanceId", "recordId", "revision", "requestSeq", "selectionPath",
+                      "mode", "weightChannel", "showNeutralGrid", "showDisplacedGrid",
+                      "showConservativeBounds", "showRenderSurfacePreview"},
+                     unknown_fields, "/");
+        if (!unknown_fields.empty())
+            return ResultType::failure(std::move(unknown_fields));
+    }
+    StageViewportInspectionRequest request;
+    const auto read_nonempty = [&](std::string_view field) -> std::string {
+        const auto* value = decoder.member(document, field, "/");
+        const auto text = value ? json_access::get<std::string_view>(*value) : std::nullopt;
+        if (!text || text->empty() || text->size() > limits.max_string_bytes) {
+            decoder.error(wire::k_code_type, "Expected nonempty bounded string.",
+                          wire::pointer_child("/", field));
+            return {};
+        }
+        return std::string(*text);
+    };
+    request.project_instance_id = read_nonempty("projectInstanceId");
+    request.record_id = read_nonempty("recordId");
+    request.revision = read_nonempty("revision");
+
+    constexpr std::uint64_t max_safe_integer = (1ULL << 53) - 1;
+    if (const auto* seq_value = decoder.member(document, "requestSeq", "/")) {
+        const auto seq = nonnegative_integer(*seq_value);
+        if (!seq || *seq == 0 || *seq > max_safe_integer) {
+            decoder.error(wire::k_code_number, "Expected positive safe integer.", "/requestSeq");
+        } else {
+            request.request_seq = *seq;
+        }
+    }
+
+    if (const auto* path_value = decoder.member(document, "selectionPath", "/")) {
+        if (!path_value->is_array() || path_value->size() > limits.max_json_depth) {
+            decoder.error(wire::k_code_type, "Expected bounded selectionPath array.",
+                          "/selectionPath");
+        } else {
+            for (std::size_t i = 0; i < path_value->size(); ++i) {
+                const auto segment = json_access::get<std::string_view>((*path_value)[i]);
+                if (!segment || segment->empty() || segment->size() > limits.max_string_bytes) {
+                    decoder.error(wire::k_code_type, "Expected nonempty Stage Node path segment.",
+                                  wire::pointer_index("/selectionPath", i));
+                } else if (*segment == "composition:") {
+                    request.selection_path.emplace_back(*segment);
+                } else if (auto id = StageNodeId::create(std::string(*segment))) {
+                    request.selection_path.push_back(id.value().text());
+                } else {
+                    decoder.error(wire::k_code_type, "Invalid Stage Node ID.",
+                                  wire::pointer_index("/selectionPath", i));
+                }
+            }
+        }
+    }
+
+    if (const auto* mode_value = decoder.member(document, "mode", "/")) {
+        const auto mode_text = json_access::get<std::string_view>(*mode_value);
+        const auto parsed_mode =
+            mode_text ? parse_viewport_inspection_mode(*mode_text) : std::nullopt;
+        if (!parsed_mode) {
+            decoder.error(wire::k_code_enum, "Unsupported viewport inspection mode.", "/mode");
+        } else {
+            request.mode = *parsed_mode;
+        }
+    }
+
+    if (const auto* channel_value = decoder.member(document, "weightChannel", "/")) {
+        const auto channel_text = json_access::get<std::string_view>(*channel_value);
+        const auto parsed_channel =
+            channel_text ? parse_viewport_weight_channel(*channel_text) : std::nullopt;
+        if (!parsed_channel) {
+            decoder.error(wire::k_code_enum, "Unsupported weight channel.", "/weightChannel");
+        } else {
+            request.weight_channel = *parsed_channel;
+        }
+    }
+
+    const auto read_bool = [&](std::string_view field) -> bool {
+        const auto* value = decoder.member(document, field, "/");
+        if (!value || !value->is_bool()) {
+            decoder.error(wire::k_code_type, "Expected boolean.", wire::pointer_child("/", field));
+            return false;
+        }
+        return value->as_bool();
+    };
+    request.show_neutral_grid = read_bool("showNeutralGrid");
+    request.show_displaced_grid = read_bool("showDisplacedGrid");
+    request.show_conservative_bounds = read_bool("showConservativeBounds");
+    request.show_render_surface_preview = read_bool("showRenderSurfacePreview");
+
+    auto diagnostics = decoder.take_diagnostics();
+    if (!diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    return ResultType::success(std::move(request));
+}
+
+std::string
+encode_stage_viewport_inspection_snapshot_text(const StageViewportInspectionSnapshot& snapshot)
+{
+    jsoncons::json path_json = jsoncons::json::array();
+    for (const auto& segment : snapshot.selection_path)
+        path_json.push_back(segment);
+
+    jsoncons::json surfaces_json = jsoncons::json::array();
+    for (const auto& entry : snapshot.surfaces) {
+        surfaces_json.push_back(jsoncons::json::object({
+            {"kind", entry.kind},
+            {"label", entry.label},
+            {"width", entry.width},
+            {"height", entry.height},
+            {"bytes", entry.bytes},
+            {"filterViews", entry.filter_views},
+            {"depth", entry.depth},
+        }));
+    }
+
+    jsoncons::json diagnostics_json = jsoncons::json::array();
+    for (const auto& message : snapshot.diagnostics)
+        diagnostics_json.push_back(message);
+
+    jsoncons::json object = jsoncons::json::object({
+        {"projectInstanceId", snapshot.project_instance_id},
+        {"recordId", snapshot.record_id},
+        {"revision", snapshot.revision},
+        {"requestSeq", snapshot.request_seq},
+        {"selectionPath", std::move(path_json)},
+        {"mode", std::string(viewport_inspection_mode_name(snapshot.mode))},
+        {"weightChannel", std::string(viewport_weight_channel_name(snapshot.weight_channel))},
+        {"selectionResolved", snapshot.selection_resolved},
+        {"hasCompositing", snapshot.has_compositing},
+        {"hasVisualMask", snapshot.has_visual_mask},
+        {"hasDeformation", snapshot.has_deformation},
+        {"hasDeformationWeights", snapshot.has_deformation_weights},
+        {"hasGrid", snapshot.has_grid},
+        {"gridCols", snapshot.grid_cols},
+        {"gridRows", snapshot.grid_rows},
+        {"hasLocalGroupBounds", snapshot.has_local_group_bounds},
+        {"isClipped", snapshot.is_clipped},
+        {"missingContext", snapshot.missing_context},
+        {"surfacePoolUsed", snapshot.surface_pool_used},
+        {"surfacePoolCapacity", snapshot.surface_pool_capacity},
+        {"producerUsed", snapshot.producer_used},
+        {"producerCapacity", snapshot.producer_capacity},
+        {"viewUsed", snapshot.view_used},
+        {"viewCapacity", snapshot.view_capacity},
+        {"effectWorkingSetBytes", snapshot.effect_working_set_bytes},
+        {"effectWorkingSetCapacityBytes", snapshot.effect_working_set_capacity_bytes},
+        {"flattenedGroups", snapshot.flattened_groups},
+        {"maxFlattenDepth", snapshot.max_flatten_depth},
+        {"blurredGroups", snapshot.blurred_groups},
+        {"liveOutputSurfaces", snapshot.live_output_surfaces},
+        {"surfaces", std::move(surfaces_json)},
+        {"diagnostics", std::move(diagnostics_json)},
+    });
+    return json_access::dump(object);
+}
 #endif
 
 Result<FocusedResourceCatalog, Diagnostics>

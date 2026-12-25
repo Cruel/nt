@@ -2569,3 +2569,103 @@ it('validates placeholder video timing conversion and runtime-install-placeholde
     code: 'invalid-markers',
   });
 });
+
+it('validates selection- and revision-scoped viewport inspection commands and snapshots', () => {
+  const validInspection = {
+    projectInstanceId: 'proj-1',
+    recordId: 'hall',
+    revision: 'rev-1',
+    requestSeq: 3,
+    selectionPath: ['rig', 'composition:', 'hair'],
+    mode: 'deformation-weights' as const,
+    weightChannel: 'g' as const,
+    showNeutralGrid: true,
+    showDisplacedGrid: true,
+    showConservativeBounds: true,
+    showRenderSurfacePreview: true,
+  };
+  expect(
+    isEditorToPreviewMessage({
+      version: 1,
+      type: 'set-stage-viewport-inspection',
+      requestId: 'insp-1',
+      inspection: validInspection,
+    }),
+  ).toBe(true);
+  expect(
+    isEditorToPreviewMessage({
+      version: 1,
+      type: 'set-stage-viewport-inspection',
+      requestId: 'insp-clear',
+      inspection: null,
+    }),
+  ).toBe(true);
+  expect(
+    isEditorToPreviewMessage({
+      version: 1,
+      type: 'set-stage-viewport-inspection',
+      requestId: 'insp-bad-seq',
+      inspection: { ...validInspection, requestSeq: 0 },
+    }),
+  ).toBe(false);
+  expect(
+    isEditorToPreviewMessage({
+      version: 1,
+      type: 'set-stage-viewport-inspection',
+      requestId: 'insp-bad-mode',
+      inspection: { ...validInspection, mode: 'unknown' },
+    }),
+  ).toBe(false);
+
+  expect(
+    isPreviewToEditorMessage({
+      version: 1,
+      type: 'stage-viewport-inspection',
+      requestId: 'insp-1',
+      snapshot: {
+        projectInstanceId: 'proj-1',
+        recordId: 'hall',
+        revision: 'rev-1',
+        requestSeq: 3,
+        selectionPath: ['rig', 'composition:', 'hair'],
+        mode: 'deformation-weights',
+        weightChannel: 'g',
+        selectionResolved: true,
+        hasCompositing: true,
+        hasVisualMask: true,
+        hasDeformation: true,
+        hasDeformationWeights: true,
+        hasGrid: true,
+        gridCols: 8,
+        gridRows: 4,
+        hasLocalGroupBounds: true,
+        isClipped: false,
+        missingContext: false,
+        surfacePoolUsed: 2,
+        surfacePoolCapacity: 32,
+        producerUsed: 2,
+        producerCapacity: 24,
+        viewUsed: 6,
+        viewCapacity: 48,
+        effectWorkingSetBytes: 262144,
+        effectWorkingSetCapacityBytes: 268435456,
+        flattenedGroups: 1,
+        maxFlattenDepth: 1,
+        blurredGroups: 1,
+        liveOutputSurfaces: 0,
+        surfaces: [
+          {
+            kind: 'group',
+            label: 'group#2',
+            width: 256,
+            height: 256,
+            bytes: 262144,
+            filterViews: 2,
+            depth: false,
+          },
+        ],
+        diagnostics: [],
+      },
+    }),
+  ).toBe(true);
+});

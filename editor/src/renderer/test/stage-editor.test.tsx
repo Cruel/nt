@@ -44,6 +44,7 @@ const host = vi.hoisted(() => ({
     .mockResolvedValue(undefined),
   finish: vi.fn().mockResolvedValue(undefined),
   clear: vi.fn().mockResolvedValue(undefined),
+  inspection: vi.fn().mockResolvedValue(null),
   controller: vi.fn().mockResolvedValue(undefined),
   sample: vi.fn().mockResolvedValue(undefined),
   transientPatch: vi
@@ -73,6 +74,7 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
     send: (command: (controller: unknown) => Promise<unknown>) =>
       command({
         setStageViewportEdit: host.configure,
+        setStageViewportInspection: host.inspection,
         finishStageViewportDrag: host.finish,
         clearStageViewportOverlays: host.clear,
         setFocusedPreviewSampleTime: host.sample,
@@ -294,6 +296,53 @@ describe('Stage editor viewport command boundary', () => {
     } finally {
       usePreferencesStore.getState().resetToDefaults();
     }
+  });
+  it('toggles StageViewportToolbar inspection modes and overlays without mutating Project data or Undo history', async () => {
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: { kind: 'stage', space: 'canvas-2d', nodes: [{ id: 'sprite' }] },
+    };
+    admitNativeRendererCommandFixture(project);
+    const beforeProject = JSON.stringify(useProjectStore.getState().admittedProject);
+    const beforeRevision = useCommandStore.getState().nativeWorkingRevision;
+
+    const view = render(
+      <HotkeysProvider appHotkeys={EDITOR_HOTKEYS} defaultOptions={{ platform: 'linux' }}>
+        <StageEditor tab={tab} />
+      </HotkeysProvider>,
+    );
+
+    const inspectButton = screen.getByRole('button', { name: 'Viewport inspection' });
+    expect(inspectButton).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(inspectButton);
+
+    expect(await screen.findByText('Viewport Inspection')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: 'Visual Mask coverage' }));
+    expect(screen.getByRole('radio', { name: 'Visual Mask coverage' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(inspectButton).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Deformation weights' }));
+    expect(screen.getByRole('radiogroup', { name: 'Deformation weight channel' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: 'G' }));
+
+    fireEvent.click(screen.getByLabelText('Neutral grid wireframe'));
+    fireEvent.click(screen.getByLabelText('Displaced grid wireframe'));
+    fireEvent.click(screen.getByLabelText('Conservative bounds'));
+    fireEvent.click(screen.getByLabelText('Render Surface previews'));
+
+    // Inspection toggles never mutate Project data or Undo history.
+    expect(JSON.stringify(useProjectStore.getState().admittedProject)).toBe(beforeProject);
+    expect(useCommandStore.getState().nativeWorkingRevision).toBe(beforeRevision);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(inspectButton).toHaveAttribute('aria-pressed', 'false');
+
+    view.unmount();
   });
   it('shows a space summary and hint when selecting Root on an inline canvas-2d Room Stage', () => {
     const project = createAuthoringProject();

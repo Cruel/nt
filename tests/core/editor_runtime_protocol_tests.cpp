@@ -2547,4 +2547,95 @@ TEST_CASE("Stage transient JSON Patch decodes, patches nested nodes, and fails c
     REQUIRE(comp_light != nullptr);
     CHECK(comp_light->intensity == 1.5f);
 }
+
+TEST_CASE("Viewport inspection request decoder validates scoping, modes, and nested paths",
+          "[editor-runtime-protocol]")
+{
+    using namespace noveltea::core::editor;
+    const jsoncons::json valid_request = jsoncons::json::object({
+        {"projectInstanceId", "proj-1"},
+        {"recordId", "hall"},
+        {"revision", "rev-42"},
+        {"requestSeq", 7},
+        {"selectionPath", jsoncons::json::array({"rig", "composition:", "hair"})},
+        {"mode", "deformation-weights"},
+        {"weightChannel", "g"},
+        {"showNeutralGrid", true},
+        {"showDisplacedGrid", true},
+        {"showConservativeBounds", true},
+        {"showRenderSurfacePreview", true},
+    });
+    auto decoded = decode_stage_viewport_inspection_request_text(
+        noveltea::core::json_access::dump(valid_request));
+    REQUIRE(decoded);
+    CHECK(decoded.value().project_instance_id == "proj-1");
+    CHECK(decoded.value().record_id == "hall");
+    CHECK(decoded.value().revision == "rev-42");
+    CHECK(decoded.value().request_seq == 7);
+    CHECK(decoded.value().selection_path ==
+          std::vector<std::string>{"rig", "composition:", "hair"});
+    CHECK(decoded.value().mode == StageViewportInspectionMode::DeformationWeights);
+    CHECK(decoded.value().weight_channel == StageViewportWeightChannel::G);
+    CHECK(decoded.value().show_neutral_grid);
+    CHECK(decoded.value().show_displaced_grid);
+    CHECK(decoded.value().show_conservative_bounds);
+    CHECK(decoded.value().show_render_surface_preview);
+
+    // Reject unknown fields, non-positive sequence, invalid mode, or invalid channel.
+    auto extra = valid_request;
+    extra["unexpected"] = true;
+    CHECK_FALSE(
+        decode_stage_viewport_inspection_request_text(noveltea::core::json_access::dump(extra)));
+
+    auto bad_seq = valid_request;
+    bad_seq["requestSeq"] = 0;
+    CHECK_FALSE(
+        decode_stage_viewport_inspection_request_text(noveltea::core::json_access::dump(bad_seq)));
+
+    auto bad_mode = valid_request;
+    bad_mode["mode"] = "wireframe-only";
+    CHECK_FALSE(
+        decode_stage_viewport_inspection_request_text(noveltea::core::json_access::dump(bad_mode)));
+
+    auto bad_channel = valid_request;
+    bad_channel["weightChannel"] = "rgb";
+    CHECK_FALSE(decode_stage_viewport_inspection_request_text(
+        noveltea::core::json_access::dump(bad_channel)));
+
+    // Snapshot encoder produces complete typed JSON with surfaces and diagnostics.
+    StageViewportInspectionSnapshot snapshot;
+    snapshot.project_instance_id = "proj-1";
+    snapshot.record_id = "hall";
+    snapshot.revision = "rev-42";
+    snapshot.request_seq = 7;
+    snapshot.selection_path = {"rig", "composition:", "hair"};
+    snapshot.mode = StageViewportInspectionMode::DeformationWeights;
+    snapshot.weight_channel = StageViewportWeightChannel::G;
+    snapshot.selection_resolved = true;
+    snapshot.has_deformation = true;
+    snapshot.has_deformation_weights = true;
+    snapshot.has_grid = true;
+    snapshot.grid_cols = 8;
+    snapshot.grid_rows = 6;
+    snapshot.surface_pool_used = 2;
+    snapshot.producer_used = 2;
+    snapshot.view_used = 6;
+    snapshot.effect_working_set_bytes = 256 * 256 * 4;
+    snapshot.flattened_groups = 1;
+    snapshot.max_flatten_depth = 1;
+    snapshot.blurred_groups = 1;
+    snapshot.surfaces.push_back({"group", "group#3", 256, 256, 256 * 256 * 4, 2, false});
+    snapshot.diagnostics.push_back("Standalone context missing sibling Stage Output.");
+
+    const std::string encoded = encode_stage_viewport_inspection_snapshot_text(snapshot);
+    const auto reparsed = noveltea::core::json_access::parse(encoded);
+    REQUIRE(reparsed);
+    CHECK(noveltea::core::json_access::member_as<std::string>(*reparsed, "mode") ==
+          "deformation-weights");
+    CHECK(noveltea::core::json_access::member_as<std::string>(*reparsed, "weightChannel") == "g");
+    CHECK(noveltea::core::json_access::member_as<std::int64_t>(*reparsed, "gridCols") == 8);
+    CHECK(noveltea::core::json_access::member_as<std::int64_t>(*reparsed, "gridRows") == 6);
+    CHECK((*reparsed)["surfaces"].size() == 1);
+    CHECK((*reparsed)["diagnostics"].size() == 1);
+}
 #endif

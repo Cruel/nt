@@ -319,6 +319,48 @@
       syncPreviewShortcutUrl();
     }
 
+    function applyStageViewportInspection(message) {
+      if (message.inspection === null) {
+        if (runtimeReady && nativeExportAvailable('noveltea_viewport_inspection_clear'))
+          Module.ccall('noveltea_viewport_inspection_clear', null, [], []);
+        send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+        return;
+      }
+      if (!runtimeReady || !nativeExportAvailable('noveltea_viewport_inspection_set')) {
+        send({
+          version: protocolVersion,
+          type: 'command-result',
+          requestId: message.requestId,
+          ok: false,
+          error: 'Viewport inspection is not enabled in this preview build.',
+        });
+        return;
+      }
+      const raw = Module.ccall(
+        'noveltea_viewport_inspection_set',
+        'string',
+        ['string'],
+        [JSON.stringify(message.inspection)],
+      );
+      if (!raw) {
+        send({
+          version: protocolVersion,
+          type: 'command-result',
+          requestId: message.requestId,
+          ok: false,
+          error: 'Viewport inspection command was rejected or stale.',
+        });
+        return;
+      }
+      send({
+        version: protocolVersion,
+        type: 'stage-viewport-inspection',
+        requestId: message.requestId,
+        snapshot: JSON.parse(raw),
+      });
+      send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+    }
+
     // The Room lease is read-only for authored Stage mounts. No Stage edit
     // native export (including camera, drag or drop) is reachable from it.
     function applyRoomHostInput(message, config) {
@@ -1445,6 +1487,8 @@ thead, tbody, tfoot {
           return message.configuration === null || (ownsStage(message.configuration) &&
             ['world-3d', 'canvas-2d'].includes(message.configuration.space) &&
             (message.configuration.ownerKind === undefined || message.configuration.ownerKind === 'stage-preview'));
+        case 'set-stage-viewport-inspection':
+          return message.inspection === null || ownsStage(message.inspection);
         case 'set-preview-mode':
           return message.mode === 'stage';
         case 'reset-stage-workspace-camera':
@@ -3035,7 +3079,11 @@ thead, tbody, tfoot {
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
         } else if (message.type === 'set-stage-viewport-edit') {
           setStageEditConfiguration(message.configuration);
+          if (!message.configuration && nativeExportAvailable('noveltea_viewport_inspection_clear'))
+            Module.ccall('noveltea_viewport_inspection_clear', null, [], []);
           send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+        } else if (message.type === 'set-stage-viewport-inspection') {
+          applyStageViewportInspection(message);
         } else if (message.type === 'set-stage-camera-preview') {
           const p=message.preferences;
           const edges=['top','bottom','left','right'];

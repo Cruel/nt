@@ -7,6 +7,7 @@
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/engine_tooling.hpp"
 #include "noveltea/stage_presentation.hpp"
+#include "noveltea/stage_viewport_inspection.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -34,6 +35,8 @@ WorkspaceZoomTargets workspace_zoom_targets;
 WorkspaceOrbitTargets workspace_orbit_targets;
 std::string workspace_project, workspace_record, workspace_lease;
 std::optional<core::CompositionId> composition_owner;
+std::optional<core::editor::StageViewportInspectionRequest> inspection_request;
+std::uint64_t last_inspection_seq = 0;
 // A lease is input authority, not the identity of a camera. Keep only
 // camera overrides across deconfiguration; never retain gesture overlays,
 // selection or input authority here. The dormant snapshot is generation
@@ -1120,7 +1123,17 @@ EditorWorldOverlayFrame world_overlay_frame(const RealizedStageFrame& frame)
         if (!batch.commands().empty())
             overlapped_2d.emplace_back(i, std::move(batch));
     }
-    return {world_overlay(frame), gizmo_overlay(frame), std::move(overlapped_2d)};
+    auto world_outputs = world_overlay(frame);
+    if (inspection_request && g_engine) {
+        if (const auto view = EngineTooling::focused_stage_view(*g_engine);
+            view && view->project_instance_id == inspection_request->project_instance_id &&
+            view->record_id == inspection_request->record_id &&
+            view->revision == inspection_request->revision) {
+            editor_inspection::append_inspection_world_overlays(
+                world_outputs, frame, *inspection_request, composition_owner.has_value());
+        }
+    }
+    return {std::move(world_outputs), gizmo_overlay(frame), std::move(overlapped_2d)};
 }
 
 std::optional<Vec2> group_center(const core::MountedStage& stage, const RealizedStageOutput& output)
@@ -1566,6 +1579,17 @@ QuadBatch selection_overlay(const RealizedStageFrame& frame)
                      output.geometry.viewport);
         }
     }
+    if (inspection_request && g_engine) {
+        if (const auto view = EngineTooling::focused_stage_view(*g_engine);
+            view && view->project_instance_id == inspection_request->project_instance_id &&
+            view->record_id == inspection_request->record_id &&
+            view->revision == inspection_request->revision) {
+            const float ui = EngineTooling::focused_stage_reference_per_logical_pixel(*g_engine);
+            editor_inspection::append_inspection_canvas_overlays(batch, frame, *inspection_request,
+                                                                 composition_owner.has_value(),
+                                                                 std::max(1.0f, ui * 1.5f));
+        }
+    }
     return batch;
 }
 
@@ -1632,9 +1656,13 @@ void cancel(bool clear_released = false)
     hover_point.reset();
     marquee.reset();
     active_group = false;
-    if (clear_released)
+    if (clear_released) {
         overlay.clear();
-    else
+        inspection_request.reset();
+        last_inspection_seq = 0;
+        if (g_engine)
+            EngineTooling::clear_focused_stage_inspection(*g_engine);
+    } else
         overlay.cancel();
     generation.reset();
     if (g_engine) {
@@ -3137,6 +3165,64 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_rebase(const char* project, cons
                                                     selection_overlay, world_overlay_frame)
                ? 1
                : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_inspection_set(const char* encoded)
+{
+    if (!g_engine || !encoded)
+        return nullptr;
+    auto decoded = core::editor::decode_stage_viewport_inspection_request_text(encoded);
+    if (!decoded)
+        return nullptr;
+    const auto view = EngineTooling::focused_stage_view(*g_engine);
+    if (!view || !view->frame)
+        return nullptr;
+    const auto& req = decoded.value();
+    if (req.project_instance_id != view->project_instance_id || req.record_id != view->record_id ||
+        req.revision != view->revision)
+        return nullptr;
+    if (req.request_seq <= last_inspection_seq)
+        return nullptr;
+    if (!EngineTooling::set_focused_stage_inspection(*g_engine, view->generation, req))
+        return nullptr;
+    inspection_request = req;
+    last_inspection_seq = req.request_seq;
+    const auto snapshot = editor_inspection::build_stage_viewport_inspection_snapshot(
+        *view->frame, *inspection_request, view->composition_owner.has_value());
+    result_json = core::editor::encode_stage_viewport_inspection_snapshot_text(snapshot);
+    return result_json.c_str();
+}
+
+EMSCRIPTEN_KEEPALIVE void noveltea_viewport_inspection_clear()
+{
+    inspection_request.reset();
+    if (g_engine)
+        EngineTooling::clear_focused_stage_inspection(*g_engine);
+}
+
+EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_inspection_snapshot()
+{
+    if (!g_engine)
+        return nullptr;
+    const auto view = EngineTooling::focused_stage_view(*g_engine);
+    if (!view || !view->frame)
+        return nullptr;
+    core::editor::StageViewportInspectionRequest effective;
+    if (inspection_request &&
+        inspection_request->project_instance_id == view->project_instance_id &&
+        inspection_request->record_id == view->record_id &&
+        inspection_request->revision == view->revision) {
+        effective = *inspection_request;
+    } else {
+        effective.project_instance_id = view->project_instance_id;
+        effective.record_id = view->record_id;
+        effective.revision = view->revision;
+        effective.request_seq = last_inspection_seq;
+    }
+    const auto snapshot = editor_inspection::build_stage_viewport_inspection_snapshot(
+        *view->frame, effective, view->composition_owner.has_value());
+    result_json = core::editor::encode_stage_viewport_inspection_snapshot_text(snapshot);
+    return result_json.c_str();
 }
 
 } // extern "C"

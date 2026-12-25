@@ -74,6 +74,238 @@ export interface PreviewPosition {
   y: number;
 }
 
+export type StageViewportInspectionMode =
+  | 'final'
+  | 'solo-r'
+  | 'solo-g'
+  | 'solo-b'
+  | 'solo-a'
+  | 'visual-mask'
+  | 'deformation-weights'
+  | 'unclipped'
+  | 'compositing-bypass';
+
+export type StageViewportWeightChannel = 'all' | 'r' | 'g' | 'b' | 'a';
+
+export interface StageViewportInspectionOptions {
+  mode: StageViewportInspectionMode;
+  weightChannel: StageViewportWeightChannel;
+  showNeutralGrid: boolean;
+  showDisplacedGrid: boolean;
+  showConservativeBounds: boolean;
+  showRenderSurfacePreview: boolean;
+}
+
+export interface StageViewportInspectionConfig extends StageViewportInspectionOptions {
+  projectInstanceId: string;
+  recordId: string;
+  revision: string;
+  requestSeq: number;
+  selectionPath: string[];
+}
+
+export interface StageViewportInspectionSurfaceEntry {
+  kind: 'output' | 'group' | 'world' | 'layout' | 'shadow';
+  label: string;
+  width: number;
+  height: number;
+  bytes: number;
+  filterViews: number;
+  depth: boolean;
+}
+
+export interface StageViewportInspectionSnapshot {
+  projectInstanceId: string;
+  recordId: string;
+  revision: string;
+  requestSeq: number;
+  selectionPath: string[];
+  mode: StageViewportInspectionMode;
+  weightChannel: StageViewportWeightChannel;
+  selectionResolved: boolean;
+  hasCompositing: boolean;
+  hasVisualMask: boolean;
+  hasDeformation: boolean;
+  hasDeformationWeights: boolean;
+  hasGrid: boolean;
+  gridCols: number;
+  gridRows: number;
+  hasLocalGroupBounds: boolean;
+  isClipped: boolean;
+  missingContext: boolean;
+  surfacePoolUsed: number;
+  surfacePoolCapacity: number;
+  producerUsed: number;
+  producerCapacity: number;
+  viewUsed: number;
+  viewCapacity: number;
+  effectWorkingSetBytes: number;
+  effectWorkingSetCapacityBytes: number;
+  flattenedGroups: number;
+  maxFlattenDepth: number;
+  blurredGroups: number;
+  liveOutputSurfaces: number;
+  surfaces: StageViewportInspectionSurfaceEntry[];
+  diagnostics: string[];
+}
+
+export function defaultStageViewportInspectionOptions(): StageViewportInspectionOptions {
+  return {
+    mode: 'final',
+    weightChannel: 'all',
+    showNeutralGrid: false,
+    showDisplacedGrid: false,
+    showConservativeBounds: false,
+    showRenderSurfacePreview: false,
+  };
+}
+
+export function isStageViewportInspectionActive(options: StageViewportInspectionOptions): boolean {
+  return (
+    options.mode !== 'final' ||
+    options.showNeutralGrid ||
+    options.showDisplacedGrid ||
+    options.showConservativeBounds ||
+    options.showRenderSurfacePreview
+  );
+}
+
+const STAGE_VIEWPORT_INSPECTION_MODES = new Set<StageViewportInspectionMode>([
+  'final',
+  'solo-r',
+  'solo-g',
+  'solo-b',
+  'solo-a',
+  'visual-mask',
+  'deformation-weights',
+  'unclipped',
+  'compositing-bypass',
+]);
+
+const STAGE_VIEWPORT_WEIGHT_CHANNELS = new Set<StageViewportWeightChannel>([
+  'all',
+  'r',
+  'g',
+  'b',
+  'a',
+]);
+
+const STAGE_VIEWPORT_INSPECTION_SURFACE_KINDS = new Set<
+  StageViewportInspectionSurfaceEntry['kind']
+>(['output', 'group', 'world', 'layout', 'shadow']);
+
+export function isStageViewportInspectionMode(
+  value: unknown,
+): value is StageViewportInspectionMode {
+  return (
+    typeof value === 'string' &&
+    STAGE_VIEWPORT_INSPECTION_MODES.has(value as StageViewportInspectionMode)
+  );
+}
+
+export function isStageViewportWeightChannel(value: unknown): value is StageViewportWeightChannel {
+  return (
+    typeof value === 'string' &&
+    STAGE_VIEWPORT_WEIGHT_CHANNELS.has(value as StageViewportWeightChannel)
+  );
+}
+
+export function isStageViewportInspectionConfig(
+  value: unknown,
+): value is StageViewportInspectionConfig {
+  return (
+    isRecord(value) &&
+    typeof value.projectInstanceId === 'string' &&
+    value.projectInstanceId.length > 0 &&
+    typeof value.recordId === 'string' &&
+    value.recordId.length > 0 &&
+    typeof value.revision === 'string' &&
+    value.revision.length > 0 &&
+    typeof value.requestSeq === 'number' &&
+    Number.isSafeInteger(value.requestSeq) &&
+    value.requestSeq > 0 &&
+    Array.isArray(value.selectionPath) &&
+    value.selectionPath.every((entry) => typeof entry === 'string' && entry.length > 0) &&
+    isStageViewportInspectionMode(value.mode) &&
+    isStageViewportWeightChannel(value.weightChannel) &&
+    typeof value.showNeutralGrid === 'boolean' &&
+    typeof value.showDisplacedGrid === 'boolean' &&
+    typeof value.showConservativeBounds === 'boolean' &&
+    typeof value.showRenderSurfacePreview === 'boolean'
+  );
+}
+
+function isStageViewportInspectionSurfaceEntry(
+  value: unknown,
+): value is StageViewportInspectionSurfaceEntry {
+  return (
+    isRecord(value) &&
+    typeof value.kind === 'string' &&
+    STAGE_VIEWPORT_INSPECTION_SURFACE_KINDS.has(
+      value.kind as StageViewportInspectionSurfaceEntry['kind'],
+    ) &&
+    typeof value.label === 'string' &&
+    typeof value.width === 'number' &&
+    Number.isInteger(value.width) &&
+    value.width >= 0 &&
+    typeof value.height === 'number' &&
+    Number.isInteger(value.height) &&
+    value.height >= 0 &&
+    typeof value.bytes === 'number' &&
+    Number.isFinite(value.bytes) &&
+    value.bytes >= 0 &&
+    typeof value.filterViews === 'number' &&
+    Number.isInteger(value.filterViews) &&
+    value.filterViews >= 0 &&
+    typeof value.depth === 'boolean'
+  );
+}
+
+export function isStageViewportInspectionSnapshot(
+  value: unknown,
+): value is StageViewportInspectionSnapshot {
+  const isNonNegInt = (entry: unknown) =>
+    typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 0;
+  return (
+    isRecord(value) &&
+    typeof value.projectInstanceId === 'string' &&
+    typeof value.recordId === 'string' &&
+    typeof value.revision === 'string' &&
+    isNonNegInt(value.requestSeq) &&
+    Array.isArray(value.selectionPath) &&
+    value.selectionPath.every((entry) => typeof entry === 'string' && entry.length > 0) &&
+    isStageViewportInspectionMode(value.mode) &&
+    isStageViewportWeightChannel(value.weightChannel) &&
+    typeof value.selectionResolved === 'boolean' &&
+    typeof value.hasCompositing === 'boolean' &&
+    typeof value.hasVisualMask === 'boolean' &&
+    typeof value.hasDeformation === 'boolean' &&
+    typeof value.hasDeformationWeights === 'boolean' &&
+    typeof value.hasGrid === 'boolean' &&
+    isNonNegInt(value.gridCols) &&
+    isNonNegInt(value.gridRows) &&
+    typeof value.hasLocalGroupBounds === 'boolean' &&
+    typeof value.isClipped === 'boolean' &&
+    typeof value.missingContext === 'boolean' &&
+    isNonNegInt(value.surfacePoolUsed) &&
+    isNonNegInt(value.surfacePoolCapacity) &&
+    isNonNegInt(value.producerUsed) &&
+    isNonNegInt(value.producerCapacity) &&
+    isNonNegInt(value.viewUsed) &&
+    isNonNegInt(value.viewCapacity) &&
+    isNonNegInt(value.effectWorkingSetBytes) &&
+    isNonNegInt(value.effectWorkingSetCapacityBytes) &&
+    isNonNegInt(value.flattenedGroups) &&
+    isNonNegInt(value.maxFlattenDepth) &&
+    isNonNegInt(value.blurredGroups) &&
+    isNonNegInt(value.liveOutputSurfaces) &&
+    Array.isArray(value.surfaces) &&
+    value.surfaces.every((entry) => isStageViewportInspectionSurfaceEntry(entry)) &&
+    Array.isArray(value.diagnostics) &&
+    value.diagnostics.every((entry) => typeof entry === 'string')
+  );
+}
+
 export interface StageViewportEditConfig {
   configurationId: string;
   routeId: string;
@@ -1738,6 +1970,12 @@ export type EditorToPreviewMessage =
     }
   | {
       version: 1;
+      type: 'set-stage-viewport-inspection';
+      requestId: string;
+      inspection: StageViewportInspectionConfig | null;
+    }
+  | {
+      version: 1;
       type: 'set-stage-viewport-style';
       requestId: string;
       style: WorldViewportStyle;
@@ -1790,6 +2028,12 @@ export type EditorToPreviewMessage =
 
 export type PreviewToEditorMessage =
   | StageViewportEvent
+  | {
+      version: 1;
+      type: 'stage-viewport-inspection';
+      requestId: string;
+      snapshot: StageViewportInspectionSnapshot;
+    }
   | {
       version: 1;
       type: 'stage-camera-preview-preferences';
@@ -3582,6 +3826,8 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
       return true;
     case 'set-stage-viewport-edit':
       return value.configuration === null || isStageViewportEditConfig(value.configuration);
+    case 'set-stage-viewport-inspection':
+      return value.inspection === null || isStageViewportInspectionConfig(value.inspection);
     case 'set-stage-viewport-style':
       return (
         isWorldViewportStyle(value.style) &&
@@ -3638,6 +3884,8 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
     return false;
   }
   switch (value.type) {
+    case 'stage-viewport-inspection':
+      return typeof value.requestId === 'string' && isStageViewportInspectionSnapshot(value.snapshot);
     case 'stage-camera-preview-preferences':
       return (
         typeof value.configurationId === 'string' &&
