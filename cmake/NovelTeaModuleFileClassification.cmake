@@ -257,6 +257,11 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/src/runtime/runtime_executor_room.cpp
     engine/src/runtime/runtime_messages.cpp
     engine/src/runtime/runtime_session.cpp
+    engine/src/runtime/runtime_session_commands.cpp
+    engine/src/runtime/runtime_session_input.cpp
+    engine/src/runtime/runtime_session_internal.hpp
+    engine/src/runtime/runtime_session_profile.cpp
+    engine/src/runtime/runtime_session_publication.cpp
     engine/src/runtime/runtime_session_audio.cpp
     engine/src/runtime/runtime_session_dialogue.cpp
     engine/src/runtime/runtime_session_lifecycle.cpp
