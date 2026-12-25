@@ -99,7 +99,7 @@ Json runtime_shader(const Json& effective, const Json& preset, const Json& role,
             if (state == "disabled")
                 continue;
             for (const auto& sampler : role.at("reservedInterface").at("samplers").array_range()) {
-                if (sampler.at("name") != name)
+                if (sampler.at("name") != name || sampler.contains("alternativeTo"))
                     continue;
                 Json binding = Json::null();
                 if (sampler.contains("semantic") && sampler.at("semantic").is_string()) {

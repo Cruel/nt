@@ -686,6 +686,8 @@ void reconcile_shader_reflections(Json& metadata, const Json& project,
         }
         const auto& capabilities = preset.at("capabilities").at("samplers");
         for (const auto& slot : role->at("reservedInterface").at("samplers").array_range()) {
+            if (slot.contains("alternativeTo"))
+                continue;
             const auto name = slot.at("name").as<std::string>();
             if (json_access::value_or(capabilities, name, std::string("disabled")) == "disabled")
                 continue;
