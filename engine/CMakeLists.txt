@@ -19,6 +19,10 @@ function(noveltea_configure_internal_module target)
         target_compile_options(${target} PRIVATE
             -Wall -Wextra -Wpedantic -Wno-unused-parameter
         )
+    elseif(MSVC)
+        # Domain hubs, codecs, RuntimeSession, and Engine exceed the standard
+        # 16-bit COFF section limit on MSVC.
+        target_compile_options(${target} PRIVATE /bigobj)
     endif()
     noveltea_apply_runtime_compiler_policy(${target})
     noveltea_apply_policy_warnings(${target})
@@ -32,10 +36,6 @@ target_link_libraries(noveltea_domain PRIVATE twink::math twink::evaluation Fast
 noveltea_module_sources(NOVELTEA_CONTENT_FILES noveltea_content)
 add_library(noveltea_content STATIC ${NOVELTEA_CONTENT_FILES})
 noveltea_configure_internal_module(noveltea_content)
-if(MSVC)
-    # The compiled-project linker exceeds the standard COFF section limit.
-    target_compile_options(noveltea_content PRIVATE /bigobj)
-endif()
 target_link_libraries(noveltea_content
     PUBLIC
         noveltea_domain
@@ -60,10 +60,6 @@ if(NOVELTEA_ENABLE_CI_UNITY_GROUPS)
         "${CMAKE_SOURCE_DIR}/engine/src/runtime/runtime_session_publication.cpp"
         PROPERTIES UNITY_GROUP "runtime_session"
     )
-endif()
-if(MSVC)
-    # RuntimeSession exceeds the standard COFF section limit.
-    target_compile_options(noveltea_runtime PRIVATE /bigobj)
 endif()
 target_link_libraries(noveltea_runtime
     PUBLIC
@@ -109,11 +105,6 @@ add_library(noveltea_editor_protocol STATIC
     src/media/animated_webp_alpha.cpp
 )
 noveltea_configure_internal_module(noveltea_editor_protocol)
-if(MSVC)
-    # Editor runtime protocol exceeds the standard COFF object section count.
-    set_property(SOURCE src/core/editor_runtime_protocol.cpp
-        APPEND PROPERTY COMPILE_OPTIONS /bigobj)
-endif()
 target_compile_definitions(noveltea_editor_protocol PRIVATE
     NOVELTEA_ENABLE_EDITOR_VIEWPORT=$<BOOL:${NOVELTEA_ENABLE_EDITOR_VIEWPORT}>
 )
@@ -180,15 +171,6 @@ if(NOVELTEA_ENABLE_OZZ_ANIMATION)
 endif()
 add_library(noveltea_engine STATIC ${NOVELTEA_ENGINE_FILES})
 noveltea_configure_internal_module(noveltea_engine)
-if(MSVC)
-    # Focused preview, GameHost, and Engine exceed the standard COFF object
-    # section count in Debug and Release.
-    set_property(SOURCE
-        src/engine.cpp
-        src/host/focused_preview_presenter.cpp
-        src/host/game_host.cpp
-        APPEND PROPERTY COMPILE_OPTIONS /bigobj)
-endif()
 target_link_libraries(noveltea_engine PRIVATE
     noveltea_editor_protocol
     noveltea_text_core

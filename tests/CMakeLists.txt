@@ -436,6 +436,9 @@ if(NOVELTEA_ENABLE_CI_UNITY_GROUPS)
         script/typed_runtime_session_room_interaction_tests.cpp
         PROPERTIES UNITY_GROUP "typed_runtime_session_tests_b"
     )
+    if(MSVC)
+        target_compile_options(noveltea_script_lua_tests PRIVATE /bigobj)
+    endif()
 endif()
 catch_discover_tests(noveltea_script_lua_tests)
 
