@@ -847,6 +847,12 @@ public:
                 output.color_pipeline != ColorPipeline::Hdr)
                 return fail<std::vector<ExpandedNode>>("spatial.invalid_color_pipeline",
                                                        "Unknown Stage output color pipeline.");
+        for (const auto& output : stage.outputs)
+            if (output.bloom &&
+                (output.color_pipeline != ColorPipeline::Hdr || !output.bloom->valid()))
+                return fail<std::vector<ExpandedNode>>(
+                    "spatial.invalid_bloom",
+                    "Stage output bloom requires HDR and values within their ranges.");
         if (stage.space == StageSpace::Canvas2D && stage.tone_mapping != ToneMapping::None &&
             !stage_has_hdr_output(stage.outputs))
             return fail<std::vector<ExpandedNode>>(
@@ -3787,8 +3793,8 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
             if (camera == keys.end())
                 return fail<StageOccurrences>("spatial.missing_camera",
                                               "Stage output has no mounted Camera");
-            StageOutputSnapshot snapshot{mount.key, camera->second,       output.target, {},
-                                         {},        output.color_pipeline};
+            StageOutputSnapshot snapshot{mount.key, camera->second,        output.target, {},
+                                         {},        output.color_pipeline, output.bloom};
             for (const auto& pass : output.postprocess)
                 snapshot.postprocess.push_back({pass});
             if (const auto* surface = std::get_if<SurfaceOutput>(&output.target))
@@ -4963,6 +4969,7 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     CanvasStageOutputFrame frame{stage.key, output.camera, target_viewport, admits_input, {}, {}};
     frame.tone_mapping = stage.tone_mapping;
     frame.color_pipeline = output.color_pipeline;
+    frame.bloom = output.bloom;
     if (!visible)
         return Result<CanvasStageOutputFrame, Diagnostics>::success(std::move(frame));
 

@@ -20,6 +20,10 @@ set(NOVELTEA_SHADER_PROGRAMS
     masked_quad vs_quad.sc fs_masked_quad.sc
     stage_blur vs_quad.sc fs_stage_blur.sc
     hdr_resolve vs_quad.sc fs_hdr_resolve.sc
+    bloom_extract vs_bloom.sc fs_bloom_extract.sc
+    bloom_down vs_bloom.sc fs_bloom_down.sc
+    bloom_up vs_bloom.sc fs_bloom_up.sc
+    bloom_resolve vs_bloom.sc fs_bloom_resolve.sc
     deformed_quad vs_deformed_quad.sc fs_quad.sc
     weighted_quad vs_weighted_quad.sc fs_quad.sc
     deformed_masked_quad vs_deformed_masked_quad.sc world/fs_masked_mesh.sc

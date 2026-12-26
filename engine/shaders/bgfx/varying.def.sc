@@ -9,3 +9,4 @@ vec2 v_blur0     : TEXCOORD1;
 vec2 v_blur1     : TEXCOORD2;
 vec2 v_blur2     : TEXCOORD3;
 vec2 v_blur3     : TEXCOORD4;
+highp vec2 v_filterUv : TEXCOORD1;

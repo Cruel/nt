@@ -74,6 +74,8 @@ function(noveltea_collect_shader_inputs source_dir out_var)
         "${source_dir}/varying.def.sc"
         "${source_dir}/text.varying.def.sc"
         "${source_dir}/noveltea_shader.sc"
+        "${source_dir}/noveltea_hdr_resolve.sc"
+        "${source_dir}/noveltea_bloom.sc"
         "${source_dir}/noveltea_color_grade.sc"
         "${source_dir}/noveltea_deformation.sc"
         "${source_dir}/noveltea_masked_quad.sc"

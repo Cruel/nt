@@ -163,6 +163,38 @@ it('edits the size and exclusions of a surface output', () => {
   expect(vi.mocked(commitStageOutputs).mock.lastCall?.[2]?.[0]?.colorPipeline).toBeUndefined();
 });
 
+it('enables bloom with defaults on HDR outputs and drops it with HDR', () => {
+  const target: Target = { kind: 'surface', surface: 'feed' };
+  const show = (output: object) => {
+    cleanup();
+    render(
+      <StageOutputsPanel
+        stageId="room"
+        data={{ ...stage(target), outputs: [{ camera, target, ...output }] }}
+        disabled={false}
+        onError={vi.fn()}
+      />,
+    );
+  };
+  const committed = () => vi.mocked(commitStageOutputs).mock.lastCall?.[2]?.[0];
+
+  show({});
+  expect(screen.queryByLabelText('Output 1 bloom')).toBeNull();
+
+  show({ colorPipeline: 'hdr' });
+  fireEvent.click(screen.getByLabelText('Output 1 bloom'));
+  expect(committed()?.bloom).toEqual({});
+
+  show({ colorPipeline: 'hdr', bloom: { intensity: 2 } });
+  const intensity = screen.getByLabelText('Output 1 bloom intensity');
+  fireEvent.focus(intensity);
+  fireEvent.change(intensity, { target: { value: '0.8' } });
+  fireEvent.blur(intensity);
+  expect(committed()?.bloom).toEqual({});
+  fireEvent.change(screen.getByLabelText('Output 1 color pipeline'), { target: { value: 'sdr' } });
+  expect(committed()).toEqual({ camera, target });
+});
+
 it('replaces a Visual or Mesh image with a mirrored Stage Output', () => {
   const project = createAuthoringProject();
   const onCommitPatch = vi.fn().mockResolvedValue(true);

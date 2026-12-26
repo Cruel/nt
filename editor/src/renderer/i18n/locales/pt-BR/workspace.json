@@ -777,6 +777,20 @@
       "colorPipelineAria": "Pipeline de cor da saída {{index}}",
       "colorPipelineSdr": "SDR",
       "colorPipelineHdr": "HDR (Linear)",
+      "bloom": "Bloom",
+      "bloomAria": "Bloom da saída {{index}}",
+      "bloomFields": {
+        "threshold": "Limiar",
+        "softKnee": "Suavização do Limiar",
+        "intensity": "Intensidade",
+        "scatter": "Dispersão"
+      },
+      "bloomFieldsAria": {
+        "threshold": "Limiar do bloom da saída {{index}}",
+        "softKnee": "Suavização do limiar do bloom da saída {{index}}",
+        "intensity": "Intensidade do bloom da saída {{index}}",
+        "scatter": "Dispersão do bloom da saída {{index}}"
+      },
       "surfaceId": "ID da Superfície",
       "surfaceIdAria": "ID da superfície da saída {{index}}",
       "visible": "Visível",

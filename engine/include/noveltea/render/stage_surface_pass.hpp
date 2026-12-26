@@ -185,6 +185,29 @@ struct StageBlur {
     Rect viewport{};
 };
 
+// What a bloom resolve publishes. Anything but Final is for local inspection of one output.
+enum class StageBloomInspection : std::uint8_t {
+    Final,
+    Threshold, // The soft-knee extraction, per scene texel.
+    Bloom      // The filtered halo at its authored intensity.
+};
+
+// Bloom draws one fused extraction and reduction, three reductions and three upsamples
+// between the scene and its resolve. Each level is half the one before, rounded up.
+inline constexpr std::uint16_t stage_bloom_levels = 4;
+inline constexpr std::uint16_t stage_bloom_views = 2 * stage_bloom_levels - 1;
+// Private intermediates before these hold the SDR postprocess chain.
+inline constexpr std::uint16_t stage_bloom_first_intermediate = 2;
+
+[[nodiscard]] constexpr RenderSurfaceExtent stage_bloom_level_extent(RenderSurfaceExtent extent,
+                                                                     std::uint16_t level) noexcept
+{
+    const auto halve = [](auto axis) { return static_cast<decltype(axis)>(axis / 2 + axis % 2); };
+    for (std::uint16_t i = 0; i <= level; ++i)
+        extent = {halve(extent.width), halve(extent.height)};
+    return extent;
+}
+
 // Opt-in cost of a camera feed or filtered group, on top of its scratch render and
 // promotion. Its surfaces count against the effect working set.
 struct StageSurfaceEffect {
@@ -201,6 +224,9 @@ struct StageSurfaceEffect {
     core::ToneMapping tone_mapping = core::ToneMapping::None;
     // An HDR group stays linear for its parent instead of resolving to display color.
     bool keep_linear = false;
+    // Reserved and drawn only while the output is effectively HDR.
+    std::optional<core::StageBloom> bloom = std::nullopt;
+    StageBloomInspection bloom_inspection = StageBloomInspection::Final;
 
     void reserve_postprocess(RenderSurfaceExtent extent)
     {

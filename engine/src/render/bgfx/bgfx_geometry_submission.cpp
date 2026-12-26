@@ -1001,6 +1001,16 @@ bool GeometrySubmission::hdr_resolve_ready() const noexcept
            bgfx::isValid(bgfx::UniformHandle{m_output_pipeline_uniform});
 }
 
+bool GeometrySubmission::bloom_ready() const noexcept
+{
+    return std::ranges::all_of(
+               std::array{m_bloom_extract_program, m_bloom_down_program, m_bloom_up_program,
+                          m_bloom_resolve_program},
+               [](auto program) { return bgfx::isValid(bgfx::ProgramHandle{program}); }) &&
+           bgfx::isValid(bgfx::UniformHandle{m_bloom_uniform}) &&
+           bgfx::isValid(bgfx::UniformHandle{m_bloom_sampler});
+}
+
 void GeometrySubmission::set_output_pipeline(MaterialOutputPipeline pipeline, bool linear_texture,
                                              stage_node_registry::BlendMode mode) const
 {
@@ -1427,14 +1437,18 @@ void GeometrySubmission::submit_promotion(std::uint16_t view, std::uint16_t text
         m_render_host->pass(view).submit(program);
 }
 
+static float tone_mapping_mode(core::ToneMapping curve) noexcept
+{
+    return curve == core::ToneMapping::Aces       ? 0.0f
+           : curve == core::ToneMapping::Reinhard ? 1.0f
+                                                  : 2.0f;
+}
+
 void GeometrySubmission::submit_hdr_resolve(std::uint16_t view, std::uint16_t texture,
                                             core::ToneMapping curve,
                                             const PreparedQuadGeometry* geometry)
 {
-    const float mode = curve == core::ToneMapping::Aces       ? 0.0f
-                       : curve == core::ToneMapping::Reinhard ? 1.0f
-                                                              : 2.0f;
-    const float resolve_params[4]{mode, 0.0f, 0.0f, 0.0f};
+    const float resolve_params[4]{tone_mapping_mode(curve), 0.0f, 0.0f, 0.0f};
     bgfx::setUniform(bgfx::UniformHandle{m_hdr_resolve_uniform}, resolve_params);
     bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture},
                      bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
@@ -1445,6 +1459,66 @@ void GeometrySubmission::submit_hdr_resolve(std::uint16_t view, std::uint16_t te
         m_render_host->pass(view).submit_transient(program, geometry->vertices, geometry->indices);
     else
         m_render_host->pass(view).submit(program);
+}
+
+static std::array<float, 8> bloom_uniform(RenderSurfaceExtent source,
+                                          const core::StageBloom& bloom) noexcept
+{
+    const float width = source.width, height = source.height;
+    return {1 / width,       1 / height,
+            width,           height,
+            bloom.threshold, bloom.threshold * bloom.soft_knee,
+            bloom.scatter,   0};
+}
+
+bool GeometrySubmission::submit_bloom_step(std::uint16_t view, std::uint16_t texture,
+                                           RenderSurfaceExtent source, BloomStep step,
+                                           const core::StageBloom& bloom)
+{
+    const bgfx::ProgramHandle program{step == BloomStep::Extract ? m_bloom_extract_program
+                                      : step == BloomStep::Down  ? m_bloom_down_program
+                                                                 : m_bloom_up_program};
+    QuadCommand quad;
+    quad.rect = {0, 0, 1, 1};
+    quad.uv = RenderHost::surface_uv();
+    PreparedQuadGeometry geometry;
+    if (!prepare_quad_geometry(quad, geometry))
+        return false;
+    const auto values = bloom_uniform(source, bloom);
+    bgfx::setUniform(bgfx::UniformHandle{m_bloom_uniform}, values.data(), 2);
+    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture},
+                     bgfx_sampler_flags(step == BloomStep::Extract
+                                            ? MaterialTextureSampler::ClampNearest
+                                            : MaterialTextureSampler::ClampLinear));
+    bgfx::setScissor(UINT16_MAX);
+    bgfx::setState(BGFX_STATE_WRITE_RGB |
+                   (step == BloomStep::Up
+                        ? BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_ONE)
+                        : BGFX_STATE_WRITE_A));
+    m_render_host->pass(view).submit_transient(program, geometry.vertices, geometry.indices);
+    return true;
+}
+
+void GeometrySubmission::submit_bloom_resolve(std::uint16_t view, std::uint16_t scene,
+                                              RenderSurfaceExtent extent,
+                                              std::uint16_t bloom_texture, core::ToneMapping curve,
+                                              const core::StageBloom& bloom,
+                                              StageBloomInspection inspection,
+                                              const PreparedQuadGeometry& geometry)
+{
+    const float resolve_params[4]{tone_mapping_mode(curve), bloom.intensity,
+                                  static_cast<float>(inspection), 0.0f};
+    const auto values = bloom_uniform(extent, bloom);
+    bgfx::setUniform(bgfx::UniformHandle{m_hdr_resolve_uniform}, resolve_params);
+    bgfx::setUniform(bgfx::UniformHandle{m_bloom_uniform}, values.data(), 2);
+    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{scene},
+                     bgfx_sampler_flags(MaterialTextureSampler::ClampNearest));
+    bgfx::setTexture(1, bgfx::UniformHandle{m_bloom_sampler}, bgfx::TextureHandle{bloom_texture},
+                     bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+    bgfx::setScissor(UINT16_MAX);
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+    m_render_host->pass(view).submit_transient(bgfx::ProgramHandle{m_bloom_resolve_program},
+                                               geometry.vertices, geometry.indices);
 }
 
 bool GeometrySubmission::submit_stage_blur(std::uint16_t view, std::uint16_t texture, Rect uv,
@@ -1876,6 +1950,12 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_stage_blur_uniform = bgfx::createUniform("u_stageBlur", bgfx::UniformType::Vec4, 3).idx;
     m_hdr_resolve_program = shader_loader.load_program(SystemShader::HdrResolve).idx;
     m_hdr_resolve_uniform = bgfx::createUniform("u_hdrResolve", bgfx::UniformType::Vec4).idx;
+    m_bloom_extract_program = shader_loader.load_program(SystemShader::BloomExtract).idx;
+    m_bloom_down_program = shader_loader.load_program(SystemShader::BloomDown).idx;
+    m_bloom_up_program = shader_loader.load_program(SystemShader::BloomUp).idx;
+    m_bloom_resolve_program = shader_loader.load_program(SystemShader::BloomResolve).idx;
+    m_bloom_uniform = bgfx::createUniform("u_bloom", bgfx::UniformType::Vec4, 2).idx;
+    m_bloom_sampler = bgfx::createUniform("s_bloom", bgfx::UniformType::Sampler).idx;
     m_output_pipeline_uniform =
         bgfx::createUniform("u_outputPipeline", bgfx::UniformType::Vec4).idx;
     m_masked_world_mesh_program = shader_loader.load_program(SystemShader::MaskedWorldMesh).idx;
@@ -2013,17 +2093,21 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
     if (bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_premultiplied_quad_program});
     for (auto program :
-         {m_stage_blur_program, m_hdr_resolve_program, m_graded_quad_program,
+         {m_stage_blur_program, m_hdr_resolve_program, m_bloom_extract_program,
+          m_bloom_down_program, m_bloom_up_program, m_bloom_resolve_program, m_graded_quad_program,
           m_graded_world_mesh_program, m_masked_quad_program, m_masked_world_mesh_program})
         if (bgfx::isValid(bgfx::ProgramHandle{program}))
             bgfx::destroy(bgfx::ProgramHandle{program});
-    for (auto uniform : {m_stage_blur_uniform, m_hdr_resolve_uniform, m_output_pipeline_uniform,
-                         m_color_grade_uniform, m_visual_mask_uniform, m_visual_mask_sampler,
-                         m_deformation_uniform, m_deformation_sampler, m_deformation_grid_uniform})
+    for (auto uniform : {m_stage_blur_uniform, m_hdr_resolve_uniform, m_bloom_uniform,
+                         m_bloom_sampler, m_output_pipeline_uniform, m_color_grade_uniform,
+                         m_visual_mask_uniform, m_visual_mask_sampler, m_deformation_uniform,
+                         m_deformation_sampler, m_deformation_grid_uniform})
         if (bgfx::isValid(bgfx::UniformHandle{uniform}))
             bgfx::destroy(bgfx::UniformHandle{uniform});
     m_masked_quad_program = m_masked_world_mesh_program = UINT16_MAX;
     m_stage_blur_program = m_stage_blur_uniform = UINT16_MAX;
+    m_bloom_extract_program = m_bloom_down_program = m_bloom_up_program = UINT16_MAX;
+    m_bloom_resolve_program = m_bloom_uniform = m_bloom_sampler = UINT16_MAX;
     m_hdr_resolve_program = m_hdr_resolve_uniform = m_output_pipeline_uniform = UINT16_MAX;
     m_visual_mask_uniform = m_visual_mask_sampler = UINT16_MAX;
     m_deformation_uniform = m_deformation_sampler = m_deformation_grid_uniform = UINT16_MAX;

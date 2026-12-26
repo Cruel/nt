@@ -3189,6 +3189,22 @@ TEST_CASE("Render surface executor schedules mixed intervals and retains complet
         REQUIRE(renderer.draw_stage_surface_passes(std::span{&filtered, 1}));
         CHECK(renderer.retained_stage_sample());
         CHECK(finish(filtered.target) == Pixel{0, 64, 0, 255});
+        // Bloom resolves before the chain. Gray 0.5 is linear 0.214, doubled by its own glow.
+        QuadBatch gray;
+        gray.draw({.rect = filtered.viewport, .color = {.5f, .5f, .5f, 1}});
+        StageSurfacePass glowing{filtered.target, filtered.viewport, gray, StageSurfaceEffect{}};
+        glowing.effect->requested_pipeline = core::ColorPipeline::Hdr;
+        glowing.effect->scratch_format = RenderSurfaceFormat::Rgba16f;
+        glowing.effect->bloom =
+            core::StageBloom{.threshold = 0, .soft_knee = 0, .intensity = 1, .scatter = 0};
+        glowing.effect->postprocess = {pass(1, .5f), pass(1, .5f)};
+        glowing.effect->reserve_postprocess(glowing.target->extent);
+        begin();
+        REQUIRE(renderer.draw_stage_surface_passes(std::span{&glowing, 1}));
+        CHECK_FALSE(renderer.retained_stage_sample());
+        const auto bloomed = finish(glowing.target);
+        CHECK(std::abs(int{bloomed[0]} - 175) <= 2);
+        CHECK(std::abs(int{bloomed[1]} - 44) <= 2);
         renderer.set_shader_material_project(nullptr);
     }
 
@@ -7266,4 +7282,323 @@ TEST_CASE("World HDR Stage outputs keep lit highlights until one Stage curve",
     }
     fixture.renderer.set_shader_material_project(nullptr);
     fixture.assets.clear_supplemental_leases_on_owner();
+}
+
+TEST_CASE("HDR Stage outputs bloom visible highlights and keep transparent halo coverage",
+          "[gpu][spatial][hdr][bloom]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+
+    const auto encode = [](double l) {
+        const double c = std::clamp(l, 0.0, 1.0);
+        return c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1.0 / 2.4) - 0.055;
+    };
+    const auto decode = [](double s) {
+        return s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4);
+    };
+    // Reinhard keeps light above one distinguishable after the resolve.
+    const auto display = [&](double l) { return encode(l / (1 + l)); };
+
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    auto& renderer = fixture.renderer;
+    REQUIRE(renderer.hdr_capability().supported);
+
+    const auto make_pass = [&](Rect area, const QuadBatch& scene, std::optional<StageBloom> bloom,
+                               StageBloomInspection inspection = StageBloomInspection::Final) {
+        auto target = renderer.allocate_stage_surface(area);
+        REQUIRE(target);
+        StageSurfacePass pass{target.value(), area, scene, StageSurfaceEffect{}};
+        pass.effect->requested_pipeline = ColorPipeline::Hdr;
+        pass.effect->tone_mapping = ToneMapping::Reinhard;
+        pass.effect->scratch_format = RenderSurfaceFormat::Rgba16f;
+        pass.effect->bloom = bloom;
+        pass.effect->bloom_inspection = inspection;
+        return pass;
+    };
+    // Draws the pass and copies its surface 1:1 over an optional opaque backdrop.
+    const auto render = [&](const StageSurfacePass& pass,
+                            std::optional<Color> backdrop = std::nullopt) {
+        begin_blend_frame(fixture);
+        REQUIRE(renderer.draw_stage_surface_passes(std::span{&pass, 1}));
+        QuadBatch present;
+        if (backdrop)
+            present.draw({.rect = pass.viewport, .color = *backdrop});
+        QuadCommand quad;
+        quad.rect = pass.viewport;
+        quad.surface_source = pass.target->surface;
+        quad.premultiplied_texture = true;
+        present.draw(quad);
+        renderer.draw_stage_canvas(present, {0, 0, blend_size, blend_size},
+                                   WorldCompositionPass::Ordinary);
+        read_blend_pixels(fixture);
+    };
+    const auto at = [&](std::size_t x, std::size_t y) -> Rgba {
+        const auto line = bgfx::getCaps()->originBottomLeft ? blend_size - 1 - y : y;
+        const auto& pixel = fixture.pixels[line * blend_size + x];
+        return {pixel[0] / 255.0, pixel[1] / 255.0, pixel[2] / 255.0, pixel[3] / 255.0};
+    };
+    const auto near = [](double actual, double expected) {
+        CAPTURE(actual, expected);
+        CHECK(std::abs(actual - expected) <= 2.5 / 255);
+    };
+    // `layers` additive copies of an sRGB color reach that multiple of its linear light.
+    const auto light = [](QuadBatch& scene, Rect rect, Color color, int layers) {
+        for (int i = 0; i < layers; ++i)
+            scene.draw({.rect = rect,
+                        .color = color,
+                        .blend_mode = i ? StageBlendMode::add : StageBlendMode::normal});
+    };
+
+    SECTION("uniform light matches the extraction, level sum and resolve in closed form")
+    {
+        struct Case {
+            Rect area;
+            Color color;
+            int layers;
+            StageBloom bloom;
+            std::array<double, 3> extracted;
+        };
+        const double half = decode(.5);
+        const std::array cases{
+            // Hard threshold above, at and below the light. k = 0 never divides.
+            Case{{0, 0, 32, 32}, {1, 1, 1, 1}, 2, {1, 0, .5f, .7f}, {1, 1, 1}},
+            Case{{0, 0, 32, 32}, {1, 1, 1, 1}, 1, {1, 0, .5f, .7f}, {0, 0, 0}},
+            // Soft knee at the threshold: q = k = 0.5, so soft = 0.25 / 2.
+            Case{{0, 0, 32, 32}, {1, 1, 1, 1}, 1, {}, {.125, .125, .125}},
+            // The knee starts at t - k = 1.
+            Case{{0, 0, 32, 32}, {1, 1, 1, 1}, 1, {2, .5f, .5f, .7f}, {0, 0, 0}},
+            Case{{0, 0, 32, 32}, {.5f, .5f, .5f, 1}, 1, {0, 1, .5f, .7f}, {half, half, half}},
+            // The brightest channel decides, so the hue survives.
+            Case{{0, 0, 32, 32}, {1, .5f, 0, 1}, 2, {1, 0, .5f, .7f}, {1, half, 0}},
+            // Odd and tiny surfaces keep normalized weights at their clamped edges.
+            Case{{0, 0, 1, 1}, {1, 1, 1, 1}, 2, {1, 0, .5f, 1}, {1, 1, 1}},
+            Case{{0, 0, 3, 1}, {1, 1, 1, 1}, 2, {1, 0, .5f, .7f}, {1, 1, 1}},
+            Case{{0, 0, 37, 21}, {1, 1, 1, 1}, 2, {1, 0, .5f, .7f}, {1, 1, 1}},
+            Case{{0, 0, 32, 32}, {1, 1, 1, 1}, 2, {1, 0, 16, 1}, {1, 1, 1}},
+        };
+        for (std::size_t i = 0; i < cases.size(); ++i) {
+            CAPTURE(i);
+            const auto& test = cases[i];
+            QuadBatch scene;
+            light(scene, test.area, test.color, test.layers);
+            const double s = test.bloom.scatter;
+            const double levels = 1 + s + s * s + s * s * s;
+            const std::array color{test.color.r, test.color.g, test.color.b};
+            for (const auto inspection :
+                 {StageBloomInspection::Final, StageBloomInspection::Threshold,
+                  StageBloomInspection::Bloom}) {
+                CAPTURE(static_cast<int>(inspection));
+                render(make_pass(test.area, scene, test.bloom, inspection));
+                for (const auto [x, y] :
+                     {std::pair{0.f, 0.f}, {test.area.width - 1, test.area.height - 1}}) {
+                    const auto pixel = at(static_cast<std::size_t>(x), static_cast<std::size_t>(y));
+                    for (std::size_t c = 0; c < 3; ++c) {
+                        const double bloom = test.extracted[c] * levels * test.bloom.intensity;
+                        near(pixel[c], display(inspection == StageBloomInspection::Threshold
+                                                   ? test.extracted[c]
+                                               : inspection == StageBloomInspection::Bloom
+                                                   ? bloom
+                                                   : decode(color[c]) * test.layers + bloom));
+                    }
+                }
+            }
+        }
+    }
+
+    SECTION("a single bright texel is extracted before it is averaged")
+    {
+        // Linear 4 averaged over the 4 x 4 footprint would stay below the threshold.
+        const Rect area{0, 0, 16, 16};
+        QuadBatch scene;
+        light(scene, {4, 4, 1, 1}, {1, 1, 1, 1}, 4);
+        // Without scatter only the first level remains. On an even size its weights are 5/32
+        // for the texel's own block and 1/32 around it, then bilinear on the way up.
+        render(make_pass(area, scene, StageBloom{1, 0, 1, 0}, StageBloomInspection::Bloom));
+        const auto level = [](int x, int y) {
+            if (x < 1 || x > 2 || y < 1 || y > 2)
+                return 0.0;
+            return x == 2 && y == 2 ? 3 * 5.0 / 32 : 3 * 1.0 / 32;
+        };
+        for (const auto [x, y] : {std::pair{4, 4}, {5, 5}, {3, 4}, {2, 2}, {6, 4}, {9, 9}}) {
+            CAPTURE(x, y);
+            // Pixel centers fall a quarter texel from the nearest level texel.
+            const int left = (x - 1) >> 1, top = (y - 1) >> 1;
+            const double fx = x % 2 ? .25 : .75, fy = y % 2 ? .25 : .75;
+            const double expected =
+                (level(left, top) * (1 - fx) + level(left + 1, top) * fx) * (1 - fy) +
+                (level(left, top + 1) * (1 - fx) + level(left + 1, top + 1) * fx) * fy;
+            near(at(x, y)[0], display(expected));
+            near(at(x, y)[3], display(expected));
+        }
+    }
+
+    SECTION("halos cover empty space without exceeding their alpha")
+    {
+        const Rect area{0, 0, 64, 64};
+        const Rect sign{24, 24, 8, 8};
+        const StageBloom bloom{1, .5f, 4, .7f};
+        for (const Color color : {Color{1, 1, 1, 1}, Color{1, .3f, .1f, 1}}) {
+            const bool neutral = color.g == 1;
+            CAPTURE(neutral);
+            QuadBatch scene;
+            light(scene, sign, color, 4);
+            const auto pass = make_pass(area, scene, bloom);
+            render(pass);
+            std::size_t halo = 0;
+            bool bounded = true, covered = true;
+            for (std::size_t y = 0; y < 64; ++y)
+                for (std::size_t x = 0; x < 64; ++x) {
+                    const auto p = at(x, y);
+                    const double brightest = std::max({p[0], p[1], p[2]});
+                    bounded &= brightest <= p[3];
+                    if (x >= 24 && x < 32 && y >= 24 && y < 32)
+                        continue;
+                    covered &= brightest == p[3];
+                    halo += p[3] > 0;
+                }
+            CHECK(bounded);
+            CHECK(covered);
+            CHECK(halo > 500);
+            const auto transparent = at(36, 28);
+            render(pass, Color{0, 0, 0, 1});
+            for (std::size_t c = 0; c < 3; ++c)
+                near(at(36, 28)[c], transparent[c]);
+            render(pass, Color{1, 1, 1, 1});
+            near(at(36, 28)[0], 1);
+            near(at(36, 28)[2], 1 - transparent[3] + transparent[2]);
+            if (neutral)
+                near(at(36, 28)[2], 1);
+            else
+                CHECK(at(36, 28)[2] < .95);
+        }
+    }
+
+    SECTION("only visible light glows")
+    {
+        const Rect area{0, 0, 32, 32};
+        const Rect sign{8, 8, 16, 16};
+        const StageBloom bloom{0, 0, 1, .7f};
+        QuadBatch occluded;
+        light(occluded, sign, {1, 1, 1, 1}, 4);
+        occluded.draw({.rect = sign, .color = {0, 0, 0, 1}});
+        render(make_pass(area, occluded, bloom));
+        CHECK(at(16, 16) == Rgba{0, 0, 0, 1});
+        CHECK(at(4, 16) == Rgba{0, 0, 0, 0});
+
+        QuadBatch empty;
+        light(empty, sign, {1, 1, 1, 0}, 4);
+        render(make_pass(area, empty, bloom));
+        CHECK(at(16, 16) == Rgba{0, 0, 0, 0});
+
+        // An inverted mask over the 1 x 1 white texture hides the whole sign.
+        const std::uint32_t white = 0xffffffff;
+        fixture.sprite_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8,
+                                                       0, bgfx::copy(&white, sizeof(white)));
+        for (const bool inverted : {false, true}) {
+            QuadBatch masked;
+            QuadCommand quad{.rect = sign, .color = {1, 1, 1, 1}};
+            quad.visual_mask = VisualMaskDraw{.texture = {fixture.sprite_texture.idx},
+                                              .u = {1, 0, 0},
+                                              .v = {0, 1, 0},
+                                              .invert = inverted};
+            masked.draw(quad);
+            render(make_pass(area, masked, bloom));
+            CHECK((at(4, 16)[3] > 0) == !inverted);
+        }
+
+        // A low-alpha Add core over empty space never exceeds its own coverage.
+        QuadBatch core;
+        core.draw({.rect = sign, .color = {1, 1, 1, .25f}, .blend_mode = StageBlendMode::add});
+        auto weak = make_pass(area, core, StageBloom{0, 0, 0, .7f});
+        weak.effect->tone_mapping = ToneMapping::None;
+        render(weak);
+        near(at(16, 16)[3], .25);
+        near(at(16, 16)[0], .25);
+    }
+
+    SECTION("bloom allocates and reserves only while it is effective")
+    {
+        const Rect area{0, 0, 32, 32};
+        QuadBatch scene;
+        light(scene, area, {1, 1, 1, 1}, 2);
+        // Readback frames release idle targets, so every render allocates its own again.
+        const auto allocated = [&](const StageSurfacePass& pass) {
+            const auto before = renderer.spatial_render_counters().color_target_allocations;
+            render(pass);
+            return renderer.spatial_render_counters().color_target_allocations - before;
+        };
+        const auto plain = make_pass(area, scene, std::nullopt);
+        const auto glowing = make_pass(area, scene, StageBloom{});
+        CHECK(allocated(plain) == 1);
+        CHECK(allocated(glowing) == 1 + stage_bloom_levels);
+        renderer.set_force_hdr_unsupported_for_test("no half float");
+        CHECK(allocated(glowing) == 1);
+        near(at(16, 16)[0], 1);
+        renderer.set_force_hdr_unsupported_for_test(std::nullopt);
+
+        // Nine views each: ten fit into the 96 Stage views, the eleventh does not.
+        std::vector<StageSurfacePass> many;
+        for (int i = 0; i < 11; ++i)
+            many.push_back(make_pass(area, scene, StageBloom{}));
+        CHECK(renderer.validate_stage_surface_passes(std::span{many}.first(10)));
+        const auto rejected = renderer.validate_stage_surface_passes(many);
+        REQUIRE_FALSE(rejected);
+        CHECK(rejected.error().front().code == "stage.surface_view_capacity");
+        for (auto& pass : many)
+            pass.effect->bloom.reset();
+        CHECK(renderer.validate_stage_surface_passes(many));
+    }
+}
+
+TEST_CASE("An authored HDR Canvas viewport reaches the screen with its bloom",
+          "[gpu][spatial][hdr][bloom]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    ColorResources resources;
+    auto camera = canvas_node("camera");
+    camera.attachments.emplace_back(Camera{Canvas2D{{blend_size, blend_size}, 1, 100}});
+    const auto id = StageId::create("main").value();
+    const StageMountKey mount{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                              StageMountSlotId::create("main").value()};
+    const auto draw = [&](std::optional<StageBloom> bloom) {
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(
+            id, Stage{id,
+                      StageSpace::Canvas2D,
+                      {camera, canvas_artwork("sign", {48, 48, 32, 32}, {1, 1, 1, 1})},
+                      {{{{}, {camera.id}}, ViewportOutput{}, {}, ColorPipeline::Hdr, bloom}}});
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(definitions, {{mount, id}}));
+        const auto allocate = [&](Rect viewport) {
+            return fixture.renderer.allocate_stage_surface(viewport);
+        };
+        StagePresentationBackend backend(resources, allocate, allocate);
+        REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                  PresentationSnapshotRevision::from_number(1),
+                                  {blend_size, blend_size}));
+        auto plan = make_stage_draw_plan(backend.frame()->outputs, {blend_size, blend_size});
+        REQUIRE(plan.outputs.size() == 1);
+        begin_blend_frame(fixture);
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(plan.surfaces));
+        const auto& output = plan.outputs.front();
+        fixture.renderer.draw_stage_canvas(output.world, output.viewport,
+                                           WorldCompositionPass::Ordinary);
+        for (const auto& overlay : plan.overlays)
+            fixture.renderer.draw_stage_canvas(overlay.batch, output.viewport,
+                                               WorldCompositionPass::Ordinary);
+        read_blend_pixels(fixture);
+    };
+    draw(std::nullopt);
+    CHECK(canvas_pixel(fixture, 64, 64)[0] > .9);
+    CHECK(canvas_pixel(fixture, 40, 64)[3] == 0);
+    draw(StageBloom{.threshold = .5f});
+    CHECK(canvas_pixel(fixture, 64, 64)[0] > .9);
+    CHECK(canvas_pixel(fixture, 40, 64)[3] > .05);
 }

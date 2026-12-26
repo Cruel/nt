@@ -1112,12 +1112,53 @@ export const stageOutputPassSchema = materialApplicationSchema.extend({
 });
 export type StageOutputPass = z.infer<typeof stageOutputPassSchema>;
 
+export const MAX_STAGE_BLOOM_THRESHOLD = 64;
+export const MAX_STAGE_BLOOM_INTENSITY = 16;
+export const DEFAULT_STAGE_BLOOM = {
+  threshold: 1,
+  softKnee: 0.5,
+  intensity: 0.8,
+  scatter: 0.7,
+} as const;
+
+export const spatialBloomSchema = z
+  .object({
+    threshold: z
+      .number()
+      .min(0)
+      .max(MAX_STAGE_BLOOM_THRESHOLD)
+      .optional()
+      .describe('Linear brightness where glow starts. Defaults to 1.'),
+    softKnee: z
+      .number()
+      .min(0)
+      .max(1)
+      .optional()
+      .describe('Softness of the threshold as a fraction of it. Defaults to 0.5.'),
+    intensity: z
+      .number()
+      .min(0)
+      .max(MAX_STAGE_BLOOM_INTENSITY)
+      .optional()
+      .describe('Brightness of the glow. Defaults to 0.8.'),
+    scatter: z
+      .number()
+      .min(0)
+      .max(1)
+      .optional()
+      .describe('Weight of the wider glow levels. Defaults to 0.7.'),
+  })
+  .strict();
+
 export const spatialOutputSchema = z
   .object({
     camera: nodeAddress,
     colorPipeline: spatialColorPipelineSchema
       .optional()
       .describe('Defaults to sdr. hdr renders the output in linear RGBA16F and resolves to SDR.'),
+    bloom: spatialBloomSchema
+      .optional()
+      .describe('Glow from bright visible pixels. Requires hdr. An empty block uses the defaults.'),
     postprocess: z.array(stageOutputPassSchema).max(MAX_STAGE_OUTPUT_POSTPROCESS_PASSES).optional(),
     target: z.discriminatedUnion('kind', [
       z
@@ -1174,12 +1215,21 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
         space?: string;
         toneMapping?: unknown;
         springWind?: unknown;
-        outputs?: readonly { colorPipeline?: unknown }[];
+        outputs?: readonly { colorPipeline?: unknown; bloom?: unknown }[];
         nodes: Node[];
       };
       const hasHdrOutput =
         Array.isArray(value.outputs) &&
         value.outputs.some((output) => output?.colorPipeline === 'hdr');
+      if (Array.isArray(value.outputs))
+        value.outputs.forEach((output, index) => {
+          if (output?.bloom !== undefined && output.colorPipeline !== 'hdr')
+            ctx.addIssue({
+              code: 'custom',
+              path: ['outputs', index, 'bloom'],
+              message: 'Bloom requires an HDR output.',
+            });
+        });
       if (
         value.space === 'canvas-2d' &&
         value.toneMapping !== undefined &&

@@ -118,6 +118,17 @@ hashing `hdr` and non-default curves while preserving existing hashes. Pure Canv
 `compiledFeatures` entry or `spatial-3d`. Reachable custom `engine-2d` or `engine-3d` fragments on
 an HDR output must certify `shaderOutput: sdr-and-linear-hdr` (`spatial.hdr_incompatible_material`).
 
+An HDR output may add `bloom`, glow from its bright visible pixels. No block means no bloom and no
+cost. An empty block enables the defaults and changes the Save Contract; explicit defaults hash like
+the empty block. Bloom on an SDR output is invalid, and an output that falls back to SDR skips it.
+
+| Field | Default | Range |
+| --- | --- | --- |
+| `threshold` | 1 | 0–64, linear light |
+| `softKnee` | 0.5 | 0–1, as a fraction of the threshold |
+| `intensity` | 0.8 | 0–16 |
+| `scatter` | 0.7 | 0–1, weight of each wider level |
+
 ## Lights
 
 - Only `world-3d` Nodes may carry a Light, one each: hemisphere, directional, point or spot. Colors are

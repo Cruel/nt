@@ -936,11 +936,32 @@ struct StageOutputPass : compiled::MaterialApplication {
     bool operator==(const StageOutputPass&) const = default;
 };
 
+// Glow from visible pixels brighter than the threshold. HDR outputs only.
+struct StageBloom {
+    static constexpr float maximum_threshold = 64;
+    static constexpr float maximum_intensity = 16;
+    float threshold = 1;
+    float soft_knee = 0.5f; // Fraction of the threshold.
+    float intensity = 0.8f;
+    float scatter = 0.7f;
+    [[nodiscard]] constexpr bool valid() const noexcept
+    {
+        // False for NaN as well.
+        const auto within = [](float value, float maximum) {
+            return value >= 0 && value <= maximum;
+        };
+        return within(threshold, maximum_threshold) && within(soft_knee, 1) &&
+               within(intensity, maximum_intensity) && within(scatter, 1);
+    }
+    bool operator==(const StageBloom&) const = default;
+};
+
 struct StageOutput {
     StageNodeAddress camera;
     std::variant<ViewportOutput, SurfaceOutput> target;
     std::vector<StageOutputPass> postprocess = {};
     ColorPipeline color_pipeline = ColorPipeline::Sdr;
+    std::optional<StageBloom> bloom = std::nullopt;
     bool operator==(const StageOutput&) const = default;
 };
 
@@ -1180,6 +1201,7 @@ struct StageOutputSnapshot {
     std::vector<StageOccurrenceId> excluded = {}; // Mounted SurfaceOutput::exclude roots.
     std::vector<StageOutputPassSnapshot> postprocess = {};
     ColorPipeline color_pipeline = ColorPipeline::Sdr;
+    std::optional<StageBloom> bloom = std::nullopt;
     bool operator==(const StageOutputSnapshot&) const = default;
 };
 
@@ -1410,6 +1432,7 @@ struct CanvasStageOutputFrame {
     std::map<StageOccurrenceId, CanvasGroupFrame> groups = {};
     ToneMapping tone_mapping = ToneMapping::None;
     ColorPipeline color_pipeline = ColorPipeline::Sdr;
+    std::optional<StageBloom> bloom = std::nullopt;
 };
 
 struct StageViewOverride {

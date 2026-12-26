@@ -1042,6 +1042,7 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
                 pass_effect = StageSurfaceEffect{};
             pass_effect->requested_pipeline = core::ColorPipeline::Hdr;
             pass_effect->tone_mapping = output.geometry.tone_mapping;
+            pass_effect->bloom = output.geometry.bloom;
             pass_effect->scratch_format = RenderSurfaceFormat::Rgba16f;
         }
         result.passes.push_back(

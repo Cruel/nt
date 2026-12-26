@@ -1376,6 +1376,14 @@ class Validator {
                     if (item.is_object() && item.contains("colorPipeline") &&
                         item.at("colorPipeline") == "hdr")
                         has_hdr_output = true;
+            if (value->contains("outputs") && value->at("outputs").is_array())
+                for (std::size_t i = 0; i < value->at("outputs").size(); ++i) {
+                    const auto& item = value->at("outputs").at(i);
+                    if (item.is_object() && item.contains("bloom") &&
+                        (!item.contains("colorPipeline") || item.at("colorPipeline") != "hdr"))
+                        issue(errors, path + "/outputs/" + std::to_string(i) + "/bloom",
+                              "semantic." + id, "Bloom requires an HDR output.");
+                }
             if (canvas && !has_hdr_output && value->contains("toneMapping") &&
                 value->at("toneMapping") != "none")
                 issue(errors, path + "/toneMapping", "semantic." + id,

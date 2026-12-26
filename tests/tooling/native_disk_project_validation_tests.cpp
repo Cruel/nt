@@ -265,6 +265,36 @@ TEST_CASE("Stage tone mapping round-trips through native disk compilation", "[li
                                 hdr_aces_curve.at("saveContract").as<std::string>(),
                                 hdr_reinhard_curve.at("saveContract").as<std::string>()}
               .size() == 3);
+
+    // Bloom: absent and empty differ, explicit defaults equal an empty block.
+    const auto write_bloom = [&](std::string_view pipeline, std::string_view bloom) {
+        write_canvas_hdr(pipeline, "");
+        auto text = read(canvas_hdr);
+        const auto at = text.find("      target: {kind: viewport}");
+        REQUIRE(at != std::string::npos);
+        write(canvas_hdr, text.insert(at, "      bloom: " + std::string(bloom) + "\n"));
+    };
+    write_bloom("hdr", "{}");
+    const auto bloom_empty = compile();
+    CHECK(bloom_empty.at("saveContract") != hdr_default_curve.at("saveContract"));
+    write_bloom("hdr", "{threshold: 1, softKnee: 0.5, intensity: 0.8, scatter: 0.7}");
+    CHECK(compile().at("saveContract") == bloom_empty.at("saveContract"));
+    write_bloom("hdr", "{threshold: 0, scatter: 0.7}");
+    CHECK(compile().at("saveContract") != bloom_empty.at("saveContract"));
+    for (const auto& [pipeline, bloom] :
+         std::vector<std::pair<std::string, std::string>>{{"sdr", "{}"},
+                                                          {"", "{}"},
+                                                          {"hdr", "{threshold: 64.5}"},
+                                                          {"hdr", "{softKnee: -0.1}"},
+                                                          {"hdr", "{intensity: .inf}"},
+                                                          {"hdr", "{scatter: 1.1}"},
+                                                          {"hdr", "{radius: 1}"}}) {
+        CAPTURE(pipeline, bloom);
+        write_bloom(pipeline, bloom);
+        std::string error;
+        auto session = noveltea::authoring::ProjectSession::open(project.root, error);
+        CHECK((!session || !session->validate_project().valid));
+    }
 }
 
 TEST_CASE("Default Compositing preserves the native and editor Save Contract", "[blend-mode]")

@@ -48,6 +48,14 @@ const char* system_shader_name(SystemShader shader)
         return "stage_blur";
     case SystemShader::HdrResolve:
         return "hdr_resolve";
+    case SystemShader::BloomExtract:
+        return "bloom_extract";
+    case SystemShader::BloomDown:
+        return "bloom_down";
+    case SystemShader::BloomUp:
+        return "bloom_up";
+    case SystemShader::BloomResolve:
+        return "bloom_resolve";
     case SystemShader::MaskedQuad:
         return "masked_quad";
     case SystemShader::MaskedWorldMesh:

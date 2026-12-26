@@ -9,6 +9,9 @@ import { emptyMaterialApplication } from '../../../../shared/project-schema/auth
 import { parseVariableData } from '../../../../shared/project-schema/authoring-variables';
 import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
 import {
+  DEFAULT_STAGE_BLOOM,
+  MAX_STAGE_BLOOM_INTENSITY,
+  MAX_STAGE_BLOOM_THRESHOLD,
   MAX_STAGE_OUTPUT_POSTPROCESS_PASSES,
   MAX_STAGE_SURFACE_AXIS,
   MAX_STAGE_SURFACE_SCALE,
@@ -180,6 +183,64 @@ function SurfaceOutputFields({
           ))}
         </select>
       </div>
+    </div>
+  );
+}
+
+const BLOOM_FIELDS = [
+  ['threshold', MAX_STAGE_BLOOM_THRESHOLD],
+  ['softKnee', 1],
+  ['intensity', MAX_STAGE_BLOOM_INTENSITY],
+  ['scatter', 1],
+] as const;
+
+function OutputBloomFields({
+  bloom,
+  index,
+  disabled,
+  onChange,
+}: {
+  bloom: StageOutput['bloom'];
+  index: number;
+  disabled: boolean;
+  onChange: (next: StageOutput['bloom']) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const label = { index: index + 1 };
+  return (
+    <div className="space-y-1.5">
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-[11px] text-muted-foreground">
+          {t('stageInspector.outputs.bloom')}
+        </span>
+        <Switch
+          size="sm"
+          aria-label={t('stageInspector.outputs.bloomAria', label)}
+          checked={bloom !== undefined}
+          disabled={disabled}
+          onCheckedChange={(checked) => onChange(checked ? {} : undefined)}
+        />
+      </label>
+      {bloom &&
+        BLOOM_FIELDS.map(([field, max]) => (
+          <div key={field} className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground">
+              {t(`stageInspector.outputs.bloomFields.${field}`)}
+            </span>
+            <ScrubNumberField
+              ariaLabel={t(`stageInspector.outputs.bloomFieldsAria.${field}`, label)}
+              value={bloom[field] ?? DEFAULT_STAGE_BLOOM[field]}
+              min={0}
+              max={max}
+              step={0.05}
+              disabled={disabled}
+              onCommit={(next) => {
+                const { [field]: _old, ...rest } = bloom;
+                onChange(next === DEFAULT_STAGE_BLOOM[field] ? rest : { ...rest, [field]: next });
+              }}
+            />
+          </div>
+        ))}
     </div>
   );
 }
@@ -512,7 +573,8 @@ export function StageOutputsPanel({
                     disabled={disabled}
                     onChange={(event) => {
                       const nextPipeline = event.currentTarget.value as 'sdr' | 'hdr';
-                      const { colorPipeline: _old, ...rest } = output;
+                      // Bloom is invalid on SDR, so it leaves with HDR.
+                      const { colorPipeline: _old, bloom: _bloom, ...rest } = output;
                       updateOutput(
                         index,
                         nextPipeline === 'hdr' ? { ...rest, colorPipeline: 'hdr' } : rest,
@@ -524,6 +586,18 @@ export function StageOutputsPanel({
                     <option value="hdr">{t('stageInspector.outputs.colorPipelineHdr')}</option>
                   </select>
                 </label>
+
+                {output.colorPipeline === 'hdr' && (
+                  <OutputBloomFields
+                    bloom={output.bloom}
+                    index={index}
+                    disabled={disabled}
+                    onChange={(bloom) => {
+                      const { bloom: _old, ...rest } = output;
+                      updateOutput(index, bloom ? { ...rest, bloom } : rest);
+                    }}
+                  />
+                )}
 
                 {project && (
                   <OutputPostprocessFields

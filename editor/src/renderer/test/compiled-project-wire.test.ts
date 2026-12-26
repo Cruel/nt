@@ -252,6 +252,27 @@ nativeIt('preserves the pre-Controller Save Contract with Canvas tone mapping', 
       nativeSaveContract(hdrReinhard),
     ]).size,
   ).toBe(3);
+
+  // An empty bloom block hashes. Explicit defaults hash like the empty block.
+  const withBloom = (bloom: object, colorPipeline: 'sdr' | 'hdr' = 'hdr') =>
+    parseCompiledProjectWire({
+      ...minimalGolden,
+      stages: [
+        {
+          ...baseCanvas,
+          outputs: [{ camera, colorPipeline, bloom, target: { kind: 'viewport' } }],
+        },
+      ],
+    });
+  const bloomEmpty = nativeSaveContract(withBloom({}));
+  expect(bloomEmpty).not.toBe(nativeSaveContract(hdrDefault));
+  expect(
+    nativeSaveContract(withBloom({ threshold: 1, softKnee: 0.5, intensity: 0.8, scatter: 0.7 })),
+  ).toBe(bloomEmpty);
+  expect(nativeSaveContract(withBloom({ intensity: 1 }))).not.toBe(bloomEmpty);
+  for (const invalid of [{ threshold: 65 }, { scatter: -1 }, { intensity: NaN }, { radius: 1 }])
+    expect(() => withBloom(invalid)).toThrow();
+  expect(() => withBloom({}, 'sdr')).toThrow();
 });
 
 nativeIt(

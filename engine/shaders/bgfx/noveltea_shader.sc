@@ -21,7 +21,7 @@ vec3 noveltea_srgb_to_linear(vec3 srgb)
                step(vec3_splat(0.04045), c));
 }
 
-vec3 noveltea_linear_to_srgb(vec3 linear_rgb)
+vec3 noveltea_linear_to_srgb(highp vec3 linear_rgb)
 {
     vec3 c = clamp(linear_rgb, vec3_splat(0.0), vec3_splat(1.0));
     return mix(c * 12.92, 1.055 * pow(c, vec3_splat(1.0 / 2.4)) - 0.055,
@@ -37,9 +37,10 @@ bool noveltea_output_is_linear_hdr(vec4 output_pipeline)
 }
 
 // Shared Stage tone mapping curves: 0 = ACES, 1 = Reinhard, 2 = None.
-vec3 noveltea_stage_tone_map(vec3 linear_rgb, float mode)
+// Squaring a bright input overflows mediump, so the curve needs highp.
+highp vec3 noveltea_stage_tone_map(highp vec3 linear_rgb, float mode)
 {
-    vec3 c = max(linear_rgb, vec3_splat(0.0));
+    highp vec3 c = max(linear_rgb, vec3_splat(0.0));
     if (mode < 0.5)
         return clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14),
                      vec3_splat(0.0), vec3_splat(1.0));

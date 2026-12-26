@@ -470,6 +470,14 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                             has_hdr_output = true;
                         else if (pipeline == "sdr")
                             output.erase("colorPipeline");
+                        // An empty block still enables bloom, so only its default members go.
+                        if (output.contains("bloom") && output.at("bloom").is_object())
+                            for (const auto& [key, value] :
+                                 {std::pair{"threshold", 1.0}, std::pair{"softKnee", 0.5},
+                                  std::pair{"intensity", 0.8}, std::pair{"scatter", 0.7}})
+                                if (output.at("bloom").contains(key) &&
+                                    output.at("bloom").at(key) == Json(value))
+                                    output.at("bloom").erase(key);
                     }
                 const auto tone_mapping = field_or(record, "toneMapping", "");
                 // ACES was the internal default even for Canvas before Canvas had a curve.

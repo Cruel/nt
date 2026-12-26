@@ -373,17 +373,22 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
             declaration.first_view = declaration.final_view = stage_retained_sample_view;
             declaration.inputs.clear();
         } else {
-            const std::uint32_t filters = pass.effect ? pass.effect->filter_views : 0;
+            const auto effective_pipeline = probe_effective_pipeline(pass);
+            const bool blooms =
+                active_bloom(pass, effective_pipeline.effective == core::ColorPipeline::Hdr);
+            const std::uint32_t filters =
+                (pass.effect ? pass.effect->filter_views : 0) + (blooms ? stage_bloom_views : 0);
             const auto reserved = plan.producers.reserve(2 + filters, device_views);
             if (!reserved)
                 return Result::failure({reserved.error()});
             const auto interval = reserved.value();
             if (pass.effect) {
-                if (pass.effect->intermediates.size() > stage_producer_intermediate_capacity)
+                if (pass.effect->intermediates.size() >
+                    (blooms ? stage_bloom_first_intermediate
+                            : stage_producer_intermediate_capacity))
                     return Result::failure(
                         {{.code = "stage.scratch_capacity",
                           .message = "Stage producer intermediate budget exhausted"}});
-                const auto effective_pipeline = probe_effective_pipeline(pass);
                 const auto scratch_format = effective_pipeline.storage(pass.effect->scratch_format);
                 const std::uint16_t scratch_samples =
                     world && scratch_format == RenderSurfaceFormat::Rgba8
@@ -406,6 +411,14 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
                                       .format = effective_pipeline.storage(
                                           pass.effect->intermediate_format(intermediate))});
                 }
+                for (std::uint16_t level = 0; blooms && charged && level < stage_bloom_levels;
+                     ++level)
+                    charged = charge({.kind = EffectSurfaceAllocation::Kind::Intermediate,
+                                      .scratch_slot = interval.scratch_slot,
+                                      .index = static_cast<std::uint16_t>(
+                                          stage_bloom_first_intermediate + level),
+                                      .extent = stage_bloom_level_extent(extent, level),
+                                      .format = RenderSurfaceFormat::Rgba16f});
                 if (!charged)
                     return Result::failure({charged.error()});
             }
@@ -730,10 +743,74 @@ void set_stage_viewport(bgfx::ViewId view, Rect viewport)
 }
 } // namespace
 
+const core::StageBloom* StageSurfaceExecutor::active_bloom(const StageSurfacePass& pass,
+                                                           bool effective_hdr) noexcept
+{
+    return effective_hdr && pass.effect && pass.effect->bloom ? &*pass.effect->bloom : nullptr;
+}
+
+core::DiagnosticResult<std::uint16_t>
+StageSurfaceExecutor::bloom_stage_surface(const core::StageBloom& bloom, std::uint16_t scratch_slot,
+                                          std::uint16_t first_view, std::uint16_t scene,
+                                          RenderSurfaceExtent extent)
+{
+    using Result = core::DiagnosticResult<std::uint16_t>;
+    using Step = GeometrySubmission::BloomStep;
+    if (!m_geometry.bloom_ready())
+        return Result::failure(
+            {"stage.bloom_program_unavailable", "Stage bloom programs are unavailable"});
+    std::array<RenderSurfaceResource, stage_bloom_levels> levels{};
+    for (std::uint16_t level = 0; level < stage_bloom_levels; ++level) {
+        auto target = m_render_host->stage_surface_intermediate(
+            scratch_slot, static_cast<std::uint16_t>(stage_bloom_first_intermediate + level),
+            stage_bloom_level_extent(extent, level), RenderSurfaceFormat::Rgba16f);
+        if (!target)
+            return Result::failure(target.error());
+        levels[level] = target.value();
+    }
+    auto view = first_view;
+    const auto draw = [&](std::uint16_t source, RenderSurfaceExtent source_extent,
+                          std::uint16_t target, Step step) {
+        const auto area = stage_bloom_level_extent(extent, target);
+        bgfx::setViewFrameBuffer(view, bgfx::FrameBufferHandle{levels[target].framebuffer});
+        bgfx::setViewRect(view, 0, 0, area.width, area.height);
+        bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+        // An upsample adds to the reduction already stored in its target.
+        bgfx::setViewClear(view, step == Step::Up ? BGFX_CLEAR_NONE : BGFX_CLEAR_COLOR, 0);
+        set_stage_viewport(view, {0, 0, 1, 1});
+        touch_spatial_view(view);
+        return m_geometry.submit_bloom_step(view++, source, source_extent, step, bloom);
+    };
+    bool submitted = draw(scene, extent, 0, Step::Extract);
+    for (std::uint16_t level = 1; submitted && level < stage_bloom_levels; ++level)
+        submitted = draw(levels[level - 1].texture,
+                         stage_bloom_level_extent(extent, static_cast<std::uint16_t>(level - 1)),
+                         level, Step::Down);
+    for (std::uint16_t level = stage_bloom_levels - 1; submitted && level > 0; --level)
+        submitted = draw(levels[level].texture, stage_bloom_level_extent(extent, level),
+                         static_cast<std::uint16_t>(level - 1), Step::Up);
+    if (!submitted)
+        return Result::failure({"stage.bloom_submission_failed", "Stage bloom submission failed"});
+    return Result::success(levels[0].texture);
+}
+
+void StageSurfaceExecutor::submit_resolve(std::uint16_t view, std::uint16_t scene,
+                                          std::uint16_t bloom_texture, RenderSurfaceExtent extent,
+                                          const StageSurfaceEffect& effect,
+                                          const PreparedQuadGeometry& geometry)
+{
+    if (effect.bloom && bloom_texture != UINT16_MAX)
+        m_geometry.submit_bloom_resolve(view, scene, extent, bloom_texture, effect.tone_mapping,
+                                        *effect.bloom, effect.bloom_inspection, geometry);
+    else
+        m_geometry.submit_hdr_resolve(view, scene, effect.tone_mapping, &geometry);
+}
+
 core::DiagnosticResult<StageSurfaceExecutor::FilteredImage>
 StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
-                                           const StageProducerInterval& interval,
-                                           std::uint16_t scratch, RenderSurfaceExtent extent,
+                                           std::uint16_t scratch_slot, std::uint16_t first_view,
+                                           std::uint16_t scratch, std::uint16_t bloom_texture,
+                                           RenderSurfaceExtent extent,
                                            const EffectivePipeline& pipeline)
 {
     using Result = core::DiagnosticResult<FilteredImage>;
@@ -755,14 +832,13 @@ StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
                 effect.intermediate_format(index) != RenderSurfaceFormat::Rgba8)
                 return Result::failure(
                     {"stage.postprocess_reservation", "Expected full-size RGBA8 intermediates"});
-            auto target =
-                m_render_host->stage_surface_intermediate(interval.scratch_slot, index, extent);
+            auto target = m_render_host->stage_surface_intermediate(scratch_slot, index, extent);
             if (!target)
                 return Result::failure(target.error());
             targets[index] = target.value();
         }
         auto source = scratch;
-        auto view = static_cast<std::uint16_t>(interval.first_view + 1);
+        auto view = first_view;
         std::size_t target_offset = 0;
         if (hdr_resolve_step) {
             QuadCommand resolve_quad;
@@ -778,7 +854,7 @@ StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
             bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
             bgfx::setViewClear(view, BGFX_CLEAR_NONE);
             bgfx::setViewTransform(view, nullptr, ortho);
-            m_geometry.submit_hdr_resolve(view, source, effect.tone_mapping, &resolve_geometry);
+            submit_resolve(view, source, bloom_texture, extent, effect, resolve_geometry);
             source = targets[0].texture;
             target_offset = 1;
             ++view;
@@ -823,13 +899,13 @@ StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
     std::array<RenderSurfaceResource, 2> targets;
     for (std::uint16_t index = 0; index < 2; ++index) {
         auto target = m_render_host->stage_surface_intermediate(
-            interval.scratch_slot, index, effect.intermediates[index],
+            scratch_slot, index, effect.intermediates[index],
             pipeline.storage(effect.intermediate_format(index)));
         if (!target)
             return Result::failure(target.error());
         targets[index] = target.value();
     }
-    auto view = static_cast<std::uint16_t>(interval.first_view + 1);
+    auto view = first_view;
     const auto begin = [&](std::size_t target, RenderSurfaceExtent area, Rect viewport) {
         bgfx::setViewFrameBuffer(view, bgfx::FrameBufferHandle{targets[target].framebuffer});
         bgfx::setViewRect(view, 0, 0, area.width, area.height);
@@ -1086,8 +1162,9 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         std::uint16_t framebuffer;
         RenderSurfaceExtent extent;
         PreparedQuadGeometry geometry;
-        bool hdr_resolve = false;
-        core::ToneMapping tone_mapping = core::ToneMapping::None;
+        // Set when the promotion itself resolves linear HDR.
+        const StageSurfaceEffect* resolve = nullptr;
+        std::uint16_t bloom_texture = UINT16_MAX;
     };
     std::vector<Promotion> promotions;
     std::vector<std::optional<std::size_t>> submissions(passes.size());
@@ -1148,9 +1225,19 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         FilteredImage image{scratch.value().texture, {0, 0, 1, 1}};
         const bool resolve_in_filter =
             effective_hdr && pass.effect && !pass.effect->postprocess.empty();
+        const auto slot = plan.fresh[index]->scratch_slot;
+        auto filter_view = static_cast<std::uint16_t>(view + 1);
+        std::uint16_t bloom_texture = UINT16_MAX;
+        if (const auto* bloom = active_bloom(pass, effective_hdr)) {
+            auto bloomed = bloom_stage_surface(*bloom, slot, filter_view, image.texture, extent);
+            if (!bloomed)
+                return retain_or_fail({bloomed.error()});
+            bloom_texture = bloomed.value();
+            filter_view = static_cast<std::uint16_t>(filter_view + stage_bloom_views);
+        }
         if (pass.effect) {
-            auto filtered = filter_stage_surface(*pass.effect, *plan.fresh[index], image.texture,
-                                                 extent, pipeline);
+            auto filtered = filter_stage_surface(*pass.effect, slot, filter_view, image.texture,
+                                                 bloom_texture, extent, pipeline);
             if (!filtered)
                 return retain_or_fail({filtered.error()});
             image = filtered.value();
@@ -1161,8 +1248,11 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                             m_render_host->framebuffer_index(pass.target->surface),
                             extent,
                             {},
-                            effective_hdr && !resolve_in_filter && !pass.effect->keep_linear,
-                            pass.effect ? pass.effect->tone_mapping : core::ToneMapping::None};
+                            effective_hdr && !resolve_in_filter && pass.effect &&
+                                    !pass.effect->keep_linear
+                                ? &*pass.effect
+                                : nullptr,
+                            bloom_texture};
         QuadCommand copy;
         copy.rect = {0, 0, 1, 1};
         copy.uv = RenderHost::surface_uv(image.uv);
@@ -1303,9 +1393,9 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
         bgfx::setViewClear(view, BGFX_CLEAR_NONE);
         bgfx::setViewTransform(view, nullptr, ortho);
-        if (promotion.hdr_resolve)
-            m_geometry.submit_hdr_resolve(view, promotion.texture, promotion.tone_mapping,
-                                          &promotion.geometry);
+        if (promotion.resolve)
+            submit_resolve(view, promotion.texture, promotion.bloom_texture, promotion.extent,
+                           *promotion.resolve, promotion.geometry);
         else
             m_geometry.submit_promotion(view, promotion.texture, &promotion.geometry);
         auto& submission = m_stage_surface_submissions[promotion.submission];

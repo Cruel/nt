@@ -1947,8 +1947,9 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
         }
-        if (!output.postprocess.empty()) {
+        if (!output.postprocess.empty() || (output.bloom && realized.world)) {
             StageSurfaceEffect effect;
+            effect.bloom = output.bloom;
             effect.requested_pipeline = output.color_pipeline;
             effect.tone_mapping = stage->tone_mapping;
             if (output.color_pipeline == core::ColorPipeline::Hdr)

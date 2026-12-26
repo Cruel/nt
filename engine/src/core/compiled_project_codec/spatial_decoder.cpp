@@ -3176,7 +3176,7 @@ std::optional<StageNodeAddress> node_address(Decoder& decoder, const Json& value
 
 std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std::string& path)
 {
-    if (!decoder.object(value, path, {"camera", "target", "colorPipeline", "postprocess"}))
+    if (!decoder.object(value, path, {"camera", "target", "colorPipeline", "bloom", "postprocess"}))
         return std::nullopt;
     const auto* camera_value = decoder.member(value, "camera", path);
     const auto* target_value = decoder.member(value, "target", path);
@@ -3190,6 +3190,25 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
         if (!decoded)
             return std::nullopt;
         pipeline = *decoded;
+    }
+    std::optional<StageBloom> bloom;
+    if (const auto* bloom_value = field(value, "bloom")) {
+        const auto bp = pointer_child(path, "bloom");
+        if (!decoder.object(*bloom_value, bp, {"threshold", "softKnee", "intensity", "scatter"}))
+            return std::nullopt;
+        const StageBloom defaults;
+        bloom = StageBloom{number_field(decoder, *bloom_value, bp, "threshold", defaults.threshold),
+                           number_field(decoder, *bloom_value, bp, "softKnee", defaults.soft_knee),
+                           number_field(decoder, *bloom_value, bp, "intensity", defaults.intensity),
+                           number_field(decoder, *bloom_value, bp, "scatter", defaults.scatter)};
+        if (!bloom->valid()) {
+            decoder.error(k_code_number, "Stage output bloom value is out of range.", bp);
+            return std::nullopt;
+        }
+        if (pipeline != ColorPipeline::Hdr) {
+            decoder.error(k_code_variant, "Stage output bloom requires colorPipeline hdr.", bp);
+            return std::nullopt;
+        }
     }
     auto address = node_address(decoder, *camera_value, pointer_child(path, "camera"));
     if (!address)
@@ -3237,7 +3256,7 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
             viewport.bounds = rectangle(decoder, *bounds, pointer_child(tp, "bounds"));
         viewport.admits_input = boolean_field(decoder, *target_value, tp, "admitsInput", true);
         viewport.visible = boolean_field(decoder, *target_value, tp, "visible", true);
-        return StageOutput{std::move(*address), viewport, std::move(postprocess), pipeline};
+        return StageOutput{std::move(*address), viewport, std::move(postprocess), pipeline, bloom};
     }
     if (kind == "surface") {
         if (!decoder.object(*target_value, tp,
@@ -3276,8 +3295,8 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
                                                         return node_address(decoder, item, p);
                                                     }))
                 result.exclude = std::move(*nodes);
-        return StageOutput{std::move(*address), std::move(result), std::move(postprocess),
-                           pipeline};
+        return StageOutput{std::move(*address), std::move(result), std::move(postprocess), pipeline,
+                           bloom};
     }
     decoder.error(k_code_variant, "Unknown Stage output target.", tp);
     return std::nullopt;

@@ -207,6 +207,15 @@ always use `normal`.
   white blend in linear light and the Stage curve runs once. Depth testing and transparent sorting are
   unchanged. The mode is set per draw, so an SDR sibling output shares the same Material program.
   HDR scratch stays single-sampled when World MSAA is on; the SDR fallback keeps MSAA.
+- `bloom` adds seven views between the HDR scene and its resolve: a fused extraction and reduction,
+  three reductions, and three upsamples that add into the next larger level. The four RGBA16F levels
+  start at half size, round up and occupy private intermediates 2–5; 0–1 stay with the SDR chain.
+  `fs_bloom_extract.sc` applies the knee to each texel before filtering, so it filters by hand and
+  must not use a linear sampler. Each reduction is capped at a quarter of the largest half float, so
+  the additive levels cannot overflow. `bloom_resolve` replaces `hdr_resolve`: the brightest halo
+  channel becomes the coverage of empty pixels. An output without bloom, or one that fell back to
+  SDR, reserves none of this. `StageSurfaceEffect::bloom_inspection` publishes the extraction or the
+  halo instead of the picture, for local inspection only.
 - `RenderHost::probe_hdr_capability()` checks native RGBA16F 2D sampling, framebuffer support,
   texture validity with linear clamp flags and attachment/size limits without requiring MRT,
   indexed blending, float32 blending or HDR MSAA. Unsupported devices fall back to SDR with a

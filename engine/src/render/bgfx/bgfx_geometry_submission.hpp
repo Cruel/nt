@@ -120,6 +120,7 @@ public:
     [[nodiscard]] bool accepts_fragment_effects(const MaterialId&, bool world) const;
     [[nodiscard]] bool accepts_hdr_output(const MaterialId&) const;
     [[nodiscard]] bool hdr_resolve_ready() const noexcept;
+    [[nodiscard]] bool bloom_ready() const noexcept;
     bool shadow_ready() const noexcept;
     bool submit_shadow_caster(std::uint16_t view, const WorldMeshCommand&,
                               const core::CameraMatrices& light);
@@ -148,6 +149,18 @@ public:
                           const PreparedQuadGeometry* geometry = nullptr);
     void submit_hdr_resolve(std::uint16_t view, std::uint16_t texture, core::ToneMapping curve,
                             const PreparedQuadGeometry* geometry = nullptr);
+    enum class BloomStep : std::uint8_t {
+        Extract,
+        Down,
+        // Adds to the target instead of replacing it.
+        Up
+    };
+    bool submit_bloom_step(std::uint16_t view, std::uint16_t texture, RenderSurfaceExtent source,
+                           BloomStep step, const core::StageBloom& bloom);
+    void submit_bloom_resolve(std::uint16_t view, std::uint16_t scene, RenderSurfaceExtent extent,
+                              std::uint16_t bloom_texture, core::ToneMapping curve,
+                              const core::StageBloom& bloom, StageBloomInspection inspection,
+                              const PreparedQuadGeometry& geometry);
     bool submit_quad(const QuadCommand&, std::uint16_t view, float opacity,
                      std::optional<RasterScissor> clip, bool require_complete, bool explicit_clip,
                      std::optional<StageTextRasterTarget> target);
@@ -268,6 +281,12 @@ private:
     uint16_t m_stage_blur_uniform = UINT16_MAX;
     uint16_t m_hdr_resolve_program = UINT16_MAX;
     uint16_t m_hdr_resolve_uniform = UINT16_MAX;
+    uint16_t m_bloom_extract_program = UINT16_MAX;
+    uint16_t m_bloom_down_program = UINT16_MAX;
+    uint16_t m_bloom_up_program = UINT16_MAX;
+    uint16_t m_bloom_resolve_program = UINT16_MAX;
+    uint16_t m_bloom_uniform = UINT16_MAX;
+    uint16_t m_bloom_sampler = UINT16_MAX;
     uint16_t m_output_pipeline_uniform = UINT16_MAX;
     MaterialOutputPipeline m_active_output_pipeline = MaterialOutputPipeline::Sdr;
     uint16_t m_masked_world_mesh_program = UINT16_MAX;

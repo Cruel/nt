@@ -13,6 +13,7 @@ namespace noveltea::bgfx_backend {
 
 class RenderHost;
 class GeometrySubmission;
+struct PreparedQuadGeometry;
 
 // Owns producer slots, queued generation leases and retained-image transactions.
 // The RenderHost remains the only owner of GPU surfaces and frame pass declarations.
@@ -125,11 +126,23 @@ private:
         std::uint16_t texture;
         Rect uv; // Top-left origin.
     };
+    // Bloom of this pass, or null when it has none or fell back to SDR.
+    [[nodiscard]] static const core::StageBloom* active_bloom(const StageSurfacePass& pass,
+                                                              bool effective_hdr) noexcept;
+    // Queues the seven bloom views from `first_view` and returns the accumulated largest level.
+    core::DiagnosticResult<std::uint16_t>
+    bloom_stage_surface(const core::StageBloom& bloom, std::uint16_t scratch_slot,
+                        std::uint16_t first_view, std::uint16_t scene, RenderSurfaceExtent extent);
+    // Resolves linear HDR to premultiplied SDR. `bloom_texture` is UINT16_MAX without bloom.
+    void submit_resolve(std::uint16_t view, std::uint16_t scene, std::uint16_t bloom_texture,
+                        RenderSurfaceExtent extent, const StageSurfaceEffect& effect,
+                        const PreparedQuadGeometry& geometry);
     // Queues every filter step between the scratch render and the promotion. The Material step
     // and the vertical step share the first intermediate; no step samples its own target.
     core::DiagnosticResult<FilteredImage>
-    filter_stage_surface(const StageSurfaceEffect& effect, const StageProducerInterval& interval,
-                         std::uint16_t scratch, RenderSurfaceExtent extent,
+    filter_stage_surface(const StageSurfaceEffect& effect, std::uint16_t scratch_slot,
+                         std::uint16_t first_view, std::uint16_t scratch,
+                         std::uint16_t bloom_texture, RenderSurfaceExtent extent,
                          const EffectivePipeline& pipeline);
     core::Result<RenderSurfaceLease, core::Diagnostics>
     lease_stage_surface(RenderSurfaceExtent extent, bool with_depth, std::uint64_t output_bytes,

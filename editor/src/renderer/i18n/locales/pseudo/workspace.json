@@ -777,6 +777,20 @@
       "colorPipelineAria": "⟦Output {{index}} color pipeline⟧",
       "colorPipelineSdr": "⟦SDR⟧",
       "colorPipelineHdr": "⟦HDR (Linear)⟧",
+      "bloom": "⟦Bloom⟧",
+      "bloomAria": "⟦Output {{index}} bloom⟧",
+      "bloomFields": {
+        "threshold": "⟦Threshold⟧",
+        "softKnee": "⟦Soft Knee⟧",
+        "intensity": "⟦Intensity⟧",
+        "scatter": "⟦Scatter⟧"
+      },
+      "bloomFieldsAria": {
+        "threshold": "⟦Output {{index}} bloom threshold⟧",
+        "softKnee": "⟦Output {{index}} bloom soft knee⟧",
+        "intensity": "⟦Output {{index}} bloom intensity⟧",
+        "scatter": "⟦Output {{index}} bloom scatter⟧"
+      },
       "surfaceId": "⟦Surface ID⟧",
       "surfaceIdAria": "⟦Output {{index}} surface ID⟧",
       "visible": "⟦Visible⟧",
