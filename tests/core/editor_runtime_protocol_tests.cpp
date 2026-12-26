@@ -982,8 +982,9 @@ TEST_CASE("editor runtime input protocol rejects malformed and open payloads")
     CHECK_FALSE(decode_editor_runtime_input(jsoncons::json::object(
         {{"schema", runtime_input_schema},
          {"version", 1},
-         {"input", jsoncons::json::object({{"type", "select-subjects"},
-                                           {"subjects", jsoncons::json::array({7})}})}})));
+         {"input",
+          jsoncons::json::object({{"type", "select-subjects"},
+                                  {"subjects", jsoncons::json::array({jsoncons::json(7)})}})}})));
 }
 
 TEST_CASE("editor runtime input protocol decodes typed property debugger mutations")

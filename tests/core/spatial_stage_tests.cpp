@@ -4784,7 +4784,9 @@ TEST_CASE("Stage parameters resolve one address each and refuse the rest", "[spa
     CHECK(error({"deformation", "bend", {}, "amplitude"}) == Error::unknown_address);
     CHECK(error({"compositing", {}, {}, "blendMode"}) == Error::unknown_address);
     CHECK(error({"deformation", "sway", "r", "amplitude"}) == Error::invalid_influence);
-    CHECK(error({"deformation", "sway", {}, "amplitude"}, Writer::reactiveDriver) ==
+    CHECK(error({"deformation", "sway", {}, "amplitude"}, Writer::reactiveDriver) == Error::none);
+    CHECK(error({"deformation", "sway", {}, "amplitude"}, Writer::stageController) == Error::none);
+    CHECK(error({"deformation", "sway", {}, "amplitude"}, static_cast<Writer>(7)) ==
           Error::unsupported_writer);
 
     // The struct defaults repeat the contract's, which the Save Contract omits.
@@ -5489,11 +5491,11 @@ TEST_CASE("V1 stageNodes 7-key contract round-trips motion overrides and rejects
     CHECK(saved_playback.entries.front().request.layer == 0);
     auto layered_wire = model_wire;
     auto& layered_playback = layered_wire["presentation"]["stageNodes"][0]["modelPlayback"];
-    layered_playback["layers"] =
-        jsoncons::json::array({jsoncons::json::object({{"layer", 3},
-                                                       {"mode", "additive"},
-                                                       {"weight", 0.5},
-                                                       {"mask", jsoncons::json::array({0})}})});
+    layered_playback["layers"] = jsoncons::json::array(
+        {jsoncons::json::object({{"layer", 3},
+                                 {"mode", "additive"},
+                                 {"weight", 0.5},
+                                 {"mask", jsoncons::json::array({jsoncons::json(0)})}})});
     auto second_clip = jsoncons::json(layered_playback["entries"][0]);
     second_clip["id"] = 5;
     second_clip["layer"] = 3;

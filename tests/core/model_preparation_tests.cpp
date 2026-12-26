@@ -185,13 +185,13 @@ TEST_CASE("Stage import preserves Model-owned animation and exact nested rest fr
     Fixture fixture;
     auto source = basic();
     source["scenes"][0]["nodes"] = jsoncons::json::array({0, 1, 2});
-    source["scenes"][1]["nodes"] = Json::array({4});
+    source["scenes"][1]["nodes"] = Json::array({Json(4)});
     source["nodes"][0]["translation"] = jsoncons::json::array({10, 0, 0});
     source["nodes"].push_back(
         jsoncons::json::object({{"name", "Parent"},
                                 {"translation", jsoncons::json::array({2, 3, 4})},
                                 {"scale", jsoncons::json::array({2, 2, 2})},
-                                {"children", Json::array({3})}}));
+                                {"children", Json::array({Json(3)})}}));
     source["nodes"].push_back(jsoncons::json::object(
         {{"name", "Nested"}, {"translation", jsoncons::json::array({1, 2, 3})}}));
     source["nodes"].push_back(jsoncons::json::object({{"name", "Second"}}));
@@ -610,17 +610,17 @@ TEST_CASE("Model scene and hierarchy budgets reject over-limit valid trees", "[m
     source["nodes"].push_back(Json::object());
     CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
 
-    source["scenes"][0]["nodes"] = Json::array({0});
+    source["scenes"][0]["nodes"] = Json::array({Json(0)});
     source["nodes"] = Json::array();
     for (std::uint32_t i = 0; i < model_limits::hierarchy_depth; ++i) {
         Json node = Json::object();
         if (i + 1 < model_limits::hierarchy_depth)
-            node["children"] = Json::array({i + 1});
+            node["children"] = Json::array({Json(i + 1)});
         source["nodes"].push_back(node);
     }
     REQUIRE(fixture.prepare(source));
     (source["nodes"]).at((source["nodes"]).size() - 1)["children"] =
-        Json::array({model_limits::hierarchy_depth});
+        Json::array({Json(model_limits::hierarchy_depth)});
     source["nodes"].push_back(Json::object());
     CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
 }
@@ -631,14 +631,14 @@ TEST_CASE("Host and prepared Model scene-count limits agree", "[model]")
     auto source = basic();
     source["scenes"] = Json::array();
     for (std::uint32_t i = 0; i < model_limits::asset_scenes; ++i)
-        source["scenes"].push_back(jsoncons::json::object({{"nodes", Json::array({0})}}));
+        source["scenes"].push_back(jsoncons::json::object({{"nodes", Json::array({Json(0)})}}));
     const auto prepared = fixture.prepare(source);
     REQUIRE(prepared);
     REQUIRE(prepared.value().model.scenes.size() == model_limits::asset_scenes);
     const auto encoded = encode_prepared_model(prepared.value().model);
     REQUIRE(encoded);
     REQUIRE(decode_prepared_model(encoded.value()));
-    source["scenes"].push_back(jsoncons::json::object({{"nodes", Json::array({0})}}));
+    source["scenes"].push_back(jsoncons::json::object({{"nodes", Json::array({Json(0)})}}));
     CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
     auto oversized = prepared.value().model;
     oversized.scenes.push_back(oversized.scenes.front());
@@ -676,17 +676,17 @@ TEST_CASE("Model clip count and keyframe budgets are independent", "[model]")
     // 8193 scenes x 128 clips exceeds the independent scene/clip metadata cap.
     source["scenes"] = Json::array();
     for (std::size_t i = 0; i < 8193; ++i)
-        source["scenes"].push_back(jsoncons::json::object({{"nodes", Json::array({0})}}));
+        source["scenes"].push_back(jsoncons::json::object({{"nodes", Json::array({Json(0)})}}));
     CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
     source["scenes"] = basic()["scenes"];
     source["animations"] = Json::array({clip});
     for (auto& accessor : (source["accessors"]).array_range())
         accessor["count"] = model_limits::channel_keys;
-    source["accessors"][0]["max"] = Json::array({model_limits::channel_keys - 1});
+    source["accessors"][0]["max"] = Json::array({Json(model_limits::channel_keys - 1)});
     REQUIRE(fixture.prepare(source));
     for (auto& accessor : (source["accessors"]).array_range())
         accessor["count"] = model_limits::channel_keys + 1;
-    source["accessors"][0]["max"] = Json::array({model_limits::channel_keys});
+    source["accessors"][0]["max"] = Json::array({Json(model_limits::channel_keys)});
     CHECK(fixture.prepare(source).error().code == "model.budget_exceeded");
 }
 

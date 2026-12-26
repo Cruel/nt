@@ -1120,14 +1120,14 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     {
         document["roomStageMounts"]["start"] = jsoncons::json::array();
         raw["model"]["ozzClipCount"] = 1;
-        raw["model"]["excludedClips"] = jsoncons::json::array({0});
+        raw["model"]["excludedClips"] = jsoncons::json::array({jsoncons::json(0)});
         auto mixed = decode_compiled_project(document);
         REQUIRE(mixed);
         CHECK(mixed.value().required_features() ==
               std::set<std::string>{"model-3d", "model-3d-ozz", "spatial-3d"});
         CHECK(mixed.value().feature_contract()->missing_compiled_features(
                   {"model-3d", "spatial-3d"}) == std::set<std::string>{"model-3d-ozz"});
-        raw["model"]["excludedClips"] = jsoncons::json::array({1});
+        raw["model"]["excludedClips"] = jsoncons::json::array({jsoncons::json(1)});
         CHECK_FALSE(decode_compiled_project(document));
     }
     SECTION("Reject missing and inconsistent Asset metadata")
@@ -1194,7 +1194,7 @@ TEST_CASE("Compiled Model attachments validate references and declare only reach
     }
     SECTION("Compiled Model node identities are asset-global")
     {
-        raw["model"]["roots"] = jsoncons::json::array({599});
+        raw["model"]["roots"] = jsoncons::json::array({jsoncons::json(599)});
         raw["model"]["nodeOverrides"][0]["node"] = 600;
         raw["model"]["nodeKeys"] = jsoncons::json::object({{"door", 600}, {"root", 599}});
         raw["model"]["playbackCatalog"] =
