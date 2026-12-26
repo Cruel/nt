@@ -198,7 +198,7 @@ describe('Stage editor viewport command boundary', () => {
       else localStorage.setItem(key, previous);
     }
   });
-  it('defaults a 0-track Stage Timeline to collapsed without overwriting saved expanded height and keeps Snap toggle independent of its popover', async () => {
+  it('defaults a 0-track Stage Timeline to collapsed without overwriting saved expanded height', () => {
     const key = 'react-resizable-panels:stage-editor-timeline-v1';
     const previous = localStorage.getItem(key);
     localStorage.setItem(key, JSON.stringify({ canvas: 65, timeline: 35 }));
@@ -216,25 +216,6 @@ describe('Stage editor viewport command boundary', () => {
         'false',
       );
       expect(JSON.parse(localStorage.getItem(key) ?? '{}')).toEqual({ canvas: 65, timeline: 35 });
-
-      // Tool icons expose hover tooltips with keyboard shortcuts.
-      expect(screen.getByRole('button', { name: 'move' })).toHaveAttribute('title', 'Move (W)');
-      expect(screen.getByRole('button', { name: 'rotate' })).toHaveAttribute('title', 'Rotate (E)');
-
-      // Toggling Snap does not forcibly open the Snap settings popover.
-      fireEvent.click(screen.getByRole('button', { name: 'Snap' }));
-      expect(screen.queryByLabelText('Move snap step')).not.toBeInTheDocument();
-
-      // Opening Snap settings shows labeled numeric inputs.
-      fireEvent.click(screen.getByRole('button', { name: 'Snap settings' }));
-      expect(await screen.findByLabelText('Move snap step')).toBeInTheDocument();
-      expect(screen.getByText('Move')).toBeInTheDocument();
-      expect(screen.getByText('Rotate (°)')).toBeInTheDocument();
-      expect(screen.getByText('Scale')).toBeInTheDocument();
-
-      // Opening Viewport shortcuts renders structured shortcut help.
-      fireEvent.click(screen.getByRole('button', { name: 'Viewport shortcuts' }));
-      expect(await screen.findByText('Q / W / E / R')).toBeInTheDocument();
 
       view.unmount();
     } finally {
@@ -260,6 +241,7 @@ describe('Stage editor viewport command boundary', () => {
 
       expect(screen.getByRole('button', { name: 'select' })).toHaveAttribute('title', 'Select (Q)');
       expect(screen.getByRole('button', { name: 'move' })).toHaveAttribute('title', 'Move (W)');
+      expect(screen.getByRole('button', { name: 'rotate' })).toHaveAttribute('title', 'Rotate (E)');
       expect(screen.getByRole('button', { name: 'Pivot Edit' })).toHaveAttribute(
         'title',
         'Pivot Edit (V)',
@@ -268,6 +250,9 @@ describe('Stage editor viewport command boundary', () => {
         'title',
         'Frame selection (F)',
       );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Viewport shortcuts' }));
+      expect(await screen.findByText('Q / W / E / R')).toBeInTheDocument();
 
       act(() => {
         usePreferencesStore.getState().setHotkeyOverride('viewport.move', 'G');
@@ -287,7 +272,6 @@ describe('Stage editor viewport command boundary', () => {
         'Frame selection (Ctrl+F)',
       );
 
-      fireEvent.click(screen.getByRole('button', { name: 'Viewport shortcuts' }));
       expect(await screen.findByText('Q / G / R')).toBeInTheDocument();
       expect(screen.getByText('Ctrl+F')).toBeInTheDocument();
       expect(screen.queryByText('Pivot Edit', { selector: 'dd' })).not.toBeInTheDocument();
@@ -2735,26 +2719,10 @@ describe('Stage editor viewport command boundary', () => {
     expect((await editConfiguration()).configurationId).toBe(config.configurationId);
   });
 
-  it('forces group Move without forgetting the previous tool and keeps snap controls local', async () => {
+  it('updates native snap settings without opening the popover or editing Project history', async () => {
     render(<StageEditor tab={tab} />);
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
     await editConfiguration();
-    fireEvent.click(screen.getByRole('button', { name: 'rotate' }));
-    await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.tool).toBe('rotate'));
-    fireEvent.click(screen.getByRole('button', { name: 'other' }), { shiftKey: true });
-    expect(screen.getByRole('button', { name: 'move' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: 'rotate' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'scale' })).toBeDisabled();
-    expect(screen.getByLabelText('Manipulation orientation')).toBeDisabled();
-    act(() => {
-      window.dispatchEvent(
-        new CustomEvent('noveltea:stage-tool', { detail: { tabId: tab.id, tool: 'scale' } }),
-      );
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'other' }));
-    expect(screen.getByRole('button', { name: 'rotate' }).getAttribute('aria-pressed')).toBe(
-      'true',
-    );
     fireEvent.click(screen.getByRole('button', { name: 'Snap' }));
     await waitFor(() =>
       expect(host.configure.mock.calls.at(-1)?.[0]?.snap).toEqual({
@@ -2764,8 +2732,8 @@ describe('Stage editor viewport command boundary', () => {
         scaleStep: 0.1,
       }),
     );
-    if (!screen.queryByLabelText('Move snap step'))
-      fireEvent.click(screen.getByRole('button', { name: 'Snap settings' }));
+    expect(screen.queryByLabelText('Move snap step')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Snap settings' }));
     fireEvent.change(await screen.findByLabelText('Move snap step'), { target: { value: '16' } });
     await waitFor(() => expect(host.configure.mock.calls.at(-1)?.[0]?.snap?.moveStep).toBe(16));
     fireEvent.change(screen.getByLabelText('Move snap step'), { target: { value: '-1' } });
@@ -2809,6 +2777,15 @@ describe('Stage editor viewport command boundary', () => {
             'true',
           );
           expect(screen.getByRole('button', { name: tool })).toBeDisabled();
+          if (space === 'canvas-2d')
+            expect(screen.getByLabelText('Manipulation orientation')).toBeDisabled();
+        }
+        if (space === 'canvas-2d' && tool === 'rotate') {
+          act(() => {
+            window.dispatchEvent(
+              new CustomEvent('noveltea:stage-tool', { detail: { tabId: tab.id, tool: 'scale' } }),
+            );
+          });
         }
         fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
         expect(screen.getByRole('button', { name: tool }).getAttribute('aria-pressed')).toBe(
