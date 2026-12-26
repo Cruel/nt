@@ -38,11 +38,6 @@ public:
         m_records.push_back(Record{.task = std::move(task), .completion = std::move(completion)});
     }
 
-    [[nodiscard]] std::size_t dispatch_on_owner(std::size_t maximum) noexcept
-    {
-        return dispatch_on_owner(maximum, [](JobId, JobTerminalStatus) noexcept {});
-    }
-
     template<class Observer>
     [[nodiscard]] std::size_t dispatch_on_owner(std::size_t maximum, Observer&& observer) noexcept
     {
@@ -75,14 +70,12 @@ public:
         return dispatched;
     }
 
-    [[nodiscard]] std::size_t queued_count_on_owner() const noexcept
+    [[nodiscard]] bool empty_on_owner() const noexcept
     {
         m_owner_thread.assert_owner_thread();
         std::lock_guard lock(m_mutex);
-        return m_records.size();
+        return m_records.empty();
     }
-
-    [[nodiscard]] bool empty_on_owner() const noexcept { return queued_count_on_owner() == 0; }
 
 private:
     struct Record {

@@ -89,6 +89,10 @@ a path is given.
 - Prepare what the test needs in a temporary folder. Do not skip because a cache or tool output is missing
   from the checkout.
 - Do not test source or workflow text with patterns when running the code can prove the same thing.
+- Run valid compiled-Project golden fixtures through the public decoder that links and publishes
+  the Project. Keep focused codec cases for field admission and diagnostic locations.
+- Exercise terminal delivery through a real Job Executor. Queue multiple terminal results before
+  checking FIFO order, dispatch limits or recursive dispatch.
 - Do not wait out real delays. Cache tests shorten the daemon's idle wait with
   `NOVELTEA_CLI_CERTIFICATION_IDLE_QUIET_MS` (50 to 5000).
 - Put editor tests that need no DOM in the Vitest `node` project. `.test.ts` files go there unless

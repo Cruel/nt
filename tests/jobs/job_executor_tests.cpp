@@ -31,6 +31,7 @@ private:
 };
 
 struct DeliveredCompletion {
+    jobs::JobId id;
     std::string name;
     jobs::JobTerminalStatus status = jobs::JobTerminalStatus::Canceled;
     core::Diagnostics diagnostics;
@@ -74,7 +75,8 @@ public:
     void complete_on_owner(jobs::JobCompletion completion) noexcept override
     {
         m_observation->completion_thread = std::this_thread::get_id();
-        m_completions.push_back({.name = m_name,
+        m_completions.push_back({.id = completion.id,
+                                 .name = m_name,
                                  .status = completion.status,
                                  .diagnostics = std::move(completion.diagnostics)});
     }
@@ -439,6 +441,7 @@ TEST_CASE("Cancellation covers queued, yielded, and completion-queued jobs")
     CHECK(executor.request_cancel(before_start.value()));
     CHECK_FALSE(executor.request_cancel(before_start.value()));
     CHECK(steps.empty());
+    CHECK(completions.empty());
 
     auto yielded = executor.submit(
         jobs::JobPriority::Normal,
@@ -460,6 +463,7 @@ TEST_CASE("Cancellation covers queued, yielded, and completion-queued jobs")
     CHECK(executor.dispatch_owner_completions(3) == 3);
     REQUIRE(completions.size() == 3);
     CHECK(completions[0].status == jobs::JobTerminalStatus::Canceled);
+    CHECK(completions[0].diagnostics.empty());
     CHECK(completions[1].status == jobs::JobTerminalStatus::Canceled);
     CHECK(completions[2].status == jobs::JobTerminalStatus::Completed);
 }
@@ -519,6 +523,7 @@ TEST_CASE("Shutdown cancels queued work and rejects follow-up submission")
     REQUIRE_FALSE(rejected);
     CHECK(rejected.error().code == "jobs.submit_after_shutdown");
     CHECK(steps.empty());
+    CHECK(completions.empty());
     CHECK_FALSE(executor.shutdown_complete());
     CHECK(executor.dispatch_owner_completions(2) == 2);
     CHECK(executor.shutdown_complete());
@@ -561,11 +566,12 @@ TEST_CASE("Completion submission remains queued and dispatch does not recurse")
     std::vector<std::string> steps;
     std::vector<DeliveredCompletion> completions;
     std::size_t recursive_dispatch = 99;
-    bool follow_up_submitted = false;
+    jobs::JobId first_delivered;
+    jobs::JobId follow_up;
 
     class CompletingJob final : public jobs::JobTask {
     public:
-        explicit CompletingJob(std::function<void()> completion)
+        explicit CompletingJob(std::function<void(jobs::JobId)> completion)
             : m_completion(std::move(completion))
         {
         }
@@ -573,29 +579,61 @@ TEST_CASE("Completion submission remains queued and dispatch does not recurse")
         {
             return {.status = jobs::JobStepStatus::Completed};
         }
-        void complete_on_owner(jobs::JobCompletion) noexcept override { m_completion(); }
+        void complete_on_owner(jobs::JobCompletion completion) noexcept override
+        {
+            m_completion(completion.id);
+        }
 
     private:
-        std::function<void()> m_completion;
+        std::function<void(jobs::JobId)> m_completion;
     };
 
-    REQUIRE(executor.submit(jobs::JobPriority::Critical, std::make_unique<CompletingJob>([&] {
-                                recursive_dispatch = executor.dispatch_owner_completions(8);
-                                auto follow_up = executor.submit(
-                                    jobs::JobPriority::Normal,
-                                    std::make_unique<ScriptedJob>(
-                                        "follow-up", std::vector{jobs::JobStepStatus::Completed},
-                                        steps, completions));
-                                follow_up_submitted = static_cast<bool>(follow_up);
-                            })));
-    REQUIRE(executor.advance_one_step());
-    CHECK(executor.dispatch_one_completion());
-    CHECK(recursive_dispatch == 0);
-    CHECK(follow_up_submitted);
+    const auto first = executor.submit(
+        jobs::JobPriority::Critical, std::make_unique<CompletingJob>([&](jobs::JobId id) {
+            first_delivered = id;
+            recursive_dispatch = executor.dispatch_owner_completions(8);
+            const auto submitted = executor.submit(
+                jobs::JobPriority::Normal,
+                std::make_unique<ScriptedJob>(
+                    "follow-up", std::vector{jobs::JobStepStatus::Completed}, steps, completions));
+            if (submitted)
+                follow_up = submitted.value();
+        }));
+    REQUIRE(first);
+
+    const auto second = executor.submit(
+        jobs::JobPriority::Critical,
+        std::make_unique<ScriptedJob>("second", std::vector{jobs::JobStepStatus::Completed}, steps,
+                                      completions));
+    REQUIRE(second);
+    const auto third = executor.submit(
+        jobs::JobPriority::Critical,
+        std::make_unique<ScriptedJob>("third", std::vector{jobs::JobStepStatus::Completed}, steps,
+                                      completions));
+    REQUIRE(third);
     CHECK(steps.empty());
-    REQUIRE(executor.advance_one_step());
-    CHECK(executor.dispatch_one_completion());
+    CHECK(completions.empty());
+    for (int i = 0; i < 3; ++i)
+        REQUIRE(executor.advance_one_step());
+    CHECK(completions.empty());
+
+    CHECK(executor.dispatch_owner_completions(2) == 2);
+    CHECK(recursive_dispatch == 0);
+    CHECK(first_delivered == first.value());
+    REQUIRE(follow_up.valid());
+    CHECK(steps == std::vector<std::string>{"second", "third"});
     REQUIRE(completions.size() == 1);
+    CHECK(completions[0].id == second.value());
+    CHECK(completions[0].name == "second");
+    CHECK(executor.snapshot_on_owner().critical.completions_queued == 1);
+
+    REQUIRE(executor.advance_one_step());
+    CHECK(executor.dispatch_owner_completions(2) == 2);
+    REQUIRE(completions.size() == 3);
+    CHECK(completions[1].id == third.value());
+    CHECK(completions[1].name == "third");
+    CHECK(completions[2].id == follow_up);
+    CHECK(completions[2].name == "follow-up");
 }
 
 TEST_CASE("Cooperative yielded twenty-asset workload progresses over bounded native pumps")
