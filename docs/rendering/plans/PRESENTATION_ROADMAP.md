@@ -1,7 +1,7 @@
 # Presentation, Visual Effects & Spatial Media Roadmap
 
 **Status:** Active — succeeds the archived [Spatial Presentation Roadmap](../../archive/plans/SPATIAL_PRESENTATION_ROADMAP.md), whose completed delivery track (Phases 1–5C and 3DA–3DD) established the unified `Stage`/`Stage Node` runtime, `MotionTrack`, `ReactiveDriver`, `Composition` contracts, SDF `TextEngine`, Room–Stage continuity, Lua `Stage Controller` / `Stage Activity`, VN player loop, `miniaudio` DSP/speech reactivity, canonical sparse YAML, and glTF/PBR/skinning/morph/VRM 1.0 support.
-**Last updated:** 2026-12-22
+**Last updated:** 2026-12-25
 **Target rendering baseline:** `bgfx` across `glsl-330` (Desktop), `essl-300` (WebGL2 & Android), and `metal` (macOS/iOS). WebGPU (`renderer_webgpu.cpp` / `emdawnwebgpu`) is tracked separately in the backlog so web compatibility stays intact while preserving a clean upgrade seam for compute-backed effects later.
 
 ---
@@ -39,7 +39,7 @@ Standard loop: **`grill-with-docs` → `to-spec` → `to-tickets` → implement 
 Verify against current code before expanding scope; these capabilities already exist on `master`:
 
 - **Multi-sampler Materials & default linear non-Model textures:** Custom named `sampler2D` slots already route through `MaterialInterfaceResource::texture_assets` and `FeatureContractGraph`, and `texture_request_color_space()` in `engine/src/render/bgfx/bgfx_typed_asset_loader.cpp` defaults non-Model textures to `TextureColorSpace::Linear` (no `BGFX_TEXTURE_SRGB`, straight RGBA8).
-- **Postprocess Materials & Stage Tone Mapping:** `ShaderRole::Postprocess` (`DesiredPostprocessEffect`, up to 4 per `world` or `full-game-viewport` scope, persisted in `SavedPostprocessEffect`) and `Stage.toneMapping` (`aces`, `reinhard`, `none`) exist today—backed by `RGBA8` `RenderHost` surfaces, with `Engine3D` shaders currently applying tone mapping and linear-to-sRGB display encoding inline per fragment (`fs_engine_3d_pbr.sc`, `fs_engine_3d_toon.sc`, `noveltea_mtoon.sc`, `fs_engine_3d_unlit.sc`).
+- **Postprocess Materials & Stage Tone Mapping:** `ShaderRole::Postprocess` (`DesiredPostprocessEffect`, up to 4 per `world` or `full-game-viewport` scope, persisted in `SavedPostprocessEffect`) and `Stage.toneMapping` (`aces`, `reinhard`, `none`) exist today—backed by `RGBA8` `RenderHost` surfaces, with lit `Engine3D` shaders currently applying tone mapping and linear-to-sRGB display encoding inline per fragment. Unlit draws bypass tone mapping.
 - **`flatten` & `GridMesh`:** `StageNode` already supports `flatten` and `flatten_material` on 2D Canvas, and one `grid_mesh` (`columns` × `rows`) on a Canvas Visual, a flattened result or a World plane.
 - **Material Parameter Animation & Drivers:** `MotionProperty::MaterialParameter` (`motion_track.hpp`) and `ReactiveProperty::MaterialParameter` (`reactive_driver.hpp`) already exist alongside `PointerParallax`, `ReactiveSpring`, `ReactiveSmoothDamp`, `NoiseDrift`, and `SpeechReactive`.
 - **Audio DSP & Basic Pan/Pitch:** `AudioPlaybackDesc`, `AudioTrackDesc`, and `AudioSystem::set_track_pan` already carry `pan` and `pitch`, alongside Phase 5B's `HPF → LPF → Reverb` DSP chain, voice ducking, and `Speech Signal`.
@@ -79,7 +79,7 @@ flowchart LR
 | Spec | Dependencies | Readiness | Core Focus |
 |---|---|---|---|
 | **[1. Visual Compositing & Grid Deformation](COMPOSITING_AND_GRID_DEFORMATION.md)** | None | **[Spec #905 published](https://github.com/Cruel/nt/issues/905)** | Registered Compositing and Deformation attachments, explicit Canvas isolation, live Stage Outputs, shared grids, typed numeric control, native inspection overlays and a dedicated reference Project. |
-| **2. Internal HDR Color Pipeline & Stage-Output Postprocess** | None *(can run after or alongside Spec 1)* | **Ready to grill now** | Opt-in `RGBA16F` `RenderHost` surfaces, deferred linear-HDR tone mapping & display encoding (decoupled from inline 3D fragment shaders), selective pre-tonemap bloom, HDR/SDR composition boundary (`3D World` + `2D Canvas` + RmlUi), per-Stage-Output postprocess chains, strict SDR project parity. |
+| **2. Internal HDR Color Pipeline & Stage-Output Postprocess** | Coordinate shared contracts with Spec 1 | **[Spec #957 published](https://github.com/Cruel/nt/issues/957)** | Per-output Canvas and World HDR, Compositing emission, visible-brightness bloom, one SDR resolve, ordered Stage Output Postprocess Chains and strict SDR parity. |
 | **3. Stateful GPU Runtime (Field Simulations, Particles, Curves & Impulses)** | Soft dependency on **Spec 1** (`BlendMode`, linear masks) & **Spec 2** (`RenderHost` float target capabilities) | Grill once Specs 1 & 2 `RenderHost` contracts settle | **Wave 1:** Multi-substep ping-pong MRT float pool, data-output Material contract, occurrence-scoped `Simulation Surface`s, pointer-UV & spatial impulse queue, `ReactiveSpring` impulses. **Wave 2:** `particle-process` role, `Particle Emitter`, particle-compatible draw contract, standard configurable preset, inline 1D LUT curve/gradient Material params, stateful Material previewer. |
 | **4. Parameter Coordination, Unified Binding & Integrated Reference Witness** | After **Specs 1–3** land their attachments | Queue as final integration spec *(numeric `Composition` input tracks can split earlier if desired)* | Motion Track channels for numeric `Composition` inputs & new attachment params, unified Editor binding control with full Authoritative/Finite/Controller/Disposable precedence, and the capstone **integrated illustrated-environment reference project** (V2 witness + reusable diorama `Composition`s). |
 | **5. 3D Positional Audio (`AudioSource`)** | None *(completely independent)* | **Ready to grill anytime** | `AudioSource` `Stage Node` attachment (3D world position + active `Camera` `miniaudio` Y-up listener; stereo pan degradation on `2D Canvas`) + generalized spatial `AudioPanSource` binding on one-shots/Voice. |
@@ -110,37 +110,71 @@ flowchart LR
 
 ### 2. Internal HDR Color Pipeline & Stage-Output Postprocess
 
-**Primary Goals:**
-1. Decouple lighting/emissive intensity from `RGBA8` display clamping by introducing an opt-in **internal linear-HDR** rendering pipeline (`RGBA16F` scene target → pre-tonemap selective bloom → deferred tone mapping & sRGB display encoding) while keeping existing SDR projects bit-faithful and zero-overhead.
-2. Support ordered `Disposable` postprocess chains on `Stage Output`s (and seamless composition with SDR `2D Canvas` artwork, RmlUi UI, and existing `DesiredPostprocessEffect`).
+[Parent specification #957](https://github.com/Cruel/nt/issues/957) owns delivery and acceptance. [ADR 0024](../../adr/0024-stage-output-color-and-postprocessing.md) records the agreed Stage Output boundary, unlit color policy and distinction between authored chains and saved Postprocess Effects. Implementation is pending.
 
-**Explicit Scope Boundaries:**
-- **In scope:** Internal HDR rendering (`RGBA16F` target → bloom → tone map → SDR display output), plus standard 8-bit sRGB 2D VN backgrounds driving bloom via an emissive mask and scalar `emissiveStrength > 1.0`.
-- **Out of scope:** Native HDR10 / PQ display swapchain output (`BGFX_RESET_HDR10`), OS display calibration UI, and consumer HDR image formats (Ultra HDR JPEG, AVIF `tmap`, PNG `cICP`, JXL). Host-side `.exr`/`.hdr` asset import is deferred to the backlog.
+#### Output boundary
 
-**Planned Scope:**
-- **Generalized `RenderHost` Float Surfaces:**
-  - Extend `RenderHost` / `RenderSurfacePool` beyond hardcoded `RGBA8` to support opt-in `RGBA16F` color targets with runtime capability probing (`BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER`) and graceful `RGBA8` fallback on constrained WebGL2/GLES 3.0 devices.
-- **Explicit Linear-HDR Color Pipeline:**
-  - Currently `fs_engine_3d_pbr.sc`, `fs_engine_3d_toon.sc`, `noveltea_mtoon.sc`, and `fs_engine_3d_unlit.sc` run `noveltea_apply_tone_mapping(...)` and `noveltea_3d_display_rgb(...)` inline inside `noveltea_3d_output(...)`.
-  - Define the HDR Stage Output mode where `3D World` (and opt-in linear/emissive `2D Canvas` draws) write linear-light values (including HDR emission `> 1.0`) into the `RGBA16F` target, bloom extracts bright regions **before** tone mapping, and a single final resolve pass applies `Stage.toneMapping` (`aces` / `reinhard` / `none` for color-true anime linework) + sRGB display encoding.
-  - Keep existing SDR Stages on the inline path with zero extra passes or visual drift.
-- **Selective Bloom & Stage-Output Postprocess Chain:**
-  - Built-in mip-chain / Kawase bloom pass (luminance threshold and/or emissive-mask driven) bleeding cleanly past cutout edges.
-  - Ordered `Disposable` custom `postprocess` Material chain on `Stage Output` (unlocking heat haze, vignette, color grading, and split-compare curtains) with clean precedence alongside dynamic Scene/Lua `DesiredPostprocessEffect` (`world` / `full-game-viewport`).
-- **Viewport Inspection:**
-  - Add HDR/postprocess debug views (`Final`, `No-Post`, `Emissive / Bloom Buffer`) to the native Editor preview toolbar.
+- Both Canvas and World Stage Outputs select `colorPipeline: sdr | hdr` independently for a viewport or Render Surface. Keep existing SDR draws on their inline path. SDR Projects without an output chain incur no extra passes, float targets or depth buffers.
+- HDR uses single-sample linear RGBA16F scratch. The World MSAA option still applies to SDR. Require native 2D sampling and framebuffer support, valid dimensions and valid attachments. On unsupported hardware use SDR, bypass bloom and Compositing emission, retain the SDR postprocess chain and report the effective pipeline and reason once. Keep existing Engine3D emission on its SDR path.
+- Resolve the entire HDR output, including unlit artwork, Stage Text and diegetic Layouts, through the Stage curve and sRGB encoding. Default `toneMapping` to `none` on Canvas and `aces` in World. Support `reinhard` in both. Screen UI stays outside the output.
+- Run up to four ordered `postprocess` Material Applications on the resulting premultiplied SDR image. Finish before stacking, sampling as a feed or Visual Mask, or composing each transition endpoint. Preserve WorldOverlay, transition, saved world effects, GameUi and full-game-viewport effect order.
+- Chain entries use literals, published Property bindings, standard facets and Material-wide precedence. Paint dimensions describe the logical frame, viewport dimensions the output raster and zoom the producing Camera. Defer direct targeting by Motion Tracks, Stage Controllers and Composition inputs.
+- Each pass uses a mount-relative `gameplay` (default) or `unscaled` clock. Preserve phase across recomposition and passive Save. Reset disposable phase on Load, Rollback, Semantic Skip and remount. Scrub and CLI evaluate from epoch zero even on the first seek. Keep endpoint clocks independent.
+- Omit space-specific defaults, SDR selection and empty chains from the `sc2:` projection. Hash non-default declarations. Keep unchanged Canvas hashes bit-identical when changing the internal curve default. Pure Canvas HDR requires no `spatial-3d` feature.
+- Use one program per Material per target variant. Custom scene fragments default to `shaderOutput: sdr`. Inherited `sdr-and-linear-hdr` requires a renderer-owned `vec4 u_outputPipeline` in every compiled fragment variant for both Engine2D and Engine3D. Recertify fragment replacements. Reject incompatible usage during validation and admission. Custom postprocess programs remain SDR.
+- Native HDR display output, OS calibration and consumer HDR image formats are out of scope. Host-side OpenEXR and Radiance HDR import stays in the backlog.
 
-**Existing Code Seams to Read Before Grilling:**
+#### Compositing and emission
+
+Decode straight sRGB artwork once. Recover straight RGB before decoding a premultiplied SDR feed or Layout Surface, then premultiply in linear light. Keep mask and weight channels numeric. HDR flattened groups and Gaussian blur intermediates stay in linear RGBA16F.
+
+1. Apply Color Matrix to straight linear RGBA. Floor negative RGB at zero, preserve highlights and clamp alpha to [0, 1]. Keep empty pixels empty.
+2. Let `C` be the **post-Color-Matrix** straight linear RGB. Compositing emission produces `C + C × mask × linearTint × strength` with unchanged alpha. A pixel still black after grading cannot emit.
+3. Premultiply once. Apply group blur, Visual Mask, opacity and blending in that order. A blurred group with emission uses the shading step on the sharp image once.
+4. Normal, Add and Screen use source-over alpha. Add sums RGB. Screen and Multiply clamp straight source RGB to [0, 1] before premultiplication. Multiply preserves destination coverage. Warn when either clamped mode limits authored emission. Keep existing SDR behavior.
+
+`compositing.emission` accepts an optional image mask, an sRGB `tint` (default white) and `strength` (0–64, default 1). The mask uses a linear artwork-relative channel (`r` by default, also `g`, `b` or `a`) following deformation. No mask means 1. A declared mask is a mandatory asset.
+
+- A missing emission block creates no parameter target and leaves the Save Contract unchanged. Preserve a declared block in the projection even if all its fields normalize to defaults. Explicit `strength: 0` hashes distinctly, adds no light and remains writable through the typed attachment parameter routes. Keep its mask ready and reserve any required group shading so animation can raise strength without changing the admitted graph.
+- Extend typed Stage Parameters with opaque RGB for tint. Interpolate in linear light and support replace-only Motion Tracks and compatible Composition color inputs. Numeric strength also accepts Reactive Drivers. Reuse Scene, Lua and Stage Controller control, precedence and persistence rules.
+- Allow Canvas Visuals, flattened Canvas groups, World Visuals and unmaterialed World Meshes. On a flattened Node the effect belongs to the group. Stage Text can participate through a group. Exclude Layout Surfaces, Models and Meshes with Engine3D Materials, including unlit Materials. Engine3D keeps its own emission.
+- Use sampler 12 for `s_emissionMask` in engine-controlled Canvas effect programs only. Custom Engine2D programs retain stage 12. Apply the same direct custom shader restrictions as for a Visual Mask. An engine-controlled parent can process compatible custom-shaded children.
+- On unmaterialed World Meshes reuse the neutral slot at stage 4 in the pass-through branch for the linear mask. Preserve the authored Engine3D sRGB emissive slot, MToon, shadows, Visual Mask and vertex sampler assignments.
+
+#### Bloom and transparent resolve
+
+Extract from maximum visible linear RGB after blending and before tone mapping. Use threshold 1 [0, 64], soft knee 0.5 [0, 1], intensity 0.8 [0, 16] and scatter 0.7 [0, 1]. Omitted bloom costs no filter work. An empty bloom block enables the defaults. Reject bloom on authored SDR outputs. Other bright pixels can also glow. Defer emission-only selection.
+
+Apply the soft knee per texel before averaging. Use four dual-filter Kawase levels with rounded-up halves, normalized weights, clamped edges and scatter-weighted additive upsampling. Apply intensity once at resolve. [Spec #957](https://github.com/Cruel/nt/issues/957) defines the exact extraction formula.
+
+For premultiplied linear scene RGB `S`, scene coverage `a`, nonnegative intensity-scaled bloom `B` and `F` applying the curve, sRGB encoding and SDR clamping, evaluate in high precision:
+
+```text
+H = F(B)
+h = max(H.r, H.g, H.b)
+A = a + (1 - a) × h
+C = S / a  when a > 0.000001, otherwise zero
+RGB = clamp(a × F(C + B) + (1 - a) × H, 0, A)
+```
+
+At resolve, the direct core of an Add draw over empty space is capped at scene coverage. Only bloom can extend coverage there. Zero-alpha premultiplied artwork supplies no RGB to extraction, though adjacent bright pixels can cast a halo there. A live alpha mask sees the finished coverage after any subsequent custom chain. See [ADR 0024](../../adr/0024-stage-output-color-and-postprocessing.md#why-halos-contribute-coverage).
+
+#### Admission and verification
+
+- Keep 1,024 bgfx views. Reserve 168 for native video conversion, 16 for shadows, 480 for Layout Surfaces and 96 for Stage producers. Presentation still starts at 760. Keep 24 Stage producers and 32 public leases.
+- Allow 14 views per fully processed output. Render the scene, extract and downsample through four levels, upsample additively in three steps, resolve to SDR, apply up to four passes and promote. Use up to six private intermediates per producer (four half-float levels and two alternating SDR targets).
+- Each Canvas output can reserve four blurred groups, at four views each or five with shading. A group Material, Color Matrix or emission calls for shading. Two endpoints each containing a fully processed World and Canvas plus four shaded groups use all 96 views. Memory and lease admission still apply independently.
+- Raise the shared effect and feed working-set ceiling to 768 MiB subject to lower device limits. Charge distinct physical allocations at peak overlap, including scratch, depth, samples, padded and reduced groups, retained revisions, resize replacements and both endpoints. Count 8 bytes per RGBA16F pixel and 4 per RGBA8 pixel. Keep the idle cache and asset budgets separate. Reject over-budget candidates atomically and report demand, budget and contributors.
+- Reject invalid or unbindable output passes atomically. Keep a compatible complete live image and its matching input snapshot on failure. Reserve SDR fallback for unavailable HDR capabilities. Preserve the existing global effect fallback.
+- Native inspection modes are Final, No Postprocess (retain the curve), Bloom Threshold, Bloom and HDR Intensity. Show selected-output size, requested and effective pipeline, format, pass count, memory demand and fallback reason. Disable unavailable modes with a reason. Inspection leaves published feeds, masks, clocks and input untouched.
+- Use a dedicated reference Project. An illustrated nighttime street exercises saturated neon, masks, deformation, flattened blur and translucent glow. A mixed World and Canvas scene combines PBR, MToon, unlit billboards, diegetic Layouts, portraits, feeds and Screen UI. A transition and fallback laboratory exercises dual HDR endpoints, custom chains, dynamic effects, forced fallback and resource diagnostics. Retain Feature Lab as the regression baseline. The integrated diorama belongs to the later Parameter Coordination effort.
+
+**Delivery order.** [#958](https://github.com/Cruel/nt/issues/958) and [#959](https://github.com/Cruel/nt/issues/959) can start immediately while [#960](https://github.com/Cruel/nt/issues/960) waits on [#924](https://github.com/Cruel/nt/issues/924) before expanding the shared Stage view ledger and working-set ceiling. [#961](https://github.com/Cruel/nt/issues/961)–[#968](https://github.com/Cruel/nt/issues/968) deliver SDR chains, Canvas/World HDR and threshold bloom. [#969](https://github.com/Cruel/nt/issues/969)–[#971](https://github.com/Cruel/nt/issues/971) add Compositing emission, atomic Save File V1 RGB persistence and animation. [#972](https://github.com/Cruel/nt/issues/972)–[#974](https://github.com/Cruel/nt/issues/974) assemble transitions, native inspection and the dedicated reference Project, and [#975](https://github.com/Cruel/nt/issues/975) owns integrated certification.
+
+**Implementation entry points:**
 - `engine/shaders/bgfx/world/fs_engine_3d_pbr.sc`, `fs_engine_3d_toon.sc`, `noveltea_mtoon.sc`, `fs_engine_3d_unlit.sc`, `noveltea_3d_lighting.sc`
 - `engine/src/render/bgfx/render_host.cpp`, `engine/src/render/bgfx/render_surface_pool.hpp`, `engine/src/render/bgfx/bgfx_world_composition.cpp`
 - `engine/include/noveltea/core/spatial_stage.hpp` (`StageOutput`, `ToneMapping`), `engine/include/noveltea/core/feature_state.hpp` (`DesiredPostprocessEffect`)
-
-**Pre-Grilling Decision Frontier:**
-1. **Linear-HDR vs. SDR Stage Output switch:** Is HDR opted in explicitly per `Stage` / `Stage Output` (e.g., `colorPipeline: sdr | hdr`), or automatically activated when bloom/HDR postprocess is attached? Confirm exact shader branching/uniform vs. variant strategy across `Engine3D` presets so shader compile budgets stay bounded.
-2. **Mixing HDR `3D World` with SDR `2D Canvas` & RmlUi:** Define exact compositing order and color-space conversion when a `3D World` HDR Stage renders beneath a `2D Canvas` portrait Stage and Screen UI (and whether `2D Canvas` Stages can opt into linear-HDR + emissive-mask bloom for pure-2D/2.5D dioramas).
-3. **`RGBA8` fallback behavior:** When a WebGL2/GLES 3.0 device lacks `RGBA16F` render-target support, how does bloom degrade (e.g., emissive-mask / soft-threshold SDR bloom vs. clean bypass with diagnostic)?
-4. **`Stage Output` postprocess vs. `DesiredPostprocessEffect`:** Lock exact ordering and Save Contract impact (`sc2:` hashes remain bit-identical when Stage Output postprocess is unused).
 
 ---
 

@@ -373,6 +373,9 @@ A spatial hit-test and optional shader-highlight geometry attachment on a Stage 
 **Stage Output**:
 A view of a Stage through one of its Cameras, directed to a viewport or a Render Surface. Several Stage Outputs can show the same Stage from different viewpoints, and Nodes of that Stage, or of a sibling mount in the same Room, Session or Scene, can show a Render Surface output as a camera feed.
 
+**Stage Output Postprocess Chain**:
+An ordered sequence of postprocess Material Applications authored for one Stage Output. It processes the completed SDR picture before other Stages or the viewport use it.
+
 **Render Surface**:
 A pooled offscreen rendering target owned by the graphics host that may receive a Stage camera output, flattened Stage Node subtree, or world-projected Layout and be sampled as a Material texture input under validated acyclic producer-before-consumer scheduling.
 
@@ -381,6 +384,9 @@ An optional Stage Node attachment that controls how a drawable or flattened subt
 
 **Visual Mask**:
 A field of coverage values, read from an image or a live Stage Output, that controls how much of a drawable or flattened subtree is visible. It is independent of the source picture's own transparency and the hit geometry of an Input Region.
+
+**Emission Mask**:
+An image channel that controls how much light each part of the artwork contributes through Compositing emission. It leaves the artwork's opacity unchanged.
 
 **Grid Deformation**:
 A visual change to the shape of subdivided artwork or a plane, controlled by a Stage Node's Deformation attachment. The underlying Input Region retains its undeformed shape.
