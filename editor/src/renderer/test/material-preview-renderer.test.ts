@@ -1132,7 +1132,7 @@ describe('Material preview workbench-group renderer', () => {
     expect(vi.mocked(gl.useProgram).mock.calls[3]?.[0]).toBe(secondProgram);
   });
 
-  it('uses one backend and one scheduler for multiple surfaces while preserving independent surface state', async () => {
+  it('shares one backend and scheduler across 64 previews while preserving independent surface state', async () => {
     const resources = createResources();
     resources.updateProject(materialProject());
     await resources.getMaterial('panel');
@@ -1147,14 +1147,18 @@ describe('Material preview workbench-group renderer', () => {
     const second = { ...surface('panel'), width: 320, pointer: { x: 20, y: 30, pressed: true } };
     renderer.registerSurface(first);
     renderer.registerSurface(second);
+    for (let index = 2; index < 64; index += 1) {
+      renderer.registerSurface({ ...surface('panel'), width: 160 + index });
+    }
     await Promise.resolve();
     await Promise.resolve();
 
     expect(backend.factory).toHaveBeenCalledTimes(1);
     expect(clock.pending).toBe(1);
     clock.flush(2500);
-    expect(backend.renders).toHaveLength(2);
-    expect(backend.renders.map((entry) => entry.time)).toEqual([2.5, 2.5]);
+    expect(backend.renders).toHaveLength(64);
+    expect(new Set(backend.renders.map((entry) => entry.time))).toEqual(new Set([2.5]));
+    expect(clock.pending).toBe(1);
     expect(backend.renders[0]?.surface.width).toBe(160);
     expect(backend.renders[0]?.surface.parameterOverrides).toEqual({
       u_tint: [0.2, 0.3, 0.4, 1],
@@ -1347,31 +1351,6 @@ describe('Material preview workbench-group renderer', () => {
     expect(backend.factory).toHaveBeenCalledTimes(1);
     expect(backend.backends[0]?.reset).toHaveBeenCalledTimes(1);
     expect(listener).toHaveBeenCalledTimes(2);
-    renderer.dispose();
-    authority.dispose();
-  });
-
-  it('keeps one renderer and one scheduled frame for a representative many-preview workload', async () => {
-    const resources = createResources();
-    resources.updateProject(materialProject());
-    await resources.getMaterial('panel');
-    const clock = manualScheduler();
-    const backend = fakeBackendFactory();
-    const { authority, renderer } = materialRendererHarness(resources, backend, clock);
-
-    for (let index = 0; index < 64; index += 1) {
-      const next = surface('panel');
-      next.width += index;
-      renderer.registerSurface(next);
-    }
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(backend.factory).toHaveBeenCalledTimes(1);
-    expect(clock.pending).toBe(1);
-    clock.flush(1000);
-    expect(backend.renders).toHaveLength(64);
-    expect(clock.pending).toBe(1);
     renderer.dispose();
     authority.dispose();
   });
