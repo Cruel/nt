@@ -19,8 +19,6 @@ interface ShaderCompileStoreState {
   lastOptions: ShaderCompileOptions | null;
   diagnostics: ShaderCompileDiagnostic[];
   outputs: ShaderCompileOutput[];
-  /** Compiled shader binaries are derived artifacts and are never written into authoring records. */
-  authoringOutputs: readonly [];
   error: string | null;
   runCompile: (
     shaderProject: unknown,
@@ -36,7 +34,6 @@ export const useShaderCompileStore = create<ShaderCompileStoreState>()((set, get
   lastOptions: null,
   diagnostics: [],
   outputs: [],
-  authoringOutputs: [],
   error: null,
   runCompile: async (shaderProject, _evidence, options = {}) => {
     set({
@@ -44,7 +41,6 @@ export const useShaderCompileStore = create<ShaderCompileStoreState>()((set, get
       lastOptions: options,
       diagnostics: [],
       outputs: [],
-      authoringOutputs: [],
       error: null,
     });
     try {
@@ -80,7 +76,6 @@ export const useShaderCompileStore = create<ShaderCompileStoreState>()((set, get
       lastOptions: options ?? get().lastOptions,
       diagnostics: response.diagnostics,
       outputs: response.outputs,
-      authoringOutputs: [],
       error: response.error ?? null,
     }),
   clear: () =>
@@ -89,7 +84,6 @@ export const useShaderCompileStore = create<ShaderCompileStoreState>()((set, get
       lastOptions: null,
       diagnostics: [],
       outputs: [],
-      authoringOutputs: [],
       error: null,
     }),
 }));

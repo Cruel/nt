@@ -38,7 +38,6 @@ const domTestFiles = [
   'src/renderer/test/entity-usages-store.test.ts',
   'src/renderer/test/focused-preview-coordinator.test.ts',
   'src/renderer/test/hotspot-focus-session.test.ts',
-  'src/renderer/test/stage-visual-focus-session.test.ts',
   'src/renderer/test/image-thumbnail-prewarm.test.ts',
   'src/renderer/test/json-patch.test.ts',
   'src/renderer/test/local-editor-session-store.test.ts',
@@ -64,9 +63,7 @@ const domTestFiles = [
   'src/renderer/test/room-placement-commands.test.ts',
   'src/renderer/test/save-unit-registry.test.ts',
   'src/renderer/test/schema-reference.test.ts',
-  'src/renderer/test/shader-compile-store.test.ts',
   'src/renderer/test/source-editor-completions.test.ts',
-  'src/renderer/test/stage-viewport-widget.test.ts',
 ];
 const editorCheckInputs = [
   'src/**/*',

@@ -1,15 +1,33 @@
-import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { useProjectStore } from '@/project/project-store';
 import { useShaderCompileStore } from '@/shaders/shader-compile-store';
+import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 
 describe('shader compile store', () => {
+  const compileShaders = vi.fn<typeof window.noveltea.compileShaders>();
+
   beforeEach(() => {
     useShaderCompileStore.getState().clear();
-    useProjectStore.setState({ projectSessionId: '11111111-1111-4111-8111-111111111111' });
-    vi.mocked(window.noveltea.compileShaders).mockReset();
+    compileShaders.mockReset();
+    vi.stubGlobal('window', { noveltea: { compileShaders } });
+  });
+
+  afterEach(() => {
+    useProjectStore.getState().clearProject();
+    vi.unstubAllGlobals();
   });
 
   it('clears prior derived outputs before a new compile and keeps authoring state untouched on failure', async () => {
+    const { loadProjectDocument } = useProjectStore.getState();
+    expect(
+      loadProjectDocument({
+        document: createAuthoringProject(),
+        projectPath: '/mock/project',
+        projectFilePath: '/mock/project/project.yaml',
+        projectSessionId: '11111111-1111-4111-8111-111111111111',
+      }),
+    ).toBe(true);
+    const original = structuredClone(useProjectStore.getState().document);
     useShaderCompileStore.setState({
       outputs: [
         {
@@ -31,7 +49,7 @@ describe('shader compile store', () => {
       ],
     });
     let rejectCompile: (reason: Error) => void = () => undefined;
-    vi.mocked(window.noveltea.compileShaders).mockReturnValue(
+    compileShaders.mockReturnValue(
       new Promise((_, reject) => {
         rejectCompile = reject;
       }),
@@ -43,10 +61,10 @@ describe('shader compile store', () => {
     });
 
     expect(useShaderCompileStore.getState().outputs).toEqual([]);
-    expect(useShaderCompileStore.getState().authoringOutputs).toEqual([]);
+    expect(useProjectStore.getState().document).toEqual(original);
     rejectCompile(new Error('compile IPC failed'));
-    await expect(compile).resolves.toMatchObject({ success: false });
+    await expect(compile).resolves.toMatchObject({ success: false, error: 'compile IPC failed' });
     expect(useShaderCompileStore.getState().outputs).toEqual([]);
-    expect(useShaderCompileStore.getState().authoringOutputs).toEqual([]);
+    expect(useProjectStore.getState().document).toEqual(original);
   });
 });

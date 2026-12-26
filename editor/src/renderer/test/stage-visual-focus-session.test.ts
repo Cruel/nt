@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { useProjectStore } from '@/project/project-store';
 import { useCommandStore } from '@/commands/command-store';
 import { useDraftDirtyStore } from '@/workbench/draft-dirty-store';
@@ -162,39 +162,43 @@ describe('standalone Stage Visual Focus projection', () => {
 });
 
 describe('Stage Focus transaction', () => {
+  const resolveProjectOriginalAssetUrl =
+    vi.fn<typeof window.noveltea.resolveProjectOriginalAssetUrl>();
+
   beforeEach(() => {
+    resolveProjectOriginalAssetUrl.mockReset().mockResolvedValue({
+      ok: true,
+      url: 'noveltea-asset://source/session/logo',
+      contentHash: `sha256:${'0'.repeat(64)}`,
+      byteSize: 1,
+    });
+    vi.stubGlobal('window', { noveltea: { resolveProjectOriginalAssetUrl } });
     useProjectStore.getState().clearProject();
     useCommandStore.getState().resetCommandHistory();
     useDraftDirtyStore.getState().resetDraftDirty();
     useHotspotFocusStore.setState({ sessionsByTabId: {}, rememberedViewsByTarget: {} });
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('rejects a changed physical mask even when its authored metadata is unchanged', async () => {
     const project = fixture();
     admitNativeRendererCommandFixture(project);
     const focus = useHotspotFocusStore.getState();
-    const resolver = vi.mocked(window.noveltea.resolveProjectOriginalAssetUrl);
-    const original = resolver.getMockImplementation();
     let changed = false;
-    resolver.mockImplementation(async (_session, assetId) => ({
+    resolveProjectOriginalAssetUrl.mockImplementation(async (_session, assetId) => ({
       ok: true,
       url: `noveltea-asset://source/test/${assetId}`,
       byteSize: 10,
       contentHash: `sha256:${(changed && assetId === 'mask' ? 'b' : 'a').repeat(64)}`,
     }));
-    try {
-      expect(focus.startStageVisual('stage-tab', origin)).toBe(true);
-      focus.add(
-        'stage-tab',
-        stageFocusItem(mask, captureStageVisualFocus(project, origin)!.bounds),
-      );
-      changed = true;
-      expect(await focus.commit('stage-tab')).toBe(false);
-      expect(useCommandStore.getState().history.entries).toHaveLength(0);
-    } finally {
-      if (original) resolver.mockImplementation(original);
-      else resolver.mockReset();
-    }
+    expect(focus.startStageVisual('stage-tab', origin)).toBe(true);
+    focus.add('stage-tab', stageFocusItem(mask, captureStageVisualFocus(project, origin)!.bounds));
+    changed = true;
+    expect(await focus.commit('stage-tab')).toBe(false);
+    expect(useCommandStore.getState().history.entries).toHaveLength(0);
   });
 
   it('keeps staged mask and tolerance changes local, then commits one owning Stage undo unit', async () => {

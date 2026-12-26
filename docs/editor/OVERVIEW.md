@@ -106,6 +106,9 @@ label to every locale.
 ## Testing
 
 Tests are in `editor/src/renderer/test/`, named after the editor or feature.
+Use Node for tests that only need a preload mock or the widget's VM harness. Use jsdom for DOM
+interaction and canvas tests. Test inspector edits at the owning panel or component and use the
+editor shell for behavior that depends on its wiring.
 
 ```sh
 pnpm -C editor run typecheck
