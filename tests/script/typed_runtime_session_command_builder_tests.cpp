@@ -1,5 +1,7 @@
 #include "typed_runtime_session_fixture.hpp"
 
+#include "noveltea/runtime/runtime_command_gateway.hpp"
+
 namespace noveltea::script::test {
 using namespace runtime_session_fixture;
 

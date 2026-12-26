@@ -1,5 +1,13 @@
 #include "typed_runtime_session_fixture.hpp"
 
+#include "noveltea/core/json_access.hpp"
+#include "noveltea/core/save_state_text_codec.hpp"
+#include "noveltea/runtime/runtime_command_gateway.hpp"
+#include "runtime_test_services.hpp"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
 namespace noveltea::script::test {
 using namespace runtime_session_fixture;
 

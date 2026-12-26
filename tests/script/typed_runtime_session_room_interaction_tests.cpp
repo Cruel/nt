@@ -1,5 +1,13 @@
 #include "typed_runtime_session_fixture.hpp"
 
+#include "noveltea/core/compiled_project_codec.hpp"
+#include "noveltea/core/json_access.hpp"
+#include "noveltea/presentation/room_stage_projection.hpp"
+#include "noveltea/runtime/runtime_command_gateway.hpp"
+#include "runtime_test_services.hpp"
+
+#include <fstream>
+
 namespace noveltea::script::test {
 using namespace runtime_session_fixture;
 
