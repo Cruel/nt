@@ -478,9 +478,13 @@ prepare_canvas(RealizedStageOutput& realized, const core::MountedStage& stage,
         if (!surface.value())
             return failure<void>("stage.surface_allocator_invalid",
                                  "Camera output allocator returned an empty lease");
-        if (surface_target)
+        if (surface_target) {
             realized.surface_id = surface_target->surface;
-        realized.surface = std::move(surface).value();
+            realized.surface = std::move(surface).value();
+        } else {
+            // Consumers treat `surface` as an offscreen feed and never put it on screen.
+            realized.filtered_canvas_viewport = std::move(surface).value();
+        }
     }
     return Result::success();
 }

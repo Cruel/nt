@@ -1997,7 +1997,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 effect.reserve_postprocess(realized.world->pass.target->extent);
                 realized.world->pass.effect = std::move(effect);
             } else {
-                if (!realized.surface) {
+                if (!realized.surface && !realized.filtered_canvas_viewport) {
                     if (!allocate_color)
                         return failure<std::shared_ptr<RealizedStageFrame>>(
                             "stage.surface_allocator_unavailable",
@@ -2511,7 +2511,9 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
                     return failure<RealizedStageFrame>(
                         "stage.camera_preview_surface",
                         "Filtered camera preview surface unavailable");
-                output.output_effect->reserve_postprocess(output.filtered_canvas_viewport->extent);
+                if (output.output_effect)
+                    output.output_effect->reserve_postprocess(
+                        output.filtered_canvas_viewport->extent);
             }
             for (auto& group : output.groups) {
                 group.surface = camera_preview_surface(output.geometry.viewport, false);
