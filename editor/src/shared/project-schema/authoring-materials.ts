@@ -38,11 +38,13 @@ export const materialPreviewGeometryValues = [
   'plane',
 ] as const;
 export const materialAlphaModeValues = ['opaque', 'mask', 'blend'] as const;
+export const materialShaderOutputValues = ['sdr', 'sdr-and-linear-hdr'] as const;
 export const materialPreviewBackgroundValues = ['transparent', 'checker', 'dark', 'light'] as const;
 export type MaterialTextureAddress = (typeof materialTextureAddressValues)[number];
 export type MaterialTextureFilter = (typeof materialTextureFilterValues)[number];
 export type MaterialTextureColorSpace = (typeof materialTextureColorSpaceValues)[number];
 export type MaterialTextureAlpha = (typeof materialTextureAlphaValues)[number];
+export type MaterialShaderOutput = (typeof materialShaderOutputValues)[number];
 
 export const assetTextureRefSchema = z
   .object({ $ref: z.object({ collection: z.literal('assets'), id: z.string().min(1) }).strict() })
@@ -160,6 +162,11 @@ export const materialDataSchema = z
     alphaMode: z.enum(materialAlphaModeValues).optional(),
     alphaCutoff: z.number().finite().min(0).max(1).optional(),
     doubleSided: z.boolean().optional(),
+    shaderOutput: withSchemaDocumentation(z.enum(materialShaderOutputValues).optional(), {
+      constraints: [
+        'Scene roles (engine-2d and engine-3d) only. Custom scene fragments default to sdr; sdr-and-linear-hdr certifies one program for both SDR and linear HDR outputs via vec4 u_outputPipeline.',
+      ],
+    }),
     shader: materialShaderOverrideSchema.optional(),
     parameters: z.record(z.string().min(1), materialParameterOverrideSchema).default({}),
     textures: z.record(z.string().min(1), materialTextureDataSchema).default({}),
@@ -206,6 +213,9 @@ export interface ResolvedMaterialData {
   alphaMode?: (typeof materialAlphaModeValues)[number];
   alphaCutoff?: number;
   doubleSided?: boolean;
+  shaderOutput: MaterialShaderOutput;
+  authoredShaderOutput?: MaterialShaderOutput;
+  customFragment: boolean;
   vertexSource: string;
   fragmentSource: string;
   varyingDefinition: string;
@@ -432,6 +442,7 @@ function resolvedFromPreset(preset: MaterialPresetDefinition): ResolvedMaterialD
   }
   for (const key of [
     'role',
+    'shaderOutput',
     'shader.vertex',
     'shader.fragment',
     'shader.varying',
@@ -439,12 +450,15 @@ function resolvedFromPreset(preset: MaterialPresetDefinition): ResolvedMaterialD
     'preview.background',
   ])
     provenance[key] = { kind: 'preset', id: preset.id };
+  const sceneRole = preset.role === 'engine-2d' || preset.role === 'engine-3d';
   return {
     preset,
     role: preset.role,
     ...(preset.role === 'engine-3d'
       ? { alphaMode: 'opaque' as const, alphaCutoff: 0.5, doubleSided: false }
       : {}),
+    shaderOutput: sceneRole ? 'sdr-and-linear-hdr' : 'sdr',
+    customFragment: false,
     vertexSource: preset.vertexSource,
     fragmentSource: preset.fragmentSource,
     varyingDefinition: preset.varyingDefinition,
@@ -501,11 +515,23 @@ function applyMaterialOverrides(
   if (data.preview?.background) provenance['preview.background'] = source;
   for (const key of ['alphaMode', 'alphaCutoff', 'doubleSided'] as const)
     if (data[key] !== undefined) provenance[key] = source;
+  const authoredShaderOutput = data.shaderOutput ?? base.authoredShaderOutput;
+  if (data.shaderOutput !== undefined) provenance.shaderOutput = source;
+  const customFragment = fragmentSource !== base.preset.fragmentSource;
+  const sceneRole = base.role === 'engine-2d' || base.role === 'engine-3d';
+  const shaderOutput: MaterialShaderOutput = sceneRole
+    ? customFragment
+      ? (authoredShaderOutput ?? 'sdr')
+      : 'sdr-and-linear-hdr'
+    : 'sdr';
   return {
     ...base,
     ...(data.alphaMode !== undefined ? { alphaMode: data.alphaMode } : {}),
     ...(data.alphaCutoff !== undefined ? { alphaCutoff: data.alphaCutoff } : {}),
     ...(data.doubleSided !== undefined ? { doubleSided: data.doubleSided } : {}),
+    shaderOutput,
+    ...(authoredShaderOutput !== undefined ? { authoredShaderOutput } : {}),
+    customFragment,
     vertexSource,
     fragmentSource,
     varyingDefinition,
@@ -514,6 +540,9 @@ function applyMaterialOverrides(
     preview,
     provenance,
   };
+}
+export function resolvedMaterialUsesCustomFragment(resolved: ResolvedMaterialData): boolean {
+  return resolved.fragmentSource !== resolved.preset.fragmentSource;
 }
 export function resolvedMaterialUsesCustomShader(resolved: ResolvedMaterialData): boolean {
   return (
@@ -578,6 +607,10 @@ export function resolveMaterialData(
     return { data: null, diagnostics };
   }
   let resolved = resolvedFromPreset(rootPreset);
+  const roleContract = materialContractRegistry.roles.find(
+    (candidate) => candidate.id === rootPreset.role,
+  );
+  const sceneRole = rootPreset.role === 'engine-2d' || rootPreset.role === 'engine-3d';
   for (const entry of chain.reverse()) {
     if (rootPreset.role !== 'engine-3d') {
       for (const key of ['alphaMode', 'alphaCutoff', 'doubleSided'] as const)
@@ -588,17 +621,22 @@ export function resolveMaterialData(
               '3D pipeline fields require the Engine3D role.',
             ),
           );
-    } else {
-      const role = materialContractRegistry.roles.find((candidate) => candidate.id === 'engine-3d');
-      for (const slot of role?.reservedInterface.rendererUniforms ?? [])
-        if (entry.data.parameters[slot.name] !== undefined)
-          diagnostics.push(
-            diagnostic(
-              `/materials/${entry.id}/data/parameters/${slot.name}`,
-              'Renderer-owned uniform cannot have an authored override.',
-            ),
-          );
     }
+    if (!sceneRole && entry.data.shaderOutput !== undefined)
+      diagnostics.push(
+        diagnostic(
+          `/materials/${entry.id}/data/shaderOutput`,
+          'shaderOutput requires the Engine2D or Engine3D role.',
+        ),
+      );
+    for (const slot of roleContract?.reservedInterface.rendererUniforms ?? [])
+      if (entry.data.parameters[slot.name] !== undefined)
+        diagnostics.push(
+          diagnostic(
+            `/materials/${entry.id}/data/parameters/${slot.name}`,
+            'Renderer-owned uniform cannot have an authored override.',
+          ),
+        );
     resolved = applyMaterialOverrides(resolved, entry.data, entry.id);
   }
   if (diagnostics.length) return { data: null, diagnostics };
@@ -766,7 +804,12 @@ export function validateMaterialData(
     }
     return diagnostics;
   }
+  const roleContract = materialContractRegistry.roles.find((role) => role.id === resolved.role);
+  const rendererUniformNames = new Set(
+    roleContract?.reservedInterface.rendererUniforms.map((slot) => slot.name) ?? [],
+  );
   for (const [name, parameter] of Object.entries(data.parameters)) {
+    if (rendererUniformNames.has(name)) continue;
     const declaration = presetUniform(preset, name);
     if (!declaration) {
       diagnostics.push(

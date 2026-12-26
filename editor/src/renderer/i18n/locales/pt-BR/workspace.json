@@ -3065,6 +3065,12 @@
     "invalidContract": "Inválido",
     "shaderSources": "Fontes de Shader",
     "shaderSourcesHelp": "Substituições vazias usam a fonte herdada do preset/base. Caminhos de fonte do projeto devem permanecer em shaders/.",
+    "shaderOutput": "Saída do shader",
+    "shaderOutputHelp": "Fragmentos de cena personalizados usam SDR por padrão. Selecionar SDR e HDR linear exige um vec4 u_outputPipeline ativo no fragmento em cada variante alvo; a aritmética de cores é responsabilidade do autor do shader.",
+    "shaderOutputs": {
+      "sdr": "SDR",
+      "sdr-and-linear-hdr": "SDR e HDR linear"
+    },
     "builtInReadOnly": "Integrado · somente leitura",
     "builtInSourceUnavailable": "A fonte de shader integrada não está disponível.",
     "customizeShader": "Personalizar Shader",
@@ -3110,6 +3116,7 @@
       "setPreset": "Definir Preset de Material",
       "setBase": "Definir Material base",
       "setShaderSource": "Definir fonte de shader do Material",
+      "setShaderOutput": "Definir saída do shader do Material",
       "resetShaderSource": "Redefinir fonte de shader do Material",
       "setParameter": "Definir parâmetro do Material",
       "resetParameter": "Redefinir parâmetro do Material",

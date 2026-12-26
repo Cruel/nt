@@ -32,7 +32,15 @@
         "predefinedUniforms": [
           { "name": "u_modelViewProj", "physicalType": "mat4", "semantic": "bgfx.model_view_projection" }
         ],
-        "rendererUniforms": [],
+        "rendererUniforms": [
+          {
+            "name": "u_outputPipeline",
+            "physicalType": "vec4",
+            "semantic": "engine.outputPipeline",
+            "arraySize": 1,
+            "stage": "fragment"
+          }
+        ],
         "samplers": [
           {
             "name": "s_texColor",
@@ -532,6 +540,13 @@
             "stage": "fragment"
           },
           {
+            "name": "u_outputPipeline",
+            "physicalType": "vec4",
+            "semantic": "engine.outputPipeline",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
             "name": "u_colorGrade",
             "physicalType": "vec4",
             "semantic": "engine.world3d.colorGrade",
@@ -943,6 +958,9 @@
         "standardUniforms": {}
       },
       "capabilities": {
+        "uniforms": {
+          "u_outputPipeline": "optional"
+        },
         "samplers": {
           "s_texColor": "required",
           "s_videoAlpha": "disabled",
@@ -1485,6 +1503,7 @@
           "u_uvTransform": "optional",
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
+          "u_outputPipeline": "optional",
           "u_colorGrade": "optional",
           "u_visualMask": "optional",
           "u_cameraWorldPos": "disabled",
@@ -1564,6 +1583,7 @@
           "u_uvTransform": "optional",
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
+          "u_outputPipeline": "optional",
           "u_colorGrade": "optional",
           "u_visualMask": "optional",
           "u_cameraWorldPos": "optional",
@@ -1652,6 +1672,7 @@
           "u_uvTransform": "optional",
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
+          "u_outputPipeline": "optional",
           "u_colorGrade": "optional",
           "u_visualMask": "optional",
           "u_cameraWorldPos": "optional",
@@ -1767,6 +1788,7 @@
           "u_uvTransform": "optional",
           "u_uvRotation": "optional",
           "u_alphaParams": "optional",
+          "u_outputPipeline": "optional",
           "u_colorGrade": "optional",
           "u_visualMask": "optional",
           "u_cameraWorldPos": "optional",

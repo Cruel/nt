@@ -12,6 +12,7 @@ Materials are stored under `/materials/{materialId}`. The canonical shape is `ma
 
 - `base`: one built-in preset or one other Material
 - `shader`: optional `vertex`, `fragment` and `varying` sources, at least one if present
+- `shaderOutput`: optional `sdr` or `sdr-and-linear-hdr`, scene roles (`engine-2d`, `engine-3d`) only; custom scene fragments default to `sdr`
 - `alphaMode`, `alphaCutoff`, `doubleSided`: `engine-3d` only
 - `parameters`, `textures`: sparse overrides keyed by name
 - `preview`: geometry and background for the editor
@@ -52,7 +53,7 @@ Hotspot overlay presets use the same strict contract machinery as the other Mate
 
 Material inheritance is single-parent. A Material's immediate base may be a preset or another Material, but every valid chain must terminate at a built-in preset. Cycles and missing bases are errors.
 
-Inheritance uses sparse overrides. Parameter and texture slots are keyed by stable semantic names rather than array position. Shader-stage and preview overrides are likewise sparse. Pipeline blend/output-alpha policy belongs to the canonical role contract; Engine3D additionally supports sparse `alphaMode`, `alphaCutoff`, and `doubleSided` overrides. Effective resolution records provenance so the editor can distinguish preset, inherited Material, and current-Material values. Resetting an override reveals the inherited value again. Postprocess scope is not Material state; each Postprocess Effect occurrence owns its `world` or `full-game-viewport` scope independently.
+Inheritance uses sparse overrides. Parameter and texture slots are keyed by stable semantic names rather than array position. Shader-stage and preview overrides are likewise sparse. Pipeline blend/output-alpha policy belongs to the canonical role contract; scene roles (`engine-2d` and `engine-3d`) inherit sparse `shaderOutput` (`sdr` or `sdr-and-linear-hdr`, defaulting to `sdr` for custom fragments and recertifying any replaced fragment), and Engine3D additionally supports sparse `alphaMode`, `alphaCutoff`, and `doubleSided` overrides. Effective resolution records provenance so the editor can distinguish preset, inherited Material, and current-Material values. Resetting an override reveals the inherited value again. Postprocess scope is not Material state; each Postprocess Effect occurrence owns its `world` or `full-game-viewport` scope independently.
 
 A representative parameter override is:
 
@@ -99,7 +100,7 @@ For custom-source Materials, shader compiler reflection is the structural source
 
 The native compiler certifies each source program against the terminal preset's canonical contract identity/fingerprint. Renderer-owned attributes/varyings/uniforms/samplers retain their reserved names, physical types, and sampler stages. A Material varying source extends the preset's base varying definition and may not redefine renderer-owned names or semantics. Ordinary author uniforms must reflect as scalar physical `vec4` slots; author matrices and uniform arrays are rejected, while engine-owned matrix uniforms remain legal.
 
-Preset metadata and role-standard semantics decorate compatible reflected inputs. Engine-bound reflected inputs remain runtime-owned and are not author-settable occurrence parameters. Reflected author-settable inputs are published into the compiled Material interface used by Scene/Lua/save-state validation.
+Preset metadata and role-standard semantics decorate compatible reflected inputs. Engine-bound reflected inputs and role-reserved renderer uniforms (such as `u_outputPipeline` on `engine-2d` and `engine-3d`) remain runtime-owned, are excluded from editable parameters and orphan diagnostics, and reject authored or runtime overrides. Reflected author-settable inputs and effective `shaderOutput` capability are published into the compiled Material interface and runtime shader metadata used by reachable-use validation, admission, Scene/Lua/save-state checks, and binding.
 
 If authored parameter or texture configuration no longer exists in the reflected interface, NovelTea retains that configuration and reports it as orphaned. It is not destructively removed during shader edits.
 

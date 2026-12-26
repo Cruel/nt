@@ -15,7 +15,7 @@ noveltea::ShaderMaterialProject make_project()
       "shaders":{
         "engine_2d_default":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714",
+          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
           "stages":{
             "vertex":{"compiled":{"glsl-330":{"runtimePath":"project:/shaders/bgfx/glsl-330/engine_2d_default.vs.bin","byteHash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","byteSize":1}}}
           },
@@ -33,7 +33,7 @@ noveltea::ShaderMaterialProject make_project()
         },
         "soft_noise":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714",
+          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
           "stages":{
             "fragment":{"compiled":{"glsl-330":{"runtimePath":"project:/shaders/bgfx/glsl-330/soft_noise.fs.bin","byteHash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","byteSize":1}}}
           },
@@ -156,7 +156,7 @@ TEST_CASE("material resolution does not guess vertex stages when role binding is
       "shaders":{
         "fragment_only":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714",
+          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
           "stages":{"fragment":{"compiled":{"glsl-330":{"runtimePath":"project:/shaders/bgfx/glsl-330/fragment_only.fs.bin","byteHash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","byteSize":1}}}},
           "roles":["engine-2d"],
           "role_bindings":{}

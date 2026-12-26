@@ -368,7 +368,7 @@
     },
     "materials/MaterialEditor.tsx": {
       "onBlur": 1,
-      "onChange": 10,
+      "onChange": 11,
       "onClick": 12,
       "onReset": 1,
       "onSetPath": 1,

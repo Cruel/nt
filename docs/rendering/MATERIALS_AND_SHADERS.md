@@ -27,7 +27,8 @@ inputs the renderer owns and how output is blended.
    stages.
 2. The native Project session resolves inheritance and checks the result against the registry.
 3. For custom source, `ShaderCompilerService` compiles each variant, reflects its inputs and checks them
-   against the role. Preset Materials use programs shipped with the engine.
+   against the role (and certifies each fragment variant independently for `u_outputPipeline` when
+   `shaderOutput` is `sdr-and-linear-hdr`). Preset Materials use programs shipped with the engine.
 4. Play and export write `shader-materials.json`, starting in `native_runtime_material_metadata()`. It
    holds final values and program paths, without inheritance.
 5. The package loader checks that every Material has a program for every packaged variant.

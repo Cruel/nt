@@ -239,7 +239,7 @@ TEST_CASE("Engine2D renderer sampler accepts source-less independent policy")
       "shaders":{
         "fx":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714",
+          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_texColor":{"type":"texture2d","stage":0,"binding":null}},
           "roles":["engine-2d"],
@@ -662,7 +662,7 @@ TEST_CASE("material validation reports refs values and roles")
       "shaders":{
         "soft_noise":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714",
+          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_noise":{"type":"texture2d","stage":3,"binding":null}},
           "roles":["engine-2d"],
@@ -679,7 +679,7 @@ TEST_CASE("material validation reports refs values and roles")
       "shaders":{
         "soft_noise":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714",
+          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_noise":{"type":"texture2d","stage":3,"binding":null}},
           "roles":["engine-2d"],
@@ -1022,7 +1022,7 @@ TEST_CASE("packaged shader contract fingerprints must match the runtime registry
         "quad":{
           "display_name":"Quad",
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714",
+          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
           "stages":{},
           "uniforms":{},
           "samplers":{},
@@ -1051,7 +1051,7 @@ TEST_CASE("packaged shader contract fingerprints must match the runtime registry
     CHECK(has_code(empty_fingerprint, MaterialDiagnosticCode::MissingRequiredField));
 
     document["shaders"]["quad"]["interface_fingerprint"] =
-        "sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714";
+        "sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe";
     document["shaders"]["quad"]["interface_contract"] = "";
     const auto empty_contract =
         noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(document));
@@ -1211,4 +1211,100 @@ TEST_CASE("material documents reject authored sources for contract-owned hotspot
     })json");
     CHECK_FALSE(parsed.ok());
     CHECK(has_code(parsed, MaterialDiagnosticCode::InvalidTextureSource));
+}
+
+TEST_CASE("material documents decode scene shaderOutput and reject renderer-owned u_outputPipeline "
+          "overrides")
+{
+    const auto* engine2d = noveltea::material_preset_contract("engine-2d");
+    const auto* engine3d = noveltea::material_preset_contract("engine-3d-unlit");
+    const auto* post = noveltea::material_preset_contract("postprocess-tint");
+    REQUIRE(engine2d != nullptr);
+    REQUIRE(engine3d != nullptr);
+    REQUIRE(post != nullptr);
+
+    const auto make_doc = [&](const noveltea::MaterialPresetContract& preset,
+                              const std::string& role, bool custom_fragment,
+                              std::optional<std::string> shader_output,
+                              bool include_renderer_uniform) {
+        jsoncons::json stage =
+            custom_fragment
+                ? jsoncons::json::object({{"source", "project:/shaders/custom.fs.sc"}})
+                : jsoncons::json::object(
+                      {{"compiled",
+                        jsoncons::json::object(
+                            {{"glsl-330",
+                              jsoncons::json::object(
+                                  {{"runtimePath",
+                                    "system:/shaders/bgfx/glsl-330/quad.fs.bin"}})}})}});
+        jsoncons::json uniforms = jsoncons::json::object();
+        if (include_renderer_uniform)
+            uniforms["u_outputPipeline"] = jsoncons::json::object({{"type", "vec4"}});
+        jsoncons::json material =
+            jsoncons::json::object({{"role", role}, {"shader", "mat_shader"}});
+        if (shader_output)
+            material["shaderOutput"] = *shader_output;
+        return jsoncons::json::object(
+            {{"schema", "noveltea.shader-materials"},
+             {"shaders",
+              jsoncons::json::object(
+                  {{"mat_shader", jsoncons::json::object(
+                                      {{"interface_contract", preset.contract_identity},
+                                       {"interface_fingerprint", preset.contract_fingerprint},
+                                       {"stages", jsoncons::json::object({{"fragment", stage}})},
+                                       {"uniforms", uniforms},
+                                       {"samplers", jsoncons::json::object()},
+                                       {"roles", jsoncons::json::array({role})},
+                                       {"role_bindings", jsoncons::json::object()}})}})},
+             {"materials", jsoncons::json::object({{"mat", material}})}});
+    };
+
+    // Built-in Engine2D fragment defaults to sdr-and-linear-hdr; custom fragment defaults to sdr.
+    const auto builtin_2d =
+        noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(
+            make_doc(*engine2d, "engine-2d", false, std::nullopt, false)));
+    REQUIRE(builtin_2d.ok());
+    CHECK(builtin_2d.project->materials.front().shader_output ==
+          noveltea::MaterialShaderOutput::SdrAndLinearHdr);
+
+    const auto custom_sdr =
+        noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(
+            make_doc(*engine2d, "engine-2d", true, std::nullopt, false)));
+    REQUIRE(custom_sdr.ok());
+    CHECK(custom_sdr.project->materials.front().shader_output ==
+          noveltea::MaterialShaderOutput::Sdr);
+
+    const auto custom_hdr_2d =
+        noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(
+            make_doc(*engine2d, "engine-2d", true, "sdr-and-linear-hdr", false)));
+    REQUIRE(custom_hdr_2d.ok());
+    CHECK(custom_hdr_2d.project->materials.front().shader_output ==
+          noveltea::MaterialShaderOutput::SdrAndLinearHdr);
+
+    const auto custom_hdr_3d =
+        noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(
+            make_doc(*engine3d, "engine-3d", true, "sdr-and-linear-hdr", false)));
+    REQUIRE(custom_hdr_3d.ok());
+    CHECK(custom_hdr_3d.project->materials.front().shader_output ==
+          noveltea::MaterialShaderOutput::SdrAndLinearHdr);
+
+    // Non-scene role (postprocess) rejects shaderOutput.
+    const auto bad_post =
+        noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(
+            make_doc(*post, "postprocess", true, "sdr-and-linear-hdr", false)));
+    CHECK_FALSE(bad_post.ok());
+    CHECK(has_code(bad_post, MaterialDiagnosticCode::IncompatibleShaderRole));
+
+    // Engine2D and Engine3D reject u_outputPipeline declared as an author uniform.
+    const auto bad_2d_uniform =
+        noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(
+            make_doc(*engine2d, "engine-2d", true, "sdr-and-linear-hdr", true)));
+    CHECK_FALSE(bad_2d_uniform.ok());
+    CHECK(has_code(bad_2d_uniform, MaterialDiagnosticCode::InvalidUniformDeclaration));
+
+    const auto bad_3d_uniform =
+        noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(
+            make_doc(*engine3d, "engine-3d", true, "sdr-and-linear-hdr", true)));
+    CHECK_FALSE(bad_3d_uniform.ok());
+    CHECK(has_code(bad_3d_uniform, MaterialDiagnosticCode::InvalidUniformDeclaration));
 }

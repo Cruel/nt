@@ -13,6 +13,47 @@ vec4 noveltea_unpremultiply_alpha(vec4 premultiplied_rgba)
     return vec4(premultiplied_rgba.rgb / premultiplied_rgba.a, premultiplied_rgba.a);
 }
 
+// Piecewise IEC 61966-2-1 sRGB transfer helpers.
+vec3 noveltea_srgb_to_linear(vec3 srgb)
+{
+    vec3 c = max(srgb, vec3_splat(0.0));
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3_splat(2.4)),
+               step(vec3_splat(0.04045), c));
+}
+
+vec3 noveltea_linear_to_srgb(vec3 linear_rgb)
+{
+    vec3 c = clamp(linear_rgb, vec3_splat(0.0), vec3_splat(1.0));
+    return mix(c * 12.92, 1.055 * pow(c, vec3_splat(1.0 / 2.4)) - 0.055,
+               step(vec3_splat(0.0031308), c));
+}
+
+// `output_pipeline` is the renderer-owned `vec4 u_outputPipeline` (x = 0 SDR, x = 1 linear HDR).
+bool noveltea_output_is_linear_hdr(vec4 output_pipeline)
+{
+    return output_pipeline.x > 0.5;
+}
+
+// Converts straight-alpha linear RGB to premultiplied output for the active output pipeline.
+vec4 noveltea_output_from_linear(vec4 straight_linear_rgba, vec4 output_pipeline)
+{
+    float alpha = clamp(straight_linear_rgba.a, 0.0, 1.0);
+    vec3 rgb = noveltea_output_is_linear_hdr(output_pipeline)
+        ? max(straight_linear_rgba.rgb, vec3_splat(0.0))
+        : noveltea_linear_to_srgb(straight_linear_rgba.rgb);
+    return noveltea_premultiply_alpha(vec4(rgb, alpha));
+}
+
+// Converts straight-alpha sRGB color to premultiplied output for the active output pipeline.
+vec4 noveltea_output_from_srgb(vec4 straight_srgb_rgba, vec4 output_pipeline)
+{
+    float alpha = clamp(straight_srgb_rgba.a, 0.0, 1.0);
+    vec3 rgb = noveltea_output_is_linear_hdr(output_pipeline)
+        ? noveltea_srgb_to_linear(straight_srgb_rgba.rgb)
+        : clamp(straight_srgb_rgba.rgb, vec3_splat(0.0), vec3_splat(1.0));
+    return noveltea_premultiply_alpha(vec4(rgb, alpha));
+}
+
 // `premultiplied_textures` is the renderer's `engine.premultiplied_textures` input.
 // Returns 1.0 when the Material declares the texture at `stage` premultiplied.
 float noveltea_texture_is_premultiplied(vec4 premultiplied_textures, float stage)

@@ -160,14 +160,14 @@ function validateRegistry(registry) {
     expectArray(role.standardSemanticAvailability, `${base}.standardSemanticAvailability`);
     expectObject(role.pipelineState, `${base}.pipelineState`);
 
-    if (role.id === 'engine-3d') {
+    if (role.id === 'engine-2d' || role.id === 'engine-3d') {
       for (const uniform of reserved.rendererUniforms) {
         if (!['vertex', 'fragment'].includes(uniform.stage))
-          fail(`${base}: Engine3D renderer uniform '${uniform.name}' requires a stage.`);
+          fail(`${base}: ${role.id} renderer uniform '${uniform.name}' requires a stage.`);
         if (!Number.isInteger(uniform.arraySize) || uniform.arraySize < 1 ||
             uniform.arraySize > (uniform.physicalType === 'mat4' ? 4 : 12) ||
             !['vec4', 'mat4'].includes(uniform.physicalType))
-          fail(`${base}: Engine3D renderer uniform '${uniform.name}' has an invalid physical ABI.`);
+          fail(`${base}: ${role.id} renderer uniform '${uniform.name}' has an invalid physical ABI.`);
       }
     }
 
@@ -244,8 +244,9 @@ function validateRegistry(registry) {
       if (!['optional', 'disabled'].includes(state))
         fail(`${base}.capabilities.uniforms.${slot} has invalid state '${state}'.`);
     }
-    if (preset.role === 'engine-3d' && Object.keys(preset.capabilities.uniforms ?? {}).length !== reservedUniforms.size)
-      fail(`${base} must declare every Engine3D renderer uniform capability.`);
+    if ((preset.role === 'engine-2d' || preset.role === 'engine-3d') &&
+        Object.keys(preset.capabilities.uniforms ?? {}).length !== reservedUniforms.size)
+      fail(`${base} must declare every ${preset.role} renderer uniform capability.`);
   }
 
   return { roles, presets, roleIds, presetIds };

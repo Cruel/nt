@@ -838,12 +838,18 @@ void compile_shader_metadata(Json& metadata, const Json& admitted, const fs::pat
                 metadata.at("materials").at(material_id).at("shader").as<std::string>();
             auto& shader = metadata["shaders"][shader_id];
             const auto& sources = value.at("shader");
+            const bool dual_mode_custom_fragment =
+                json_access::value_or(value, "customFragment", false) &&
+                json_access::value_or(value, "shaderOutput", std::string_view{}) ==
+                    "sdr-and-linear-hdr";
             ShaderSourceProgramRequest request{
                 .vertex_source = sources.at("vertexSource").as<std::string>(),
                 .fragment_source = sources.at("fragmentSource").as<std::string>(),
                 .varying_definition = sources.at("varyingDefinition").as<std::string>(),
                 .interface_contract = value.at("interfaceContract").as<std::string>(),
-                .interface_fingerprint = value.at("interfaceFingerprint").as<std::string>()};
+                .interface_fingerprint = value.at("interfaceFingerprint").as<std::string>(),
+                .shader_output = dual_mode_custom_fragment ? MaterialShaderOutput::SdrAndLinearHdr
+                                                           : MaterialShaderOutput::Sdr};
             auto compiled = compiler.compile_source_program(request, options);
             if (!compiled.success()) {
                 const auto message = compiled.diagnostics.empty()
@@ -989,6 +995,9 @@ void prepare_shaders(Json& artifact, const Json& admitted, const fs::path& root,
         if (admitted != admitted_interfaces.array_range().end() &&
             json_access::value_or(*admitted, "requiresModelVrm", false))
             interface["requiresModelVrm"] = true;
+        if (admitted != admitted_interfaces.array_range().end() &&
+            admitted->contains("shaderOutput"))
+            interface["shaderOutput"] = admitted->at("shaderOutput");
         material_interfaces.push_back(std::move(interface));
     }
     artifact["compiledProject"]["resources"]["materialInterfaces"] = std::move(material_interfaces);

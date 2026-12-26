@@ -24,6 +24,12 @@ policies.
   for masks or packed channels. For `premultiplied` images, bind a `vec4` parameter to
   `engine.premultiplied_textures` and read the slot through
   `noveltea_straight_texel(texel, u_name, stage)`.
+- **Scene `shaderOutput` (`sdr` vs `sdr-and-linear-hdr`):** Custom scene fragments (`engine-2d`,
+  `engine-3d`) default to `shaderOutput: sdr`. To certify a custom fragment for both SDR and linear
+  HDR pipelines, set `shaderOutput: sdr-and-linear-hdr`, declare renderer-owned `uniform vec4
+u_outputPipeline;` so it reflects in every compiled variant, and convert outputs with
+  `noveltea_shader.sc` helpers (`noveltea_output_is_linear_hdr`, `noveltea_output_from_linear`,
+  `noveltea_output_from_srgb`).
 - **Reserved renderer inputs:** Renderer-owned samplers and uniforms come from the selected role in
   [`../reference/materials.md`](../reference/materials.md); never override their sources in
   authoring data.

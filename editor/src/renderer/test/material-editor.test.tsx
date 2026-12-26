@@ -209,6 +209,46 @@ describe('focused Material editor', () => {
     await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
     expect(read().alphaMode).toBeUndefined();
   });
+  it('edits sparse scene shaderOutput with inheritance and hides it on SDR-only postprocess Materials', async () => {
+    const project = createAuthoringProject();
+    project.materials.base = {
+      id: 'base',
+      label: 'Base',
+      data: {
+        ...defaultMaterialData('Base', 'engine-2d'),
+        shaderOutput: 'sdr-and-linear-hdr',
+        shader: { fragment: { kind: 'project', path: 'shaders/dual.fs.sc' } },
+      },
+    };
+    project.materials.child = {
+      id: 'child',
+      label: 'Child',
+      data: {
+        ...defaultMaterialData('Child'),
+        base: { kind: 'material', material: { $ref: { collection: 'materials', id: 'base' } } },
+      },
+    };
+    project.materials.post = {
+      id: 'post',
+      label: 'Post',
+      data: defaultMaterialData('Post', 'postprocess-tint'),
+    };
+    admitNativeRendererCommandFixture(project);
+    const view = render(<MaterialEditor key="child" tab={materialTab('child')} />);
+    const read = () => useProjectStore.getState().admittedProject!.materials.child!.data;
+    expect(screen.getByLabelText('Shader output')).toHaveValue('');
+    expect(screen.getByText('u_outputPipeline')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Shader output'), { target: { value: 'sdr' } });
+    await waitFor(() => expect(read().shaderOutput).toBe('sdr'));
+    fireEvent.change(screen.getByLabelText('Shader output'), { target: { value: '' } });
+    await waitFor(() => expect(read().shaderOutput).toBeUndefined());
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read().shaderOutput).toBe('sdr');
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read().shaderOutput).toBeUndefined();
+    view.rerender(<MaterialEditor key="post" tab={materialTab('post')} />);
+    expect(screen.queryByLabelText('Shader output')).not.toBeInTheDocument();
+  });
   it('persists inherited Engine3D preview shape through native undo and redo, retaining 2D previews', async () => {
     const project = createAuthoringProject();
     project.materials.base = {

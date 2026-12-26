@@ -54,7 +54,7 @@ noveltea::ShaderMaterialProject make_source_project(const std::filesystem::path&
       "shaders":{
         "sample_effect":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714",
+          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
           "stages":{
             "vertex":{"source":"project:/shaders/sample.vs.sc"},
             "fragment":{"source":"project:/shaders/sample.fs.sc"}
@@ -209,7 +209,7 @@ TEST_CASE("shader compiler compiles source_text through generated temporary sour
       "shaders":{
         "inline_effect":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714",
+          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
           "stages":{"fragment":{"source_text":"#include <bgfx_shader.sh>\nvoid main() { gl_FragColor = vec4(1.0); }\n"}},
           "roles":["engine-2d"],
           "role_bindings":{}
@@ -262,7 +262,7 @@ TEST_CASE("shader compiler reports missing source diagnostics without an externa
     const auto parsed = noveltea::parse_shader_material_project_json(R"json({
       "schema":"noveltea.shader-materials",
       "shaders":{
-        "missing_source":{"interface_contract":"noveltea.material-preset:engine-2d:1","interface_fingerprint":"sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714","stages":{"fragment":{"source":"project:/shaders/missing.fs.sc"}},"roles":["engine-2d"],"role_bindings":{}}
+        "missing_source":{"interface_contract":"noveltea.material-preset:engine-2d:1","interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe","stages":{"fragment":{"source":"project:/shaders/missing.fs.sc"}},"roles":["engine-2d"],"role_bindings":{}}
       },
       "materials":{}
     })json");
@@ -941,6 +941,243 @@ TEST_CASE(
     CHECK(repeated.program_identity == result.program_identity);
     CHECK(std::all_of(repeated.outputs.begin(), repeated.outputs.end(),
                       [](const auto& output) { return output.cache_hit; }));
+
+    std::filesystem::remove_all(temp);
+}
+
+TEST_CASE("shader compiler compiles dual-mode SDR and linear HDR scene fragments per variant")
+{
+    const auto temp = unique_temp_dir("dual-mode-shader-output");
+    auto options = make_options(temp);
+    options.engine_shader_root = std::filesystem::path(NOVELTEA_SOURCE_DIR) / "engine/shaders/bgfx";
+    options.variants =
+        noveltea::shader_compile_variants_from_names({"glsl-330", "essl-300", "metal"});
+
+    const auto* preset_2d = noveltea::material_preset_contract("engine-2d");
+    const auto* preset_3d = noveltea::material_preset_contract("engine-3d-unlit");
+    const auto* preset_post = noveltea::material_preset_contract("postprocess-tint");
+    REQUIRE(preset_2d != nullptr);
+    REQUIRE(preset_3d != nullptr);
+    REQUIRE(preset_post != nullptr);
+
+    // Conforming dual-mode Engine2D fragment using shared transfer/output helpers and custom
+    // stage 12.
+    write_text(options.project_root / "shaders" / "dual_2d.fs.sc",
+               "$input v_texcoord0, v_color0\n"
+               "#include <bgfx_shader.sh>\n"
+               "#include \"noveltea_shader.sc\"\n"
+               "SAMPLER2D(s_texColor, 0);\n"
+               "SAMPLER2D(s_detail, 12);\n"
+               "uniform vec4 u_outputPipeline;\n"
+               "void main()\n"
+               "{\n"
+               "    vec4 base = texture2D(s_texColor, v_texcoord0) * v_color0;\n"
+               "    vec4 detail = texture2D(s_detail, v_texcoord0);\n"
+               "    vec4 mixed = vec4(mix(base.rgb, detail.rgb, 0.25), base.a);\n"
+               "    gl_FragColor = noveltea_output_from_srgb(mixed, u_outputPipeline);\n"
+               "}\n");
+
+    // Conforming dual-mode Engine3D fragment using linear output helper.
+    write_text(options.project_root / "shaders" / "dual_3d.fs.sc",
+               "$input v_texcoord0, v_color0, v_worldPos, v_worldNormal, v_worldTangent\n"
+               "#include <bgfx_shader.sh>\n"
+               "#include \"noveltea_shader.sc\"\n"
+               "SAMPLER2D(s_baseColor, 0);\n"
+               "uniform vec4 u_outputPipeline;\n"
+               "void main()\n"
+               "{\n"
+               "    vec4 base = texture2D(s_baseColor, v_texcoord0) * v_color0;\n"
+               "    gl_FragColor = noveltea_output_from_linear(base, u_outputPipeline);\n"
+               "}\n");
+
+    // SDR-only Engine2D fragment (no u_outputPipeline).
+    write_text(options.project_root / "shaders" / "sdr_only_2d.fs.sc",
+               "$input v_texcoord0, v_color0\n"
+               "#include <bgfx_shader.sh>\n"
+               "#include \"noveltea_shader.sc\"\n"
+               "SAMPLER2D(s_texColor, 0);\n"
+               "void main()\n"
+               "{\n"
+               "    gl_FragColor = noveltea_premultiply_alpha(texture2D(s_texColor, v_texcoord0) * "
+               "v_color0);\n"
+               "}\n");
+
+    // Optimized-out (dead) u_outputPipeline in all variants.
+    write_text(options.project_root / "shaders" / "dead_pipeline_2d.fs.sc",
+               "$input v_texcoord0, v_color0\n"
+               "#include <bgfx_shader.sh>\n"
+               "#include \"noveltea_shader.sc\"\n"
+               "SAMPLER2D(s_texColor, 0);\n"
+               "uniform vec4 u_outputPipeline;\n"
+               "void main()\n"
+               "{\n"
+               "    gl_FragColor = noveltea_premultiply_alpha(texture2D(s_texColor, v_texcoord0) * "
+               "v_color0);\n"
+               "}\n");
+
+    // Broken in just ONE variant (essl-300 omits u_outputPipeline while glsl-330 and metal use it).
+    write_text(options.project_root / "shaders" / "one_variant_missing_2d.fs.sc",
+               "$input v_texcoord0, v_color0\n"
+               "#include <bgfx_shader.sh>\n"
+               "#include \"noveltea_shader.sc\"\n"
+               "SAMPLER2D(s_texColor, 0);\n"
+               "uniform vec4 u_outputPipeline;\n"
+               "void main()\n"
+               "{\n"
+               "    vec4 c = texture2D(s_texColor, v_texcoord0) * v_color0;\n"
+               "#if !BGFX_SHADER_LANGUAGE_ESSL\n"
+               "    gl_FragColor = noveltea_output_from_srgb(c, u_outputPipeline);\n"
+               "#else\n"
+               "    gl_FragColor = noveltea_premultiply_alpha(c);\n"
+               "#endif\n"
+               "}\n");
+
+    // Vertex-only u_outputPipeline declaration (wrong stage).
+    write_text(options.project_root / "shaders" / "vertex_pipeline_2d.vs.sc",
+               "$input a_position, a_texcoord0, a_color0\n"
+               "$output v_texcoord0, v_color0\n"
+               "#include <bgfx_shader.sh>\n"
+               "uniform vec4 u_outputPipeline;\n"
+               "void main()\n"
+               "{\n"
+               "    v_texcoord0 = a_texcoord0;\n"
+               "    v_color0 = a_color0 + u_outputPipeline * 0.001;\n"
+               "    gl_Position = mul(u_modelViewProj, vec4(a_position, 0.0, 1.0));\n"
+               "}\n");
+
+    // Wrong physical type (mat4) for u_outputPipeline.
+    write_text(
+        options.project_root / "shaders" / "wrong_type_2d.fs.sc",
+        "$input v_texcoord0, v_color0\n"
+        "#include <bgfx_shader.sh>\n"
+        "#include \"noveltea_shader.sc\"\n"
+        "SAMPLER2D(s_texColor, 0);\n"
+        "uniform mat4 u_outputPipeline;\n"
+        "void main()\n"
+        "{\n"
+        "    vec4 c = mul(u_outputPipeline, texture2D(s_texColor, v_texcoord0) * v_color0);\n"
+        "    gl_FragColor = noveltea_premultiply_alpha(c);\n"
+        "}\n");
+
+    // Array declaration u_outputPipeline[2].
+    write_text(options.project_root / "shaders" / "array_pipeline_2d.fs.sc",
+               "$input v_texcoord0, v_color0\n"
+               "#include <bgfx_shader.sh>\n"
+               "#include \"noveltea_shader.sc\"\n"
+               "SAMPLER2D(s_texColor, 0);\n"
+               "uniform vec4 u_outputPipeline[2];\n"
+               "void main()\n"
+               "{\n"
+               "    vec4 c = texture2D(s_texColor, v_texcoord0) * v_color0;\n"
+               "    gl_FragColor = noveltea_output_from_srgb(c, u_outputPipeline[0] + "
+               "u_outputPipeline[1]);\n"
+               "}\n");
+
+    const noveltea::ShaderCompilerService compiler;
+
+    // 1. Conforming dual-mode Engine2D compiles across glsl-330, essl-300 and metal with custom
+    // stage 12.
+    const noveltea::ShaderSourceProgramRequest dual_2d_req{
+        .vertex_source = std::string(preset_2d->vertex_source),
+        .fragment_source = "project:/shaders/dual_2d.fs.sc",
+        .varying_definition = std::string(preset_2d->varying_definition),
+        .interface_contract = std::string(preset_2d->contract_identity),
+        .interface_fingerprint = std::string(preset_2d->contract_fingerprint),
+        .shader_output = noveltea::MaterialShaderOutput::SdrAndLinearHdr,
+    };
+    const auto dual_2d_res = compiler.compile_source_program(dual_2d_req, options);
+    REQUIRE(dual_2d_res.success());
+    CHECK(dual_2d_res.outputs.size() == 6);
+    for (const auto& output : dual_2d_res.outputs) {
+        if (output.stage != noveltea::ShaderStage::Fragment)
+            continue;
+        CHECK(std::any_of(output.reflected_inputs.begin(), output.reflected_inputs.end(),
+                          [](const auto& input) {
+                              return input.name == "u_outputPipeline" &&
+                                     input.kind == noveltea::ShaderReflectedInputKind::Uniform &&
+                                     input.type == "vec4" && input.array_size == 1;
+                          }));
+        CHECK(std::any_of(
+            output.reflected_inputs.begin(), output.reflected_inputs.end(), [](const auto& input) {
+                return input.name == "s_detail" &&
+                       input.kind == noveltea::ShaderReflectedInputKind::SampledImage &&
+                       input.register_index == 12;
+            }));
+    }
+
+    // 2. Conforming dual-mode Engine3D compiles across glsl-330, essl-300 and metal.
+    const noveltea::ShaderSourceProgramRequest dual_3d_req{
+        .vertex_source = std::string(preset_3d->vertex_source),
+        .fragment_source = "project:/shaders/dual_3d.fs.sc",
+        .varying_definition = std::string(preset_3d->varying_definition),
+        .interface_contract = std::string(preset_3d->contract_identity),
+        .interface_fingerprint = std::string(preset_3d->contract_fingerprint),
+        .shader_output = noveltea::MaterialShaderOutput::SdrAndLinearHdr,
+    };
+    const auto dual_3d_res = compiler.compile_source_program(dual_3d_req, options);
+    REQUIRE(dual_3d_res.success());
+    CHECK(dual_3d_res.outputs.size() == 6);
+
+    // 3. SDR-only custom Engine2D compiles as SDR, but fails dual-mode certification for all 3
+    // variants.
+    auto sdr_req = dual_2d_req;
+    sdr_req.fragment_source = "project:/shaders/sdr_only_2d.fs.sc";
+    sdr_req.shader_output = noveltea::MaterialShaderOutput::Sdr;
+    CHECK(compiler.compile_source_program(sdr_req, options).success());
+    sdr_req.shader_output = noveltea::MaterialShaderOutput::SdrAndLinearHdr;
+    const auto missing_res = compiler.compile_source_program(sdr_req, options);
+    CHECK_FALSE(missing_res.success());
+    for (const auto* target : {"glsl-330", "essl-300", "metal"})
+        CHECK(std::any_of(
+            missing_res.diagnostics.begin(), missing_res.diagnostics.end(), [&](const auto& d) {
+                return d.code == noveltea::ShaderCompileDiagnosticCode::ContractViolation &&
+                       d.variant == target;
+            }));
+
+    // 4. Optimized-out (dead) u_outputPipeline fails dual-mode certification.
+    auto dead_req = dual_2d_req;
+    dead_req.fragment_source = "project:/shaders/dead_pipeline_2d.fs.sc";
+    CHECK_FALSE(compiler.compile_source_program(dead_req, options).success());
+
+    // 5. Missing in JUST ONE variant (essl-300) fails and identifies essl-300.
+    auto one_missing_req = dual_2d_req;
+    one_missing_req.fragment_source = "project:/shaders/one_variant_missing_2d.fs.sc";
+    const auto one_missing_res = compiler.compile_source_program(one_missing_req, options);
+    CHECK_FALSE(one_missing_res.success());
+    CHECK(std::any_of(
+        one_missing_res.diagnostics.begin(), one_missing_res.diagnostics.end(), [](const auto& d) {
+            return d.code == noveltea::ShaderCompileDiagnosticCode::ContractViolation &&
+                   d.variant == "essl-300" && d.message.find("essl-300") != std::string::npos;
+        }));
+    CHECK(std::none_of(
+        one_missing_res.diagnostics.begin(), one_missing_res.diagnostics.end(),
+        [](const auto& d) { return d.variant == "glsl-330" || d.variant == "metal"; }));
+
+    // 6. Vertex-only u_outputPipeline is rejected.
+    auto vertex_req = dual_2d_req;
+    vertex_req.vertex_source = "project:/shaders/vertex_pipeline_2d.vs.sc";
+    vertex_req.fragment_source = "project:/shaders/sdr_only_2d.fs.sc";
+    CHECK_FALSE(compiler.compile_source_program(vertex_req, options).success());
+
+    // 7. Wrong type (mat4) and array (vec4[2]) u_outputPipeline are rejected.
+    auto wrong_type_req = dual_2d_req;
+    wrong_type_req.fragment_source = "project:/shaders/wrong_type_2d.fs.sc";
+    CHECK_FALSE(compiler.compile_source_program(wrong_type_req, options).success());
+
+    auto array_req = dual_2d_req;
+    array_req.fragment_source = "project:/shaders/array_pipeline_2d.fs.sc";
+    CHECK_FALSE(compiler.compile_source_program(array_req, options).success());
+
+    // 8. Non-scene role (postprocess) rejects dual-mode shaderOutput.
+    const noveltea::ShaderSourceProgramRequest post_req{
+        .vertex_source = std::string(preset_post->vertex_source),
+        .fragment_source = std::string(preset_post->fragment_source),
+        .varying_definition = std::string(preset_post->varying_definition),
+        .interface_contract = std::string(preset_post->contract_identity),
+        .interface_fingerprint = std::string(preset_post->contract_fingerprint),
+        .shader_output = noveltea::MaterialShaderOutput::SdrAndLinearHdr,
+    };
+    CHECK_FALSE(compiler.compile_source_program(post_req, options).success());
 
     std::filesystem::remove_all(temp);
 }

@@ -7,6 +7,7 @@
 #include "render/bgfx/bgfx_shader_program_cache.hpp"
 #include "render/bgfx/bgfx_typed_asset_loader.hpp"
 #include "render/bgfx/bgfx_world_mesh.hpp"
+#include "render/bgfx/render_host.hpp"
 
 TEST_CASE("Sparse morphs preserve immutable geometry and skin influences", "[model][morph]")
 {
@@ -626,4 +627,282 @@ TEST_CASE("material binder packs hotspot overlay standard inputs")
           std::array<float, 4>{1920.0f, 1080.0f, 0.0f, 0.0f});
     CHECK(pack_shader_standard_input(ShaderInputSemantic::EngineHotspotMaskDimensions, inputs) ==
           std::array<float, 4>{640.0f, 360.0f, 0.0f, 0.0f});
+}
+
+TEST_CASE(
+    "material binder binds u_outputPipeline per draw without mode leakage and rejects overrides",
+    "[gpu][render][shader-output]")
+{
+    using namespace noveltea;
+    using namespace noveltea::bgfx_backend;
+
+    Platform platform;
+    REQUIRE(platform.initialize(
+        {.title = "Shader output binder regression", .width = 64, .height = 64, .vsync = false}));
+    RenderHost host;
+    const auto handles = platform.native_window_handles();
+    REQUIRE(host.initialize({.native_display = handles.display,
+                             .native_window = handles.window,
+                             .native_window_type = handles.type,
+                             .vsync = false},
+                            {64, 64}));
+
+    assets::AssetManager assets;
+    assets.mount_directory("system",
+                           std::filesystem::path(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) / "system");
+    const std::string variant = shader_variant_for_renderer(bgfx::getRendererType());
+    REQUIRE_FALSE(variant.empty());
+    const auto* preset_2d = material_preset_contract("engine-2d");
+    const auto* preset_3d = material_preset_contract("engine-3d-unlit");
+    REQUIRE(preset_2d != nullptr);
+    REQUIRE(preset_3d != nullptr);
+
+    const auto make_stage = [&](noveltea::ShaderStage stage, const std::string& path) {
+        ShaderStageDefinition def;
+        def.stage = stage;
+        def.compiled.push_back(ShaderCompiledBinaryRef::trusted_system(variant, path));
+        return def;
+    };
+
+    ShaderMaterialProject project;
+    project.shaders.reserve(2);
+    project.materials.reserve(4);
+    auto& shader_2d = project.shaders.emplace_back();
+    shader_2d.id = ShaderId("dual_2d");
+    shader_2d.interface_contract = std::string(preset_2d->contract_identity);
+    shader_2d.interface_fingerprint = std::string(preset_2d->contract_fingerprint);
+    shader_2d.roles = {ShaderRole::Engine2D};
+    shader_2d.stages.push_back(make_stage(noveltea::ShaderStage::Vertex,
+                                          "system:/shaders/bgfx/" + variant + "/quad.vs.bin"));
+    shader_2d.stages.push_back(make_stage(noveltea::ShaderStage::Fragment,
+                                          "system:/shaders/bgfx/" + variant + "/quad.fs.bin"));
+    shader_2d.samplers = {
+        ShaderSamplerDeclaration{.name = "s_texColor", .stage = 0},
+        ShaderSamplerDeclaration{.name = "s_detail", .stage = 12},
+    };
+
+    auto& mat_2d_dual = project.materials.emplace_back();
+    mat_2d_dual.id = MaterialId("dual_2d");
+    mat_2d_dual.role = ShaderRole::Engine2D;
+    mat_2d_dual.shader = shader_2d.id;
+    mat_2d_dual.shader_output = MaterialShaderOutput::SdrAndLinearHdr;
+
+    auto& mat_2d_sdr = project.materials.emplace_back();
+    mat_2d_sdr.id = MaterialId("sdr_2d");
+    mat_2d_sdr.role = ShaderRole::Engine2D;
+    mat_2d_sdr.shader = shader_2d.id;
+    mat_2d_sdr.shader_output = MaterialShaderOutput::Sdr;
+
+    auto& shader_3d = project.shaders.emplace_back();
+    shader_3d.id = ShaderId("dual_3d");
+    shader_3d.interface_contract = std::string(preset_3d->contract_identity);
+    shader_3d.interface_fingerprint = std::string(preset_3d->contract_fingerprint);
+    shader_3d.roles = {ShaderRole::Engine3D};
+    shader_3d.stages.push_back(
+        make_stage(noveltea::ShaderStage::Vertex,
+                   "system:/shaders/bgfx/" + variant + "/engine_3d_unlit.vs.bin"));
+    shader_3d.stages.push_back(
+        make_stage(noveltea::ShaderStage::Fragment,
+                   "system:/shaders/bgfx/" + variant + "/engine_3d_unlit.fs.bin"));
+    auto& mat_3d_dual = project.materials.emplace_back();
+    mat_3d_dual.id = MaterialId("dual_3d");
+    mat_3d_dual.role = ShaderRole::Engine3D;
+    mat_3d_dual.shader = shader_3d.id;
+    mat_3d_dual.shader_output = MaterialShaderOutput::SdrAndLinearHdr;
+
+    auto& mat_3d_sdr = project.materials.emplace_back();
+    mat_3d_sdr.id = MaterialId("sdr_3d");
+    mat_3d_sdr.role = ShaderRole::Engine3D;
+    mat_3d_sdr.shader = shader_3d.id;
+    mat_3d_sdr.shader_output = MaterialShaderOutput::Sdr;
+
+    const std::uint32_t white_pixel = 0xffffffffu;
+    const auto white = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                             bgfx::copy(&white_pixel, sizeof(white_pixel)));
+    REQUIRE(bgfx::isValid(white));
+
+    {
+        BgfxShaderLoader loader(assets);
+        const auto prog_2d = loader.load_system_program(SystemShader::Quad);
+        const auto prog_3d = loader.load_system_program(SystemShader::Engine3DUnlit);
+        REQUIRE(bgfx::isValid(prog_2d));
+        REQUIRE(bgfx::isValid(prog_3d));
+
+        BgfxShaderProgramCache programs(assets);
+        BgfxMaterialBinder binder(assets, programs, white, white);
+
+        const auto find_uniform_2d =
+            [&](const PreparedMaterialBindings& prepared) -> std::optional<std::array<float, 4>> {
+            for (const auto& item : prepared.uniforms) {
+                bgfx::UniformInfo info{};
+                bgfx::getUniformInfo(item.handle, info);
+                if (std::string_view(info.name) == "u_outputPipeline")
+                    return item.value;
+            }
+            return std::nullopt;
+        };
+        const auto find_uniform_3d =
+            [&](const PreparedMaterialBindings& prepared) -> std::optional<std::array<float, 4>> {
+            for (const auto& item : prepared.renderer_uniforms) {
+                bgfx::UniformInfo info{};
+                bgfx::getUniformInfo(item.handle, info);
+                if (std::string_view(info.name) == "u_outputPipeline")
+                    return std::array<float, 4>{item.value[0], item.value[1], item.value[2],
+                                                item.value[3]};
+            }
+            return std::nullopt;
+        };
+
+        // Alternate SDR -> HDR -> SDR draws with the SAME Engine2D program and custom stage 12.
+        const std::array<BgfxMaterialBindInputs::SurfaceSampler, 1> detail_sampler{
+            {{"s_detail", white}}};
+        PreparedMaterialBindings draw1_sdr;
+        PreparedMaterialBindings draw2_hdr;
+        PreparedMaterialBindings draw3_sdr;
+        std::vector<ShaderProgramDiagnostic> diagnostics;
+        const auto r1 = binder.bind_system_material(
+            project, mat_2d_dual.id, prog_2d,
+            BgfxMaterialBindInputs{.role = ShaderRole::Engine2D,
+                                   .output_pipeline = MaterialOutputPipeline::Sdr,
+                                   .surface_samplers = detail_sampler,
+                                   .prepared = &draw1_sdr},
+            &diagnostics);
+        const auto r2 = binder.bind_system_material(
+            project, mat_2d_dual.id, prog_2d,
+            BgfxMaterialBindInputs{.role = ShaderRole::Engine2D,
+                                   .output_pipeline = MaterialOutputPipeline::LinearHdr,
+                                   .surface_samplers = detail_sampler,
+                                   .prepared = &draw2_hdr},
+            &diagnostics);
+        const auto r3 = binder.bind_system_material(
+            project, mat_2d_dual.id, prog_2d,
+            BgfxMaterialBindInputs{.role = ShaderRole::Engine2D,
+                                   .output_pipeline = MaterialOutputPipeline::Sdr,
+                                   .surface_samplers = detail_sampler,
+                                   .prepared = &draw3_sdr},
+            &diagnostics);
+        REQUIRE(r1.ok);
+        REQUIRE(r2.ok);
+        REQUIRE(r3.ok);
+        CHECK(r1.program.idx == prog_2d.idx);
+        CHECK(r1.program.idx == r2.program.idx);
+        CHECK(r2.program.idx == r3.program.idx);
+        CHECK(find_uniform_2d(draw1_sdr) == std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
+        CHECK(find_uniform_2d(draw2_hdr) == std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f});
+        CHECK(find_uniform_2d(draw3_sdr) == std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
+        CHECK(std::any_of(draw2_hdr.samplers.begin(), draw2_hdr.samplers.end(),
+                          [](const auto& s) { return s.stage == 12; }));
+
+        // SDR-only Engine2D Material succeeds in SDR and is rejected in linear HDR.
+        diagnostics.clear();
+        PreparedMaterialBindings sdr_ok;
+        CHECK(binder
+                  .bind_system_material(
+                      project, mat_2d_sdr.id, prog_2d,
+                      BgfxMaterialBindInputs{.role = ShaderRole::Engine2D,
+                                             .output_pipeline = MaterialOutputPipeline::Sdr,
+                                             .surface_samplers = detail_sampler,
+                                             .prepared = &sdr_ok},
+                      &diagnostics)
+                  .ok);
+        CHECK_FALSE(
+            binder
+                .bind_system_material(
+                    project, mat_2d_sdr.id, prog_2d,
+                    BgfxMaterialBindInputs{.role = ShaderRole::Engine2D,
+                                           .output_pipeline = MaterialOutputPipeline::LinearHdr,
+                                           .surface_samplers = detail_sampler,
+                                           .prepared = &sdr_ok},
+                    &diagnostics)
+                .ok);
+        CHECK(has_program_diagnostic(diagnostics,
+                                     ShaderProgramDiagnosticCode::IncompatibleShaderRole));
+
+        // Reject Engine2D runtime override of u_outputPipeline.
+        diagnostics.clear();
+        const std::array<MaterialUniformOverride, 1> bad_override{MaterialUniformOverride{
+            .name = "u_outputPipeline", .value = std::array<float, 4>{1, 0, 0, 0}}};
+        CHECK_FALSE(binder
+                        .bind_system_material(
+                            project, mat_2d_dual.id, prog_2d,
+                            BgfxMaterialBindInputs{.role = ShaderRole::Engine2D,
+                                                   .occurrence_uniform_overrides = bad_override,
+                                                   .surface_samplers = detail_sampler,
+                                                   .prepared = &sdr_ok},
+                            &diagnostics)
+                        .ok);
+        CHECK(has_program_diagnostic(diagnostics,
+                                     ShaderProgramDiagnosticCode::IncompatibleShaderRole));
+
+        // Alternate SDR -> HDR -> SDR draws with the SAME Engine3D program.
+        Engine3DMaterialInputs world{};
+        world.neutral_normal = white;
+        PreparedMaterialBindings d3_sdr;
+        PreparedMaterialBindings d3_hdr;
+        PreparedMaterialBindings d3_sdr_again;
+        const auto w1 = binder.bind_system_material(
+            project, mat_3d_dual.id, prog_3d,
+            BgfxMaterialBindInputs{.role = ShaderRole::Engine3D,
+                                   .output_pipeline = MaterialOutputPipeline::Sdr,
+                                   .prepared = &d3_sdr,
+                                   .engine_3d = &world});
+        const auto w2 = binder.bind_system_material(
+            project, mat_3d_dual.id, prog_3d,
+            BgfxMaterialBindInputs{.role = ShaderRole::Engine3D,
+                                   .output_pipeline = MaterialOutputPipeline::LinearHdr,
+                                   .prepared = &d3_hdr,
+                                   .engine_3d = &world});
+        const auto w3 = binder.bind_system_material(
+            project, mat_3d_dual.id, prog_3d,
+            BgfxMaterialBindInputs{.role = ShaderRole::Engine3D,
+                                   .output_pipeline = MaterialOutputPipeline::Sdr,
+                                   .prepared = &d3_sdr_again,
+                                   .engine_3d = &world});
+        REQUIRE(w1.ok);
+        REQUIRE(w2.ok);
+        REQUIRE(w3.ok);
+        CHECK(w1.program.idx == prog_3d.idx);
+        CHECK(w1.program.idx == w2.program.idx);
+        CHECK(w2.program.idx == w3.program.idx);
+        CHECK(find_uniform_3d(d3_sdr) == std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
+        CHECK(find_uniform_3d(d3_hdr) == std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f});
+        CHECK(find_uniform_3d(d3_sdr_again) == std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
+
+        // Reject SDR-only Engine3D Material in linear HDR and reject runtime override.
+        diagnostics.clear();
+        CHECK_FALSE(
+            binder
+                .bind_system_material(
+                    project, mat_3d_sdr.id, prog_3d,
+                    BgfxMaterialBindInputs{.role = ShaderRole::Engine3D,
+                                           .output_pipeline = MaterialOutputPipeline::LinearHdr,
+                                           .prepared = &d3_hdr,
+                                           .engine_3d = &world},
+                    &diagnostics)
+                .ok);
+        CHECK(has_program_diagnostic(diagnostics,
+                                     ShaderProgramDiagnosticCode::IncompatibleShaderRole));
+
+        diagnostics.clear();
+        CHECK_FALSE(binder
+                        .bind_system_material(
+                            project, mat_3d_dual.id, prog_3d,
+                            BgfxMaterialBindInputs{.role = ShaderRole::Engine3D,
+                                                   .occurrence_uniform_overrides = bad_override,
+                                                   .prepared = &d3_hdr,
+                                                   .engine_3d = &world},
+                            &diagnostics)
+                        .ok);
+        CHECK(has_program_diagnostic(diagnostics,
+                                     ShaderProgramDiagnosticCode::IncompatibleShaderRole));
+
+        bgfx::destroy(prog_2d);
+        bgfx::destroy(prog_3d);
+        binder.clear();
+        programs.clear();
+    }
+
+    bgfx::destroy(white);
+    host.shutdown();
+    platform.shutdown();
 }

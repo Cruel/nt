@@ -136,6 +136,11 @@ enum class MaterialAlphaMode : std::uint8_t {
     Blend,
 };
 
+enum class MaterialShaderOutput : std::uint8_t {
+    Sdr,
+    SdrAndLinearHdr,
+};
+
 struct MaterialDefinition {
     MaterialId id;
     ShaderRole role = ShaderRole::Engine2D;
@@ -147,6 +152,7 @@ struct MaterialDefinition {
     MaterialAlphaMode alpha_mode = MaterialAlphaMode::Opaque;
     float alpha_cutoff = 0.5f;
     bool double_sided = false;
+    MaterialShaderOutput shader_output = MaterialShaderOutput::Sdr;
     // The standalone Mesh defaults above do not override a glTF slot unless
     // the Material (or an ancestor Material) explicitly authored the field.
     bool alpha_mode_authored = false;
@@ -193,6 +199,7 @@ resolve_active_text_material_occurrences(const ShaderMaterialProject& project,
 [[nodiscard]] std::string_view to_string(MaterialDiagnosticSeverity severity) noexcept;
 [[nodiscard]] std::string_view to_string(MaterialTextureSampler sampler) noexcept;
 [[nodiscard]] std::string_view to_string(PostprocessScope scope) noexcept;
+[[nodiscard]] std::string_view to_string(MaterialShaderOutput output) noexcept;
 
 } // namespace noveltea
 

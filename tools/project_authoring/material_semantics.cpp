@@ -134,6 +134,20 @@ const Json* preset_for(std::string_view id) { return find_by_id(registry().at("p
 
 const Json* role_for(std::string_view id) { return find_by_id(registry().at("roles"), id); }
 
+bool is_renderer_uniform(std::string_view role_id, std::string_view name)
+{
+    for (const auto& candidate : noveltea::generated_material_contracts::roles)
+        if (candidate.id == role_id)
+            return std::ranges::any_of(candidate.renderer_uniforms,
+                                       [&](const auto& slot) { return slot.name == name; });
+    return false;
+}
+
+bool is_scene_role(std::string_view role_id)
+{
+    return role_id == "engine-2d" || role_id == "engine-3d";
+}
+
 struct MaterialChain {
     const Json* preset = nullptr;
     std::vector<Json> records; // derived owner first, terminal preset last
@@ -254,13 +268,16 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
     }
     Json sources = preset.at("shader");
     Json preview = preset.at("preview");
-    const bool engine3d = text(role, "id") == "engine-3d";
+    const auto role_id = text(role, "id");
+    const bool engine3d = role_id == "engine-3d";
+    const bool scene_role = is_scene_role(role_id);
     Json pipeline = Json::object();
     if (engine3d) {
         pipeline["alphaMode"] = "opaque";
         pipeline["alphaCutoff"] = 0.5;
         pipeline["doubleSided"] = false;
     }
+    std::optional<std::string> authored_shader_output;
     const auto base_sources = sources;
 
     for (auto it = chain.records.rbegin(); it != chain.records.rend(); ++it) {
@@ -273,6 +290,17 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
                 else
                     pipeline[field] = *value;
             }
+        if (const auto* value = member(&data, "shaderOutput")) {
+            const auto mode = string_of(value);
+            if (!scene_role)
+                add(result, "/data/shaderOutput", "material.shader-output.role",
+                    "shaderOutput requires the Engine2D or Engine3D role.");
+            else if (mode != "sdr" && mode != "sdr-and-linear-hdr")
+                add(result, "/data/shaderOutput", "material.shader-output.value",
+                    "shaderOutput must be sdr or sdr-and-linear-hdr.");
+            else
+                authored_shader_output = mode;
+        }
         if (const auto* shader = member(&data, "shader"))
             for (const auto& source : shader->object_range()) {
                 if (source.key() != "vertex" && source.key() != "fragment" &&
@@ -286,10 +314,7 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
                 sources[field] = kind == "project" ? "project:/" + path : path;
             }
         for (const auto& entry : data.at("parameters").object_range()) {
-            if (engine3d &&
-                std::ranges::any_of(
-                    noveltea::generated_material_contracts::role_engine_3d_renderer_uniforms,
-                    [&](const auto& slot) { return slot.name == entry.key(); }))
+            if (is_renderer_uniform(role_id, entry.key()))
                 add(result, "/data/parameters/" + escape(entry.key()),
                     "material.parameter.renderer-owned",
                     "Renderer-owned uniform cannot have an authored override.");
@@ -325,9 +350,14 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
         if (const auto* local_preview = member(&data, "preview"))
             preview = shallow_merge(std::move(preview), *local_preview);
     }
+    const bool custom_fragment = sources.at("fragmentSource") != base_sources.at("fragmentSource");
     const bool custom = sources.at("vertexSource") != base_sources.at("vertexSource") ||
-                        sources.at("fragmentSource") != base_sources.at("fragmentSource") ||
+                        custom_fragment ||
                         sources.at("varyingDefinition") != base_sources.at("varyingDefinition");
+    const std::string effective_shader_output =
+        scene_role
+            ? (custom_fragment ? authored_shader_output.value_or("sdr") : "sdr-and-linear-hdr")
+            : "sdr";
     const auto& data = initial.at("data");
     const auto base = std::string("/data");
     if (data.at("base").at("kind") == "material" && chain.records.size() >= 2) {
@@ -356,6 +386,8 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
     }
 
     for (const auto& entry : data.at("parameters").object_range()) {
+        if (is_renderer_uniform(role_id, entry.key()))
+            continue;
         const auto path = base + "/parameters/" + escape(entry.key());
         const auto& override = entry.value();
         if (!custom && !declared_parameters.contains(entry.key())) {
@@ -514,6 +546,8 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
     effective["authoredTextures"] = authored_textures;
     effective["preview"] = preview;
     effective["custom"] = custom;
+    effective["customFragment"] = custom_fragment;
+    effective["shaderOutput"] = effective_shader_output;
     for (const auto& field : pipeline.object_range())
         effective[field.key()] = field.value();
     result.effective_json = effective.to_string();
@@ -564,13 +598,37 @@ ValidationResult validate_material_shader_compiler_result(std::string_view resul
     if (!material.at("custom").as<bool>())
         return result;
     const auto prefix = "/materials/" + escape(material_id) + "/data";
+    const auto role_id = text(&material, "role");
+    const bool require_dual_mode = material.contains("customFragment") &&
+                                   material.at("customFragment").as<bool>() &&
+                                   text(&material, "shaderOutput") == "sdr-and-linear-hdr";
     std::map<std::string, Json> reflected;
     std::set<std::string> conflicts;
     for (const auto& output : document.at("outputs").array_range()) {
         if (!output.contains("reflectedInputs") || !output.at("reflectedInputs").is_array())
             continue;
+        const auto stage = text(&output, "stage");
+        const auto variant = text(&output, "variant");
+        bool variant_has_valid_output_pipeline = false;
         for (const auto& input : output.at("reflectedInputs").array_range()) {
             const auto name = text(&input, "name");
+            if (name == "u_outputPipeline") {
+                if (stage == "vertex") {
+                    add(result, prefix + "/shader", "material.shader.output-pipeline",
+                        "Target '" + variant +
+                            "' declares renderer-owned 'u_outputPipeline' in the vertex stage "
+                            "instead of the fragment stage.");
+                } else if (stage == "fragment" && text(&input, "kind") == "uniform" &&
+                           text(&input, "type") == "vec4" &&
+                           input.at("arraySize").as<std::size_t>() == 1) {
+                    variant_has_valid_output_pipeline = true;
+                } else if (stage == "fragment") {
+                    add(result, prefix + "/shader", "material.shader.output-pipeline",
+                        "Target '" + variant +
+                            "' must declare renderer-owned 'u_outputPipeline' as a non-array "
+                            "fragment vec4.");
+                }
+            }
             if (name.empty() || name == "u_modelViewProj" || name == "u_modelView" ||
                 name == "u_viewProj" || name == "u_view" || name == "u_proj" || name == "u_model" ||
                 name == "u_invView" || name == "u_invProj" || name == "u_invViewProj" ||
@@ -592,21 +650,20 @@ ValidationResult validate_material_shader_compiler_result(std::string_view resul
                 reflected.emplace(name, input);
             }
         }
+        if (require_dual_mode && stage == "fragment" && !variant_has_valid_output_pipeline)
+            add(result, prefix + "/shader", "material.shader.output-pipeline",
+                "Dual-mode (sdr-and-linear-hdr) fragment shader for target '" + variant +
+                    "' requires a live, non-array vec4 u_outputPipeline uniform.");
     }
     for (const auto& [name, input] : reflected) {
         const bool sampler = input.at("kind") == "sampled-image";
         const auto path = prefix + (sampler ? "/textures/" : "/parameters/") + escape(name);
-        if (!sampler && text(&material, "role") == "engine-3d") {
-            const auto& uniforms =
-                noveltea::generated_material_contracts::role_engine_3d_renderer_uniforms;
-            if (std::ranges::any_of(uniforms,
-                                    [&](const auto& slot) { return slot.name == name; })) {
-                if (material.at("authoredParameters").contains(name))
-                    add(result, path, "material.parameter.renderer-owned",
-                        "Renderer-owned uniform cannot have an authored override.");
-                // Physical type, array length and stage are certified by the shader compiler.
-                continue;
-            }
+        if (!sampler && is_renderer_uniform(role_id, name)) {
+            if (material.at("authoredParameters").contains(name))
+                add(result, path, "material.parameter.renderer-owned",
+                    "Renderer-owned uniform cannot have an authored override.");
+            // Physical type, array length and stage are certified by the shader compiler.
+            continue;
         }
         if (input.at("arraySize").as<std::size_t>() != 1)
             add(result, path, "material.shader.reflected-array",
@@ -632,12 +689,16 @@ ValidationResult validate_material_shader_compiler_result(std::string_view resul
     for (const auto* key : {"authoredParameters", "authoredTextures"}) {
         const auto field =
             std::string_view(key) == "authoredParameters" ? "parameters" : "textures";
-        for (const auto& entry : material.at(key).object_range())
+        for (const auto& entry : material.at(key).object_range()) {
+            if (std::string_view(key) == "authoredParameters" &&
+                is_renderer_uniform(role_id, entry.key()))
+                continue;
             if (!reflected.contains(std::string(entry.key())) &&
                 !used_by_outline(field, std::string(entry.key())))
                 add(result, prefix + "/" + field + "/" + escape(entry.key()),
                     "material.shader.orphan", "Authored override has no reflected Shader input.",
                     "warning");
+        }
     }
     return result;
 }
@@ -656,6 +717,9 @@ std::string material_shader_program_request(std::string_view material_id,
             program[key] = shader.at(key);
         program["interfaceContract"] = effective.at("interfaceContract");
         program["interfaceFingerprint"] = effective.at("interfaceFingerprint");
+        if (effective.contains("customFragment") && effective.at("customFragment").as<bool>() &&
+            text(&effective, "shaderOutput") == "sdr-and-linear-hdr")
+            program["shaderOutput"] = "sdr-and-linear-hdr";
         project["programs"][std::string(material_id)] = std::move(program);
     }
     return project.to_string();

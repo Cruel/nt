@@ -77,6 +77,7 @@ struct ShaderSourceProgramRequest {
     std::string varying_definition;
     std::string interface_contract;
     std::string interface_fingerprint;
+    MaterialShaderOutput shader_output = MaterialShaderOutput::Sdr;
 };
 
 enum class ShaderReflectedInputKind {

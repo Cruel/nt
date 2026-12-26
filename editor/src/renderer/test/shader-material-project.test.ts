@@ -932,4 +932,219 @@ describe('canonical Material shader lowering', () => {
     );
     expect(incompatible.project.materials.panel?.uniforms).not.toHaveProperty('u_amount');
   });
+
+  it('certifies inherited dual-mode shaderOutput per variant and rejects overrides and non-scene roles', async () => {
+    const project = createAuthoringProject();
+    project.materials.dual2d = {
+      id: 'dual2d',
+      label: 'Dual 2D',
+      data: {
+        ...defaultMaterialData('Dual 2D', 'engine-2d'),
+        shaderOutput: 'sdr-and-linear-hdr',
+        shader: { fragment: { kind: 'project', path: 'shaders/dual2d.fs.sc' } },
+      },
+    };
+    project.materials.child2d = {
+      id: 'child2d',
+      label: 'Child 2D',
+      data: {
+        ...defaultMaterialData('Child 2D'),
+        base: { kind: 'material', material: { $ref: { collection: 'materials', id: 'dual2d' } } },
+        shader: { fragment: { kind: 'project', path: 'shaders/child2d.fs.sc' } },
+      },
+    };
+    project.materials.sdrOverride = {
+      id: 'sdrOverride',
+      label: 'SDR Override',
+      data: {
+        ...defaultMaterialData('SDR Override'),
+        base: { kind: 'material', material: { $ref: { collection: 'materials', id: 'dual2d' } } },
+        shaderOutput: 'sdr',
+        shader: { fragment: { kind: 'project', path: 'shaders/sdr.fs.sc' } },
+      },
+    };
+    project.materials.dual3d = {
+      id: 'dual3d',
+      label: 'Dual 3D',
+      data: {
+        ...defaultMaterialData('Dual 3D', 'engine-3d-unlit'),
+        shaderOutput: 'sdr-and-linear-hdr',
+        shader: { fragment: { kind: 'project', path: 'shaders/dual3d.fs.sc' } },
+      },
+    };
+    project.materials.post = {
+      id: 'post',
+      label: 'Post',
+      data: {
+        ...defaultMaterialData('Post', 'postprocess-tint'),
+        shaderOutput: 'sdr-and-linear-hdr',
+      },
+    };
+
+    const initial = await buildShaderMaterialProject(project);
+    expect(initial.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: '/materials/post/data/shaderOutput',
+          message: expect.stringContaining('Engine2D or Engine3D'),
+        }),
+      ]),
+    );
+    delete project.materials.post;
+
+    const cleanRequest = await buildShaderMaterialProject(project);
+    const programIdOf = (id: string) =>
+      cleanRequest.project.materials[id]!.shader.replace(`-material-${id}`, '');
+    expect(cleanRequest.compilation.programs[programIdOf('dual2d')]?.shaderOutput).toBe(
+      'sdr-and-linear-hdr',
+    );
+    expect(cleanRequest.compilation.programs[programIdOf('child2d')]?.shaderOutput).toBe(
+      'sdr-and-linear-hdr',
+    );
+    expect(
+      cleanRequest.compilation.programs[programIdOf('sdrOverride')]?.shaderOutput,
+    ).toBeUndefined();
+    expect(cleanRequest.compilation.programs[programIdOf('dual3d')]?.shaderOutput).toBe(
+      'sdr-and-linear-hdr',
+    );
+
+    const makeOut = (
+      program: string,
+      stage: 'vertex' | 'fragment',
+      variant: 'glsl-330' | 'essl-300' | 'metal',
+      reflectedInputs: ShaderCompileOutput['reflectedInputs'],
+    ): ShaderCompileOutput => ({
+      program,
+      programIdentity: program,
+      stage,
+      variant,
+      sourceIdentity: stage === 'vertex' ? 'engine:/vs_quad.sc' : 'project:/shaders/dual.fs.sc',
+      dependencies: ['engine:/varying.def.sc'],
+      dependencyRevisions: [
+        { identity: 'engine:/varying.def.sc', contentHash: `sha256:${'c'.repeat(64)}` },
+      ],
+      outputPath: `/tmp/${program}-${variant}-${stage}.bin`,
+      runtimePath: `project:/shaders/derived/${variant}/${program}.${stage === 'vertex' ? 'vs' : 'fs'}.bin`,
+      cacheKey: `${program}-${variant}-${stage}`,
+      byteHash: `sha256:${'b'.repeat(64)}`,
+      byteSize: 64,
+      reflectedInputs,
+      cacheHit: false,
+    });
+
+    const validDualOutputs = (program: string, is3d = false) =>
+      (['glsl-330', 'essl-300', 'metal'] as const).flatMap((variant) => [
+        makeOut(program, 'vertex', variant, []),
+        makeOut(program, 'fragment', variant, [
+          { name: 'u_outputPipeline', kind: 'uniform', type: 'vec4', arraySize: 1 },
+          ...(is3d
+            ? [
+                {
+                  name: 's_baseColor',
+                  kind: 'sampled-image' as const,
+                  type: 'texture2d',
+                  arraySize: 1,
+                  registerIndex: 0,
+                  registerCount: 1,
+                },
+              ]
+            : [
+                {
+                  name: 's_texColor',
+                  kind: 'sampled-image' as const,
+                  type: 'texture2d',
+                  arraySize: 1,
+                  registerIndex: 0,
+                  registerCount: 1,
+                },
+              ]),
+        ]),
+      ]);
+
+    // Missing u_outputPipeline in just ONE variant (essl-300) on child2d must fail even when siblings have it.
+    const brokenChildOutputs = (['glsl-330', 'essl-300', 'metal'] as const).flatMap((variant) => [
+      makeOut(programIdOf('child2d'), 'vertex', variant, []),
+      makeOut(programIdOf('child2d'), 'fragment', variant, [
+        ...(variant === 'essl-300'
+          ? []
+          : [{ name: 'u_outputPipeline', kind: 'uniform' as const, type: 'vec4', arraySize: 1 }]),
+        {
+          name: 's_texColor',
+          kind: 'sampled-image',
+          type: 'texture2d',
+          arraySize: 1,
+          registerIndex: 0,
+          registerCount: 1,
+        },
+      ]),
+    ]);
+
+    const sdrOutputs = (['glsl-330', 'essl-300', 'metal'] as const).flatMap((variant) => [
+      makeOut(programIdOf('sdrOverride'), 'vertex', variant, []),
+      makeOut(programIdOf('sdrOverride'), 'fragment', variant, [
+        {
+          name: 's_texColor',
+          kind: 'sampled-image',
+          type: 'texture2d',
+          arraySize: 1,
+          registerIndex: 0,
+          registerCount: 1,
+        },
+      ]),
+    ]);
+
+    const built = await buildShaderMaterialProject(project, [
+      ...validDualOutputs(programIdOf('dual2d')),
+      ...brokenChildOutputs,
+      ...sdrOutputs,
+      ...validDualOutputs(programIdOf('dual3d'), true),
+    ]);
+
+    expect(built.project.materials.dual2d?.shaderOutput).toBe('sdr-and-linear-hdr');
+    expect(built.project.materials.dual3d?.shaderOutput).toBe('sdr-and-linear-hdr');
+    expect(built.project.materials.sdrOverride?.shaderOutput).toBe('sdr');
+    expect(
+      built.project.shaders[built.project.materials.dual2d!.shader]?.uniforms,
+    ).not.toHaveProperty('u_outputPipeline');
+    expect(
+      built.project.shaders[built.project.materials.dual3d!.shader]?.uniforms,
+    ).not.toHaveProperty('u_outputPipeline');
+    expect(built.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: '/materials/child2d/data/shader',
+          message: expect.stringContaining('essl-300'),
+        }),
+      ]),
+    );
+    expect(
+      built.diagnostics.filter((entry) => entry.path.startsWith('/materials/dual2d/')),
+    ).toEqual([]);
+    expect(
+      built.diagnostics.filter((entry) => entry.path.startsWith('/materials/dual3d/')),
+    ).toEqual([]);
+    expect(
+      built.diagnostics.filter((entry) => entry.path.startsWith('/materials/sdrOverride/')),
+    ).toEqual([]);
+
+    // Reject authored override of u_outputPipeline on Engine2D without emitting orphan warnings.
+    project.materials.dual2d.data.parameters.u_outputPipeline = {
+      type: 'vec4',
+      value: [1, 0, 0, 0],
+    };
+    const rejectedOverride = await buildShaderMaterialProject(project);
+    expect(rejectedOverride.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: '/materials/dual2d/data/parameters/u_outputPipeline',
+          message: expect.stringContaining('Renderer-owned'),
+        }),
+      ]),
+    );
+    expect(
+      rejectedOverride.diagnostics.some(
+        (entry) => entry.severity === 'warning' && entry.path.includes('u_outputPipeline'),
+      ),
+    ).toBe(false);
+  });
 });

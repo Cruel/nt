@@ -323,6 +323,10 @@ struct MaterialParameterDeclaration {
     std::optional<std::string> renderer_binding;
     bool operator==(const MaterialParameterDeclaration&) const = default;
 };
+enum class MaterialShaderOutput : std::uint8_t {
+    Sdr,
+    SdrAndLinearHdr,
+};
 struct MaterialInterfaceResource {
     MaterialId id;
     MaterialRole role = MaterialRole::Engine2D;
@@ -330,6 +334,11 @@ struct MaterialInterfaceResource {
     std::vector<AssetId> texture_assets{};
     std::optional<std::vector<ModelTextureChannel>> model_texture_channels = std::nullopt;
     bool requires_model_vrm = false;
+    MaterialShaderOutput shader_output = MaterialShaderOutput::Sdr;
+    [[nodiscard]] bool supports_linear_hdr() const noexcept
+    {
+        return shader_output == MaterialShaderOutput::SdrAndLinearHdr;
+    }
     bool operator==(const MaterialInterfaceResource&) const = default;
 };
 

@@ -554,8 +554,8 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // genuinely new canonical leaves, so classify them explicitly instead of shifting the preserved
   // pre-cutover review sequence.
   [/^\/materials\/\*\/data\/base(?:\/|$)/, OWNER],
-  // #797: Engine3D pipeline overrides change the owning Material's runtime projection.
-  [/^\/materials\/\*\/data\/(?:alphaMode|alphaCutoff|doubleSided)$/, OWNER],
+  // #797: Engine3D pipeline overrides and scene shaderOutput change the owning Material's runtime projection.
+  [/^\/materials\/\*\/data\/(?:alphaMode|alphaCutoff|doubleSided|shaderOutput)$/, OWNER],
   [/^\/materials\/\*\/data\/parameters(?:\/|$)/, OWNER],
   [/^\/materials\/\*\/data\/shader\/(?:vertex|fragment|varying)(?:\/|$)/, OWNER],
   [/^\/materials\/\*\/data\/textures\/\*\/(?:address|binding|editor)(?:\/|$)/, OWNER],
@@ -1959,7 +1959,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     layouts: '6907146b',
     localization: '3cedd4cb',
     maps: '2d104694',
-    materials: '42b3dc3d',
+    materials: '6ebdd7c5',
     'motion-tracks': '66e7771e',
     prefetchHints: 'b985056c',
     profileProperties: '7610ba84',

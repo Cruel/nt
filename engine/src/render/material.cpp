@@ -767,4 +767,15 @@ std::string_view to_string(PostprocessScope scope) noexcept
     return "world";
 }
 
+std::string_view to_string(MaterialShaderOutput output) noexcept
+{
+    switch (output) {
+    case MaterialShaderOutput::Sdr:
+        return "sdr";
+    case MaterialShaderOutput::SdrAndLinearHdr:
+        return "sdr-and-linear-hdr";
+    }
+    return "sdr";
+}
+
 } // namespace noveltea

@@ -40,7 +40,7 @@ export const materialContractPresetIds = [
 ] as const;
 
 export const materialContractFingerprints = {
-  'engine-2d': 'sha256:22c5c322924d4a7e79f58df9d271433e9cdb3808516033427bdc3648a36c9714',
+  'engine-2d': 'sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe',
   'active-text': 'sha256:e99d39089af04deed8dffd0e4cf3c3868b9e6c6f4786d563e6838e03659d3f30',
   'typewriter-fade': 'sha256:99c6a184112baf8a4f3b119bc69d4dd25e2a09bcd1919ed3a441ca55e2d194f0',
   'fade-across': 'sha256:2948b499aa9dfa01e13f4b12be5217c702160c7f136adbdb136dd1b945b68432',
@@ -62,10 +62,10 @@ export const materialContractFingerprints = {
   'transition-rule-mask': 'sha256:7117e4813e8b600449605fc96830a3554842d0992c233d053ebecdf2beba7026',
   'transition-wipe': 'sha256:2564563cc1f8e3adc210fe3cfffac4a78b8a294097452fe48d499e27c0ce614c',
   'transition-iris': 'sha256:a229c35f6328e6c88d46e1d5243ba8e00bc26748fc9dc7530751feb52dc40267',
-  'engine-3d-unlit': 'sha256:228f0c153e2511d9daf3531e485ff3a0f9d2a12f41febd69dc51e78c9ee6e042',
-  'engine-3d-pbr': 'sha256:d30a8d269ea23b5b942802e93ef71edf849092ffedd1f7ad28b9ab9600537582',
-  'engine-3d-toon': 'sha256:4ab0f93931446293e273a4fd4bd195fb5cc87156fba99ed1845f3de6570389c5',
-  'engine-3d-mtoon': 'sha256:74056f68d139c36e5405c9040946e47f7ba5174092eb0b8b9dde02a84f852fd1',
+  'engine-3d-unlit': 'sha256:f7c68717261cf47c409a181a2b4641fc3739dfecce2c86d3180913a4aed587e8',
+  'engine-3d-pbr': 'sha256:25f7ed0907dfe8d78abf601b63f98289a7ac50a0c31be323c4a9f261ac0aed73',
+  'engine-3d-toon': 'sha256:51445521cd53a1d06057e8808cc653796b3cbae77e7c58fe146c20d1a28dd056',
+  'engine-3d-mtoon': 'sha256:77a429098f29d62d7bb5e1b67396758bc4b87a9fd97e8bf90eb1c41f56716190',
 } as const;
 
 export const materialContractRegistry = {

@@ -967,10 +967,28 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
 {
     PreparedMaterialBindings immediate_bindings;
     const bool transition = inputs.role == ShaderRole::Transition;
+    const bool engine_2d = inputs.role == ShaderRole::Engine2D;
     const bool engine_3d = inputs.role == ShaderRole::Engine3D;
     auto* prepared = inputs.prepared;
     if ((transition || engine_3d) && !prepared)
         prepared = &immediate_bindings;
+    if (inputs.output_pipeline == MaterialOutputPipeline::LinearHdr) {
+        if (!engine_2d && !engine_3d) {
+            add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
+                           material_context(material_id, inputs.role),
+                           "linear HDR output requires an Engine2D or Engine3D Material");
+            return BgfxMaterialBindResult{};
+        }
+        if (material.shader_output != MaterialShaderOutput::SdrAndLinearHdr) {
+            add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
+                           material_context(material_id, inputs.role),
+                           "SDR-only Material cannot bind to a linear HDR output");
+            return BgfxMaterialBindResult{};
+        }
+    }
+    const std::array<float, 4> output_pipeline_uniform{
+        inputs.output_pipeline == MaterialOutputPipeline::LinearHdr ? 1.0f : 0.0f, 0.0f, 0.0f,
+        0.0f};
     if (transition) {
         const auto reject = [&](std::string message) {
             add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
@@ -1037,6 +1055,35 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             bgfx::setTexture(stage, handle, texture, flags);
         return true;
     };
+    if (engine_2d) {
+        const auto* role = material_role_contract("engine-2d");
+        if (!role)
+            return {};
+        const auto reserved_uniform = [&](std::string_view name) {
+            return std::ranges::any_of(role->renderer_uniforms,
+                                       [&](const auto& slot) { return slot.name == name; });
+        };
+        const auto reject = [&](std::string message) {
+            add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
+                           material_context(material_id, inputs.role), std::move(message));
+            return BgfxMaterialBindResult{};
+        };
+        for (const auto& uniform : resolution.uniforms)
+            if (reserved_uniform(uniform.name))
+                return reject("Engine2D renderer uniform cannot be declared as an author input");
+        for (const auto& uniform : material.uniforms)
+            if (reserved_uniform(uniform.name))
+                return reject("Engine2D renderer uniform cannot be authored");
+        for (const auto& uniform : inputs.occurrence_uniform_overrides)
+            if (reserved_uniform(uniform.name))
+                return reject("Engine2D renderer uniform cannot be overridden");
+        if (inputs.quad_command != nullptr)
+            for (const auto& uniform : inputs.quad_command->material_uniform_overrides)
+                if (reserved_uniform(uniform.name))
+                    return reject("Engine2D renderer uniform cannot be overridden");
+        if (!bind_uniform("u_outputPipeline", output_pipeline_uniform))
+            return {};
+    }
     if (engine_3d) {
         const auto reject = [&](std::string message) {
             add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
@@ -1129,6 +1176,7 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             !bind_renderer("u_uvTransform", world.uv_transform) ||
             !bind_renderer("u_uvRotation", world.uv_rotation) ||
             !bind_renderer("u_alphaParams", alpha) ||
+            !bind_renderer("u_outputPipeline", output_pipeline_uniform) ||
             !bind_renderer("u_colorGrade", world.color_grade) ||
             !bind_renderer("u_visualMask", world.visual_mask) ||
             !bind_renderer("u_cameraWorldPos", world.camera_world_pos) ||

@@ -73,6 +73,7 @@ const MATERIAL_FIELDS = [
   'alphaMode',
   'alphaCutoff',
   'doubleSided',
+  'shaderOutput',
 ] as const;
 
 // MToon uses one native packed uniform for these four coupled properties.
@@ -661,6 +662,38 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
             <p className="text-[11px] text-muted-foreground">
               {t('materialEditor.shaderSourcesHelp')}
             </p>
+            {(effective?.role === 'engine-2d' || effective?.role === 'engine-3d') && (
+              <label className="block space-y-1 text-xs">
+                <span>{t('materialEditor.shaderOutput')}</span>
+                <select
+                  aria-label={t('materialEditor.shaderOutput')}
+                  className="block w-full rounded border bg-background px-2 py-1"
+                  value={data.shaderOutput ?? ''}
+                  onChange={(event) =>
+                    commit(
+                      {
+                        ...data,
+                        shaderOutput: (event.currentTarget.value ||
+                          undefined) as MaterialData['shaderOutput'],
+                      },
+                      t('materialEditor.commands.setShaderOutput'),
+                    )
+                  }
+                >
+                  <option value="">
+                    {t('lighting.inherit')} (
+                    {t(`materialEditor.shaderOutputs.${effective.shaderOutput}`)})
+                  </option>
+                  <option value="sdr">{t('materialEditor.shaderOutputs.sdr')}</option>
+                  <option value="sdr-and-linear-hdr">
+                    {t('materialEditor.shaderOutputs.sdr-and-linear-hdr')}
+                  </option>
+                </select>
+                <p className="text-[11px] text-muted-foreground">
+                  {t('materialEditor.shaderOutputHelp')}
+                </p>
+              </label>
+            )}
             {(['vertex', 'fragment', 'varying'] as const).map((stage) => {
               const effectivePath =
                 stage === 'vertex'

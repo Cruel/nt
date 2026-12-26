@@ -153,9 +153,46 @@ describe('Material contract registry projection', () => {
         uniforms: expect.objectContaining({
           u_cameraWorldPos: 'disabled',
           u_uvTransform: 'optional',
+          u_outputPipeline: 'optional',
         }),
         samplers: expect.objectContaining({ s_normal: 'disabled', s_shadowMap0: 'disabled' }),
       }),
     );
+  });
+
+  it('registers renderer-owned fragment vec4 u_outputPipeline on scene roles while preserving Engine2D stage 12 and SDR-only postprocess', () => {
+    const engine2d = materialContractRegistry.roles.find(
+      (candidate) => candidate.id === 'engine-2d',
+    );
+    const engine3d = materialContractRegistry.roles.find(
+      (candidate) => candidate.id === 'engine-3d',
+    );
+    const postprocess = materialContractRegistry.roles.find(
+      (candidate) => candidate.id === 'postprocess',
+    );
+    const expectedSlot = {
+      name: 'u_outputPipeline',
+      physicalType: 'vec4',
+      semantic: 'engine.outputPipeline',
+      arraySize: 1,
+      stage: 'fragment',
+    };
+    expect(engine2d?.reservedInterface.rendererUniforms).toContainEqual(expectedSlot);
+    expect(engine3d?.reservedInterface.rendererUniforms).toContainEqual(expectedSlot);
+    expect(postprocess?.reservedInterface.rendererUniforms).toEqual([]);
+    const engine2dPreset = materialContractRegistry.presets.find(
+      (candidate) => candidate.id === 'engine-2d',
+    );
+    expect(engine2dPreset?.capabilities).toEqual(
+      expect.objectContaining({
+        uniforms: { u_outputPipeline: 'optional' },
+      }),
+    );
+    expect(engine2d?.reservedInterface.samplers.map((slot) => [slot.name, slot.stage])).toEqual([
+      ['s_texColor', 0],
+      ['s_videoAlpha', 13],
+      ['s_visualMask', 14],
+      ['s_deformWeights', 15],
+    ]);
   });
 });

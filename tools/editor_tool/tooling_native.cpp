@@ -2044,11 +2044,28 @@ Json run_command(std::string_view command, const Json& request)
         if (!programs_it || !programs_it->is_object())
             return fail("Shader source-program request requires programs.");
 
+        const auto parse_shader_output =
+            [](const Json& value) -> std::optional<noveltea::MaterialShaderOutput> {
+            const auto* field = json_access::member(value, "shaderOutput");
+            if (!field)
+                return noveltea::MaterialShaderOutput::Sdr;
+            const auto text = json_access::get<std::string_view>(*field);
+            if (text == "sdr")
+                return noveltea::MaterialShaderOutput::Sdr;
+            if (text == "sdr-and-linear-hdr")
+                return noveltea::MaterialShaderOutput::SdrAndLinearHdr;
+            return std::nullopt;
+        };
+
         if (json_access::value_or(request, "perProgramResults", false)) {
             Json per_program = Json::object();
             for (const auto& [program, value] : programs_it->object_range()) {
                 if (!value.is_object())
                     return fail("Shader source-program entry must be an object.");
+                const auto shader_output = parse_shader_output(value);
+                if (!shader_output)
+                    return fail("Shader source-program shaderOutput must be sdr or "
+                                "sdr-and-linear-hdr.");
                 noveltea::ShaderSourceProgramRequest source_request{
                     .vertex_source = json_access::value_or(value, "vertexSource", std::string{}),
                     .fragment_source =
@@ -2059,6 +2076,7 @@ Json run_command(std::string_view command, const Json& request)
                         json_access::value_or(value, "interfaceContract", std::string{}),
                     .interface_fingerprint =
                         json_access::value_or(value, "interfaceFingerprint", std::string{}),
+                    .shader_output = *shader_output,
                 };
                 auto result = compiler.compile_source_program(source_request, options);
                 std::vector<noveltea::ShaderCompileDiagnostic> program_diagnostics =
@@ -2080,6 +2098,10 @@ Json run_command(std::string_view command, const Json& request)
         for (const auto& [program, value] : programs_it->object_range()) {
             if (!value.is_object())
                 return fail("Shader source-program entry must be an object.");
+            const auto shader_output = parse_shader_output(value);
+            if (!shader_output)
+                return fail("Shader source-program shaderOutput must be sdr or "
+                            "sdr-and-linear-hdr.");
             noveltea::ShaderSourceProgramRequest source_request{
                 .vertex_source = json_access::value_or(value, "vertexSource", std::string{}),
                 .fragment_source = json_access::value_or(value, "fragmentSource", std::string{}),
@@ -2089,6 +2111,7 @@ Json run_command(std::string_view command, const Json& request)
                     json_access::value_or(value, "interfaceContract", std::string{}),
                 .interface_fingerprint =
                     json_access::value_or(value, "interfaceFingerprint", std::string{}),
+                .shader_output = *shader_output,
             };
             auto result = compiler.compile_source_program(source_request, options);
             success = success && result.success();

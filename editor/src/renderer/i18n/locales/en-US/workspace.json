@@ -3018,6 +3018,12 @@
     "invalidContract": "Invalid",
     "shaderSources": "Shader Sources",
     "shaderSourcesHelp": "Empty overrides use the inherited preset/base source. Project source paths must remain under shaders/.",
+    "shaderOutput": "Shader output",
+    "shaderOutputHelp": "Custom scene fragments default to SDR. Selecting SDR and linear HDR requires a live fragment vec4 u_outputPipeline in every target variant; the shader author remains responsible for color math.",
+    "shaderOutputs": {
+      "sdr": "SDR",
+      "sdr-and-linear-hdr": "SDR and linear HDR"
+    },
     "builtInReadOnly": "Built-in · read only",
     "builtInSourceUnavailable": "Built-in shader source is unavailable.",
     "customizeShader": "Customize Shader",
@@ -3063,6 +3069,7 @@
       "setPreset": "Set Material Preset",
       "setBase": "Set base Material",
       "setShaderSource": "Set material shader source",
+      "setShaderOutput": "Set material shader output",
       "resetShaderSource": "Reset material shader source",
       "setParameter": "Set material parameter",
       "resetParameter": "Reset material parameter",

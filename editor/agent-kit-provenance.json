@@ -322,7 +322,7 @@
         },
         {
           "input": "engine/contracts/materials.json#roles[id=engine-3d]",
-          "sha256": "bd9911ca05323bba76ec6516ad877b420f8bf4103aa7b54fb2604e5d3de23d59"
+          "sha256": "08d49d12c9cb17d55a10b51955c72881c91a74e2b848c93b8e8080fbdcdf2d34"
         },
         {
           "input": "engine/contracts/stage-node-attachments.json",
@@ -810,7 +810,7 @@
         },
         {
           "input": "engine/contracts/materials.json#roles[id=engine-3d]",
-          "sha256": "bd9911ca05323bba76ec6516ad877b420f8bf4103aa7b54fb2604e5d3de23d59"
+          "sha256": "08d49d12c9cb17d55a10b51955c72881c91a74e2b848c93b8e8080fbdcdf2d34"
         },
         {
           "input": "engine/contracts/materials.json#roles[id=postprocess]",

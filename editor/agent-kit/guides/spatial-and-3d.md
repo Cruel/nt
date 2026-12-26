@@ -148,7 +148,9 @@ directional first, authored tree order)` and demotes excess casters rather than 
   `none`. SDR `canvas-2d` defaults to `none` and accepts an explicit `none`.
 - `Engine3D` Materials support `engine-3d-unlit`, `engine-3d-pbr`, `engine-3d-toon`, `engine-3d-mtoon`,
   and custom `.sc` overrides. `alphaMode` (`opaque | mask | blend`, `alphaCutoff`) and `doubleSided`
-  are `Engine3D`-only. Per-slot Model overrides use unified `MaterialApplication`.
+  are `Engine3D`-only. Per-slot Model overrides use unified `MaterialApplication`. Custom scene
+  fragments (`engine-2d`, `engine-3d`) default to `shaderOutput: sdr`; dual-mode linear HDR requires
+  `shaderOutput: sdr-and-linear-hdr` and reflected `u_outputPipeline`.
 - Check [`../reference/materials.md`](../reference/materials.md) for parameter defaults, sampler
   stages, and reserved inputs (and [`../technical/SHADERS.md`](../technical/SHADERS.md) for shader
   invariants). Shadow passes allocate zero GPU targets when shadows are unused; custom vertex-stage

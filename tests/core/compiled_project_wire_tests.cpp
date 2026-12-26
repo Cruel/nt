@@ -3835,6 +3835,45 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         REQUIRE_FALSE(result);
         CHECK(has_code(result.error(), "compiled_project.unsupported_provisional_schema"));
     }
+
+    SECTION(
+        "Material interface shaderOutput exposes scene HDR capability and rejects non-scene roles")
+    {
+        auto document = fixture("minimal");
+        document["resources"]["materialInterfaces"] = jsoncons::json::array({
+            jsoncons::json::object({{"id", "builtin-2d"},
+                                    {"role", "engine-2d"},
+                                    {"parameters", jsoncons::json::array()}}),
+            jsoncons::json::object({{"id", "custom-sdr-2d"},
+                                    {"role", "engine-2d"},
+                                    {"shaderOutput", "sdr"},
+                                    {"parameters", jsoncons::json::array()}}),
+            jsoncons::json::object({{"id", "custom-hdr-3d"},
+                                    {"role", "engine-3d"},
+                                    {"shaderOutput", "sdr-and-linear-hdr"},
+                                    {"parameters", jsoncons::json::array()}}),
+            jsoncons::json::object({{"id", "post-sdr"},
+                                    {"role", "postprocess"},
+                                    {"parameters", jsoncons::json::array()}}),
+        });
+        auto decoded = noveltea::core::decode_compiled_project(document, "shader-output.json");
+        REQUIRE(decoded);
+        CHECK(decoded.value()
+                  .find_material_interface(MaterialId::create("builtin-2d").value())
+                  ->supports_linear_hdr());
+        CHECK_FALSE(decoded.value()
+                        .find_material_interface(MaterialId::create("custom-sdr-2d").value())
+                        ->supports_linear_hdr());
+        CHECK(decoded.value()
+                  .find_material_interface(MaterialId::create("custom-hdr-3d").value())
+                  ->supports_linear_hdr());
+        CHECK_FALSE(decoded.value()
+                        .find_material_interface(MaterialId::create("post-sdr").value())
+                        ->supports_linear_hdr());
+
+        document["resources"]["materialInterfaces"][3]["shaderOutput"] = "sdr-and-linear-hdr";
+        CHECK_FALSE(noveltea::core::decode_compiled_project(document, "bad-post.json"));
+    }
 }
 
 } // namespace noveltea::core::compiled::wire

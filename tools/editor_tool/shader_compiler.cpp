@@ -366,11 +366,12 @@ find_sampler(std::span<const MaterialContractSamplerSlot> slots, std::string_vie
 }
 
 void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, ShaderStage stage,
-                             const std::filesystem::path& source_path, std::string message)
+                             const std::filesystem::path& source_path, std::string message,
+                             std::string_view variant = {})
 {
     add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
-                   ShaderCompileDiagnosticCode::ContractViolation, ShaderId{}, stage, {},
-                   source_path, {}, {}, 0, std::move(message));
+                   ShaderCompileDiagnosticCode::ContractViolation, ShaderId{}, stage,
+                   std::string(variant), source_path, {}, {}, 0, std::move(message));
 }
 
 [[nodiscard]] bool validate_contract_source_interface(
@@ -484,6 +485,8 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
 
 [[nodiscard]] bool validate_reflected_contract(const MaterialPresetContract& preset,
                                                const MaterialRoleContract& role, ShaderStage stage,
+                                               std::string_view variant_name,
+                                               MaterialShaderOutput shader_output,
                                                std::span<const ShaderReflectedInput> inputs,
                                                const std::filesystem::path& source_path,
                                                std::vector<ShaderCompileDiagnostic>& diagnostics)
@@ -504,7 +507,8 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
         if (reserved_attribute || reserved_varying) {
             add_contract_diagnostic(diagnostics, stage, source_path,
                                     "Shader resource name '" + input.name +
-                                        "' collides with a renderer-owned attribute or varying.");
+                                        "' collides with a renderer-owned attribute or varying.",
+                                    variant_name);
             valid = false;
             continue;
         }
@@ -512,27 +516,31 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
             if (input.register_index > 15) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
                                         "Sampler '" + input.name +
-                                            "' exceeds the portable limit of 16 sampler stages.");
+                                            "' exceeds the portable limit of 16 sampler stages.",
+                                        variant_name);
                 valid = false;
             }
             if (role.id == "engine-3d" && input.register_index == 15 &&
                 (input.name != "s_skinMatrices" || stage != ShaderStage::Vertex)) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
                                         "Engine3D stage 15 is reserved for vertex skin matrices and "
-                                        "deformation weights.");
+                                        "deformation weights.",
+                                        variant_name);
                 valid = false;
             }
             if (reserved_predefined || reserved_renderer_uniform) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
                                         "Sampler '" + input.name +
-                                            "' collides with a renderer-owned uniform name.");
+                                            "' collides with a renderer-owned uniform name.",
+                                        variant_name);
                 valid = false;
                 continue;
             }
             if (input.array_size != 1 || input.register_count != 1) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
                                         "Sampler '" + input.name +
-                                            "' must be a single non-array sampled image.");
+                                            "' must be a single non-array sampled image.",
+                                        variant_name);
                 valid = false;
             }
             if (const auto* reserved = find_sampler(role.samplers, input.name)) {
@@ -540,7 +548,8 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
                 if (capability == "disabled") {
                     add_contract_diagnostic(diagnostics, stage, source_path,
                                             "Sampler '" + input.name +
-                                                "' is disabled by the selected Material preset.");
+                                                "' is disabled by the selected Material preset.",
+                                            variant_name);
                     valid = false;
                 }
                 if (input.register_index != reserved->stage) {
@@ -548,7 +557,8 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
                                             "Sampler '" + input.name +
                                                 "' must use reserved stage " +
                                                 std::to_string(reserved->stage) + ", not stage " +
-                                                std::to_string(input.register_index) + ".");
+                                                std::to_string(input.register_index) + ".",
+                                            variant_name);
                     valid = false;
                 }
             } else {
@@ -560,7 +570,8 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
                         add_contract_diagnostic(diagnostics, stage, source_path,
                                                 "Sampler '" + input.name +
                                                     "' uses renderer-reserved stage " +
-                                                    std::to_string(reserved.stage) + ".");
+                                                    std::to_string(reserved.stage) + ".",
+                                                variant_name);
                         valid = false;
                     }
             }
@@ -576,7 +587,8 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
         if (reserved_sampler) {
             add_contract_diagnostic(diagnostics, stage, source_path,
                                     "Uniform '" + input.name +
-                                        "' collides with a renderer-owned sampler name.");
+                                        "' collides with a renderer-owned sampler name.",
+                                    variant_name);
             valid = false;
             continue;
         }
@@ -590,47 +602,77 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
                 })) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
                                         "Renderer-owned uniform '" + input.name +
-                                            "' is disabled by the selected Material preset.");
+                                            "' is disabled by the selected Material preset.",
+                                        variant_name);
                 valid = false;
             }
             if (input.type != reserved->physical_type || input.array_size != reserved->array_size ||
                 (!reserved->stage.empty() && reserved->stage != to_string(stage))) {
                 add_contract_diagnostic(
                     diagnostics, stage, source_path,
-                    "Renderer-owned uniform '" + input.name + "' must reflect as " +
+                    "Renderer-owned uniform '" + input.name + "' for target '" +
+                        std::string(variant_name) + "' must reflect as " +
                         std::string(reserved->physical_type) + " with array size " +
-                        std::to_string(reserved->array_size) + " in its declared stage.");
+                        std::to_string(reserved->array_size) + " in its declared stage.",
+                    variant_name);
                 valid = false;
             }
         } else if (input.type != "vec4" || input.array_size != 1) {
             add_contract_diagnostic(
                 diagnostics, stage, source_path,
                 "Author Material uniform '" + input.name +
-                    "' must use the portable physical vec4 ABI with array size 1.");
+                    "' must use the portable physical vec4 ABI with array size 1.",
+                variant_name);
             valid = false;
         }
     }
 
     if (stage == ShaderStage::Vertex) {
         for (const auto& uniform : role.renderer_uniforms) {
-            // ActiveText style uniforms are fragment inputs, optionally consumed by a Material.
-            if (role.id == "active-text" || role.id == "engine-3d")
+            // ActiveText style uniforms and scene-role uniforms are optional or fragment-only.
+            if (role.id == "active-text" || role.id == "engine-3d" ||
+                (!uniform.stage.empty() && uniform.stage != "vertex"))
                 continue;
             const auto* input = find_input(uniform.name);
             if (input == nullptr || input->kind != ShaderReflectedInputKind::Uniform) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
                                         "Vertex shader is missing renderer-owned uniform '" +
-                                            std::string(uniform.name) + "'.");
+                                            std::string(uniform.name) + "'.",
+                                        variant_name);
                 valid = false;
             }
         }
     } else {
+        if (shader_output == MaterialShaderOutput::SdrAndLinearHdr) {
+            if (role.id != "engine-2d" && role.id != "engine-3d") {
+                add_contract_diagnostic(
+                    diagnostics, stage, source_path,
+                    "Dual-mode (sdr-and-linear-hdr) shader output requires the Engine2D or "
+                    "Engine3D role.",
+                    variant_name);
+                valid = false;
+            } else {
+                const auto* output_pipeline = find_input("u_outputPipeline");
+                if (output_pipeline == nullptr ||
+                    output_pipeline->kind != ShaderReflectedInputKind::Uniform ||
+                    output_pipeline->type != "vec4" || output_pipeline->array_size != 1) {
+                    add_contract_diagnostic(
+                        diagnostics, stage, source_path,
+                        "Dual-mode (sdr-and-linear-hdr) fragment shader for target '" +
+                            std::string(variant_name) +
+                            "' requires a live, non-array vec4 u_outputPipeline uniform.",
+                        variant_name);
+                    valid = false;
+                }
+            }
+        }
         if (role.id == "transition") {
             const auto* progress = find_input("u_progress");
             if (!progress || progress->kind != ShaderReflectedInputKind::Uniform ||
                 progress->type != "vec4" || progress->array_size != 1) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
-                                        "Transition fragment shader requires vec4 u_progress.");
+                                        "Transition fragment shader requires vec4 u_progress.",
+                                        variant_name);
                 valid = false;
             }
         }
@@ -641,13 +683,15 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
                 (input == nullptr || input->kind != ShaderReflectedInputKind::SampledImage)) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
                                         "Fragment shader is missing required sampler '" +
-                                            std::string(sampler.name) + "'.");
+                                            std::string(sampler.name) + "'.",
+                                        variant_name);
                 valid = false;
             }
             if (capability == "disabled" && input != nullptr) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
                                         "Fragment shader declares disabled sampler '" +
-                                            std::string(sampler.name) + "'.");
+                                            std::string(sampler.name) + "'.",
+                                        variant_name);
                 valid = false;
             }
         }
@@ -1945,6 +1989,20 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                     std::string(preset_contract->id) + "'.");
             return result;
         }
+        if (request.shader_output == MaterialShaderOutput::SdrAndLinearHdr &&
+            role_contract->id != "engine-2d" && role_contract->id != "engine-3d") {
+            add_contract_diagnostic(
+                result.diagnostics, ShaderStage::Fragment, {},
+                "Dual-mode (sdr-and-linear-hdr) shader output requires the Engine2D or Engine3D "
+                "role.");
+            return result;
+        }
+    } else if (request.shader_output == MaterialShaderOutput::SdrAndLinearHdr) {
+        add_contract_diagnostic(
+            result.diagnostics, ShaderStage::Fragment, {},
+            "Dual-mode (sdr-and-linear-hdr) shader output requires an Engine2D or Engine3D "
+            "Material preset contract.");
+        return result;
     }
 
     const auto base_varying_identity = preset_contract != nullptr
@@ -2098,6 +2156,7 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
     identity_input << "video-alpha-wrapper=engine-2d-stage-13:" << wrap_video_alpha << '\n';
     identity_input << "interface=" << request.interface_contract << '\n';
     identity_input << "interface_fingerprint=" << request.interface_fingerprint << '\n';
+    identity_input << "shader_output=" << to_string(request.shader_output) << '\n';
     identity_input << "varying=" << effective_varying.identity << '\n'
                    << effective_varying_text << '\n';
     identity_input << "varying-base=" << base_varying->identity << '\n';
@@ -2166,7 +2225,8 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
 #endif
             const auto command_line = command_line_from_args(args);
 
-            auto append_output = [&](bool cache_hit) -> bool {
+            enum class AppendStatus { Added, ReflectionFailed, ContractFailed };
+            auto append_output = [&](bool cache_hit) -> AppendStatus {
                 const auto metadata = compiled_binary_metadata(output_path);
                 auto reflected = reflect_shader_binary(output_path);
                 if (!metadata || !reflected) {
@@ -2176,7 +2236,7 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                                        stage.stage, variant.name, stage.source.path, output_path,
                                        {}, 0, "Compiled shader output could not be reflected.");
                     }
-                    return false;
+                    return AppendStatus::ReflectionFailed;
                 }
 #if NOVELTEA_HAS_EMBEDDED_SHADERC
                 // The compiler identity and binary SHA-256 were checked by
@@ -2259,7 +2319,7 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                             ShaderCompileDiagnosticCode::ReflectionFailed, ShaderId{}, stage.stage,
                             variant.name, stage.source.path, output_path, command_line, 0,
                             "Failed to prepare preprocessed sampler-stage reflection source.");
-                        return false;
+                        return AppendStatus::ReflectionFailed;
                     }
                     std::vector<std::filesystem::path> probe_include_roots = {probe_project_root};
                     if (!effective_options.engine_shader_root.empty())
@@ -2276,7 +2336,7 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                             preprocessed.exit_code,
                             "shaderc preprocessing failed while reflecting sampler stages.\n" +
                                 preprocessed.output);
-                        return false;
+                        return AppendStatus::ReflectionFailed;
                     }
                     sampler_stages =
                         sampler_stage_declarations(preprocessed.payload, "NOVELTEA_SAMPLER_STAGE(");
@@ -2301,9 +2361,10 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                 }
                 if (preset_contract != nullptr && role_contract != nullptr &&
                     !validate_reflected_contract(*preset_contract, *role_contract, stage.stage,
+                                                 variant.name, request.shader_output,
                                                  reflected->inputs, stage.source.path,
                                                  result.diagnostics))
-                    return false;
+                    return AppendStatus::ContractFailed;
                 std::vector<std::string> dependencies;
                 std::vector<ShaderSourceDependencyRevision> dependency_revisions;
                 dependencies.reserve(stage.dependencies.size() + 1);
@@ -2363,12 +2424,13 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
 #endif
                 if (!effective_options.manifest_shard_path.empty())
                     shard_manifest_updates[package_path] = cache_manifest[package_path];
-                return true;
+                return AppendStatus::Added;
             };
 
             if (!effective_options.force_rebuild &&
                 cache_entry_matches(cache_manifest, package_path, cache_key, output_path)) {
-                if (append_output(true))
+                const auto status = append_output(true);
+                if (status != AppendStatus::ReflectionFailed)
                     continue;
                 add_diagnostic(result.diagnostics, ShaderCompileSeverity::Warning,
                                ShaderCompileDiagnosticCode::CacheReadFailed, ShaderId{},

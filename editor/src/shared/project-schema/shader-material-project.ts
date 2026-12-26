@@ -5,10 +5,12 @@ import { parseAssetData } from './authoring-assets';
 import type { AuthoringProject } from './authoring-project';
 import { materialContractRegistry } from './material-contract-registry.generated';
 import {
+  materialShaderOutputValues,
   materialTextureAddressValues,
   materialTextureAlphaValues,
   materialTextureColorSpaceValues,
   materialTextureFilterValues,
+  resolvedMaterialUsesCustomFragment,
   resolvedMaterialUsesCustomShader,
   resolveMaterialAuthoredOverrides,
   resolveMaterialData,
@@ -120,6 +122,7 @@ export const runtimeMaterialDefinitionSchema = strict({
   alphaMode: z.enum(['opaque', 'mask', 'blend']).optional(),
   alphaCutoff: z.number().finite().min(0).max(1).optional(),
   doubleSided: z.boolean().optional(),
+  shaderOutput: z.enum(materialShaderOutputValues).optional(),
   uniforms: z.record(z.string().min(1), shaderUniformValueSchema),
   textures: z.record(
     z.string().min(1),
@@ -147,6 +150,16 @@ export const runtimeMaterialDefinitionSchema = strict({
         path: [key],
         message: '3D pipeline fields require the Engine3D role.',
       });
+  if (
+    material.shaderOutput !== undefined &&
+    material.role !== 'engine-2d' &&
+    material.role !== 'engine-3d'
+  )
+    context.addIssue({
+      code: 'custom',
+      path: ['shaderOutput'],
+      message: 'shaderOutput requires the Engine2D or Engine3D role.',
+    });
 });
 export const shaderMaterialProjectWireSchema = strict({
   schema: z.literal(SHADER_MATERIAL_SCHEMA),
@@ -160,6 +173,7 @@ export const shaderSourceProgramRequestSchema = strict({
   varyingDefinition: z.string().min(1),
   interfaceContract: z.string().min(1),
   interfaceFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
+  shaderOutput: z.enum(materialShaderOutputValues).optional(),
 });
 export const shaderSourceProgramsSchema = strict({
   schema: z.literal(SHADER_SOURCE_PROGRAMS_SCHEMA),
@@ -220,12 +234,15 @@ function systemStage(program: string, stage: 'vertex' | 'fragment') {
   };
 }
 function customProgramRequest(resolved: ResolvedMaterialData) {
+  const dualModeCustomFragment =
+    resolvedMaterialUsesCustomFragment(resolved) && resolved.shaderOutput === 'sdr-and-linear-hdr';
   return {
     vertexSource: resolved.vertexSource,
     fragmentSource: resolved.fragmentSource,
     varyingDefinition: resolved.varyingDefinition,
     interfaceContract: resolved.interfaceContract,
     interfaceFingerprint: resolved.interfaceFingerprint,
+    ...(dualModeCustomFragment ? { shaderOutput: 'sdr-and-linear-hdr' as const } : {}),
   };
 }
 async function programKey(resolved: ResolvedMaterialData): Promise<string> {
@@ -419,6 +436,9 @@ export async function buildShaderMaterialProject(
       display_name: record.label,
       role: resolved.role,
       shader: shaderId,
+      ...(resolved.role === 'engine-2d' || resolved.role === 'engine-3d'
+        ? { shaderOutput: resolved.shaderOutput }
+        : {}),
       ...(resolved.role === 'engine-3d'
         ? {
             ...(resolved.provenance.alphaMode?.kind === 'material'
@@ -489,8 +509,37 @@ function buildRuntimeShader(
     }
   >();
   const reflectionConflicts = new Set<string>();
-  for (const output of outputs)
-    for (const input of output.reflectedInputs ?? []) {
+  const requireDualModeOutput =
+    custom &&
+    resolvedMaterialUsesCustomFragment(resolved) &&
+    resolved.shaderOutput === 'sdr-and-linear-hdr';
+  for (const output of outputs) {
+    const inputs = output.reflectedInputs ?? [];
+    if (output.stage === 'vertex') {
+      const badVertexOutputPipeline = inputs.find((input) => input.name === 'u_outputPipeline');
+      if (badVertexOutputPipeline)
+        diagnostics.push(
+          diagnostic(
+            `/materials/${materialId}/data/shader`,
+            `Target '${output.variant}' declares renderer-owned 'u_outputPipeline' in the vertex stage instead of the fragment stage.`,
+          ),
+        );
+    } else if (requireDualModeOutput) {
+      const outputPipeline = inputs.find((input) => input.name === 'u_outputPipeline');
+      if (
+        !outputPipeline ||
+        outputPipeline.kind !== 'uniform' ||
+        outputPipeline.type !== 'vec4' ||
+        outputPipeline.arraySize !== 1
+      )
+        diagnostics.push(
+          diagnostic(
+            `/materials/${materialId}/data/shader`,
+            `Dual-mode (sdr-and-linear-hdr) fragment shader for target '${output.variant}' requires a live, non-array vec4 u_outputPipeline uniform.`,
+          ),
+        );
+    }
+    for (const input of inputs) {
       if (input.kind === 'uniform' && isBgfxPredefinedUniform(input.name)) continue;
       const existing = reflected.get(input.name);
       const samplerRegisterConflict =
@@ -523,6 +572,7 @@ function buildRuntimeShader(
         registerCount: input.registerCount,
       });
     }
+  }
 
   const uniforms: RuntimeShaderDefinition['uniforms'] = {};
   const samplers: RuntimeShaderDefinition['samplers'] = {};
@@ -555,7 +605,7 @@ function buildRuntimeShader(
     for (const [name, input] of reflected) {
       if (reflectionConflicts.has(name)) continue;
       if (input.kind === 'uniform' && rendererUniformNames.has(name)) {
-        if (resolved.role === 'engine-3d' && authoredOverrides.parameters[name])
+        if (authoredOverrides.parameters[name])
           diagnostics.push(
             diagnostic(
               `/materials/${materialId}/data/parameters/${name}`,
@@ -675,7 +725,15 @@ function buildRuntimeShader(
     }
     if (outputs.length > 0) {
       for (const name of Object.keys(authoredOverrides.parameters))
-        if (!reflected.has(name))
+        if (rendererUniformNames.has(name)) {
+          if (!reflected.has(name))
+            diagnostics.push(
+              diagnostic(
+                `/materials/${materialId}/data/parameters/${name}`,
+                'Renderer-owned uniform cannot have an authored override.',
+              ),
+            );
+        } else if (!reflected.has(name))
           diagnostics.push(
             diagnostic(
               `/materials/${materialId}/data/parameters/${name}`,

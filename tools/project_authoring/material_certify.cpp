@@ -239,6 +239,107 @@ void certify(const std::filesystem::path& fixture_root)
     require(removed_source.accepted && removed_source.snapshot.valid &&
                 !removed_source.snapshot.dirty && project->shader_source_overlays().empty(),
             "Discarding an unsaved shader draft restores the clean Project source generation");
+
+    // Verify role-aware u_outputPipeline ownership, shaderOutput inheritance, replacement
+    // recertification, single-missing-variant rejection, and SDR-only postprocess preservation.
+    const auto resolve_with = [&](const std::map<std::string, std::string>& records,
+                                  const std::string& id) {
+        return resolve_material(id, records.at(id),
+                                [&](std::string_view collection,
+                                    std::string_view target) -> std::optional<std::string> {
+                                    if (collection != "materials")
+                                        return std::nullopt;
+                                    const auto it = records.find(std::string(target));
+                                    return it == records.end()
+                                               ? std::nullopt
+                                               : std::optional<std::string>(it->second);
+                                },
+                                fixture.root, {});
+    };
+    std::map<std::string, std::string> dual_records;
+    dual_records["dual-parent"] = R"({
+      "id":"dual-parent","label":"Dual Parent","data":{
+        "kind":"material","base":{"kind":"preset","preset":"engine-2d"},
+        "shaderOutput":"sdr-and-linear-hdr",
+        "shader":{"fragment":{"kind":"project","path":"shaders/engine2d-draw-contract.fs.sc"}},
+        "parameters":{},"textures":{}
+      }})";
+    dual_records["dual-child"] = R"({
+      "id":"dual-child","label":"Dual Child","data":{
+        "kind":"material","base":{"kind":"material","material":{"$ref":{"collection":"materials","id":"dual-parent"}}},
+        "parameters":{},"textures":{}
+      }})";
+    dual_records["sdr-child"] = R"({
+      "id":"sdr-child","label":"SDR Child","data":{
+        "kind":"material","base":{"kind":"material","material":{"$ref":{"collection":"materials","id":"dual-parent"}}},
+        "shaderOutput":"sdr",
+        "parameters":{},"textures":{}
+      }})";
+    dual_records["bad-2d-override"] = R"({
+      "id":"bad-2d-override","label":"Bad 2D Override","data":{
+        "kind":"material","base":{"kind":"preset","preset":"engine-2d"},
+        "shaderOutput":"sdr-and-linear-hdr",
+        "shader":{"fragment":{"kind":"project","path":"shaders/engine2d-draw-contract.fs.sc"}},
+        "parameters":{"u_outputPipeline":{"type":"vec4","value":[1,0,0,0]}},"textures":{}
+      }})";
+    dual_records["bad-postprocess"] = R"({
+      "id":"bad-postprocess","label":"Bad Postprocess","data":{
+        "kind":"material","base":{"kind":"preset","preset":"postprocess-tint"},
+        "shaderOutput":"sdr-and-linear-hdr",
+        "parameters":{},"textures":{}
+      }})";
+
+    const auto dual_child = resolve_with(dual_records, "dual-child");
+    require(dual_child.accepted &&
+                Json::parse(dual_child.effective_json).at("shaderOutput") == "sdr-and-linear-hdr",
+            "Inherited dual-mode shaderOutput resolves from parent Material");
+    const auto dual_req =
+        Json::parse(material_shader_program_request("dual-child", dual_child.effective_json))
+            .at("programs")
+            .at("dual-child");
+    require(dual_req.at("shaderOutput") == "sdr-and-linear-hdr",
+            "Dual-mode custom fragment carries shaderOutput in compiler request");
+
+    const auto sdr_child = resolve_with(dual_records, "sdr-child");
+    require(sdr_child.accepted && Json::parse(sdr_child.effective_json).at("shaderOutput") == "sdr",
+            "Child Material can override inherited dual-mode back to sdr");
+
+    const auto bad_2d = resolve_with(dual_records, "bad-2d-override");
+    require(!bad_2d.accepted && has(bad_2d.diagnostics, "/data/parameters/u_outputPipeline") &&
+                std::none_of(bad_2d.diagnostics.begin(), bad_2d.diagnostics.end(),
+                             [](const auto& d) { return d.code == "material.parameter.orphan"; }),
+            "Engine2D rejects authored u_outputPipeline override without orphan warning");
+
+    const auto bad_post = resolve_with(dual_records, "bad-postprocess");
+    require(!bad_post.accepted && has(bad_post.diagnostics, "/data/shaderOutput"),
+            "Postprocess rejects shaderOutput");
+
+    // Reflecting u_outputPipeline cleanly on all variants succeeds without orphan warnings.
+    const auto ok_dual_reflection = validate_material_shader_compiler_result(
+        R"({"ok":true,"success":true,"diagnostics":[],"outputs":[
+          {"stage":"fragment","variant":"glsl-330","reflectedInputs":[{"name":"u_outputPipeline","kind":"uniform","type":"vec4","arraySize":1,"registerIndex":0,"registerCount":1}]},
+          {"stage":"fragment","variant":"essl-300","reflectedInputs":[{"name":"u_outputPipeline","kind":"uniform","type":"vec4","arraySize":1,"registerIndex":0,"registerCount":1}]},
+          {"stage":"fragment","variant":"metal","reflectedInputs":[{"name":"u_outputPipeline","kind":"uniform","type":"vec4","arraySize":1,"registerIndex":0,"registerCount":1}]}
+        ]})",
+        "dual-child", dual_child.effective_json);
+    require(ok_dual_reflection.accepted && ok_dual_reflection.diagnostics.empty(),
+            "Dual-mode reflection accepts u_outputPipeline as renderer-owned across all variants");
+
+    // Missing u_outputPipeline in just ONE variant (essl-300) must be rejected before merging.
+    const auto broken_variant_reflection = validate_material_shader_compiler_result(
+        R"({"ok":true,"success":true,"diagnostics":[],"outputs":[
+          {"stage":"fragment","variant":"glsl-330","reflectedInputs":[{"name":"u_outputPipeline","kind":"uniform","type":"vec4","arraySize":1,"registerIndex":0,"registerCount":1}]},
+          {"stage":"fragment","variant":"essl-300","reflectedInputs":[]},
+          {"stage":"fragment","variant":"metal","reflectedInputs":[{"name":"u_outputPipeline","kind":"uniform","type":"vec4","arraySize":1,"registerIndex":0,"registerCount":1}]}
+        ]})",
+        "dual-child", dual_child.effective_json);
+    require(!broken_variant_reflection.accepted &&
+                std::any_of(
+                    broken_variant_reflection.diagnostics.begin(),
+                    broken_variant_reflection.diagnostics.end(),
+                    [](const auto& d) { return d.message.find("essl-300") != std::string::npos; }),
+            "Dual-mode reflection rejects one missing variant even when siblings have "
+            "u_outputPipeline");
 }
 } // namespace
 

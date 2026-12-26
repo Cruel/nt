@@ -993,7 +993,7 @@ detail::decode_material_interface(Decoder& decoder, const jsoncons::json& item,
 {
     if (!decoder.object(item, pointer,
                         {"id", "parameters", "role", "textureAssets", "modelTextureChannels",
-                         "requiresModelVrm"}))
+                         "requiresModelVrm", "shaderOutput"}))
         return std::nullopt;
     const auto* id_value = decoder.member(item, "id", pointer);
     const auto* role_value = decoder.member(item, "role", pointer);
@@ -1105,10 +1105,25 @@ detail::decode_material_interface(Decoder& decoder, const jsoncons::json& item,
         }
         requires_vrm = true;
     }
+    const bool scene_role = role == MaterialRole::Engine2D || role == MaterialRole::Engine3D;
+    MaterialShaderOutput shader_output =
+        scene_role ? MaterialShaderOutput::SdrAndLinearHdr : MaterialShaderOutput::Sdr;
+    if (const auto* it = json_access::member(item, "shaderOutput")) {
+        const auto decoded = decoder.enumeration<MaterialShaderOutput>(
+            *it, pointer_child(pointer, "shaderOutput"),
+            {{"sdr", MaterialShaderOutput::Sdr},
+             {"sdr-and-linear-hdr", MaterialShaderOutput::SdrAndLinearHdr}});
+        if (!decoded || !scene_role) {
+            decoder.error(k_code_type, "Invalid Material shaderOutput capability.",
+                          pointer_child(pointer, "shaderOutput"));
+            return std::nullopt;
+        }
+        shader_output = *decoded;
+    }
     return id && role && parameters
                ? std::optional<MaterialInterfaceResource>(MaterialInterfaceResource{
                      std::move(*id), *role, std::move(*parameters), std::move(textures),
-                     std::move(channels), requires_vrm})
+                     std::move(channels), requires_vrm, shader_output})
                : std::nullopt;
 }
 

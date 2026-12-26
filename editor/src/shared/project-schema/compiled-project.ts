@@ -199,10 +199,18 @@ const compiledMaterialInterfaceSchema = strict({
   parameters: z.array(compiledMaterialParameterSchema),
   textureAssets: z.array(assetReferenceSchema).optional(),
   requiresModelVrm: z.literal(true).optional(),
+  shaderOutput: z.enum(['sdr', 'sdr-and-linear-hdr']).optional(),
   modelTextureChannels: z
     .array(z.enum(['baseColor', 'metallicRoughness', 'normal', 'occlusion', 'emissive']))
     .max(5)
     .optional(),
+}).superRefine((value, context) => {
+  if (value.shaderOutput !== undefined && value.role !== 'engine-2d' && value.role !== 'engine-3d')
+    context.addIssue({
+      code: 'custom',
+      path: ['shaderOutput'],
+      message: 'shaderOutput requires the engine-2d or engine-3d role.',
+    });
 });
 const materialApplicationParameterSourceSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('literal'), value: compiledMaterialParameterValueSchema }),

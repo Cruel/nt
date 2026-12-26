@@ -177,7 +177,13 @@ Json resource_contract(const Json& compiled)
         else
             result["layouts"].push_back(item.at("id"));
     }
-    result["materialInterfaces"] = resources.at("materialInterfaces");
+    Json save_material_interfaces = Json::array();
+    for (const auto& item : resources.at("materialInterfaces").array_range()) {
+        Json stripped = item;
+        stripped.erase("shaderOutput");
+        save_material_interfaces.push_back(std::move(stripped));
+    }
+    result["materialInterfaces"] = std::move(save_material_interfaces);
     result["scripts"] = resources.at("scripts");
     return result;
 }

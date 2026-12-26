@@ -210,8 +210,14 @@ struct WorldMaterialPipeline {
 [[nodiscard]] Engine3DMaterialInputs
 pack_world_material_inputs(const WorldMeshBatch& batch, const WorldMeshCommand& command) noexcept;
 
+enum class MaterialOutputPipeline : std::uint8_t {
+    Sdr = 0,
+    LinearHdr = 1,
+};
+
 struct BgfxMaterialBindInputs {
     ShaderRole role = ShaderRole::Engine2D;
+    MaterialOutputPipeline output_pipeline = MaterialOutputPipeline::Sdr;
     const QuadCommand* quad_command = nullptr;
     std::span<const MaterialUniformOverride> occurrence_uniform_overrides{};
     std::span<const MaterialTextureOverride> occurrence_texture_overrides{};

@@ -35,6 +35,42 @@ void main()
 
 When authoring custom shaders, perform color/effect math in the representation appropriate to the inputs, then ensure the final output satisfies the role's premultiplied contract. Using the helper for straight-alpha final colors is the preferred authoring pattern and avoids dark/bright edge artifacts caused by feeding straight RGB into premultiplied blending.
 
+## Dual-mode SDR and linear HDR scene fragments
+
+Custom `engine-2d` and `engine-3d` fragment shaders default to SDR-only (`shaderOutput: sdr`).
+A custom scene Material can opt into both SDR and linear HDR Stage Outputs with an inherited
+`shaderOutput: sdr-and-linear-hdr` while keeping one compiled program per Material per target
+variant. Replacing a fragment recertifies the new source against the effective `shaderOutput`.
+Non-scene roles, including `postprocess`, remain SDR-only.
+
+The renderer supplies `uniform vec4 u_outputPipeline;` to `engine-2d` and `engine-3d` fragment
+stages:
+
+- `u_outputPipeline.x` is `0.0` for SDR output and `1.0` for linear HDR output.
+- `u_outputPipeline.yzw` are reserved at `0.0`.
+- `u_outputPipeline` is renderer-owned, excluded from editable parameters and orphan diagnostics,
+  and rejects authored or runtime overrides.
+
+For `shaderOutput: sdr-and-linear-hdr`, the shader compiler certifies **each compiled fragment
+variant independently** (before merging reflection across stages or variants) and requires a live,
+non-array fragment `vec4 u_outputPipeline`. Missing, optimized-out, vertex-stage, array, or
+wrongly typed declarations fail certification and identify the affected target variant.
+
+`noveltea_shader.sc` provides shared transfer, alpha, and output helpers:
+
+- `noveltea_srgb_to_linear(vec3 srgb)` and `noveltea_linear_to_srgb(vec3 linear_rgb)`
+- `noveltea_output_is_linear_hdr(vec4 output_pipeline)`
+- `noveltea_output_from_linear(vec4 straight_linear_rgba, vec4 output_pipeline)`
+- `noveltea_output_from_srgb(vec4 straight_srgb_rgba, vec4 output_pipeline)`
+
+Certification checks only the shader interface (`vec4 u_outputPipeline` reflection and role
+contract). The shader author remains responsible for correct color-space conversions, blending
+assumptions, and linear-light arithmetic in both SDR and linear HDR modes.
+
+Custom `engine-2d` fragments continue to have sampler stages 1–12 available (including stage 12),
+while stage 0 (`s_texColor`) and stages 13–15 (`s_videoAlpha`, `s_visualMask`, `s_deformWeights`)
+remain renderer-owned.
+
 ## Interface ownership
 
 The shader compiler's reflected interface is the structural source of truth for custom-source programs. Reflection reports uniforms and sampled images from compiled stage output, including normalized sampler stage/register metadata. Runtime shader metadata is generated from that reflected interface rather than from an authored Shader declaration.

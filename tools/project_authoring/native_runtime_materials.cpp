@@ -32,6 +32,10 @@ std::string ordered_request(const Json& effective)
         request[field] = json_access::to_ordered(source.at(field));
     request["interfaceContract"] = json_access::to_ordered(effective.at("interfaceContract"));
     request["interfaceFingerprint"] = json_access::to_ordered(effective.at("interfaceFingerprint"));
+    if (json_access::value_or(effective, "customFragment", false) &&
+        json_access::value_or(effective, "shaderOutput", std::string_view{}) ==
+            "sdr-and-linear-hdr")
+        request["shaderOutput"] = "sdr-and-linear-hdr";
     std::string bytes;
     if (!json_access::dump_strict(request, bytes))
         throw std::runtime_error("Invalid native runtime shader request.");
@@ -198,6 +202,12 @@ Json runtime_material(const Json& project, const Json& effective, const Json& sh
                                   {"shader", shader_id},
                                   {"uniforms", uniforms},
                                   {"textures", textures}});
+    if (effective.at("role") == "engine-2d" || effective.at("role") == "engine-3d")
+        material["shaderOutput"] =
+            json_access::value_or(effective, "shaderOutput",
+                                  json_access::value_or(effective, "customFragment", false)
+                                      ? std::string("sdr")
+                                      : std::string("sdr-and-linear-hdr"));
     if (effective.at("role") == "engine-3d")
         for (const auto* field : {"alphaMode", "alphaCutoff", "doubleSided"})
             material[field] = effective.at(field);

@@ -1074,6 +1074,21 @@ void parse_shader_definition(std::string_view id, const jsoncons::json& shader_j
                         "Engine3D renderer uniform cannot be declared as an author input");
         }
     }
+    if (contains_role(shader, ShaderRole::Engine2D)) {
+        if (const auto* role = material_role_contract("engine-2d")) {
+            for (const auto& uniform : shader.uniforms)
+                if (std::ranges::any_of(
+                        role->renderer_uniforms,
+                        [&](const auto& entry) { return entry.name == uniform.name; }) ||
+                    std::ranges::any_of(role->predefined_uniforms, [&](const auto& entry) {
+                        return entry.name == uniform.name;
+                    }))
+                    add_diagnostic(
+                        diagnostics, MaterialDiagnosticCode::InvalidUniformDeclaration,
+                        shader_path + "/uniforms/" + uniform.name,
+                        "Engine2D renderer uniform cannot be declared as an author input");
+        }
+    }
 
     project.shaders.push_back(std::move(shader));
 }
@@ -1468,6 +1483,40 @@ void parse_material_definition(std::string_view id, const jsoncons::json& materi
         } else {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType, path,
                            "doubleSided must be a boolean");
+        }
+    }
+
+    const bool scene_role =
+        material.role == ShaderRole::Engine2D || material.role == ShaderRole::Engine3D;
+    const auto uses_builtin_fragment = [](const ShaderDefinition* def) {
+        if (!def)
+            return false;
+        const auto stage = std::ranges::find_if(def->stages, [](const ShaderStageDefinition& item) {
+            return item.stage == ShaderStage::Fragment;
+        });
+        if (stage == def->stages.end() || !stage->source.empty() || stage->compiled.empty())
+            return false;
+        return std::ranges::all_of(stage->compiled, [](const ShaderCompiledBinaryRef& ref) {
+            return ref.path.starts_with("system:/");
+        });
+    };
+    material.shader_output = (scene_role && uses_builtin_fragment(shader))
+                                 ? MaterialShaderOutput::SdrAndLinearHdr
+                                 : MaterialShaderOutput::Sdr;
+    if (const auto* it = core::json_access::member(material_json, "shaderOutput")) {
+        const auto path = field_path(base_path, "shaderOutput");
+        if (!scene_role) {
+            add_diagnostic(diagnostics, MaterialDiagnosticCode::IncompatibleShaderRole, path,
+                           "shaderOutput requires the Engine2D or Engine3D role");
+        } else {
+            const auto mode = core::json_access::get<std::string_view>(*it);
+            if (mode == "sdr")
+                material.shader_output = MaterialShaderOutput::Sdr;
+            else if (mode == "sdr-and-linear-hdr")
+                material.shader_output = MaterialShaderOutput::SdrAndLinearHdr;
+            else
+                add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidFieldType, path,
+                               "shaderOutput must be sdr or sdr-and-linear-hdr");
         }
     }
 

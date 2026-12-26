@@ -1166,7 +1166,10 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
         if (preset->at("id") == "engine-3d-mtoon")
             interface["requiresModelVrm"] = true;
         auto shader_sources = preset->at("shader");
-        for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+        std::optional<std::string> authored_shader_output;
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+            if ((*it)->contains("shaderOutput") && (*it)->at("shaderOutput").is_string())
+                authored_shader_output = (*it)->at("shaderOutput").as<std::string>();
             for (const auto& [name, source] : object(**it, "shader").object_range()) {
                 const char* field = name == "vertex"     ? "vertexSource"
                                     : name == "fragment" ? "fragmentSource"
@@ -1174,6 +1177,12 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
                 const auto path = source.at("path").as<std::string>();
                 shader_sources[field] = source.at("kind") == "project" ? "project:/" + path : path;
             }
+        }
+        const bool custom_fragment =
+            shader_sources.at("fragmentSource") != preset->at("shader").at("fragmentSource");
+        if ((preset->at("role") == "engine-2d" || preset->at("role") == "engine-3d") &&
+            custom_fragment)
+            interface["shaderOutput"] = authored_shader_output.value_or("sdr");
         // A custom program's channel list is supplied by compiler reflection;
         // preset capabilities cannot prove which optional samplers it declares.
         if (preset->at("role") == "engine-3d" && shader_sources == preset->at("shader")) {
