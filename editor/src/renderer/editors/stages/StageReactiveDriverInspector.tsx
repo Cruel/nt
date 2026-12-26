@@ -405,42 +405,40 @@ export function StageReactiveDriverInspector({
                   ),
                 )}
               </div>
-              {typeof driver.amplitude === 'number' ? (
-                number(
-                  index,
-                  t('reactiveDrivers.amplitude'),
-                  ['amplitude'],
-                  driver.amplitude,
-                  (amplitude) => update(index, { ...driver, amplitude } as SpeechDriver),
-                )
-              ) : (
-                (() => {
-                  const vectorAmplitude = driver.amplitude;
-                  return (
-                    <div
-                      className={
-                        vectorAmplitude.length === 2
-                          ? 'grid grid-cols-2 gap-1'
-                          : 'grid grid-cols-3 gap-1'
-                      }
-                    >
-                      {vectorAmplitude.map((value, axis) =>
-                        number(
-                          index,
-                          t('reactiveDrivers.axisAmplitude', { axis: ['X', 'Y', 'Z'][axis] }),
-                          ['amplitude', String(axis)],
-                          value,
-                          (next) => {
-                            const amplitude = [...vectorAmplitude];
-                            amplitude[axis] = next;
-                            return update(index, { ...driver, amplitude } as SpeechDriver);
-                          },
-                        ),
-                      )}
-                    </div>
-                  );
-                })()
-              )}
+              {typeof driver.amplitude === 'number'
+                ? number(
+                    index,
+                    t('reactiveDrivers.amplitude'),
+                    ['amplitude'],
+                    driver.amplitude,
+                    (amplitude) => update(index, { ...driver, amplitude } as SpeechDriver),
+                  )
+                : (() => {
+                    const vectorAmplitude = driver.amplitude;
+                    return (
+                      <div
+                        className={
+                          vectorAmplitude.length === 2
+                            ? 'grid grid-cols-2 gap-1'
+                            : 'grid grid-cols-3 gap-1'
+                        }
+                      >
+                        {vectorAmplitude.map((value, axis) =>
+                          number(
+                            index,
+                            t('reactiveDrivers.axisAmplitude', { axis: ['X', 'Y', 'Z'][axis] }),
+                            ['amplitude', String(axis)],
+                            value,
+                            (next) => {
+                              const amplitude = [...vectorAmplitude];
+                              amplitude[axis] = next;
+                              return update(index, { ...driver, amplitude } as SpeechDriver);
+                            },
+                          ),
+                        )}
+                      </div>
+                    );
+                  })()}
             </>
           )}
         </div>

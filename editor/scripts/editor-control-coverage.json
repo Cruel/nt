@@ -752,7 +752,7 @@
       "onPointerMove": 1,
       "onPointerUp": 1,
       "onSelect": 2,
-      "onValue": 28,
+      "onValue": 30,
       "onViewChange": 1
     },
     "stages/StageAddNodeMenu.tsx": {
@@ -781,6 +781,7 @@
       "onAuditionLayers": 1,
       "onChange": 4,
       "onChangeAxis": 1,
+      "onChangeInspection": 1,
       "onChangeOrientation": 1,
       "onChangeSnap": 1,
       "onClick": 11,
@@ -791,9 +792,9 @@
       "onCreateAnimationFromVideo": 2,
       "onEditRegions": 1,
       "onError": 10,
+      "onFocusRegions": 1,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
-      "onFocusRegions": 1,
       "onFrame": 1,
       "onFrameNode": 1,
       "onLayoutChanged": 2,
@@ -806,6 +807,7 @@
       "onRegion": 1,
       "onRemove": 16,
       "onRenamed": 1,
+      "onResetInspection": 1,
       "onResetView": 1,
       "onResize": 3,
       "onScrubStart": 1,
@@ -891,8 +893,8 @@
       "onClick": 3
     },
     "stages/StageViewportToolbar.tsx": {
-      "onChange": 2,
-      "onClick": 9,
+      "onChange": 3,
+      "onClick": 12,
       "onCommit": 1
     },
     "StateShapeFields.tsx": {

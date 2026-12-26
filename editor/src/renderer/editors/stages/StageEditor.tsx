@@ -853,7 +853,9 @@ export function StageEditor({
     const configuredSelection = layersRef.current.find(
       (layer) => layer.key === selectedKeysRef.current.at(-1),
     );
-    const selectionPath = configuredSelection ? (JSON.parse(configuredSelection.key) as string[]) : [];
+    const selectionPath = configuredSelection
+      ? (JSON.parse(configuredSelection.key) as string[])
+      : [];
     const requestSeq = ++inspectionSeqRef.current;
     void lease
       .send((controller) =>

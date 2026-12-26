@@ -3885,7 +3885,9 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
   }
   switch (value.type) {
     case 'stage-viewport-inspection':
-      return typeof value.requestId === 'string' && isStageViewportInspectionSnapshot(value.snapshot);
+      return (
+        typeof value.requestId === 'string' && isStageViewportInspectionSnapshot(value.snapshot)
+      );
     case 'stage-camera-preview-preferences':
       return (
         typeof value.configurationId === 'string' &&

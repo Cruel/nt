@@ -327,7 +327,9 @@ describe('Stage editor viewport command boundary', () => {
     expect(inspectButton).toHaveAttribute('aria-pressed', 'true');
 
     fireEvent.click(screen.getByRole('radio', { name: 'Deformation weights' }));
-    expect(screen.getByRole('radiogroup', { name: 'Deformation weight channel' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('radiogroup', { name: 'Deformation weight channel' }),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: 'G' }));
 
     fireEvent.click(screen.getByLabelText('Neutral grid wireframe'));

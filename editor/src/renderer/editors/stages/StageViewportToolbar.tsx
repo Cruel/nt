@@ -423,18 +423,11 @@ export function StageViewportToolbar({
                   <Layers className="size-3.5" />
                   <span>Inspect</span>
                   {isStageViewportInspectionActive(inspection) && (
-                    <span
-                      aria-hidden="true"
-                      className="size-1.5 rounded-full bg-amber-500"
-                    />
+                    <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-500" />
                   )}
                   <ChevronDown className="size-3" />
                 </PopoverTrigger>
-                <PopoverContent
-                  side="bottom"
-                  align="start"
-                  className="w-80 space-y-3 p-3 text-xs"
-                >
+                <PopoverContent side="bottom" align="start" className="w-80 space-y-3 p-3 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="font-medium text-foreground">Viewport Inspection</span>
                     {isStageViewportInspectionActive(inspection) && onResetInspection && (
@@ -463,9 +456,7 @@ export function StageViewportToolbar({
                           type="button"
                           role="radio"
                           aria-checked={inspection.mode === entry.value}
-                          onClick={() =>
-                            onChangeInspection({ ...inspection, mode: entry.value })
-                          }
+                          onClick={() => onChangeInspection({ ...inspection, mode: entry.value })}
                           className={`rounded border px-2 py-1 text-left text-[11px] transition-colors ${
                             inspection.mode === entry.value
                               ? 'border-accent bg-accent text-accent-foreground'
@@ -557,8 +548,7 @@ export function StageViewportToolbar({
                         </dd>
                         <dt className="text-muted-foreground">Producers</dt>
                         <dd className="text-right font-mono">
-                          {inspectionSnapshot.producerUsed} /{' '}
-                          {inspectionSnapshot.producerCapacity}
+                          {inspectionSnapshot.producerUsed} / {inspectionSnapshot.producerCapacity}
                         </dd>
                         <dt className="text-muted-foreground">Producer views</dt>
                         <dd className="text-right font-mono">
@@ -572,8 +562,7 @@ export function StageViewportToolbar({
                         <dt className="text-muted-foreground">Flattened / Blurred</dt>
                         <dd className="text-right font-mono">
                           {inspectionSnapshot.flattenedGroups} (d
-                          {inspectionSnapshot.maxFlattenDepth}) /{' '}
-                          {inspectionSnapshot.blurredGroups}
+                          {inspectionSnapshot.maxFlattenDepth}) / {inspectionSnapshot.blurredGroups}
                         </dd>
                         {inspectionSnapshot.hasGrid && (
                           <>
