@@ -144,8 +144,8 @@ jsoncons::json scene_prediction_test_document()
                            jsoncons::json program = jsoncons::json::array()) {
         return jsoncons::json(jsoncons::json::object(
             {{"point", std::move(prediction_point)},
-             {"dependencyGroups",
-              asset ? jsoncons::json::array({group(*asset)}) : jsoncons::json::array()},
+             {"dependencyGroups", asset ? jsoncons::json::array({jsoncons::json(group(*asset))})
+                                        : jsoncons::json::array()},
              {"conditionFalseSuccessor", nullptr},
              {"control", std::move(control)},
              {"frontier", frontier},
@@ -1820,12 +1820,13 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
     constexpr std::string_view frame_a =
         "project:/assets/.prepared-media/"
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/opaque.webm";
-    REQUIRE(find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
-        return request.path == frame_a && request.video_sample &&
-               request.video_sample->time_ms == 25.0;
-    }));
-    CHECK_FALSE(
-        find_request<assets::TextureAssetRequest>(collected.requests, [](const auto& request) {
+    REQUIRE(find_request<assets::TextureAssetRequest>(
+        collected.requests, [frame_a](const auto& request) {
+            return request.path == frame_a && request.video_sample &&
+                   request.video_sample->time_ms == 25.0;
+        }));
+    CHECK_FALSE(find_request<assets::TextureAssetRequest>(
+        collected.requests, [frame_a](const auto& request) {
             return request.path == frame_a && request.video_sample &&
                    request.video_sample->time_ms == 100.0;
         }));
@@ -1859,7 +1860,7 @@ TEST_CASE("opaque video Animation uses prepared frames through mandatory world r
           draw.animation_frames[0].texture.handle);
     REQUIRE(world.frame()->sprites.begin()->second.resource.video_stream);
     const auto video_decode_count = [&] {
-        return std::ranges::count_if(fixture.textures.requests, [](const auto& request) {
+        return std::ranges::count_if(fixture.textures.requests, [frame_a](const auto& request) {
             return request.path == frame_a && request.video_sample.has_value();
         });
     };
@@ -3421,7 +3422,7 @@ TEST_CASE("resident Room actions are excluded prospectively and admitted only af
     document["flowPrediction"]["slices"].push_back(jsoncons::json::object(
         {{"conditionFalseSuccessor", nullptr},
          {"control", jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
-         {"dependencyGroups", jsoncons::json::array({dependency_group})},
+         {"dependencyGroups", jsoncons::json::array({jsoncons::json(dependency_group)})},
          {"frontier", "normal"},
          {"point",
           jsoncons::json::object(
@@ -4124,7 +4125,7 @@ TEST_CASE(
     document["flowPrediction"]["slices"].push_back(jsoncons::json::object(
         {{"conditionFalseSuccessor", nullptr},
          {"control", jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
-         {"dependencyGroups", jsoncons::json::array({dependency_group})},
+         {"dependencyGroups", jsoncons::json::array({jsoncons::json(dependency_group)})},
          {"frontier", "normal"},
          {"point",
           jsoncons::json::object(
@@ -5052,7 +5053,7 @@ TEST_CASE("semantic Room hints compose Current Room lifecycle and entry-path hin
             noveltea::core::json_access::value_or(point["room"], "id", std::string("")) == "hall" &&
             noveltea::core::json_access::value_or(point, "stage", std::string("")) ==
                 "before-leave") {
-            slice["dependencyGroups"] = jsoncons::json::array({source_group});
+            slice["dependencyGroups"] = jsoncons::json::array({jsoncons::json(source_group)});
         }
     }
     REQUIRE(opening_entry);
@@ -5842,7 +5843,7 @@ TEST_CASE(
         document["flowPrediction"]["slices"].push_back(jsoncons::json::object(
             {{"point",
               jsoncons::json::object({{"kind", "scene-entry"}, {"scene", scene_ref(scene_id)}})},
-             {"dependencyGroups", jsoncons::json::array({group})},
+             {"dependencyGroups", jsoncons::json::array({jsoncons::json(group)})},
              {"conditionFalseSuccessor", nullptr},
              {"control", jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
              {"frontier", "normal"},
@@ -6196,7 +6197,7 @@ TEST_CASE("active Scene choice prediction resumes after an awaited effect fronti
     auto document = scene_prediction_test_document();
     auto& option = document["flowPrediction"]["slices"][20]["control"]["options"][0];
     option["programs"] = jsoncons::json::array(
-        {jsoncons::json::array({jsoncons::json::object({{"kind", "opaque"}})})});
+        {jsoncons::json(jsoncons::json::array({jsoncons::json::object({{"kind", "opaque"}})}))});
     auto package = package_from_document(std::move(document), "scene-choice-wait-prediction.json");
     runtime::FlowPredictor predictor(package.project());
 
@@ -6481,12 +6482,12 @@ TEST_CASE("active Interaction bindings project slot-targeted mutations into late
                 "scene-entry" &&
             noveltea::core::json_access::value_or(point["scene"], "id", std::string("")) ==
                 "opening")
-            slice["dependencyGroups"] = jsoncons::json::array({scene_group});
+            slice["dependencyGroups"] = jsoncons::json::array({jsoncons::json(scene_group)});
         else if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
                      "dialogue-entry" &&
                  noveltea::core::json_access::value_or(point["dialogue"], "id", std::string("")) ==
                      "intro")
-            slice["dependencyGroups"] = jsoncons::json::array({dialogue_group});
+            slice["dependencyGroups"] = jsoncons::json::array({jsoncons::json(dialogue_group)});
         else if (noveltea::core::json_access::value_or(point, "kind", std::string("")) ==
                      "verb-default" &&
                  noveltea::core::json_access::value_or(point["verb"], "id", std::string("")) ==
@@ -6681,7 +6682,7 @@ TEST_CASE("Flow prediction bounds pathological acyclic expansion before planner 
                        {"stepId", "bounded-" + std::to_string(index)}}));
         slices.push_back(jsoncons::json::object(
             {{"point", std::move(point)},
-             {"dependencyGroups", jsoncons::json::array({0})},
+             {"dependencyGroups", jsoncons::json::array({jsoncons::json(0)})},
              {"conditionFalseSuccessor", nullptr},
              {"control", jsoncons::json::object(
                              {{"kind", "sequential"},
@@ -6692,9 +6693,9 @@ TEST_CASE("Flow prediction bounds pathological acyclic expansion before planner 
     }
     document["flowPrediction"] = jsoncons::json::object({
         {"dependencyGroups",
-         jsoncons::json::array({jsoncons::json::array({jsoncons::json::object(
+         jsoncons::json::array({jsoncons::json(jsoncons::json::array({jsoncons::json::object(
              {{"kind", "asset"},
-              {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})}})})})},
+              {"asset", jsoncons::json::object({{"kind", "asset"}, {"id", "image-main"}})}})}))})},
         {"slices", std::move(slices)},
     });
 
@@ -7211,7 +7212,7 @@ TEST_CASE("mandatory gate expands Flow prediction in Warm-budget-aware waves",
                            {"stepId", "wave-" + std::to_string(index)}}));
             prediction["slices"].push_back(jsoncons::json::object(
                 {{"point", std::move(point)},
-                 {"dependencyGroups", jsoncons::json::array({first_group + index})},
+                 {"dependencyGroups", jsoncons::json::array({jsoncons::json(first_group + index)})},
                  {"conditionFalseSuccessor", nullptr},
                  {"control", jsoncons::json::object(
                                  {{"kind", "sequential"},
@@ -7353,7 +7354,7 @@ TEST_CASE("mandatory gate deepens ordinary Room exits through Warm-budget-aware 
                       {{"kind", "room-lifecycle"},
                        {"room", jsoncons::json::object({{"kind", "room"}, {"id", room_id}})},
                        {"stage", "presentation"}})},
-                 {"dependencyGroups", jsoncons::json::array({group})},
+                 {"dependencyGroups", jsoncons::json::array({jsoncons::json(group)})},
                  {"conditionFalseSuccessor", nullptr},
                  {"control",
                   jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
@@ -7514,7 +7515,7 @@ TEST_CASE("rapid Room actions rank against multi-hop presentation on execution d
               jsoncons::json::object({{"kind", "asset"}, {"id", std::move(asset_id)}})}})}));
         prediction["slices"].push_back(jsoncons::json::object(
             {{"point", std::move(point)},
-             {"dependencyGroups", jsoncons::json::array({group})},
+             {"dependencyGroups", jsoncons::json::array({jsoncons::json(group)})},
              {"conditionFalseSuccessor", nullptr},
              {"control", jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
              {"frontier", "normal"},
@@ -7670,10 +7671,10 @@ TEST_CASE("prediction waves give uncertain sibling branches equal path-depth opp
     auto document = read_compiled_project_golden("scene-program");
     auto& prediction = document["flowPrediction"];
     prediction["dependencyGroups"] =
-        jsoncons::json::array({jsoncons::json::array({jsoncons::json::object(
+        jsoncons::json::array({jsoncons::json(jsoncons::json::array({jsoncons::json::object(
             {{"kind", "asset"},
              {"asset",
-              jsoncons::json::object({{"kind", "asset"}, {"id", "image-arrival-dialogue"}})}})})});
+              jsoncons::json::object({{"kind", "asset"}, {"id", "image-arrival-dialogue"}})}})}))});
     prediction["supplementalHints"] = jsoncons::json::array();
 
     jsoncons::json slices = jsoncons::json::array();
@@ -7722,7 +7723,7 @@ TEST_CASE("prediction waves give uncertain sibling branches equal path-depth opp
                        {{"kind", "scene-step"},
                         {"scene", jsoncons::json::object({{"kind", "scene"}, {"id", "opening"}})},
                         {"stepId", "fair-sibling"}})},
-         {"dependencyGroups", jsoncons::json::array({0})},
+         {"dependencyGroups", jsoncons::json::array({jsoncons::json(0)})},
          {"conditionFalseSuccessor", nullptr},
          {"control", jsoncons::json::object({{"kind", "sequential"}, {"successor", nullptr}})},
          {"frontier", "normal"},
