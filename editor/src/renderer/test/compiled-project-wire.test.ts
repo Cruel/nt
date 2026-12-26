@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { invokeNativeCompiler, nativeSaveContract, nativeIt } from './native-compiler-fixture';
+import {
+  compileNativeFixture,
+  invokeNativeCompiler,
+  nativeSaveContract,
+  nativeIt,
+} from './native-compiler-fixture';
+import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
+import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
+import { defaultStageData } from '../../shared/project-schema/authoring-spatial';
+import { stageRecordSchema } from '../../shared/project-schema/authoring-records';
+import {
+  decodeSparseRecordYaml,
+  encodeSparseRecordYaml,
+} from '../../shared/project-workspace/sparse-record-yaml-source';
 import minimalGolden from './fixtures/compiled-project-golden/minimal.json';
 import sceneGolden from './fixtures/compiled-project-golden/scene-program.json';
 import dialogueGolden from './fixtures/compiled-project-golden/dialogue-program.json';
@@ -30,6 +44,124 @@ it('round-trips sparse Canvas tone mapping and rejects non-neutral curves', () =
     });
     expect(invalid.error?.issues[0]?.path).toEqual(['stages', 0, 'toneMapping']);
   }
+});
+
+const outputPass = (red: number) => ({
+  material: { kind: 'material', id: 'tint' },
+  parameters: [
+    {
+      name: 'u_tint',
+      type: 'color',
+      source: { kind: 'literal', value: { type: 'color', value: { r: red, g: 1, b: 1, a: 1 } } },
+    },
+  ],
+  textures: [],
+});
+const outputWire = (postprocess: unknown) => {
+  const canvas = minimalGolden.stages[0]!;
+  return {
+    ...minimalGolden,
+    stages: [
+      {
+        ...canvas,
+        outputs: [
+          {
+            camera: canvas.outputs[0]!.camera,
+            target: { kind: 'viewport' },
+            postprocess,
+          },
+        ],
+      },
+    ],
+  };
+};
+
+it('round-trips ordered sparse Stage output passes and rejects malformed passes', () => {
+  const chain = [outputPass(0.25), { ...outputPass(0.75), parameters: [] }, outputPass(0.5)];
+  const wire = parseCompiledProjectWire(outputWire(chain));
+  const roundTrip = JSON.parse(serializeCompiledProjectWire(wire));
+  expect(roundTrip.stages[0].outputs[0].postprocess).toEqual(chain);
+  for (const invalid of [
+    [...chain, ...chain],
+    [{ ...chain[0], id: 'durable-pass' }],
+    [
+      {
+        ...chain[0],
+        parameters: [
+          { name: 'u_tint', type: 'float', source: { kind: 'property', property: 'heat' } },
+        ],
+      },
+    ],
+  ])
+    expect(compiledProjectWireSchema.safeParse(outputWire(invalid)).success).toBe(false);
+});
+
+nativeIt(
+  'lowers repeated inherited Materials on Canvas and World outputs from sparse Stage YAML',
+  () => {
+    const project = createAuthoringProject();
+    project.rooms.hall = { id: 'hall', label: 'Hall', data: defaultRoomData('Hall') };
+    project.entrypoint = { kind: 'room', id: 'hall' };
+    const base = defaultMaterialData('Base Tint', 'postprocess-tint');
+    project.materials.base = { id: 'base', label: 'Base Tint', data: base };
+    const material = { $ref: { collection: 'materials' as const, id: 'tint' } };
+    project.materials.tint = {
+      id: 'tint',
+      label: 'Tint',
+      data: {
+        ...base,
+        base: { kind: 'material', material: { $ref: { collection: 'materials', id: 'base' } } },
+      },
+    };
+    for (const space of ['canvas-2d', 'world-3d'] as const) {
+      const data = defaultStageData(space);
+      const viewport = data.outputs![0]!;
+      data.outputs = [
+        { ...viewport, postprocess: [{ material, parameters: {}, textures: {} }] },
+        {
+          ...viewport,
+          target: { kind: 'surface', surface: 'feed' },
+          postprocess: [
+            {
+              material,
+              parameters: {
+                u_tint: {
+                  type: 'color',
+                  source: {
+                    kind: 'literal',
+                    value: { r: 0.25, g: 1, b: 1, a: 1 },
+                  },
+                },
+              },
+              textures: {},
+            },
+            { material, parameters: {}, textures: {} },
+          ],
+        },
+      ];
+      const stage = { id: space, label: space, data };
+      const source = encodeSparseRecordYaml('stages', stage);
+      project.stages[space] = stageRecordSchema.parse(decodeSparseRecordYaml('stages', source));
+    }
+    const wire = compileNativeFixture(project);
+    const stages = wire.stages!.filter((candidate) => candidate.id in project.stages);
+    expect(stages).toHaveLength(2);
+    for (const stage of stages) {
+      expect(stage.outputs?.map((output) => output.postprocess)).toEqual([
+        [{ ...outputPass(1), parameters: [] }],
+        [outputPass(0.25), { ...outputPass(1), parameters: [] }],
+      ]);
+    }
+  },
+);
+
+nativeIt('hashes output pass order and literal changes and omits the empty chain', () => {
+  const hash = (chain: unknown) => nativeSaveContract(parseCompiledProjectWire(outputWire(chain)));
+  expect(hash([])).toBe(hash(undefined));
+  const first = outputPass(0.25);
+  const second = outputPass(0.75);
+  expect(hash([first, second])).not.toBe(hash([second, first]));
+  expect(hash([first, second])).not.toBe(hash([first, outputPass(0.5)]));
 });
 
 nativeIt('preserves the pre-Controller Save Contract with Canvas tone mapping', () => {

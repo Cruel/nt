@@ -1496,7 +1496,8 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                                         passes.push_back(output.world->pass);
                                         continue;
                                     }
-                                    if (!output.surface && output.groups.empty())
+                                    if (!output.surface && !output.filtered_canvas_viewport &&
+                                        output.groups.empty())
                                         continue;
                                     auto composed = compose_canvas_groups(output);
                                     for (auto& pass : composed.passes)
@@ -4844,7 +4845,7 @@ Engine::Impl::admit_focused_stage(const RealizedStageFrame& frame, bool candidat
     for (const auto& output : presented.outputs) {
         if (output.world)
             passes.push_back(output.world->pass);
-        else if (output.surface || !output.groups.empty()) {
+        else if (output.surface || output.filtered_canvas_viewport || !output.groups.empty()) {
             auto composed = compose_canvas_groups(output);
             for (auto& pass : composed.passes)
                 passes.push_back(std::move(pass));
@@ -4911,7 +4912,8 @@ void Engine::Impl::resize_stage_presentation()
             for (const auto& output : sampled.value()) {
                 if (output.world)
                     passes.push_back(output.world->pass);
-                else if (output.surface || !output.groups.empty()) {
+                else if (output.surface || output.filtered_canvas_viewport ||
+                         !output.groups.empty()) {
                     auto composed = compose_canvas_groups(output);
                     for (auto& pass : composed.passes)
                         passes.push_back(std::move(pass));

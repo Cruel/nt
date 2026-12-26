@@ -987,6 +987,39 @@ Result<LoadedCompiledPackage, Diagnostics> assemble_compiled_package(
                                "Gameplay references missing material '" + material + "'.",
                                "/materials");
     }
+    if (const auto* spatial = project.spatial())
+        for (const auto& [id, stage] : spatial->stages)
+            for (const auto& output : stage.outputs)
+                for (const auto& pass : output.postprocess) {
+                    const auto* material =
+                        shader_materials ? find_material(*shader_materials,
+                                                         noveltea::MaterialId(pass.material.text()))
+                                         : nullptr;
+                    if (!material || material->role != ShaderRole::Postprocess) {
+                        add_assembly_error(
+                            diagnostics, "runtime_package.stage_postprocess_material",
+                            "Stage '" + id.text() + "' requires postprocess Material '" +
+                                pass.material.text() + "'.",
+                            "/materials");
+                        continue;
+                    }
+                    for (const auto& variant : manifest.shader_variants) {
+                        const auto resolved = resolve_material_shader_program(
+                            *shader_materials, material->id, variant);
+                        if (!resolved.program)
+                            continue;
+                        for (const auto& texture : pass.textures)
+                            if (std::ranges::none_of(resolved.program->samplers,
+                                                     [&](const auto& sampler) {
+                                                         return sampler.name == texture.name;
+                                                     }))
+                                add_assembly_error(
+                                    diagnostics, "runtime_package.stage_postprocess_sampler",
+                                    "Stage output postprocess names unknown sampler '" +
+                                        texture.name + "'.",
+                                    "/materials");
+                    }
+                }
     if (shader_materials) {
         for (const auto& material : hotspot_materials) {
             const auto found = registries.material_indexes.find(material);

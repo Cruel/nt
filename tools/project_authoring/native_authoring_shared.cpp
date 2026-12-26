@@ -1143,7 +1143,8 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
         for (const auto& [name, value] :
              object(preset->at("shader"), "standardUniforms").object_range())
             names.insert(name);
-        if (preset->at("role") == "active-text" || preset->at("role") == "engine-3d")
+        if (preset->at("role") == "active-text" || preset->at("role") == "engine-3d" ||
+            preset->at("role") == "postprocess")
             for (const auto& [name, value] : effective.object_range())
                 names.insert(name);
         if (const auto found = driven.find(id); found != driven.end())
@@ -3904,6 +3905,22 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
         }
         if (lowered.contains("signals") && lowered["signals"].empty())
             lowered.erase("signals");
+        if (lowered.contains("outputs")) {
+            for (auto& output : lowered["outputs"].array_range()) {
+                if (!output.contains("postprocess"))
+                    continue;
+                if (output["postprocess"].empty()) {
+                    output.erase("postprocess");
+                    continue;
+                }
+                for (auto& pass : output["postprocess"].array_range()) {
+                    const auto lowered_pass = material_application(pass);
+                    pass = Json::object({{"material", lowered_pass.at("material")},
+                                         {"parameters", array(lowered_pass, "materialParameters")},
+                                         {"textures", array(lowered_pass, "materialTextures")}});
+                }
+            }
+        }
         for (auto& node : lowered["nodes"].array_range()) {
             const auto path = source_path + "/nodes/@" + escape(string(node, "id"));
             node = lower_node(lower_node, std::move(node), path);

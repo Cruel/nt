@@ -188,7 +188,10 @@ always use `normal`.
 - Surfaces are RGBA8 with premultiplied alpha (4 B/px); HDR scratch and private intermediates use
   linear RGBA16F (8 B/px, single-sampled). World cameras add depth.
 - A surface must be produced in an earlier view than the one that samples it. Feedback, undeclared and
-  out-of-order reads are errors. Postprocess chains use a separate surface per step.
+  out-of-order reads are errors. Stage Output postprocess chains reserve one view per pass and
+  alternate between up to two private RGBA8 targets before the single output promotion. Empty chains
+  preserve the ordinary Canvas and World paths. A failed pass leaves the published output and its
+  matching input sample available under Stage continuity.
 - Stage producers draw to scratch, optionally through up to six on-demand private intermediates keyed
   by format, extent, depth and sample count, then copy the finished image to the public surface.
 - Reuse targets only when format, extent, depth and sample count match, without mid-frame aliasing.

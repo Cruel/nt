@@ -590,6 +590,16 @@ struct StructuredAssetDependencyIndex::Impl {
             {.request = typed, .cache_key = make_texture_cache_key(typed, source_generation)});
     }
 
+    void append_output_postprocess_textures(
+        DescriptorAccumulator& output,
+        std::span<const core::compiled::MaterialApplication> passes) const
+    {
+        for (const auto& pass : passes)
+            for (const auto& texture : pass.textures)
+                append_material_texture_realization(output, pass.material, texture.name,
+                                                    texture.source);
+    }
+
     void append_text_style_material(DescriptorAccumulator& output,
                                     const core::compiled::ResolvedTypography* style,
                                     core::Diagnostics& diagnostics) const
@@ -1008,11 +1018,14 @@ struct StructuredAssetDependencyIndex::Impl {
                 for (const auto& mount : slots->second) {
                     predicted.push_back(mount.stage);
                     const auto stage = project.spatial()->stages.find(mount.stage);
-                    if (stage != project.spatial()->stages.end())
+                    if (stage != project.spatial()->stages.end()) {
+                        for (const auto& camera_output : stage->second.outputs)
+                            append_output_postprocess_textures(output, camera_output.postprocess);
                         for (const auto& cast : stage->second.cast)
                             append_character(output, cast.character, cast.profile_id, cast.pose_id,
                                              cast.expression_id, cast.appearance_id,
                                              collection_diagnostics, "Stage cast");
+                    }
                 }
                 append_spatial_resources(output, graph->speculative_prefetch(predicted),
                                          collection_diagnostics);
@@ -1538,8 +1551,14 @@ MandatoryAssetDependencyClosure MandatoryAssetDependencyCollector::collect_spati
         impl.append_spatial_resources(output, graph->mounted_residency(candidate, predecessor),
                                       result.diagnostics);
     for (const auto* snapshot : {candidate, predecessor})
-        if (snapshot)
+        if (snapshot) {
             impl.append_stage_text_materials(output, *snapshot, result.diagnostics);
+            for (const auto& camera_output : snapshot->outputs) {
+                const auto* viewport = std::get_if<core::ViewportOutput>(&camera_output.target);
+                if (!viewport || viewport->visible)
+                    impl.append_output_postprocess_textures(output, camera_output.postprocess);
+            }
+        }
     result.requests = output.take();
     result.deferred_videos = output.take_deferred_videos();
     for (const auto* snapshot : {candidate, predecessor})
@@ -1713,6 +1732,12 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                 });
                 if (!realizes)
                     continue;
+                for (const auto& output : stage.outputs) {
+                    const auto* viewport = std::get_if<core::ViewportOutput>(&output.target);
+                    if (!viewport || viewport->visible)
+                        for (const auto& pass : output.postprocess)
+                            append_application(pass, authored);
+                }
                 std::map<core::StageOccurrenceId, bool> visible;
                 for (const auto& node : stage.nodes) {
                     const auto parent = node.parent ? visible.find(*node.parent) : visible.end();

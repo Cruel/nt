@@ -1226,6 +1226,9 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
     auto standard_inputs = inputs.standard_inputs;
     standard_inputs.premultiplied_textures =
         premultiplied_texture_stages(material, resolution.samplers);
+    if (inputs.role == ShaderRole::Postprocess && bgfx::isValid(inputs.postprocess_source))
+        standard_inputs.premultiplied_textures[0] = static_cast<float>(
+            static_cast<unsigned>(standard_inputs.premultiplied_textures[0]) | 1u);
     for (const auto& uniform : resolution.uniforms) {
         const MaterialUniformAssignment* assignment =
             find_uniform_assignment(material, uniform.name);
@@ -1612,6 +1615,22 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_material(
         return {};
     }
 
+    if (inputs.role == ShaderRole::Postprocess && bgfx::isValid(inputs.postprocess_source) &&
+        inputs.quad_command) {
+        for (const auto& texture : inputs.quad_command->material_texture_overrides) {
+            if (texture.name == "s_texColor" ||
+                std::ranges::none_of(resolved.program->samplers, [&](const auto& sampler) {
+                    return sampler.name == texture.name;
+                }))
+                return {};
+        }
+        for (const auto& parameter : inputs.quad_command->material_uniform_overrides) {
+            const auto declaration = std::ranges::find(resolved.program->uniforms, parameter.name,
+                                                       &ShaderUniformDeclaration::name);
+            if (declaration == resolved.program->uniforms.end() || declaration->binding)
+                return {};
+        }
+    }
     const assets::ShaderProgramAssetRequest program_request{.resolution = *resolved.program};
     const auto* program_lease =
         m_assets.leased_shader_program_on_owner(program_request, m_asset_lookup_scope);

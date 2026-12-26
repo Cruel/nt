@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import { Button } from '@/components/ui/button';
 import {
   defaultStageToneMapping,
@@ -12,6 +13,7 @@ import { StageOutputsPanel } from './inspector/StageOutputsPanel';
 import { commitStageSpringWind, commitStageToneMapping } from './spatial-record-editing';
 
 export function StageRootInspector({
+  project,
   stageId,
   label,
   data,
@@ -21,6 +23,7 @@ export function StageRootInspector({
   isComposition,
   onError,
 }: {
+  project?: AuthoringProject | null;
   stageId: string;
   label: string;
   data: StageData | CompositionData;
@@ -88,7 +91,13 @@ export function StageRootInspector({
       )}
 
       {!isComposition && data.kind === 'stage' && (
-        <StageOutputsPanel stageId={stageId} data={data} disabled={!edit} onError={onError} />
+        <StageOutputsPanel
+          project={project}
+          stageId={stageId}
+          data={data}
+          disabled={!edit}
+          onError={onError}
+        />
       )}
 
       {isStandaloneStage && (

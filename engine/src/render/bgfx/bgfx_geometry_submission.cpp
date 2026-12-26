@@ -2168,6 +2168,35 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
     return true;
 }
 
+bool GeometrySubmission::submit_stage_postprocess_quad(const QuadCommand& command,
+                                                       std::uint16_t view,
+                                                       bgfx::TextureHandle input)
+{
+    if (!m_shader_materials || !m_render_host->material_binder)
+        return false;
+    auto standard = m_shader_standard_inputs;
+    standard.paint_dimensions = {command.rect.width, command.rect.height};
+    standard.viewport_pixel_dimensions = standard.paint_dimensions;
+    PreparedMaterialBindings bindings;
+    const auto bound =
+        m_render_host->material_binder->bind_material(*m_shader_materials, command.material,
+                                                      {.role = ShaderRole::Postprocess,
+                                                       .quad_command = &command,
+                                                       .standard_inputs = standard,
+                                                       .postprocess_source = input,
+                                                       .prepared = &bindings},
+                                                      nullptr);
+    const auto pipeline = bgfx_backend::material_pipeline_state(ShaderRole::Postprocess);
+    if (!bound.ok || !bgfx::isValid(bound.program) || !pipeline || !set_quad_buffers(command))
+        return false;
+    bindings.bind();
+    bgfx::setState(*pipeline);
+    bgfx::setScissor(UINT16_MAX);
+    m_render_host->record_view(view);
+    m_render_host->pass(view).submit(bound.program);
+    return true;
+}
+
 bool GeometrySubmission::submit_postprocess_quad(const QuadCommand& command, std::uint16_t view,
                                                  RenderSurface input,
                                                  std::optional<RenderSurface> output)

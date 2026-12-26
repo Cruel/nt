@@ -52,6 +52,7 @@ import {
   validateControllerSchema,
   validateActivityScope,
   spatialGridMeshSchema,
+  MAX_STAGE_OUTPUT_POSTPROCESS_PASSES,
   spatialOutputSchema,
   stageSurfaceSourceSchema,
   spatialTransformSchema,
@@ -4019,7 +4020,26 @@ export const compiledProjectWireSchema = strict({
             )
             .optional(),
           nodes: z.array(stageNodeWireSchema),
-          outputs: z.array(spatialOutputSchema).optional(),
+          outputs: z
+            .array(
+              spatialOutputSchema.extend({
+                postprocess: z
+                  .array(
+                    spatialMaterialApplicationSchema.extend({
+                      parameters: z.array(
+                        compiledMaterialApplicationParameterOverrideSchema.extend({
+                          source:
+                            compiledMaterialApplicationParameterOverrideSchema.shape.source
+                              .options[0],
+                        }),
+                      ),
+                    }),
+                  )
+                  .max(MAX_STAGE_OUTPUT_POSTPROCESS_PASSES)
+                  .optional(),
+              }),
+            )
+            .optional(),
           motionTracks: z.array(compiledMotionTrackSchema).optional(),
         }),
       ),

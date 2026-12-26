@@ -3119,6 +3119,79 @@ TEST_CASE("Render surface executor schedules mixed intervals and retains complet
             }
     }
 
+    SECTION(
+        "output postprocess uses ordered private images and retains a complete output on failure")
+    {
+        const std::string variant = renderer.active_shader_variant();
+        const auto binary = "system:/shaders/bgfx/" + variant + "/postprocess_tint";
+        fixture.replay_program = BgfxShaderLoader(fixture.assets).load_resolved_program(binary);
+        REQUIRE(bgfx::isValid(fixture.replay_program));
+        const MaterialId tint("output-tint");
+        const ShaderId shader_id("output-tint-shader");
+        ShaderMaterialProject materials;
+        materials.shaders.push_back({
+            .id = shader_id,
+            .stages = {{.stage = noveltea::ShaderStage::Vertex,
+                        .compiled = {ShaderCompiledBinaryRef::trusted_system(variant,
+                                                                             binary + ".vs.bin")}},
+                       {.stage = noveltea::ShaderStage::Fragment,
+                        .compiled = {ShaderCompiledBinaryRef::trusted_system(variant,
+                                                                             binary + ".fs.bin")}}},
+            .uniforms = {{.name = "u_tint",
+                          .type = ShaderUniformType::Color,
+                          .default_value = ShaderColor{1, 1, 1, 1}}},
+            .samplers = {{.name = "s_texColor"}},
+            .roles = {ShaderRole::Postprocess},
+        });
+        materials.materials.push_back(
+            {.id = tint, .role = ShaderRole::Postprocess, .shader = shader_id});
+        const auto resolved = resolve_material_shader_program(materials, tint, variant);
+        REQUIRE(resolved.program);
+        const auto generation = fixture.assets.source_generation_on_owner();
+        const assets::MaterialAssetRequest material_request{.id = tint.string()};
+        const assets::ShaderProgramAssetRequest program_request{.resolution = *resolved.program};
+        auto material_pin = std::make_shared<ReplayAssetPins<assets::MaterialAsset>>();
+        material_pin->value = {.definition = &materials.materials.front(), .id = tint.string()};
+        material_pin->key = assets::make_material_cache_key(material_request, generation);
+        auto program_pin = std::make_shared<ReplayAssetPins<assets::ShaderProgramAsset>>();
+        program_pin->value.handle = fixture.replay_program.idx;
+        program_pin->key = assets::make_shader_program_cache_key(program_request, generation);
+        fixture.assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(
+            {{{material_request, material_pin->key}, material_pin->lease(material_pin)},
+             {{program_request, program_pin->key}, program_pin->lease(program_pin)}}));
+        renderer.set_shader_material_project(&materials);
+        const auto pass = [&](float red, float green) {
+            QuadCommand command;
+            command.material = tint;
+            command.material_uniform_overrides = {{"u_tint", ShaderColor{red, green, 1, 1}}};
+            return command;
+        };
+        const Color source{3.f / 255, 1, 0, 1};
+        auto filtered = colored(source, StageSurfaceEffect{});
+        filtered.effect->postprocess = {pass(.2f, .5f), pass(.55f, .5f)};
+        filtered.effect->reserve_postprocess(filtered.target->extent);
+        auto sibling = colored(source);
+        for (const bool reversed : {false, true}) {
+            if (reversed)
+                std::ranges::reverse(filtered.effect->postprocess);
+            begin();
+            const std::array outputs{filtered, sibling};
+            REQUIRE(renderer.draw_stage_surface_passes(outputs));
+            // The red channel observes the byte rounding between the two passes.
+            CHECK(finish(filtered.target) ==
+                  Pixel{static_cast<uint8_t>(reversed ? 0 : 1), 64, 0, 255});
+        }
+        begin();
+        REQUIRE(renderer.draw_stage_surface_passes(std::span{&sibling, 1}));
+        CHECK(finish(sibling.target) == Pixel{3, 255, 0, 255});
+        filtered.effect->postprocess.back().material = MaterialId("unavailable");
+        begin();
+        REQUIRE(renderer.draw_stage_surface_passes(std::span{&filtered, 1}));
+        CHECK(renderer.retained_stage_sample());
+        CHECK(finish(filtered.target) == Pixel{0, 64, 0, 255});
+        renderer.set_shader_material_project(nullptr);
+    }
+
     SECTION("named output surfaces are refused before they exceed the effect budget")
     {
         // 4096 x 4096 color + depth is 128 MiB, so six of them fill the 768 MiB ceiling.

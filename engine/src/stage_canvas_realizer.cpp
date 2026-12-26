@@ -940,11 +940,18 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
         result.placements.push_back(item.placement);
         result.batch.draw(std::move(item.command));
     }
-    if (output.surface) {
-        result.passes.push_back(
-            {output.surface, output.geometry.viewport, std::move(result.batch), effect});
+    if (const auto& target = output.surface ? output.surface : output.filtered_canvas_viewport) {
+        result.passes.push_back({target, output.geometry.viewport, std::move(result.batch),
+                                 output.output_effect ? output.output_effect : effect});
         result.batch.clear();
         result.placements.clear();
+        if (output.filtered_canvas_viewport) {
+            QuadCommand composite;
+            composite.rect = output.geometry.viewport;
+            composite.surface_source = target->surface;
+            result.batch.draw(std::move(composite));
+            result.placements.push_back({});
+        }
     }
     return result;
 }

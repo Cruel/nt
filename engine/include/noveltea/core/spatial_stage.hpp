@@ -921,9 +921,12 @@ struct SurfaceOutput {
     bool operator==(const SurfaceOutput&) const = default;
 };
 
+inline constexpr std::size_t max_stage_output_postprocess_passes = 4;
+
 struct StageOutput {
     StageNodeAddress camera;
     std::variant<ViewportOutput, SurfaceOutput> target;
+    std::vector<compiled::MaterialApplication> postprocess = {};
     bool operator==(const StageOutput&) const = default;
 };
 
@@ -1146,6 +1149,7 @@ struct StageOutputSnapshot {
     StageOccurrenceId camera;
     std::variant<ViewportOutput, SurfaceOutput> target;
     std::vector<StageOccurrenceId> excluded = {}; // Mounted SurfaceOutput::exclude roots.
+    std::vector<compiled::MaterialApplication> postprocess = {};
     bool operator==(const StageOutputSnapshot&) const = default;
 };
 

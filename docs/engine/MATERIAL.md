@@ -167,7 +167,9 @@ the alias and URI objects retain their explicit discriminators.
 
 For the `engine-2d` role, `s_texColor` is the renderer-owned `engine.draw_texture` input at stage 0. A Material does not author a texture source for that sampler: each draw binds the current sprite/draw texture, or a neutral opaque-white texture when the draw has no visual texture. The Material may independently specialize address as `clamp` or `repeat` and filter as `inherit`, `nearest`, or `linear`; `inherit` uses the current draw image's nearest/linear policy without changing the Material-selected address mode. There is no `$draw.texture` alias or source-string fallback in the canonical contract. The same contract-owned fixture behavior and sampling policy are used by Material preview, so preview data does not synthesize an authored `s_texColor` source. Engine2D output is premultiplied RGBA and uses the role's premultiplied-alpha pipeline state. Custom fragment shaders that finish with a straight-alpha RGBA value should include `noveltea_shader.sc` and write `noveltea_premultiply_alpha(color)`; see `SHADER.md` for the output contract and the important exception for already-premultiplied inputs such as postprocess source textures.
 
-For the `postprocess` role, `s_texColor` is the renderer-owned `engine.postprocess_source` input at sampler stage 0. It is always bound from the current composition surface with clamp/linear sampling and cannot be assigned an authored texture source. Postprocess output is premultiplied RGBA and uses the role contract's replacement/no-blend pipeline state. Scope remains on the Postprocess Effect occurrence, allowing the same Material to be reused at either `world` or `full-game-viewport` scope.
+For the `postprocess` role, `s_texColor` is the renderer-owned `engine.postprocess_source` input at sampler stage 0. It is always bound from the current composition surface with clamp/linear sampling and cannot be assigned an authored texture source. Postprocess output is premultiplied RGBA and uses the role contract's replacement/no-blend pipeline state. A saved Postprocess Effect selects either `world` or `full-game-viewport` scope.
+
+A Canvas or World Stage Output may declare up to four `postprocess` Material Applications in the Outputs Inspector or in its Stage record. Passes consume the preceding premultiplied SDR image in list order. The viewport or named Render Surface publishes its complete result only after all passes bind. A Material may appear more than once, each time with independent sparse literal and author-owned image overrides. Reset an override to use the Material's inherited value. These passes belong to the Stage definition and add no saved effect instances.
 
 ## Validation
 
@@ -219,7 +221,7 @@ Shader compiler diagnostics attempt to navigate to the affected Material/source 
 
 Runtime preparation resolves Materials, compiles the custom programs for each requested variant and publishes the reflected interfaces into the compiled Project. A preset Material uses shipped programs and compiles nothing. [Shader](SHADER.md#export-and-packages) describes what a package contains.
 
-A Material that cannot be bound is always reported. A Stage frame with one is rejected, and the previous frame stays. Direct draws fall back instead: a missing author texture becomes a checkerboard, ActiveText uses the built-in text Material, and a failed postprocess pass becomes a plain copy.
+A Material that cannot be bound is always reported. A Stage frame with one is rejected, and the previous frame stays. Direct draws fall back instead: a missing author texture becomes a checkerboard, ActiveText uses the built-in text Material, and a failed global Postprocess Effect pass becomes a plain copy.
 
 ## Commands
 

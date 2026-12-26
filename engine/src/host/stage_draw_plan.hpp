@@ -106,7 +106,8 @@ make_stage_draw_plan(std::span<const RealizedStageOutput> outputs, Size referenc
         }
         std::optional<CanvasOutputComposition> composed;
         const auto highlight = highlight_for ? highlight_for(output) : std::nullopt;
-        if (!output.groups.empty() || output.surface || highlight) {
+        if (!output.groups.empty() || output.surface || output.filtered_canvas_viewport ||
+            highlight) {
             composed = compose_canvas_groups(output, highlight ? &*highlight : nullptr);
             for (auto& surface : composed->passes)
                 plan.surfaces.push_back(std::move(surface));

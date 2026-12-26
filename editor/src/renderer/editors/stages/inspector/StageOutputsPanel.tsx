@@ -1,9 +1,17 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MonitorPlay, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, MonitorPlay, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
+import { MaterialSelector } from '@/components/materials/MaterialSelector';
 import {
+  emptyMaterialApplication,
+  staticMaterialApplicationSchema,
+} from '../../../../shared/project-schema/authoring-material-applications';
+import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
+import {
+  MAX_STAGE_OUTPUT_POSTPROCESS_PASSES,
   MAX_STAGE_SURFACE_AXIS,
   MAX_STAGE_SURFACE_SCALE,
   stageSurfaceSizeError,
@@ -177,14 +185,123 @@ function SurfaceOutputFields({
   );
 }
 
+function OutputPostprocessFields({
+  project,
+  chain,
+  index,
+  disabled,
+  onChange,
+}: {
+  project: AuthoringProject;
+  chain: NonNullable<StageOutput['postprocess']>;
+  index: number;
+  disabled: boolean;
+  onChange: (next: NonNullable<StageOutput['postprocess']>) => void;
+}) {
+  const { t } = useTranslation('workspace');
+  const move = (from: number, to: number) => {
+    const next = [...chain];
+    const pass = next.splice(from, 1)[0];
+    if (pass) {
+      next.splice(to, 0, pass);
+      onChange(next);
+    }
+  };
+
+  return (
+    <fieldset
+      disabled={disabled}
+      className="space-y-1.5"
+      data-workbench-anchor="outputs.postprocess"
+    >
+      <legend className="text-[11px] font-medium">{t('stageInspector.outputs.postprocess')}</legend>
+      {chain.map((pass, position) => {
+        const label = { index: index + 1, pass: position + 1 };
+        return (
+          <div key={position} className="space-y-1 rounded border p-1.5">
+            <div className="flex justify-end gap-1">
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={disabled || position === 0}
+                aria-label={t('stageInspector.outputs.movePassUp', label)}
+                onClick={() => move(position, position - 1)}
+              >
+                <ArrowUp aria-hidden="true" />
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={disabled || position === chain.length - 1}
+                aria-label={t('stageInspector.outputs.movePassDown', label)}
+                onClick={() => move(position, position + 1)}
+              >
+                <ArrowDown aria-hidden="true" />
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={disabled}
+                aria-label={t('stageInspector.outputs.removePass', label)}
+                onClick={() => onChange(chain.filter((_, i) => i !== position))}
+              >
+                <Trash2 aria-hidden="true" />
+              </Button>
+            </div>
+            <MaterialApplicationEditor
+              project={project}
+              value={pass}
+              expectedRole="postprocess"
+              ariaLabel={t('stageInspector.outputs.passMaterial', label)}
+              allowClear={false}
+              literalOnly
+              onChange={(value) => {
+                if (disabled) return;
+                const parsed = staticMaterialApplicationSchema.safeParse(
+                  value && value.material.$ref.id !== pass.material.$ref.id
+                    ? emptyMaterialApplication(value.material.$ref.id)
+                    : value,
+                );
+                if (parsed.success)
+                  onChange(chain.map((entry, i) => (i === position ? parsed.data : entry)));
+              }}
+            />
+          </div>
+        );
+      })}
+      {!disabled && chain.length < MAX_STAGE_OUTPUT_POSTPROCESS_PASSES && (
+        <MaterialSelector
+          project={project}
+          value={null}
+          expectedRole="postprocess"
+          ariaLabel={t('stageInspector.outputs.addPass', { index: index + 1 })}
+          onValueChange={(id) =>
+            onChange([...chain, { ...emptyMaterialApplication(id), parameters: {} }])
+          }
+        />
+      )}
+    </fieldset>
+  );
+}
+
 export interface StageOutputsPanelProps {
+  project?: AuthoringProject | null;
   stageId: string;
   data: StageData;
   disabled: boolean;
   onError: (message: string | null) => void;
 }
 
-export function StageOutputsPanel({ stageId, data, disabled, onError }: StageOutputsPanelProps) {
+export function StageOutputsPanel({
+  project,
+  stageId,
+  data,
+  disabled,
+  onError,
+}: StageOutputsPanelProps) {
   const { t } = useTranslation('workspace');
   const cameraPaths = useMemo(() => collectCameraPaths(data.nodes), [data.nodes]);
   const nodePaths = useMemo(() => collectNodePaths(data.nodes), [data.nodes]);
@@ -345,6 +462,19 @@ export function StageOutputsPanel({ stageId, data, disabled, onError }: StageOut
                     <option value="surface">{t('stageInspector.outputs.targetSurface')}</option>
                   </select>
                 </label>
+
+                {project && (
+                  <OutputPostprocessFields
+                    project={project}
+                    chain={output.postprocess ?? []}
+                    index={index}
+                    disabled={disabled}
+                    onChange={(postprocess) => {
+                      const { postprocess: _old, ...rest } = output;
+                      updateOutput(index, postprocess.length ? { ...rest, postprocess } : rest);
+                    }}
+                  />
+                )}
 
                 {output.target.kind === 'surface' ? (
                   <>

@@ -3175,7 +3175,7 @@ std::optional<StageNodeAddress> node_address(Decoder& decoder, const Json& value
 
 std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std::string& path)
 {
-    if (!decoder.object(value, path, {"camera", "target"}))
+    if (!decoder.object(value, path, {"camera", "target", "postprocess"}))
         return std::nullopt;
     const auto* camera_value = decoder.member(value, "camera", path);
     const auto* target_value = decoder.member(value, "target", path);
@@ -3184,6 +3184,32 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
     auto address = node_address(decoder, *camera_value, pointer_child(path, "camera"));
     if (!address)
         return std::nullopt;
+    std::vector<MaterialApplication> postprocess;
+    if (const auto* chain = field(value, "postprocess")) {
+        const auto pp = pointer_child(path, "postprocess");
+        auto decoded = decoder.array<MaterialApplication>(
+            *chain, pp, [&](const Json& pass, const std::string& p) {
+                auto application = decode_material_application(decoder, pass, p);
+                if (application &&
+                    std::ranges::any_of(application->parameters, [](const auto& parameter) {
+                        return !std::holds_alternative<MaterialApplicationLiteralSource>(
+                            parameter.source);
+                    })) {
+                    decoder.error(k_code_variant,
+                                  "Stage output postprocess requires literal overrides.", p);
+                    return std::optional<MaterialApplication>{};
+                }
+                return application;
+            });
+        if (!decoded)
+            return std::nullopt;
+        if (decoded->size() > max_stage_output_postprocess_passes) {
+            decoder.error(k_code_number, "Stage output supports at most four postprocess passes.",
+                          pp);
+            return std::nullopt;
+        }
+        postprocess = std::move(*decoded);
+    }
     const auto tp = pointer_child(path, "target");
     const auto* kind_value = decoder.member(*target_value, "kind", tp);
     auto kind = kind_value ? decoder.string(*kind_value, pointer_child(tp, "kind")) : std::nullopt;
@@ -3195,7 +3221,7 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
             viewport.bounds = rectangle(decoder, *bounds, pointer_child(tp, "bounds"));
         viewport.admits_input = boolean_field(decoder, *target_value, tp, "admitsInput", true);
         viewport.visible = boolean_field(decoder, *target_value, tp, "visible", true);
-        return StageOutput{std::move(*address), viewport};
+        return StageOutput{std::move(*address), viewport, std::move(postprocess)};
     }
     if (kind == "surface") {
         if (!decoder.object(*target_value, tp,
@@ -3234,7 +3260,7 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
                                                         return node_address(decoder, item, p);
                                                     }))
                 result.exclude = std::move(*nodes);
-        return StageOutput{std::move(*address), std::move(result)};
+        return StageOutput{std::move(*address), std::move(result), std::move(postprocess)};
     }
     decoder.error(k_code_variant, "Unknown Stage output target.", tp);
     return std::nullopt;

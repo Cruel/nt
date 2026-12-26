@@ -97,6 +97,8 @@ public:
     bool submit_premultiplied_quad(const QuadCommand&, std::uint16_t view, bool blend,
                                    std::optional<RasterScissor> clip = std::nullopt);
     void submit_copy_quad(const QuadCommand&, std::uint16_t view);
+    bool submit_stage_postprocess_quad(const QuadCommand&, std::uint16_t view,
+                                       bgfx::TextureHandle input);
     bool submit_postprocess_quad(const QuadCommand&, std::uint16_t view, RenderSurface input,
                                  std::optional<RenderSurface> output);
     bool submit_transition_quad(const QuadCommand&, std::uint16_t view, RenderSurface source,

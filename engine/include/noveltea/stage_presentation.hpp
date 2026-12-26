@@ -111,6 +111,10 @@ struct RealizedStageOutput {
     std::map<core::StageOccurrenceId, std::size_t> node_order = {};
     std::optional<core::RenderSurfaceId> surface_id = std::nullopt;
     RenderSurfaceLease surface = nullptr;
+    RenderSurfaceLease filtered_canvas_viewport = nullptr;
+    std::optional<StageSurfaceEffect> output_effect = std::nullopt;
+    std::vector<assets::AssetLease<assets::MaterialAsset>> postprocess_materials = {};
+    std::vector<assets::AssetLease<assets::TextureAsset>> postprocess_textures = {};
     // Producers that come before this output. Transition samples rebind from these.
     StageSurfaceLeases stage_surfaces = {};
     // Sibling slots as this output's own snapshot resolved them.
@@ -310,7 +314,8 @@ struct RealizedStageFrame {
 // Direct Canvas uses ordinary quads, not a separately promoted render surface.
 [[nodiscard]] inline bool direct_canvas_output(const RealizedStageOutput& output) noexcept
 {
-    return !output.world && !output.surface && output.groups.empty() && !output.samples_surfaces;
+    return !output.world && !output.surface && !output.filtered_canvas_viewport &&
+           output.groups.empty() && !output.samples_surfaces;
 }
 
 struct DirectCanvasDemand {

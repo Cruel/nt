@@ -36,7 +36,10 @@ import {
   stageRefSchema,
 } from './authoring-flow';
 import { visualSchema } from './authoring-animations';
-import { materialApplicationSchema } from './authoring-material-applications';
+import {
+  materialApplicationSchema,
+  staticMaterialApplicationSchema,
+} from './authoring-material-applications';
 import { modelTextureChannelsSchema } from './authoring-assets';
 import { hotspotHighlightSchema, imageNormalizedRectSchema } from './authoring-hotspots';
 import { cursorTargetSchema } from './authoring-cursor-vocabulary';
@@ -1092,9 +1095,15 @@ const nodeAddress = z
     terminal: z.array(entityIdSchema).min(1),
   })
   .strict();
+export const MAX_STAGE_OUTPUT_POSTPROCESS_PASSES = 4;
+
 export const spatialOutputSchema = z
   .object({
     camera: nodeAddress,
+    postprocess: z
+      .array(staticMaterialApplicationSchema)
+      .max(MAX_STAGE_OUTPUT_POSTPROCESS_PASSES)
+      .optional(),
     target: z.discriminatedUnion('kind', [
       z
         .object({

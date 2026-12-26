@@ -813,6 +813,12 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         auto& entry = graph.m_nodes[id];
         entry.requires_spatial_3d = stage.space == StageSpace::World3D;
         append_stage_cast(entry, stage);
+        for (const auto& output : stage.outputs)
+            for (const auto& pass : output.postprocess) {
+                entry.edges.insert(pass.material);
+                for (const auto& texture : pass.textures)
+                    entry.edges.insert(texture.source);
+            }
         if (id != stage.id)
             return graph_error<FeatureContractGraph>("spatial.invalid_stage",
                                                      "Invalid Stage: " + id.text());
@@ -1194,6 +1200,12 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
         Node effective;
         effective.requires_spatial_3d = stage.space == StageSpace::World3D;
         append_stage_cast(effective, stage);
+        for (const auto& output : stage.outputs)
+            for (const auto& pass : output.postprocess) {
+                effective.edges.insert(pass.material);
+                for (const auto& texture : pass.textures)
+                    effective.edges.insert(texture.source);
+            }
         FeatureClosure identities;
         identities.reachable.insert(id);
         const auto checked = visit_effective_stage_nodes(
@@ -1428,6 +1440,16 @@ FeatureContractGraph::mounted_readiness(const StageSnapshot& snapshot) const
             append_composition_value(effective.edges, value);
         }
     FeatureClosure identities;
+    for (const auto& output : snapshot.outputs) {
+        const auto* viewport = std::get_if<ViewportOutput>(&output.target);
+        if (viewport && !viewport->visible)
+            continue;
+        for (const auto& pass : output.postprocess) {
+            effective.edges.insert(pass.material);
+            for (const auto& texture : pass.textures)
+                effective.edges.insert(texture.source);
+        }
+    }
     for (const auto& stage : snapshot.stages) {
         // Legacy Room lowering is not an authored Stage root.
         if (!m_effective_stages.contains(stage.stage)) {

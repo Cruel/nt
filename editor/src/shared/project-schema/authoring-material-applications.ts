@@ -67,6 +67,17 @@ export const materialApplicationSchema = withSchemaDocumentation(
   { name: 'MaterialApplication' },
 );
 
+export const staticMaterialApplicationSchema = materialApplicationSchema.extend({
+  parameters: z
+    .record(
+      z.string().min(1),
+      materialApplicationParameterOverrideSchema.safeExtend({
+        source: materialApplicationParameterSourceSchema.options[0],
+      }),
+    )
+    .default({}),
+});
+
 export const materialApplicationSpecializationSchema = withSchemaDocumentation(
   strict({
     material: materialRefSchema.nullable(),

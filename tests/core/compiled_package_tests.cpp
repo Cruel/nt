@@ -890,6 +890,43 @@ TEST_CASE("compiled package rejects inventory and cross-document reference failu
         CHECK(has_code(loaded.error(), "runtime_package.missing_gameplay_material"));
     }
 
+    SECTION("missing Stage output postprocess Material")
+    {
+        auto document = read_json("minimal");
+        document["resources"]["materialInterfaces"].push_back(
+            json_access::parse(R"({"id":"tint","role":"postprocess","parameters":[]})").value());
+        document["stages"][0]["outputs"][0]["postprocess"] =
+            json_access::parse(
+                R"([{"material":{"kind":"material","id":"tint"},"parameters":[],"textures":[]}])")
+                .value();
+        auto project = decode_compiled_project(document, "stage-postprocess.json");
+        REQUIRE(project.has_value());
+        auto manifest =
+            decode_runtime_package_manifest(package_manifest_for(project.value(), false));
+        REQUIRE(manifest.has_value());
+        auto files = inventory_for(manifest.value());
+        auto loaded =
+            assemble_compiled_package(std::move(project).value(), std::move(manifest).value(),
+                                      std::nullopt, std::move(files));
+        REQUIRE_FALSE(loaded.has_value());
+        CHECK(has_code(loaded.error(), "runtime_package.stage_postprocess_material"));
+
+        auto& chain = document["stages"][0]["outputs"][0]["postprocess"];
+        const auto original = chain;
+        chain[0]["id"] = "pass";
+        CHECK_FALSE(decode_compiled_project(document, "stage-postprocess.json"));
+        chain = original;
+        chain[0]["textures"] =
+            json_access::parse(
+                R"([{"name":"s_texColor","source":{"kind":"asset","id":"missing"}}])")
+                .value();
+        CHECK_FALSE(decode_compiled_project(document, "stage-postprocess.json"));
+        chain = original;
+        for (int i = 0; i < 4; ++i)
+            chain.push_back(original.at(0));
+        CHECK_FALSE(decode_compiled_project(document, "stage-postprocess.json"));
+    }
+
     SECTION("missing compiled shader binary")
     {
         auto project = decode_project("minimal");

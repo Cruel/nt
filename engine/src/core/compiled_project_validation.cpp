@@ -1548,6 +1548,51 @@ private:
         for (const auto& entry : m_input.spatial->stages) {
             const auto path = item("/stages", index++);
             nodes(nodes, entry.second.nodes, path + "/nodes", 0);
+            for (std::size_t i = 0; i < entry.second.outputs.size(); ++i) {
+                const auto& chain = entry.second.outputs[i].postprocess;
+                const auto chain_path = item(path + "/outputs", i) + "/postprocess";
+                if (chain.size() > max_stage_output_postprocess_passes)
+                    error("spatial.postprocess_limit",
+                          "Stage output supports at most four postprocess passes.", chain_path);
+                for (std::size_t j = 0; j < chain.size(); ++j) {
+                    const auto& pass = chain[j];
+                    const auto pass_path = item(chain_path, j);
+                    const auto* interface = material_interface(pass.material);
+                    if (!interface || interface->role != MaterialRole::Postprocess)
+                        error("spatial.postprocess_material_role",
+                              "Stage output requires a postprocess Material.",
+                              pass_path + "/material");
+                    std::set<std::string> names;
+                    for (const auto& parameter : pass.parameters) {
+                        const auto parameter_path = pass_path + "/parameters/" + parameter.name;
+                        const auto* literal =
+                            std::get_if<MaterialApplicationLiteralSource>(&parameter.source);
+                        if (!names.insert(parameter.name).second || !literal ||
+                            !material_value_matches(parameter.type, literal->value))
+                            error("spatial.postprocess_parameter",
+                                  "Expected a unique, matching literal parameter.", parameter_path);
+                        if (interface) {
+                            const auto declaration =
+                                std::ranges::find(interface->parameters, parameter.name,
+                                                  &MaterialParameterDeclaration::name);
+                            if (declaration == interface->parameters.end() ||
+                                declaration->renderer_binding ||
+                                declaration->type != parameter.type)
+                                error("spatial.postprocess_parameter",
+                                      "Expected a matching author-owned Material parameter.",
+                                      parameter_path);
+                        }
+                    }
+                    names.clear();
+                    for (const auto& texture : pass.textures) {
+                        const auto texture_path = pass_path + "/textures/" + texture.name;
+                        if (!names.insert(texture.name).second || texture.name == "s_texColor")
+                            error("spatial.postprocess_texture",
+                                  "Expected a unique author-owned texture sampler.", texture_path);
+                        image(texture.source, texture_path + "/source");
+                    }
+                }
+            }
             std::set<StageCastEntryId> ids;
             std::set<std::pair<StageNodePath, CharacterId>> slots;
             for (std::size_t i = 0; i < entry.second.cast.size(); ++i) {

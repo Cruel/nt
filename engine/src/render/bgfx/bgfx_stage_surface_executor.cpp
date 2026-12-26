@@ -643,6 +643,52 @@ StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
                                            std::uint16_t scratch, RenderSurfaceExtent extent)
 {
     using Result = core::DiagnosticResult<FilteredImage>;
+    if (!effect.postprocess.empty()) {
+        const auto count = effect.postprocess.size();
+        if (count > core::max_stage_output_postprocess_passes || effect.blur ||
+            effect.filter_views != count || effect.scratch_format != RenderSurfaceFormat::Rgba8 ||
+            effect.intermediates.size() != std::min<std::size_t>(2, count))
+            return Result::failure(
+                {"stage.postprocess_reservation", "Invalid Stage postprocess reservation"});
+        std::array<RenderSurfaceResource, 2> targets{};
+        for (std::uint16_t index = 0; index < effect.intermediates.size(); ++index) {
+            if (effect.intermediates[index] != extent ||
+                effect.intermediate_format(index) != RenderSurfaceFormat::Rgba8)
+                return Result::failure(
+                    {"stage.postprocess_reservation", "Expected full-size RGBA8 intermediates"});
+            auto target =
+                m_render_host->stage_surface_intermediate(interval.scratch_slot, index, extent);
+            if (!target)
+                return Result::failure(target.error());
+            targets[index] = target.value();
+        }
+        auto source = scratch;
+        auto view = static_cast<std::uint16_t>(interval.first_view + 1);
+        const Rect viewport{0, 0, static_cast<float>(extent.width),
+                            static_cast<float>(extent.height)};
+        for (std::size_t index = 0; index < count; ++index, ++view) {
+            const auto& target = targets[index % targets.size()];
+            if (source == target.texture)
+                return Result::failure(
+                    {"stage.surface_aliasing", "Stage postprocess cannot sample its target"});
+            auto command = effect.postprocess[index];
+            command.rect = viewport;
+            command.uv = RenderHost::surface_uv();
+            bgfx::setViewFrameBuffer(view, bgfx::FrameBufferHandle{target.framebuffer});
+            bgfx::setViewRect(view, 0, 0, extent.width, extent.height);
+            bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+            bgfx::setViewClear(view, BGFX_CLEAR_COLOR, 0);
+            set_stage_viewport(view, viewport);
+            if (!m_geometry.submit_stage_postprocess_quad(command, view,
+                                                          bgfx::TextureHandle{source}))
+                return Result::failure({"stage.postprocess_submission_failed",
+                                        "Stage output pass " + std::to_string(index + 1) +
+                                            " could not bind Material '" +
+                                            command.material.string() + "'"});
+            source = target.texture;
+        }
+        return Result::success({source, {0, 0, 1, 1}});
+    }
     if (!effect.blur)
         return Result::success({scratch, {0, 0, 1, 1}});
     const auto& blur = *effect.blur;

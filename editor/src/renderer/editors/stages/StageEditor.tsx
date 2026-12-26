@@ -1537,6 +1537,7 @@ export function StageEditor({
             )}
             {!selection && (
               <StageRootInspector
+                project={project}
                 stageId={stageId}
                 label={stage.label}
                 data={stage.data}

@@ -744,6 +744,34 @@ private:
 
     void stage_visuals(const Json& stage, const std::string& base)
     {
+        if (const auto* outputs = field(&stage, "outputs"); outputs && outputs->is_array())
+            for (std::size_t i = 0; i < outputs->size(); ++i) {
+                const auto* chain = field(item(outputs, i), "postprocess");
+                if (!chain || !chain->is_array())
+                    continue;
+                for (std::size_t j = 0; j < chain->size(); ++j) {
+                    const auto* pass = item(chain, j);
+                    const auto path = base + "/outputs/" + std::to_string(i) + "/postprocess/" +
+                                      std::to_string(j);
+                    const auto material = resolve_material(reference(field(pass, "material")));
+                    if (!material || material->role != "postprocess")
+                        report(path + "/material/$ref", "spatial.postprocess_material_role",
+                               "Stage output requires a postprocess Material.");
+                    const auto* textures = field(pass, "textures");
+                    if (!textures || !textures->is_object())
+                        continue;
+                    for (const auto& texture : textures->object_range()) {
+                        const auto target = path + "/textures/" + path_token(texture.key());
+                        if (texture.key() == "s_texColor")
+                            report(target, "spatial.postprocess_texture",
+                                   "Renderer-owned postprocess source cannot be overridden.");
+                        const auto id = reference(field(&texture.value(), "source"));
+                        if (attribute(data("assets", id), "kind") != "image")
+                            report(target + "/source/$ref", "spatial.postprocess_texture",
+                                   "Stage output postprocess textures require an Image Asset.");
+                    }
+                }
+            }
         if (const auto* cast = field(&stage, "cast"); cast && cast->is_array()) {
             unique(cast, base + "/cast", "cast");
             for (std::size_t i = 0; i < cast->size(); ++i) {

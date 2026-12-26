@@ -149,6 +149,7 @@ export function MaterialApplicationEditor({
   overrideLabel = 'Definition override',
   hideMaterialSelector = false,
   allowClear = true,
+  literalOnly = false,
 }: {
   project: AuthoringProject;
   value: MaterialApplication | null;
@@ -160,6 +161,7 @@ export function MaterialApplicationEditor({
   overrideLabel?: string;
   hideMaterialSelector?: boolean;
   allowClear?: boolean;
+  literalOnly?: boolean;
 }) {
   const materialId = value?.material.$ref.id ?? null;
   const resource = useMaterialPreviewResource(materialId);
@@ -319,42 +321,47 @@ export function MaterialApplicationEditor({
                     </div>
                   ) : active ? (
                     <div className="flex min-w-0 items-center gap-1.5">
-                      <Select
-                        value={override.source.kind}
-                        onValueChange={(kind) => {
-                          if (kind === 'literal')
-                            updateParameter(name, {
-                              type: declaration.type,
-                              source: {
-                                kind: 'literal',
-                                value:
-                                  effectiveInheritedLiteral ??
-                                  materialDefault ??
-                                  defaultValue(declaration.type),
-                              },
-                            });
-                          else if (kind === 'property') {
-                            const property = compatibleProperties[0];
-                            if (property)
+                      {!literalOnly && (
+                        <Select
+                          value={override.source.kind}
+                          onValueChange={(kind) => {
+                            if (kind === 'literal')
                               updateParameter(name, {
                                 type: declaration.type,
-                                source: { kind: 'property', property: property.id },
+                                source: {
+                                  kind: 'literal',
+                                  value:
+                                    effectiveInheritedLiteral ??
+                                    materialDefault ??
+                                    defaultValue(declaration.type),
+                                },
                               });
-                          } else
-                            updateParameter(name, {
-                              type: declaration.type,
-                              source: { kind: 'standard-facet', facet: 'occurrence-time' },
-                            });
-                        }}
-                      >
-                        <SelectItem value="literal">Literal</SelectItem>
-                        <SelectItem value="property" disabled={compatibleProperties.length === 0}>
-                          Property
-                        </SelectItem>
-                        <SelectItem value="standard-facet" disabled={declaration.type !== 'float'}>
-                          Standard facet
-                        </SelectItem>
-                      </Select>
+                            else if (kind === 'property') {
+                              const property = compatibleProperties[0];
+                              if (property)
+                                updateParameter(name, {
+                                  type: declaration.type,
+                                  source: { kind: 'property', property: property.id },
+                                });
+                            } else
+                              updateParameter(name, {
+                                type: declaration.type,
+                                source: { kind: 'standard-facet', facet: 'occurrence-time' },
+                              });
+                          }}
+                        >
+                          <SelectItem value="literal">Literal</SelectItem>
+                          <SelectItem value="property" disabled={compatibleProperties.length === 0}>
+                            Property
+                          </SelectItem>
+                          <SelectItem
+                            value="standard-facet"
+                            disabled={declaration.type !== 'float'}
+                          >
+                            Standard facet
+                          </SelectItem>
+                        </Select>
+                      )}
                       {override.source.kind === 'literal' ? (
                         declaration.type === 'bool' ? (
                           <Select

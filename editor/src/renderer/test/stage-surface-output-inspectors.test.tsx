@@ -64,6 +64,42 @@ it('accepts one bounded surface size and one image per Node', () => {
   expect(accepts(stage(target, [{ ...screenNode, visual: { kind: 'image', image } }]))).toBe(false);
 });
 
+it('reorders and removes repeated output Materials by position', () => {
+  const data = stage({ kind: 'viewport' });
+  const pass = (r: number) => ({
+    material: { $ref: { collection: 'materials' as const, id: 'tint' } },
+    parameters: {
+      u_tint: {
+        type: 'color' as const,
+        source: {
+          kind: 'literal' as const,
+          value: { r, g: 1, b: 1, a: 1 },
+        },
+      },
+    },
+    textures: {},
+  });
+  const first = pass(0.25);
+  const second = pass(0.75);
+  data.outputs![0]!.postprocess = [first, second];
+  render(
+    <StageOutputsPanel
+      project={createAuthoringProject()}
+      stageId="room"
+      data={data}
+      disabled={false}
+      onError={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByLabelText('Move output 1 pass 2 up'));
+  expect(vi.mocked(commitStageOutputs).mock.lastCall?.[2]?.[0]?.postprocess).toEqual([
+    second,
+    first,
+  ]);
+  fireEvent.click(screen.getByLabelText('Remove output 1 pass 1'));
+  expect(vi.mocked(commitStageOutputs).mock.lastCall?.[2]?.[0]?.postprocess).toEqual([second]);
+});
+
 it('edits the size and exclusions of a surface output', () => {
   const show = (target: Target) => {
     cleanup();

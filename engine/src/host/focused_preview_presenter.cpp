@@ -1824,6 +1824,9 @@ FocusedPreviewPresenter::build_asset_requests(
                 if (application)
                     append_material_textures(application->material, application->textures);
             };
+        for (const auto& output : room->snapshot->stages->outputs)
+            for (const auto& pass : output.postprocess)
+                append_material_textures(pass.material, pass.textures);
         for (const auto& stage : room->snapshot->stages->stages)
             for (const auto& node : stage.nodes) {
                 append_application(node.flatten_material);
@@ -3211,6 +3214,9 @@ FocusedPreviewPresenter::prepare_stage_state(
             return Result::failure(std::move(occurrences).error());
         state.occurrences = std::move(occurrences).value();
     }
+    for (const auto& output : state.occurrences.snapshot().outputs)
+        for (const auto& pass : output.postprocess)
+            require_material(pass);
     for (const auto& stage : state.occurrences.snapshot().stages) {
         for (const auto& node : stage.nodes) {
             require_material(node.flatten_material);

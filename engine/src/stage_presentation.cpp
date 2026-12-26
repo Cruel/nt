@@ -701,7 +701,7 @@ void DirectCanvasDemand::add_text_quads(std::size_t count) noexcept
 void DirectCanvasDemand::add_grids(const RealizedStageFrame& frame,
                                    const RealizedStageOutput& output)
 {
-    if (output.world || output.surface)
+    if (output.world || output.surface || output.filtered_canvas_viewport)
         return;
     for (const auto& group : output.groups)
         if (!group.parent && group.composite.grid)
@@ -1925,6 +1925,71 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
         }
+        if (!output.postprocess.empty()) {
+            StageSurfaceEffect effect;
+            for (const auto& pass : output.postprocess) {
+                auto material =
+                    m_resources.resolve(std::nullopt, pass.material, "stage/output/postprocess");
+                if (!material)
+                    return Result::failure(std::move(material).error());
+                if (!material.value().material || !material.value().material_lease)
+                    return failure<std::shared_ptr<RealizedStageFrame>>(
+                        "stage.postprocess_material_missing",
+                        "Stage output Material is not resident");
+                auto& command = effect.postprocess.emplace_back();
+                command.material = *material.value().material;
+                realized.postprocess_materials.push_back(*material.value().material_lease);
+                for (const auto& parameter : pass.parameters) {
+                    const auto* literal =
+                        std::get_if<core::compiled::MaterialApplicationLiteralSource>(
+                            &parameter.source);
+                    const auto value =
+                        literal ? render_material_parameter_value(literal->value) : std::nullopt;
+                    if (!value)
+                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                            "stage.postprocess_parameter",
+                            "Stage output Material requires literal overrides");
+                    command.material_uniform_overrides.push_back({parameter.name, *value});
+                }
+                for (const auto& texture : pass.textures) {
+                    auto resolved = m_resources.resolve(texture.source, std::nullopt,
+                                                        "stage/output/postprocess");
+                    if (!resolved)
+                        return Result::failure(std::move(resolved).error());
+                    if (!resolved.value().texture || !resolved.value().texture_lease)
+                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                            "stage.postprocess_texture_missing",
+                            "Stage output override texture is not resident");
+                    command.material_texture_overrides.push_back(
+                        {texture.name, resolved.value().texture->path,
+                         resolved.value().texture->sampler});
+                    realized.postprocess_textures.push_back(*resolved.value().texture_lease);
+                }
+            }
+            if (realized.world) {
+                effect.reserve_postprocess(realized.world->pass.target->extent);
+                realized.world->pass.effect = std::move(effect);
+            } else {
+                if (!realized.surface) {
+                    if (!allocate_color)
+                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                            "stage.surface_allocator_unavailable",
+                            "Filtered viewport requires a color surface");
+                    auto target = allocate_color(realized.geometry.viewport);
+                    if (!target)
+                        return Result::failure(std::move(target).error());
+                    if (!target.value())
+                        return failure<std::shared_ptr<RealizedStageFrame>>(
+                            "stage.surface_allocator_invalid",
+                            "Filtered viewport allocator returned an empty lease");
+                    realized.filtered_canvas_viewport = std::move(target).value();
+                }
+                effect.reserve_postprocess(
+                    (realized.surface ? realized.surface : realized.filtered_canvas_viewport)
+                        ->extent);
+                realized.output_effect = std::move(effect);
+            }
+        }
         if (realized.surface)
             produced.insert_or_assign({output.stage, *realized.surface_id}, realized.surface);
         candidate->outputs.push_back(std::move(realized));
@@ -2127,7 +2192,8 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
             : previous && (!previous->highlights.empty() || !previous->animated_regions.empty());
     const bool has_surfaces =
         previous && std::ranges::any_of(previous->outputs, [](const auto& output) {
-            return output.world || output.surface || !output.groups.empty();
+            return output.world || output.surface || output.filtered_canvas_viewport ||
+                   !output.groups.empty();
         });
     // A predecessor and a destination may be sampled differently in the same
     // transition frame. They cannot alias writable surface generations.
@@ -2197,6 +2263,8 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
                 return failure<bool>("stage.surface_allocator_invalid",
                                      "World Camera output allocator returned an empty lease");
             output.world->pass.target = target.value();
+            if (auto& effect = output.world->pass.effect; effect && !effect->postprocess.empty())
+                effect->reserve_postprocess(target.value()->extent);
             output.stage_surfaces = produced;
             if (output.surface_id) {
                 output.surface = target.value();
@@ -2379,6 +2447,17 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
                 if (!output.world->pass.target)
                     return failure<RealizedStageFrame>("stage.camera_preview_surface",
                                                        "Camera preview surface unavailable");
+                if (auto& effect = output.world->pass.effect;
+                    effect && !effect->postprocess.empty())
+                    effect->reserve_postprocess(output.world->pass.target->extent);
+            } else if (output.filtered_canvas_viewport) {
+                output.filtered_canvas_viewport =
+                    camera_preview_surface(output.geometry.viewport, false);
+                if (!output.filtered_canvas_viewport)
+                    return failure<RealizedStageFrame>(
+                        "stage.camera_preview_surface",
+                        "Filtered camera preview surface unavailable");
+                output.output_effect->reserve_postprocess(output.filtered_canvas_viewport->extent);
             }
             for (auto& group : output.groups) {
                 group.surface = camera_preview_surface(output.geometry.viewport, false);
@@ -2871,7 +2950,8 @@ StagePresentationBackend::resize(Size viewport, bool raster_changed, const Admis
     const bool needs_surfaces =
         raster_changed && std::ranges::any_of(m_frames, [](const auto& entry) {
             return std::ranges::any_of(entry.second->outputs, [](const auto& output) {
-                return output.world || output.surface || !output.groups.empty();
+                return output.world || output.surface || output.filtered_canvas_viewport ||
+                       !output.groups.empty();
             });
         });
     if (!frame() || (frame()->viewport == viewport && !needs_surfaces &&

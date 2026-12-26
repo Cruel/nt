@@ -195,6 +195,13 @@ struct StageSurfaceEffect {
     std::optional<StageBlur> blur = std::nullopt;
     RenderSurfaceFormat scratch_format = RenderSurfaceFormat::Rgba8;
     std::vector<RenderSurfaceFormat> intermediate_formats = {};
+    std::vector<QuadCommand> postprocess = {};
+
+    void reserve_postprocess(RenderSurfaceExtent extent)
+    {
+        filter_views = static_cast<std::uint16_t>(postprocess.size());
+        intermediates.assign(std::min<std::size_t>(2, postprocess.size()), extent);
+    }
 
     [[nodiscard]] RenderSurfaceFormat intermediate_format(std::size_t index) const noexcept
     {

@@ -1,5 +1,6 @@
 import {
   buildAssetDetailTabForRecord,
+  buildDefaultRecordTab,
   buildCharacterDetailTabForRecord,
   buildDialogueDetailTabForRecord,
   buildLayoutDetailTabForRecord,
@@ -393,6 +394,17 @@ export function resolveProjectDiagnosticTarget(
           ? 'layout.source.lua'
           : 'layout.summary';
     return target(buildLayoutDetailTabForRecord(id, recordLabel(project, 'layouts', id)), anchor);
+  }
+
+  if (collection === 'stages' && project.stages[id] && scope === 'data' && field === 'outputs') {
+    const tab = buildDefaultRecordTab({
+      id,
+      label: recordLabel(project, 'stages', id),
+      type: 'stage',
+      collection,
+      entityId: id,
+    });
+    if (tab) return target(tab, 'outputs.postprocess');
   }
 
   if (collection === 'rooms' && project.rooms[id]) {
