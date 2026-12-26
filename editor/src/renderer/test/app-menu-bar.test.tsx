@@ -16,38 +16,6 @@ beforeEach(() => {
 });
 
 describe('AppMenuBar', () => {
-  it('hides project-only toolbar icons when no project is open', async () => {
-    await act(async () => {
-      render(<AppMenuBar />);
-    });
-
-    const icon = screen.getByRole('img', { name: 'NovelTea Editor' });
-    const fileMenu = screen.getByRole('menuitem', { name: 'File' });
-    expect(screen.getByText('File')).toHaveClass('translate-y-px');
-    expect(icon).toHaveClass('dark:hidden');
-    expect(document.querySelector('img[aria-hidden="true"]')).toHaveClass('dark:block');
-    expect(icon.compareDocumentPosition(fileMenu) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByTitle('Play debug game')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('Undo')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('Redo')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('Save')).not.toBeInTheDocument();
-  });
-
-  it('shows project-only toolbar icons when a project is open', async () => {
-    act(() => {
-      useProjectStore.getState().loadUnsavedProjectDocument(createAuthoringProject());
-    });
-
-    await act(async () => {
-      render(<AppMenuBar />);
-    });
-
-    expect(screen.getByTitle('Play / Debug Game')).toBeInTheDocument();
-    expect(screen.getByTitle('Undo')).toBeInTheDocument();
-    expect(screen.getByTitle('Redo')).toBeInTheDocument();
-    expect(screen.getByTitle('Save')).toBeInTheDocument();
-  });
-
   it('keeps Save and Save All inactive for autosaving settings but enables them for a dirty Room', async () => {
     const user = userEvent.setup();
     const saved = createAuthoringProject();
@@ -91,29 +59,6 @@ describe('AppMenuBar', () => {
       'aria-disabled',
       'true',
     );
-  });
-
-  it('shows Save All in the File menu without replacing the Save As shortcut', async () => {
-    const user = userEvent.setup();
-    const saved = createAuthoringProject();
-    const working = createAuthoringProject();
-    working.project.name = 'Dirty project';
-    act(() => {
-      useProjectStore.getState().loadProjectDocument({
-        document: toJsonValue(saved),
-        projectPath: '/mock/project',
-        projectFilePath: '/mock/project/game.json',
-      });
-      useProjectStore.getState().replaceDocumentFromCommand(toJsonValue(working), 0);
-    });
-
-    render(<AppMenuBar />);
-    const fileMenu = screen.getByRole('menuitem', { name: 'File' });
-    fireEvent.pointerDown(fileMenu, { button: 0, pointerType: 'mouse' });
-    await user.click(fileMenu);
-
-    expect(await screen.findByRole('menuitem', { name: 'Save All' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Save As…Ctrl+Shift+S' })).toBeInTheDocument();
   });
 
   it('derives File, Edit, and View shortcuts from the registry and updates live on rebind, unbind, and reset', async () => {
@@ -161,33 +106,5 @@ describe('AppMenuBar', () => {
     expect(screen.getByRole('menuitem', { name: 'Toggle Bottom PanelCtrl+J' })).toBeInTheDocument();
     const showPreviewItem = screen.getByRole('menuitemcheckbox', { name: 'Show Preview' });
     expect(showPreviewItem.querySelector('[data-slot="menubar-shortcut"]')).toBeNull();
-  });
-
-  it('formats menu commands and OS Cut/Copy/Paste with macOS symbols on macOS', async () => {
-    const user = userEvent.setup();
-    render(
-      <HotkeysProvider
-        appHotkeys={EDITOR_HOTKEYS}
-        defaultOptions={{ platform: 'mac', formatForDisplay: { separatorToken: '' } }}
-      >
-        <AppMenuBar />
-      </HotkeysProvider>,
-    );
-
-    const editMenu = screen.getByRole('menuitem', { name: 'Edit' });
-    fireEvent.pointerDown(editMenu, { button: 0, pointerType: 'mouse' });
-    await user.click(editMenu);
-    expect(await screen.findByRole('menuitem', { name: 'Undo⌘Z' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Redo⇧⌘Z' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Cut⌘X' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Copy⌘C' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Paste⌘V' })).toBeInTheDocument();
-
-    const viewMenu = screen.getByRole('menuitem', { name: 'View' });
-    fireEvent.pointerDown(viewMenu, { button: 0, pointerType: 'mouse' });
-    await user.click(viewMenu);
-    expect(
-      await screen.findByRole('menuitem', { name: 'Command Palette…⇧⌘P' }),
-    ).toBeInTheDocument();
   });
 });

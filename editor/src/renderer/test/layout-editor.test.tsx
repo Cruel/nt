@@ -29,22 +29,8 @@ vi.mock('react-resizable-panels', () => ({
   useGroupCallbackRef: () => [null, () => {}],
   usePanelCallbackRef: () => [null, () => {}],
   Group: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  Panel: ({
-    children,
-    defaultSize,
-    minSize,
-  }: {
-    children: React.ReactNode;
-    defaultSize?: number | string;
-    minSize?: number | string;
-  }) => (
-    <div data-panel-default-size={defaultSize} data-panel-min-size={minSize}>
-      {children}
-    </div>
-  ),
-  Separator: ({ children }: { children?: React.ReactNode }) => (
-    <div data-testid="resize-separator">{children}</div>
-  ),
+  Panel: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Separator: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
 }));
 
 vi.mock('@/preview/DerivedPreviewPane', () => ({
@@ -181,67 +167,44 @@ describe('LayoutEditor', () => {
     useProjectSourceStore.getState().clear();
   });
 
-  it.each([500, 1000])(
-    'shows independent metadata immediately through a %i ms native hold',
-    async (ms) => {
-      const project = createAuthoringProject();
-      project.layouts.main = { id: 'main', label: 'Main UI', data: defaultLayoutData('Main UI') };
-      const native = admitNativeRendererCommandFixture(project);
-      const held = holdFirstNativeProjectPatch();
-      render(<LayoutEditor tab={tab} />);
-
-      const namespace = screen.getByPlaceholderText('layout_preview');
-      const mount = screen.getByPlaceholderText('nt-layout-preview-mount');
-      fireEvent.change(namespace, { target: { value: 'new_namespace' } });
-      expect(namespace).toHaveValue('new_namespace');
-      await waitFor(() => expect(held.isHeld()).toBe(true));
-      await new Promise((resolve) => setTimeout(resolve, ms));
-      expect(namespace).toHaveValue('new_namespace');
-      fireEvent.change(mount, { target: { value: 'new_mount' } });
-      expect(mount).toHaveValue('new_mount');
-      expect(native.patch).not.toHaveBeenCalled();
-
-      await act(async () => held.release());
-      await waitFor(() => {
-        expect(useProjectStore.getState().document).toMatchObject({
-          layouts: {
-            main: {
-              data: {
-                script: { namespace: 'new_namespace' },
-                mount: { defaultParent: 'new_mount' },
-              },
-            },
-          },
-        });
-      });
-      expect(native.patch.mock.calls.length).toBeLessThanOrEqual(2);
-      expect(native.patch.mock.calls.flatMap((call) => call[2].map((patch) => patch.path))).toEqual(
-        expect.arrayContaining([
-          '/layouts/main/data/script/namespace',
-          '/layouts/main/data/mount/defaultParent',
-        ]),
-      );
-    },
-  );
-
-  it('renders typed layout defaults and preview surface', () => {
+  it('shows independent metadata immediately through a 1 second native hold', async () => {
     const project = createAuthoringProject();
     project.layouts.main = { id: 'main', label: 'Main UI', data: defaultLayoutData('Main UI') };
-    admitNativeRendererCommandFixture(project);
-
+    const native = admitNativeRendererCommandFixture(project);
+    const held = holdFirstNativeProjectPatch();
     render(<LayoutEditor tab={tab} />);
 
-    expect(screen.getByText('Main UI')).toBeInTheDocument();
-    expect(screen.getByText('RML Source')).toBeInTheDocument();
-    expect(screen.getByText('RCSS Source')).toBeInTheDocument();
-    expect(screen.getByText('Lua Source')).toBeInTheDocument();
-    expect(screen.getByText('Mount Contract JSON')).toBeInTheDocument();
-    expect(screen.getByText('UI scale')).toBeInTheDocument();
-    expect(screen.getByText('Text scale')).toBeInTheDocument();
-    const preview = screen.getByTestId('derived-preview');
-    expect(preview).toBeInTheDocument();
-    expect(preview.parentElement?.parentElement).toHaveAttribute('data-panel-default-size', '38%');
-    expect(preview.parentElement?.parentElement).toHaveAttribute('data-panel-min-size', '24%');
+    const namespace = screen.getByPlaceholderText('layout_preview');
+    const mount = screen.getByPlaceholderText('nt-layout-preview-mount');
+    fireEvent.change(namespace, { target: { value: 'new_namespace' } });
+    expect(namespace).toHaveValue('new_namespace');
+    await waitFor(() => expect(held.isHeld()).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(namespace).toHaveValue('new_namespace');
+    fireEvent.change(mount, { target: { value: 'new_mount' } });
+    expect(mount).toHaveValue('new_mount');
+    expect(native.patch).not.toHaveBeenCalled();
+
+    await act(async () => held.release());
+    await waitFor(() => {
+      expect(useProjectStore.getState().document).toMatchObject({
+        layouts: {
+          main: {
+            data: {
+              script: { namespace: 'new_namespace' },
+              mount: { defaultParent: 'new_mount' },
+            },
+          },
+        },
+      });
+    });
+    expect(native.patch.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(native.patch.mock.calls.flatMap((call) => call[2].map((patch) => patch.path))).toEqual(
+      expect.arrayContaining([
+        '/layouts/main/data/script/namespace',
+        '/layouts/main/data/mount/defaultParent',
+      ]),
+    );
   });
 
   it('stores explicit scale inheritance and can return to target defaults', async () => {

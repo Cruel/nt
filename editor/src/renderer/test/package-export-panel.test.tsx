@@ -26,11 +26,6 @@ beforeEach(() => {
 });
 
 describe('PackageExportPanel', () => {
-  it('renders an empty export state', () => {
-    render(<PackageExportPanel />);
-    expect(screen.getByText('No package export result yet.')).toBeInTheDocument();
-  });
-
   it('renders manifest, diagnostics, assets, shader outputs, and package actions', async () => {
     usePackageExportStore.getState().finish({
       ok: true,

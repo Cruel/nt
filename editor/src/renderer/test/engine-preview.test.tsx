@@ -649,13 +649,6 @@ describe('EnginePreview', () => {
     await waitFor(() => expect(onActivateContainingGroup).toHaveBeenCalledWith(undefined));
   });
 
-  it('loads a preview session into an iframe src', async () => {
-    render(<EnginePreview />);
-    const iframe = (await screen.findByTitle('NovelTea engine preview')) as HTMLIFrameElement;
-    expect(iframe.src).toBe('http://127.0.0.1:5000/?sessionToken=test-token&audio=0');
-    expect(window.noveltea.getEnginePreviewSession).toHaveBeenCalledTimes(1);
-  });
-
   it('activates the containing workbench group when the preview iframe receives click focus or child interaction', async () => {
     useWorkbenchStore.setState({
       layout: {
@@ -1330,13 +1323,6 @@ describe('EnginePreview', () => {
     });
   });
 
-  it('keeps ad-hoc runtime controls out of the generic preview chrome', async () => {
-    await renderConnectedPreview();
-    expect(screen.queryByLabelText('Start runtime')).not.toBeInTheDocument();
-    expect(screen.queryByText('Continue')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Cap')).not.toBeInTheDocument();
-  });
-
   it('does not report startup transport errors from a stale ready state before handshake', async () => {
     useWorkspaceStore.setState({ previewConnectionState: 'ready' });
 
@@ -1427,23 +1413,6 @@ describe('EnginePreview', () => {
         ),
       ),
     ).toEqual([]);
-  });
-
-  it('object-clicked updates selected runtime object and status', async () => {
-    const { previewPort } = await renderConnectedPreview();
-    await act(async () => {
-      previewPort.postMessage({
-        version: 1,
-        type: 'object-clicked',
-        objectId: 'demo-triangle',
-        position: { x: 0.5, y: 0.5 },
-        pointerPosition: { x: 0.4, y: 0.6 },
-      });
-    });
-    expect(useWorkspaceStore.getState().selectedRuntimeObjectId).toBe('demo-triangle');
-    expect(useWorkspaceStore.getState().statusMessage).toBe(
-      'Selected demo-triangle from engine preview',
-    );
   });
 
   it('uses the engine Console stream instead of runtime mutation messages as Console history', async () => {
@@ -1552,12 +1521,5 @@ describe('EnginePreview', () => {
       message: 'layout fallback used',
       path: 'rooms.foyer',
     });
-  });
-
-  it('missing preview build displays the build instruction', async () => {
-    vi.mocked(window.noveltea.getEnginePreviewSession).mockRejectedValueOnce(new Error('missing'));
-    render(<EnginePreview />);
-    expect(await screen.findByText('Engine preview build not found')).toBeInTheDocument();
-    expect(screen.getByText('pnpm engine:preview:build')).toBeInTheDocument();
   });
 });

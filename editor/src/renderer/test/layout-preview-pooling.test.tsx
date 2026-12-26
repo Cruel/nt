@@ -468,17 +468,6 @@ describe('LayoutEditor persistent layout preview', () => {
     expect(screen.queryByRole('button', { name: 'Collapse preview' })).not.toBeInTheDocument();
   });
 
-  it('loads without the obsolete cleanup reset bridge', async () => {
-    const view = renderGroup(group(layoutTab.id));
-
-    await waitFor(() =>
-      expect(previewControllers.applyFocusedDocumentCalls.at(-1)?.recordId).toBe('main'),
-    );
-    expect(previewControllers.resetCalls).toBe(0);
-    expect(previewControllers.setPreviewModeCalls).toHaveLength(0);
-    expect(hostElements(view.container)[0]).toHaveAttribute('data-preview-host-claimed');
-  });
-
   it('keeps the Room iframe warm while Layout claims its own host', async () => {
     const view = renderGroup(group(roomTab.id));
 

@@ -340,9 +340,7 @@ export function AssetEditor({ tab }: WorkbenchEditorProps) {
                   {preparation.status.message ? ` — ${preparation.status.message}` : ''}
                 </span>
                 {preparation.status.pendingReplacement ? (
-                  <Badge variant="outline" data-testid="video-pending-replacement-badge">
-                    {t('videoPreparation.pendingReplacement')}
-                  </Badge>
+                  <Badge variant="outline">{t('videoPreparation.pendingReplacement')}</Badge>
                 ) : null}
                 {preparation.status.state === 'queued' ||
                 preparation.status.state === 'preparing' ? (

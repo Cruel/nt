@@ -109,6 +109,9 @@ Tests are in `editor/src/renderer/test/`, named after the editor or feature.
 Use `.test.ts` for Node tests of protocols, schemas, preload mocks and the widget VM harness.
 Use jsdom for DOM interaction and canvas tests. Test inspector edits at the owning panel or component and use the
 editor shell for behavior that depends on its wiring.
+Cover schema-rule permutations in schema tests. Use representative editor flows to verify command
+dispatch, Save ownership and Undo/Redo. For a held native acknowledgment, exercise one hold per
+distinct ordering of edits and acknowledgments.
 
 ```sh
 pnpm -C editor run typecheck

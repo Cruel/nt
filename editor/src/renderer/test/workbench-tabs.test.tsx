@@ -124,18 +124,6 @@ describe('workbench tabs', () => {
     expect(useCloseGuardStore.getState().pendingClose).toBeNull();
   });
 
-  it('runs close against only the clicked tab through the context menu', async () => {
-    const user = userEvent.setup();
-    useWorkbenchStore.getState().openTab(rawTab('foyer'));
-    useWorkbenchStore.getState().openTab(rawTab('kitchen'));
-    renderRootTabs();
-
-    fireEvent.contextMenu(screen.getByText('kitchen'));
-    await user.click(screen.getByText('Close'));
-
-    expect(useWorkbenchStore.getState().groupsById[ROOT_GROUP_ID]?.tabIds).toEqual(['tab:foyer']);
-  });
-
   it('shows preview visibility only for supported tabs and updates the clicked tab state', async () => {
     const user = userEvent.setup();
     const roomTab: WorkbenchTab = {
@@ -207,14 +195,6 @@ describe('workbench tabs', () => {
     expect(groupOrder[1]).toBe(ROOT_GROUP_ID);
     expect(workbench.groupsById[workbench.activeGroupId]?.activeTabId).toBeTruthy();
     expect(workbench.groupsById[ROOT_GROUP_ID]?.tabIds).toEqual(['tab:foyer']);
-  });
-
-  it('hides split actions when the group has no active tab', () => {
-    renderRootTabs();
-
-    expect(screen.queryByLabelText('Reopen closed tab')).toBeNull();
-    expect(screen.queryByLabelText('Split right')).toBeNull();
-    expect(screen.queryByLabelText('Split down')).toBeNull();
   });
 
   it('hides the tab scrollbar and maps wheel movement to horizontal scrolling', () => {

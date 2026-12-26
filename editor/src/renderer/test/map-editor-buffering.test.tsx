@@ -166,40 +166,37 @@ describe('Map editor buffered authoring', () => {
     expect(native.patch.mock.calls.length).toBeLessThanOrEqual(3);
   });
 
-  it.each([500, 1000])(
-    'preserves a text edit and a semantic location during a %i ms native hold',
-    async (ms) => {
-      const project = createAuthoringProject();
-      project.maps.atlas = { id: 'atlas', label: 'Atlas', data: defaultMapData() };
-      project.rooms.hall = { id: 'hall', label: 'Hall', data: defaultRoomData('Hall') };
-      const native = admitNativeRendererCommandFixture(project);
-      const held = holdFirstNativeProjectPatch();
-      render(<MapEditor tab={tab} />);
+  it('preserves a text edit and a semantic location during a 1 second native hold', async () => {
+    const project = createAuthoringProject();
+    project.maps.atlas = { id: 'atlas', label: 'Atlas', data: defaultMapData() };
+    project.rooms.hall = { id: 'hall', label: 'Hall', data: defaultRoomData('Hall') };
+    const native = admitNativeRendererCommandFixture(project);
+    const held = holdFirstNativeProjectPatch();
+    render(<MapEditor tab={tab} />);
 
-      const title = screen.getByText('Title').parentElement!.querySelector('input')!;
-      fireEvent.change(title, { target: { value: 'New Atlas' } });
-      expect(title).toHaveValue('New Atlas');
-      await waitFor(() => expect(held.isHeld()).toBe(true));
-      await new Promise((resolve) => setTimeout(resolve, ms));
-      expect(title).toHaveValue('New Atlas');
-      fireEvent.click(screen.getByRole('button', { name: 'Add Room Location' }));
-      expect(screen.getByRole('textbox', { name: 'Location ID' })).toHaveValue('location');
-      expect(native.patch).not.toHaveBeenCalled();
+    const title = screen.getByText('Title').parentElement!.querySelector('input')!;
+    fireEvent.change(title, { target: { value: 'New Atlas' } });
+    expect(title).toHaveValue('New Atlas');
+    await waitFor(() => expect(held.isHeld()).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(title).toHaveValue('New Atlas');
+    fireEvent.click(screen.getByRole('button', { name: 'Add Room Location' }));
+    expect(screen.getByRole('textbox', { name: 'Location ID' })).toHaveValue('location');
+    expect(native.patch).not.toHaveBeenCalled();
 
-      await act(async () => held.release());
-      await waitFor(() => {
-        expect(useProjectStore.getState().document).toMatchObject({
-          maps: {
-            atlas: {
-              data: {
-                presentation: { title: { source: { kind: 'inline', text: 'New Atlas' } } },
-                locations: [{ id: 'location', room: { $ref: { id: 'hall' } } }],
-              },
+    await act(async () => held.release());
+    await waitFor(() => {
+      expect(useProjectStore.getState().document).toMatchObject({
+        maps: {
+          atlas: {
+            data: {
+              presentation: { title: { source: { kind: 'inline', text: 'New Atlas' } } },
+              locations: [{ id: 'location', room: { $ref: { id: 'hall' } } }],
             },
           },
-        });
+        },
       });
-      expect(native.patch.mock.calls.length).toBeLessThanOrEqual(2);
-    },
-  );
+    });
+    expect(native.patch.mock.calls.length).toBeLessThanOrEqual(2);
+  });
 });

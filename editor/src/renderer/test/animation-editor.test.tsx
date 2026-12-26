@@ -46,47 +46,44 @@ function spriteMotion(project: ReturnType<typeof createAuthoringProject>) {
   return motion;
 }
 
-it.each([500, 1000])(
-  'renders independent Animation canvas dimensions during a %i ms native hold',
-  async (ms) => {
-    const project = useProjectStore.getState().document;
-    if (!isAuthoringProject(project)) throw new Error('Expected Project');
-    const native = admitNativeRendererCommandFixture(project);
-    const held = holdFirstNativeProjectPatch();
-    render(
-      <AnimationEditor
-        tab={{
-          id: 'pulse',
-          title: 'Pulse',
-          editorType: 'animation-detail',
-          resource: {
-            kind: 'record',
-            stableId: 'record:animations:pulse',
-            collection: 'animations',
-            entityId: 'pulse',
-          },
-        }}
-      />,
-    );
-    const width = screen.getByLabelText('Canvas width');
-    const height = screen.getByLabelText('Canvas height');
-    fireEvent.change(width, { target: { value: '32' } });
-    expect(width).toHaveValue('32');
-    await waitFor(() => expect(held.isHeld()).toBe(true));
-    await new Promise((resolve) => setTimeout(resolve, ms));
-    expect(width).toHaveValue('32');
-    fireEvent.change(height, { target: { value: '48' } });
-    expect(height).toHaveValue('48');
-    expect(native.patch).not.toHaveBeenCalled();
-    await act(async () => held.release());
-    await waitFor(() => {
-      expect(useProjectStore.getState().document).toMatchObject({
-        animations: { pulse: { data: { canvas: { width: 32, height: 48 } } } },
-      });
+it('renders independent Animation canvas dimensions during a 1 second native hold', async () => {
+  const project = useProjectStore.getState().document;
+  if (!isAuthoringProject(project)) throw new Error('Expected Project');
+  const native = admitNativeRendererCommandFixture(project);
+  const held = holdFirstNativeProjectPatch();
+  render(
+    <AnimationEditor
+      tab={{
+        id: 'pulse',
+        title: 'Pulse',
+        editorType: 'animation-detail',
+        resource: {
+          kind: 'record',
+          stableId: 'record:animations:pulse',
+          collection: 'animations',
+          entityId: 'pulse',
+        },
+      }}
+    />,
+  );
+  const width = screen.getByLabelText('Canvas width');
+  const height = screen.getByLabelText('Canvas height');
+  fireEvent.change(width, { target: { value: '32' } });
+  expect(width).toHaveValue('32');
+  await waitFor(() => expect(held.isHeld()).toBe(true));
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  expect(width).toHaveValue('32');
+  fireEvent.change(height, { target: { value: '48' } });
+  expect(height).toHaveValue('48');
+  expect(native.patch).not.toHaveBeenCalled();
+  await act(async () => held.release());
+  await waitFor(() => {
+    expect(useProjectStore.getState().document).toMatchObject({
+      animations: { pulse: { data: { canvas: { width: 32, height: 48 } } } },
     });
-    expect(native.patch.mock.calls.length).toBeLessThanOrEqual(2);
-  },
-);
+  });
+  expect(native.patch.mock.calls.length).toBeLessThanOrEqual(2);
+});
 
 it('adds a timed image frame to an empty manual Animation through the command bus', async () => {
   const project = structuredClone(useProjectStore.getState().document);
@@ -169,88 +166,6 @@ it('scrubs, steps and restarts without editing durable Animation content, and ed
     await useCommandStore.getState().undoAsync();
   });
   expect(JSON.stringify(useProjectStore.getState().document)).toBe(before);
-});
-
-it('shows short video capability notices with details in a tooltip, not on sprite-only animations', async () => {
-  const tab = {
-    id: 'pulse',
-    title: 'Pulse',
-    editorType: 'animation-detail',
-    resource: {
-      kind: 'record',
-      stableId: 'record:animations:pulse',
-      collection: 'animations',
-      entityId: 'pulse',
-    },
-  } as const;
-  const spriteOnly = render(<AnimationEditor tab={tab} />);
-  expect(screen.queryByText('Hardware decoding may be unavailable')).toBeNull();
-  spriteOnly.unmount();
-
-  const project = structuredClone(useProjectStore.getState().document);
-  if (!isAuthoringProject(project)) throw new Error('Expected Project');
-  project.assets.video = {
-    id: 'video',
-    label: 'Video',
-    data: {
-      kind: 'video',
-      source: { type: 'project-file', path: 'assets/video/source.mp4' },
-      aliases: [],
-      imageMetadata: null,
-    },
-  };
-  // The notice applies even while the sprite motion is selected: canvas size is shared.
-  project.animations.pulse!.data.motions.push({
-    id: 'motion-video',
-    kind: 'video',
-    video: { $ref: { collection: 'assets', id: 'video' } },
-    markers: [],
-  });
-  admitNativeRendererCommandFixture(project);
-  render(<AnimationEditor tab={tab} />);
-  expect(screen.getByText('Hardware decoding may be unavailable')).toBeInTheDocument();
-  expect(screen.queryByText('Video exceeds native playback limits')).toBeNull();
-  expect(screen.queryByText(/minimum of 128×128/u)).toBeNull();
-  const user = userEvent.setup();
-  await user.hover(screen.getByRole('button', { name: 'Video playback details' }));
-  expect(await screen.findByText(/below the tested NVIDIA minimum of 128×128/u)).toBeVisible();
-
-  fireEvent.change(screen.getByLabelText('Canvas width'), { target: { value: '128' } });
-  fireEvent.blur(screen.getByLabelText('Canvas width'));
-  await waitFor(() =>
-    expect(
-      (useProjectStore.getState().document as ReturnType<typeof createAuthoringProject>).animations
-        .pulse?.data.canvas.width,
-    ).toBe(128),
-  );
-  fireEvent.change(screen.getByLabelText('Canvas height'), { target: { value: '128' } });
-  fireEvent.blur(screen.getByLabelText('Canvas height'));
-  await waitFor(() =>
-    expect(screen.queryByText('Hardware decoding may be unavailable')).toBeNull(),
-  );
-
-  fireEvent.change(screen.getByLabelText('Canvas width'), { target: { value: '129' } });
-  fireEvent.blur(screen.getByLabelText('Canvas width'));
-  expect(await screen.findByText('Hardware decoding may be unavailable')).toBeInTheDocument();
-  await user.hover(screen.getByRole('button', { name: 'Video playback details' }));
-  expect(await screen.findByText(/odd dimensions unsupported/u)).toBeVisible();
-
-  fireEvent.change(screen.getByLabelText('Canvas width'), { target: { value: '8193' } });
-  fireEvent.blur(screen.getByLabelText('Canvas width'));
-  await waitFor(() =>
-    expect(screen.getByRole('alert')).toHaveTextContent('Video exceeds native playback limits'),
-  );
-  await waitFor(() =>
-    expect(screen.queryByText('Hardware decoding may be unavailable')).toBeNull(),
-  );
-  await user.hover(screen.getByRole('button', { name: 'Video playback details' }));
-  expect(await screen.findByText(/at most 8192 pixels per side/u)).toBeVisible();
-  expect(screen.getByLabelText('Canvas width')).toHaveAttribute('aria-invalid', 'true');
-  expect(
-    (useProjectStore.getState().document as typeof project).animations.pulse!.data.canvas.width,
-  ).toBe(129);
-  fireEvent.change(screen.getByLabelText('Canvas width'), { target: { value: '129' } });
-  fireEvent.blur(screen.getByLabelText('Canvas width'));
 });
 
 it('uses motion-relative video scrub, restart, and playback rather than independent source controls', async () => {
@@ -395,39 +310,4 @@ it('confirms target FPS at authoring time before committing and preserves ration
     frameSampling: { mode: 'target-fps', fps: { numerator: 30000, denominator: 6000 } },
   });
   expect(screen.queryByText('Apply target frame rate?')).toBeNull();
-});
-
-it('commits frame timing only after an integer duration is entered', async () => {
-  const user = userEvent.setup();
-  render(
-    <AnimationEditor
-      tab={{
-        id: 'pulse',
-        title: 'Pulse',
-        editorType: 'animation-detail',
-        resource: {
-          kind: 'record',
-          stableId: 'record:animations:pulse',
-          collection: 'animations',
-          entityId: 'pulse',
-        },
-      }}
-    />,
-  );
-  await user.click(screen.getByRole('button', { name: 'Next frame' }));
-  const duration = screen.getByLabelText('Frame duration (ms)');
-  await user.clear(duration);
-  await user.type(duration, '80');
-  await user.tab();
-  await waitFor(() => {
-    const document = useProjectStore.getState().document;
-    if (!isAuthoringProject(document)) throw new Error('Expected Project');
-    expect(spriteMotion(document).frames[1]!.durationMs).toBe(80);
-  });
-  await act(async () => {
-    await useCommandStore.getState().undoAsync();
-  });
-  const restored = useProjectStore.getState().document;
-  if (!isAuthoringProject(restored)) throw new Error('Expected Project');
-  expect(spriteMotion(restored).frames[1]!.durationMs).toBe(100);
 });

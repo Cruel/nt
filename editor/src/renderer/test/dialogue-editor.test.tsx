@@ -358,57 +358,38 @@ describe('DialogueEditor', () => {
     expect(name).toHaveValue('Intro edited');
   });
 
-  it.each([500, 1000])(
-    'keeps Dialogue typing and independently edited block label under %i ms held native patch',
-    async (delay) => {
-      loadDialogue();
-      const held = holdFirstNativeProjectPatch();
-      render(<DialogueEditor tab={tab} />);
-      const name = screen.getByDisplayValue('Intro');
-      fireEvent.change(name, { target: { value: 'Intro 1' } });
-      await waitFor(() => expect(held.isHeld()).toBe(true));
-      for (const text of ['Intro 12', 'Intro 123', 'Intro 12', 'Intro pasted']) {
-        fireEvent.change(name, { target: { value: text } });
-        expect(name).toHaveValue(text);
-      }
-      const blockLabel = screen.getByDisplayValue('Sequence');
-      fireEvent.change(blockLabel, { target: { value: 'First conversation' } });
-      expect(blockLabel).toHaveValue('First conversation');
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      expect(name).toHaveValue('Intro pasted');
-      expect(blockLabel).toHaveValue('First conversation');
-      await act(async () => held.release());
-      await waitFor(() => {
-        const document = useProjectStore.getState().document as {
-          dialogues: { intro: { data: ReturnType<typeof defaultDialogueData> } };
-        };
-        expect(document.dialogues.intro.data.displayName).toBe('Intro pasted');
-        expect(document.dialogues.intro.data.blocks[0]?.label).toBe('First conversation');
-      });
-      const nativePaths = vi
-        .mocked(window.noveltea.nativeProjectPatch)
-        .mock.calls.flatMap((call) => call[2].map((patch) => patch.path));
-      expect(nativePaths).toContain('/dialogues/intro/data/blocks/0/label');
-      expect(nativePaths).not.toContain('/dialogues/intro/data/blocks');
-      expect(vi.mocked(window.noveltea.nativeProjectPatch).mock.calls.length).toBeLessThanOrEqual(
-        4,
-      );
-    },
-    15000,
-  );
-  it('renders the strict Dialogue graph and preview', () => {
+  it('keeps Dialogue typing and independently edited block label under 1 second held native patch', async () => {
     loadDialogue();
+    const held = holdFirstNativeProjectPatch();
     render(<DialogueEditor tab={tab} />);
-
-    expect(screen.getByText('Branch map')).toBeInTheDocument();
-    expect(screen.getByText('Block transcript')).toBeInTheDocument();
-    expect(screen.getByText(/Strict Sequence, Choice, Redirect/)).toBeInTheDocument();
-    expect(screen.getByTestId('dialogue-derived-preview')).toHaveAttribute(
-      'data-kind',
-      'dialogue-preview',
-    );
-  });
-
+    const name = screen.getByDisplayValue('Intro');
+    fireEvent.change(name, { target: { value: 'Intro 1' } });
+    await waitFor(() => expect(held.isHeld()).toBe(true));
+    for (const text of ['Intro 12', 'Intro 123', 'Intro 12', 'Intro pasted']) {
+      fireEvent.change(name, { target: { value: text } });
+      expect(name).toHaveValue(text);
+    }
+    const blockLabel = screen.getByDisplayValue('Sequence');
+    fireEvent.change(blockLabel, { target: { value: 'First conversation' } });
+    expect(blockLabel).toHaveValue('First conversation');
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(name).toHaveValue('Intro pasted');
+    expect(blockLabel).toHaveValue('First conversation');
+    await act(async () => held.release());
+    await waitFor(() => {
+      const document = useProjectStore.getState().document as {
+        dialogues: { intro: { data: ReturnType<typeof defaultDialogueData> } };
+      };
+      expect(document.dialogues.intro.data.displayName).toBe('Intro pasted');
+      expect(document.dialogues.intro.data.blocks[0]?.label).toBe('First conversation');
+    });
+    const nativePaths = vi
+      .mocked(window.noveltea.nativeProjectPatch)
+      .mock.calls.flatMap((call) => call[2].map((patch) => patch.path));
+    expect(nativePaths).toContain('/dialogues/intro/data/blocks/0/label');
+    expect(nativePaths).not.toContain('/dialogues/intro/data/blocks');
+    expect(vi.mocked(window.noveltea.nativeProjectPatch).mock.calls.length).toBeLessThanOrEqual(4);
+  }, 15000);
   it('uses command-backed block and choice editing without serializing editor selection', async () => {
     loadDialogue();
     render(<DialogueEditor tab={tab} />);

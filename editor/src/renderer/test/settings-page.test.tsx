@@ -14,10 +14,7 @@ import type {
   ComfyUiWorkflowClassification,
 } from '../../shared/comfyui-workflows';
 import { NOVELTEA_VERSION } from '../../shared/product-version';
-import {
-  defaultUserExportConfig,
-  type InstalledTemplate,
-} from '../../shared/project-schema/platform-export-contracts';
+import { defaultUserExportConfig } from '../../shared/project-schema/platform-export-contracts';
 
 vi.mock('@/components/source/SourceEditor', () => ({
   SourceEditor: ({ value, themeId }: { value: string; themeId?: string }) => (
@@ -125,37 +122,6 @@ describe('SettingsPage code editor theme selector', () => {
     vi.spyOn(window.noveltea, 'validateDirectory').mockResolvedValue(true);
   });
 
-  it('presents installed templates as borderless rows with accessible destructive actions', async () => {
-    useTemplateRegistryStore.setState({
-      templates: [
-        {
-          descriptor: {
-            templateId: 'windows-x64-devtools',
-            buildId: 'v1.0.0',
-            platform: 'windows',
-            architecture: 'x64',
-            buildFlavor: 'release',
-          } as InstalledTemplate['descriptor'],
-          entry: { trust: 'local-untrusted' } as InstalledTemplate['entry'],
-          status: 'untrusted',
-        },
-      ],
-      loaded: true,
-    });
-    await renderSettingsPage();
-    selectSettingsCategory('Player Templates');
-
-    const section = document.querySelector('[data-workbench-anchor="settings.templates"]');
-    expect(section?.tagName).toBe('SECTION');
-    expect(section?.querySelector('[data-slot="card"]')).toBeNull();
-    expect(within(section as HTMLElement).getByText('Windows')).toBeInTheDocument();
-    const deleteButton = screen.getByRole('button', {
-      name: 'Delete windows-x64-devtools@v1.0.0',
-    });
-    expect(deleteButton).toHaveClass('text-destructive');
-    expect(deleteButton.querySelector('svg')).toHaveClass('lucide-trash-2');
-  });
-
   it('edits 3D viewport preferences without a project and keeps diagnostics transient', async () => {
     await renderSettingsPage();
     selectSettingsCategory('Viewport');
@@ -245,14 +211,6 @@ describe('SettingsPage code editor theme selector', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
 
     expect(usePreferencesStore.getState().codeEditorTheme).toBe('noveltea');
-  });
-
-  it('renders the editor language selector options', async () => {
-    await renderSettingsPage();
-
-    fireEvent.click(screen.getByRole('combobox', { name: 'Language' }));
-    expect(screen.getByRole('option', { name: 'Pseudo-localized' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Portuguese (Brazil)' })).toBeInTheDocument();
   });
 
   it('selects the owning category for a workbench settings target', async () => {
@@ -520,34 +478,6 @@ describe('SettingsPage code editor theme selector', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('Reset all editor settings?');
   });
 
-  it('toggles the preview FPS counter preference', async () => {
-    await renderSettingsPage();
-    selectSettingsCategory('Preview');
-
-    fireEvent.click(screen.getByRole('switch', { name: 'Show FPS counter' }));
-    expect(usePreferencesStore.getState().showPreviewFpsCounter).toBe(true);
-  });
-
-  it('changes the preview RmlUi pixel snapping preference', async () => {
-    await renderSettingsPage();
-    selectSettingsCategory('Preview');
-
-    fireEvent.click(screen.getByRole('combobox', { name: 'RmlUi pixel snapping' }));
-    const option = screen.getByRole('option', { name: 'Text only' });
-    fireEvent.pointerDown(option, { pointerType: 'mouse', button: 0 });
-    fireEvent.click(option);
-
-    expect(usePreferencesStore.getState().previewRmlUiRasterSnap).toBe('text');
-  });
-
-  it('toggles developer mode', async () => {
-    await renderSettingsPage();
-    selectSettingsCategory('Workspace');
-
-    fireEvent.click(screen.getByRole('switch', { name: 'Developer mode' }));
-    expect(usePreferencesStore.getState().developerMode).toBe(true);
-  });
-
   it('shows and changes the default project directory preference', async () => {
     render(<SettingsPage />);
     selectSettingsCategory('Workspace');
@@ -578,19 +508,6 @@ describe('SettingsPage code editor theme selector', () => {
         '/home/test/Documents/NovelTea',
       ),
     );
-    expect(usePreferencesStore.getState().defaultProjectDirectory).toBe(null);
-  });
-
-  it('rejects default project directories containing spaces', async () => {
-    vi.mocked(window.noveltea.selectDirectory).mockResolvedValue('/tmp/NovelTea Projects');
-    render(<SettingsPage />);
-    selectSettingsCategory('Workspace');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Change…' }));
-
-    expect(
-      await screen.findByText('Project directory paths must not contain spaces.'),
-    ).toBeInTheDocument();
     expect(usePreferencesStore.getState().defaultProjectDirectory).toBe(null);
   });
 

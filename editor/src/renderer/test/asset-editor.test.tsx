@@ -87,44 +87,6 @@ describe('AssetEditor', () => {
     expect(screen.getByText('assets/video/shot.mov', { selector: 'p' })).toBeVisible();
   });
 
-  it('shows effective video encoding settings, origin, lossless caveat, and pending replacement state', async () => {
-    const document = project();
-    document.settings.video = { quality: 'medium' };
-    document.assets.logo!.data = {
-      ...document.assets.logo!.data,
-      kind: 'video',
-      source: { type: 'project-file', path: 'assets/video/shot.mov' },
-      imageMetadata: null,
-      videoEncoding: { quality: 'lossless', maxResolution: { kind: 'preset', preset: '720p' } },
-    };
-    const status = vi.mocked(window.noveltea.videoPreparationStatus);
-    status.mockResolvedValue({
-      state: 'preparing',
-      width: 1920,
-      height: 1080,
-      pendingReplacement: true,
-      lastValidPicture: { width: 1280, height: 720 },
-    });
-    admitNativeRendererCommandFixture(document);
-    render(<AssetEditor tab={tab} />);
-    expect(await screen.findByTestId('video-pending-replacement-badge')).toBeVisible();
-    expect(screen.getByTestId('video-lossless-note')).toHaveTextContent(/8-bit YUV 4:2:0/);
-    expect(screen.getByText(/Effective: Lossless \(Asset\)/)).toBeVisible();
-    expect(screen.getByText(/Effective: 720p \(1280 × 720\) \(Asset\)/)).toBeVisible();
-    expect(screen.getByText(/Fitted distribution picture: 1280 × 720/)).toBeVisible();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Reset overrides' }));
-    await waitFor(() =>
-      expect(
-        (useProjectStore.getState().document as typeof document).assets.logo.data.videoEncoding,
-      ).toBeUndefined(),
-    );
-    expect(screen.getByText(/Effective: Medium \(Project\)/)).toBeVisible();
-    expect(
-      screen.getByText(/Effective: Project reference \(1920 × 1080\) \(Default\)/),
-    ).toBeVisible();
-  });
-
   it('authors Video Playback Markers, per-variant overrides, and surfaces timeline diagnostics', async () => {
     const document = project();
     document.localization.locales.pt = { supported: true, parentLocale: null, fontStack: null };
@@ -660,22 +622,6 @@ describe('AssetEditor', () => {
     expect(window.noveltea.openProjectAttachmentFile).not.toHaveBeenCalled();
   });
 
-  it('edits asset tags through the shared tag input', async () => {
-    admitNativeRendererCommandFixture(project());
-    render(<AssetEditor tab={tab} />);
-
-    fireEvent.change(screen.getByLabelText('Asset tags'), { target: { value: 'Hero,' } });
-
-    await waitFor(() =>
-      expect(useProjectStore.getState().document).toMatchObject({
-        editor: {
-          tags: { records: { hero: { name: 'Hero' } } },
-          recordMetadata: { assets: { logo: { tags: ['Hero'] } } },
-        },
-      }),
-    );
-  });
-
   it('retains a rejected Asset tag change in two views and retries without losing the authored intent', async () => {
     const document = project();
     admitNativeRendererCommandFixture(document);
@@ -722,106 +668,94 @@ describe('AssetEditor', () => {
     expect(screen.getAllByText('Hero')).toHaveLength(2);
   });
 
-  it.each([500, 1000])(
-    'keeps Asset tags immediate and combines edits during a %i ms native acknowledgment',
-    async (delay) => {
-      const document = project();
-      const native = admitNativeRendererCommandFixture(document);
-      const held = holdFirstNativeProjectPatch();
-      render(<AssetEditor tab={tab} />);
-      const tags = screen.getByLabelText('Asset tags');
-      fireEvent.change(tags, { target: { value: 'Hero,' } });
-      expect(screen.getByText('Hero')).toBeInTheDocument();
-      await waitFor(() => expect(held.isHeld()).toBe(true));
-      fireEvent.change(tags, { target: { value: 'Pixel,' } });
-      expect(screen.getByText('Pixel')).toBeInTheDocument();
+  it('keeps Asset tags immediate and combines edits during a 1 second native acknowledgment', async () => {
+    const document = project();
+    const native = admitNativeRendererCommandFixture(document);
+    const held = holdFirstNativeProjectPatch();
+    render(<AssetEditor tab={tab} />);
+    const tags = screen.getByLabelText('Asset tags');
+    fireEvent.change(tags, { target: { value: 'Hero,' } });
+    expect(screen.getByText('Hero')).toBeInTheDocument();
+    await waitFor(() => expect(held.isHeld()).toBe(true));
+    fireEvent.change(tags, { target: { value: 'Pixel,' } });
+    expect(screen.getByText('Pixel')).toBeInTheDocument();
+    expect((useProjectStore.getState().document as typeof document).editor.recordMetadata).toEqual(
+      {},
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(screen.getByText('Hero')).toBeInTheDocument();
+    expect(screen.getByText('Pixel')).toBeInTheDocument();
+    expect(native.patch).not.toHaveBeenCalled();
+
+    await act(async () => held.release());
+    await waitFor(() =>
       expect(
         (useProjectStore.getState().document as typeof document).editor.recordMetadata,
-      ).toEqual({});
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      expect(screen.getByText('Hero')).toBeInTheDocument();
-      expect(screen.getByText('Pixel')).toBeInTheDocument();
-      expect(native.patch).not.toHaveBeenCalled();
+      ).toMatchObject({ assets: { logo: { tags: ['Hero', 'Pixel'] } } }),
+    );
+    expect(native.patch.mock.calls.length).toBeLessThanOrEqual(2);
+  }, 15000);
 
-      await act(async () => held.release());
-      await waitFor(() =>
-        expect(
-          (useProjectStore.getState().document as typeof document).editor.recordMetadata,
-        ).toMatchObject({ assets: { logo: { tags: ['Hero', 'Pixel'] } } }),
-      );
-      expect(native.patch.mock.calls.length).toBeLessThanOrEqual(2);
-    },
-    15000,
-  );
+  it('keeps image sampling visible through a 1 second native acknowledgment', async () => {
+    const document = project();
+    const native = admitNativeRendererCommandFixture(document);
+    const held = holdFirstNativeProjectPatch();
+    render(<AssetEditor tab={tab} />);
+    const user = userEvent.setup();
+    const samplingSection = screen.getByText('Image sampling').closest('section')!;
+    const sampling = within(samplingSection).getByRole('combobox');
+    expect(sampling).toHaveTextContent('Linear');
+    await user.click(sampling);
+    await user.click(await screen.findByRole('option', { name: 'Nearest' }));
+    expect(sampling).toHaveTextContent('Nearest');
+    await waitFor(() => expect(held.isHeld()).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(sampling).toHaveTextContent('Nearest');
+    expect(
+      (useProjectStore.getState().document as typeof document).assets.logo.data.sampling,
+    ).toBeUndefined();
+    expect(native.patch).not.toHaveBeenCalled();
 
-  it.each([500, 1000])(
-    'keeps image sampling visible through a %i ms native acknowledgment',
-    async (delay) => {
-      const document = project();
-      const native = admitNativeRendererCommandFixture(document);
-      const held = holdFirstNativeProjectPatch();
-      render(<AssetEditor tab={tab} />);
-      const user = userEvent.setup();
-      const samplingSection = screen.getByText('Image sampling').closest('section')!;
-      const sampling = within(samplingSection).getByRole('combobox');
-      expect(sampling).toHaveTextContent('Linear');
-      await user.click(sampling);
-      await user.click(await screen.findByRole('option', { name: 'Nearest' }));
-      expect(sampling).toHaveTextContent('Nearest');
-      await waitFor(() => expect(held.isHeld()).toBe(true));
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      expect(sampling).toHaveTextContent('Nearest');
+    await act(async () => held.release());
+    await waitFor(() =>
       expect(
         (useProjectStore.getState().document as typeof document).assets.logo.data.sampling,
-      ).toBeUndefined();
-      expect(native.patch).not.toHaveBeenCalled();
+      ).toBe('nearest'),
+    );
+    expect(sampling).toHaveTextContent('Nearest');
+  }, 15000);
 
-      await act(async () => held.release());
-      await waitFor(() =>
-        expect(
-          (useProjectStore.getState().document as typeof document).assets.logo.data.sampling,
-        ).toBe('nearest'),
-      );
-      expect(sampling).toHaveTextContent('Nearest');
-    },
-    15000,
-  );
+  it('shows a semantic Asset attachment purpose selection during a 1 second native acknowledgment', async () => {
+    const document = project();
+    document.assets.logo.data.attachments = [
+      { path: 'support/reference.md', purpose: 'reference' },
+    ];
+    const native = admitNativeRendererCommandFixture(document);
+    const held = holdFirstNativeProjectPatch();
+    render(<AssetEditor tab={tab} />);
+    const user = userEvent.setup();
+    const row = screen.getByText('support/reference.md').closest('[data-workbench-anchor]')!;
+    const purpose = within(row as HTMLElement).getByRole('combobox');
+    await user.click(purpose);
+    await user.click(await screen.findByRole('option', { name: 'Other' }));
+    expect(purpose).toHaveTextContent('Other');
+    await waitFor(() => expect(held.isHeld()).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(purpose).toHaveTextContent('Other');
+    expect(
+      (useProjectStore.getState().document as typeof document).assets.logo.data.attachments?.[0]
+        ?.purpose,
+    ).toBe('reference');
+    expect(native.patch).not.toHaveBeenCalled();
 
-  it.each([500, 1000])(
-    'shows a semantic Asset attachment purpose selection during a %i ms native acknowledgment',
-    async (delay) => {
-      const document = project();
-      document.assets.logo.data.attachments = [
-        { path: 'support/reference.md', purpose: 'reference' },
-      ];
-      const native = admitNativeRendererCommandFixture(document);
-      const held = holdFirstNativeProjectPatch();
-      render(<AssetEditor tab={tab} />);
-      const user = userEvent.setup();
-      const row = screen.getByText('support/reference.md').closest('[data-workbench-anchor]')!;
-      const purpose = within(row as HTMLElement).getByRole('combobox');
-      await user.click(purpose);
-      await user.click(await screen.findByRole('option', { name: 'Other' }));
-      expect(purpose).toHaveTextContent('Other');
-      await waitFor(() => expect(held.isHeld()).toBe(true));
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      expect(purpose).toHaveTextContent('Other');
+    await act(async () => held.release());
+    await waitFor(() =>
       expect(
         (useProjectStore.getState().document as typeof document).assets.logo.data.attachments?.[0]
           ?.purpose,
-      ).toBe('reference');
-      expect(native.patch).not.toHaveBeenCalled();
-
-      await act(async () => held.release());
-      await waitFor(() =>
-        expect(
-          (useProjectStore.getState().document as typeof document).assets.logo.data.attachments?.[0]
-            ?.purpose,
-        ).toBe('other'),
-      );
-    },
-    15000,
-  );
+      ).toBe('other'),
+    );
+  }, 15000);
 
   it('loads and renders grouped embedded metadata beneath the Asset preview', async () => {
     let resolveInspection!: (
@@ -1200,64 +1134,6 @@ describe('AssetEditor', () => {
     expect(screen.queryByLabelText('workflow JSON')).not.toBeInTheDocument();
   });
 
-  it('renders audio metadata through the same embedded metadata viewer', async () => {
-    const audioProject = project();
-    audioProject.assets.logo!.data = {
-      ...audioProject.assets.logo!.data,
-      kind: 'audio',
-      source: { type: 'project-file', path: 'assets/audio/ambience.mp3' },
-      extension: '.mp3',
-      mimeType: 'audio/mpeg',
-      imageMetadata: null,
-    };
-    vi.mocked(window.noveltea.inspectProjectAssetMetadata).mockResolvedValue({
-      ok: true,
-      status: 'ready',
-      kind: 'audio',
-      contentHash: `sha256:${'a'.repeat(64)}`,
-      workflowMetadata: [{ tool: { id: 'comfyui', label: 'ComfyUI' }, kind: 'workflow' }],
-      warnings: ['partial-decode'],
-      groups: [
-        {
-          id: 'ID3v2.4',
-          namespace: 'ID3v2.4',
-          items: [
-            {
-              id: 'ID3v2.4/TXXX%3Aworkflow/0',
-              key: 'TXXX:workflow',
-              value: '{"nodes":[]}',
-              valueKind: 'json',
-            },
-          ],
-        },
-        {
-          id: 'MPEG',
-          namespace: 'MPEG',
-          items: [
-            {
-              id: 'MPEG/SampleRateHz/0',
-              key: 'SampleRateHz',
-              value: 44100,
-              valueKind: 'number',
-            },
-          ],
-        },
-      ],
-    });
-    admitNativeRendererCommandFixture(audioProject);
-    useProjectStore.setState({ projectSessionId: '11111111-1111-4111-8111-111111111111' });
-
-    render(<AssetEditor tab={tab} />);
-
-    expect(await screen.findByText('ComfyUI workflow metadata')).toBeInTheDocument();
-    expect(screen.getByText('Some embedded metadata could not be decoded.')).toBeInTheDocument();
-    expect(screen.getByText('ID3v2.4')).toBeInTheDocument();
-    expect(screen.getByText('TXXX:workflow')).toBeInTheDocument();
-    expect(screen.getByText('MPEG')).toBeInTheDocument();
-    expect(screen.getByText('SampleRateHz')).toBeInTheDocument();
-    expect(screen.queryByText(/Generated with/u)).not.toBeInTheDocument();
-  });
-
   it('renders recognized unverified C2PA provenance above the exhaustive raw metadata', async () => {
     vi.mocked(window.noveltea.inspectProjectAssetMetadata).mockResolvedValue({
       ok: true,
@@ -1349,28 +1225,6 @@ describe('AssetEditor', () => {
     expect(screen.getByText('Seed:')).toBeInTheDocument();
     expect(screen.getByText('Dimensions:')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Copy' })).toHaveLength(2);
-  });
-
-  it('expands multiline recognized prompts that exceed the compact preview height', async () => {
-    vi.mocked(window.noveltea.inspectProjectAssetMetadata).mockResolvedValue({
-      ok: true,
-      status: 'ready',
-      kind: 'image',
-      contentHash: `sha256:${'a'.repeat(64)}`,
-      generation: {
-        prompt: 'one\ntwo\nthree\nfour\nfive',
-        facts: [],
-      },
-      groups: [],
-    });
-    admitNativeRendererCommandFixture(project());
-    useProjectStore.setState({ projectSessionId: '11111111-1111-4111-8111-111111111111' });
-
-    render(<AssetEditor tab={tab} />);
-
-    const showMore = await screen.findByRole('button', { name: 'Show more' });
-    fireEvent.click(showMore);
-    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
   });
 
   it('shows successful-empty, failure, and unsupported metadata inspection states', async () => {

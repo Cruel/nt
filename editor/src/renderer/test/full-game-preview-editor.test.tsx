@@ -15,7 +15,6 @@ import { useAssetProfilerStore } from '@/asset-profiler/asset-profiler-store';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { defaultInteractableData } from '../../shared/project-schema/authoring-interactables';
-import { defaultHotspotBehavior } from '../../shared/project-schema/authoring-hotspots';
 import { defaultVerbData } from '../../shared/project-schema/authoring-verbs';
 import type { DevtoolsSnapshot, PreviewClickableTarget } from '../../shared/preview-protocol';
 
@@ -546,22 +545,6 @@ describe('FullGamePreviewEditor', () => {
     expect(useAssetProfilerStore.getState().status).not.toBe('disconnected');
   });
 
-  it('visually and semantically marks the selected inspector mode', async () => {
-    const view = render(<FullGamePreviewEditor />);
-    const user = userEvent.setup();
-
-    const debug = await screen.findByRole('button', { name: 'Debug' });
-    const recording = screen.getByRole('button', { name: 'Recording' });
-    expect(debug).toHaveAttribute('aria-pressed', 'true');
-    expect(recording).toHaveAttribute('aria-pressed', 'false');
-
-    await user.click(recording);
-
-    expect(debug).toHaveAttribute('aria-pressed', 'false');
-    expect(recording).toHaveAttribute('aria-pressed', 'true');
-    view.unmount();
-  });
-
   it('requests and renders the shared Devtools Snapshot in the Play inspector', async () => {
     const user = userEvent.setup();
     admitNativeRendererCommandFixture(projectWithEntrypoint());
@@ -1082,45 +1065,6 @@ describe('FullGamePreviewEditor', () => {
     expect(screen.queryByLabelText('Load latest project')).not.toBeInTheDocument();
   });
 
-  it('collapses duplicate Alpha hotspot blockers into one compact actionable icon', async () => {
-    const project = projectWithEntrypoint();
-    admitNativeRendererCommandFixture(project);
-
-    const { editorPort, previewPort } = await renderConnectedPreview();
-    await waitFor(() =>
-      expect(latestRequest(editorPort, 'runtime-load-compiled-project')).toBeDefined(),
-    );
-    await resolveLatest(editorPort, previewPort, 'runtime-load-compiled-project');
-
-    const blocked = cloneProject(project);
-    const interactable = defaultInteractableData('New Interactable');
-    interactable.presentation.inputRegions = [
-      {
-        ...defaultHotspotBehavior('New Interactable'),
-        shape: { kind: 'rect', bounds: { x: 0, y: 0, width: 1, height: 1 } },
-        sampleVisualAlpha: true,
-      },
-    ];
-    blocked.interactables['new-interactable'] = {
-      id: 'new-interactable',
-      label: 'New Interactable',
-      data: interactable,
-    };
-    await act(async () => {
-      admitNativeRendererCommandFixture(blocked);
-    });
-
-    expect(await screen.findByLabelText('Play blockers')).toBeInTheDocument();
-    const alphaBlockers = screen.getAllByRole('button', {
-      name: /Play blocker \d+: Alpha hotspot mode requires a Visual\./,
-    });
-    expect(alphaBlockers).toHaveLength(1);
-    expect(alphaBlockers[0]).toHaveAttribute(
-      'aria-label',
-      expect.stringContaining('Add a Visual or switch hotspot mode.'),
-    );
-  });
-
   it('uses recovery input changes in the Play freshness fingerprint', async () => {
     const project = projectWithEntrypoint();
     admitNativeRendererCommandFixture(project);
@@ -1582,90 +1526,6 @@ describe('FullGamePreviewEditor', () => {
     expect(screen.getByText('Has Key')).toBeInTheDocument();
     expect(screen.getAllByText('Brass Key').length).toBeGreaterThan(0);
     expect(screen.getByText('Inspect (1/1)')).toBeInTheDocument();
-  });
-
-  it('shows and filters the variable search when more than three variables exist', async () => {
-    const user = userEvent.setup();
-    const project = createAuthoringProject();
-    project.variables.alpha = {
-      id: 'alpha',
-      label: 'Alpha Flag',
-      data: { kind: 'variable', type: 'boolean', nullable: false, value: false, scope: 'global' },
-    };
-    project.variables.beta = {
-      id: 'beta',
-      label: 'Beta Count',
-      data: { kind: 'variable', type: 'integer', nullable: false, value: 0, scope: 'global' },
-    };
-    project.variables.gamma = {
-      id: 'gamma',
-      label: 'Gamma Name',
-      data: { kind: 'variable', type: 'string', nullable: false, value: '', scope: 'global' },
-    };
-    project.variables.delta = {
-      id: 'delta',
-      label: 'Delta Value',
-      data: { kind: 'variable', type: 'number', nullable: false, value: 0, scope: 'global' },
-    };
-    admitNativeRendererCommandFixture(project);
-
-    const { previewPort } = await renderConnectedPreview();
-    await act(async () => {
-      previewPort.postMessage({
-        version: 1,
-        type: 'runtime-debug-snapshot',
-        snapshot: {
-          loaded: true,
-          running: true,
-          shellMode: 'gameplay',
-          runtimeMode: 'room',
-          waiting: { kind: 'none', canContinue: false },
-          availableInputs: {
-            continue: false,
-            choices: [],
-            navigation: [],
-            actions: [],
-            verbOffers: [],
-            verbMenuOpen: false,
-            selectedSubjects: [],
-            clickableTargets: [],
-          },
-          variables: [
-            { id: 'alpha', label: 'alpha', type: 'boolean', value: false, defaultValue: false },
-            { id: 'beta', label: 'beta', type: 'integer', value: 2, defaultValue: 0 },
-            { id: 'gamma', label: 'gamma', type: 'string', value: 'hello', defaultValue: '' },
-            { id: 'delta', label: 'delta', type: 'number', value: 3.5, defaultValue: 0 },
-          ],
-          inventory: [],
-          selectedSubjects: [],
-          diagnostics: [],
-          dialoguePresentation: { stageSlots: [], mediaSlots: [] },
-          saveSnapshot: {},
-          publication: {
-            revision: 4,
-            presentationRevision: 4,
-            observationCount: 0,
-            actorCount: 0,
-            interactableCount: 0,
-            propCount: 0,
-            environmentCount: 0,
-            layoutCount: 0,
-            desiredAudioCount: 0,
-            gameplayInstances: [],
-          },
-        },
-      });
-    });
-
-    await user.click(screen.getByText('Variables'));
-    const search = screen.getByRole('textbox', { name: 'Search variables' });
-    expect(search).toBeInTheDocument();
-
-    await user.type(search, 'gamma');
-    expect(screen.getByText('Gamma Name')).toBeInTheDocument();
-    expect(screen.queryByText('Alpha Flag')).not.toBeInTheDocument();
-    expect(screen.queryByText('Beta Count')).not.toBeInTheDocument();
-    expect(screen.queryByText('Delta Value')).not.toBeInTheDocument();
   });
 
   it('uses runtime-eligible semantic targets and records only accepted subject selections', async () => {

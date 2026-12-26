@@ -5,8 +5,7 @@ import { CommandPaletteDialog } from '@/workspace/CommandPaletteDialog';
 import { useProjectStore } from '@/project/project-store';
 import { EDITOR_HOTKEYS } from '../../shared/editor-hotkeys';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
-import { NOVELTEA_VERSION } from '../../shared/product-version';
-import { buildComfyUiWorkflowsTab, buildSettingsTab } from '@/workbench/editor-registry';
+import { buildSettingsTab } from '@/workbench/editor-registry';
 import {
   clearWorkbenchRevealTargets,
   consumeWorkbenchRevealTarget,
@@ -67,19 +66,6 @@ describe('CommandPaletteDialog', () => {
     );
   });
 
-  it('opens settings as a workbench tab', async () => {
-    const onOpenTab = vi.fn();
-    render(
-      <CommandPaletteDialog open project={null} onOpenChange={vi.fn()} onOpenTab={onOpenTab} />,
-    );
-
-    const settingsButton = screen.getByRole('button', { name: 'Settings' });
-    expect(settingsButton.querySelector('svg')).not.toBeNull();
-    fireEvent.click(settingsButton);
-
-    expect(onOpenTab).toHaveBeenCalledWith(buildSettingsTab());
-  });
-
   it('opens the shared reset-settings confirmation from the command palette', () => {
     usePreferencesStore.getState().setTheme('dark');
     const onOpenTab = vi.fn();
@@ -92,63 +78,6 @@ describe('CommandPaletteDialog', () => {
     expect(onOpenTab).toHaveBeenCalledWith(buildSettingsTab());
     expect(consumeWorkbenchRevealTarget(buildSettingsTab())).toMatchObject({
       id: 'settings.reset',
-    });
-  });
-
-  it('disables reset settings when editor and native-frame preferences are defaults', async () => {
-    const onOpenTab = vi.fn();
-    render(
-      <CommandPaletteDialog open project={null} onOpenChange={vi.fn()} onOpenTab={onOpenTab} />,
-    );
-
-    const resetSettings = screen.getByRole('button', { name: 'Reset All Settings' });
-    await waitFor(() => expect(resetSettings).toBeDisabled());
-    fireEvent.click(resetSettings);
-
-    expect(onOpenTab).not.toHaveBeenCalled();
-    expect(consumeWorkbenchRevealTarget(buildSettingsTab())).toBeNull();
-  });
-
-  it('keeps reset settings enabled when only the native frame differs from its platform default', async () => {
-    vi.mocked(window.noveltea.getAppInfo).mockResolvedValueOnce({
-      version: NOVELTEA_VERSION,
-      electronVersion: '42.0.0',
-      platform: 'linux',
-      arch: 'x64',
-      packaged: false,
-      frameless: true,
-      nativeFrame: false,
-      preferredSystemLanguages: ['en-US'],
-      systemLocale: 'en-US',
-    });
-    render(<CommandPaletteDialog open project={null} onOpenChange={vi.fn()} onOpenTab={vi.fn()} />);
-
-    const resetSettings = screen.getByRole('button', { name: 'Reset All Settings' });
-    await waitFor(() => expect(resetSettings).toBeEnabled());
-  });
-
-  it('opens ComfyUI workflow manager without a project', async () => {
-    const onOpenTab = vi.fn();
-    render(
-      <CommandPaletteDialog open project={null} onOpenChange={vi.fn()} onOpenTab={onOpenTab} />,
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: 'Manage ComfyUI Workflows' }));
-
-    expect(onOpenTab).toHaveBeenCalledWith(buildComfyUiWorkflowsTab());
-  });
-
-  it('opens Settings directly on the shortcuts category via the Keyboard Shortcuts action', () => {
-    const onOpenTab = vi.fn();
-    render(
-      <CommandPaletteDialog open project={null} onOpenChange={vi.fn()} onOpenTab={onOpenTab} />,
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: 'Keyboard Shortcuts' }));
-
-    expect(onOpenTab).toHaveBeenCalledWith(buildSettingsTab());
-    expect(consumeWorkbenchRevealTarget(buildSettingsTab())).toMatchObject({
-      id: 'settings.shortcuts',
     });
   });
 

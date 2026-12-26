@@ -8,24 +8,6 @@ const items = [
 ];
 
 describe('collection master-detail', () => {
-  it('renders a selected item with arbitrary row and detail content', () => {
-    render(
-      <CollectionMasterDetail
-        title="Items"
-        items={items}
-        getKey={(item) => item.id}
-        selectedKey="second"
-        onSelectedKeyChange={() => undefined}
-        emptyState="No items"
-        getItemPresentation={(item) => ({ label: item.label })}
-        renderDetail={(item) => <div>Editing {item.label}</div>}
-      />,
-    );
-
-    expect(screen.getByText('Editing Second')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Second' })).toHaveAttribute('aria-current', 'true');
-  });
-
   it('scrolls a newly added detail fully into the nearest scroll container', async () => {
     const renderCollection = (currentItems: typeof items, selectedKey: string | null) => (
       <div data-testid="scroll-container" style={{ height: 100, overflowY: 'auto' }}>

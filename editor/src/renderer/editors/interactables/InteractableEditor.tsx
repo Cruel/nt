@@ -538,11 +538,7 @@ export function InteractableEditor({ tab }: WorkbenchEditorProps) {
     );
   }
   return (
-    <div
-      ref={scrollRef}
-      data-interactable-editor-scroll
-      className="h-full overflow-auto bg-background p-4"
-    >
+    <div ref={scrollRef} className="h-full overflow-auto bg-background p-4">
       <div className="flex gap-2">
         <h2 className="text-lg font-semibold">{record.label}</h2>
         <Badge variant="outline">{interactableId}</Badge>

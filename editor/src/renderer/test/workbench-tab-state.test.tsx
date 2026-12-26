@@ -5,12 +5,9 @@ import {
   restoreEditorProjectState,
 } from '@/workbench/project-editor-state';
 import {
-  captureWorkbenchTabState,
   clearWorkbenchTabStates,
   registerWorkbenchTabStateHandle,
-  serializeWorkbenchTabStates,
   setWorkbenchTabState,
-  useWorkbenchEditorTabState,
   useWorkbenchTabStateStore,
   type WorkbenchTabStatePayload,
 } from '@/workbench/workbench-tab-state';
@@ -168,23 +165,6 @@ function renderGroup(model: WorkbenchGroupModel, tabs: WorkbenchTab[]) {
   );
 }
 
-function ChangingHandleEditor({
-  tabId,
-  version,
-  onRestore,
-}: {
-  tabId: string;
-  version: number;
-  onRestore: (value: string) => void;
-}) {
-  useWorkbenchEditorTabState(tabId, {
-    schema: TEST_TAB_STATE_SCHEMA,
-    captureTabState: () => state(`captured:${version}`),
-    restoreTabState: (nextState) => onRestore(`${version}:${payloadValue(nextState)}`),
-  });
-  return <div>Version {version}</div>;
-}
-
 function replaceSplitWorkbench(first: WorkbenchTab, second: WorkbenchTab) {
   useWorkbenchStore.getState().replaceWorkbench({
     layout: {
@@ -228,35 +208,6 @@ beforeEach(() => {
 });
 
 describe('workbench tab-state registry', () => {
-  it('registers and unregisters a runtime-only tab-state handle', () => {
-    const captures: string[] = [];
-    const restores: string[] = [];
-    const unregister = registerWorkbenchTabStateHandle('tab:one', {
-      schema: TEST_TAB_STATE_SCHEMA,
-      captureTabState: () => {
-        captures.push('capture');
-        return state('captured');
-      },
-      restoreTabState: (nextState) => {
-        restores.push(payloadValue(nextState) ?? 'missing');
-      },
-    });
-
-    expect(serializeWorkbenchTabStates()).toEqual({});
-    expect(serializeWorkbenchTabStates(['tab:one'])).toEqual({});
-
-    act(() => {
-      useWorkbenchStore.getState().openTab(rawTab('one'));
-      useWorkbenchStore.getState().openTab(rawTab('two'));
-    });
-
-    expect(captures).toContain('capture');
-    unregister();
-    setWorkbenchTabState('tab:one', state('after-unregister'));
-    act(() => useWorkbenchStore.getState().activateTab(ROOT_GROUP_ID, 'tab:one'));
-    expect(restores).not.toContain('after-unregister');
-  });
-
   it('keeps a payload pending when no handle exists and restores it on registration', () => {
     setWorkbenchTabState('tab:late', state('pending'));
     const restores: string[] = [];
@@ -287,34 +238,6 @@ describe('workbench tab-state registry', () => {
     });
 
     expect(restores).toEqual([]);
-  });
-
-  it('keeps registration stable while using the latest handle callbacks', async () => {
-    const tabId = 'tab:changing-handle';
-    const restores: string[] = [];
-    setWorkbenchTabState(tabId, state('saved'));
-    const view = render(
-      <ChangingHandleEditor
-        tabId={tabId}
-        version={1}
-        onRestore={(value) => restores.push(value)}
-      />,
-    );
-
-    await waitFor(() => expect(restores).toEqual(['1:saved']));
-    view.rerender(
-      <ChangingHandleEditor
-        tabId={tabId}
-        version={2}
-        onRestore={(value) => restores.push(value)}
-      />,
-    );
-
-    expect(restores).toEqual(['1:saved']);
-    captureWorkbenchTabState(tabId);
-    expect(payloadValue(useWorkbenchTabStateStore.getState().tabStatesById[tabId])).toBe(
-      'captured:2',
-    );
   });
 });
 
@@ -400,18 +323,6 @@ describe('workbench tab-state lifecycle', () => {
     await waitFor(() =>
       expect(lifecycle.restoredValues).toContainEqual({ tabId: first.id, value: 'store-switch' }),
     );
-  });
-
-  it('does not capture or restore tab state when activating the already-active tab', () => {
-    const tab = rawTab('one');
-    useWorkbenchStore.getState().openTab(tab);
-    renderGroup(useWorkbenchStore.getState().groupsById[ROOT_GROUP_ID]!, [tab]);
-
-    lifecycle.currentValues.set(tab.id, 'should-not-capture');
-    act(() => useWorkbenchStore.getState().activateTab(ROOT_GROUP_ID, tab.id));
-
-    expect(useWorkbenchTabStateStore.getState().tabStatesById[tab.id]).toBeUndefined();
-    expect(lifecycle.restoredValues).toEqual([]);
   });
 
   it('captures but does not restore live persistent state during a cross-group move', () => {

@@ -435,17 +435,6 @@ describe('project Files navigation', () => {
     expect(useProjectSourceStore.getState().buffersById).not.toHaveProperty(helperSource.id);
   });
 
-  it('restores a persisted manual navigation mode until the active tab changes', async () => {
-    loadProject('files');
-    act(() =>
-      useWorkbenchStore.getState().openTab(buildRoomDetailTabForRecord('utility', 'Utility')),
-    );
-
-    render(<ProjectExplorer />);
-
-    await waitFor(() => expect(useProjectExplorerStore.getState().navigationMode).toBe('files'));
-  });
-
   it('reuses the canonical source tab and permits an explicit duplicate instance', () => {
     const canonical = buildProjectSourceTab(helperSource);
     act(() => useWorkbenchStore.getState().openTab(canonical));

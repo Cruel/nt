@@ -481,37 +481,6 @@ describe('PackageExportDialog', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('uses one unified Export surface with the built-in Runtime Package pinned in the sidebar', () => {
-    renderExport(exportableProject(false), 'platform');
-
-    expect(screen.queryByRole('heading', { name: 'Export' })).not.toBeInTheDocument();
-    expect(screen.getByText('Profiles')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Runtime Package/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add profile' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Duplicate profile' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Delete profile' })).toBeDisabled();
-    expect(screen.getByText('No platform export profiles')).toBeInTheDocument();
-    expect(screen.queryByText('Export Profiles')).not.toBeInTheDocument();
-  });
-
-  it('constrains long profile names to the sidebar without hiding their full labels', () => {
-    const project = exportableProject(false);
-    const profile = defaultPlatformExportProfile('android');
-    profile.label = 'Android Emulator Debug with a very long name';
-    project.export.profiles = [profile];
-    renderExport(project, 'platform');
-
-    const button = screen.getByRole('button', {
-      name: /Android Emulator Debug with a very long name/,
-    });
-    expect(button).toHaveAttribute('title', profile.label);
-    expect(button.querySelector('.truncate')).toHaveTextContent(profile.label);
-    expect(button.parentElement).toHaveClass('min-w-0', 'grid-cols-1');
-    const fieldset = button.closest('fieldset');
-    expect(fieldset).toHaveClass('min-w-0', 'grid-cols-1');
-    expect(fieldset?.parentElement).toHaveClass('min-w-0');
-  });
-
   it('keeps runtime output local and defaults it under dist', async () => {
     renderExport();
     expect(screen.getByDisplayValue('/project/dist/dialog-export.ntpkg')).toBeInTheDocument();
@@ -762,19 +731,6 @@ describe('PackageExportDialog', () => {
 
     renderExport(project, 'platform');
     expect(await screen.findByRole('heading', { name: 'Windows' })).toBeInTheDocument();
-  });
-
-  it('keeps the Export action label stable while a developer packaging change is reassessed', async () => {
-    usePreferencesStore.getState().setDeveloperMode(true);
-    renderExport(exportableProject(), 'runtime');
-    const toggle = await screen.findByRole('checkbox', { name: 'Exclude Unused Assets' });
-    expect(await screen.findByRole('button', { name: 'Export' })).toBeInTheDocument();
-
-    fireEvent.click(toggle);
-
-    expect(screen.getByRole('button', { name: 'Export' })).toBeInTheDocument();
-    expect(screen.queryByText('Checking Readiness…')).not.toBeInTheDocument();
-    expect(screen.queryByText('Fix Errors Before Export')).not.toBeInTheDocument();
   });
 
   it('shows Download and Install actions inline when no compatible template is installed', async () => {

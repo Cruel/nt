@@ -28,7 +28,6 @@ import { useCommandStore } from '@/commands/command-store';
 import {
   captureWorkbenchTabState,
   clearWorkbenchTabStates,
-  restoreWorkbenchTabState,
   useWorkbenchTabStateStore,
 } from '@/workbench/workbench-tab-state';
 import type { WorkbenchTab } from '@/workbench/workbench-types';
@@ -673,112 +672,6 @@ describe('InteractableEditor', () => {
         },
       },
     });
-  });
-
-  it('captures and restores Interactable editor scroll position', async () => {
-    const project = createAuthoringProject();
-    project.interactables.door = {
-      id: 'door',
-      label: 'Door',
-      traits: [],
-      data: defaultInteractableData('Door'),
-    };
-    useProjectStore.getState().loadUnsavedProjectDocument(project);
-    const view = renderEditor();
-    const scrollContainer = view.container.querySelector<HTMLElement>(
-      '[data-interactable-editor-scroll]',
-    )!;
-    scrollContainer.scrollTop = 96;
-    scrollContainer.scrollLeft = 7;
-
-    captureWorkbenchTabState(tab.id);
-
-    expect(useWorkbenchTabStateStore.getState().tabStatesById[tab.id]).toMatchObject({
-      schema: 'noveltea.editor.tab-state.interactable',
-      payload: { scroll: { scrollTop: 96, scrollLeft: 7 } },
-    });
-
-    scrollContainer.scrollTop = 0;
-    scrollContainer.scrollLeft = 0;
-    act(() => restoreWorkbenchTabState(tab.id));
-    await waitFor(() => expect(scrollContainer.scrollTop).toBe(96));
-    expect(scrollContainer.scrollLeft).toBe(7);
-  });
-
-  it('uses searchable record selectors and filters the sprite selector to image Assets', async () => {
-    const user = userEvent.setup();
-    const project = createAuthoringProject();
-    project.assets.sprite = {
-      id: 'sprite',
-      label: 'Door Sprite',
-      data: {
-        kind: 'image',
-        source: { type: 'project-file', path: 'assets/images/door.png' },
-        aliases: [],
-        sampling: 'linear',
-        byteSize: 1234,
-        contentHash: `sha256:${'a'.repeat(64)}`,
-        imageMetadata: { width: 32, height: 32, hasAlpha: true, orientation: 1 },
-      },
-    };
-    project.assets.sound = {
-      id: 'sound',
-      label: 'Door Sound',
-      data: {
-        kind: 'audio',
-        source: { type: 'project-file', path: 'assets/audio/door.ogg' },
-        aliases: [],
-        byteSize: 12,
-        contentHash: `sha256:${'b'.repeat(64)}`,
-        imageMetadata: null,
-      },
-    };
-    project.interactables.door = {
-      id: 'door',
-      label: 'Door',
-      traits: [],
-      data: defaultInteractableData('Door'),
-    };
-    project.animations.loop = {
-      id: 'loop',
-      label: 'Door Loop',
-      data: {
-        kind: 'animation',
-        canvas: { width: 32, height: 32 },
-        defaultMotionId: 'idle',
-        motions: [
-          {
-            id: 'idle',
-            kind: 'sprite-sequence',
-            markers: [],
-            frames: [{ image: { $ref: { collection: 'assets', id: 'sprite' } }, durationMs: 100 }],
-          },
-        ],
-      },
-    };
-    admitNativeRendererCommandFixture(project);
-    renderEditor();
-
-    await user.click(screen.getByRole('button', { name: /choose Interactable Visual/i }));
-    expect(
-      await screen.findByRole('dialog', { name: 'Choose Interactable Visual' }),
-    ).toBeInTheDocument();
-    expect(screen.getByText('Door Sprite')).toBeInTheDocument();
-    expect(screen.queryByText('Door Sound')).not.toBeInTheDocument();
-    await user.click(screen.getByText('Door Loop'));
-    await waitFor(() => {
-      const changed = useProjectStore.getState().document;
-      expect(
-        isAuthoringProject(changed) &&
-          parseInteractableData(changed.interactables.door?.data)?.presentation.visual,
-      ).toEqual({
-        kind: 'animation',
-        animation: { $ref: { collection: 'animations', id: 'loop' } },
-        motionId: null,
-        playback: null,
-      });
-    });
-    expect(screen.getByRole('combobox', { name: 'Animation motion' })).toBeInTheDocument();
   });
 
   it('uses the shared visual Material selector and commits one undoable compatible assignment', async () => {

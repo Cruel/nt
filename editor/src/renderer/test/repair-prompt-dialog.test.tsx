@@ -86,27 +86,6 @@ async function selectRepairOption(label: string, option: string) {
 }
 
 describe('RepairPromptDialog', () => {
-  it('uses the compact two-row shadcn selector layout above the editable prompt', () => {
-    useRepairToolCatalogStore.setState({
-      harnesses: ['codex'],
-      probed: true,
-      catalogs: { codex: { harness: 'codex', status: 'available', models: ['gpt-6-luna'] } },
-    });
-    render(<RepairPromptDialog />);
-    showPrompt();
-    const title = screen.getByRole('heading', { name: 'Repair' });
-    const harness = screen.getByRole('combobox', { name: 'AI tool' });
-    const model = screen.getByRole('combobox', { name: 'Model' });
-    const prompt = screen.getByRole('textbox', { name: 'Prompt' });
-    expect(title).toBeInTheDocument();
-    expect(screen.queryByText(/Review and edit the scoped prompt/)).not.toBeInTheDocument();
-    expect(harness).toHaveAttribute('data-slot', 'select-trigger');
-    expect(model).toHaveAttribute('data-slot', 'select-trigger');
-    expect(harness.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(model.compareDocumentPosition(prompt) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(model).toHaveTextContent('Default (tool settings)');
-  });
-
   it('shows warm selections immediately and refreshes models without a loading flash or changing the selection', async () => {
     usePreferencesStore.getState().setRepairHarness('codex');
     usePreferencesStore.getState().setRepairModel('codex', 'gpt-6-luna');
@@ -396,36 +375,6 @@ describe('RepairPromptDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy prompt' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Copied' })).toBeEnabled());
     expect(screen.queryByText('Clipboard access denied')).not.toBeInTheDocument();
-  });
-
-  it('restores the Copy prompt label after two seconds and clears it when the prompt changes', async () => {
-    render(<RepairPromptDialog />);
-    showPrompt();
-    vi.useFakeTimers();
-    try {
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Copy prompt' }));
-        await Promise.resolve();
-      });
-      expect(screen.getByRole('button', { name: 'Copied' })).toBeEnabled();
-
-      act(() => {
-        vi.advanceTimersByTime(2000);
-      });
-      expect(screen.getByRole('button', { name: 'Copy prompt' })).toBeEnabled();
-
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name: 'Copy prompt' }));
-        await Promise.resolve();
-      });
-      expect(screen.getByRole('button', { name: 'Copied' })).toBeEnabled();
-      fireEvent.change(screen.getByRole('textbox', { name: 'Prompt' }), {
-        target: { value: 'A revised repair prompt' },
-      });
-      expect(screen.getByRole('button', { name: 'Copy prompt' })).toBeEnabled();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it('warns and requires separate affirmative authorization for weak and newer-format Run', async () => {

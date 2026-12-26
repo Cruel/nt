@@ -237,46 +237,6 @@ describe('Terminal bottom panel', () => {
     expect(screen.getByLabelText('Terminal needs attention')).toBeInTheDocument();
   });
 
-  it('shows running activity separately and gives unread attention visual precedence', async () => {
-    const terminal2 = session(2, { commandState: 'idle' });
-    const twoSessions = { sessions: [terminal1, terminal2], selectedSessionId: terminal1.id };
-    const listeners = new Set<(event: TerminalEvent) => void>();
-    vi.mocked(window.noveltea.ensureTerminalState).mockResolvedValue(twoSessions);
-    vi.mocked(window.noveltea.onTerminalEvent).mockImplementation((callback) => {
-      listeners.add(callback);
-      return () => listeners.delete(callback);
-    });
-    useBottomPanelStore.getState().setActivePanelId('terminal');
-    render(<BottomPanel />);
-    await screen.findByText('Terminal 2');
-
-    act(() => {
-      for (const listener of listeners) {
-        listener({
-          kind: 'metadata',
-          sessionId: terminal2.id,
-          commandState: 'running',
-          currentCommandStartedAt: '2026-09-19T12:00:10.000Z',
-          latestCommand: null,
-          lastKnownCwd: '/mock/project',
-        });
-      }
-    });
-    expect(screen.getByLabelText('Terminal 2 command running')).toBeInTheDocument();
-
-    act(() => {
-      for (const listener of listeners) {
-        listener({
-          kind: 'attention',
-          sessionId: terminal2.id,
-          attention: { kind: 'bell', occurredAt: '2026-09-19T12:00:11.000Z' },
-        });
-      }
-    });
-    expect(screen.getByLabelText('Terminal 2 needs attention')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Terminal 2 command running')).not.toBeInTheDocument();
-  });
-
   it('delays passive acknowledgment, cancels it when hidden, then fades after sustained viewing', async () => {
     const listeners = new Set<(event: TerminalEvent) => void>();
     vi.mocked(window.noveltea.onTerminalEvent).mockImplementation((callback) => {

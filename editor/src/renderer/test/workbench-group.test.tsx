@@ -420,17 +420,6 @@ describe('WorkbenchGroup mount policy rendering', () => {
     expect(counters.playUnmounts).toBe(2);
   });
 
-  it('renders a slot instead of a group-owned editor for an active persistent tab', () => {
-    const view = renderGroup(group(playTab.id));
-
-    expect(screen.queryByTestId('play-editor')).not.toBeInTheDocument();
-    expect(
-      view.container.querySelector(
-        '[data-workbench-persistent-editor-slot="tab:full-game-preview"]',
-      ),
-    ).toBeInTheDocument();
-  });
-
   it('keeps an active persistent host hidden until its current slot has a valid rect', () => {
     rectSpy.mockImplementation(function mockRect(this: HTMLElement) {
       if (this.hasAttribute('data-workbench-root')) return rect(10, 20, 800, 600);

@@ -1157,11 +1157,7 @@ export function CharacterEditor({ tab }: WorkbenchEditorProps) {
   }
 
   return (
-    <div
-      ref={scrollRef}
-      className="flex h-full min-h-0 flex-col overflow-auto bg-background p-4"
-      data-character-editor-scroll
-    >
+    <div ref={scrollRef} className="flex h-full min-h-0 flex-col overflow-auto bg-background p-4">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">

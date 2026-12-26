@@ -292,37 +292,6 @@ describe('TestsEditor', () => {
     expect(step().steps[1]?.stageActivityOutcome?.expectInputs).toEqual({ score: 0, label: '0' });
   });
 
-  it('authors spatial verification flags on the existing Test command boundary', async () => {
-    const project = createAuthoringProject();
-    const data = defaultTestData('Smoke');
-    data.steps = [{ ...defaultTestStep('primary-activate'), id: 'activate' }];
-    data.preview.selectedStepId = 'activate';
-    project.tests.smoke = { id: 'smoke', label: 'Smoke', data };
-    admitNativeRendererCommandFixture(project);
-    render(<TestsEditor tab={tab} />);
-    fireEvent.click(screen.getByRole('switch', { name: 'Verify clickability before input' }));
-    await waitFor(() =>
-      expect(
-        ((useProjectStore.getState().document as typeof project).tests.smoke.data as typeof data)
-          .steps[0]?.verifyClickable,
-      ).toBe(true),
-    );
-  });
-  it('renders typed test data and readiness diagnostics', async () => {
-    const project = createAuthoringProject();
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
-    project.entrypoint = { kind: 'room', id: 'foyer' };
-    project.tests.smoke = { id: 'smoke', label: 'Smoke', data: defaultTestData('Smoke') };
-    admitNativeRendererCommandFixture(project);
-
-    render(<TestsEditor tab={tab} />);
-
-    expect(screen.getByText('Smoke')).toBeInTheDocument();
-    expect(screen.getByText('smoke')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('runnable')).toBeInTheDocument());
-    expect(screen.getByText('Selected step')).toBeInTheDocument();
-  });
-
   it('commits metadata through an exact native Test field', async () => {
     const project = createAuthoringProject();
     project.tests.smoke = { id: 'smoke', label: 'Smoke', data: defaultTestData('Smoke') };

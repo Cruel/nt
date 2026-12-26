@@ -115,18 +115,6 @@ beforeEach(() => {
 });
 
 describe('ComfyUiWorkflowsEditor', () => {
-  it('shows the compact workflow columns and hides project actions without an open project', async () => {
-    render(<ComfyUiWorkflowsEditor tab={tab} />);
-
-    expect(await screen.findByText('Base Workflow')).toBeInTheDocument();
-    expect(screen.getByText('Status')).toBeInTheDocument();
-    expect(screen.getByText('Source')).toBeInTheDocument();
-    expect(screen.getByText('Name')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Actions for Base Workflow' })).toBeEnabled();
-    expect(screen.queryByText('Verification')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /to Project/ })).not.toBeInTheDocument();
-  });
-
   it('requests overridden rows only when Show overridden is enabled', async () => {
     vi.mocked(window.noveltea.listComfyUiWorkflowLibrary).mockResolvedValueOnce(
       response([

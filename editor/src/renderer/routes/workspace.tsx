@@ -2991,7 +2991,6 @@ export function WorkspacePage() {
         <DialogPopup className="flex max-h-[calc(100dvh-2rem)] min-h-0 flex-col overflow-hidden sm:max-w-lg">
           <DialogTitle className="shrink-0 pr-8">{alert?.title ?? 'Workspace warning'}</DialogTitle>
           <div
-            data-testid="workspace-alert-scroll"
             className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain break-words pr-1"
             tabIndex={0}
           >

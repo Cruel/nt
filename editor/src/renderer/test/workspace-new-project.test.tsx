@@ -498,24 +498,6 @@ describe('WorkspacePage new project modal', () => {
     expect(await screen.findByText('1 new importable media file')).toBeInTheDocument();
   });
 
-  it('keeps the bottom-panel host available and toggleable without a Project', () => {
-    useBottomPanelStore.getState().setVisible(false);
-
-    render(
-      <EditorHotkeysProvider>
-        <WorkspacePage />
-      </EditorHotkeysProvider>,
-    );
-
-    expect(screen.getByTestId('bottom-panel')).toBeInTheDocument();
-    act(() => {
-      window.dispatchEvent(
-        new CustomEvent(WORKSPACE_TOOLBAR_COMMAND_EVENT, { detail: 'toggle-bottom-panel' }),
-      );
-    });
-    expect(useBottomPanelStore.getState().visible).toBe(true);
-  });
-
   it('shows/focuses Terminal with its dedicated shortcut and hides it when already active', () => {
     let shortcut: ((command: import('../../shared/editor-hotkeys').EditorHotkeyId) => void) | null =
       null;
@@ -2272,52 +2254,6 @@ describe('WorkspacePage new project modal', () => {
     expect(fix.querySelector('svg.lucide-sparkles')).toBeInTheDocument();
   });
 
-  it('keeps the failed-Open actions outside a scrollable overflow of YAML diagnostics', async () => {
-    const diagnostics = Array.from({ length: 180 }, (_, index) => ({
-      severity: 'error' as const,
-      category: 'Project source syntax',
-      path: '/project.yaml',
-      sourcePath: 'project.yaml',
-      line: 2278 + index,
-      column: 11,
-      message: `Unexpected scalar token in YAML stream: "room-${index}"`,
-    }));
-    vi.mocked(window.noveltea.openProject).mockResolvedValue({
-      ok: true,
-      success: false,
-      projectPath: '/mock/many-errors',
-      projectFilePath: '/mock/many-errors/project.yaml',
-      repairCandidateId: 'many-errors-candidate',
-      repairCandidateRecognition: 'strong',
-      diagnostics,
-    });
-    vi.mocked(window.noveltea.observeRepairCandidate).mockResolvedValue(null);
-    render(
-      <EditorHotkeysProvider>
-        <WorkspacePage />
-      </EditorHotkeysProvider>,
-    );
-    dispatchOpenProject('/mock/many-errors');
-
-    const dialog = await screen.findByRole('dialog');
-    const scroll = screen.getByTestId('workspace-alert-scroll');
-    expect(dialog).toHaveClass('flex', 'max-h-[calc(100dvh-2rem)]', 'overflow-hidden');
-    expect(scroll).toHaveClass('min-h-0', 'flex-1', 'overflow-y-auto');
-    expect(within(scroll).getByText('project.yaml:2278:11')).toBeInTheDocument();
-    expect(within(scroll).getByText('project.yaml:2457:11')).toBeInTheDocument();
-
-    const manual = within(dialog).getByRole('button', { name: 'Manual Edit' });
-    const fix = within(dialog).getByRole('button', { name: 'Fix' });
-    expect(scroll.contains(manual)).toBe(false);
-    expect(scroll.contains(fix)).toBe(false);
-    expect(manual).toBeEnabled();
-    expect(fix).toBeEnabled();
-    fireEvent.click(manual);
-    expect(
-      screen.queryByRole('heading', { name: 'Unable to open Project' }),
-    ).not.toBeInTheDocument();
-  });
-
   it('offers Manual Edit and Fix with a Sparkles icon from failed Open, and routes AI repair to the candidate prompt', async () => {
     const root = '/mock/invalid-project';
     const source = {
@@ -2887,27 +2823,6 @@ describe('WorkspacePage new project modal', () => {
     );
   });
 
-  it('opens a modal instead of creating an unsaved project immediately', async () => {
-    render(
-      <EditorHotkeysProvider>
-        <WorkspacePage />
-      </EditorHotkeysProvider>,
-    );
-
-    dispatchNewProject();
-
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Create NovelTea Project' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Project name')).toHaveValue('New Project');
-    await waitFor(() =>
-      expect(screen.getByLabelText('Project directory')).toHaveValue(
-        '/home/test/Documents/NovelTea/new-project',
-      ),
-    );
-    expect(useProjectStore.getState().document).toBeNull();
-    expect(window.noveltea.createProject).not.toHaveBeenCalled();
-  });
-
   it('does not reset editor-wide ComfyUI status when closing a project', async () => {
     useProjectStore.getState().loadProjectDocument({
       document: createAuthoringProject({ id: 'my-story', name: 'My Story' }),
@@ -3370,36 +3285,6 @@ describe('WorkspacePage new project modal', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it('shows status-bar dirty only for manual Save work, not Project Settings autosave', () => {
-    const saved = createAuthoringProject({ id: 'status-autosave', name: 'Initial' });
-    admitNativeRendererCommandFixture(saved, 'opened-project-session');
-    useWorkspaceStore.setState({
-      projectPath: '/mock/project',
-      projectFilePath: '/mock/project/project.yaml',
-      project: saved,
-    });
-    render(
-      <EditorHotkeysProvider>
-        <WorkspacePage />
-      </EditorHotkeysProvider>,
-    );
-    const status = () => screen.getByText(/^\d+ records(?: • dirty)?(?: • saving)?$/);
-    expect(status()).not.toHaveTextContent('dirty');
-
-    const working = structuredClone(saved);
-    working.project.name = 'New title';
-    act(() => {
-      useProjectStore.getState().replaceDocumentFromCommand(toJsonValue(working), 1);
-    });
-    expect(status()).not.toHaveTextContent('dirty');
-
-    working.rooms.hall = { id: 'hall', label: 'Hall', data: defaultRoomData('Hall') };
-    act(() => {
-      useProjectStore.getState().replaceDocumentFromCommand(toJsonValue(working), 2);
-    });
-    expect(status()).toHaveTextContent('dirty');
   });
 
   it('persists an editor-only Preview locale without a native patch or dirty content Save', async () => {

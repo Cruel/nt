@@ -377,10 +377,7 @@ export function KeyboardShortcutsSettings({ visible = true }: { visible?: boolea
           <div className="grid gap-5">
             {groupedCommands.map(({ category, categoryLabel, commands }) => (
               <div key={category} className="grid gap-1">
-                <h3
-                  data-slot="shortcut-category-title"
-                  className="px-2 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase"
-                >
+                <h3 className="px-2 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
                   {categoryLabel}
                 </h3>
                 <div className="grid divide-y divide-border/60">

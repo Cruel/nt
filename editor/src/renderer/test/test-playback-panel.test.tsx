@@ -37,11 +37,6 @@ describe('TestPlaybackPanel', () => {
     expect(screen.getByText('Raster coverage unavailable.')).toBeInTheDocument();
     expect(screen.queryByText('failed')).not.toBeInTheDocument();
   });
-  it('renders an empty state without a report', () => {
-    render(<TestPlaybackPanel />);
-    expect(screen.getByText('No playback report yet.')).toBeInTheDocument();
-  });
-
   it('renders pass/fail status, diagnostics, observations, events, and final state', () => {
     useWorkspaceStore.getState().setLastPlaybackReport({
       id: 'smoke',

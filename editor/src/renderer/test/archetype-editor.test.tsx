@@ -29,39 +29,34 @@ beforeEach(() => {
   useProjectStore.getState().clearProject();
 });
 
-it.each([500, 1000])(
-  'keeps an Archetype kind selection visible throughout a %i ms native acknowledgment',
-  async (delay) => {
-    const document = createAuthoringProject();
-    document.archetypes.example = {
-      id: 'example',
-      label: 'Example',
-      data: defaultArchetypeData('room'),
-    };
-    admitNativeRendererCommandFixture(document);
-    const held = holdFirstNativeProjectPatch();
-    render(<ArchetypeEditor tab={tab} />);
+it('keeps an Archetype kind selection visible throughout a 1 second native acknowledgment', async () => {
+  const document = createAuthoringProject();
+  document.archetypes.example = {
+    id: 'example',
+    label: 'Example',
+    data: defaultArchetypeData('room'),
+  };
+  admitNativeRendererCommandFixture(document);
+  const held = holdFirstNativeProjectPatch();
+  render(<ArchetypeEditor tab={tab} />);
 
-    const select = screen.getAllByRole('combobox')[0]!;
-    const user = userEvent.setup();
-    await user.click(select);
-    await user.click(await screen.findByRole('option', { name: 'Character' }));
-    expect(select).toHaveTextContent('Character');
-    await waitFor(() => expect(held.isHeld()).toBe(true));
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    expect(select).toHaveTextContent('Character');
+  const select = screen.getAllByRole('combobox')[0]!;
+  const user = userEvent.setup();
+  await user.click(select);
+  await user.click(await screen.findByRole('option', { name: 'Character' }));
+  expect(select).toHaveTextContent('Character');
+  await waitFor(() => expect(held.isHeld()).toBe(true));
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  expect(select).toHaveTextContent('Character');
+  expect(
+    (useProjectStore.getState().document as typeof document).archetypes.example.data.instanceKind,
+  ).toBe('room');
+
+  await act(async () => held.release());
+  await waitFor(() =>
     expect(
       (useProjectStore.getState().document as typeof document).archetypes.example.data.instanceKind,
-    ).toBe('room');
-
-    await act(async () => held.release());
-    await waitFor(() =>
-      expect(
-        (useProjectStore.getState().document as typeof document).archetypes.example.data
-          .instanceKind,
-      ).toBe('character'),
-    );
-    expect(select).toHaveTextContent('Character');
-  },
-  15000,
-);
+    ).toBe('character'),
+  );
+  expect(select).toHaveTextContent('Character');
+}, 15000);

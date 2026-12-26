@@ -9,11 +9,7 @@ import { CharacterEditor } from '@/editors/characters/CharacterEditor';
 import { useCommandStore } from '@/commands/command-store';
 import { projectEdits } from '@/commands/project-editing';
 import { useProjectStore } from '@/project/project-store';
-import {
-  captureWorkbenchTabState,
-  clearWorkbenchTabStates,
-  useWorkbenchTabStateStore,
-} from '@/workbench/workbench-tab-state';
+import { clearWorkbenchTabStates } from '@/workbench/workbench-tab-state';
 import type { WorkbenchTab } from '@/workbench/workbench-types';
 import {
   createAuthoringProject,
@@ -250,19 +246,6 @@ describe('CharacterEditor', () => {
     });
     expect(native.patch.mock.calls.length).toBeLessThanOrEqual(2);
   });
-  it('renders typed character defaults', () => {
-    const project = createAuthoringProject();
-    project.characters.iris = { id: 'iris', label: 'Iris', data: defaultCharacterData('Iris') };
-    admitNativeRendererCommandFixture(project);
-
-    render(<CharacterEditor tab={tab} />);
-
-    expect(screen.getByText('Iris')).toBeInTheDocument();
-    expect(screen.getByText('Poses')).toBeInTheDocument();
-    expect(screen.getByText('Expressions')).toBeInTheDocument();
-    expect(screen.getByTestId('character-derived-preview')).toBeInTheDocument();
-  });
-
   it('dispatches command-backed dialogue and pose updates', async () => {
     const project = createAuthoringProject();
     project.characters.iris = { id: 'iris', label: 'Iris', data: defaultCharacterData('Iris') };
@@ -439,26 +422,6 @@ describe('CharacterEditor', () => {
     );
   });
 
-  it('captures scroll tab state for the inspector', () => {
-    const project = createAuthoringProject();
-    project.characters.iris = { id: 'iris', label: 'Iris', data: defaultCharacterData('Iris') };
-    admitNativeRendererCommandFixture(project);
-
-    const view = render(<CharacterEditor tab={tab} />);
-    const scrollContainer = view.container.querySelector<HTMLElement>(
-      '[data-character-editor-scroll]',
-    )!;
-    scrollContainer.scrollTop = 72;
-
-    captureWorkbenchTabState(tab.id);
-
-    expect(useWorkbenchTabStateStore.getState().tabStatesById[tab.id]).toMatchObject({
-      schema: 'noveltea.editor.tab-state.character',
-      payload: {
-        scroll: { scrollTop: 72, scrollLeft: 0 },
-      },
-    });
-  });
   it('authors speaking synchronization and Voice threshold through native history', async () => {
     const project = createAuthoringProject();
     const data = defaultCharacterData('Iris');

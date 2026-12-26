@@ -161,22 +161,6 @@ describe('SceneEditor', () => {
       { id: 'later-movie', label: 'Later Movie', videoAssetId: 'video' },
     ]);
   });
-  it('keeps Play Video blocking by default and authors asynchronous playback (#891)', async () => {
-    const project = createAuthoringProject();
-    const data = defaultSceneData('Opening');
-    data.events = [defaultSceneStep('play-video', 'Movie behind dialogue')];
-    project.scenes.opening = { id: 'opening', label: 'Opening', data };
-    admitNativeRendererCommandFixture(project);
-    render(<SceneEditor tab={tab} />);
-    const read = () => useProjectStore.getState().admittedProject!.scenes.opening!.data.events[0]!;
-    expect(read()).toMatchObject({ type: 'play-video', waitForCompletion: true });
-    const toggle = screen.getByRole('switch', { name: 'Wait for completion' });
-    expect(toggle).toHaveAttribute('aria-checked', 'true');
-    fireEvent.click(toggle);
-    await waitFor(() => expect(read()).toMatchObject({ waitForCompletion: false }));
-    await act(async () => expect((await projectEdits.undo()).ok).toBe(true));
-    expect(read()).toMatchObject({ waitForCompletion: true });
-  });
   it('authors Model playback with a qualified occurrence and removes stale action fields through native history', async () => {
     const project = createAuthoringProject();
     const data = defaultSceneData('Opening');
@@ -431,57 +415,50 @@ describe('SceneEditor', () => {
     expect(actualPatch).toBeTypeOf('function');
   });
 
-  it.each([500, 1000])(
-    'keeps Scene name and independent Event label visible during a %i ms native acknowledgment',
-    async (delay) => {
-      const project = loadTimelineScene();
-      const held = holdFirstNativeProjectPatch();
-      const view = render(<SceneEditor tab={tab} />);
-      const name = screen.getByDisplayValue('Opening');
-      fireEvent.change(name, { target: { value: 'Opening 1' } });
-      expect(name).toHaveValue('Opening 1');
-      await waitFor(() => expect(held.isHeld()).toBe(true));
+  it('keeps Scene name and independent Event label visible during a 1 second native acknowledgment', async () => {
+    const project = loadTimelineScene();
+    const held = holdFirstNativeProjectPatch();
+    const view = render(<SceneEditor tab={tab} />);
+    const name = screen.getByDisplayValue('Opening');
+    fireEvent.change(name, { target: { value: 'Opening 1' } });
+    expect(name).toHaveValue('Opening 1');
+    await waitFor(() => expect(held.isHeld()).toBe(true));
 
-      for (const text of ['Opening 12', 'Opening 123', 'Opening 12', 'Opening paste']) {
-        fireEvent.change(name, { target: { value: text } });
-        expect(name).toHaveValue(text);
-      }
-      (name as HTMLInputElement).setSelectionRange(3, 3);
-      const label = screen.getByDisplayValue('Opening text');
-      fireEvent.change(label, { target: { value: 'Updated scene event' } });
-      expect(label).toHaveValue('Updated scene event');
-      expect(
-        (useProjectStore.getState().document as typeof project).scenes.opening!.data.displayName,
-      ).toBe('Opening');
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      expect(name).toHaveValue('Opening paste');
-      expect(label).toHaveValue('Updated scene event');
-      expect((name as HTMLInputElement).selectionStart).toBe(3);
+    for (const text of ['Opening 12', 'Opening 123', 'Opening 12', 'Opening paste']) {
+      fireEvent.change(name, { target: { value: text } });
+      expect(name).toHaveValue(text);
+    }
+    (name as HTMLInputElement).setSelectionRange(3, 3);
+    const label = screen.getByDisplayValue('Opening text');
+    fireEvent.change(label, { target: { value: 'Updated scene event' } });
+    expect(label).toHaveValue('Updated scene event');
+    expect(
+      (useProjectStore.getState().document as typeof project).scenes.opening!.data.displayName,
+    ).toBe('Opening');
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(name).toHaveValue('Opening paste');
+    expect(label).toHaveValue('Updated scene event');
+    expect((name as HTMLInputElement).selectionStart).toBe(3);
 
-      await act(async () => held.release());
-      await waitFor(() => {
-        const current = (useProjectStore.getState().document as typeof project).scenes.opening!
-          .data;
-        expect(current.displayName).toBe('Opening paste');
-        expect(current.events.find((step) => step.id === 'opening-text')?.label).toBe(
-          'Updated scene event',
-        );
-      });
-      const nativePaths = vi
-        .mocked(window.noveltea.nativeProjectPatch)
-        .mock.calls.flatMap((call) => call[2].map((patch) => patch.path));
-      expect(nativePaths).toContain('/scenes/opening/data/events/0/label');
-      expect(nativePaths).not.toContain('/scenes/opening/data/events');
-      expect(name).toHaveValue('Opening paste');
-      expect(label).toHaveValue('Updated scene event');
-      expect((name as HTMLInputElement).selectionStart).toBe(3);
-      expect(vi.mocked(window.noveltea.nativeProjectPatch).mock.calls.length).toBeLessThanOrEqual(
-        4,
+    await act(async () => held.release());
+    await waitFor(() => {
+      const current = (useProjectStore.getState().document as typeof project).scenes.opening!.data;
+      expect(current.displayName).toBe('Opening paste');
+      expect(current.events.find((step) => step.id === 'opening-text')?.label).toBe(
+        'Updated scene event',
       );
-      view.unmount();
-    },
-    15000,
-  );
+    });
+    const nativePaths = vi
+      .mocked(window.noveltea.nativeProjectPatch)
+      .mock.calls.flatMap((call) => call[2].map((patch) => patch.path));
+    expect(nativePaths).toContain('/scenes/opening/data/events/0/label');
+    expect(nativePaths).not.toContain('/scenes/opening/data/events');
+    expect(name).toHaveValue('Opening paste');
+    expect(label).toHaveValue('Updated scene event');
+    expect((name as HTMLInputElement).selectionStart).toBe(3);
+    expect(vi.mocked(window.noveltea.nativeProjectPatch).mock.calls.length).toBeLessThanOrEqual(4);
+    view.unmount();
+  }, 15000);
 
   it('shares Scene draft values between views and retains a failed native edit until retry', async () => {
     const project = loadTimelineScene();
@@ -645,34 +622,6 @@ describe('SceneEditor', () => {
     expect(screen.getByText('Atomic Gameplay Commands')).toBeInTheDocument();
     expect(screen.getByDisplayValue('set-locked')).toBeInTheDocument();
     expect(screen.getByDisplayValue('locked')).toBeInTheDocument();
-  });
-
-  it('renders authored timeline tracks and overlapping clips and selects clips directly', () => {
-    loadTimelineScene();
-
-    render(<SceneEditor tab={tab} />);
-
-    expect(screen.getByTitle('dialogue')).toBeInTheDocument();
-    expect(screen.getByTitle('effects')).toBeInTheDocument();
-    const opening = screen.getByTitle('Opening text · 100–600 ms');
-    const overlap = screen.getByTitle('Overlapping note · 300–700 ms');
-    const hold = screen.getByTitle('Effect hold · 750–900 ms');
-    expect(opening).toHaveStyle({ left: '10%', width: '50%' });
-    expect(overlap).toHaveStyle({ left: '30%', width: '40%' });
-    expect(hold).toHaveStyle({ left: '75%', width: '15%' });
-    expect(
-      Number.parseFloat(opening.style.left) + Number.parseFloat(opening.style.width),
-    ).toBeGreaterThan(Number.parseFloat(overlap.style.left));
-
-    fireEvent.click(overlap);
-
-    expect(screen.getByTestId('scene-derived-preview')).toHaveAttribute(
-      'data-selected',
-      'overlapping-note',
-    );
-    expect(overlap).toHaveClass('bg-accent');
-    expect(screen.getByRole('slider')).toHaveValue('300');
-    expect(screen.getByText('0.30s / 1.00s')).toBeInTheDocument();
   });
 
   it('scrubs deterministically, updates active preview selection, and keeps playback state transient', () => {

@@ -433,10 +433,7 @@ export function VideoEncodingInspector({
       ) : null}
 
       {effective.quality.value === 'lossless' ? (
-        <p
-          className="mt-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-foreground"
-          data-testid="video-lossless-note"
-        >
+        <p className="mt-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-foreground">
           {t('videoEncoding.losslessNote')}
         </p>
       ) : null}

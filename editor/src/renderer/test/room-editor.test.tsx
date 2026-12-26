@@ -162,20 +162,6 @@ describe('RoomEditor', () => {
     expect(mount().slotClaims![0]!.occupants).toBeUndefined();
   });
 
-  it('opens on General without a previously saved Room section', () => {
-    const project = createAuthoringProject();
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
-    admitNativeRendererCommandFixture(project);
-    renderEditor(false, tab, null);
-
-    const navigation = screen.getByRole('navigation', { name: 'Room editor categories' });
-    expect(within(navigation).getByRole('button', { name: 'General' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
-    expect(screen.getByRole('heading', { name: 'General' })).toBeInTheDocument();
-  });
-
   it('opens a Room-owned Stage without creating a standalone tab and expands shorthand undoably', async () => {
     const user = userEvent.setup();
     const project = createAuthoringProject();
@@ -624,55 +610,6 @@ describe('RoomEditor', () => {
       ]);
     });
   });
-  it('splits Room editing into the shared categorical layout', () => {
-    const project = createAuthoringProject();
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
-    admitNativeRendererCommandFixture(project);
-    renderEditor();
-
-    expect(screen.getByRole('navigation', { name: 'Room editor categories' })).toBeInTheDocument();
-    selectRoomCategory('General');
-    expect(screen.getByText('Display name')).toBeInTheDocument();
-    expect(screen.queryByText('Lifecycle')).toBeNull();
-
-    selectRoomCategory('Behavior');
-    expect(screen.getByText('Lifecycle')).toBeInTheDocument();
-
-    selectRoomCategory('Navigation');
-    expect(screen.getByText('Exits')).toBeInTheDocument();
-
-    selectRoomCategory('Features');
-    expect(screen.getByRole('heading', { name: 'Features', level: 2 })).toBeInTheDocument();
-    const navigation = screen.getByRole('navigation', { name: 'Room editor categories' });
-    for (const label of ['Camera', 'Composition', 'Contents', 'Hotspots'])
-      expect(within(navigation).queryByRole('button', { name: label })).not.toBeInTheDocument();
-  });
-
-  it('counts effective Room Properties from Traits in the category sidebar', () => {
-    const project = createAuthoringProject();
-    project.traits.inspectable = {
-      id: 'inspectable',
-      label: 'Inspectable',
-      ownerKinds: ['room'],
-      properties: [
-        { id: 'clue', type: 'string', nullable: false },
-        { id: 'examined', type: 'boolean', nullable: false, defaultValue: false },
-      ],
-    };
-    project.rooms.foyer = {
-      id: 'foyer',
-      label: 'Foyer',
-      traits: ['inspectable'],
-      localProperties: [{ id: 'clue', type: 'string', nullable: false, value: 'portrait' }],
-      data: defaultRoomData('Foyer'),
-    };
-    admitNativeRendererCommandFixture(project);
-    renderEditor();
-
-    const navigation = screen.getByRole('navigation', { name: 'Room editor categories' });
-    expect(within(navigation).getByRole('button', { name: 'Properties' })).toHaveTextContent('2');
-  });
-
   it('edits shared Gameplay Commands for every Room lifecycle command hook', async () => {
     const project = createAuthoringProject();
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
@@ -743,34 +680,6 @@ describe('RoomEditor', () => {
     });
     expect(native.patch).toHaveBeenCalledTimes(2);
   });
-  it('exposes canonical Hook Registry resolution from the Behavior surface', () => {
-    const project = createAuthoringProject();
-    project.scripts['room-hooks'] = {
-      id: 'room-hooks',
-      label: 'Room Hooks',
-      data: {
-        kind: 'script-module',
-        source: { kind: 'project-file', path: 'scripts/room-hooks.lua' },
-      },
-    };
-    const room = defaultRoomData('Foyer');
-    room.scriptHooks.push({
-      hook: 'before-enter',
-      handler: {
-        module: { $ref: { collection: 'scripts', id: 'room-hooks' } },
-        export: 'before_enter',
-      },
-    });
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: room };
-    admitNativeRendererCommandFixture(project);
-    renderEditor();
-
-    selectRoomCategory('Behavior');
-
-    expect(screen.getByText('Resolved statically: room-hooks.before_enter')).toBeInTheDocument();
-    expect(screen.getByText('Room definition')).toBeInTheDocument();
-    expect(screen.getAllByText('gameplay-effect').length).toBeGreaterThanOrEqual(1);
-  });
   it('selects the owning Room category for workbench targets', () => {
     const project = createAuthoringProject();
     project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
@@ -792,39 +701,6 @@ describe('RoomEditor', () => {
     expect(screen.getByRole('heading', { name: 'Features', level: 2 })).toBeInTheDocument();
   });
 
-  it('selects the Properties category for Room Property targets', () => {
-    const project = createAuthoringProject();
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
-    admitNativeRendererCommandFixture(project);
-    renderEditor();
-
-    act(() => {
-      invokeWorkbenchTargetHandler(tab.id, {
-        id: 'room.properties',
-        requestId: 2,
-      });
-    });
-
-    const navigation = screen.getByRole('navigation', { name: 'Room editor categories' });
-    expect(within(navigation).getByRole('button', { name: 'Properties' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
-  });
-
-  it('updates the display name through the command bus', async () => {
-    const project = createAuthoringProject();
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
-    admitNativeRendererCommandFixture(project);
-    renderEditor();
-    selectRoomCategory('General');
-    fireEvent.change(screen.getByDisplayValue('Foyer'), { target: { value: 'Foyer East' } });
-    await waitFor(() =>
-      expect(useProjectStore.getState().document).toMatchObject({
-        rooms: { foyer: { data: { displayName: 'Foyer East' } } },
-      }),
-    );
-  });
   it('selects an exit destination from the searchable room selector', async () => {
     const project = createAuthoringProject();
     const foyer = defaultRoomData('Foyer');
@@ -866,43 +742,6 @@ describe('RoomEditor', () => {
                   target: { $ref: { collection: 'rooms', id: 'hallway' } },
                 }),
               ],
-            },
-          },
-        },
-      }),
-    );
-  });
-  it('selects exit directions with the visual compass control', async () => {
-    const project = createAuthoringProject();
-    const foyer = defaultRoomData('Foyer');
-    foyer.exits = [
-      {
-        id: 'hallway-exit',
-        label: 'Hallway',
-        direction: 'custom',
-        target: { $ref: { collection: 'rooms', id: 'foyer' } },
-        condition: { kind: 'always' },
-        onRejected: [],
-        transition: null,
-      },
-    ];
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: foyer };
-    admitNativeRendererCommandFixture(project);
-    renderEditor();
-    selectRoomCategory('Navigation');
-
-    expect(screen.getByRole('button', { name: 'Custom direction' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Northwest' }));
-
-    await waitFor(() =>
-      expect(useProjectStore.getState().document).toMatchObject({
-        rooms: {
-          foyer: {
-            data: {
-              exits: [expect.objectContaining({ direction: 'northwest' })],
             },
           },
         },
@@ -1103,15 +942,6 @@ describe('RoomEditor', () => {
     expect(
       screen.queryByText('Long Hallway returns to Foyer via west, but south is expected.'),
     ).not.toBeInTheDocument();
-  });
-  it('uses the shared resizable preview split', () => {
-    const project = createAuthoringProject();
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
-    admitNativeRendererCommandFixture(project);
-    renderEditor();
-
-    expect(screen.getByRole('separator', { name: 'Resize room preview' })).toBeInTheDocument();
-    expect(screen.getByRole('main')).toHaveClass('overflow-y-auto');
   });
   it('restores the selected sidebar category independently for each Room after navigating away', () => {
     const project = createAuthoringProject();

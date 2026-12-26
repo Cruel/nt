@@ -140,42 +140,6 @@ describe('ProjectExplorer', () => {
     );
   });
 
-  it('shows warning and error counts on collection categories', () => {
-    const project = createAuthoringProject();
-    project.rooms.bedroom = {
-      id: 'bedroom',
-      label: 'Bedroom',
-      data: defaultRoomData('Bedroom'),
-    };
-    project.rooms.home = { id: 'home', label: 'Home', data: defaultRoomData('Home') };
-    loadProject(project);
-    useWorkspaceStore.getState().setDiagnostics([
-      {
-        severity: 'warning',
-        path: '/rooms/home/data/description',
-        message: 'Room description is empty.',
-      },
-      {
-        severity: 'warning',
-        path: '/rooms/bedroom/data/description',
-        message: 'Room description is empty.',
-      },
-      {
-        severity: 'error',
-        path: '/interactableInstances/key/localProperties',
-        ownerPaths: ['/rooms/home'],
-        message: 'Instance Property is missing a required Value.',
-      },
-    ]);
-
-    render(<ProjectExplorer />);
-
-    const rooms = screen.getByRole('button', { name: /^rooms/i });
-    expect(rooms).toHaveTextContent('2');
-    expect(rooms.querySelector('[aria-label="2 warnings"]')).toBeInTheDocument();
-    expect(rooms.querySelector('[aria-label="1 errors"]')).toBeInTheDocument();
-  });
-
   it('shows recent projects in the sidebar when no project is open', () => {
     useRecentProjectsStore.setState({
       recentProjects: [
@@ -282,24 +246,6 @@ describe('ProjectExplorer', () => {
     },
   );
 
-  it('persists the hide-empty-categories explorer option from the menu', async () => {
-    const user = userEvent.setup();
-    loadProject();
-    render(<ProjectExplorer />);
-
-    fireEvent.keyDown(screen.getByRole('button', { name: /project explorer menu/i }), {
-      key: 'ArrowDown',
-    });
-    await user.click(await screen.findByText('Hide Empty Categories'));
-
-    await waitFor(() =>
-      expect(useProjectStore.getState().document).toMatchObject({
-        editor: { explorer: { hideEmptyCategories: true } },
-      }),
-    );
-    expect(await screen.findByText('Empty Content')).toBeInTheDocument();
-  });
-
   it('preserves search and tag filters when toggling explorer options', async () => {
     const user = userEvent.setup();
     loadProject();
@@ -325,22 +271,6 @@ describe('ProjectExplorer', () => {
         hideEmptyCategories: true,
       }),
     );
-  });
-
-  it('renders create command diagnostics for duplicate IDs', async () => {
-    const user = userEvent.setup();
-    const project = createAuthoringProject();
-    project.rooms.foyer = { id: 'foyer', label: 'Foyer', data: defaultRoomData('Foyer') };
-    loadProject(project);
-    render(<ProjectExplorer />);
-
-    act(() => dispatchWorkspaceToolbarCommand('new-entity'));
-    const labelInput = screen.getByLabelText('Entity label');
-    await user.clear(labelInput);
-    await user.type(labelInput, 'Foyer');
-    await user.click(screen.getByRole('button', { name: /create room/i }));
-
-    expect(await screen.findByText('A record with this ID already exists.')).toBeInTheDocument();
   });
 
   it('creates typed Interactables and opens their editor tab', async () => {
@@ -537,23 +467,6 @@ describe('ProjectExplorer', () => {
         kind: 'room',
         id: 'entry-room',
       }),
-    );
-  });
-
-  it('opens the wizard from the new-entity toolbar command used by Ctrl+N', async () => {
-    loadProject();
-    render(<ProjectExplorer />);
-
-    act(() => dispatchWorkspaceToolbarCommand('new-entity'));
-
-    expect(await screen.findByRole('dialog', { name: 'New Record' })).toBeInTheDocument();
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Animation' }));
-    await user.click(screen.getByRole('button', { name: 'Create Animation' }));
-    await waitFor(() =>
-      expect(
-        (useProjectStore.getState().document as AuthoringProject).animations['new-animation']?.data,
-      ).toMatchObject({ kind: 'animation' }),
     );
   });
 

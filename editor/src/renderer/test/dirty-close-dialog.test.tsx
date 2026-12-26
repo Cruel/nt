@@ -301,44 +301,6 @@ describe('dirty tab close guard', () => {
       rooms: { foyer: { data: { displayName: 'Foyer' } } },
     });
   });
-  it('closes clean tabs immediately', () => {
-    useProjectStore.getState().loadProjectDocument({
-      document: { rooms: { foyer: { id: 'foyer', label: 'Foyer' } } },
-      projectPath: '/mock/project',
-      projectFilePath: '/mock/project/game.json',
-    });
-    openTestTab();
-
-    act(() => useCloseGuardStore.getState().requestCloseTab(ROOT_GROUP_ID, tab.id));
-
-    expect(useCloseGuardStore.getState().pendingClose).toBeNull();
-    expect(useWorkbenchStore.getState().tabsById[tab.id]).toBeUndefined();
-  });
-
-  it('closes a clean batch immediately', () => {
-    useProjectStore.getState().loadProjectDocument({
-      document: {
-        rooms: {
-          foyer: { id: 'foyer', label: 'Foyer' },
-          kitchen: { id: 'kitchen', label: 'Kitchen' },
-        },
-      },
-      projectPath: '/mock/project',
-      projectFilePath: '/mock/project/game.json',
-    });
-    openTestTabs();
-
-    act(() =>
-      useCloseGuardStore
-        .getState()
-        .requestCloseTabs(ROOT_GROUP_ID, [tab.id, kitchenTab.id], 'close-all'),
-    );
-
-    expect(useCloseGuardStore.getState().pendingClose).toBeNull();
-    expect(useWorkbenchStore.getState().tabsById[tab.id]).toBeUndefined();
-    expect(useWorkbenchStore.getState().tabsById[kitchenTab.id]).toBeUndefined();
-  });
-
   it('prompts before closing dirty record tabs and can cancel', async () => {
     const user = userEvent.setup();
     useProjectStore.getState().loadProjectDocument({

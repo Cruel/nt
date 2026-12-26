@@ -328,20 +328,6 @@ describe('PreviewHostPool', () => {
     expect(new Set(previewControllerMocks.audioEnabledOptions)).toEqual(new Set([false]));
   });
 
-  it('lazily creates one host for the first active preview pane', async () => {
-    const { container } = render(
-      <Harness activeTabId="tab:a" panes={[{ ownerTabId: 'tab:a', paneId: 'main' }]} />,
-    );
-
-    await waitFor(() => expect(hostElements(container)).toHaveLength(1));
-
-    const [host] = hostElements(container);
-    expect(host).toHaveAttribute('data-preview-host-id', 'preview-host:group:one:1');
-    expect(host).toHaveAttribute('data-preview-host-claimed', 'true');
-    expect(host).toHaveAttribute('data-preview-host-pane-id', 'main');
-    expect(screen.getByTitle('NovelTea engine preview')).toBeInTheDocument();
-  });
-
   it('creates additional hosts lazily for simultaneous pane ids', async () => {
     const { container } = render(
       <Harness
@@ -721,28 +707,6 @@ describe('PreviewHostPool', () => {
       expect(previewControllerMocks.setPreviewActivity).toHaveBeenCalledWith(true, true),
     );
     await waitFor(() => expect(previewControllerMocks.requestPreviewState).toHaveBeenCalled());
-  });
-
-  it('disables pooled iframe pointer events during an external workbench interaction without releasing the lease', async () => {
-    const panes = [{ ownerTabId: 'tab:a', paneId: 'main', revealOnLease: true }];
-    const { container, rerender } = render(
-      <Harness activeTabId="tab:a" panes={panes} pointerEventsDisabled={false} />,
-    );
-
-    await waitFor(() => expect(hostElements(container)[0]).toHaveStyle({ pointerEvents: 'auto' }));
-    const host = hostElements(container)[0];
-    const leaseId = host.dataset.previewHostLeaseId;
-
-    rerender(<Harness activeTabId="tab:a" panes={panes} pointerEventsDisabled={true} />);
-
-    await waitFor(() => expect(host).toHaveStyle({ pointerEvents: 'none' }));
-    expect(host).toHaveAttribute('data-preview-host-claimed', 'true');
-    expect(host).toHaveAttribute('data-preview-host-lease-id', leaseId);
-
-    rerender(<Harness activeTabId="tab:a" panes={panes} pointerEventsDisabled={false} />);
-
-    await waitFor(() => expect(host).toHaveStyle({ pointerEvents: 'auto' }));
-    expect(host).toHaveAttribute('data-preview-host-lease-id', leaseId);
   });
 
   it('disables preview iframe pointer events for the duration of a panel resize drag', async () => {

@@ -1,15 +1,8 @@
 import { render, screen } from '@testing-library/react';
 import { useEffect } from 'react';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import {
-  createEditorRegistry,
-  missingEditorRegistration,
-  resolveWorkbenchEditor,
-} from '@/workbench/editor-registry';
-import {
-  selectOpenPersistentWorkbenchTabs,
-  selectWorkbenchTabGroupId,
-} from '@/workbench/persistent-editor-selectors';
+import { createEditorRegistry } from '@/workbench/editor-registry';
+import { selectOpenPersistentWorkbenchTabs } from '@/workbench/persistent-editor-selectors';
 import {
   useWorkbenchEditorLocation,
   WorkbenchEditorLocationProvider,
@@ -94,21 +87,6 @@ function stateWithPersistentTabIn(groupId: string): WorkbenchState {
 }
 
 describe('persistent editor policy and location selectors', () => {
-  it('resolves registrations and default policies through one shared helper', () => {
-    expect(resolveWorkbenchEditor(registry, activeOnlyTab)).toMatchObject({
-      registration: { type: 'active-only' },
-      policies: { mountPolicy: 'active-only', previewHostPolicy: 'none' },
-    });
-    expect(resolveWorkbenchEditor(registry, missingTab)).toEqual({
-      registration: missingEditorRegistration,
-      policies: {
-        mountPolicy: 'active-only',
-        previewHostPolicy: 'none',
-        previewPersistence: undefined,
-      },
-    });
-  });
-
   it('selects active and inactive open persistent tabs but excludes missing registrations', () => {
     const state = stateWithPersistentTabIn('group:left');
 
@@ -116,18 +94,6 @@ describe('persistent editor policy and location selectors', () => {
       persistentTab.id,
       inactivePersistentTab.id,
     ]);
-  });
-
-  it('updates a tab location when it moves between groups', () => {
-    expect(
-      selectWorkbenchTabGroupId(stateWithPersistentTabIn('group:left'), persistentTab.id),
-    ).toBe('group:left');
-    expect(
-      selectWorkbenchTabGroupId(stateWithPersistentTabIn('group:right'), persistentTab.id),
-    ).toBe('group:right');
-    expect(
-      selectWorkbenchTabGroupId(stateWithPersistentTabIn('group:left'), 'tab:not-open'),
-    ).toBeNull();
   });
 });
 

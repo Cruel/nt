@@ -1032,8 +1032,6 @@ export function BottomPanel() {
         key={panel.id}
         type="button"
         onClick={() => selectPanel(panel.id)}
-        data-bottom-panel-tab={panel.id}
-        data-relevant={relevant ? 'true' : 'false'}
         className={`h-full border-t px-2.5 text-xs transition-colors hover:bg-muted/70 hover:text-foreground ${
           relevant ? 'border-t-primary' : 'border-t-transparent'
         } ${selected ? 'bg-accent text-accent-foreground' : 'text-muted-foreground'}`}
@@ -1082,15 +1080,11 @@ export function BottomPanel() {
       <div className="flex h-8 shrink-0 items-center gap-0 border-b pr-2">
         {ordinaryPanels.slice(0, 3).map(renderPanelTab)}
         {previewPanels.length > 0 ? (
-          <div
-            className="relative flex h-full items-center gap-0"
-            data-bottom-panel-group="preview"
-          >
+          <div className="relative flex h-full items-center gap-0">
             {previewPanels.map(renderPanelTab)}
             <span
               className="pointer-events-none absolute inset-x-0 bottom-0 border-b border-border"
               aria-hidden="true"
-              data-bottom-panel-group-line
             />
           </div>
         ) : null}

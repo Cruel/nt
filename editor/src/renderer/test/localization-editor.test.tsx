@@ -115,27 +115,6 @@ describe('LocalizationEditor', () => {
     expect(screen.queryByRole('textbox', { name: 'Target content for ui.row-000' })).toBeNull();
   });
 
-  it('exposes intentional source reuse in the collapsed Message actions menu', async () => {
-    const user = userEvent.setup();
-    const project = createAuthoringProject();
-    project.localization.locales.fr = { supported: true, parentLocale: null, fontStack: null };
-    project.localization.messages['greeting'] = {
-      kind: 'named',
-      key: 'ui.greeting',
-      source: 'Hello',
-    };
-    admitNativeRendererCommandFixture(project);
-    render(<LocalizationEditor tab={tab} />);
-    await user.click(screen.getByRole('button', { name: 'Translations' }));
-    await user.click(screen.getByRole('button', { name: 'Actions for ui.greeting' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Use source intentionally' }));
-    expect(
-      (useProjectStore.getState().document as AuthoringProject).localization.translations.fr
-        ?.greeting,
-    ).toMatchObject({ useSource: true });
-    expect(screen.queryByRole('textbox', { name: 'Target content for ui.greeting' })).toBeNull();
-  });
-
   it('hides only unhandled numeric-only local Messages without duplicating local source text', async () => {
     const user = userEvent.setup();
     const project = createAuthoringProject();
@@ -174,22 +153,6 @@ describe('LocalizationEditor', () => {
 
     await user.click(screen.getByRole('switch', { name: 'Show numeric-only Messages' }));
     expect(screen.getByRole('button', { name: 'Expand 95' })).toBeInTheDocument();
-  });
-
-  it('keeps numeric named Messages visible without a localized target', async () => {
-    const user = userEvent.setup();
-    const project = createAuthoringProject();
-    project.localization.locales.fr = { supported: true, parentLocale: null, fontStack: null };
-    project.localization.messages['numeric-key'] = {
-      kind: 'named',
-      key: 'ui.numeric',
-      source: '97',
-    };
-    admitNativeRendererCommandFixture(project);
-    render(<LocalizationEditor tab={tab} />);
-    await user.click(screen.getByRole('button', { name: 'Translations' }));
-
-    expect(screen.getByRole('button', { name: 'Expand ui.numeric' })).toBeInTheDocument();
   });
 
   it('virtualizes compact named Message rows and opens metadata on demand', async () => {

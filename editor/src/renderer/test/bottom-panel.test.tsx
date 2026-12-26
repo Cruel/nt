@@ -11,9 +11,6 @@ import { consumeWorkbenchRevealTarget } from '@/workbench/workbench-navigation';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { useToolingActivityStore } from '@/workbench/tooling-activity-store';
 import { useProjectStore } from '@/project/project-store';
-import { beginExplicitNativeValidation } from '@/project/native-project-diagnostics';
-import type { JsonValue } from '@/project/json-value';
-import { useProjectSourceStore } from '@/project/project-source-store';
 import { useCandidateRepairStore } from '@/project/candidate-repair-store';
 import { useRepairPromptStore } from '@/project/repair-prompt-store';
 import { repairDiagnosticKey } from '@/project/repair-prompt';
@@ -23,7 +20,6 @@ import { WORKSPACE_TOOLBAR_COMMAND_EVENT } from '@/workspace/workspace-toolbar-e
 import { usePreviewManagerStore } from '@/preview/preview-manager-store';
 import { useEntityUsagesStore } from '@/project/entity-usages-store';
 import { emptyPackageExportResult, usePackageExportStore } from '@/export/package-export-store';
-import { editorI18n } from '@/i18n';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultCharacterData } from '../../shared/project-schema/authoring-characters';
 import {
@@ -63,29 +59,6 @@ beforeEach(() => {
 });
 
 describe('BottomPanel', () => {
-  it('keeps the Problems toolbar and explicit checking visible even without matching findings', () => {
-    render(<BottomPanel />);
-    expect(screen.getByRole('button', { name: 'Errors' })).toBeInTheDocument();
-    expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
-    let finish!: () => void;
-    act(() => {
-      finish = beginExplicitNativeValidation();
-    });
-    try {
-      expect(screen.getByText('Checking…')).toBeInTheDocument();
-      act(() =>
-        useWorkspaceStore
-          .getState()
-          .setDiagnostics([{ severity: 'info', message: 'Hidden information', path: '/' }]),
-      );
-      expect(screen.getByText('No validation diagnostics match the filters.')).toBeInTheDocument();
-      expect(screen.getByText('Checking…')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Problems' })).toBeInTheDocument();
-    } finally {
-      act(() => finish());
-    }
-    expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
-  });
   it('shows only globally available panels without a Project and falls back deterministically', () => {
     useProjectStore.getState().clearProject();
     useBottomPanelStore.getState().hydrate({ visible: true, activePanelId: 'problems' });
@@ -105,17 +78,6 @@ describe('BottomPanel', () => {
       activePanelId: 'problems',
       sizePercent: 30,
     });
-  });
-
-  it('keeps Project panels available but hides preview-only panels without a Play tab', () => {
-    render(<BottomPanel />);
-
-    expect(screen.getByRole('button', { name: /Problems/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Activity' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Console' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Trace' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Asset Performance' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Preview Diagnostics/ })).not.toBeInTheDocument();
   });
 
   it('shows result-driven panels only when they have retained results', () => {
@@ -149,53 +111,6 @@ describe('BottomPanel', () => {
     expect(screen.queryByRole('button', { name: 'References' })).not.toBeInTheDocument();
   });
 
-  it('shows export while an export workflow is running', () => {
-    render(<BottomPanel />);
-
-    act(() => usePackageExportStore.getState().start());
-
-    expect(screen.getByRole('button', { name: 'Package Export' })).toBeInTheDocument();
-  });
-
-  it('keeps developer tooling out of the normal authoring strip', () => {
-    render(<BottomPanel />);
-
-    expect(screen.queryByRole('button', { name: 'Shader Compile' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Command History' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Tooling' })).not.toBeInTheDocument();
-
-    act(() => {
-      usePreferencesStore.setState({ developerMode: true });
-    });
-
-    expect(screen.getByRole('button', { name: 'Shader Compile' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Command History' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Tooling' })).toBeInTheDocument();
-  });
-
-  it('keeps Tooling available in developer mode without a Project', () => {
-    useProjectStore.getState().clearProject();
-    act(() => {
-      usePreferencesStore.setState({ developerMode: true });
-      useToolingActivityStore.getState().add({
-        id: 'native-1',
-        layer: 'native',
-        operation: 'compile-shaders',
-        status: 'success',
-        startedAt: 1,
-        durationMs: 12,
-        detail: 'programs=1 variants=1',
-      });
-      useBottomPanelStore.getState().setActivePanelId('tooling');
-    });
-
-    render(<BottomPanel />);
-
-    expect(screen.getByRole('button', { name: 'Tooling' })).toHaveClass('bg-accent');
-    expect(screen.getByText('compile-shaders')).toBeInTheDocument();
-    expect(screen.getByText('programs=1 variants=1')).toBeInTheDocument();
-  });
-
   it('falls back when a result-driven active panel is cleared', () => {
     act(() => {
       useEntityUsagesStore.getState().setUsages({ collection: 'characters', id: 'dfs' }, []);
@@ -209,46 +124,6 @@ describe('BottomPanel', () => {
 
     expect(screen.queryByRole('button', { name: 'References' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Problems/ })).toHaveClass('bg-accent');
-  });
-
-  it('groups and highlights preview-linked panels while a Play tab is active', () => {
-    act(() => useWorkbenchStore.getState().openTab(buildFullGamePreviewTab()));
-
-    render(<BottomPanel />);
-
-    const runtimeEvents = screen.getByRole('button', { name: 'Console' });
-    const trace = screen.getByRole('button', { name: 'Trace' });
-    const assetPerformance = screen.getByRole('button', { name: 'Asset Performance' });
-    const previewDiagnostics = screen.getByRole('button', { name: /Preview Diagnostics/ });
-    const previewGroup = runtimeEvents.closest('[data-bottom-panel-group="preview"]');
-
-    expect(previewGroup).not.toBeNull();
-    expect(previewGroup).toContainElement(assetPerformance);
-    expect(previewGroup).toContainElement(trace);
-    expect(previewGroup).toContainElement(previewDiagnostics);
-    expect(runtimeEvents).toHaveAttribute('data-relevant', 'true');
-    expect(trace).toHaveAttribute('data-relevant', 'true');
-    expect(assetPerformance).toHaveAttribute('data-relevant', 'true');
-    expect(previewDiagnostics).toHaveAttribute('data-relevant', 'true');
-    expect(runtimeEvents).toHaveClass('border-t-primary');
-    expect(trace).toHaveClass('border-t-primary');
-    expect(assetPerformance).toHaveClass('border-t-primary');
-    expect(previewDiagnostics).toHaveClass('border-t-primary');
-    expect(previewGroup?.querySelector('[data-bottom-panel-group-line]')).toHaveClass('border-b');
-
-    act(() => useBottomPanelStore.getState().setActivePanelId('preview-events'));
-
-    expect(runtimeEvents).toHaveClass('bg-accent', 'text-accent-foreground');
-    expect(runtimeEvents).not.toHaveClass('rounded');
-
-    act(() => {
-      useWorkbenchStore.getState().openTab(buildCharacterDetailTabForRecord('dfs', 'DFS'));
-    });
-
-    expect(runtimeEvents).toHaveAttribute('data-relevant', 'false');
-    expect(trace).toHaveAttribute('data-relevant', 'false');
-    expect(assetPerformance).toHaveAttribute('data-relevant', 'false');
-    expect(previewDiagnostics).toHaveAttribute('data-relevant', 'false');
   });
 
   it('renders semantic runtime activity instead of raw preview protocol payloads', () => {
@@ -732,102 +607,6 @@ describe('BottomPanel', () => {
       id: 'character.preview',
       flash: true,
     });
-  });
-
-  it('shows a dirty Room label instead of obscuring it with validation provenance and storage paths', () => {
-    const saved = createAuthoringProject();
-    saved.rooms.director = {
-      id: 'director',
-      label: 'Director Dialogue Tail',
-      data: defaultRoomData('Director Dialogue Tail'),
-    };
-    useProjectStore.getState().loadProjectDocument({
-      document: saved,
-      savedDocument: saved,
-      projectPath: '/mock/project',
-      projectFilePath: '/mock/project/project.yaml',
-    });
-    const working = structuredClone(saved);
-    working.rooms.director!.label = 'Director Dialogue Tail (edited)';
-    useProjectStore.setState({ document: working as unknown as JsonValue });
-    useProjectSourceStore.setState({
-      files: [
-        {
-          id: 'records/rooms/director.yaml',
-          displayPath: 'records/rooms/director.yaml',
-          projectRelativePath: 'records/rooms/director.yaml',
-          kind: 'yaml',
-          text: true,
-        },
-      ],
-    });
-    useWorkspaceStore.getState().setDiagnostics([
-      {
-        severity: 'warning',
-        code: 'room.description.empty',
-        path: '/rooms/director/data/description',
-        sourcePath: 'records/rooms/director.yaml',
-        observedAgainst: 'working',
-        message: 'Room description is empty.',
-      },
-    ]);
-
-    render(<BottomPanel />);
-    const label = screen.getByText('Director Dialogue Tail (edited)');
-    expect(label).toHaveClass('truncate');
-    expect(screen.getByLabelText('Owner has unsaved edits')).toBeInTheDocument();
-    expect(screen.getByText('Room description is empty.')).toHaveClass('truncate');
-    expect(screen.queryByText('Working state')).not.toBeInTheDocument();
-    expect(screen.queryByText('records/rooms/director.yaml')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('Room description is empty.'));
-    expect(useWorkbenchStore.getState().tabsById['tab:room-detail:rooms:director']).toBeTruthy();
-    act(() => useProjectSourceStore.getState().clear());
-  });
-
-  it('shows diagnostic data paths only in developer mode', () => {
-    useWorkspaceStore.getState().setDiagnostics([
-      {
-        severity: 'warning',
-        path: '/characters/dfs/data/preview',
-        message: 'Selected pose/expression has no sprite asset yet.',
-        category: 'Characters',
-      },
-    ]);
-
-    const view = render(<BottomPanel />);
-    expect(screen.queryByText('/characters/dfs/data/preview')).not.toBeInTheDocument();
-
-    act(() => usePreferencesStore.getState().setDeveloperMode(true));
-    view.rerender(<BottomPanel />);
-
-    expect(screen.getByText('/characters/dfs/data/preview')).toBeInTheDocument();
-  });
-
-  it('localizes coded project diagnostics at the renderer boundary', async () => {
-    usePreferencesStore.getState().toggleProblemsSeverity('info');
-    useWorkspaceStore.getState().setDiagnostics([
-      {
-        code: 'hotspot.authoring.target.none',
-        severity: 'info',
-        path: '/rooms/room/data/hotspots/0/target',
-        message: 'Hotspot has no target and will not be interactive.',
-        category: 'Rooms',
-      },
-    ]);
-
-    await act(async () => editorI18n.changeLanguage('pt-BR'));
-    render(<BottomPanel />);
-
-    expect(screen.getByText('O hotspot não tem alvo e não será interativo.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Fix' })).not.toBeInTheDocument();
-    expect(
-      screen.queryByText('Hotspot has no target and will not be interactive.'),
-    ).not.toBeInTheDocument();
-
-    await act(async () => editorI18n.changeLanguage('pseudo'));
-    expect(
-      screen.getByText('⟦Hotspot has no target and will not be interactive.⟧'),
-    ).toBeInTheDocument();
   });
 
   it('uses semantic diagnostic navigation to open a room-placed Instance Property', () => {

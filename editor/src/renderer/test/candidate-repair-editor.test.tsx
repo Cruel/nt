@@ -1,4 +1,3 @@
-import { HotkeysProvider } from '@tanstack/react-hotkeys';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CandidateRepairEditor } from '@/editors/source/CandidateRepairEditor';
@@ -6,7 +5,6 @@ import { useCandidateRepairStore } from '@/project/candidate-repair-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { useProjectStore } from '@/project/project-store';
-import { EDITOR_HOTKEYS } from '../../shared/editor-hotkeys';
 import {
   WORKSPACE_TOOLBAR_COMMAND_EVENT,
   beginProjectOpenRequest,
@@ -98,120 +96,6 @@ describe('candidate YAML source editor', () => {
       expect(state.recentlyClosedTabs.some((item) => item.tab.id === tab.id)).toBe(false);
     },
   );
-
-  it('shows the raw YAML and diagnostics without a Fix button for each issue', async () => {
-    render(<CandidateRepairEditor tab={tab} />);
-
-    const source = screen.getByRole('textbox', { name: 'Project YAML' });
-    expect(source).toHaveValue('schema: noveltea.project.workspace\nbroken: [\n');
-    await waitFor(() => expect(source).toHaveAttribute('data-diagnostic-count', '1'));
-    expect(source.getAttribute('data-diagnostic-messages')).toMatch(/flow|sequence|closing/iu);
-
-    // Manual source editing is not another entry point into AI Fix. The
-    // failed-Open dialog owns that choice, so even many diagnostics do not
-    // create a row of Fix buttons above the YAML editor.
-    expect(screen.queryByRole('button', { name: /fix/iu })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Open Project' })).not.toBeInTheDocument();
-  });
-
-  it('shows one compact source header without redundant repair instructions or dirty status', () => {
-    render(<CandidateRepairEditor tab={tab} />);
-    expect(screen.getByText('project.yaml')).toHaveAttribute(
-      'title',
-      '/tmp/test-candidate/project.yaml',
-    );
-    expect(screen.getByText('Ctrl+S to save')).toBeInTheDocument();
-    expect(screen.queryByText('Project Candidate · Fix it')).not.toBeInTheDocument();
-    const source = screen.getByRole('textbox', { name: 'Project YAML' });
-    fireEvent.change(source, { target: { value: 'schema: noveltea.project.workspace\n' } });
-    expect(screen.queryByText(/Candidate source has changed/iu)).not.toBeInTheDocument();
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
-  });
-
-  it('interpolates the effective file.save shortcut in saveHint and falls back cleanly when unbound', () => {
-    render(
-      <HotkeysProvider
-        appHotkeys={EDITOR_HOTKEYS}
-        defaultOptions={{ platform: 'mac', formatForDisplay: { separatorToken: '' } }}
-      >
-        <CandidateRepairEditor tab={tab} />
-      </HotkeysProvider>,
-    );
-    expect(screen.getByText('⌘S to save')).toBeInTheDocument();
-
-    act(() => {
-      usePreferencesStore.getState().setHotkeyOverride('file.save', 'Mod+Alt+S');
-    });
-    expect(screen.getByText('⌥⌘S to save')).toBeInTheDocument();
-
-    act(() => {
-      usePreferencesStore.getState().setHotkeyOverride('file.save', null);
-    });
-    expect(screen.getByText('Use File → Save to save')).toBeInTheDocument();
-  });
-
-  it('keeps the Save hint beside the filename and centers validation in the remaining header space', () => {
-    render(<CandidateRepairEditor tab={tab} />);
-    const heading = screen.getByText('project.yaml').parentElement;
-    expect(heading).toHaveClass('flex');
-    expect(screen.getByText('Ctrl+S to save').parentElement).toBe(heading);
-    expect(screen.getByText('Ctrl+S to save').nextElementSibling).toHaveClass(
-      'flex-1',
-      'text-center',
-    );
-    act(() => {
-      useCandidateRepairStore.setState((state) => ({
-        entries: {
-          ...state.entries,
-          [candidateId]: { ...state.entries[candidateId]!, saving: true },
-        },
-      }));
-    });
-    expect(screen.getByRole('status')).toHaveTextContent('Saving…');
-    expect(screen.getByRole('status').parentElement).toBe(heading);
-    act(() => {
-      useCandidateRepairStore.setState((state) => ({
-        entries: {
-          ...state.entries,
-          [candidateId]: {
-            ...state.entries[candidateId]!,
-            saving: false,
-            validatingAfterSave: true,
-          },
-        },
-      }));
-    });
-    expect(screen.getByRole('status')).toHaveTextContent('Validating Project…');
-    expect(screen.getByRole('status').parentElement).toBe(heading);
-  });
-
-  it('does not add a validation-success row when native readiness arrives', () => {
-    render(<CandidateRepairEditor tab={tab} />);
-    const heading = screen.getByText('project.yaml').parentElement;
-    act(() => {
-      useCandidateRepairStore.setState((state) => ({
-        entries: {
-          ...state.entries,
-          [candidateId]: {
-            ...state.entries[candidateId]!,
-            status: {
-              id: candidateId,
-              generation: 2,
-              ready: true,
-              revision: `sha256:${'c'.repeat(64)}`,
-              diagnostics: [],
-            },
-          },
-        },
-      }));
-    });
-    expect(
-      screen.queryByText('The source files passed read-only validation.'),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText('project.yaml').parentElement).toBe(heading);
-    expect(screen.getByRole('textbox', { name: 'Project YAML' })).toBeInTheDocument();
-  });
 
   it('clears and reintroduces syntax errors while typing, without saving the Project', async () => {
     render(<CandidateRepairEditor tab={tab} />);

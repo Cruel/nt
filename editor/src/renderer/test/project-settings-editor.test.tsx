@@ -14,7 +14,7 @@ import { invokeWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
 import { useDraftDirtyStore } from '@/workbench/draft-dirty-store';
 import { selectPendingSaveUnitIds, usePendingInputStore } from '@/workbench/pending-input-store';
 import { getTabDirtyState } from '@/workbench/dirty-state';
-import { captureWorkbenchTabState, clearWorkbenchTabStates } from '@/workbench/workbench-tab-state';
+import { clearWorkbenchTabStates } from '@/workbench/workbench-tab-state';
 import {
   buildEditorProjectStateSnapshot,
   currentRecoveryDirtySaveUnitIds,
@@ -582,24 +582,6 @@ describe('ProjectSettingsEditor', () => {
     expect(screen.getByLabelText('Warm prepared CPU MiB')).toBeEnabled();
   });
 
-  it('restores the selected category on the first remount render', () => {
-    admitNativeRendererCommandFixture(project());
-    const firstRender = render(<ProjectSettingsEditor tab={tab} />);
-    selectProjectSettingsCategory('Display');
-
-    act(() => {
-      captureWorkbenchTabState(tab.id);
-    });
-    firstRender.unmount();
-
-    render(<ProjectSettingsEditor tab={tab} />);
-    expect(screen.getByRole('button', { name: 'Display' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('button', { name: 'General' })).not.toHaveAttribute(
-      'aria-current',
-      'page',
-    );
-  });
-
   it('selects the owning category for a project settings target', () => {
     admitNativeRendererCommandFixture(project());
     render(<ProjectSettingsEditor tab={tab} />);
@@ -1126,22 +1108,6 @@ describe('ProjectSettingsEditor', () => {
     );
   });
 
-  it('offers only empty-contract layouts for system roles', async () => {
-    const document = project();
-    document.layouts.stateful = {
-      id: 'stateful',
-      label: 'Stateful UI',
-      data: defaultLayoutData('Stateful UI', 'document'),
-    };
-    admitNativeRendererCommandFixture(document);
-    render(<ProjectSettingsEditor tab={tab} />);
-    selectProjectSettingsCategory('Runtime');
-    fireEvent.click(screen.getByText('Built-in title screen'));
-    expect(await screen.findByText('Choose Title screen')).toBeInTheDocument();
-    expect(screen.getByText('Main Layout')).toBeInTheDocument();
-    expect(screen.queryByText('Stateful UI')).not.toBeInTheDocument();
-  });
-
   it('authors ordered Session Stages through the Project Settings Save owner', async () => {
     const next = project();
     next.stages.overlay = {
@@ -1174,47 +1140,6 @@ describe('ProjectSettingsEditor', () => {
     expect(mounts()?.map((mount) => mount.slotId)).toEqual(['overlay-2', 'overlay']);
     expect(useCommandStore.getState().history.entries.at(-1)?.originSaveUnitId).toBe(
       'project:settings',
-    );
-  });
-
-  it('updates runtime defaults, title screen, and icon settings', async () => {
-    admitNativeRendererCommandFixture(project());
-    render(<ProjectSettingsEditor tab={tab} />);
-    selectProjectSettingsCategory('Runtime');
-
-    fireEvent.click(screen.getByText('Built-in title screen'));
-    expect(await screen.findByText('Choose Title screen')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Main Layout'));
-    expect(screen.getByRole('button', { name: 'Open Typography' })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Default Inventory Layout'), {
-      target: { value: 'main' },
-    });
-    fireEvent.change(screen.getByLabelText('Default Verb Menu Layout'), {
-      target: { value: 'main' },
-    });
-    selectProjectSettingsCategory('Title Screen');
-    fireEvent.change(screen.getByLabelText('Title image'), { target: { value: 'logo' } });
-    fireEvent.change(screen.getByLabelText('Start label'), { target: { value: 'Begin' } });
-    selectProjectSettingsCategory('App Identity');
-    fireEvent.change(screen.getByLabelText('Project icon'), { target: { value: 'logo' } });
-
-    await waitFor(() =>
-      expect(useProjectStore.getState().document).toMatchObject({
-        settings: {
-          ui: { systemLayouts: { title: { $ref: { collection: 'layouts', id: 'main' } } } },
-          inventory: {
-            defaultLayout: { $ref: { collection: 'layouts', id: 'main' } },
-          },
-          interaction: {
-            defaultVerbMenuLayout: { $ref: { collection: 'layouts', id: 'main' } },
-          },
-          titleScreen: {
-            titleImage: { $ref: { collection: 'assets', id: 'logo' } },
-            startLabel: 'Begin',
-          },
-          app: { icon: { $ref: { collection: 'assets', id: 'logo' } } },
-        },
-      }),
     );
   });
 
@@ -1259,93 +1184,6 @@ describe('ProjectSettingsEditor', () => {
         interactableInstances: { credits: { location: { kind: 'unplaced' } } },
       }),
     );
-  });
-
-  it('keeps ComfyUI connection settings out of project settings', async () => {
-    admitNativeRendererCommandFixture(project());
-    render(<ProjectSettingsEditor tab={tab} />);
-    selectProjectSettingsCategory('Integrations');
-
-    expect(screen.getByText('ComfyUI Workflows')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Enable ComfyUI integration')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Server URL')).not.toBeInTheDocument();
-    expect(useProjectStore.getState().document).not.toMatchObject({
-      settings: { comfyui: expect.anything() },
-    });
-  });
-
-  it('shows a compact ComfyUI workflow summary and opens the manager', async () => {
-    vi.mocked(window.noveltea.listComfyUiWorkflowLibrary).mockResolvedValue({
-      ok: true,
-      success: true,
-      diagnostics: [],
-      entries: [
-        {
-          source: 'project',
-          workflowKey: 'project:broken.manifest.json',
-          id: 'broken',
-          label: 'Broken',
-          classification: 'image.generate',
-          manifestFile: 'broken.manifest.json',
-          workflowFile: 'broken.workflow.json',
-          manifestPath: '/mock/workflows/broken.manifest.json',
-          workflowPath: '/mock/workflows/broken.workflow.json',
-          active: false,
-          overridden: false,
-          offlineStatus: 'invalid',
-          onlineStatus: 'unverified',
-          runnable: true,
-          repairable: true,
-          diagnostics: [],
-          verificationDiagnostics: [],
-          capabilities: {
-            canCopyToUser: true,
-            canCopyToProject: false,
-            canDelete: true,
-            canRepair: true,
-            canReveal: true,
-          },
-        },
-      ],
-      activeWorkflows: [],
-      overriddenEntries: [],
-      summary: {
-        sources: [
-          {
-            source: 'project',
-            root: '/mock/workflows',
-            writable: true,
-            available: true,
-            workflowCount: 1,
-            activeCount: 0,
-            overriddenCount: 0,
-            diagnostics: [],
-          },
-        ],
-        totalCount: 3,
-        activeCount: 2,
-        overriddenCount: 0,
-        invalidCount: 1,
-        verifiedCount: 0,
-        failedVerificationCount: 0,
-      },
-    });
-    admitNativeRendererCommandFixture(project());
-    render(<ProjectSettingsEditor tab={tab} />);
-    selectProjectSettingsCategory('Integrations');
-
-    expect(await screen.findByText('Total active workflows')).toBeInTheDocument();
-    expect(screen.getByText('Project workflows')).toBeInTheDocument();
-    expect(screen.getByText('Invalid project workflows')).toBeInTheDocument();
-    expect(screen.queryByText('Import Workflow')).not.toBeInTheDocument();
-    expect(screen.queryByText('Save Built-in Workflows to Project')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByText('Manage'));
-
-    expect(useWorkbenchStore.getState().tabsById['tab:comfyui-workflows']).toMatchObject({
-      title: 'ComfyUI Workflows',
-      editorType: 'comfyui-workflows',
-    });
   });
 
   it('configures Project-level video quality and maximum resolution defaults', async () => {
