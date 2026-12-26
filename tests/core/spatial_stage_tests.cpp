@@ -532,6 +532,36 @@ TEST_CASE("Light scrubbing and logical gameplay clocks share a pure sampled outp
     CHECK(logical(1000ms, 2000ms).light == scrub(1000).light);
 }
 
+TEST_CASE("Stage tone mapping defaults follow the coordinate space", "[spatial][lighting]")
+{
+    SpatialDefinitions source;
+    const auto canvas_id = id<StageId>("canvas");
+    const auto world_id = id<StageId>("world");
+    Stage canvas{canvas_id, StageSpace::Canvas2D, {}, {}};
+    Stage world{world_id, StageSpace::World3D, {}, {}};
+    CHECK(canvas.tone_mapping == ToneMapping::None);
+    CHECK(world.tone_mapping == ToneMapping::Aces);
+    source.stages.emplace(canvas_id, canvas);
+    source.stages.emplace(world_id, world);
+
+    const auto canvas_mount = mount(shell(), "canvas", "canvas");
+    const auto world_mount = mount(shell(), "world", "world");
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(source, {canvas_mount, world_mount}));
+    const auto& mounted = occurrences.snapshot().stages;
+    REQUIRE(mounted.size() == 2);
+    CHECK(mounted[0].tone_mapping == ToneMapping::None);
+    CHECK(mounted[1].tone_mapping == ToneMapping::Aces);
+
+    for (const auto curve : {ToneMapping::Aces, ToneMapping::Reinhard}) {
+        canvas.tone_mapping = curve;
+        CHECK_FALSE(validate_stage_definition(source, canvas));
+        source.stages.at(canvas_id) = canvas;
+        CHECK_FALSE(occurrences.recompose(source, {canvas_mount, world_mount}));
+        CHECK(occurrences.snapshot().stages[0].tone_mapping == ToneMapping::None);
+    }
+}
+
 TEST_CASE("World lighting never leaks across Stage mounts or hidden ancestors", "[lighting]")
 {
     SpatialDefinitions source;

@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <noveltea/core/json_access.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -112,8 +113,13 @@ TEST_CASE("World3D lighting defaults preserve the native and editor Save Contrac
             read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
                  "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"))
             .value();
-    CHECK(noveltea::cli::compiled_project_save_contract(document) ==
-          "sc2:d10b8a2c1704d33e625412fc2e6cb69a");
+    constexpr auto canvas_hash = "sc2:d10b8a2c1704d33e625412fc2e6cb69a";
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == canvas_hash);
+    for (const auto* curve : {"aces", "none"}) {
+        document["stages"][0]["toneMapping"] = curve;
+        CHECK(noveltea::cli::compiled_project_save_contract(document) == canvas_hash);
+    }
+    document["stages"][0].erase("toneMapping");
     document["stages"].push_back(noveltea::core::json_access::parse(R"({
         "id":"world","space":"world-3d","nodes":[{"id":"box","mesh":{"primitive":"box"}}]
     })")
@@ -126,6 +132,14 @@ TEST_CASE("World3D lighting defaults preserve the native and editor Save Contrac
     stage["nodes"][0]["mesh"]["castShadows"] = true;
     stage["nodes"][0]["mesh"]["receiveShadows"] = true;
     CHECK(noveltea::cli::compiled_project_save_contract(document) == baseline);
+    stage["toneMapping"] = "none";
+    const auto world_neutral = noveltea::cli::compiled_project_save_contract(document);
+    CHECK(world_neutral != baseline);
+    stage["toneMapping"] = "reinhard";
+    const auto world_reinhard = noveltea::cli::compiled_project_save_contract(document);
+    CHECK(world_reinhard != baseline);
+    CHECK(world_reinhard != world_neutral);
+    stage["toneMapping"] = "aces";
     stage["nodes"][0]["light"] = Json::object();
     CHECK(noveltea::cli::compiled_project_save_contract(document) == baseline);
     stage["nodes"][0]["light"] = jsoncons::json::object({{"kind", "point"}});
@@ -133,6 +147,66 @@ TEST_CASE("World3D lighting defaults preserve the native and editor Save Contrac
     stage["nodes"][0].erase("light");
     stage["nodes"][0]["mesh"]["castShadows"] = false;
     CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
+}
+
+TEST_CASE("Stage tone mapping round-trips through native disk compilation", "[lighting]")
+{
+    Copy project(kMinimalProject);
+    const auto room = project.root / "records/rooms/start.yaml";
+    const auto original = read(room);
+    const auto marker = std::string_view("    - inline:\n");
+    const auto position = original.find(marker);
+    REQUIRE(position != std::string::npos);
+    const auto write_curve = [&](std::string_view curve) {
+        auto edited = original;
+        edited.insert(position + marker.size(),
+                      "        toneMapping: " + std::string(curve) + "\n");
+        write(room, edited);
+    };
+    const auto compile = [&] {
+        std::string error;
+        auto session = noveltea::authoring::ProjectSession::open(project.root, error);
+        INFO(error);
+        REQUIRE(session);
+        REQUIRE(session->validate_project().valid);
+        const auto prepared =
+            session->prepare_complete_working(session->snapshot().working_revision, {}, true);
+        REQUIRE(prepared.accepted);
+        return noveltea::cli::compile_native_compiled_project(
+            noveltea::core::json_access::parse(prepared.complete_project_json).value());
+    };
+    const auto stage = [](const Json& compiled, std::string_view id) -> const Json& {
+        const auto stages = compiled.at("stages").array_range();
+        const auto found = std::ranges::find_if(
+            stages, [&](const Json& item) { return item.at("id").as<std::string_view>() == id; });
+        REQUIRE((found != stages.end()));
+        return *found;
+    };
+    const auto baseline = compile();
+    CHECK(baseline.at("saveContract") == "sc2:f4b6017efbd52f48153be8ee359f9c64");
+    CHECK_FALSE(stage(baseline, "room:start:default").contains("toneMapping"));
+    write_curve("none");
+    const auto neutral = compile();
+    CHECK(stage(neutral, "room:start:default").at("toneMapping") == "none");
+    CHECK(neutral.at("saveContract") == baseline.at("saveContract"));
+    for (const auto* curve : {"aces", "reinhard"}) {
+        write_curve(curve);
+        CHECK(disk_validate(project.root).at("valid") == false);
+    }
+    write(room, original);
+
+    const auto world = project.root / "records/stages/world.yaml";
+    std::filesystem::create_directories(world.parent_path());
+    const std::string world_source = "id: world\nlabel: World\ndata:\n  space: world-3d\n"
+                                     "  nodes: [{id: box, mesh: {primitive: box}}]\n";
+    write(world, world_source);
+    const auto world_baseline = compile();
+    CHECK(world_baseline.at("saveContract") == "sc2:c210785f8b9cf5ad2fb614efb2d80e41");
+    CHECK_FALSE(stage(world_baseline, "world").contains("toneMapping"));
+    write(world, world_source + "  toneMapping: aces\n");
+    const auto world_aces = compile();
+    CHECK(stage(world_aces, "world").at("toneMapping") == "aces");
+    CHECK(world_aces.at("saveContract") == world_baseline.at("saveContract"));
 }
 
 TEST_CASE("Default Compositing preserves the native and editor Save Contract", "[blend-mode]")

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
-import { nativeSaveContract, nativeIt } from './native-compiler-fixture';
+import { invokeNativeCompiler, nativeSaveContract, nativeIt } from './native-compiler-fixture';
 import minimalGolden from './fixtures/compiled-project-golden/minimal.json';
 import sceneGolden from './fixtures/compiled-project-golden/scene-program.json';
 import dialogueGolden from './fixtures/compiled-project-golden/dialogue-program.json';
@@ -19,6 +19,37 @@ import {
 nativeIt('preserves the exact pre-Controller Save Contract for the unchanged golden', () => {
   const baseline = parseCompiledProjectWire(minimalGolden);
   expect(nativeSaveContract(baseline)).toBe('sc2:d10b8a2c1704d33e625412fc2e6cb69a');
+});
+
+it('round-trips sparse Canvas tone mapping and rejects non-neutral curves', () => {
+  const canvas = minimalGolden.stages[0]!;
+  for (const toneMapping of [undefined, 'none']) {
+    const wire = { ...minimalGolden, stages: [{ ...canvas, toneMapping }] };
+    const roundTrip = parseCompiledProjectWire(JSON.parse(serializeCompiledProjectWire(wire)));
+    expect(roundTrip.stages?.[0]?.toneMapping).toBe(toneMapping);
+  }
+  for (const toneMapping of ['aces', 'reinhard']) {
+    const invalid = compiledProjectWireSchema.safeParse({
+      ...minimalGolden,
+      stages: [{ ...canvas, toneMapping }],
+    });
+    expect(invalid.error?.issues[0]?.path).toEqual(['stages', 0, 'toneMapping']);
+  }
+});
+
+nativeIt('preserves the exact Canvas tone mapping Save Contract', () => {
+  const expected = 'sc2:d10b8a2c1704d33e625412fc2e6cb69a';
+  const canvas = minimalGolden.stages[0]!;
+  const neutral = parseCompiledProjectWire({
+    ...minimalGolden,
+    stages: [{ ...canvas, toneMapping: 'none' }],
+  });
+  expect(nativeSaveContract(neutral)).toBe(expected);
+  // The projection also preserves the hash of the old internal Canvas value.
+  const oldInternal = { ...minimalGolden, stages: [{ ...canvas, toneMapping: 'aces' }] };
+  expect(
+    invokeNativeCompiler<string>('--save-contract-stdin', { compiledProject: oldInternal }),
+  ).toBe(expected);
 });
 
 nativeIt(
@@ -77,6 +108,15 @@ nativeIt('strips default lighting fields from Save Contract but retains nondefau
     ],
   });
   expect(nativeSaveContract(withFlags)).toBe(hash);
+  const worldCurves = ['none', 'reinhard'].map((toneMapping) =>
+    nativeSaveContract(
+      parseCompiledProjectWire({
+        ...baseline,
+        stages: [...existing, { ...stage, toneMapping }],
+      }),
+    ),
+  );
+  expect(new Set([hash, ...worldCurves]).size).toBe(3);
   const noCast = parseCompiledProjectWire({
     ...baseline,
     stages: [

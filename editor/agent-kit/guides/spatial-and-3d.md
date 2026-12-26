@@ -144,8 +144,8 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
 directional first, authored tree order)` and demotes excess casters rather than failing).
 - Unlit surfaces (`engine-3d-unlit`, `Visual`, `Text`, `LayoutSurface`) bypass lights and tone
   mapping. Lit surfaces with zero active lights render emissive-only.
-- Stage `toneMapping` (`aces` default on `world-3d`, `reinhard`, or `none`) is rejected on
-  `canvas-2d`.
+- Stage `toneMapping` defaults to `aces` on `world-3d`, which also accepts `reinhard` and
+  `none`. SDR `canvas-2d` defaults to `none` and accepts an explicit `none`.
 - `Engine3D` Materials support `engine-3d-unlit`, `engine-3d-pbr`, `engine-3d-toon`, `engine-3d-mtoon`,
   and custom `.sc` overrides. `alphaMode` (`opaque | mask | blend`, `alphaCutoff`) and `doubleSided`
   are `Engine3D`-only. Per-slot Model overrides use unified `MaterialApplication`.

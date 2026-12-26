@@ -346,14 +346,14 @@ describe('Stage editor viewport command boundary', () => {
 
     view.unmount();
   });
-  it('shows a space summary and hint when selecting Root on an inline canvas-2d Room Stage', () => {
+  it('shows a space summary and hint when selecting Root on an inline canvas-2d Room Stage', async () => {
     const project = createAuthoringProject();
     project.rooms.foyer = {
       id: 'foyer',
       label: 'Foyer',
       data: {
         ...defaultRoomData('Foyer'),
-        stages: [{ inline: { id: 'hall', space: 'canvas-2d', nodes: [] } }],
+        stages: [{ inline: { id: 'hall', space: 'canvas-2d', nodes: [], toneMapping: 'none' } }],
       },
     };
     admitNativeRendererCommandFixture(project);
@@ -362,6 +362,13 @@ describe('Stage editor viewport command boundary', () => {
     expect(
       screen.getByText('Select a node in the Scene Tree to inspect its properties.'),
     ).toBeInTheDocument();
+    expect(screen.getByLabelText('Tone mapping')).toHaveValue('none');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset tone mapping' }));
+    const read = () => useProjectStore.getState().admittedProject!.rooms.foyer!.data.stages[0]!;
+    await waitFor(() => {
+      const mount = read();
+      expect('inline' in mount && mount.inline.toneMapping).toBeUndefined();
+    });
   });
   it('preserves Mesh application overrides on Engine3D Material changes and isolates shadow edits', async () => {
     const project = createAuthoringProject();
@@ -402,6 +409,28 @@ describe('Stage editor viewport command boundary', () => {
     await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
     expect(mesh()?.materialApplication).toEqual(application);
   });
+  it('shows the neutral Canvas curve and resets its explicit value to an omission', async () => {
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: { kind: 'stage', space: 'canvas-2d', nodes: [], toneMapping: 'none' },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    const read = () => useProjectStore.getState().admittedProject!.stages.hall!.data;
+    const curve = screen.getByLabelText<HTMLSelectElement>('Tone mapping');
+    expect(Array.from(curve.options, (option) => option.value)).toEqual(['none']);
+    expect(curve).toHaveValue('none');
+    const reset = screen.getByRole('button', { name: 'Reset tone mapping' });
+    fireEvent.click(reset);
+    await waitFor(() => expect(read().toneMapping).toBeUndefined());
+    expect(curve).toHaveValue('none');
+    expect(reset).toBeDisabled();
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read().toneMapping).toBe('none');
+  });
+
   it('authors World3D tone mapping and kind-specific Light fields in native history', async () => {
     const project = createAuthoringProject();
     project.stages.hall = {
@@ -412,8 +441,13 @@ describe('Stage editor viewport command boundary', () => {
     admitNativeRendererCommandFixture(project);
     render(<StageEditor tab={tab} />);
     const read = () => useProjectStore.getState().admittedProject!.stages.hall!.data;
-    fireEvent.change(screen.getByLabelText('Tone mapping'), { target: { value: 'reinhard' } });
+    const curve = screen.getByLabelText('Tone mapping');
+    expect(curve).toHaveValue('aces');
+    fireEvent.change(curve, { target: { value: 'reinhard' } });
     await waitFor(() => expect(read().toneMapping).toBe('reinhard'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset tone mapping' }));
+    await waitFor(() => expect(read().toneMapping).toBeUndefined());
+    expect(curve).toHaveValue('aces');
     fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
     expect(screen.queryByLabelText('Tone mapping')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Stage: Hall' }));

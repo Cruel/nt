@@ -418,8 +418,9 @@ export function commitSpatialNodeField<
 
 export function commitStageToneMapping(
   stageId: string,
+  space: StageData['space'],
   before: StageData['toneMapping'],
-  after: NonNullable<StageData['toneMapping']>,
+  after: StageData['toneMapping'],
 ) {
   const projectId = useProjectStore.getState().projectInstanceId;
   return projectEdits.execute(() => {
@@ -429,16 +430,21 @@ export function commitStageToneMapping(
       latest.projectInstanceId !== projectId ||
       !owner ||
       owner.record.data.kind !== 'stage' ||
-      owner.record.data.space !== 'world-3d' ||
+      owner.record.data.space !== space ||
       owner.record.data.toneMapping !== before
     )
       throw new Error('Stage tone mapping changed before this edit was applied.');
+    const path = buildJsonPointer([...owner.dataPath, 'toneMapping']);
+    if (after === undefined)
+      return {
+        type: 'project.removeAtPath',
+        label: 'Reset Stage tone mapping',
+        payload: { path },
+        originSaveUnitId: owner.saveUnitId,
+        persistencePolicy: 'manual-save' as const,
+      };
     return defaultProjectFieldCommand(
-      {
-        path: buildJsonPointer([...owner.dataPath, 'toneMapping']),
-        saveUnitId: owner.saveUnitId,
-        label: 'Set Stage tone mapping',
-      },
+      { path, saveUnitId: owner.saveUnitId, label: 'Set Stage tone mapping' },
       toJsonValue(after),
     );
   });

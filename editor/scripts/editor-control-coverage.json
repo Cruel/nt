@@ -863,6 +863,7 @@
     },
     "stages/StageRootInspector.tsx": {
       "onChange": 2,
+      "onClick": 1,
       "onError": 2
     },
     "stages/StageSceneTree.tsx": {

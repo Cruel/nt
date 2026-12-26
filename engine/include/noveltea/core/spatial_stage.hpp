@@ -39,6 +39,11 @@ enum class ToneMapping {
     Reinhard,
     None
 };
+[[nodiscard]] constexpr ToneMapping default_stage_tone_mapping(StageSpace space)
+{
+    return space == StageSpace::Canvas2D ? ToneMapping::None : ToneMapping::Aces;
+}
+
 enum class StageContinuity {
     RoomLocal,
     Continuous
@@ -955,7 +960,7 @@ struct Stage {
     std::vector<MotionTrack> motion_tracks = {};
     StageContinuity continuity = StageContinuity::RoomLocal;
     std::vector<StageCastEntry> cast = {};
-    ToneMapping tone_mapping = ToneMapping::Aces;
+    ToneMapping tone_mapping = default_stage_tone_mapping(space);
     Vec3 spring_wind = {};
     // Synthetic host of one previewed Composition, whose own Stage outputs do not exist here.
     bool preview_host = false;
@@ -1090,7 +1095,7 @@ struct MountedStage {
     std::vector<MotionTrack> motion_tracks = {};
     std::map<CompositionId, std::vector<MotionTrack>> composition_motion_tracks = {};
     std::optional<RoomVisitInstanceId> reset = std::nullopt;
-    ToneMapping tone_mapping = ToneMapping::Aces;
+    ToneMapping tone_mapping = default_stage_tone_mapping(space);
     Vec3 spring_wind = {};
     bool operator==(const MountedStage&) const = default;
 };

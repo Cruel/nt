@@ -453,7 +453,10 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
     for (const auto* field : {"stages", "compositions"})
         if (projection.contains(field))
             for (auto& record : projection[field].array_range()) {
-                if (field_or(record, "toneMapping", "") == "aces")
+                const auto tone_mapping = field_or(record, "toneMapping", "");
+                // ACES was the internal default even for Canvas before Canvas had a curve.
+                if (tone_mapping == "aces" ||
+                    (field_or(record, "space", "") == "canvas-2d" && tone_mapping == "none"))
                     record.erase("toneMapping");
                 if (record.contains("springWind") &&
                     record.at("springWind") == Json::array({0, 0, 0}))

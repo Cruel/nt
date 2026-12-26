@@ -3545,16 +3545,17 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                             nodes(decoder, *node_values, pointer_child(path, "nodes"), 0, count),
                             {}};
                 if (const auto* tone = field(value, "toneMapping")) {
-                    if (*space == StageSpace::Canvas2D)
-                        decoder.error(k_code_variant, "Tone mapping requires World3D.",
-                                      pointer_child(path, "toneMapping"));
-                    stage.tone_mapping =
-                        decoder
-                            .enumeration<ToneMapping>(*tone, pointer_child(path, "toneMapping"),
-                                                      {{"aces", ToneMapping::Aces},
-                                                       {"reinhard", ToneMapping::Reinhard},
-                                                       {"none", ToneMapping::None}})
-                            .value_or(ToneMapping::Aces);
+                    const auto p = pointer_child(path, "toneMapping");
+                    if (auto curve =
+                            decoder.enumeration<ToneMapping>(*tone, p,
+                                                             {{"aces", ToneMapping::Aces},
+                                                              {"reinhard", ToneMapping::Reinhard},
+                                                              {"none", ToneMapping::None}})) {
+                        if (*space == StageSpace::Canvas2D && *curve != ToneMapping::None)
+                            decoder.error(k_code_variant,
+                                          "Canvas2D requires tone mapping to be none.", p);
+                        stage.tone_mapping = *curve;
+                    }
                 }
                 if (const auto* wind = field(value, "springWind")) {
                     const auto p = pointer_child(path, "springWind");

@@ -290,7 +290,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-spatial.ts",
-          "sha256": "5202ce047c651eeae56b2c9364d4678ed33c9f3cd54db82ffe6f9abe0e298a22"
+          "sha256": "93b43f0995cf7eb7d7e24f55742fced623fb10a557e02a503e613744602f5940"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.models",

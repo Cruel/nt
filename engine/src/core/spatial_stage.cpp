@@ -839,6 +839,12 @@ public:
     Result<std::vector<ExpandedNode>, Diagnostics> expand(const Stage& stage,
                                                           std::size_t initial_depth = 0)
     {
+        if (stage.tone_mapping > ToneMapping::None)
+            return fail<std::vector<ExpandedNode>>("spatial.invalid_tone_mapping",
+                                                   "Unknown Stage tone mapping curve.");
+        if (stage.space == StageSpace::Canvas2D && stage.tone_mapping != ToneMapping::None)
+            return fail<std::vector<ExpandedNode>>("spatial.invalid_tone_mapping",
+                                                   "Canvas2D requires tone mapping to be none.");
         if (!visit(stage.nodes, stage.id, {}, {}, std::nullopt, initial_depth, nullptr, {},
                    record_path(m_definitions.stages, stage.id, "stages") + "/nodes"))
             return Result<std::vector<ExpandedNode>, Diagnostics>::failure(std::move(m_errors));
@@ -2913,9 +2919,6 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
 Result<void, Diagnostics> validate_stage_definition(const SpatialDefinitions& definitions,
                                                     const Stage& stage)
 {
-    if (stage.tone_mapping > ToneMapping::None ||
-        (stage.space == StageSpace::Canvas2D && stage.tone_mapping != ToneMapping::Aces))
-        return fail<void>("spatial.invalid_tone_mapping", "Tone mapping requires World3D");
     if (!std::isfinite(stage.spring_wind.x) || !std::isfinite(stage.spring_wind.y) ||
         !std::isfinite(stage.spring_wind.z) ||
         (stage.space == StageSpace::Canvas2D && stage.spring_wind != Vec3{}))

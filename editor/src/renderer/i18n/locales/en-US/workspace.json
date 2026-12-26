@@ -176,6 +176,7 @@
   },
   "lighting": {
     "toneMapping": "Tone mapping",
+    "resetToneMapping": "Reset tone mapping",
     "aces": "ACES",
     "reinhard": "Reinhard",
     "none": "None",

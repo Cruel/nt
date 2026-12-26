@@ -94,10 +94,6 @@ it('admits only kind-specific World3D Light fields and valid shadow bounds', () 
     false,
   );
   expect(
-    stageDataSchema.safeParse({ kind: 'stage', space: 'canvas-2d', nodes: [], toneMapping: 'aces' })
-      .success,
-  ).toBe(false);
-  expect(
     stageDataSchema.safeParse({
       kind: 'stage',
       space: 'world-3d',
@@ -122,6 +118,50 @@ it('admits only kind-specific World3D Light fields and valid shadow bounds', () 
     }).success,
   ).toBe(false);
   expect(compositionDataSchema.safeParse({ kind: 'composition', nodes }).success).toBe(true);
+});
+
+it('admits only neutral tone mapping on standalone and inline Canvas Stages', () => {
+  const canvas = { space: 'canvas-2d', nodes: [] };
+  for (const [schema, stage] of [
+    [stageDataSchema, { ...canvas, kind: 'stage' }],
+    [inlineStageDataSchema, canvas],
+  ] as const) {
+    expect(schema.parse(stage).toneMapping).toBeUndefined();
+    expect(schema.parse({ ...stage, toneMapping: 'none' }).toneMapping).toBe('none');
+    for (const toneMapping of ['aces', 'reinhard']) {
+      const invalid = schema.safeParse({ ...stage, toneMapping });
+      expect(invalid.error?.issues[0]?.path).toEqual(['toneMapping']);
+    }
+    for (const toneMapping of ['aces', 'reinhard', 'none']) {
+      expect(schema.parse({ ...stage, space: 'world-3d', toneMapping }).toneMapping).toBe(
+        toneMapping,
+      );
+    }
+  }
+});
+
+it('keeps authored Canvas tone mapping sparse in standalone and inline Stage YAML', () => {
+  for (const toneMapping of [undefined, 'none'] as const) {
+    const data = { ...defaultStageData(), ...(toneMapping && { toneMapping }) };
+    const stage = { id: 'canvas', label: 'Canvas', data };
+    const stageYaml = encodeSparseRecordYaml('stages', stage);
+    expect(stageYaml.includes('toneMapping:')).toBe(toneMapping !== undefined);
+    expect(
+      stageRecordSchema.parse(decodeSparseRecordYaml('stages', stageYaml)).data.toneMapping,
+    ).toBe(toneMapping);
+
+    const room = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        ...defaultRoomData('Hall'),
+        stages: [{ inline: { id: 'canvas', nodes: [], ...(toneMapping && { toneMapping }) } }],
+      },
+    };
+    const roomYaml = encodeSparseRecordYaml('rooms', room);
+    const mount = roomRecordSchema.parse(decodeSparseRecordYaml('rooms', roomYaml)).data.stages[0]!;
+    expect('inline' in mount && normalizeInlineStage(mount.inline).toneMapping).toBe(toneMapping);
+  }
 });
 
 it('validates sparse Light Scene cue patches, including an explicit reset', () => {

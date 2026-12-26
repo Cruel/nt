@@ -104,6 +104,13 @@ Models add their own [pose layers](../rendering/MODELS.md#pose-layers).
 
 Stage Controllers follow [ADR 0010](../adr/0010-stage-controllers-and-activities.md).
 
+## Tone mapping
+
+Standalone and inline Stages default to `none` in Canvas2D and `aces` in World3D.
+SDR Canvas2D accepts an explicit `none`. World3D accepts `aces`, `reinhard` and `none`.
+Source and compiled Stage fields may stay sparse. The Inspector’s reset removes the field and shows
+the effective default. Save Contracts omit each space’s default, preserving existing hashes.
+
 ## Lights
 
 - Only `world-3d` Nodes may carry a Light, one each: hemisphere, directional, point or spot. Colors are

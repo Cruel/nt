@@ -682,6 +682,7 @@ TEST_CASE("Model Character projection preserves upright alignment and semantic p
     REQUIRE(projected.value().bind_model_playback({}));
     CHECK(projected.value().snapshot().model_playback.empty());
     authored.stages.at(stage).space = StageSpace::Canvas2D;
+    authored.stages.at(stage).tone_mapping = ToneMapping::None;
     const auto rejected = RoomStageProjection::prepare({}, catalog, {source}, authored);
     REQUIRE_FALSE(rejected);
     CHECK(std::ranges::any_of(rejected.error(), [](const auto& diagnostic) {

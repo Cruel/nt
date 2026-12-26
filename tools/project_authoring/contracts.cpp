@@ -1370,9 +1370,9 @@ class Validator {
                 return;
             bool seen = false;
             const bool canvas = value->contains("space") && value->at("space") == "canvas-2d";
-            if (canvas && value->contains("toneMapping"))
+            if (canvas && value->contains("toneMapping") && value->at("toneMapping") != "none")
                 issue(errors, path + "/toneMapping", "semantic." + id,
-                      "Tone mapping requires World3D.");
+                      "Canvas2D requires tone mapping to be none.");
             if (canvas && value->contains("springWind"))
                 issue(errors, path + "/springWind", "semantic." + id,
                       "Spring wind requires World3D.");

@@ -1319,6 +1319,32 @@ TEST_CASE("Compiled Stage spring wind is a finite World3D default", "[spatial][v
     CHECK_FALSE(decode_compiled_project(document));
 }
 
+TEST_CASE("Compiled Stage tone mapping is sparse and space-specific", "[spatial][lighting]")
+{
+    auto document = fixture("minimal");
+    document["stages"].push_back(
+        noveltea::core::json_access::parse(R"({"id":"world","space":"world-3d","nodes":[]})")
+            .value());
+    const auto canvas_id = StageId::create_inline_stage("start", "default").value();
+    const auto world_id = StageId::create("world").value();
+    const auto defaults = decode_compiled_project(document);
+    REQUIRE(defaults);
+    CHECK(defaults.value().spatial()->stages.at(canvas_id).tone_mapping == ToneMapping::None);
+    CHECK(defaults.value().spatial()->stages.at(world_id).tone_mapping == ToneMapping::Aces);
+
+    document["stages"][0]["toneMapping"] = "none";
+    document["stages"][1]["toneMapping"] = "none";
+    const auto neutral = decode_compiled_project(document);
+    REQUIRE(neutral);
+    CHECK(neutral.value().spatial()->stages.at(canvas_id).tone_mapping == ToneMapping::None);
+    CHECK(neutral.value().spatial()->stages.at(world_id).tone_mapping == ToneMapping::None);
+
+    for (const auto* curve : {"aces", "reinhard", "unknown"}) {
+        document["stages"][0]["toneMapping"] = curve;
+        CHECK_FALSE(decode_compiled_project(document));
+    }
+}
+
 TEST_CASE("Compiled World3D lighting validates kind bounds and expanded space",
           "[spatial][lighting]")
 {

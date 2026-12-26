@@ -149,6 +149,10 @@ export const spatialVisualColorSchema = z
   .string()
   .regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u);
 export const spatialToneMappingSchema = z.enum(['aces', 'reinhard', 'none']);
+
+export function defaultStageToneMapping(space: StageData['space']) {
+  return space === 'canvas-2d' ? 'none' : 'aces';
+}
 export const spatialLightPatchSchema = nativeOperation(
   'spatial.light-patch',
   z
@@ -1148,11 +1152,15 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
         springWind?: unknown;
         nodes: Node[];
       };
-      if (value.space === 'canvas-2d' && value.toneMapping !== undefined)
+      if (
+        value.space === 'canvas-2d' &&
+        value.toneMapping !== undefined &&
+        value.toneMapping !== 'none'
+      )
         ctx.addIssue({
           code: 'custom',
           path: ['toneMapping'],
-          message: 'Tone mapping requires World3D.',
+          message: 'Canvas2D requires tone mapping to be none.',
         });
       if (value.space === 'canvas-2d' && value.springWind !== undefined)
         ctx.addIssue({
@@ -1274,7 +1282,11 @@ const stageDataFields = z
   .object({
     kind: z.literal('stage'),
     space: z.enum(['canvas-2d', 'world-3d']),
-    toneMapping: spatialToneMappingSchema.optional(),
+    toneMapping: spatialToneMappingSchema
+      .optional()
+      .describe(
+        'Defaults to none on Canvas2D and ACES on World3D. SDR Canvas2D accepts only none.',
+      ),
     springWind: vec3.optional(),
     continuity: z.enum(['room-local', 'continuous']).optional(),
     cast: z

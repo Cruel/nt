@@ -1,5 +1,11 @@
 import { useTranslation } from 'react-i18next';
-import type { CompositionData, StageData } from '../../../shared/project-schema/authoring-spatial';
+import { Button } from '@/components/ui/button';
+import {
+  defaultStageToneMapping,
+  spatialToneMappingSchema,
+  type CompositionData,
+  type StageData,
+} from '../../../shared/project-schema/authoring-spatial';
 import { SpringWindFields } from './HumanoidModelFields';
 import { StageOwnershipPanel } from './StageOwnershipPanel';
 import { StageOutputsPanel } from './inspector/StageOutputsPanel';
@@ -25,7 +31,21 @@ export function StageRootInspector({
   onError: (message: string | null) => void;
 }) {
   const { t } = useTranslation('workspace');
-  const isWorldStage = !isComposition && data.kind === 'stage' && space === 'world-3d';
+  const isStage = !isComposition && data.kind === 'stage';
+  const isWorldStage = isStage && space === 'world-3d';
+  const toneMappingChoices = isWorldStage ? spatialToneMappingSchema.options : (['none'] as const);
+  const setToneMapping = (curve: StageData['toneMapping']) => {
+    if (!isStage) return;
+    void commitStageToneMapping(stageId, space, data.toneMapping, curve)
+      .then((result) =>
+        onError(
+          result.ok ? null : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+        ),
+      )
+      .catch((reason: unknown) =>
+        onError(reason instanceof Error ? reason.message : String(reason)),
+      );
+  };
   const isStandaloneStage = !isComposition && !inlineStageId;
 
   return (
@@ -37,38 +57,34 @@ export function StageRootInspector({
         </span>
       </div>
 
-      {isWorldStage && (
-        <label className="flex items-center justify-between gap-2">
-          <span>{t('lighting.toneMapping')}</span>
-          <select
-            className="h-7 rounded border border-input bg-background px-1.5 text-xs"
-            disabled={!edit}
-            value={data.toneMapping ?? 'aces'}
-            onChange={(event) => {
-              void commitStageToneMapping(
-                stageId,
-                data.toneMapping,
-                event.currentTarget.value as 'aces' | 'reinhard' | 'none',
-              )
-                .then((result) =>
-                  onError(
-                    result.ok
-                      ? null
-                      : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
-                  ),
-                )
-                .catch((reason: unknown) =>
-                  onError(reason instanceof Error ? reason.message : String(reason)),
-                );
-            }}
+      {isStage && (
+        <div className="flex items-center justify-between gap-2">
+          <label className="flex flex-1 items-center justify-between gap-2">
+            <span>{t('lighting.toneMapping')}</span>
+            <select
+              className="h-7 rounded border border-input bg-background px-1.5 text-xs"
+              disabled={!edit || !isWorldStage}
+              value={data.toneMapping ?? defaultStageToneMapping(space)}
+              onChange={(event) =>
+                setToneMapping(event.currentTarget.value as StageData['toneMapping'])
+              }
+            >
+              {toneMappingChoices.map((mode) => (
+                <option key={mode} value={mode}>
+                  {t(`lighting.${mode}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!edit || data.toneMapping === undefined}
+            onClick={() => setToneMapping(undefined)}
           >
-            {(['aces', 'reinhard', 'none'] as const).map((mode) => (
-              <option key={mode} value={mode}>
-                {t(`lighting.${mode}`)}
-              </option>
-            ))}
-          </select>
-        </label>
+            {t('lighting.resetToneMapping')}
+          </Button>
+        </div>
       )}
 
       {!isComposition && data.kind === 'stage' && (
