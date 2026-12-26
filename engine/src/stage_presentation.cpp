@@ -3633,9 +3633,12 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                         ? core::StageParameterValue{std::get<double>(sampled_offset)}
                         : core::StageParameterValue{std::array<double, 2>{
                               std::get<Vec2>(sampled_offset).x, std::get<Vec2>(sampled_offset).y}};
-                auto& acc = accumulated.at(driver.parameter);
-                acc = core::constrain_stage_parameter(
-                    driver.parameter, core::add_stage_parameter(acc, delta), base_it->second);
+                auto acc_it = accumulated.find(driver.parameter);
+                if (acc_it == accumulated.end())
+                    continue;
+                acc_it->second = core::constrain_stage_parameter(
+                    driver.parameter, core::add_stage_parameter(acc_it->second, delta),
+                    base_it->second);
                 changed = true;
             }
             if (!changed)
