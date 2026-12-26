@@ -1,6 +1,7 @@
 #pragma once
 #include "noveltea/core/accessibility_settings.hpp"
 #include "noveltea/core/compiled_types.hpp"
+#include "noveltea/core/speech_sync_mode.hpp"
 #include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/core/stage_playback.hpp"
@@ -51,24 +52,6 @@ enum class PresentationPlane : std::uint8_t;
 enum class ModelLayerMode : std::uint8_t;
 enum class ModelTextureChannel : std::uint8_t;
 enum class LayoutClockDomain : std::uint8_t;
-enum class CharacterBlinkMode : std::uint8_t {
-    Interval,
-    RandomRange
-};
-struct CharacterBlinkTiming {
-    CharacterBlinkMode mode = CharacterBlinkMode::Interval;
-    std::uint64_t interval_ms = 0;
-    std::uint64_t min_interval_ms = 0;
-    std::uint64_t max_interval_ms = 0;
-    double double_blink_chance = 0;
-    bool operator==(const CharacterBlinkTiming&) const = default;
-};
-enum class SpeechSyncMode {
-    Auto,
-    Voice,
-    Text,
-    Always
-};
 enum class StageDuringModalActivity : std::uint8_t {
     Hide,
     Visible

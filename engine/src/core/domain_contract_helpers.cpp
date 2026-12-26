@@ -8,6 +8,7 @@
 #include "noveltea/core/property.hpp"
 #include "noveltea/core/runtime_instance.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
+#include "noveltea/core/stage_feature_state.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 #include "noveltea/core/video_motion_markers.hpp"
 

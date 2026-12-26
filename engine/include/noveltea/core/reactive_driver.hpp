@@ -1,9 +1,17 @@
 #pragma once
 
-#include "noveltea/core/stage_node_key.hpp"
 #include "noveltea/core/diagnostic.hpp"
+#include "noveltea/core/motion_policy.hpp"
+#include "noveltea/core/speech_sync_mode.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <map>
+#include <optional>
+#include <string>
+#include <variant>
 
 namespace noveltea::core {
 

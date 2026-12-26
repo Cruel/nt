@@ -2,17 +2,27 @@
 
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/composition_contract.hpp"
-#include "noveltea/core/feature_state.hpp"
+#include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/motion_loop.hpp"
 #include "noveltea/core/motion_policy.hpp"
+#include "noveltea/core/presentation_keys.hpp"
+#include "noveltea/core/result.hpp"
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_light.hpp"
 
-#include <map>
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
 
 namespace noveltea::core {
 

@@ -4,6 +4,7 @@
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/motion_track.hpp"
+#include "noveltea/core/stage_feature_state.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 #include "noveltea/core/stage_playback.hpp"
 

@@ -10,6 +10,7 @@
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/core/runtime_instance.hpp"
+#include "noveltea/core/stage_feature_state.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 
 #include <chrono>

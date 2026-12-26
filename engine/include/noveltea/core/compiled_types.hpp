@@ -247,4 +247,18 @@ using CharacterInitialWorldLocation = std::variant<UnplacedLocation, RoomLocatio
 
 namespace noveltea::core {
 using CharacterWorldLocation = compiled::CharacterInitialWorldLocation;
+
+enum class CharacterBlinkMode : std::uint8_t {
+    Interval,
+    RandomRange
+};
+
+struct CharacterBlinkTiming {
+    CharacterBlinkMode mode = CharacterBlinkMode::Interval;
+    std::uint64_t interval_ms = 0;
+    std::uint64_t min_interval_ms = 0;
+    std::uint64_t max_interval_ms = 0;
+    double double_blink_chance = 0;
+    bool operator==(const CharacterBlinkTiming&) const = default;
+};
 } // namespace noveltea::core

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "noveltea/core/composition_contract.hpp"
+#include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/core/model_playback.hpp"
 #include "noveltea/core/model_ik.hpp"
