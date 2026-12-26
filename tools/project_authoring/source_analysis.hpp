@@ -110,6 +110,8 @@ struct ControllerLuaReference {
     std::size_t column = 1;
 };
 
+struct ProfileLuaLiteralField;
+
 // Only fully closed literal arguments are certified. Computed expressions
 // are left to the typed runtime API. A table constructor is interpreted
 // according to the declared State Shape (in particular, an empty table).
@@ -123,7 +125,12 @@ struct ProfileLuaLiteral {
         Table
     };
     Kind kind;
-    std::vector<std::pair<std::optional<std::string>, ProfileLuaLiteral>> fields;
+    std::vector<ProfileLuaLiteralField> fields;
+};
+
+struct ProfileLuaLiteralField {
+    std::optional<std::string> key;
+    ProfileLuaLiteral value;
 };
 
 struct ProfileLuaReference {

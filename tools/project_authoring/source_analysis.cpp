@@ -447,7 +447,7 @@ std::optional<ProfileLuaLiteral> profile_literal(const std::vector<Token>& token
             auto value = profile_literal(tokens, {value_start, end}, source, depth + 1);
             if (!value)
                 return false;
-            table.fields.emplace_back(std::move(key), std::move(*value));
+            table.fields.push_back(ProfileLuaLiteralField{std::move(key), std::move(*value)});
             return true;
         };
         for (auto i = start; i < arg.last - 1; ++i) {
