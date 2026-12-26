@@ -53,6 +53,24 @@ with Clang 22 installed, prefer `linux-clang-debug` (`clang++-22`, `lld-22`, and
 shared external PCH) for daily-driver V1 iteration, and keep `linux-debug` (GCC) for parity
 verification and CI matching.
 
+## C++ headers and compile boundaries
+
+Keep public headers lean so changes stay fast to compile across Clang, GCC, and Emscripten:
+
+1. Keep leaf IDs, enums, keys, and request/handle structs in small leaf headers — never include
+   multi-thousand-LOC hubs (`engine/include/noveltea/core/compiled_project.hpp`,
+   `engine/include/noveltea/core/spatial_stage.hpp`, `engine/include/noveltea/core/session_state.hpp`,
+   `engine/include/noveltea/core/runtime_messages.hpp`) for a single enum or interface.
+2. Wrap wide `std::variant`s (>= ~10–12 alternatives) in named structs with out-of-line Rule-of-5
+   (`= default` in one owning `.cpp`), keep wide `std::visit` calls out of headers, and
+   forward-declare the struct in headers that only pass references or pointers.
+3. Hide private state and subsystem headers of long-lived owners behind Pimpl
+   (`std::unique_ptr<Impl>`) or narrow opaque seams.
+4. Keep test fixtures slim and out-of-lined in `*_fixture.cpp`; write new tests at the lowest
+   sufficient architectural layer.
+5. Include deterministic `#ifndef NOVELTEA_<UPPER_REL_PATH>_HPP` guards alongside `#pragma once` on
+   new public headers under `engine/include/noveltea/` so cross-worktree Clang PCH reuse stays safe.
+
 ## Meaningful tests
 
 - Add or update tests when they protect meaningful externally observable behavior, contracts,

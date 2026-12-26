@@ -2,7 +2,9 @@
 
 Use the ticket’s required checks and [verification level](../agents/development.md#verification-boundaries).
 For V1, build affected targets and run focused tests. Reserve broader suites for their V2 integration
-or V3 release owner unless the ticket or a specific risk requires them earlier.
+or V3 release owner unless the ticket or a specific risk requires them earlier. Follow the
+[C++ header and compile boundary guidelines](../agents/development.md#c-headers-and-compile-boundaries)
+when adding or changing headers under `engine/include/noveltea/`.
 
 ## Reuse the worktree’s build
 
