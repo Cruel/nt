@@ -254,7 +254,7 @@ void RuntimeSession::Impl::track_audio_replay_operation(const core::AudioOperati
 }
 
 void RuntimeSession::Impl::record_audio_boundary(core::AudioOperationId operation,
-                                           core::AudioBoundaryOutcome outcome)
+                                                 core::AudioBoundaryOutcome outcome)
 {
     const auto found = std::ranges::find_if(
         m_audio_replay_lineage, [&](const auto& entry) { return entry.operation == operation; });
@@ -266,7 +266,8 @@ void RuntimeSession::Impl::record_audio_boundary(core::AudioOperationId operatio
     m_audio_replay_lineage.erase(found);
 }
 
-core::Diagnostics RuntimeSession::Impl::replay_audio_boundary(const core::ReplayAudioBoundaryInput& input)
+core::Diagnostics
+RuntimeSession::Impl::replay_audio_boundary(const core::ReplayAudioBoundaryInput& input)
 {
     const auto mismatch = [this] {
         return core::Diagnostics{
@@ -311,10 +312,10 @@ std::span<const core::AudioOperationId> RuntimeSession::Impl::current_line_voice
         return {};
     return m_line_voice_operations;
 }
-core::Diagnostics RuntimeSession::Impl::complete_audio(core::AudioOperationId operation,
-                                                 const core::FlowFrameId& owner,
-                                                 const core::AudioCompletionHandle& completion,
-                                                 bool cancel)
+core::Diagnostics
+RuntimeSession::Impl::complete_audio(core::AudioOperationId operation,
+                                     const core::FlowFrameId& owner,
+                                     const core::AudioCompletionHandle& completion, bool cancel)
 {
     if (!m_pending_audio || m_pending_audio->id != operation || !m_pending_audio->completion ||
         !m_pending_audio->completion_owner || *m_pending_audio->completion_owner != owner ||

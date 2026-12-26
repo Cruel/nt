@@ -3,8 +3,8 @@
 namespace noveltea::core {
 
 AuthoredPresentationOperation::~AuthoredPresentationOperation() = default;
-AuthoredPresentationOperation::AuthoredPresentationOperation(
-    const AuthoredPresentationOperation&) = default;
+AuthoredPresentationOperation::AuthoredPresentationOperation(const AuthoredPresentationOperation&) =
+    default;
 AuthoredPresentationOperation&
 AuthoredPresentationOperation::operator=(const AuthoredPresentationOperation&) = default;
 AuthoredPresentationOperation::AuthoredPresentationOperation(

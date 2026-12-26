@@ -764,9 +764,8 @@ TEST_CASE("RuntimeUI noveltea data model binds seeded state across authored life
     CHECK(input_sink.gameplay_inputs == 1);
     REQUIRE(input_sink.last_gameplay_input);
     REQUIRE(input_sink.last_gameplay_input->holds<noveltea::core::SelectSceneChoiceInput>());
-    CHECK(
-        input_sink.last_gameplay_input->get<noveltea::core::SelectSceneChoiceInput>().option ==
-        choice.value());
+    CHECK(input_sink.last_gameplay_input->get<noveltea::core::SelectSceneChoiceInput>().option ==
+          choice.value());
 
     values.revision = 2;
     values.view.scene->choice->options.front().enabled = false;
@@ -2777,8 +2776,7 @@ TEST_CASE("RuntimeUI built-in settings dispatch typed player preferences")
         REQUIRE(button->DispatchEvent("click", Rml::Dictionary{}));
         REQUIRE(input_sink.last_shell_command);
         REQUIRE(input_sink.last_shell_command->holds<SetRuntimePlayerPreferenceShellCommand>());
-        return input_sink.last_shell_command->get<SetRuntimePlayerPreferenceShellCommand>()
-            .change;
+        return input_sink.last_shell_command->get<SetRuntimePlayerPreferenceShellCommand>().change;
     };
     const auto master = std::get<RuntimeAudioVolumeChange>(dispatch("nt-settings-master-down"));
     CHECK(master.bus == RuntimeAudioVolumeBus::Master);

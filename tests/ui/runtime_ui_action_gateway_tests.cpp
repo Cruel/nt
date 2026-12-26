@@ -142,8 +142,7 @@ TEST_CASE("RuntimeUiActionGateway emits typed inputs and capabilities through th
     CHECK(binder.startup_context() == restart_context);
     REQUIRE(binder.action_restart(restart_context, true));
     REQUIRE(sink.last_gameplay_input);
-    const auto* restart =
-        sink.last_gameplay_input->get_if<noveltea::core::ResetRuntimeInput>();
+    const auto* restart = sink.last_gameplay_input->get_if<noveltea::core::ResetRuntimeInput>();
     REQUIRE(restart != nullptr);
     CHECK(restart->startup_context == restart_context);
     CHECK(restart->show_title);

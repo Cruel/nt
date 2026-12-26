@@ -7710,9 +7710,9 @@ bool TypedPlaybackSpec::requires_rollback_capture() const noexcept
                if (has_expectation(step.expectations))
                    return true;
                const auto* semantic = std::get_if<RuntimeInputMessage>(&step.input);
-               return semantic && (semantic->holds<RollbackInput>() ||
-                                   semantic->holds<RollforwardInput>() ||
-                                   semantic->holds<TextLogJumpInput>());
+               return semantic &&
+                      (semantic->holds<RollbackInput>() || semantic->holds<RollforwardInput>() ||
+                       semantic->holds<TextLogJumpInput>());
            });
 }
 
@@ -7890,9 +7890,8 @@ decode_editor_playback(const jsoncons::json& document, const EditorRuntimeProtoc
                         const auto* semantic = std::get_if<RuntimeInputMessage>(&typed_step.input);
                         if (!verify_flag ||
                             (*verify_flag &&
-                             (!semantic ||
-                              (!semantic->holds<PrimaryActivateInput>() &&
-                               !semantic->holds<OpenVerbMenuInput>()))))
+                             (!semantic || (!semantic->holds<PrimaryActivateInput>() &&
+                                            !semantic->holds<OpenVerbMenuInput>()))))
                             step_diagnostics.push_back(
                                 error("editor_protocol.invalid_verify_clickable",
                                       "verifyClickable is a boolean for primary-activate or "

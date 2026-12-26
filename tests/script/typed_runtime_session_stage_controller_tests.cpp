@@ -1209,8 +1209,10 @@ TEST_CASE("Stage Controller Room Feature signal and Layout fade admission are tr
         REQUIRE(pending.diagnostics.empty());
         REQUIRE(fixture.presentation.last_candidate_operation);
         REQUIRE(fixture.presentation.presentation_operations.size() == operations_before + 2);
-        const auto& first = fixture.presentation.presentation_operations[operations_before].get<core::LayoutFinitePresentationOperation>();
-        const auto& second = fixture.presentation.presentation_operations[operations_before + 1].get<core::LayoutFinitePresentationOperation>();
+        const auto& first = fixture.presentation.presentation_operations[operations_before]
+                                .get<core::LayoutFinitePresentationOperation>();
+        const auto& second = fixture.presentation.presentation_operations[operations_before + 1]
+                                 .get<core::LayoutFinitePresentationOperation>();
         CHECK(first.common.id == *fixture.presentation.last_candidate_operation);
         CHECK(first.common.id != second.common.id);
         CHECK(first.common.revisions == second.common.revisions);

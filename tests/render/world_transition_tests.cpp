@@ -841,7 +841,8 @@ TEST_CASE("Stage transition backend keeps causal barrier until exact completion 
     static_assert(sizeof(PresentationFlowBlockerHandle) == sizeof(std::uint64_t));
     const auto owner = std::bit_cast<FlowFrameId>(std::uint64_t{7});
     const auto blocker = std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{9});
-    auto operation = delivery(11, LayoutClockDomain::Gameplay).operation.get<SceneTransitionGroupOperation>();
+    auto operation =
+        delivery(11, LayoutClockDomain::Gameplay).operation.get<SceneTransitionGroupOperation>();
     operation.completion = PresentationFlowCompletion{owner, blocker};
 
     PresentationCoordinator coordinator(&snapshots, &transitions);

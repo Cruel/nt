@@ -6,8 +6,8 @@ namespace noveltea::runtime {
 
 std::optional<core::PresentationOperationId>
 RuntimeSession::Impl::scene_video_event_operation(const core::FlowFrameId& owner,
-                                            const core::SceneId& scene,
-                                            const core::SceneStepId& event) const noexcept
+                                                  const core::SceneId& scene,
+                                                  const core::SceneStepId& event) const noexcept
 {
     for (auto it = m_scene_event_presentation_operations.rbegin();
          it != m_scene_event_presentation_operations.rend(); ++it) {
@@ -120,8 +120,8 @@ void RuntimeSession::Impl::sample_active_cinematics()
     }
 }
 
-void RuntimeSession::Impl::admit_restored_cinematics(const core::PresentationRevisionBinding& revisions,
-                                               core::Diagnostics& diagnostics)
+void RuntimeSession::Impl::admit_restored_cinematics(
+    const core::PresentationRevisionBinding& revisions, core::Diagnostics& diagnostics)
 {
     const auto drop = [&](const core::AssetId& video, core::Diagnostics reasons) {
         diagnostics.push_back(diagnostic("presentation.cinematic_restore_unavailable",
@@ -193,8 +193,8 @@ core::Result<void, core::Diagnostics> RuntimeSession::Impl::set_gameplay_cursor(
 
 core::Result<void, core::Diagnostics>
 RuntimeSession::Impl::set_gameplay_cursor_image(core::AssetId asset,
-                                          std::optional<std::uint32_t> hotspot_x,
-                                          std::optional<std::uint32_t> hotspot_y)
+                                                std::optional<std::uint32_t> hotspot_x,
+                                                std::optional<std::uint32_t> hotspot_y)
 {
     if (hotspot_x.has_value() != hotspot_y.has_value()) {
         return core::Result<void, core::Diagnostics>::failure(core::Diagnostics{
@@ -764,7 +764,8 @@ std::vector<PlaybackEventPayload> collect_progression_events(const StageMotionPo
 
 } // namespace
 
-bool RuntimeSession::Impl::presentation_owner_alive(const core::PresentationOwner& owner) const noexcept
+bool RuntimeSession::Impl::presentation_owner_alive(
+    const core::PresentationOwner& owner) const noexcept
 {
     if (!m_kernel)
         return false;
@@ -805,8 +806,8 @@ void RuntimeSession::Impl::prune_playback_subscriptions() noexcept
 }
 
 void RuntimeSession::Impl::dispatch_playback_events(const PlaybackIdentity* identity,
-                                              std::vector<PlaybackEventPayload> events,
-                                              core::Diagnostics& diagnostics)
+                                                    std::vector<PlaybackEventPayload> events,
+                                                    core::Diagnostics& diagnostics)
 {
     if (!identity || events.empty() || m_playback_subscriptions.empty() || !m_kernel)
         return;
@@ -873,7 +874,7 @@ void RuntimeSession::Impl::dispatch_playback_events(const PlaybackIdentity* iden
 
 core::Result<StageMotionPosition, core::Diagnostics>
 RuntimeSession::Impl::query_playback_target(const PlaybackTarget& target,
-                                      const PlaybackIdentity* expected)
+                                            const PlaybackIdentity* expected)
 {
     if (const auto* stage = std::get_if<StagePlaybackTarget>(&target))
         return m_presentation.stage_playback(stage->key, stage->occurrence, expected, nullptr);
@@ -904,7 +905,7 @@ bool RuntimeSession::Impl::has_blocking_cinematic_completion_wait(
 }
 
 void RuntimeSession::Impl::detach_blocking_cinematic_wait(core::PresentationOperationId operation,
-                                                    PlaybackWaitOutcomeKind outcome)
+                                                          PlaybackWaitOutcomeKind outcome)
 {
     if (!has_blocking_cinematic_completion_wait(operation))
         return;
@@ -1217,9 +1218,10 @@ bool RuntimeSession::Impl::unsubscribe_stage_playback(std::uint64_t subscription
     return true;
 }
 
-void RuntimeSession::Impl::resolve_playback_wait(ActivePlaybackWait wait, PlaybackWaitOutcomeKind outcome,
-                                           std::optional<core::Diagnostic> failure,
-                                           core::Diagnostics& diagnostics)
+void RuntimeSession::Impl::resolve_playback_wait(ActivePlaybackWait wait,
+                                                 PlaybackWaitOutcomeKind outcome,
+                                                 std::optional<core::Diagnostic> failure,
+                                                 core::Diagnostics& diagnostics)
 {
     if (wait.script_handle) {
         if (outcome == PlaybackWaitOutcomeKind::Failed) {
@@ -1255,10 +1257,9 @@ void RuntimeSession::Impl::resolve_playback_wait(ActivePlaybackWait wait, Playba
     }
 }
 
-void RuntimeSession::Impl::resolve_playback_waits_for_identity(const PlaybackIdentity* identity,
-                                                         PlaybackWaitOutcomeKind outcome,
-                                                         std::optional<core::Diagnostic> failure,
-                                                         core::Diagnostics& diagnostics)
+void RuntimeSession::Impl::resolve_playback_waits_for_identity(
+    const PlaybackIdentity* identity, PlaybackWaitOutcomeKind outcome,
+    std::optional<core::Diagnostic> failure, core::Diagnostics& diagnostics)
 {
     if (!identity)
         return;
@@ -1275,7 +1276,7 @@ void RuntimeSession::Impl::resolve_playback_waits_for_identity(const PlaybackIde
 }
 
 void RuntimeSession::Impl::cancel_all_playback_waits(PlaybackWaitOutcomeKind outcome,
-                                               core::Diagnostics& diagnostics)
+                                                     core::Diagnostics& diagnostics)
 {
     auto waits = std::exchange(m_active_playback_waits, {});
     for (auto& wait : waits)
@@ -1370,9 +1371,9 @@ void RuntimeSession::Impl::poll_playback_waits(core::Diagnostics& diagnostics)
     }
 }
 
-core::Result<StageMotionPosition, core::Diagnostics>
-RuntimeSession::Impl::stage_playback(const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
-                               const PlaybackIdentity* expected, const StageMotionControl* control)
+core::Result<StageMotionPosition, core::Diagnostics> RuntimeSession::Impl::stage_playback(
+    const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+    const PlaybackIdentity* expected, const StageMotionControl* control)
 {
     using Result = core::Result<StageMotionPosition, core::Diagnostics>;
     if (control && std::holds_alternative<StageMotionCancelWaits>(*control)) {
@@ -1587,8 +1588,8 @@ core::Result<bool, core::Diagnostics> RuntimeSession::Impl::register_stage_playb
 
 core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
 RuntimeSession::Impl::cinematic_playback(const core::CinematicPlaybackFilter& filter,
-                                   const PlaybackIdentity* expected,
-                                   const StageMotionControl* control)
+                                         const PlaybackIdentity* expected,
+                                         const StageMotionControl* control)
 {
     using Result = core::Result<core::CinematicPlaybackStatus, core::Diagnostics>;
     const auto matches_staged = [&](const StagedCinematicState& staged) -> bool {
@@ -1855,8 +1856,9 @@ RuntimeSession::Impl::cinematic_playback(const core::CinematicPlaybackFilter& fi
 
 core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
 RuntimeSession::Impl::cinematic_audio_control(core::PresentationOperationId operation,
-                                        const PlaybackIdentity* expected,
-                                        std::optional<float> volume, std::optional<bool> muted)
+                                              const PlaybackIdentity* expected,
+                                              std::optional<float> volume,
+                                              std::optional<bool> muted)
 {
     using Result = core::Result<core::CinematicPlaybackStatus, core::Diagnostics>;
     if (volume && (!std::isfinite(*volume) || *volume < 0.0F || *volume > 1.0F)) {

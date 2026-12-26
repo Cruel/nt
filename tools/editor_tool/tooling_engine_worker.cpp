@@ -185,7 +185,8 @@ public:
     {
         auto result = m_running_game->session().dispatch(std::move(input));
         if (result.session_replacement_request && result.diagnostics.empty()) {
-            const auto* reset = result.session_replacement_request->get_if<noveltea::core::ResetRuntimeInput>();
+            const auto* reset =
+                result.session_replacement_request->get_if<noveltea::core::ResetRuntimeInput>();
             const auto* load =
                 result.session_replacement_request->get_if<noveltea::core::LoadRuntimeInput>();
             if (reset == nullptr && load == nullptr) {

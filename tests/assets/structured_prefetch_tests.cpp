@@ -8195,8 +8195,7 @@ TEST_CASE("mandatory gate prepares finite motion frames before operation deliver
         playback,
         std::nullopt}};
     auto missing = operation;
-    missing.get<core::PlayMotionOperation>().motion =
-        id<core::AnimationMotionId>("missing-motion");
+    missing.get<core::PlayMotionOperation>().motion = id<core::AnimationMotionId>("missing-motion");
     const auto rejected = gate.include_presentation_operation_on_owner(missing);
     REQUIRE_FALSE(rejected);
     REQUIRE_FALSE(rejected.error().empty());

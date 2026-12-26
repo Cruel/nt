@@ -36,15 +36,14 @@ bool is_stop_input(const core::RuntimeInputMessage& input) noexcept
 
 bool is_rollback_request(const core::RuntimeInputMessage& input) noexcept
 {
-    return input.holds<core::RollbackInput>() ||
-           input.holds<core::RollforwardInput>() ||
+    return input.holds<core::RollbackInput>() || input.holds<core::RollforwardInput>() ||
            input.holds<core::TextLogJumpInput>();
 }
 
 bool replaces_runtime_generation(const core::RuntimeInputMessage& input) noexcept
 {
-    return input.holds<core::ResetRuntimeInput>() ||
-           input.holds<core::LoadRuntimeInput>() || is_rollback_request(input);
+    return input.holds<core::ResetRuntimeInput>() || input.holds<core::LoadRuntimeInput>() ||
+           is_rollback_request(input);
 }
 
 runtime::RuntimeDispatchResult failed_runtime_replacement(core::Diagnostics diagnostics)
@@ -467,9 +466,9 @@ private:
     {
         return std::ranges::any_of(m_operations, [&](const StagedOperation& staged) {
             const auto* presentation = std::get_if<core::PresentationOperation>(&staged);
-            return presentation &&
-                   presentation->visit(
-                       [&](const auto& value) { return value.common.id == operation; });
+            return presentation && presentation->visit([&](const auto& value) {
+                return value.common.id == operation;
+            });
         });
     }
 
@@ -510,8 +509,7 @@ public:
     {
         // Pointer refresh and playback callbacks without an outer SDL capture
         // cannot replace documents inside the RmlUi context traversal.
-        if (input.holds<core::LayoutProfileEventInput>() ||
-            is_rollback_request(input)) {
+        if (input.holds<core::LayoutProfileEventInput>() || is_rollback_request(input)) {
             if (!m_host.accepts(m_generation))
                 return false;
             m_host.enqueue_runtime_input(m_generation, m_host.backend_generation(),
@@ -2039,16 +2037,16 @@ void GameHost::finalize_runtime_dispatch(
     if (result.accepted()) {
         if (input.holds<core::ReplayPlaybackInput>()) {
             const bool replay_audio = m_running_game->session().audio_replay_active();
-            std::erase_if(m_pending_runtime_inputs, [replay_audio](
-                                                        const PendingGameHostInput& pending) {
-                const auto* batch = pending.input.get_if<core::ControllerCommandBatchInput>();
-                return (batch && !batch->replay_ordinal) ||
-                       pending.input.holds<core::CompleteStageActivityInput>() ||
-                       (replay_audio &&
-                        (pending.input.holds<core::CompleteAudioInput>() ||
-                         pending.input.holds<core::CancelAudioInput>() ||
-                         pending.input.holds<core::AcknowledgeAudioTerminationInput>()));
-            });
+            std::erase_if(
+                m_pending_runtime_inputs, [replay_audio](const PendingGameHostInput& pending) {
+                    const auto* batch = pending.input.get_if<core::ControllerCommandBatchInput>();
+                    return (batch && !batch->replay_ordinal) ||
+                           pending.input.holds<core::CompleteStageActivityInput>() ||
+                           (replay_audio &&
+                            (pending.input.holds<core::CompleteAudioInput>() ||
+                             pending.input.holds<core::CancelAudioInput>() ||
+                             pending.input.holds<core::AcknowledgeAudioTerminationInput>()));
+                });
             clear_stage_controller_input();
         }
         if (is_start_input(input))
@@ -2356,8 +2354,7 @@ bool GameHost::dispatch_pending_runtime_inputs()
                                 "generation"}));
             continue;
         }
-        if (const auto* batch =
-                pending_input.input.get_if<core::ControllerCommandBatchInput>();
+        if (const auto* batch = pending_input.input.get_if<core::ControllerCommandBatchInput>();
             batch && !batch->replay_ordinal && m_running_game->session().controller_replay_active())
             continue;
         if (pending_input.input.holds<core::CompleteStageActivityInput>() &&
@@ -2389,8 +2386,7 @@ bool GameHost::dispatch_pending_runtime_inputs()
         // logical timeline. Simulate clamped moves before hydrating, rather
         // than losing the opposite-direction request to the new generation.
         const auto is_step = [](const core::RuntimeInputMessage& value) {
-            return value.holds<core::RollbackInput>() ||
-                   value.holds<core::RollforwardInput>();
+            return value.holds<core::RollbackInput>() || value.holds<core::RollforwardInput>();
         };
         if (is_step(pending_input.input) && index + 1 < pending.size() &&
             is_step(pending[index + 1].input) &&

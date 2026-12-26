@@ -29,9 +29,7 @@
 
 #include <noveltea/core/json_access.hpp>
 
-
 namespace noveltea::script::test::runtime_session_fixture {
-
 
 using TypedRuntimeSession = runtime::RuntimeSession;
 
@@ -601,7 +599,8 @@ bool diagnostics_have_code(const core::Diagnostics& diagnostics, std::string_vie
 runtime::RuntimeDispatchResult dispatch_settled(TypedRuntimeSession& session,
                                                 core::RuntimeInputMessage input);
 
-inline const core::TypedRuntimeUIViewState& published_view(const runtime::RuntimeDispatchResult& result)
+inline const core::TypedRuntimeUIViewState&
+published_view(const runtime::RuntimeDispatchResult& result)
 {
     REQUIRE(result.publication.has_value());
     return result.publication->gameplay_ui;
@@ -749,7 +748,7 @@ void commit_load_candidate(Fixture& fixture, core::TypedSaveSlotId slot);
 void prepare_project_scripts(ScriptRuntime& runtime, const core::CompiledProject& project);
 
 inline const core::MountedStageNode& stage_node_named(const core::StageSnapshot& snapshot,
-                                               std::string_view id)
+                                                      std::string_view id)
 {
     for (const auto& stage : snapshot.stages)
         for (const auto& node : stage.nodes)

@@ -2,7 +2,8 @@
 
 namespace noveltea::runtime {
 
-std::optional<core::SeenContentId> RuntimeSession::Impl::advancing_text_identity(bool skipping) const
+std::optional<core::SeenContentId>
+RuntimeSession::Impl::advancing_text_identity(bool skipping) const
 {
     const auto& state = m_kernel->state();
     if (state.flow_stack().empty() || !state.presented_text())
@@ -97,11 +98,10 @@ std::shared_ptr<LayoutProfileWriteScope> RuntimeSession::Impl::begin_layout_prof
     return m_layout_profile_scope;
 }
 
-std::optional<core::LayoutProfileEventInput>
-RuntimeSession::Impl::finish_layout_profile_event(std::shared_ptr<LayoutProfileWriteScope> scope,
-                                            bool succeeded,
-                                            std::vector<core::RuntimeInputMessage>& inputs,
-                                            bool has_shell_commands, core::Diagnostics& diagnostics)
+std::optional<core::LayoutProfileEventInput> RuntimeSession::Impl::finish_layout_profile_event(
+    std::shared_ptr<LayoutProfileWriteScope> scope, bool succeeded,
+    std::vector<core::RuntimeInputMessage>& inputs, bool has_shell_commands,
+    core::Diagnostics& diagnostics)
 {
     assert_owner_thread();
     if (!scope || scope != m_layout_profile_scope)
@@ -124,12 +124,9 @@ RuntimeSession::Impl::finish_layout_profile_event(std::shared_ptr<LayoutProfileW
     if (mutations.empty())
         return std::nullopt;
     const auto incompatible = [](const core::RuntimeInputMessage& input) {
-        return input.holds<core::StopRuntimeInput>() ||
-               input.holds<core::StartRuntimeInput>() ||
-               input.holds<core::ResetRuntimeInput>() ||
-               input.holds<core::LoadRuntimeInput>() ||
-               input.holds<core::BeginPlaybackInput>() ||
-               input.holds<core::EndPlaybackInput>() ||
+        return input.holds<core::StopRuntimeInput>() || input.holds<core::StartRuntimeInput>() ||
+               input.holds<core::ResetRuntimeInput>() || input.holds<core::LoadRuntimeInput>() ||
+               input.holds<core::BeginPlaybackInput>() || input.holds<core::EndPlaybackInput>() ||
                input.holds<core::ClearPlaybackInput>() ||
                input.holds<core::ReplayPlaybackInput>() ||
                input.holds<core::UndoPlaybackStepInput>() ||
@@ -162,7 +159,7 @@ RuntimeSession::Impl::finish_layout_profile_event(std::shared_ptr<LayoutProfileW
 }
 
 void RuntimeSession::Impl::apply_layout_profile_event(const core::LayoutProfileEventInput& input,
-                                                WorkResult& result)
+                                                      WorkResult& result)
 {
     const auto found = std::ranges::find_if(m_layout_profile_work, [&](const auto& work) {
         return input.token && work.token.lock() == input.token;

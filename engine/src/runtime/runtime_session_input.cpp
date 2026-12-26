@@ -81,8 +81,8 @@ void attach_runtime_context(core::Diagnostics& diagnostics, const RuntimeExecuto
 
 } // namespace
 
-RuntimeSession::Impl::WorkResult RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input,
-                                                       bool scripted)
+RuntimeSession::Impl::WorkResult
+RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool scripted)
 {
     WorkResult result;
     if (m_dialogue_filter_resume && !m_pending_operation_publication &&

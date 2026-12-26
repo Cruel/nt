@@ -153,7 +153,8 @@ bool same_snapshot_value(const core::RuntimePresentationSnapshot& left,
 
 } // namespace
 
-void RuntimeSession::Impl::project_publication(WorkResult& work, runtime::RuntimeDispatchResult& result)
+void RuntimeSession::Impl::project_publication(WorkResult& work,
+                                               runtime::RuntimeDispatchResult& result)
 {
     // An instruction-budget yield inside precommit must not publish a partial
     // destination or source visual state containing speculative writes.

@@ -30,23 +30,20 @@ HostRuntimeInputSlot& HostRuntimeInputSlot::operator=(const HostRuntimeInputSlot
 }
 HostRuntimeInputSlot::HostRuntimeInputSlot(HostRuntimeInputSlot&&) noexcept = default;
 HostRuntimeInputSlot& HostRuntimeInputSlot::operator=(HostRuntimeInputSlot&&) noexcept = default;
-void HostRuntimeInputSlot::reset() noexcept
-{
-    m_value.reset();
-}
+void HostRuntimeInputSlot::reset() noexcept { m_value.reset(); }
 
 HostRuntimeInputBatch::HostRuntimeInputBatch() noexcept = default;
 HostRuntimeInputBatch::HostRuntimeInputBatch(std::vector<core::RuntimeInputMessage> items)
-    : m_items(items.empty() ? nullptr
-                            : std::make_unique<std::vector<core::RuntimeInputMessage>>(
-                                  std::move(items)))
+    : m_items(items.empty()
+                  ? nullptr
+                  : std::make_unique<std::vector<core::RuntimeInputMessage>>(std::move(items)))
 {
 }
 HostRuntimeInputBatch::~HostRuntimeInputBatch() = default;
 HostRuntimeInputBatch::HostRuntimeInputBatch(const HostRuntimeInputBatch& other)
-    : m_items(other.m_items ? std::make_unique<std::vector<core::RuntimeInputMessage>>(
-                                  *other.m_items)
-                            : nullptr)
+    : m_items(other.m_items
+                  ? std::make_unique<std::vector<core::RuntimeInputMessage>>(*other.m_items)
+                  : nullptr)
 {
 }
 HostRuntimeInputBatch& HostRuntimeInputBatch::operator=(const HostRuntimeInputBatch& other)
@@ -62,14 +59,8 @@ HostRuntimeInputBatch& HostRuntimeInputBatch::operator=(const HostRuntimeInputBa
 HostRuntimeInputBatch::HostRuntimeInputBatch(HostRuntimeInputBatch&&) noexcept = default;
 HostRuntimeInputBatch& HostRuntimeInputBatch::operator=(HostRuntimeInputBatch&&) noexcept = default;
 
-bool HostRuntimeInputBatch::empty() const noexcept
-{
-    return !m_items || m_items->empty();
-}
-std::size_t HostRuntimeInputBatch::size() const noexcept
-{
-    return m_items ? m_items->size() : 0;
-}
+bool HostRuntimeInputBatch::empty() const noexcept { return !m_items || m_items->empty(); }
+std::size_t HostRuntimeInputBatch::size() const noexcept { return m_items ? m_items->size() : 0; }
 void HostRuntimeInputBatch::clear() noexcept
 {
     if (m_items)
@@ -103,18 +94,12 @@ const core::RuntimeInputMessage* HostRuntimeInputBatch::end() const noexcept
 {
     return m_items ? m_items->data() + m_items->size() : nullptr;
 }
-core::RuntimeInputMessage& HostRuntimeInputBatch::front() noexcept
-{
-    return m_items->front();
-}
+core::RuntimeInputMessage& HostRuntimeInputBatch::front() noexcept { return m_items->front(); }
 const core::RuntimeInputMessage& HostRuntimeInputBatch::front() const noexcept
 {
     return m_items->front();
 }
-core::RuntimeInputMessage& HostRuntimeInputBatch::back() noexcept
-{
-    return m_items->back();
-}
+core::RuntimeInputMessage& HostRuntimeInputBatch::back() noexcept { return m_items->back(); }
 const core::RuntimeInputMessage& HostRuntimeInputBatch::back() const noexcept
 {
     return m_items->back();
@@ -152,23 +137,20 @@ HostShellCommandSlot& HostShellCommandSlot::operator=(const HostShellCommandSlot
 }
 HostShellCommandSlot::HostShellCommandSlot(HostShellCommandSlot&&) noexcept = default;
 HostShellCommandSlot& HostShellCommandSlot::operator=(HostShellCommandSlot&&) noexcept = default;
-const core::RuntimeShellCommand& HostShellCommandSlot::value() const noexcept
-{
-    return *m_value;
-}
+const core::RuntimeShellCommand& HostShellCommandSlot::value() const noexcept { return *m_value; }
 
 HostShellCommandBatch::HostShellCommandBatch() noexcept = default;
 HostShellCommandBatch::HostShellCommandBatch(std::vector<core::RuntimeShellCommand> items)
-    : m_items(items.empty() ? nullptr
-                            : std::make_unique<std::vector<core::RuntimeShellCommand>>(
-                                  std::move(items)))
+    : m_items(items.empty()
+                  ? nullptr
+                  : std::make_unique<std::vector<core::RuntimeShellCommand>>(std::move(items)))
 {
 }
 HostShellCommandBatch::~HostShellCommandBatch() = default;
 HostShellCommandBatch::HostShellCommandBatch(const HostShellCommandBatch& other)
-    : m_items(other.m_items ? std::make_unique<std::vector<core::RuntimeShellCommand>>(
-                                  *other.m_items)
-                            : nullptr)
+    : m_items(other.m_items
+                  ? std::make_unique<std::vector<core::RuntimeShellCommand>>(*other.m_items)
+                  : nullptr)
 {
 }
 HostShellCommandBatch& HostShellCommandBatch::operator=(const HostShellCommandBatch& other)
@@ -184,14 +166,8 @@ HostShellCommandBatch& HostShellCommandBatch::operator=(const HostShellCommandBa
 HostShellCommandBatch::HostShellCommandBatch(HostShellCommandBatch&&) noexcept = default;
 HostShellCommandBatch& HostShellCommandBatch::operator=(HostShellCommandBatch&&) noexcept = default;
 
-bool HostShellCommandBatch::empty() const noexcept
-{
-    return !m_items || m_items->empty();
-}
-std::size_t HostShellCommandBatch::size() const noexcept
-{
-    return m_items ? m_items->size() : 0;
-}
+bool HostShellCommandBatch::empty() const noexcept { return !m_items || m_items->empty(); }
+std::size_t HostShellCommandBatch::size() const noexcept { return m_items ? m_items->size() : 0; }
 void HostShellCommandBatch::clear() noexcept
 {
     if (m_items)

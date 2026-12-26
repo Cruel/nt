@@ -1779,9 +1779,12 @@ TEST_CASE("editor playback protocol lowers persisted steps to typed vocabulary")
     REQUIRE(std::holds_alternative<RuntimeInputMessage>(result.value().steps[0].input));
     REQUIRE(std::holds_alternative<RuntimeInputMessage>(result.value().steps[1].input));
     REQUIRE(std::holds_alternative<RuntimeInputMessage>(result.value().steps[2].input));
-    CHECK((std::get<RuntimeInputMessage>(result.value().steps[0].input)).holds<BeginPlaybackInput>());
-    CHECK((std::get<RuntimeInputMessage>(result.value().steps[1].input)).holds<SelectInteractionSubjectsInput>());
-    CHECK((std::get<RuntimeInputMessage>(result.value().steps[2].input)).holds<InvokeInteractionInput>());
+    CHECK(
+        (std::get<RuntimeInputMessage>(result.value().steps[0].input)).holds<BeginPlaybackInput>());
+    CHECK((std::get<RuntimeInputMessage>(result.value().steps[1].input))
+              .holds<SelectInteractionSubjectsInput>());
+    CHECK((std::get<RuntimeInputMessage>(result.value().steps[2].input))
+              .holds<InvokeInteractionInput>());
     REQUIRE(result.value().steps[0].expectations.size() == 1);
     CHECK(result.value().steps[0].expectations[0].kind ==
           TypedPlaybackExpectationKind::CurrentRoom);
@@ -1807,9 +1810,9 @@ TEST_CASE("headless playback requests rollback capture only for history operatio
     REQUIRE(decoded);
     CHECK(decoded.value().requires_rollback_capture());
     CHECK(decoded.value().steps.front().rollback_clamp);
-    CHECK(
-        (std::get<RuntimeInputMessage>(decoded.value().steps.front().input)).get<RollbackInput>()
-            .steps == 3);
+    CHECK((std::get<RuntimeInputMessage>(decoded.value().steps.front().input))
+              .get<RollbackInput>()
+              .steps == 3);
     document["steps"][0]["input"]["steps"] = 0;
     CHECK_FALSE(decode_editor_playback(document));
     document["steps"][0]["input"] =
@@ -2013,11 +2016,14 @@ TEST_CASE("editor playback protocol requires stable choice and navigation identi
     REQUIRE(std::holds_alternative<RuntimeInputMessage>(decoded.value().steps[0].input));
     REQUIRE(std::holds_alternative<RuntimeInputMessage>(decoded.value().steps[1].input));
     REQUIRE(std::holds_alternative<RuntimeInputMessage>(decoded.value().steps[2].input));
-    CHECK((std::get<RuntimeInputMessage>(decoded.value().steps[0].input)).get<SelectDialogueChoiceInput>()
+    CHECK((std::get<RuntimeInputMessage>(decoded.value().steps[0].input))
+              .get<SelectDialogueChoiceInput>()
               .edge.text() == "accept");
-    CHECK((std::get<RuntimeInputMessage>(decoded.value().steps[1].input)).get<SelectSceneChoiceInput>()
+    CHECK((std::get<RuntimeInputMessage>(decoded.value().steps[1].input))
+              .get<SelectSceneChoiceInput>()
               .option.text() == "investigate");
-    CHECK((std::get<RuntimeInputMessage>(decoded.value().steps[2].input)).get<NavigateRoomInput>()
+    CHECK((std::get<RuntimeInputMessage>(decoded.value().steps[2].input))
+              .get<NavigateRoomInput>()
               .exit.text() == "north-exit");
 
     auto retired_dialogue = canonical;

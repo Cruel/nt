@@ -869,7 +869,8 @@ TEST_CASE("runtime finite video motion uses prepared media endpoint instead of s
         core::RuntimeInputMessage{core::AdvanceTimeInput{std::chrono::milliseconds{0}}});
     REQUIRE(updated.diagnostics.empty());
     REQUIRE_FALSE(fixture.presentation.presentation_operations.empty());
-    const auto* operation = fixture.presentation.presentation_operations.back().get_if<core::PlayMotionOperation>();
+    const auto* operation =
+        fixture.presentation.presentation_operations.back().get_if<core::PlayMotionOperation>();
     REQUIRE(operation);
     CHECK(operation->common.duration == std::chrono::milliseconds{translated ? 251 : 117});
     CHECK(operation->motion == motion.motion);
@@ -964,7 +965,8 @@ TEST_CASE("rejected host publication of an awaited Lua motion cancels the suspen
         UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
     REQUIRE(triggered.diagnostics.empty());
     REQUIRE(fixture.presentation.presentation_operations.size() == 1);
-    const auto* operation = fixture.presentation.presentation_operations.front().get_if<core::PlayMotionOperation>();
+    const auto* operation =
+        fixture.presentation.presentation_operations.front().get_if<core::PlayMotionOperation>();
     REQUIRE(operation);
     REQUIRE(fixture.session->presentation_state().blocker());
     CHECK(std::holds_alternative<core::ScriptFlowBlocker>(

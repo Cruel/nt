@@ -871,9 +871,9 @@ Result<void, Diagnostics> certify_compiled_export(const Json& project,
                       .message = "Prepared video file is absent from export inventory.",
                       .source_path = path}});
     }
-    auto input = make_headless_running_game_input(
-        project, std::move(shader_material_metadata), {}, options.shader_variants,
-        std::move(prepared_media), &export_paths);
+    auto input = make_headless_running_game_input(project, std::move(shader_material_metadata), {},
+                                                  options.shader_variants,
+                                                  std::move(prepared_media), &export_paths);
     if (!input)
         return Result<void, Diagnostics>::failure(std::move(input).error());
     auto runtime = load_headless_running_game(std::move(*input.value_if()), scripts, presentation,
@@ -1282,10 +1282,9 @@ Json run_compiled_playback(const Json& request, bool immutable_resources = false
             result = session().dispatch(input);
         if (result.session_replacement_request && result.diagnostics.empty()) {
             const auto* load = result.session_replacement_request->get_if<LoadRuntimeInput>();
-            const bool rollback =
-                result.session_replacement_request->holds<RollbackInput>() ||
-                result.session_replacement_request->holds<RollforwardInput>() ||
-                result.session_replacement_request->holds<TextLogJumpInput>();
+            const bool rollback = result.session_replacement_request->holds<RollbackInput>() ||
+                                  result.session_replacement_request->holds<RollforwardInput>() ||
+                                  result.session_replacement_request->holds<TextLogJumpInput>();
             if (!load && !rollback)
                 return fail("Unsupported semantic playback session replacement.");
             auto candidate_scripts = std::make_unique<noveltea::script::ScriptRuntime>();

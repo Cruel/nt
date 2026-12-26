@@ -178,8 +178,7 @@ RuntimePresentationBridge::accept_group(std::span<const core::PresentationOperat
     // completion. Every additional operation is a disposable Layout fade.
     for (std::size_t i = 0; i < operations.size(); ++i) {
         if (i != 0) {
-            const auto* layout =
-                operations[i].get_if<core::LayoutFinitePresentationOperation>();
+            const auto* layout = operations[i].get_if<core::LayoutFinitePresentationOperation>();
             if (!layout || layout->completion) {
                 m_coordinator = std::move(predecessor);
                 return Result::failure(

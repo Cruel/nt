@@ -1864,8 +1864,8 @@ TEST_CASE("Finite Composition marker delivery retains exact instance payload and
     auto superseded = bridge.flush();
     REQUIRE(superseded.diagnostics.empty());
     REQUIRE(superseded.inputs.size() == 1);
-    CHECK(bridge.consume_composition_marker(
-        superseded.inputs.front().get<CompositionSignalInput>()));
+    CHECK(
+        bridge.consume_composition_marker(superseded.inputs.front().get<CompositionSignalInput>()));
     REQUIRE(bridge.accept(operation(4, "a", LayoutClockDomain::Gameplay)));
     auto replacement = bridge.flush();
     REQUIRE(replacement.diagnostics.empty());

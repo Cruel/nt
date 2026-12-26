@@ -728,9 +728,9 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
         const bool history_screen = actions.mode == HostActionMode::Shell &&
                                     (context.shell_screen == core::RuntimeShellScreen::Pause ||
                                      context.shell_screen == core::RuntimeShellScreen::TextLog);
-        const bool suppressed = append_admitted_ui_inputs(result.runtime_ui_result.runtime_inputs,
-                                                          gameplay_eligible, history_screen,
-                                                          context.shell_screen, result.runtime_inputs);
+        const bool suppressed =
+            append_admitted_ui_inputs(result.runtime_ui_result.runtime_inputs, gameplay_eligible,
+                                      history_screen, context.shell_screen, result.runtime_inputs);
         if (suppressed) {
             result.diagnostics.push_back(
                 {.code = context.effective_pause.paused

@@ -67,7 +67,6 @@ void discover_prediction_requirements(
 
 } // namespace
 
-
 FlowPredictionContext RuntimeSession::Impl::build_prediction_context(
     const FlowPredictionContext& navigation_context,
     const std::optional<ActiveScenePredictionRoot>& active_scene,
@@ -141,14 +140,13 @@ FlowPredictionContext RuntimeSession::Impl::build_prediction_context(
 }
 
 RuntimeSession::Impl::Impl(const core::CompiledProject& project, ScriptInvocationPort& scripts,
-                               PresentationModelPort& presentation_model,
-                               PresentationRuntimePort& presentation,
-                               core::TypedSaveSlotStore& saves,
-                               std::unique_ptr<RuntimeExecutor> kernel, std::string runtime_locale,
-                               RuntimeBudgetConfiguration runtime_budget,
-                               MotionDurationLookup motion_duration_lookup,
-                               RuntimeProfileContext profile,
-                               VideoDurationLookup video_duration_lookup) noexcept
+                           PresentationModelPort& presentation_model,
+                           PresentationRuntimePort& presentation, core::TypedSaveSlotStore& saves,
+                           std::unique_ptr<RuntimeExecutor> kernel, std::string runtime_locale,
+                           RuntimeBudgetConfiguration runtime_budget,
+                           MotionDurationLookup motion_duration_lookup,
+                           RuntimeProfileContext profile,
+                           VideoDurationLookup video_duration_lookup) noexcept
     : m_project(project), m_profile(project.profile_declarations(), std::move(profile)),
       m_motion_duration_lookup(std::move(motion_duration_lookup)),
       m_video_duration_lookup(std::move(video_duration_lookup)), m_scripts(scripts),
@@ -264,9 +262,9 @@ void RuntimeSession::Impl::record_time_mutation(std::chrono::milliseconds elapse
         m_transaction_elapsed += elapsed;
 }
 
-bool RuntimeSession::Impl::scene_event_dependency_pending(const core::FlowFrameId& owner,
-                                                    const core::SceneId& scene,
-                                                    const core::SceneStepId& event) const noexcept
+bool RuntimeSession::Impl::scene_event_dependency_pending(
+    const core::FlowFrameId& owner, const core::SceneId& scene,
+    const core::SceneStepId& event) const noexcept
 {
     const auto* definition = m_project.find_scene(scene);
     if (definition == nullptr)
@@ -414,8 +412,8 @@ bool RuntimeSession::Impl::logical_stage_sample_settled() const
              m_transaction_impacts.contains(MutationImpact::RoomPresentationInvalidated));
 }
 
-core::SpatialClickability
-RuntimeSession::Impl::spatial_clickability(const core::compiled::ResolvedHotspotTarget& target) const
+core::SpatialClickability RuntimeSession::Impl::spatial_clickability(
+    const core::compiled::ResolvedHotspotTarget& target) const
 {
     if (!logical_stage_sample_settled())
         return {};
@@ -462,7 +460,8 @@ RuntimeSession::Impl::spatial_clickability(const core::compiled::ResolvedHotspot
 }
 
 core::Result<InteractableVisibilityObservation, core::Diagnostics>
-RuntimeSession::Impl::interactable_visibility(const core::InteractableInstanceId& interactable) const
+RuntimeSession::Impl::interactable_visibility(
+    const core::InteractableInstanceId& interactable) const
 {
     if (!logical_stage_sample_settled())
         return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
@@ -492,8 +491,8 @@ core::Diagnostic RuntimeSession::Impl::diagnostic(std::string code, std::string 
     return core::Diagnostic{.code = std::move(code), .message = std::move(message)};
 }
 
-core::Diagnostics
-RuntimeSession::Impl::capture_command_builder_subject(const core::compiled::InteractionSubject& subject)
+core::Diagnostics RuntimeSession::Impl::capture_command_builder_subject(
+    const core::compiled::InteractionSubject& subject)
 {
     auto reference = m_kernel->command_builder_reference(subject, m_runtime_locale);
     if (!reference)
@@ -527,9 +526,10 @@ void RuntimeSession::Impl::invalidate_kernel(ScriptCancellationReason reason) no
     m_scripts.invalidate_capabilities(generation);
 }
 
-core::Diagnostics RuntimeSession::Impl::run_kernel(std::vector<runtime::RuntimeEvent>& events,
-                                             std::vector<core::RuntimeObservation>& observations,
-                                             bool fast_forward)
+core::Diagnostics
+RuntimeSession::Impl::run_kernel(std::vector<runtime::RuntimeEvent>& events,
+                                 std::vector<core::RuntimeObservation>& observations,
+                                 bool fast_forward)
 {
     if (m_pending_operation_publication &&
         (m_pending_controller_recording || m_pending_operation_publication->composition_cut ||
@@ -576,8 +576,8 @@ core::Diagnostics RuntimeSession::Impl::run_kernel(std::vector<runtime::RuntimeE
 
 core::Diagnostics
 RuntimeSession::Impl::run_kernel_once(std::vector<runtime::RuntimeEvent>& events,
-                                std::vector<core::RuntimeObservation>& observations,
-                                bool fast_forward)
+                                      std::vector<core::RuntimeObservation>& observations,
+                                      bool fast_forward)
 {
     core::Diagnostics diagnostics;
     if (m_activity_preentry_boundary || m_rollback_activity_hold)
@@ -642,8 +642,8 @@ void RuntimeSession::Impl::drain_pending_events(std::vector<runtime::RuntimeEven
 }
 
 void RuntimeSession::Impl::drain_script_inputs(std::vector<runtime::RuntimeEvent>& events,
-                                         std::vector<core::RuntimeObservation>& observations,
-                                         core::Diagnostics& diagnostics)
+                                               std::vector<core::RuntimeObservation>& observations,
+                                               core::Diagnostics& diagnostics)
 {
     if (m_draining_script_inputs || m_script_inputs.empty())
         return;
@@ -746,13 +746,9 @@ void RuntimeSession::Impl::collect_runtime_actions(core::Diagnostics& diagnostic
     m_transaction_impacts.merge(impacts);
 }
 
-
-
-
-
 core::Result<core::ControllerCommandBatchInput, core::Diagnostics>
 RuntimeSession::Impl::rebind_controller_replay(const core::ControllerCommandBatchInput& batch,
-                                         ControllerReplayLineage& lineage) const
+                                               ControllerReplayLineage& lineage) const
 {
     using Result = core::Result<core::ControllerCommandBatchInput, core::Diagnostics>;
     const auto& state = m_kernel->state();
@@ -921,7 +917,7 @@ void RuntimeSession::Impl::finish_controller_recording(bool accepted)
 }
 
 bool RuntimeSession::Impl::settle_presentation_publication(core::PresentationOperationId operation,
-                                                     bool admitted)
+                                                           bool admitted)
 {
     assert_owner_thread();
     if (!m_pending_operation_publication || m_pending_operation_publication->operation != operation)
@@ -1000,8 +996,6 @@ bool RuntimeSession::Impl::cancel_pending_presentation_publication()
     return settle_presentation_publication(m_pending_operation_publication->operation, false);
 }
 
-
-
 RuntimeDispatchResult RuntimeSession::Impl::dispatch(const core::RuntimeInputMessage& input)
 {
     assert_owner_thread();
@@ -1039,10 +1033,8 @@ RuntimeDispatchResult RuntimeSession::Impl::dispatch(const core::RuntimeInputMes
     }
     if ((m_pending_controller_recording || m_pending_operation_publication ||
          m_kernel->room_precommit_active()) &&
-        (input.holds<core::BeginPlaybackInput>() ||
-         input.holds<core::EndPlaybackInput>() ||
-         input.holds<core::ClearPlaybackInput>() ||
-         input.holds<core::ReplayPlaybackInput>() ||
+        (input.holds<core::BeginPlaybackInput>() || input.holds<core::EndPlaybackInput>() ||
+         input.holds<core::ClearPlaybackInput>() || input.holds<core::ReplayPlaybackInput>() ||
          input.holds<core::UndoPlaybackStepInput>())) {
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics.push_back(
@@ -1053,8 +1045,7 @@ RuntimeDispatchResult RuntimeSession::Impl::dispatch(const core::RuntimeInputMes
     if (m_pending_operation_publication &&
         (m_pending_controller_recording || m_pending_operation_publication->composition_cut ||
          m_pending_operation_publication->room_navigation) &&
-        (is_gameplay_advancement(input) ||
-         input.holds<core::ControllerCommandBatchInput>() ||
+        (is_gameplay_advancement(input) || input.holds<core::ControllerCommandBatchInput>() ||
          input.holds<core::CompleteStageActivityInput>() ||
          input.holds<core::MockStageActivityOutcomeInput>() ||
          input.holds<core::ReplayStageActivityOutcomeInput>() ||
@@ -1132,10 +1123,9 @@ RuntimeDispatchResult RuntimeSession::Impl::dispatch(const core::RuntimeInputMes
         m_presentation.snap_audio_filters();
     if (m_pending_controller_recording && !m_pending_operation_publication &&
         !m_kernel->room_precommit_active() && !m_kernel->pending_presentation_operation())
-        finish_controller_recording(result.disposition ==
-                                        runtime::RuntimeInputDisposition::Handled &&
-                                    !has_blocking_diagnostic(result.diagnostics) &&
-                                    !input.holds<core::StopRuntimeInput>());
+        finish_controller_recording(
+            result.disposition == runtime::RuntimeInputDisposition::Handled &&
+            !has_blocking_diagnostic(result.diagnostics) && !input.holds<core::StopRuntimeInput>());
     result.events = std::move(work.events);
     const auto checkpoint_observation = m_checkpoint_service.observation(m_kernel->state());
     const bool checkpoint_observation_changed =
@@ -1164,8 +1154,7 @@ RuntimeDispatchResult RuntimeSession::Impl::dispatch(const core::RuntimeInputMes
         result.session_replacement_request = std::move(m_session_replacement_request);
     }
     if (m_kernel->presentation_rollback_serial() != profile_rollback_serial ||
-        input.holds<core::StopRuntimeInput>() ||
-        result.session_replacement_request) {
+        input.holds<core::StopRuntimeInput>() || result.session_replacement_request) {
         m_profile.discard();
     } else if (result.disposition == runtime::RuntimeInputDisposition::Failed) {
         if (m_pending_operation_publication || m_kernel->room_precommit_active())
@@ -1226,8 +1215,6 @@ RuntimeDispatchResult RuntimeSession::Impl::publish_initial_state()
     m_dispatch_active = false;
     return result;
 }
-
-
 
 void RuntimeSession::Impl::set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept
 {
@@ -1325,10 +1312,11 @@ std::shared_ptr<LayoutProfileWriteScope> RuntimeSession::begin_layout_profile_ev
     return m_impl->begin_layout_profile_event();
 }
 
-std::optional<core::LayoutProfileEventInput> RuntimeSession::finish_layout_profile_event(
-    std::shared_ptr<LayoutProfileWriteScope> scope, bool succeeded,
-    std::vector<core::RuntimeInputMessage>& inputs, bool has_shell_commands,
-    core::Diagnostics& diagnostics)
+std::optional<core::LayoutProfileEventInput>
+RuntimeSession::finish_layout_profile_event(std::shared_ptr<LayoutProfileWriteScope> scope,
+                                            bool succeeded,
+                                            std::vector<core::RuntimeInputMessage>& inputs,
+                                            bool has_shell_commands, core::Diagnostics& diagnostics)
 {
     return m_impl->finish_layout_profile_event(std::move(scope), succeeded, inputs,
                                                has_shell_commands, diagnostics);
@@ -1439,8 +1427,9 @@ RuntimeSession::pending_checkpoint_thumbnail_capture() const noexcept
     return m_impl->m_checkpoint_service.pending_thumbnail_capture();
 }
 
-core::Result<void, core::Diagnostics> RuntimeSession::attach_checkpoint_thumbnail(
-    const core::CheckpointThumbnailCaptureRequest& request, core::SaveCheckpointThumbnail thumbnail)
+core::Result<void, core::Diagnostics>
+RuntimeSession::attach_checkpoint_thumbnail(const core::CheckpointThumbnailCaptureRequest& request,
+                                            core::SaveCheckpointThumbnail thumbnail)
 {
     m_impl->assert_owner_thread();
     return m_impl->m_checkpoint_service.attach_thumbnail(request, std::move(thumbnail));
@@ -1458,15 +1447,9 @@ std::size_t RuntimeSession::pending_command_count() const noexcept
     return m_impl->pending_command_count();
 }
 
-RuntimeCommandGateway& RuntimeSession::gateway() noexcept
-{
-    return m_impl->gateway();
-}
+RuntimeCommandGateway& RuntimeSession::gateway() noexcept { return m_impl->gateway(); }
 
-const RuntimeCommandGateway& RuntimeSession::gateway() const noexcept
-{
-    return m_impl->gateway();
-}
+const RuntimeCommandGateway& RuntimeSession::gateway() const noexcept { return m_impl->gateway(); }
 
 core::SpatialClickability
 RuntimeSession::spatial_clickability(const core::compiled::ResolvedHotspotTarget& target) const
@@ -1494,10 +1477,7 @@ bool RuntimeSession::controller_replay_active() const noexcept
     return m_impl->m_controller_replay;
 }
 
-bool RuntimeSession::audio_replay_active() const noexcept
-{
-    return m_impl->m_audio_replay_active;
-}
+bool RuntimeSession::audio_replay_active() const noexcept { return m_impl->m_audio_replay_active; }
 
 const std::vector<core::RecordedControllerBatch>&
 RuntimeSession::recorded_controller_batches() const noexcept

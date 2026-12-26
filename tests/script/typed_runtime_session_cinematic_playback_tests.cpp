@@ -198,7 +198,8 @@ TEST_CASE("Lua noveltea.presentation.play_video defaults to blocking Scene Invoc
             fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
         REQUIRE(started.diagnostics.empty());
         REQUIRE(fixture.presentation.presentation_operations.size() == 1);
-        const auto* op = fixture.presentation.presentation_operations.back().get_if<core::PlayVideoOperation>();
+        const auto* op =
+            fixture.presentation.presentation_operations.back().get_if<core::PlayVideoOperation>();
         REQUIRE(op != nullptr);
         CHECK(op->video.text() == "intro-video");
         CHECK(op->background_audio_mix == core::compiled::CinematicBackgroundAudioMix::Pause);
@@ -509,7 +510,8 @@ TEST_CASE("Cinematic play_video distinguishes skipped, stopped, replaced, cancel
             REQUIRE(fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
                         .diagnostics.empty());
             REQUIRE(fixture.presentation.presentation_operations.size() == 1);
-            const auto& op = fixture.presentation.presentation_operations.back().get<core::PlayVideoOperation>();
+            const auto& op =
+                fixture.presentation.presentation_operations.back().get<core::PlayVideoOperation>();
             REQUIRE(op.completion.has_value());
             core::RuntimeInputMessage msg =
                 kind == PlaybackWaitOutcomeKind::Skipped
@@ -600,7 +602,8 @@ TEST_CASE("cinematic skip policies respect Player Profile viewing history, isola
         auto fixture = make_scene_fixture("after-viewed", true, profile_a);
         REQUIRE(fixture->session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
                     .diagnostics.empty());
-        const auto* op = (fixture->presentation.presentation_operations.back()).get_if<core::PlayVideoOperation>();
+        const auto* op = (fixture->presentation.presentation_operations.back())
+                             .get_if<core::PlayVideoOperation>();
         REQUIRE(op != nullptr);
         CHECK_FALSE(op->common.skippable);
         CHECK(op->presentation.fit == core::CinematicFitMode::Fill);
@@ -624,7 +627,8 @@ TEST_CASE("cinematic skip policies respect Player Profile viewing history, isola
         auto fixture = make_scene_fixture("after-viewed", true, profile_a);
         REQUIRE(fixture->session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
                     .diagnostics.empty());
-        const auto* op = (fixture->presentation.presentation_operations.back()).get_if<core::PlayVideoOperation>();
+        const auto* op = (fixture->presentation.presentation_operations.back())
+                             .get_if<core::PlayVideoOperation>();
         REQUIRE(op != nullptr);
         CHECK(op->common.skippable);
 
@@ -646,7 +650,8 @@ TEST_CASE("cinematic skip policies respect Player Profile viewing history, isola
         auto fixture = make_scene_fixture("after-viewed", true, profile_b);
         REQUIRE(fixture->session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
                     .diagnostics.empty());
-        const auto* op = (fixture->presentation.presentation_operations.back()).get_if<core::PlayVideoOperation>();
+        const auto* op = (fixture->presentation.presentation_operations.back())
+                             .get_if<core::PlayVideoOperation>();
         REQUIRE(op != nullptr);
         CHECK_FALSE(op->common.skippable);
     }
@@ -656,7 +661,8 @@ TEST_CASE("cinematic skip policies respect Player Profile viewing history, isola
         auto fixture = make_scene_fixture("always", true, core::PlayerProfileState::defaults({}));
         REQUIRE(fixture->session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
                     .diagnostics.empty());
-        const auto* op = (fixture->presentation.presentation_operations.back()).get_if<core::PlayVideoOperation>();
+        const auto* op = (fixture->presentation.presentation_operations.back())
+                             .get_if<core::PlayVideoOperation>();
         REQUIRE(op != nullptr);
         CHECK(op->common.skippable);
 
@@ -673,14 +679,16 @@ TEST_CASE("cinematic skip policies respect Player Profile viewing history, isola
         auto never_fix = make_scene_fixture("never", true, profile_a);
         REQUIRE(never_fix->session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
                     .diagnostics.empty());
-        const auto* never_op = (never_fix->presentation.presentation_operations.back()).get_if<core::PlayVideoOperation>();
+        const auto* never_op = (never_fix->presentation.presentation_operations.back())
+                                   .get_if<core::PlayVideoOperation>();
         REQUIRE(never_op != nullptr);
         CHECK_FALSE(never_op->common.skippable);
 
         auto locked_fix = make_scene_fixture("always", false, profile_a);
         REQUIRE(locked_fix->session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
                     .diagnostics.empty());
-        const auto* locked_op = (locked_fix->presentation.presentation_operations.back()).get_if<core::PlayVideoOperation>();
+        const auto* locked_op = (locked_fix->presentation.presentation_operations.back())
+                                    .get_if<core::PlayVideoOperation>();
         REQUIRE(locked_op != nullptr);
         CHECK_FALSE(locked_op->common.skippable);
     }
@@ -726,7 +734,8 @@ TEST_CASE("cinematic skip policies respect Player Profile viewing history, isola
             });
         REQUIRE(fixture.session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}})
                     .diagnostics.empty());
-        const auto* op = fixture.presentation.presentation_operations.back().get_if<core::PlayVideoOperation>();
+        const auto* op =
+            fixture.presentation.presentation_operations.back().get_if<core::PlayVideoOperation>();
         REQUIRE(op != nullptr);
         CHECK(op->presentation.order == -2);
         CHECK(op->presentation.fit == core::CinematicFitMode::Stretch);

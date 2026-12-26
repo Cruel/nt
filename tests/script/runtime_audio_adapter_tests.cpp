@@ -2913,8 +2913,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
     CHECK_FALSE(fake->paused_voices[music_voice]);
     CHECK_FALSE(fake->paused_voices[ambience_voice]);
     REQUIRE(skipped.inputs.size() == 1);
-    const auto* skip_complete =
-        skipped.inputs.front().get_if<core::CompletePresentationInput>();
+    const auto* skip_complete = skipped.inputs.front().get_if<core::CompletePresentationInput>();
     REQUIRE(skip_complete != nullptr);
     CHECK(skip_complete->outcome == PlaybackWaitOutcomeKind::Skipped);
 
@@ -3004,7 +3003,8 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
     REQUIRE(failed_load.operation_publication.has_value());
     CHECK_FALSE(failed_load.operation_publication->admitted);
     REQUIRE(failed_load.operation_publication->fallback_cancel_inputs.size() == 1);
-    const auto* cancel = (failed_load.operation_publication->fallback_cancel_inputs.front()).get_if<core::CancelPresentationInput>();
+    const auto* cancel = (failed_load.operation_publication->fallback_cancel_inputs.front())
+                             .get_if<core::CancelPresentationInput>();
     REQUIRE(cancel != nullptr);
     CHECK(cancel->failure.has_value());
 

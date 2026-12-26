@@ -7,8 +7,8 @@
 namespace noveltea::runtime {
 
 DeferredRuntimeCommandPayload::~DeferredRuntimeCommandPayload() = default;
-DeferredRuntimeCommandPayload::DeferredRuntimeCommandPayload(
-    const DeferredRuntimeCommandPayload&) = default;
+DeferredRuntimeCommandPayload::DeferredRuntimeCommandPayload(const DeferredRuntimeCommandPayload&) =
+    default;
 DeferredRuntimeCommandPayload&
 DeferredRuntimeCommandPayload::operator=(const DeferredRuntimeCommandPayload&) = default;
 DeferredRuntimeCommandPayload::DeferredRuntimeCommandPayload(
@@ -27,8 +27,8 @@ DeferredRuntimeCommandQueue::DeferredRuntimeCommandQueue(const DeferredRuntimeCo
     default;
 DeferredRuntimeCommandQueue&
 DeferredRuntimeCommandQueue::operator=(const DeferredRuntimeCommandQueue&) = default;
-DeferredRuntimeCommandQueue::DeferredRuntimeCommandQueue(
-    DeferredRuntimeCommandQueue&&) noexcept = default;
+DeferredRuntimeCommandQueue::DeferredRuntimeCommandQueue(DeferredRuntimeCommandQueue&&) noexcept =
+    default;
 DeferredRuntimeCommandQueue&
 DeferredRuntimeCommandQueue::operator=(DeferredRuntimeCommandQueue&&) noexcept = default;
 
@@ -38,15 +38,13 @@ DeferredRuntimeCommandQueue::enqueue(DeferredRuntimeCommandRequest request)
     if (m_sequence_exhausted) {
         return core::Result<RuntimeCommandSequence, core::Diagnostics>::failure(
             {core::Diagnostic{.code = "runtime.command_sequence_exhausted",
-                              .message =
-                                  "Deferred runtime command identity space is exhausted"}});
+                              .message = "Deferred runtime command identity space is exhausted"}});
     }
     const auto sequence = RuntimeCommandSequence::from_number(m_next_sequence);
     if (!sequence) {
         return core::Result<RuntimeCommandSequence, core::Diagnostics>::failure(
             {core::Diagnostic{.code = "runtime.command_sequence_exhausted",
-                              .message =
-                                  "Deferred runtime command identity space is exhausted"}});
+                              .message = "Deferred runtime command identity space is exhausted"}});
     }
     if (m_next_sequence == std::numeric_limits<std::uint64_t>::max()) {
         m_sequence_exhausted = true;
@@ -68,15 +66,9 @@ std::optional<DeferredRuntimeCommand> DeferredRuntimeCommandQueue::pop_front() n
     return command;
 }
 
-bool DeferredRuntimeCommandQueue::empty() const noexcept
-{
-    return m_commands.empty();
-}
+bool DeferredRuntimeCommandQueue::empty() const noexcept { return m_commands.empty(); }
 
-std::size_t DeferredRuntimeCommandQueue::size() const noexcept
-{
-    return m_commands.size();
-}
+std::size_t DeferredRuntimeCommandQueue::size() const noexcept { return m_commands.size(); }
 
 const std::deque<DeferredRuntimeCommand>& DeferredRuntimeCommandQueue::pending() const noexcept
 {
@@ -99,9 +91,6 @@ bool DeferredRuntimeCommandQueue::has_pending_layout_fade() const noexcept
     });
 }
 
-void DeferredRuntimeCommandQueue::clear() noexcept
-{
-    m_commands.clear();
-}
+void DeferredRuntimeCommandQueue::clear() noexcept { m_commands.clear(); }
 
 } // namespace noveltea::runtime

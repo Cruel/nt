@@ -69,8 +69,7 @@ public:
 
     void push_back(const HostRuntimeInputSlot& slot);
     void push_back(core::RuntimeInputMessage input);
-    template<class Msg = core::RuntimeInputMessage, class... Args>
-    void emplace_back(Args&&... args)
+    template<class Msg = core::RuntimeInputMessage, class... Args> void emplace_back(Args&&... args)
     {
         push_back(Msg(std::forward<Args>(args)...));
     }
@@ -122,8 +121,7 @@ public:
     void clear() noexcept;
 
     void push_back(core::RuntimeShellCommand command);
-    template<class Cmd = core::RuntimeShellCommand, class... Args>
-    void emplace_back(Args&&... args)
+    template<class Cmd = core::RuntimeShellCommand, class... Args> void emplace_back(Args&&... args)
     {
         push_back(Cmd(std::forward<Args>(args)...));
     }

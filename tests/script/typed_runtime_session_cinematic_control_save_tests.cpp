@@ -931,8 +931,10 @@ TEST_CASE("Asynchronous cinematics survive Save, Load and Rollback (#891)",
         auto player = load(*fixture, slot);
         REQUIRE(player->session->publish_initial_state().diagnostics.empty());
         REQUIRE(player->presentation.presentation_operations.size() == 1);
-        const auto& operation = (player->presentation.presentation_operations.front()).get<core::PlayVideoOperation>();
-        const auto& original = (fixture->presentation.presentation_operations.front()).get<core::PlayVideoOperation>();
+        const auto& operation =
+            (player->presentation.presentation_operations.front()).get<core::PlayVideoOperation>();
+        const auto& original =
+            (fixture->presentation.presentation_operations.front()).get<core::PlayVideoOperation>();
         CHECK_FALSE(operation.completion);
         CHECK(operation.identity != original.identity);
         CHECK(operation.audio_source == core::compiled::CinematicAudioSource::External);
@@ -1048,7 +1050,8 @@ TEST_CASE("Asynchronous cinematics survive Save, Load and Rollback (#891)",
 
         const auto restored_playback = [&](Player& player) {
             REQUIRE(player.presentation.presentation_operations.size() == 1);
-            const auto& operation = player.presentation.presentation_operations.front().get<core::PlayVideoOperation>();
+            const auto& operation =
+                player.presentation.presentation_operations.front().get<core::PlayVideoOperation>();
             REQUIRE(operation.restored);
             CHECK(operation.restored->transport.loop);
             return *operation.restored;
