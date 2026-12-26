@@ -168,6 +168,61 @@ bool StageSurfaceExecutor::surface_initialized(RenderSurface surface) const noex
            m_initialized_stage_surfaces.end();
 }
 
+StageSurfaceExecutor::EffectivePipeline
+StageSurfaceExecutor::probe_effective_pipeline(const StageSurfacePass& pass) const
+{
+    if (!pass.effect || pass.effect->requested_pipeline != core::ColorPipeline::Hdr)
+        return {};
+    const auto capability = m_render_host->probe_hdr_capability();
+    if (capability.supported && m_geometry.hdr_resolve_ready())
+        return {core::ColorPipeline::Hdr, core::ColorPipeline::Hdr, {}};
+    return {core::ColorPipeline::Hdr, core::ColorPipeline::Sdr,
+            capability.supported ? "Built-in HDR resolve shader is unavailable."
+                                 : capability.reason};
+}
+
+StageSurfaceExecutor::EffectivePipeline
+StageSurfaceExecutor::resolve_effective_pipeline(const StageSurfacePass& pass,
+                                                 bool record_diagnostics)
+{
+    auto resolved = probe_effective_pipeline(pass);
+    if (record_diagnostics && resolved.requested == core::ColorPipeline::Hdr &&
+        resolved.effective == core::ColorPipeline::Sdr && !resolved.fallback_reason.empty()) {
+        if (m_hdr_fallback_reasons.insert(resolved.fallback_reason).second) {
+            const std::string message =
+                "Linear HDR output fell back to SDR: " + resolved.fallback_reason;
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[stage.hdr_fallback] %s", message.c_str());
+            m_shadow_diagnostics.push_back({.code = "stage.hdr_fallback",
+                                            .message = message,
+                                            .severity = core::ErrorSeverity::Warning});
+        }
+    }
+    return resolved;
+}
+
+core::Result<void, core::Diagnostics>
+StageSurfaceExecutor::validate_hdr_materials(std::span<const StageSurfacePass> passes) const
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    for (const auto& pass : passes) {
+        if (!pass.effect || pass.effect->requested_pipeline != core::ColorPipeline::Hdr)
+            continue;
+        if (const auto* quads = std::get_if<QuadBatch>(&pass.content)) {
+            for (const auto& command : quads->commands()) {
+                if (command.material.valid() && !m_geometry.accepts_hdr_output(command.material))
+                    return Result::failure({{.code = hdr_incompatible_material.code,
+                                             .message = hdr_incompatible_material.message}});
+            }
+        }
+        if (pass.effect->blur && pass.effect->blur->shade &&
+            pass.effect->blur->shade->material.valid() &&
+            !m_geometry.accepts_hdr_output(pass.effect->blur->shade->material))
+            return Result::failure({{.code = hdr_incompatible_material.code,
+                                     .message = hdr_incompatible_material.message}});
+    }
+    return Result::success();
+}
+
 core::Result<StageSurfaceExecutor::SurfacePlan, core::Diagnostics>
 StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, PlanScope scope) const
 {
@@ -294,7 +349,12 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
                     return Result::failure(
                         {{.code = "stage.scratch_capacity",
                           .message = "Stage producer intermediate budget exhausted"}});
-                const auto scratch_format = pass.effect->scratch_format;
+                const auto effective_pipeline = probe_effective_pipeline(pass);
+                const auto scratch_format =
+                    effective_pipeline.requested == core::ColorPipeline::Hdr &&
+                            effective_pipeline.effective == core::ColorPipeline::Sdr
+                        ? RenderSurfaceFormat::Rgba8
+                        : pass.effect->scratch_format;
                 const std::uint16_t scratch_samples =
                     world && scratch_format == RenderSurfaceFormat::Rgba8
                         ? RenderHost::world_scratch_samples()
@@ -462,6 +522,8 @@ StageSurfaceExecutor::validate_stage_surface_passes(std::span<const StageSurface
     using Result = core::Result<void, core::Diagnostics>;
     if (passes.empty())
         return Result::success();
+    if (auto hdr_ok = validate_hdr_materials(passes); !hdr_ok)
+        return hdr_ok;
     for (const auto& pass : passes) {
         const EffectRejection* rejected = nullptr;
         const auto check = [&](const auto& command, const MaterialId* material, bool world) {
@@ -640,14 +702,19 @@ void set_stage_viewport(bgfx::ViewId view, Rect viewport)
 core::DiagnosticResult<StageSurfaceExecutor::FilteredImage>
 StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
                                            const StageProducerInterval& interval,
-                                           std::uint16_t scratch, RenderSurfaceExtent extent)
+                                           std::uint16_t scratch, RenderSurfaceExtent extent,
+                                           bool effective_hdr)
 {
     using Result = core::DiagnosticResult<FilteredImage>;
     if (!effect.postprocess.empty()) {
         const auto count = effect.postprocess.size();
+        const bool hdr_resolve_step = effective_hdr;
+        const bool hdr_requested = effect.requested_pipeline == core::ColorPipeline::Hdr;
+        const std::size_t expected_views = count + (hdr_requested ? 1u : 0u);
+        const std::size_t expected_intermediates = std::min<std::size_t>(2, expected_views);
         if (count > core::max_stage_output_postprocess_passes || effect.blur ||
-            effect.filter_views != count || effect.scratch_format != RenderSurfaceFormat::Rgba8 ||
-            effect.intermediates.size() != std::min<std::size_t>(2, count))
+            effect.filter_views != expected_views ||
+            effect.intermediates.size() != expected_intermediates)
             return Result::failure(
                 {"stage.postprocess_reservation", "Invalid Stage postprocess reservation"});
         std::array<RenderSurfaceResource, 2> targets{};
@@ -664,10 +731,30 @@ StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
         }
         auto source = scratch;
         auto view = static_cast<std::uint16_t>(interval.first_view + 1);
+        std::size_t target_offset = 0;
+        if (hdr_resolve_step) {
+            QuadCommand resolve_quad;
+            resolve_quad.rect = {0, 0, 1, 1};
+            resolve_quad.uv = RenderHost::surface_uv();
+            PreparedQuadGeometry resolve_geometry;
+            if (!m_geometry.prepare_promotion(resolve_quad, resolve_geometry))
+                return Result::failure(
+                    {"stage.surface_promotion_failed", "HDR resolve buffers unavailable"});
+            const float ortho[16]{2, 0, 0, 0, 0, -2, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1};
+            bgfx::setViewFrameBuffer(view, bgfx::FrameBufferHandle{targets[0].framebuffer});
+            bgfx::setViewRect(view, 0, 0, extent.width, extent.height);
+            bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
+            bgfx::setViewClear(view, BGFX_CLEAR_NONE);
+            bgfx::setViewTransform(view, nullptr, ortho);
+            m_geometry.submit_hdr_resolve(view, source, effect.tone_mapping, &resolve_geometry);
+            source = targets[0].texture;
+            target_offset = 1;
+            ++view;
+        }
         const Rect viewport{0, 0, static_cast<float>(extent.width),
                             static_cast<float>(extent.height)};
         for (std::size_t index = 0; index < count; ++index, ++view) {
-            const auto& target = targets[index % targets.size()];
+            const auto& target = targets[(index + target_offset) % targets.size()];
             if (source == target.texture)
                 return Result::failure(
                     {"stage.surface_aliasing", "Stage postprocess cannot sample its target"});
@@ -832,6 +919,10 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                         error.message.c_str());
         return Result::success();
     };
+    if (!preflight)
+        m_color_pipeline_diagnostics.clear();
+    if (auto hdr_ok = validate_hdr_materials(passes); !hdr_ok)
+        return retain_or_fail(std::move(hdr_ok).error());
     // Refuse a malformed grid before any surface, view or transient changes.
     if (std::ranges::any_of(passes, [](const auto& pass) {
             if (const auto* world = std::get_if<WorldMeshBatch>(&pass.content))
@@ -959,6 +1050,8 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         std::uint16_t framebuffer;
         RenderSurfaceExtent extent;
         PreparedQuadGeometry geometry;
+        bool hdr_resolve = false;
+        core::ToneMapping tone_mapping = core::ToneMapping::None;
     };
     std::vector<Promotion> promotions;
     std::vector<std::optional<std::size_t>> submissions(passes.size());
@@ -1001,16 +1094,31 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         }
         if (!submissions[index])
             continue;
+        const auto pipeline = resolve_effective_pipeline(pass, !preflight);
+        const bool effective_hdr = pipeline.effective == core::ColorPipeline::Hdr;
+        if (!preflight) {
+            m_color_pipeline_diagnostics.push_back(
+                {.requested = pipeline.requested == core::ColorPipeline::Hdr ? "hdr" : "sdr",
+                 .effective = effective_hdr ? "hdr" : "sdr",
+                 .fallback_reason = pipeline.fallback_reason});
+        }
+        const auto scratch_format =
+            pass.effect ? (effective_hdr ? RenderSurfaceFormat::Rgba16f
+                                         : (pipeline.requested == core::ColorPipeline::Hdr
+                                                ? RenderSurfaceFormat::Rgba8
+                                                : pass.effect->scratch_format))
+                        : RenderSurfaceFormat::Rgba8;
         auto scratch = m_render_host->stage_surface_scratch(
             plan.fresh[index]->scratch_slot, extent,
-            std::holds_alternative<WorldMeshBatch>(pass.content),
-            pass.effect ? pass.effect->scratch_format : RenderSurfaceFormat::Rgba8);
+            std::holds_alternative<WorldMeshBatch>(pass.content), scratch_format);
         if (!scratch)
             return retain_or_fail({scratch.error()});
         FilteredImage image{scratch.value().texture, {0, 0, 1, 1}};
+        const bool resolve_in_filter =
+            effective_hdr && pass.effect && !pass.effect->postprocess.empty();
         if (pass.effect) {
-            auto filtered =
-                filter_stage_surface(*pass.effect, *plan.fresh[index], image.texture, extent);
+            auto filtered = filter_stage_surface(*pass.effect, *plan.fresh[index], image.texture,
+                                                 extent, effective_hdr);
             if (!filtered)
                 return retain_or_fail({filtered.error()});
             image = filtered.value();
@@ -1020,7 +1128,9 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                             image.texture,
                             m_render_host->framebuffer_index(pass.target->surface),
                             extent,
-                            {}};
+                            {},
+                            effective_hdr && !resolve_in_filter,
+                            pass.effect ? pass.effect->tone_mapping : core::ToneMapping::None};
         QuadCommand copy;
         copy.rect = {0, 0, 1, 1};
         copy.uv = RenderHost::surface_uv(image.uv);
@@ -1118,9 +1228,10 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             }
             continue;
         }
-        const bool complete =
-            m_geometry.submit_batch(std::get<QuadBatch>(pass.content), view, 1, clip, true,
-                                    StageTextRasterTarget{pass.viewport, extent});
+        const bool complete = m_geometry.submit_batch(
+            std::get<QuadBatch>(pass.content), view, 1, clip, true,
+            StageTextRasterTarget{pass.viewport, extent},
+            effective_hdr ? MaterialOutputPipeline::LinearHdr : MaterialOutputPipeline::Sdr);
         if (!complete)
             return retain_or_fail({{.code = "stage.canvas_submission_failed",
                                     .message = "Canvas surface quad submission failed"}});
@@ -1159,7 +1270,11 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
         bgfx::setViewClear(view, BGFX_CLEAR_NONE);
         bgfx::setViewTransform(view, nullptr, ortho);
-        m_geometry.submit_promotion(view, promotion.texture, &promotion.geometry);
+        if (promotion.hdr_resolve)
+            m_geometry.submit_hdr_resolve(view, promotion.texture, promotion.tone_mapping,
+                                          &promotion.geometry);
+        else
+            m_geometry.submit_promotion(view, promotion.texture, &promotion.geometry);
         auto& submission = m_stage_surface_submissions[promotion.submission];
         submission.success = true;
         if (!surface_initialized(submission.target->surface))
@@ -1577,6 +1692,8 @@ void StageSurfaceExecutor::shutdown()
     m_idle_shadow_targets.clear();
     m_shadow_warnings.clear();
     m_shadow_diagnostics.clear();
+    m_hdr_fallback_reasons.clear();
+    m_color_pipeline_diagnostics.clear();
     m_stage_surface_submissions.clear();
     m_initialized_stage_surfaces.clear();
     m_layout_surface_submissions.clear();

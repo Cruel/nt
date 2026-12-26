@@ -1593,6 +1593,83 @@ private:
                     }
                 }
             }
+            if (stage_has_hdr_output(entry.second.outputs)) {
+                std::set<std::string> reported_hdr_materials;
+                const auto check_hdr_material = [&](const std::optional<MaterialApplication>& app,
+                                                    const std::string& location) {
+                    if (!app)
+                        return;
+                    const auto* interface = material_interface(app->material);
+                    if (!interface)
+                        return;
+                    if ((interface->role == MaterialRole::Engine2D ||
+                         interface->role == MaterialRole::Engine3D) &&
+                        interface->shader_output != MaterialShaderOutput::SdrAndLinearHdr &&
+                        reported_hdr_materials.insert(location).second)
+                        error("spatial.hdr_incompatible_material",
+                              "Linear HDR output requires a Material certified for "
+                              "sdr-and-linear-hdr.",
+                              location + "/material");
+                };
+                for (const auto& output : entry.second.outputs) {
+                    if (output.color_pipeline != ColorPipeline::Hdr)
+                        continue;
+                    std::set<StageNodeAddress> excluded;
+                    if (const auto* surface = std::get_if<SurfaceOutput>(&output.target))
+                        excluded.insert(surface->exclude.begin(), surface->exclude.end());
+                    const auto walk_hdr = [&](auto& self, const std::vector<StageNode>& list,
+                                              const std::string& base,
+                                              const std::vector<StageNodePath>& instances,
+                                              const StageNodePath& prefix, int depth) -> void {
+                        if (depth > 64)
+                            return;
+                        for (std::size_t i = 0; i < list.size(); ++i) {
+                            const auto& node = list[i];
+                            StageNodePath next_path = prefix;
+                            next_path.push_back(node.id);
+                            StageNodeAddress address{instances, next_path};
+                            if (excluded.contains(address))
+                                continue;
+                            const auto location = item(base, i);
+                            check_hdr_material(node.flatten_material,
+                                               location + "/flattenMaterialApplication");
+                            for (const auto& attachment : node.attachments) {
+                                if (const auto* visual = std::get_if<core::Visual>(&attachment)) {
+                                    check_hdr_material(visual->material,
+                                                       location + "/materialApplication");
+                                } else if (const auto* mesh = std::get_if<Mesh>(&attachment)) {
+                                    check_hdr_material(mesh->material,
+                                                       location + "/mesh/materialApplication");
+                                } else if (const auto* model = std::get_if<Model>(&attachment)) {
+                                    for (const auto& [slot, override] : model->material_overrides) {
+                                        (void)slot;
+                                        check_hdr_material(override.application,
+                                                           location + "/model/materialOverrides");
+                                    }
+                                } else if (const auto* surface =
+                                               std::get_if<LayoutSurface>(&attachment)) {
+                                    check_hdr_material(surface->material,
+                                                       location +
+                                                           "/layoutSurface/materialApplication");
+                                }
+                            }
+                            if (node.composition) {
+                                if (const auto found =
+                                        m_input.spatial->compositions.find(*node.composition);
+                                    found != m_input.spatial->compositions.end()) {
+                                    auto next_instances = instances;
+                                    next_instances.push_back(next_path);
+                                    self(self, found->second.nodes, location + "/composition/nodes",
+                                         next_instances, {}, depth + 1);
+                                }
+                            }
+                            self(self, node.children, location + "/children", instances, next_path,
+                                 depth + 1);
+                        }
+                    };
+                    walk_hdr(walk_hdr, entry.second.nodes, path + "/nodes", {}, {}, 0);
+                }
+            }
             std::set<StageCastEntryId> ids;
             std::set<std::pair<StageNodePath, CharacterId>> slots;
             for (std::size_t i = 0; i < entry.second.cast.size(); ++i) {

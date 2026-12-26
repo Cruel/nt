@@ -132,6 +132,23 @@ it('edits the size and exclusions of a surface output', () => {
   expect(committed()).toEqual({ ...target, surface: 'security', exclude });
   fireEvent.click(screen.getByLabelText('Output 1 show desk/lamp again'));
   expect(committed()).toEqual(target);
+
+  fireEvent.change(screen.getByLabelText('Output 1 color pipeline'), { target: { value: 'hdr' } });
+  expect(vi.mocked(commitStageOutputs).mock.lastCall?.[2]?.[0]?.colorPipeline).toBe('hdr');
+  cleanup();
+  render(
+    <StageOutputsPanel
+      stageId="room"
+      data={{
+        ...stage(target, [{ id: 'monitor' }]),
+        outputs: [{ camera, colorPipeline: 'hdr', target }],
+      }}
+      disabled={false}
+      onError={vi.fn()}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText('Output 1 color pipeline'), { target: { value: 'sdr' } });
+  expect(vi.mocked(commitStageOutputs).mock.lastCall?.[2]?.[0]?.colorPipeline).toBeUndefined();
 });
 
 it('replaces a Visual or Mesh image with a mirrored Stage Output', () => {

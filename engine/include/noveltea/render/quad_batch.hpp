@@ -35,6 +35,7 @@ struct StageTextPaint {
     std::shared_ptr<StageTextMaterialResources> material_resources = nullptr;
     bool culled = false;
     bool source_range_reveal = false;
+    bool linear_hdr = false;
 };
 
 enum class GameLayer : uint8_t {

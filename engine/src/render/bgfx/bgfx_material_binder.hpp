@@ -85,8 +85,15 @@ resolve_renderer_draw_texture(const QuadCommand* command, bgfx::TextureHandle ne
                               const MaterialTextureAssignment* assignment = nullptr) noexcept;
 [[nodiscard]] PackedMaterialUniform pack_material_uniform(const ShaderUniformValue& value) noexcept;
 [[nodiscard]] std::optional<uint64_t> material_pipeline_state(ShaderRole role) noexcept;
+enum class MaterialOutputPipeline : std::uint8_t {
+    Sdr = 0,
+    LinearHdr = 1,
+};
+
 // Blend factors for a premultiplied source. One draw, never a backdrop copy.
-[[nodiscard]] uint64_t stage_blend_state(stage_node_registry::BlendMode mode) noexcept;
+[[nodiscard]] uint64_t
+stage_blend_state(stage_node_registry::BlendMode mode,
+                  MaterialOutputPipeline pipeline = MaterialOutputPipeline::Sdr) noexcept;
 [[nodiscard]] std::optional<uint64_t> material_pipeline_state(const MaterialDefinition& material,
                                                               bool mirrored) noexcept;
 [[nodiscard]] core::Mat4 engine_3d_normal_matrix(const core::Mat4& world) noexcept;
@@ -209,11 +216,6 @@ struct WorldMaterialPipeline {
 
 [[nodiscard]] Engine3DMaterialInputs
 pack_world_material_inputs(const WorldMeshBatch& batch, const WorldMeshCommand& command) noexcept;
-
-enum class MaterialOutputPipeline : std::uint8_t {
-    Sdr = 0,
-    LinearHdr = 1,
-};
 
 struct BgfxMaterialBindInputs {
     ShaderRole role = ShaderRole::Engine2D;

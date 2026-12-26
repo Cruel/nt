@@ -354,6 +354,36 @@ describe('Stage editor viewport command boundary', () => {
       expect('inline' in mount && mount.inline.toneMapping).toBeUndefined();
     });
   });
+  it('enables tone mapping curves on a Canvas2D Stage when an output uses HDR', async () => {
+    const project = createAuthoringProject();
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [{ id: 'cam', camera: { projection: 'canvas-2d' } }],
+        outputs: [
+          {
+            camera: { compositionInstances: [], terminal: ['cam'] },
+            colorPipeline: 'hdr',
+            target: { kind: 'viewport' },
+          },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    const curve = screen.getByLabelText('Tone mapping');
+    expect(curve).not.toBeDisabled();
+    expect(curve).toHaveValue('none');
+    fireEvent.change(curve, { target: { value: 'reinhard' } });
+    await waitFor(() => {
+      expect(useProjectStore.getState().admittedProject!.stages.hall!.data.toneMapping).toBe(
+        'reinhard',
+      );
+    });
+  });
   it('authors World3D tone mapping and kind-specific Light fields in native history', async () => {
     const project = createAuthoringProject();
     project.stages.hall = {

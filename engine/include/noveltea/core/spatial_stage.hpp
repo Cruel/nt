@@ -44,6 +44,11 @@ enum class ToneMapping {
     return space == StageSpace::Canvas2D ? ToneMapping::None : ToneMapping::Aces;
 }
 
+enum class ColorPipeline {
+    Sdr,
+    Hdr
+};
+
 enum class StageContinuity {
     RoomLocal,
     Continuous
@@ -927,8 +932,17 @@ struct StageOutput {
     StageNodeAddress camera;
     std::variant<ViewportOutput, SurfaceOutput> target;
     std::vector<compiled::MaterialApplication> postprocess = {};
+    ColorPipeline color_pipeline = ColorPipeline::Sdr;
     bool operator==(const StageOutput&) const = default;
 };
+
+[[nodiscard]] inline bool stage_has_hdr_output(std::span<const StageOutput> outputs) noexcept
+{
+    for (const auto& output : outputs)
+        if (output.color_pipeline == ColorPipeline::Hdr)
+            return true;
+    return false;
+}
 
 struct StageCastEntry {
     StageCastEntryId id;
@@ -1150,6 +1164,7 @@ struct StageOutputSnapshot {
     std::variant<ViewportOutput, SurfaceOutput> target;
     std::vector<StageOccurrenceId> excluded = {}; // Mounted SurfaceOutput::exclude roots.
     std::vector<compiled::MaterialApplication> postprocess = {};
+    ColorPipeline color_pipeline = ColorPipeline::Sdr;
     bool operator==(const StageOutputSnapshot&) const = default;
 };
 
@@ -1378,6 +1393,8 @@ struct CanvasStageOutputFrame {
     Canvas2D projection = {};
     Mat4 camera_world = identity_matrix;
     std::map<StageOccurrenceId, CanvasGroupFrame> groups = {};
+    ToneMapping tone_mapping = ToneMapping::None;
+    ColorPipeline color_pipeline = ColorPipeline::Sdr;
 };
 
 struct StageViewOverride {
@@ -1685,6 +1702,7 @@ struct WorldStageOutputFrame {
     std::map<StageOccurrenceId, PreparedModelStaticPose> model_poses = {};
     StageLighting lighting = {};
     ToneMapping tone_mapping = ToneMapping::Aces;
+    ColorPipeline color_pipeline = ColorPipeline::Sdr;
 };
 
 [[nodiscard]] Result<WorldStageOutputFrame, Diagnostics> evaluate_world_output(

@@ -1927,6 +1927,10 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         }
         if (!output.postprocess.empty()) {
             StageSurfaceEffect effect;
+            effect.requested_pipeline = output.color_pipeline;
+            effect.tone_mapping = stage->tone_mapping;
+            if (output.color_pipeline == core::ColorPipeline::Hdr)
+                effect.scratch_format = RenderSurfaceFormat::Rgba16f;
             for (const auto& pass : output.postprocess) {
                 auto material =
                     m_resources.resolve(std::nullopt, pass.material, "stage/output/postprocess");
@@ -1990,7 +1994,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 realized.output_effect = std::move(effect);
             }
         }
-        if (realized.surface)
+        if (realized.surface && realized.surface_id)
             produced.insert_or_assign({output.stage, *realized.surface_id}, realized.surface);
         candidate->outputs.push_back(std::move(realized));
     }
@@ -2117,7 +2121,7 @@ StagePresentationBackend::resolve_ripple_pointers(const RealizedStageFrame& fram
         outputs.push_back(core::RipplePointerOutput{
             .stage = output.geometry.stage,
             .viewport = output.geometry.viewport,
-            .admits_input = !output.surface && output.geometry.admits_input,
+            .admits_input = !output.surface_id && output.geometry.admits_input,
             .canvas = output.world ? nullptr : &output.geometry,
             .world = output.world ? &output.world->geometry : nullptr,
         });
@@ -2420,8 +2424,8 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
         // RenderSurface camera producers retain their own projection.
         const auto view = views.find(output.geometry.camera);
         const auto* override_view =
-            !output.surface && view != views.end() ? &view->second : nullptr;
-        const Rect target = output.surface ? output.geometry.viewport : viewport;
+            !output.surface_id && view != views.end() ? &view->second : nullptr;
+        const Rect target = output.surface_id ? output.geometry.viewport : viewport;
         if (output.world) {
             auto geometry = core::evaluate_world_output(
                 *stage, *definition, target, snapshot.desired, evaluation, override_view,
@@ -2439,7 +2443,7 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
                 return Result::failure(std::move(geometry).error());
             output.geometry = std::move(geometry).value();
         }
-        if (camera_preview_viewport && !output.surface) {
+        if (camera_preview_viewport && !output.surface_id) {
             if (output.world) {
                 output.geometry.viewport = output.world->geometry.viewport;
                 output.world->pass.viewport = output.geometry.viewport;
@@ -2450,6 +2454,13 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
                 if (auto& effect = output.world->pass.effect;
                     effect && !effect->postprocess.empty())
                     effect->reserve_postprocess(output.world->pass.target->extent);
+            } else if (output.surface) {
+                output.surface = camera_preview_surface(output.geometry.viewport, false);
+                if (!output.surface)
+                    return failure<RealizedStageFrame>("stage.camera_preview_surface",
+                                                       "Camera preview Canvas surface unavailable");
+                if (output.output_effect && !output.output_effect->postprocess.empty())
+                    output.output_effect->reserve_postprocess(output.surface->extent);
             } else if (output.filtered_canvas_viewport) {
                 output.filtered_canvas_viewport =
                     camera_preview_surface(output.geometry.viewport, false);
@@ -3345,7 +3356,8 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                         complete = false;
                         break;
                     }
-                    const Rect target = output.surface ? output.geometry.viewport : full_viewport;
+                    const Rect target =
+                        output.surface_id ? output.geometry.viewport : full_viewport;
                     if (output.world) {
                         auto geometry = core::evaluate_world_output(
                             *stage, *definition, target, frame->snapshot->desired,
@@ -3484,7 +3496,7 @@ void StagePresentationBackend::sample_character_speech(const core::RuntimeClockU
                     valid = false;
                     break;
                 }
-                const Rect target = output.surface
+                const Rect target = output.surface_id
                                         ? output.geometry.viewport
                                         : Rect{0, 0, frame->viewport.width, frame->viewport.height};
                 auto geometry = core::evaluate_world_output(

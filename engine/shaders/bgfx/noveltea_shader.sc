@@ -34,6 +34,18 @@ bool noveltea_output_is_linear_hdr(vec4 output_pipeline)
     return output_pipeline.x > 0.5;
 }
 
+// Shared Stage tone mapping curves: 0 = ACES, 1 = Reinhard, 2 = None.
+vec3 noveltea_stage_tone_map(vec3 linear_rgb, float mode)
+{
+    vec3 c = max(linear_rgb, vec3_splat(0.0));
+    if (mode < 0.5)
+        return clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14),
+                     vec3_splat(0.0), vec3_splat(1.0));
+    if (mode < 1.5)
+        return c / (vec3_splat(1.0) + c);
+    return c;
+}
+
 // Converts straight-alpha linear RGB to premultiplied output for the active output pipeline.
 vec4 noveltea_output_from_linear(vec4 straight_linear_rgba, vec4 output_pipeline)
 {

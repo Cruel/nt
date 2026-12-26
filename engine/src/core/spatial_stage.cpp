@@ -842,9 +842,16 @@ public:
         if (stage.tone_mapping > ToneMapping::None)
             return fail<std::vector<ExpandedNode>>("spatial.invalid_tone_mapping",
                                                    "Unknown Stage tone mapping curve.");
-        if (stage.space == StageSpace::Canvas2D && stage.tone_mapping != ToneMapping::None)
-            return fail<std::vector<ExpandedNode>>("spatial.invalid_tone_mapping",
-                                                   "Canvas2D requires tone mapping to be none.");
+        for (const auto& output : stage.outputs)
+            if (output.color_pipeline != ColorPipeline::Sdr &&
+                output.color_pipeline != ColorPipeline::Hdr)
+                return fail<std::vector<ExpandedNode>>("spatial.invalid_color_pipeline",
+                                                       "Unknown Stage output color pipeline.");
+        if (stage.space == StageSpace::Canvas2D && stage.tone_mapping != ToneMapping::None &&
+            !stage_has_hdr_output(stage.outputs))
+            return fail<std::vector<ExpandedNode>>(
+                "spatial.invalid_tone_mapping",
+                "Canvas2D requires tone mapping to be none unless an output uses HDR.");
         if (!visit(stage.nodes, stage.id, {}, {}, std::nullopt, initial_depth, nullptr, {},
                    record_path(m_definitions.stages, stage.id, "stages") + "/nodes"))
             return Result<std::vector<ExpandedNode>, Diagnostics>::failure(std::move(m_errors));
@@ -3768,8 +3775,8 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
             if (camera == keys.end())
                 return fail<StageOccurrences>("spatial.missing_camera",
                                               "Stage output has no mounted Camera");
-            StageOutputSnapshot snapshot{
-                mount.key, camera->second, output.target, {}, output.postprocess};
+            StageOutputSnapshot snapshot{mount.key, camera->second,     output.target,
+                                         {},        output.postprocess, output.color_pipeline};
             if (const auto* surface = std::get_if<SurfaceOutput>(&output.target))
                 for (const auto& address : surface->exclude) {
                     const auto excluded = keys.find(StageNodeKey{mount.key, address});
@@ -4933,6 +4940,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
         admits_input = viewport->admits_input && visible;
     }
     CanvasStageOutputFrame frame{stage.key, output.camera, target_viewport, admits_input, {}, {}};
+    frame.tone_mapping = stage.tone_mapping;
+    frame.color_pipeline = output.color_pipeline;
     if (!visible)
         return Result<CanvasStageOutputFrame, Diagnostics>::success(std::move(frame));
 
@@ -5284,6 +5293,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                                 projection, camera_world,  *matrices,       {},
                                 {}};
     frame.tone_mapping = stage.tone_mapping;
+    frame.color_pipeline = output.color_pipeline;
     if (!visible)
         return Result::success(std::move(frame));
     // Resolve all targets from the same logical transform snapshot. Controller

@@ -6476,3 +6476,224 @@ TEST_CASE("Flatten surface effects combine once and survive Stage transitions an
     fixture.renderer.set_shader_material_project(nullptr);
     fixture.assets.clear_supplemental_leases_on_owner();
 }
+
+TEST_CASE("HDR Canvas Stage outputs render in linear RGBA16F, resolve with Stage curve, "
+          "share Materials with SDR, and fall back cleanly",
+          "[gpu][spatial][hdr]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+
+    const auto srgb_to_linear = [](double s) {
+        const double c = std::max(s, 0.0);
+        return c < 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+    };
+    const auto linear_to_srgb = [](double l) {
+        const double c = std::clamp(l, 0.0, 1.0);
+        return c < 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1.0 / 2.4) - 0.055;
+    };
+    const auto tone_map = [](double l, ToneMapping curve) {
+        const double c = std::max(l, 0.0);
+        if (curve == ToneMapping::Aces)
+            return std::clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+        if (curve == ToneMapping::Reinhard)
+            return c / (1.0 + c);
+        return c;
+    };
+
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    REQUIRE(fixture.renderer.hdr_capability().supported);
+
+    // 1. Half-float linear blending above 1.0 + transparent resolve (B = 0) + matched SDR sibling
+    // from the same Camera sharing a dual-mode Material.
+    ShaderMaterialProject materials;
+    bind_tone_material(fixture, materials, "quad");
+    // Built-in quad fragment supports both SDR and linear HDR.
+    materials.materials.front().shader_output = MaterialShaderOutput::SdrAndLinearHdr;
+    const noveltea::MaterialId shared_mat = materials.materials.front().id;
+
+    const Rect viewport{0, 0, blend_size, blend_size};
+    auto hdr_surface = fixture.renderer.allocate_stage_surface(viewport);
+    auto sdr_surface = fixture.renderer.allocate_stage_surface(viewport);
+    REQUIRE(hdr_surface);
+    REQUIRE(sdr_surface);
+
+    // Build one Canvas batch with 4 quadrants:
+    //   [0,0]: opaque mid-gray (sRGB 0.5) using shared dual-mode Material
+    //   [1,0]: two additive white quads -> linear 2.0 (exceeds 1.0 in RGBA16F!)
+    //   [0,1]: single opaque white quad -> linear 1.0
+    //   [1,1]: semi-transparent white (alpha 0.5) over empty transparent backdrop
+    const float half = blend_size * 0.5f;
+    QuadBatch scene;
+    {
+        QuadCommand mid;
+        mid.rect = {0, 0, half, half};
+        mid.color = {0.5f, 0.5f, 0.5f, 1.0f};
+        mid.material = shared_mat;
+        scene.draw(mid);
+
+        QuadCommand add_base;
+        add_base.rect = {half, 0, half, half};
+        add_base.color = {1.0f, 1.0f, 1.0f, 1.0f};
+        scene.draw(add_base);
+
+        QuadCommand add_over;
+        add_over.rect = {half, 0, half, half};
+        add_over.color = {1.0f, 1.0f, 1.0f, 1.0f};
+        add_over.blend_mode = StageBlendMode::add;
+        scene.draw(add_over);
+
+        QuadCommand white;
+        white.rect = {0, half, half, half};
+        white.color = {1.0f, 1.0f, 1.0f, 1.0f};
+        scene.draw(white);
+
+        QuadCommand translucent;
+        translucent.rect = {half, half, half, half};
+        translucent.color = {1.0f, 1.0f, 1.0f, 0.5f};
+        scene.draw(translucent);
+    }
+
+    const auto render_pair = [&](ToneMapping curve, bool sample_hdr) {
+        StageSurfaceEffect hdr_effect;
+        hdr_effect.requested_pipeline = ColorPipeline::Hdr;
+        hdr_effect.tone_mapping = curve;
+        hdr_effect.scratch_format = RenderSurfaceFormat::Rgba16f;
+        StageSurfaceEffect sdr_effect;
+        sdr_effect.requested_pipeline = ColorPipeline::Sdr;
+        sdr_effect.scratch_format = RenderSurfaceFormat::Rgba8;
+
+        const std::array<StageSurfacePass, 2> passes{
+            StageSurfacePass{hdr_surface.value(), viewport, scene, hdr_effect},
+            StageSurfacePass{sdr_surface.value(), viewport, scene, sdr_effect},
+        };
+        REQUIRE(fixture.renderer.validate_stage_surface_passes(passes));
+        begin_blend_frame(fixture);
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+        QuadBatch present;
+        QuadCommand quad;
+        quad.rect = viewport;
+        quad.surface_source =
+            sample_hdr ? hdr_surface.value()->surface : sdr_surface.value()->surface;
+        quad.premultiplied_texture = true;
+        quad.color = {1, 1, 1, 1};
+        present.draw(quad);
+        fixture.renderer.draw_stage_canvas(present, viewport, WorldCompositionPass::Ordinary);
+        read_blend_pixels(fixture);
+    };
+
+    const auto sample_quadrant = [&](int col, int row) -> Rgba {
+        const auto x = static_cast<std::size_t>((2 * col + 1) * blend_size / 4);
+        const auto y = static_cast<std::size_t>((2 * row + 1) * blend_size / 4);
+        const auto line = bgfx::getCaps()->originBottomLeft ? blend_size - 1 - y : y;
+        const auto& pixel = fixture.pixels[line * blend_size + x];
+        return {pixel[0] / 255.0, pixel[1] / 255.0, pixel[2] / 255.0, pixel[3] / 255.0};
+    };
+
+    // Reinhard curve on HDR output:
+    render_pair(ToneMapping::Reinhard, true);
+    {
+        const auto diags = fixture.renderer.stage_output_color_pipeline_diagnostics();
+        REQUIRE(diags.size() == 2);
+        CHECK(diags[0].requested == "hdr");
+        CHECK(diags[0].effective == "hdr");
+        CHECK(diags[0].fallback_reason.empty());
+        CHECK(diags[1].requested == "sdr");
+        CHECK(diags[1].effective == "sdr");
+
+        const auto mid_px = sample_quadrant(0, 0);
+        const auto add_px = sample_quadrant(1, 0);
+        const auto white_px = sample_quadrant(0, 1);
+        const auto trans_px = sample_quadrant(1, 1);
+
+        const double expected_mid =
+            linear_to_srgb(tone_map(srgb_to_linear(0.5), ToneMapping::Reinhard));
+        const double expected_add = linear_to_srgb(tone_map(2.0, ToneMapping::Reinhard));
+        const double expected_white = linear_to_srgb(tone_map(1.0, ToneMapping::Reinhard));
+        CHECK(std::abs(mid_px[0] - expected_mid) <= 0.02);
+        CHECK(std::abs(white_px[0] - expected_white) <= 0.02);
+        // 2.0 linear survives in RGBA16F and resolves visibly brighter than 1.0 linear!
+        CHECK(std::abs(add_px[0] - expected_add) <= 0.02);
+        CHECK(add_px[0] > white_px[0] + 0.05);
+        // Transparent resolve with B = 0 preserves alpha = 0.5 and premultiplied bound RGB <= A.
+        CHECK(std::abs(trans_px[3] - 0.5) <= 0.02);
+        CHECK(std::abs(trans_px[0] - 0.5 * expected_white) <= 0.02);
+        CHECK(trans_px[0] <= trans_px[3] + 1e-3);
+    }
+
+    // ACES curve on HDR output:
+    render_pair(ToneMapping::Aces, true);
+    {
+        const auto white_px = sample_quadrant(0, 1);
+        const double expected_aces = linear_to_srgb(tone_map(1.0, ToneMapping::Aces));
+        CHECK(std::abs(white_px[0] - expected_aces) <= 0.02);
+    }
+
+    // Neutral ("none") curve on HDR output round-trips sRGB mid-gray cleanly:
+    render_pair(ToneMapping::None, true);
+    {
+        const auto mid_px = sample_quadrant(0, 0);
+        CHECK(std::abs(mid_px[0] - 0.5) <= 0.02);
+    }
+
+    // Matched SDR sibling output stays untouched SDR even when Stage curve is Reinhard:
+    render_pair(ToneMapping::Reinhard, false);
+    {
+        const auto mid_px = sample_quadrant(0, 0);
+        const auto white_px = sample_quadrant(0, 1);
+        CHECK(std::abs(mid_px[0] - 0.5) <= 0.02);
+        CHECK(std::abs(white_px[0] - 1.0) <= 0.02);
+    }
+
+    // 2. Forced unsupported HDR capability: falls back to SDR with deduplicated warning and
+    // compatible promotion, while STILL rejecting incompatible SDR-only custom fragments.
+    fixture.renderer.set_force_hdr_unsupported_for_test("Forced RGBA16F capability absence");
+    CHECK_FALSE(fixture.renderer.hdr_capability().supported);
+    CHECK(fixture.renderer.hdr_capability().reason == "Forced RGBA16F capability absence");
+
+    (void)fixture.renderer.take_stage_diagnostics();
+    render_pair(ToneMapping::Reinhard, true);
+    {
+        // Under fallback, HDR output renders via SDR (white = 1.0, not Reinhard 0.735).
+        const auto white_px = sample_quadrant(0, 1);
+        CHECK(std::abs(white_px[0] - 1.0) <= 0.02);
+        const auto diags = fixture.renderer.stage_output_color_pipeline_diagnostics();
+        REQUIRE(diags.size() == 2);
+        CHECK(diags[0].requested == "hdr");
+        CHECK(diags[0].effective == "sdr");
+        CHECK(diags[0].fallback_reason == "Forced RGBA16F capability absence");
+        const auto warnings = fixture.renderer.take_stage_diagnostics();
+        CHECK(warnings.size() == 1);
+        CHECK(warnings.front().code == "stage.hdr_fallback");
+    }
+    // Second frame with the same fallback reason does NOT emit a duplicate warning.
+    render_pair(ToneMapping::Reinhard, true);
+    CHECK(fixture.renderer.take_stage_diagnostics().empty());
+
+    // 3. Incompatible SDR-only custom fragment is rejected BOTH on fallback and capable devices!
+    materials.materials.front().shader_output = MaterialShaderOutput::Sdr;
+    {
+        StageSurfaceEffect hdr_effect;
+        hdr_effect.requested_pipeline = ColorPipeline::Hdr;
+        hdr_effect.tone_mapping = ToneMapping::Reinhard;
+        hdr_effect.scratch_format = RenderSurfaceFormat::Rgba16f;
+        const std::array<StageSurfacePass, 1> bad_passes{
+            StageSurfacePass{hdr_surface.value(), viewport, scene, hdr_effect},
+        };
+        const auto validated_on_fallback =
+            fixture.renderer.validate_stage_surface_passes(bad_passes);
+        REQUIRE_FALSE(validated_on_fallback);
+        CHECK(validated_on_fallback.error().front().code == "stage.hdr_incompatible_material");
+
+        fixture.renderer.set_force_hdr_unsupported_for_test(std::nullopt);
+        const auto validated_on_capable =
+            fixture.renderer.validate_stage_surface_passes(bad_passes);
+        REQUIRE_FALSE(validated_on_capable);
+        CHECK(validated_on_capable.error().front().code == "stage.hdr_incompatible_material");
+    }
+
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
+}

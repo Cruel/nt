@@ -322,6 +322,26 @@ core::Diagnostics Renderer::take_stage_diagnostics()
     return m_stage_surfaces->take_diagnostics();
 }
 
+HdrCapabilityDiagnostics Renderer::hdr_capability() const
+{
+    return m_render_host ? m_render_host->probe_hdr_capability()
+                         : HdrCapabilityDiagnostics{
+                               .supported = false, .reason = "Graphics device is not initialized."};
+}
+
+void Renderer::set_force_hdr_unsupported_for_test(std::optional<std::string> reason)
+{
+    if (m_render_host)
+        m_render_host->set_force_hdr_unsupported_for_test(std::move(reason));
+}
+
+std::span<const StageOutputColorPipelineDiagnostics>
+Renderer::stage_output_color_pipeline_diagnostics() const noexcept
+{
+    return m_stage_surfaces ? m_stage_surfaces->color_pipeline_diagnostics()
+                            : std::span<const StageOutputColorPipelineDiagnostics>{};
+}
+
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 void Renderer::set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs,
                                          std::vector<EditorGizmoDraw> overlapped_gizmos)

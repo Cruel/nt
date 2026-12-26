@@ -1370,9 +1370,16 @@ class Validator {
                 return;
             bool seen = false;
             const bool canvas = value->contains("space") && value->at("space") == "canvas-2d";
-            if (canvas && value->contains("toneMapping") && value->at("toneMapping") != "none")
+            bool has_hdr_output = false;
+            if (value->contains("outputs") && value->at("outputs").is_array())
+                for (const auto& item : value->at("outputs").array_range())
+                    if (item.is_object() && item.contains("colorPipeline") &&
+                        item.at("colorPipeline") == "hdr")
+                        has_hdr_output = true;
+            if (canvas && !has_hdr_output && value->contains("toneMapping") &&
+                value->at("toneMapping") != "none")
                 issue(errors, path + "/toneMapping", "semantic." + id,
-                      "Canvas2D requires tone mapping to be none.");
+                      "Canvas2D requires tone mapping to be none unless an output uses HDR.");
             if (canvas && value->contains("springWind"))
                 issue(errors, path + "/springWind", "semantic." + id,
                       "Spring wind requires World3D.");

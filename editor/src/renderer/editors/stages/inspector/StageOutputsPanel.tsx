@@ -463,6 +463,31 @@ export function StageOutputsPanel({
                   </select>
                 </label>
 
+                <label className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-muted-foreground">
+                    {t('stageInspector.outputs.colorPipeline')}
+                  </span>
+                  <select
+                    aria-label={t('stageInspector.outputs.colorPipelineAria', {
+                      index: index + 1,
+                    })}
+                    value={output.colorPipeline ?? 'sdr'}
+                    disabled={disabled}
+                    onChange={(event) => {
+                      const nextPipeline = event.currentTarget.value as 'sdr' | 'hdr';
+                      const { colorPipeline: _old, ...rest } = output;
+                      updateOutput(
+                        index,
+                        nextPipeline === 'hdr' ? { ...rest, colorPipeline: 'hdr' } : rest,
+                      );
+                    }}
+                    className="h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
+                  >
+                    <option value="sdr">{t('stageInspector.outputs.colorPipelineSdr')}</option>
+                    <option value="hdr">{t('stageInspector.outputs.colorPipelineHdr')}</option>
+                  </select>
+                </label>
+
                 {project && (
                   <OutputPostprocessFields
                     project={project}

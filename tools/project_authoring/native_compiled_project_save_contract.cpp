@@ -459,10 +459,23 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
     for (const auto* field : {"stages", "compositions"})
         if (projection.contains(field))
             for (auto& record : projection[field].array_range()) {
+                const bool canvas = field_or(record, "space", "") == "canvas-2d";
+                bool has_hdr_output = false;
+                if (record.contains("outputs") && record.at("outputs").is_array())
+                    for (auto& output : record["outputs"].array_range()) {
+                        if (!output.is_object())
+                            continue;
+                        const auto pipeline = field_or(output, "colorPipeline", "");
+                        if (pipeline == "hdr")
+                            has_hdr_output = true;
+                        else if (pipeline == "sdr")
+                            output.erase("colorPipeline");
+                    }
                 const auto tone_mapping = field_or(record, "toneMapping", "");
                 // ACES was the internal default even for Canvas before Canvas had a curve.
-                if (tone_mapping == "aces" ||
-                    (field_or(record, "space", "") == "canvas-2d" && tone_mapping == "none"))
+                if ((!canvas && tone_mapping == "aces") ||
+                    (canvas &&
+                     (tone_mapping == "none" || (!has_hdr_output && tone_mapping == "aces"))))
                     record.erase("toneMapping");
                 if (record.contains("springWind") &&
                     record.at("springWind") == Json::array({0, 0, 0}))

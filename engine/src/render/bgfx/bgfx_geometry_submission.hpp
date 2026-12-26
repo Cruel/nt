@@ -55,6 +55,9 @@ inline constexpr EffectRejection deformation_weights_unsupported{
 inline constexpr EffectRejection color_matrix_custom_fragment{
     "stage.color_matrix_custom_fragment",
     "Color Matrix cannot process a custom fragment shader. Flatten the node and grade the group."};
+inline constexpr EffectRejection hdr_incompatible_material{
+    "stage.hdr_incompatible_material",
+    "Linear HDR output requires a Material certified for sdr-and-linear-hdr."};
 
 // Owns built-in geometry resources, ordered submission and retained direct Canvas packets.
 // Pass sequencing and surface generations belong to the caller and RenderHost.
@@ -88,7 +91,8 @@ public:
                          std::optional<QuadClipMap> clip_map = std::nullopt);
     bool submit_batch(const QuadBatch&, std::uint16_t view, float opacity,
                       std::optional<RasterScissor> clip, bool require_complete = false,
-                      std::optional<StageTextRasterTarget> target = std::nullopt);
+                      std::optional<StageTextRasterTarget> target = std::nullopt,
+                      MaterialOutputPipeline pipeline = MaterialOutputPipeline::Sdr);
     // Screen output: subdivided quads consume the grids reserved at admission.
     void submit_screen_batch(const QuadBatch&, std::uint16_t view, float opacity,
                              std::optional<RasterScissor> clip, const QuadClipMap&);
@@ -114,6 +118,8 @@ public:
     // The same for a World draw. Also checks the samplers its programs declare.
     [[nodiscard]] const EffectRejection* reject_world_draw(const WorldMeshCommand&) const;
     [[nodiscard]] bool accepts_fragment_effects(const MaterialId&, bool world) const;
+    [[nodiscard]] bool accepts_hdr_output(const MaterialId&) const;
+    [[nodiscard]] bool hdr_resolve_ready() const noexcept;
     bool shadow_ready() const noexcept;
     bool submit_shadow_caster(std::uint16_t view, const WorldMeshCommand&,
                               const core::CameraMatrices& light);
@@ -139,6 +145,8 @@ public:
     bool bind_resident_promotion(const QuadCommand&) const;
     void submit_promotion(std::uint16_t view, std::uint16_t texture,
                           const PreparedQuadGeometry* geometry = nullptr);
+    void submit_hdr_resolve(std::uint16_t view, std::uint16_t texture, core::ToneMapping curve,
+                            const PreparedQuadGeometry* geometry = nullptr);
     bool submit_quad(const QuadCommand&, std::uint16_t view, float opacity,
                      std::optional<RasterScissor> clip, bool require_complete, bool explicit_clip,
                      std::optional<StageTextRasterTarget> target);
@@ -199,6 +207,7 @@ private:
                                                     std::uint16_t ordinary) const;
     void set_color_grade(const std::optional<core::ColorMatrix>&, bool keep_alpha,
                          bool premultiplied_source) const;
+    void set_output_pipeline(MaterialOutputPipeline pipeline) const;
     bool submit_default_quad(const QuadCommand&, std::uint16_t view,
                              std::optional<RasterScissor> clip);
     bool bind_material_quad(const QuadCommand&, std::optional<std::uint16_t> view,
@@ -254,6 +263,10 @@ private:
     uint16_t m_masked_quad_program = UINT16_MAX;
     uint16_t m_stage_blur_program = UINT16_MAX;
     uint16_t m_stage_blur_uniform = UINT16_MAX;
+    uint16_t m_hdr_resolve_program = UINT16_MAX;
+    uint16_t m_hdr_resolve_uniform = UINT16_MAX;
+    uint16_t m_output_pipeline_uniform = UINT16_MAX;
+    MaterialOutputPipeline m_active_output_pipeline = MaterialOutputPipeline::Sdr;
     uint16_t m_masked_world_mesh_program = UINT16_MAX;
     uint16_t m_visual_mask_uniform = UINT16_MAX;
     uint16_t m_visual_mask_sampler = UINT16_MAX;

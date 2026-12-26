@@ -12,6 +12,9 @@ void main()
     if (u_colorGrade[5].w > 0.5)
         texel = noveltea_unpremultiply_alpha(texel);
     texel.a *= texture2D(s_videoAlpha, v_texcoord0).r;
+    vec3 rgb = noveltea_output_is_linear_hdr(u_outputPipeline)
+        ? noveltea_srgb_to_linear(texel.rgb) * noveltea_srgb_to_linear(v_color0.rgb)
+        : texel.rgb * v_color0.rgb;
     // Vertex alpha is output opacity, which follows the Color Matrix.
-    gl_FragColor = noveltea_color_grade(vec4(texel.rgb * v_color0.rgb, texel.a)) * v_color0.a;
+    gl_FragColor = noveltea_color_grade(vec4(rgb, texel.a)) * v_color0.a;
 }

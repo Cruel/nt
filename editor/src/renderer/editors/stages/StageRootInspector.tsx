@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import {
   defaultStageToneMapping,
   spatialToneMappingSchema,
+  stageHasHdrOutput,
   type CompositionData,
   type StageData,
 } from '../../../shared/project-schema/authoring-spatial';
@@ -36,7 +37,10 @@ export function StageRootInspector({
   const { t } = useTranslation('workspace');
   const isStage = !isComposition && data.kind === 'stage';
   const isWorldStage = isStage && space === 'world-3d';
-  const toneMappingChoices = isWorldStage ? spatialToneMappingSchema.options : (['none'] as const);
+  const canChooseToneMapping = isWorldStage || (isStage && stageHasHdrOutput(data.outputs));
+  const toneMappingChoices = canChooseToneMapping
+    ? spatialToneMappingSchema.options
+    : (['none'] as const);
   const setToneMapping = (curve: StageData['toneMapping']) => {
     if (!isStage) return;
     void commitStageToneMapping(stageId, space, data.toneMapping, curve)
@@ -66,7 +70,7 @@ export function StageRootInspector({
             <span>{t('lighting.toneMapping')}</span>
             <select
               className="h-7 rounded border border-input bg-background px-1.5 text-xs"
-              disabled={!edit || !isWorldStage}
+              disabled={!edit || !canChooseToneMapping}
               value={data.toneMapping ?? defaultStageToneMapping(space)}
               onChange={(event) =>
                 setToneMapping(event.currentTarget.value as StageData['toneMapping'])

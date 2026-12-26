@@ -2,6 +2,7 @@
 
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/render/render_host_types.hpp"
+#include "noveltea/render_diagnostics.hpp"
 #include "render/bgfx/bgfx_renderer_internal.hpp"
 #include "render/bgfx/bgfx_material_binder.hpp"
 #include "render/bgfx/bgfx_typed_asset_loader.hpp"
@@ -262,6 +263,11 @@ public:
                                bool depth = false, std::uint16_t samples = 1);
     // Samples requested for World scratch targets. Other scratch is single-sampled.
     [[nodiscard]] static std::uint16_t world_scratch_samples();
+    [[nodiscard]] HdrCapabilityDiagnostics probe_hdr_capability() const;
+    void set_force_hdr_unsupported_for_test(std::optional<std::string> reason)
+    {
+        m_force_hdr_unsupported_reason = std::move(reason);
+    }
     void retire_idle_layout_surface_scratch();
     [[nodiscard]] static Rect surface_uv(Rect logical_uv = {0, 0, 1, 1}) noexcept;
     // Opaque white surface composites can always use resident quad geometry,
@@ -313,6 +319,7 @@ private:
                                                                std::optional<RenderSurface> target);
     std::array<std::optional<RenderSurface>, 1024> m_view_targets{};
     bool m_initialized = false;
+    std::optional<std::string> m_force_hdr_unsupported_reason = std::nullopt;
     bool m_windowless = false;
     RenderSurface m_windowless_target{};
     RenderSurfaceExtent m_windowless_extent{};

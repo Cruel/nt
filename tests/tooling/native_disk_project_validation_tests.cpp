@@ -207,6 +207,49 @@ TEST_CASE("Stage tone mapping round-trips through native disk compilation", "[li
     const auto world_aces = compile();
     CHECK(stage(world_aces, "world").at("toneMapping") == "aces");
     CHECK(world_aces.at("saveContract") == world_baseline.at("saveContract"));
+
+    // Pure Canvas HDR Stage: accepts viewport + surface colorPipeline and none/aces/reinhard
+    // curves, hashes HDR and strips SDR, and adds no compiledFeatures / spatial-3d requirement.
+    std::filesystem::remove(world);
+    const auto canvas_hdr = project.root / "records/stages/canvas-hdr.yaml";
+    const auto write_canvas_hdr = [&](std::string_view pipeline, std::string_view curve) {
+        std::string text = "id: canvas-hdr\nlabel: Canvas HDR\ndata:\n  space: canvas-2d\n";
+        if (!curve.empty())
+            text += "  toneMapping: " + std::string(curve) + "\n";
+        text += "  nodes:\n    - id: cam\n      camera: {projection: canvas-2d}\n"
+                "  outputs:\n    - camera: {compositionInstances: [], terminal: [cam]}\n";
+        if (!pipeline.empty())
+            text += "      colorPipeline: " + std::string(pipeline) + "\n";
+        text += "      target: {kind: viewport}\n"
+                "    - camera: {compositionInstances: [], terminal: [cam]}\n"
+                "      target: {kind: surface, surface: feed}\n";
+        write(canvas_hdr, text);
+    };
+    write_canvas_hdr("", "");
+    const auto sdr_implicit = compile();
+    write_canvas_hdr("sdr", "");
+    const auto sdr_explicit = compile();
+    CHECK(sdr_explicit.at("saveContract") == sdr_implicit.at("saveContract"));
+    write_canvas_hdr("hdr", "");
+    const auto hdr_default_curve = compile();
+    CHECK(hdr_default_curve.at("saveContract") != sdr_implicit.at("saveContract"));
+    if (hdr_default_curve.contains("compiledFeatures")) {
+        const auto& features = hdr_default_curve.at("compiledFeatures").array_range();
+        CHECK(std::ranges::none_of(features, [](const Json& item) {
+            return item.as<std::string_view>() == "spatial-3d";
+        }));
+    }
+    write_canvas_hdr("hdr", "none");
+    const auto hdr_none_curve = compile();
+    CHECK(hdr_none_curve.at("saveContract") == hdr_default_curve.at("saveContract"));
+    write_canvas_hdr("hdr", "aces");
+    const auto hdr_aces_curve = compile();
+    write_canvas_hdr("hdr", "reinhard");
+    const auto hdr_reinhard_curve = compile();
+    CHECK(std::set<std::string>{hdr_default_curve.at("saveContract").as<std::string>(),
+                                hdr_aces_curve.at("saveContract").as<std::string>(),
+                                hdr_reinhard_curve.at("saveContract").as<std::string>()}
+              .size() == 3);
 }
 
 TEST_CASE("Default Compositing preserves the native and editor Save Contract", "[blend-mode]")

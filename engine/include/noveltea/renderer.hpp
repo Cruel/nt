@@ -202,6 +202,10 @@ public:
         bool preflight = false);
     [[nodiscard]] bool retained_stage_sample() const noexcept;
     [[nodiscard]] core::Diagnostics take_stage_diagnostics();
+    [[nodiscard]] HdrCapabilityDiagnostics hdr_capability() const;
+    void set_force_hdr_unsupported_for_test(std::optional<std::string> reason);
+    [[nodiscard]] std::span<const StageOutputColorPipelineDiagnostics>
+    stage_output_color_pipeline_diagnostics() const noexcept;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     // Frame-local editor requests. They do not participate in Stage admission.
     void set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs,

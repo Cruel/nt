@@ -178,6 +178,70 @@ nativeIt('preserves the pre-Controller Save Contract with Canvas tone mapping', 
   expect(
     invokeNativeCompiler<string>('--save-contract-stdin', { compiledProject: oldInternal }),
   ).toBe(expected);
+
+  // Canvas HDR outputs accept none/aces/reinhard, hash HDR and strip explicit SDR.
+  const camera = { compositionInstances: [], terminal: ['cam'] };
+  const baseCanvas = {
+    ...canvas,
+    nodes: [{ id: 'cam', camera: { projection: 'canvas-2d' as const } }],
+  };
+  const sdrImplicit = parseCompiledProjectWire({
+    ...minimalGolden,
+    stages: [{ ...baseCanvas, outputs: [{ camera, target: { kind: 'viewport' } }] }],
+  });
+  const sdrExplicit = parseCompiledProjectWire({
+    ...minimalGolden,
+    stages: [
+      { ...baseCanvas, outputs: [{ camera, colorPipeline: 'sdr', target: { kind: 'viewport' } }] },
+    ],
+  });
+  expect(nativeSaveContract(sdrExplicit)).toBe(nativeSaveContract(sdrImplicit));
+
+  const hdrDefault = parseCompiledProjectWire({
+    ...minimalGolden,
+    stages: [
+      { ...baseCanvas, outputs: [{ camera, colorPipeline: 'hdr', target: { kind: 'viewport' } }] },
+    ],
+  });
+  const hdrNone = parseCompiledProjectWire({
+    ...minimalGolden,
+    stages: [
+      {
+        ...baseCanvas,
+        toneMapping: 'none',
+        outputs: [{ camera, colorPipeline: 'hdr', target: { kind: 'viewport' } }],
+      },
+    ],
+  });
+  const hdrAces = parseCompiledProjectWire({
+    ...minimalGolden,
+    stages: [
+      {
+        ...baseCanvas,
+        toneMapping: 'aces',
+        outputs: [{ camera, colorPipeline: 'hdr', target: { kind: 'viewport' } }],
+      },
+    ],
+  });
+  const hdrReinhard = parseCompiledProjectWire({
+    ...minimalGolden,
+    stages: [
+      {
+        ...baseCanvas,
+        toneMapping: 'reinhard',
+        outputs: [{ camera, colorPipeline: 'hdr', target: { kind: 'viewport' } }],
+      },
+    ],
+  });
+  expect(nativeSaveContract(hdrDefault)).not.toBe(nativeSaveContract(sdrImplicit));
+  expect(nativeSaveContract(hdrNone)).toBe(nativeSaveContract(hdrDefault));
+  expect(
+    new Set([
+      nativeSaveContract(hdrDefault),
+      nativeSaveContract(hdrAces),
+      nativeSaveContract(hdrReinhard),
+    ]).size,
+  ).toBe(3);
 });
 
 nativeIt(

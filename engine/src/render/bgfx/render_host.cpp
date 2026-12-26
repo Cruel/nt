@@ -896,6 +896,33 @@ std::uint16_t RenderHost::world_scratch_samples()
     return samples && std::string_view(samples) == "2" ? 2 : 1;
 }
 
+HdrCapabilityDiagnostics RenderHost::probe_hdr_capability() const
+{
+    if (m_force_hdr_unsupported_reason)
+        return {.supported = false, .reason = *m_force_hdr_unsupported_reason};
+    const auto* caps = bgfx::getCaps();
+    if (!m_initialized || !caps)
+        return {.supported = false, .reason = "Graphics device capabilities are unavailable."};
+    if (caps->limits.maxFBAttachments < 1)
+        return {.supported = false,
+                .reason = "Device does not support framebuffer color attachments."};
+    if (caps->limits.maxTextureSize < 1)
+        return {.supported = false, .reason = "Device does not support 2D render textures."};
+    const auto format_caps = caps->formats[bgfx::TextureFormat::RGBA16F];
+    if ((format_caps & BGFX_CAPS_FORMAT_TEXTURE_2D) == 0)
+        return {.supported = false,
+                .reason = "RGBA16F 2D texture sampling is unsupported on this device."};
+    if ((format_caps & BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER) == 0)
+        return {.supported = false,
+                .reason = "RGBA16F framebuffer rendering is unsupported on this device."};
+    const uint64_t rt_flags = BGFX_TEXTURE_RT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+    if (!bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::RGBA16F, rt_flags))
+        return {.supported = false,
+                .reason =
+                    "RGBA16F single-sample render target with linear clamp sampling is invalid."};
+    return {.supported = true, .reason = {}};
+}
+
 core::DiagnosticResult<RenderSurfaceResource>
 RenderHost::stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent, bool depth,
                                   RenderSurfaceFormat format, std::uint16_t samples)

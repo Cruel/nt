@@ -196,11 +196,20 @@ struct StageSurfaceEffect {
     RenderSurfaceFormat scratch_format = RenderSurfaceFormat::Rgba8;
     std::vector<RenderSurfaceFormat> intermediate_formats = {};
     std::vector<QuadCommand> postprocess = {};
+    core::ColorPipeline requested_pipeline = core::ColorPipeline::Sdr;
+    core::ToneMapping tone_mapping = core::ToneMapping::None;
 
     void reserve_postprocess(RenderSurfaceExtent extent)
     {
-        filter_views = static_cast<std::uint16_t>(postprocess.size());
-        intermediates.assign(std::min<std::size_t>(2, postprocess.size()), extent);
+        const bool hdr_with_postprocess =
+            requested_pipeline == core::ColorPipeline::Hdr && !postprocess.empty();
+        // When an HDR output also has SDR postprocess passes, resolve into an RGBA8
+        // intermediate first (1 extra view), then run the SDR postprocess chain before promotion.
+        filter_views =
+            static_cast<std::uint16_t>(postprocess.size() + (hdr_with_postprocess ? 1u : 0u));
+        intermediates.assign(
+            std::min<std::size_t>(2, postprocess.size() + (hdr_with_postprocess ? 1u : 0u)),
+            extent);
     }
 
     [[nodiscard]] RenderSurfaceFormat intermediate_format(std::size_t index) const noexcept

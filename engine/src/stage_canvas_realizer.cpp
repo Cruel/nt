@@ -466,7 +466,9 @@ prepare_canvas(RealizedStageOutput& realized, const core::MountedStage& stage,
                                     left->second > right->second;
                          });
     }
-    if (const auto* target = std::get_if<core::SurfaceOutput>(&output.target)) {
+    const auto* surface_target = std::get_if<core::SurfaceOutput>(&output.target);
+    const bool hdr_viewport = !surface_target && output.color_pipeline == core::ColorPipeline::Hdr;
+    if (surface_target || hdr_viewport) {
         if (!surfaces)
             return failure<void>("stage.surface_allocator_unavailable",
                                  "Camera output requires a color surface allocator");
@@ -476,7 +478,8 @@ prepare_canvas(RealizedStageOutput& realized, const core::MountedStage& stage,
         if (!surface.value())
             return failure<void>("stage.surface_allocator_invalid",
                                  "Camera output allocator returned an empty lease");
-        realized.surface_id = target->surface;
+        if (surface_target)
+            realized.surface_id = surface_target->surface;
         realized.surface = std::move(surface).value();
     }
     return Result::success();
@@ -941,14 +944,24 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
         result.batch.draw(std::move(item.command));
     }
     if (const auto& target = output.surface ? output.surface : output.filtered_canvas_viewport) {
-        result.passes.push_back({target, output.geometry.viewport, std::move(result.batch),
-                                 output.output_effect ? output.output_effect : effect});
+        auto pass_effect = output.output_effect ? output.output_effect : effect;
+        if (output.geometry.color_pipeline == core::ColorPipeline::Hdr) {
+            if (!pass_effect)
+                pass_effect = StageSurfaceEffect{};
+            pass_effect->requested_pipeline = core::ColorPipeline::Hdr;
+            pass_effect->tone_mapping = output.geometry.tone_mapping;
+            pass_effect->scratch_format = RenderSurfaceFormat::Rgba16f;
+        }
+        result.passes.push_back(
+            {target, output.geometry.viewport, std::move(result.batch), std::move(pass_effect)});
         result.batch.clear();
         result.placements.clear();
-        if (output.filtered_canvas_viewport) {
+        if (!output.surface_id) {
             QuadCommand composite;
             composite.rect = output.geometry.viewport;
             composite.surface_source = target->surface;
+            composite.premultiplied_texture = true;
+            composite.color = {1, 1, 1, 1};
             result.batch.draw(std::move(composite));
             result.placements.push_back({});
         }

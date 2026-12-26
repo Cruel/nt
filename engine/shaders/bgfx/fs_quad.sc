@@ -4,9 +4,18 @@ $input v_texcoord0, v_color0
 #include "noveltea_shader.sc"
 
 SAMPLER2D(s_texColor, 0);
+uniform vec4 u_outputPipeline;
 
 void main()
 {
-    vec4 color = v_color0 * texture2D(s_texColor, v_texcoord0);
-    gl_FragColor = noveltea_premultiply_alpha(color);
+    vec4 texel = texture2D(s_texColor, v_texcoord0);
+    if (noveltea_output_is_linear_hdr(u_outputPipeline))
+    {
+        vec3 rgb = noveltea_srgb_to_linear(texel.rgb) * noveltea_srgb_to_linear(v_color0.rgb);
+        gl_FragColor = noveltea_premultiply_alpha(vec4(rgb, texel.a * v_color0.a));
+    }
+    else
+    {
+        gl_FragColor = noveltea_premultiply_alpha(v_color0 * texel);
+    }
 }

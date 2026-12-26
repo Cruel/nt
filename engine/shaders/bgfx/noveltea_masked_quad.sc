@@ -10,11 +10,18 @@ vec4 noveltea_masked_quad(vec2 texcoord, vec4 color, vec3 position)
     vec4 texel = texture2D(s_texColor, texcoord);
     bool graded = u_colorGrade[5].x > 0.5;
     bool premultiplied = u_colorGrade[5].w > 0.5;
-    if (graded && premultiplied)
+    bool hdr = noveltea_output_is_linear_hdr(u_outputPipeline);
+    if ((graded || hdr) && premultiplied)
         texel = noveltea_unpremultiply_alpha(texel);
     float coverage = texture2D(s_videoAlpha, texcoord).r;
     vec4 result;
-    if (graded)
+    if (hdr)
+    {
+        vec3 rgb = noveltea_srgb_to_linear(texel.rgb) * noveltea_srgb_to_linear(color.rgb);
+        vec4 straight = vec4(rgb, texel.a * coverage);
+        result = graded ? noveltea_color_grade(straight) : noveltea_premultiply_alpha(straight);
+    }
+    else if (graded)
         result = noveltea_color_grade(vec4(texel.rgb * color.rgb, texel.a * coverage));
     else if (premultiplied)
         result = vec4(texel.rgb * color.rgb, texel.a) * coverage;

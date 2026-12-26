@@ -432,7 +432,7 @@ camera_geometry(const RealizedStageFrame& frame, const RealizedStageOutput& outp
     if (!definition)
         return Result::failure(
             {diagnostic("stage.transition_camera_missing", "Camera output definition is missing")});
-    const Rect target_rect = output.surface
+    const Rect target_rect = output.surface_id
                                  ? output.geometry.viewport
                                  : Rect{0, 0, frame.viewport.width, frame.viewport.height};
     return core::evaluate_canvas_output(*original, *definition, target_rect,
@@ -1868,8 +1868,8 @@ StageTransitionBackend::sample_active_world_outputs(
                     samples.eval.finite[output.world->definition.camera] =
                         interpolate_transform(blend->source, blend->target, progress(active));
             const Rect target_rect =
-                output.surface ? output.geometry.viewport
-                               : Rect{0, 0, candidate.viewport.width, candidate.viewport.height};
+                output.surface_id ? output.geometry.viewport
+                                  : Rect{0, 0, candidate.viewport.width, candidate.viewport.height};
             auto geometry =
                 core::evaluate_world_output(*stage, output.world->definition, target_rect, desired,
                                             samples.eval, room_view ? &*room_view : nullptr);
@@ -2146,9 +2146,9 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                         }
                     }
                 }
-                const Rect target_rect =
-                    output.surface ? output.geometry.viewport
-                                   : Rect{0, 0, current->viewport.width, current->viewport.height};
+                const Rect target_rect = output.surface_id ? output.geometry.viewport
+                                                           : Rect{0, 0, current->viewport.width,
+                                                                  current->viewport.height};
                 auto geometry = core::evaluate_world_output(
                     *current_stage, output.world->definition, target_rect, effective_desired,
                     merged_samples.eval, room_view ? &*room_view : nullptr);
@@ -2300,9 +2300,9 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 if (!definition)
                     return Result::failure({diagnostic("stage.transition_output_missing",
                                                        "Canvas output definition is missing")});
-                const Rect target_rect =
-                    output.surface ? output.geometry.viewport
-                                   : Rect{0, 0, current->viewport.width, current->viewport.height};
+                const Rect target_rect = output.surface_id ? output.geometry.viewport
+                                                           : Rect{0, 0, current->viewport.width,
+                                                                  current->viewport.height};
                 auto evaluated = core::evaluate_canvas_output(
                     *current_stage, *definition, target_rect, effective_desired,
                     merged_samples.eval, active_view_override ? &*active_view_override : nullptr);
@@ -2503,9 +2503,9 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                 slide_samples.eval.finite[current_node->occurrence] =
                     interpolate_transform(from_eval.value()[from_index].transform.local,
                                           to_eval.value()[to_index].transform.local, t);
-                const Rect target_rect =
-                    output.surface ? output.geometry.viewport
-                                   : Rect{0, 0, current->viewport.width, current->viewport.height};
+                const Rect target_rect = output.surface_id ? output.geometry.viewport
+                                                           : Rect{0, 0, current->viewport.width,
+                                                                  current->viewport.height};
                 auto evaluated = core::evaluate_canvas_output(
                     *current_stage, *definition, target_rect, current->snapshot->desired,
                     slide_samples.eval, active_view_override ? &*active_view_override : nullptr);

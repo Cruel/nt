@@ -213,7 +213,8 @@ struct QuadRunKey {
 // ordering barriers.
 bool submit_default_quad_run(RenderHost& host, std::span<const QuadCommand> run, QuadRunKey key,
                              float opacity, std::optional<RasterScissor> scissor,
-                             uint16_t sampler_uniform, uint16_t quad_program)
+                             uint16_t sampler_uniform, uint16_t quad_program,
+                             uint16_t output_pipeline_uniform, MaterialOutputPipeline pipeline)
 {
     if (!bgfx::isValid(bgfx::ProgramHandle{quad_program}) ||
         !bgfx::isValid(bgfx::TextureHandle{key.texture}) ||
@@ -237,9 +238,15 @@ bool submit_default_quad_run(RenderHost& host, std::span<const QuadCommand> run,
         std::memcpy(tib.data + i * sizeof(indices), indices, sizeof(indices));
     }
     RenderPassContext::bind_transient(tvb, tib);
+    if (bgfx::isValid(bgfx::UniformHandle{output_pipeline_uniform})) {
+        const float value[4]{pipeline == MaterialOutputPipeline::LinearHdr ? 1.0f : 0.0f, 0.0f,
+                             0.0f, 0.0f};
+        bgfx::setUniform(bgfx::UniformHandle{output_pipeline_uniform}, value);
+    }
     bgfx::setTexture(0, bgfx::UniformHandle{sampler_uniform}, bgfx::TextureHandle{key.texture},
                      bgfx_backend::bgfx_sampler_flags(key.sampler));
-    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | stage_blend_state(key.blend_mode));
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+                   stage_blend_state(key.blend_mode, pipeline));
     set_scissor(scissor);
     host.pass(key.view).submit(bgfx::ProgramHandle{quad_program});
     return true;
@@ -253,6 +260,7 @@ bool submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacit
                           std::optional<RasterScissor> scissor,
                           const std::optional<QuadClipMap>& clip_map, uint16_t fallback_texture,
                           uint16_t sampler_uniform, uint16_t quad_program,
+                          uint16_t output_pipeline_uniform, MaterialOutputPipeline pipeline,
                           bool require_complete = false)
 {
     const auto& commands = batch.commands();
@@ -305,7 +313,8 @@ bool submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacit
             std::size_t chunk = end - i;
             while (chunk > 1 &&
                    !submit_default_quad_run(host, std::span(commands).subspan(i, chunk), key,
-                                            opacity, run_scissor, sampler_uniform, quad_program))
+                                            opacity, run_scissor, sampler_uniform, quad_program,
+                                            output_pipeline_uniform, pipeline))
                 chunk /= 2;
             if (chunk == 1) {
                 // A compatible singleton follows the same specialized code path as before.
@@ -372,7 +381,8 @@ bool GeometrySubmission::submit_ordered(const QuadBatch& batch, float opacity, G
             m_render_host->record_view(view);
             m_render_host->record_merge(merged);
         },
-        clip, clip_map, m_white_texture, m_sampler, m_quad_program, require_complete);
+        clip, clip_map, m_white_texture, m_sampler, m_quad_program, m_output_pipeline_uniform,
+        m_active_output_pipeline, require_complete);
 }
 
 bool GeometrySubmission::set_quad_buffers(const QuadCommand& command)
@@ -445,11 +455,16 @@ void GeometrySubmission::submit_ui_batch(const QuadBatch& batch, std::uint16_t v
 
 bool GeometrySubmission::submit_batch(const QuadBatch& batch, std::uint16_t view, float opacity,
                                       std::optional<RasterScissor> clip, bool require_complete,
-                                      std::optional<StageTextRasterTarget> target)
+                                      std::optional<StageTextRasterTarget> target,
+                                      MaterialOutputPipeline pipeline)
 {
-    return submit_ordered(
+    const auto previous = m_active_output_pipeline;
+    m_active_output_pipeline = pipeline;
+    const bool ok = submit_ordered(
         batch, opacity, [view](const QuadCommand&) { return view; }, clip, require_complete, true,
         target);
+    m_active_output_pipeline = previous;
+    return ok;
 }
 
 bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command,
@@ -913,6 +928,30 @@ bool GeometrySubmission::accepts_fragment_effects(const MaterialId& material, bo
                                              world);
 }
 
+bool GeometrySubmission::accepts_hdr_output(const MaterialId& material) const
+{
+    if (!m_shader_materials)
+        return false;
+    const auto* definition = find_material(*m_shader_materials, material);
+    return definition && definition->shader_output == MaterialShaderOutput::SdrAndLinearHdr;
+}
+
+bool GeometrySubmission::hdr_resolve_ready() const noexcept
+{
+    return bgfx::isValid(bgfx::ProgramHandle{m_hdr_resolve_program}) &&
+           bgfx::isValid(bgfx::UniformHandle{m_hdr_resolve_uniform}) &&
+           bgfx::isValid(bgfx::UniformHandle{m_output_pipeline_uniform});
+}
+
+void GeometrySubmission::set_output_pipeline(MaterialOutputPipeline pipeline) const
+{
+    if (!bgfx::isValid(bgfx::UniformHandle{m_output_pipeline_uniform}))
+        return;
+    const float value[4]{pipeline == MaterialOutputPipeline::LinearHdr ? 1.0f : 0.0f, 0.0f, 0.0f,
+                         0.0f};
+    bgfx::setUniform(bgfx::UniformHandle{m_output_pipeline_uniform}, value);
+}
+
 bool GeometrySubmission::shadow_ready() const noexcept
 {
     return bgfx::isValid(bgfx::ProgramHandle{m_shadow_opaque_program}) &&
@@ -1305,10 +1344,31 @@ bool GeometrySubmission::bind_resident_promotion(const QuadCommand& command) con
 void GeometrySubmission::submit_promotion(std::uint16_t view, std::uint16_t texture,
                                           const PreparedQuadGeometry* geometry)
 {
+    set_output_pipeline(MaterialOutputPipeline::Sdr);
     bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture});
     bgfx::setScissor(UINT16_MAX);
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
     const auto program = bgfx::ProgramHandle{m_premultiplied_quad_program};
+    if (geometry)
+        m_render_host->pass(view).submit_transient(program, geometry->vertices, geometry->indices);
+    else
+        m_render_host->pass(view).submit(program);
+}
+
+void GeometrySubmission::submit_hdr_resolve(std::uint16_t view, std::uint16_t texture,
+                                            core::ToneMapping curve,
+                                            const PreparedQuadGeometry* geometry)
+{
+    const float mode = curve == core::ToneMapping::Aces       ? 0.0f
+                       : curve == core::ToneMapping::Reinhard ? 1.0f
+                                                              : 2.0f;
+    const float resolve_params[4]{mode, 0.0f, 0.0f, 0.0f};
+    bgfx::setUniform(bgfx::UniformHandle{m_hdr_resolve_uniform}, resolve_params);
+    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture},
+                     bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+    bgfx::setScissor(UINT16_MAX);
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+    const auto program = bgfx::ProgramHandle{m_hdr_resolve_program};
     if (geometry)
         m_render_host->pass(view).submit_transient(program, geometry->vertices, geometry->indices);
     else
@@ -1742,6 +1802,10 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_masked_quad_program = shader_loader.load_program(SystemShader::MaskedQuad).idx;
     m_stage_blur_program = shader_loader.load_program(SystemShader::StageBlur).idx;
     m_stage_blur_uniform = bgfx::createUniform("u_stageBlur", bgfx::UniformType::Vec4, 3).idx;
+    m_hdr_resolve_program = shader_loader.load_program(SystemShader::HdrResolve).idx;
+    m_hdr_resolve_uniform = bgfx::createUniform("u_hdrResolve", bgfx::UniformType::Vec4).idx;
+    m_output_pipeline_uniform =
+        bgfx::createUniform("u_outputPipeline", bgfx::UniformType::Vec4).idx;
     m_masked_world_mesh_program = shader_loader.load_program(SystemShader::MaskedWorldMesh).idx;
     m_visual_mask_uniform = bgfx::createUniform("u_visualMask", bgfx::UniformType::Vec4, 5).idx;
     m_visual_mask_sampler = bgfx::createUniform("s_visualMask", bgfx::UniformType::Sampler).idx;
@@ -1876,17 +1940,19 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
         bgfx::destroy(bgfx::ProgramHandle{m_video_alpha_program});
     if (bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_premultiplied_quad_program});
-    for (auto program : {m_stage_blur_program, m_graded_quad_program, m_graded_world_mesh_program,
-                         m_masked_quad_program, m_masked_world_mesh_program})
+    for (auto program :
+         {m_stage_blur_program, m_hdr_resolve_program, m_graded_quad_program,
+          m_graded_world_mesh_program, m_masked_quad_program, m_masked_world_mesh_program})
         if (bgfx::isValid(bgfx::ProgramHandle{program}))
             bgfx::destroy(bgfx::ProgramHandle{program});
-    for (auto uniform :
-         {m_stage_blur_uniform, m_color_grade_uniform, m_visual_mask_uniform, m_visual_mask_sampler,
-          m_deformation_uniform, m_deformation_sampler, m_deformation_grid_uniform})
+    for (auto uniform : {m_stage_blur_uniform, m_hdr_resolve_uniform, m_output_pipeline_uniform,
+                         m_color_grade_uniform, m_visual_mask_uniform, m_visual_mask_sampler,
+                         m_deformation_uniform, m_deformation_sampler, m_deformation_grid_uniform})
         if (bgfx::isValid(bgfx::UniformHandle{uniform}))
             bgfx::destroy(bgfx::UniformHandle{uniform});
     m_masked_quad_program = m_masked_world_mesh_program = UINT16_MAX;
     m_stage_blur_program = m_stage_blur_uniform = UINT16_MAX;
+    m_hdr_resolve_program = m_hdr_resolve_uniform = m_output_pipeline_uniform = UINT16_MAX;
     m_visual_mask_uniform = m_visual_mask_sampler = UINT16_MAX;
     m_deformation_uniform = m_deformation_sampler = m_deformation_grid_uniform = UINT16_MAX;
     m_graded_quad_program = m_graded_world_mesh_program = m_color_grade_uniform = UINT16_MAX;
@@ -1915,6 +1981,7 @@ bool GeometrySubmission::submit_quad(const QuadCommand& command, std::uint16_t v
     if (command.text) {
         auto paint = *command.text;
         paint.opacity *= opacity * command.color.a;
+        paint.linear_hdr = m_active_output_pipeline == MaterialOutputPipeline::LinearHdr;
         auto prepared = m_prepare_text ? m_prepare_text(paint, false, target) : std::nullopt;
         if (!prepared)
             return false;
@@ -1959,7 +2026,7 @@ bool GeometrySubmission::submit_material_quad(const QuadCommand& command, std::u
         return false;
 
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
-                   stage_blend_state(command.blend_mode));
+                   stage_blend_state(command.blend_mode, m_active_output_pipeline));
 
     if (raster_clip) {
         const RasterScissor raster_scissor = *raster_clip;
@@ -2009,6 +2076,7 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
         hotspot_mask = bgfx::TextureHandle{command.hotspot_mask->handle};
     const BgfxMaterialBindInputs bind_inputs{
         .role = hotspot_overlay ? ShaderRole::HotspotOverlay : ShaderRole::Engine2D,
+        .output_pipeline = hotspot_overlay ? MaterialOutputPipeline::Sdr : m_active_output_pipeline,
         .quad_command = &command,
         .standard_inputs = inputs,
         .hotspot_image = hotspot_image,
@@ -2298,6 +2366,7 @@ bool GeometrySubmission::submit_default_quad(const QuadCommand& command, std::ui
         return false;
     const auto sampler =
         use_texture ? command.texture_sampler : MaterialTextureSampler::ClampLinear;
+    set_output_pipeline(m_active_output_pipeline);
     bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, texture_handle,
                      bgfx_backend::bgfx_sampler_flags(sampler));
     if (command.visual_mask && !set_visual_mask(*command.visual_mask, command.uv))
@@ -2310,7 +2379,7 @@ bool GeometrySubmission::submit_default_quad(const QuadCommand& command, std::ui
             bgfx::TextureHandle{masked ? command.video_alpha_mask->handle : m_white_texture},
             bgfx_backend::bgfx_sampler_flags(sampler));
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
-                   stage_blend_state(command.blend_mode));
+                   stage_blend_state(command.blend_mode, m_active_output_pipeline));
 
     // Per-draw-call scissor from the current stack top.
     if (raster_clip) {
@@ -2343,6 +2412,7 @@ bool GeometrySubmission::submit_premultiplied_quad(const QuadCommand& command, s
     if (!use_texture || !bgfx::isValid(program) || !bgfx::isValid(bgfx::UniformHandle{m_sampler}))
         return false;
 
+    set_output_pipeline(m_active_output_pipeline);
     bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture},
                      bgfx_backend::bgfx_sampler_flags(command.texture_sampler));
     if (command.deformation)
@@ -2357,7 +2427,7 @@ bool GeometrySubmission::submit_premultiplied_quad(const QuadCommand& command, s
     }
     uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A;
     if (blend)
-        state |= stage_blend_state(command.blend_mode);
+        state |= stage_blend_state(command.blend_mode, m_active_output_pipeline);
     bgfx::setState(state);
     if (raster_clip)
         bgfx::setScissor(static_cast<std::uint16_t>(raster_clip->x),
@@ -2386,6 +2456,7 @@ void GeometrySubmission::submit_fullscreen_color(const QuadCommand& command, std
         return;
     }
 
+    set_output_pipeline(MaterialOutputPipeline::Sdr);
     bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{m_white_texture},
                      bgfx_backend::bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |

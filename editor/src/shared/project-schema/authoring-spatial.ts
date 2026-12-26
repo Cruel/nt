@@ -152,9 +152,16 @@ export const spatialVisualColorSchema = z
   .string()
   .regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u);
 export const spatialToneMappingSchema = z.enum(['aces', 'reinhard', 'none']);
+export const spatialColorPipelineSchema = z.enum(['sdr', 'hdr']);
 
 export function defaultStageToneMapping(space: StageData['space']) {
   return space === 'canvas-2d' ? 'none' : 'aces';
+}
+
+export function stageHasHdrOutput(
+  outputs: readonly { colorPipeline?: string }[] | undefined,
+): boolean {
+  return outputs?.some((output) => output.colorPipeline === 'hdr') ?? false;
 }
 export const spatialLightPatchSchema = nativeOperation(
   'spatial.light-patch',
@@ -1100,6 +1107,9 @@ export const MAX_STAGE_OUTPUT_POSTPROCESS_PASSES = 4;
 export const spatialOutputSchema = z
   .object({
     camera: nodeAddress,
+    colorPipeline: spatialColorPipelineSchema
+      .optional()
+      .describe('Defaults to sdr. hdr renders the output in linear RGBA16F and resolves to SDR.'),
     postprocess: z
       .array(staticMaterialApplicationSchema)
       .max(MAX_STAGE_OUTPUT_POSTPROCESS_PASSES)
@@ -1159,17 +1169,22 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
         space?: string;
         toneMapping?: unknown;
         springWind?: unknown;
+        outputs?: readonly { colorPipeline?: unknown }[];
         nodes: Node[];
       };
+      const hasHdrOutput =
+        Array.isArray(value.outputs) &&
+        value.outputs.some((output) => output?.colorPipeline === 'hdr');
       if (
         value.space === 'canvas-2d' &&
         value.toneMapping !== undefined &&
-        value.toneMapping !== 'none'
+        value.toneMapping !== 'none' &&
+        !hasHdrOutput
       )
         ctx.addIssue({
           code: 'custom',
           path: ['toneMapping'],
-          message: 'Canvas2D requires tone mapping to be none.',
+          message: 'Canvas2D requires tone mapping to be none unless an output uses HDR.',
         });
       if (value.space === 'canvas-2d' && value.springWind !== undefined)
         ctx.addIssue({
@@ -1294,7 +1309,7 @@ const stageDataFields = z
     toneMapping: spatialToneMappingSchema
       .optional()
       .describe(
-        'Defaults to none on Canvas2D and ACES on World3D. SDR Canvas2D accepts only none.',
+        'Defaults to none on Canvas2D and ACES on World3D. SDR-only Canvas2D accepts only none; Canvas2D with an HDR output accepts none, aces, or reinhard.',
       ),
     springWind: vec3.optional(),
     continuity: z.enum(['room-local', 'continuous']).optional(),

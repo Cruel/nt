@@ -28,6 +28,19 @@ struct VideoOccurrenceDiagnostics {
     std::string fallback_reason;
 };
 
+struct HdrCapabilityDiagnostics {
+    bool supported = false;
+    std::string reason;
+    bool operator==(const HdrCapabilityDiagnostics&) const = default;
+};
+
+struct StageOutputColorPipelineDiagnostics {
+    std::string requested = "sdr";
+    std::string effective = "sdr";
+    std::string fallback_reason;
+    bool operator==(const StageOutputColorPipelineDiagnostics&) const = default;
+};
+
 [[nodiscard]] inline std::string renderer_acceleration(std::string_view vendor,
                                                        std::string_view device)
 {

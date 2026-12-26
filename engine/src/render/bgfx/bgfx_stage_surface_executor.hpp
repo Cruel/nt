@@ -69,6 +69,11 @@ public:
     void end_frame();
     void shutdown();
     [[nodiscard]] core::Diagnostics take_diagnostics();
+    [[nodiscard]] std::span<const StageOutputColorPipelineDiagnostics>
+    color_pipeline_diagnostics() const noexcept
+    {
+        return m_color_pipeline_diagnostics;
+    }
 
 private:
     // One graph's reservations. Nothing takes effect until the whole graph is admitted.
@@ -90,6 +95,16 @@ private:
         Preflight,
         Live
     };
+    struct EffectivePipeline {
+        core::ColorPipeline requested = core::ColorPipeline::Sdr;
+        core::ColorPipeline effective = core::ColorPipeline::Sdr;
+        std::string fallback_reason;
+    };
+    [[nodiscard]] EffectivePipeline resolve_effective_pipeline(const StageSurfacePass& pass,
+                                                               bool record_diagnostics);
+    [[nodiscard]] EffectivePipeline probe_effective_pipeline(const StageSurfacePass& pass) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    validate_hdr_materials(std::span<const StageSurfacePass> passes) const;
     core::Result<SurfacePlan, core::Diagnostics>
     plan_surfaces(std::span<const StageSurfacePass> passes, PlanScope scope) const;
     [[nodiscard]] bool surface_initialized(RenderSurface surface) const noexcept;
@@ -102,7 +117,7 @@ private:
     // and the vertical step share the first intermediate; no step samples its own target.
     core::DiagnosticResult<FilteredImage>
     filter_stage_surface(const StageSurfaceEffect& effect, const StageProducerInterval& interval,
-                         std::uint16_t scratch, RenderSurfaceExtent extent);
+                         std::uint16_t scratch, RenderSurfaceExtent extent, bool effective_hdr);
     core::Result<RenderSurfaceLease, core::Diagnostics>
     lease_stage_surface(RenderSurfaceExtent extent, bool with_depth, std::uint64_t output_bytes);
     core::Result<void, core::Diagnostics>
@@ -120,6 +135,8 @@ private:
     std::vector<RenderSurfaceLease> m_idle_shadow_targets;
     std::set<std::string> m_shadow_warnings;
     core::Diagnostics m_shadow_diagnostics;
+    std::set<std::string> m_hdr_fallback_reasons;
+    std::vector<StageOutputColorPipelineDiagnostics> m_color_pipeline_diagnostics;
     struct StageSurfaceSubmission {
         RenderSurfaceLease target;
         StageProducerInterval interval;

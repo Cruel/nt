@@ -255,6 +255,7 @@ private:
     bgfx::UniformHandle m_sampler = BGFX_INVALID_HANDLE;
     std::array<bgfx::UniformHandle, 4> m_style_uniforms = {
         {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}};
+    bgfx::UniformHandle m_output_pipeline_uniform = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle m_decoration_texture = BGFX_INVALID_HANDLE;
     ShaderMaterialProject m_builtin_active_text_materials =
         make_builtin_active_text_material_project();
@@ -280,6 +281,9 @@ bool BgfxTextRenderer::initialize()
         if (!bgfx::isValid(m_style_uniforms[i]))
             return false;
     }
+    m_output_pipeline_uniform = bgfx::createUniform("u_outputPipeline", bgfx::UniformType::Vec4);
+    if (!bgfx::isValid(m_output_pipeline_uniform))
+        return false;
     constexpr uint8_t white = 0xffu;
     m_decoration_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::R8,
                                                  BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
@@ -306,6 +310,9 @@ void BgfxTextRenderer::shutdown()
             bgfx::destroy(uniform);
         uniform = BGFX_INVALID_HANDLE;
     }
+    if (bgfx::isValid(m_output_pipeline_uniform))
+        bgfx::destroy(m_output_pipeline_uniform);
+    m_output_pipeline_uniform = BGFX_INVALID_HANDLE;
     if (bgfx::isValid(m_program)) {
         bgfx::destroy(m_program);
     }
@@ -940,25 +947,30 @@ std::optional<PreparedStageTextDraw> BgfxTextRenderer::prepare_active_text(
     const auto transform = stage ? stage->transform : core::identity_matrix;
     const auto state =
         *pipeline_state | (stage && stage->world_depth ? BGFX_STATE_DEPTH_TEST_LEQUAL : 0);
-    return PreparedStageTextDraw{[draws = std::move(draws), transform, state, default_clip](
-                                     std::uint16_t view, std::optional<RasterScissor> clip) {
-        if (!clip)
-            clip = default_clip;
-        for (const auto& draw : draws) {
-            if (clip)
-                bgfx::setScissor(static_cast<uint16_t>(clip->x), static_cast<uint16_t>(clip->y),
-                                 static_cast<uint16_t>(clip->width),
-                                 static_cast<uint16_t>(clip->height));
-            else
-                bgfx::setScissor(UINT16_MAX);
-            bgfx::setTransform(transform.data());
-            draw.bindings.bind();
-            bgfx::setVertexBuffer(0, &draw.vertices, draw.first_quad * 4, draw.quads * 4);
-            bgfx::setIndexBuffer(&draw.indices, draw.first_quad * 6, draw.quads * 6);
-            bgfx::setState(state);
-            bgfx::submit(view, draw.program);
-        }
-    }};
+    const bgfx::UniformHandle output_pipeline_uniform = m_output_pipeline_uniform;
+    const float output_pipeline[4]{stage && stage->linear_hdr ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f};
+    return PreparedStageTextDraw{
+        [draws = std::move(draws), transform, state, default_clip, output_pipeline_uniform,
+         output_pipeline](std::uint16_t view, std::optional<RasterScissor> clip) {
+            if (!clip)
+                clip = default_clip;
+            for (const auto& draw : draws) {
+                if (clip)
+                    bgfx::setScissor(static_cast<uint16_t>(clip->x), static_cast<uint16_t>(clip->y),
+                                     static_cast<uint16_t>(clip->width),
+                                     static_cast<uint16_t>(clip->height));
+                else
+                    bgfx::setScissor(UINT16_MAX);
+                bgfx::setTransform(transform.data());
+                draw.bindings.bind();
+                if (bgfx::isValid(output_pipeline_uniform))
+                    bgfx::setUniform(output_pipeline_uniform, output_pipeline);
+                bgfx::setVertexBuffer(0, &draw.vertices, draw.first_quad * 4, draw.quads * 4);
+                bgfx::setIndexBuffer(&draw.indices, draw.first_quad * 6, draw.quads * 6);
+                bgfx::setState(state);
+                bgfx::submit(view, draw.program);
+            }
+        }};
 }
 
 } // namespace

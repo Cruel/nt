@@ -107,9 +107,15 @@ Stage Controllers follow [ADR 0010](../adr/0010-stage-controllers-and-activities
 ## Tone mapping
 
 Standalone and inline Stages default to `none` in Canvas2D and `aces` in World3D.
-SDR Canvas2D accepts an explicit `none`. World3D accepts `aces`, `reinhard` and `none`.
+Each Stage output selects `colorPipeline: sdr` (default) or `hdr` independently on both viewport
+and Render Surface targets. SDR-only Canvas2D accepts only `none`; Canvas2D with at least one HDR
+output accepts `none`, `aces` and `reinhard`, applied only to its HDR outputs while SDR siblings
+remain unchanged. World3D accepts `aces`, `reinhard` and `none`.
 Source and compiled Stage fields may stay sparse. The Inspector’s reset removes the field and shows
-the effective default. Save Contracts omit each space’s default, preserving existing hashes.
+the effective default. Save Contracts omit each space’s default and strip `colorPipeline: sdr`,
+hashing `hdr` and non-default curves while preserving existing hashes. Pure Canvas HDR requires no
+`compiledFeatures` entry or `spatial-3d`. Reachable custom `engine-2d` or `engine-3d` fragments on
+an HDR output must certify `shaderOutput: sdr-and-linear-hdr` (`spatial.hdr_incompatible_material`).
 
 ## Lights
 

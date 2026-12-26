@@ -3175,12 +3175,21 @@ std::optional<StageNodeAddress> node_address(Decoder& decoder, const Json& value
 
 std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std::string& path)
 {
-    if (!decoder.object(value, path, {"camera", "target", "postprocess"}))
+    if (!decoder.object(value, path, {"camera", "target", "colorPipeline", "postprocess"}))
         return std::nullopt;
     const auto* camera_value = decoder.member(value, "camera", path);
     const auto* target_value = decoder.member(value, "target", path);
     if (!camera_value || !target_value)
         return std::nullopt;
+    ColorPipeline pipeline = ColorPipeline::Sdr;
+    if (const auto* pipeline_value = field(value, "colorPipeline")) {
+        auto decoded = decoder.enumeration<ColorPipeline>(
+            *pipeline_value, pointer_child(path, "colorPipeline"),
+            {{"sdr", ColorPipeline::Sdr}, {"hdr", ColorPipeline::Hdr}});
+        if (!decoded)
+            return std::nullopt;
+        pipeline = *decoded;
+    }
     auto address = node_address(decoder, *camera_value, pointer_child(path, "camera"));
     if (!address)
         return std::nullopt;
@@ -3221,7 +3230,7 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
             viewport.bounds = rectangle(decoder, *bounds, pointer_child(tp, "bounds"));
         viewport.admits_input = boolean_field(decoder, *target_value, tp, "admitsInput", true);
         viewport.visible = boolean_field(decoder, *target_value, tp, "visible", true);
-        return StageOutput{std::move(*address), viewport, std::move(postprocess)};
+        return StageOutput{std::move(*address), viewport, std::move(postprocess), pipeline};
     }
     if (kind == "surface") {
         if (!decoder.object(*target_value, tp,
@@ -3260,7 +3269,8 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
                                                         return node_address(decoder, item, p);
                                                     }))
                 result.exclude = std::move(*nodes);
-        return StageOutput{std::move(*address), std::move(result), std::move(postprocess)};
+        return StageOutput{std::move(*address), std::move(result), std::move(postprocess),
+                           pipeline};
     }
     decoder.error(k_code_variant, "Unknown Stage output target.", tp);
     return std::nullopt;
@@ -3570,6 +3580,7 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                             *space,
                             nodes(decoder, *node_values, pointer_child(path, "nodes"), 0, count),
                             {}};
+                std::optional<std::string> tone_path;
                 if (const auto* tone = field(value, "toneMapping")) {
                     const auto p = pointer_child(path, "toneMapping");
                     if (auto curve =
@@ -3577,10 +3588,8 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                                                              {{"aces", ToneMapping::Aces},
                                                               {"reinhard", ToneMapping::Reinhard},
                                                               {"none", ToneMapping::None}})) {
-                        if (*space == StageSpace::Canvas2D && *curve != ToneMapping::None)
-                            decoder.error(k_code_variant,
-                                          "Canvas2D requires tone mapping to be none.", p);
                         stage.tone_mapping = *curve;
+                        tone_path = p;
                     }
                 }
                 if (const auto* wind = field(value, "springWind")) {
@@ -3668,6 +3677,12 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                         decoder.error(k_code_variant, "Multiple Cameras require explicit outputs.",
                                       path);
                 }
+                if (tone_path && *space == StageSpace::Canvas2D &&
+                    stage.tone_mapping != ToneMapping::None && !stage_has_hdr_output(stage.outputs))
+                    decoder.error(
+                        k_code_variant,
+                        "Canvas2D requires tone mapping to be none unless an output uses HDR.",
+                        *tone_path);
                 return stage;
             });
         if (stages)

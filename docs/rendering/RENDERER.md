@@ -186,7 +186,17 @@ always use `normal`.
 - A `RenderSurface` is a lease with a generation number. The pool holds 32. A released surface cannot be
   used by accident, because its generation no longer matches.
 - Surfaces are RGBA8 with premultiplied alpha (4 B/px); HDR scratch and private intermediates use
-  linear RGBA16F (8 B/px, single-sampled). World cameras add depth.
+  linear RGBA16F (8 B/px, single-sampled). World cameras add depth; ordinary Canvas HDR outputs
+  allocate no depth buffer.
+- Canvas outputs with `colorPipeline: hdr` draw into private single-sample linear RGBA16F scratch
+  using per-draw `u_outputPipeline`, decode straight sRGB once, then resolve with `hdr_resolve`
+  (Stage curve + sRGB encode + transparent premultiplied resolve) into the public premultiplied
+  RGBA8 surface. SDR Canvas outputs stay on the existing path with no float targets or extra passes.
+- `RenderHost::probe_hdr_capability()` checks native RGBA16F 2D sampling, framebuffer support,
+  texture validity with linear clamp flags and attachment/size limits without requiring MRT,
+  indexed blending, float32 blending or HDR MSAA. Unsupported devices fall back to SDR with a
+  deduplicated `stage.hdr_fallback` warning and visible requested/effective diagnostics, while still
+  rejecting incompatible reachable custom fragments (`stage.hdr_incompatible_material`).
 - A surface must be produced in an earlier view than the one that samples it. Feedback, undeclared and
   out-of-order reads are errors. Stage Output postprocess chains reserve one view per pass and
   alternate between up to two private RGBA8 targets before the single output promotion. Empty chains
