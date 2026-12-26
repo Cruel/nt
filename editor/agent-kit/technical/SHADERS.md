@@ -30,10 +30,12 @@ policies.
 - **World3D (`engine-3d`) ceilings:** Stay within WebGL 2 / GLES 3.0 floors across `glsl-330`,
   `essl-300`, and `metal`: **7 vertex attributes** (`a_position`, `a_normal`, `a_tangent`,
   `a_texcoord0`, `a_color0`, `a_indices`, `a_weight`) and **16 sampler stages (`0..15`)** — stages
-  `0..10` material/MToon textures, `11` the renderer-owned Visual Mask (`s_visualMask`), `12..14` shadow maps (`s_shadowMap0..2`), and `15` GPU skinning
-  matrices (`s_skinMatrices`). Use `highp` float for world positions, light vectors, shadow depth,
-  and PBR specular math; avoid dynamic sampler-array indexing. Custom vertex-stage shaders cannot
-  act as shadow casters.
+  `0..10` material/MToon textures, `11` the renderer-owned Visual Mask (`s_visualMask`), `12..14`
+  shadow maps (`s_shadowMap0..2`), and `15` mutually exclusively GPU skinning matrices
+  (`s_skinMatrices`) or deformation weights (`s_deformWeights`). On `engine-2d`, stages `13..15`
+  are reserved for `s_videoAlpha`, `s_visualMask`, and `s_deformWeights`. Use `highp` float for
+  world positions, light vectors, shadow depth, and PBR specular math; avoid dynamic sampler-array
+  indexing. Custom vertex-stage shaders cannot act as shadow casters or deformed drawables.
 - **ActiveText (`active-text`) per-glyph rules:** Text draws run per-glyph against the hybrid
   coverage/SDF atlas (`s_textAtlas`, stage `0`) with renderer-owned `u_textStyleOutline`,
   `u_textStyleShadow`, `u_textStyleGlow`, and `u_textStyleParams`. `[fx=material-id ...]` spans

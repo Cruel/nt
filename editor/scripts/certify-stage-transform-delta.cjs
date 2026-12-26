@@ -26,6 +26,7 @@ const fixtureGParity = process.argv.includes('--fixture-g-parity');
 const modelReferenceParity = process.argv.includes('--model-reference-parity');
 const animatedModelReferenceParity = process.argv.includes('--animated-model-reference-parity');
 const lightingReferenceParity = process.argv.includes('--lighting-reference-parity');
+const compositingReferenceParity = process.argv.includes('--compositing-reference-parity');
 if (fixtureRoot || outlineMode)
   protocol.registerSchemesAsPrivileged([
     {
@@ -467,7 +468,8 @@ async function main() {
     fixtureGParity ||
     modelReferenceParity ||
     animatedModelReferenceParity ||
-    lightingReferenceParity;
+    lightingReferenceParity ||
+    compositingReferenceParity;
   const win = new BrowserWindow({
     width: parityResolution ? 1280 : 960,
     height: parityResolution ? 720 : 540,
@@ -1485,31 +1487,44 @@ async function main() {
       fixtureGParity ||
       modelReferenceParity ||
       animatedModelReferenceParity ||
-      lightingReferenceParity
+      lightingReferenceParity ||
+      compositingReferenceParity
     ) {
       const gallery = document.recordId === 'gallery';
-      const times = lightingReferenceParity
-        ? ['toon', 'six-axis'].includes(document.recordId)
-          ? [0, 500, 1500, 500, 0]
-          : [0, 0]
-        : animatedModelReferenceParity
-          ? [500, 1200, 500]
-          : modelReferenceParity
-            ? document.recordId === 'static-multimaterial'
-              ? [0, 0]
-              : [500, 1200, 500]
-            : gallery || fixtureGParity
-              ? [0, 1000, 500, 1000, 500]
-              : [1000, 0, 1000];
-      const fixtureName = lightingReferenceParity
-        ? 'Lighting Reference'
-        : animatedModelReferenceParity
-          ? 'Animated Model Reference'
-          : modelReferenceParity
-            ? 'Model Reference'
-            : fixtureGParity
-              ? 'G'
-              : 'D';
+      const times = compositingReferenceParity
+        ? document.kind === 'room-preview'
+          ? [0]
+          : document.recordId === 'character-rig'
+            ? [0, 500, 1000, 1500, 500, 0]
+            : document.recordId === 'window-environment'
+              ? [0, 1000, 0]
+              : document.recordId === 'world-fabric-foliage'
+                ? [0, 500, 0]
+                : [0, 0]
+        : lightingReferenceParity
+          ? ['toon', 'six-axis'].includes(document.recordId)
+            ? [0, 500, 1500, 500, 0]
+            : [0, 0]
+          : animatedModelReferenceParity
+            ? [500, 1200, 500]
+            : modelReferenceParity
+              ? document.recordId === 'static-multimaterial'
+                ? [0, 0]
+                : [500, 1200, 500]
+              : gallery || fixtureGParity
+                ? [0, 1000, 500, 1000, 500]
+                : [1000, 0, 1000];
+      const fixtureName = compositingReferenceParity
+        ? 'Compositing & Deformation Reference'
+        : lightingReferenceParity
+          ? 'Lighting Reference'
+          : animatedModelReferenceParity
+            ? 'Animated Model Reference'
+            : modelReferenceParity
+              ? 'Model Reference'
+              : fixtureGParity
+                ? 'G'
+                : 'D';
       const samples = new Map();
       const generation = sequence;
       const foreground = (bitmap, full = false) => {
@@ -1527,7 +1542,11 @@ async function main() {
               gallery
                 ? Math.min(r, g, b) > 180
                 : Math.max(r, g, b) >
-                  (lightingReferenceParity ? 40 : animatedModelReferenceParity ? 80 : 180)
+                  (lightingReferenceParity || compositingReferenceParity
+                    ? 40
+                    : animatedModelReferenceParity
+                      ? 80
+                      : 180)
             )
               ++count;
           }
@@ -1536,12 +1555,14 @@ async function main() {
       };
       let fullCount = 0;
       for (const [index, time] of times.entries()) {
-        await send({
-          type: 'set-focused-preview-sample-time',
-          generation,
-          requestSeq: index + 1,
-          sampleTimeMs: time,
-        });
+        if (!(compositingReferenceParity && document.kind === 'room-preview')) {
+          await send({
+            type: 'set-focused-preview-sample-time',
+            generation,
+            requestSeq: index + 1,
+            sampleTimeMs: time,
+          });
+        }
         let previous = null;
         let stable = 0;
         let bitmap;
@@ -1566,7 +1587,10 @@ async function main() {
                   ? count > 100
                   : count > 100 && count < fullCount
               : count > 100;
-          if (attempt >= 5 && stable >= 3 && ready) break;
+          // Live room-preview may animate continuously (e.g., rain/blur), so accept once rendered.
+          const roomReady =
+            compositingReferenceParity && document.kind === 'room-preview' && attempt >= 8 && ready;
+          if ((attempt >= 5 && stable >= 3 && ready) || roomReady) break;
           if (attempt === 239)
             throw new Error(
               `Fixture ${fixtureName} ${document.recordId}: unstable ${time} ms sample (${count})`,
@@ -1582,6 +1606,111 @@ async function main() {
           samples.set(time, bitmap);
           fs.writeFileSync(path.join(fixtureRoot, `wasm-${time}.bgra`), bitmap);
         }
+      }
+      const inspectionPlanPath = path.join(fixtureRoot, 'inspection-plan.json');
+      if (compositingReferenceParity && fs.existsSync(inspectionPlanPath)) {
+        const plan = JSON.parse(fs.readFileSync(inspectionPlanPath, 'utf8'));
+        const space = document.data?.stages?.[0]?.space ?? 'canvas-2d';
+        const captureStable = async () => {
+          let prev = null;
+          let stableCount = 0;
+          let bmp = null;
+          for (let attempt = 0; attempt < 120; ++attempt) {
+            await new Promise((resolve) => setTimeout(resolve, 25));
+            bmp = (await win.webContents.capturePage()).toBitmap();
+            stableCount = prev?.equals(bmp) ? stableCount + 1 : 0;
+            prev = bmp;
+            if (attempt >= 4 && stableCount >= 3) break;
+          }
+          return bmp;
+        };
+        const countChangedPixels = (a, b) => {
+          let changed = 0;
+          for (let i = 0; i < a.length; i += 4) {
+            if (
+              Math.abs(a[i] - b[i]) > 3 ||
+              Math.abs(a[i + 1] - b[i + 1]) > 3 ||
+              Math.abs(a[i + 2] - b[i + 2]) > 3
+            ) {
+              ++changed;
+            }
+          }
+          return changed;
+        };
+        // Native #922 viewport inspection applies while Stage Edit mode is active.
+        await send({
+          type: 'set-stage-viewport-edit',
+          configuration: {
+            configurationId: `inspect-cert-${document.recordId}`,
+            routeId: `inspect-cert-${document.recordId}`,
+            projectInstanceId: document.projectInstanceId,
+            recordId: document.recordId,
+            revision: document.revision,
+            space,
+            nodePath: plan[0]?.selectionPath ?? [],
+            selectionPath: plan[0]?.selectionPath ?? [],
+            tool: 'select',
+            axis: 'free',
+            hostInput: false,
+            showGrid: false,
+          },
+        });
+        const editBaseBitmap = await captureStable();
+        const results = [];
+        let inspectSeq = 0;
+        for (const step of plan) {
+          const msgStart = await evaluate('window.messages.length');
+          const req = await send({
+            type: 'set-stage-viewport-inspection',
+            inspection: {
+              projectInstanceId: document.projectInstanceId,
+              recordId: document.recordId,
+              revision: document.revision,
+              requestSeq: ++inspectSeq,
+              selectionPath: step.selectionPath,
+              mode: step.mode ?? 'final',
+              weightChannel: step.weightChannel ?? 'all',
+              showNeutralGrid: Boolean(step.showNeutralGrid),
+              showDisplacedGrid: Boolean(step.showDisplacedGrid),
+              showConservativeBounds: Boolean(step.showConservativeBounds),
+              showRenderSurfacePreview: Boolean(step.showRenderSurfacePreview),
+            },
+          });
+          const reply = await wait(
+            (m, idx) =>
+              idx >= msgStart &&
+              m.type === 'stage-viewport-inspection' &&
+              m.requestId === req.requestId,
+            `Inspection reply ${step.label}`,
+          );
+          const bmp = await captureStable();
+          results.push({
+            label: step.label,
+            changedPixelsVsBase: editBaseBitmap ? countChangedPixels(editBaseBitmap, bmp) : null,
+            snapshot: reply.snapshot,
+          });
+        }
+        await send({ type: 'set-stage-viewport-inspection', inspection: null });
+        const restoredEdit = await captureStable();
+        const restoredEditDiff = editBaseBitmap
+          ? countChangedPixels(editBaseBitmap, restoredEdit)
+          : 0;
+        await send({ type: 'set-stage-viewport-edit', configuration: null });
+        const restoredPreview = await captureStable();
+        const baseBitmap = samples.get(0);
+        const restoredDiff = baseBitmap ? countChangedPixels(baseBitmap, restoredPreview) : 0;
+        fs.writeFileSync(
+          path.join(fixtureRoot, 'wasm-inspection.json'),
+          JSON.stringify(
+            {
+              results,
+              restoredEditDiffPixelsVsBase: restoredEditDiff,
+              restoredDiffPixelsVsBase: restoredDiff,
+            },
+            null,
+            2,
+          ),
+        );
       }
       const gpu = await app.getGPUInfo('complete');
       fs.writeFileSync(

@@ -112,7 +112,23 @@ Verify deterministic assets:
 python3 tests/projects/compositing-deformation-reference/generate-assets.py --check
 ```
 
-For #924 integrated V2 verification, run the same fixed `REGIONS` and `semantic_checks`
-against WebGL2/WASM preview captures (`essl-300`), the Debug player package export for
-`character-rig`, `window-environment`, `window-environment-b`, and `world-fabric-foliage`,
-and the #922 viewport inspection overlays over `tests/projects/compositing-deformation-reference/`.
+Run native vs. Editor WebGL2/WASM parity, `#922` viewport inspection, and maximum-grid
+(`254×254`, `255×254`, `255×255` rejection) certification under Xvfb:
+
+```sh
+xvfb-run -a python3 tests/native_cli/spatial_compositing_deformation_reference_wasm.py \
+  --cli build/cli/linux/noveltea \
+  --preparation build/linux-debug/tools/editor_tool/noveltea-focused-preparation-certify \
+  --web build/web-editor-preview/apps/editor_preview \
+  --output build/reports/comp-deform-wasm
+```
+
+Run live Debug player six-axis playback (motion, pause clocks, undeformed picking,
+Room A→B source change, passive Save/Load/Rollback, Replay, and multi-camera pointer ripple):
+
+```sh
+xvfb-run -a python3 tests/native_cli/spatial_compositing_deformation_reference_player.py \
+  --cli build/cli/linux/noveltea \
+  --player build/linux-debug/apps/player/noveltea-player \
+  --output build/reports/comp-deform-player
+```

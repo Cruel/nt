@@ -1,8 +1,8 @@
 # Visual Compositing and Grid Deformation
 
-**[Specification #905](https://github.com/Cruel/nt/issues/905) published.** Implementation tickets #906–#923 feed [V2 certification #924](https://github.com/Cruel/nt/issues/924).
+**[Specification #905](https://github.com/Cruel/nt/issues/905) delivered (#906–#923) and certified in [V2 #924](https://github.com/Cruel/nt/issues/924).**
 
-Design handoff for [Spec 1 of the presentation roadmap](PRESENTATION_ROADMAP.md#1-visual-compositing--grid-deformation). The decisions below describe planned work. See [ADR 0023](../../adr/0023-stage-node-compositing-and-grid-deformation.md) for rationale and the [rendering overview](../OVERVIEW.md) for current behavior. The roadmap's platform, feature gating, schema cutover and verification rules apply throughout.
+Design record for [Spec 1 of the presentation roadmap](PRESENTATION_ROADMAP.md#1-visual-compositing--grid-deformation). See [ADR 0023](../../adr/0023-stage-node-compositing-and-grid-deformation.md) for rationale, the [rendering overview](../OVERVIEW.md) and [renderer reference](../RENDERER.md) for current implementation details, and [`tests/projects/compositing-deformation-reference/README.md`](../../../tests/projects/compositing-deformation-reference/README.md) for the permanent reference Project. The independent viewport drag-handle follow-up remains tracked in [#925](https://github.com/Cruel/nt/issues/925).
 
 ## Authoring boundaries
 
@@ -110,5 +110,3 @@ V1 covers focused contract, math, lifecycle and failure invariants per slice. Th
 Use #911 and #916 for focused compositing and shader checkpoints. #923 supplies content independently of #922. #924 owns their joint inspection checks and compares the [matched-host 2D baseline](../../build/SPATIAL_QUALIFICATION.md) and [Lighting Reference](../../../tests/projects/lighting-reference/README.md) parity criteria.
 
 Use ≥99.5% matching pixels per fixed region within 3/255 per channel alongside independent semantic checks. Retain provisional median trial p50 and p95 regression limits of 5% and 10% on matched hosts. Keep software and hardware evidence separate. Post the V2 results on [#924](https://github.com/Cruel/nt/issues/924).
-
-<!-- not-in-repo: tests/projects/compositing-deformation-reference -->

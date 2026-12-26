@@ -241,7 +241,7 @@
       ]
     },
     "guides/spatial-and-3d.md": {
-      "reviewed": "2026-12-21",
+      "reviewed": "2026-12-26",
       "strategy": "Invariant-first guide for Rooms, Stages, Stage Node attachment exclusivity, World3D lighting/shadows, Materials, prepared Models, skinning/morphs/layers, and VRM 1.0/VRMA 1.0/MToon/SpringBones/IK.",
       "sources": [
         {
@@ -290,7 +290,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-spatial.ts",
-          "sha256": "6b1b16ffa7e4dbff70bd52b8a27df92ede61e13d47701f33b321feb2a504db57"
+          "sha256": "5202ce047c651eeae56b2c9364d4678ed33c9f3cd54db82ffe6f9abe0e298a22"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.models",
@@ -322,11 +322,11 @@
         },
         {
           "input": "engine/contracts/materials.json#roles[id=engine-3d]",
-          "sha256": "017710975fc2404f424e7df4ed114d57a8b88653ae53d5f4c1269d44b3e01a7e"
+          "sha256": "bd9911ca05323bba76ec6516ad877b420f8bf4103aa7b54fb2604e5d3de23d59"
         },
         {
           "input": "engine/contracts/stage-node-attachments.json",
-          "sha256": "dfc404f401f09966aacec236f3eb742bfab3eb8924679b047a920457d7cfc067"
+          "sha256": "920b9430747589ff4c5ecc7ae90ee21a49b358218fc91d0e1119e0ee51714146"
         }
       ]
     },
@@ -358,7 +358,7 @@
       ]
     },
     "guides/story-and-vn.md": {
-      "reviewed": "2026-12-24",
+      "reviewed": "2026-12-26",
       "strategy": "Invariant-first guide for Characters, Dialogues, retained Dialogue Windows, Scenes, Player Profiles, Rollback/Rollforward, VN playback loop, voiceLocale, and Input Actions.",
       "sources": [
         {
@@ -388,7 +388,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-scenes.ts",
-          "sha256": "c546fb44b7c8179ee2a002365387957f24b3d6b17e07b6b036c19e06f7ecee78"
+          "sha256": "63d08c8404324017298586e16a7450c16e4eeb179f3b7c36f16715e175bab804"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.profile",
@@ -788,7 +788,7 @@
       ]
     },
     "technical/SHADERS.md": {
-      "reviewed": "2026-12-21",
+      "reviewed": "2026-12-26",
       "strategy": "Thin shader-authoring invariants (premultiplied alpha, #include, World3D sampler/attribute ceilings, ActiveText per-glyph rules) linking to generated reference/materials.md.",
       "sources": [
         {
@@ -802,24 +802,24 @@
       "watches": [
         {
           "input": "editor/src/shared/project-schema/authoring-shaders.ts",
-          "sha256": "a39b1c8f2a4cd4dc676022d4c95954ba46f956e7ed94fab603863b5db7267396"
+          "sha256": "d257ed3add793d1af21478aa025c3a24dd79f2060193086a9ddd44c8c32b154b"
         },
         {
           "input": "engine/contracts/materials.json#roles[id=active-text]",
-          "sha256": "33093045d0a8cb5988629ef2556d94c54547ff3ea2f99560c4b831f80bb346c5"
+          "sha256": "e1acd7fc06979cdb47ce00bcd4ffc1f5b90171a4f4eac62acf8c9e82fc71ea7e"
         },
         {
           "input": "engine/contracts/materials.json#roles[id=engine-3d]",
-          "sha256": "017710975fc2404f424e7df4ed114d57a8b88653ae53d5f4c1269d44b3e01a7e"
+          "sha256": "bd9911ca05323bba76ec6516ad877b420f8bf4103aa7b54fb2604e5d3de23d59"
         },
         {
           "input": "engine/contracts/materials.json#roles[id=postprocess]",
-          "sha256": "bef064f65aace950e22bfa77f25752d89903698170449f8c36524a6107bef46e"
+          "sha256": "22b28cfd634b2d30f08a434ee454fe425b9c2eeb7d12ffe870bd7379f4c2efa1"
         }
       ]
     },
     "technical/STAGE_CONTROLLERS.md": {
-      "reviewed": "2026-12-21",
+      "reviewed": "2026-12-26",
       "strategy": "Document Stage Controller and modal Stage Activity behavioral rules (isolation, Ambient vs. Activity authority, atomic batch rollback, save/rollback teardown, resource allowlists, input routing) while delegating exact API shapes and budgets to engine/contracts/stage-controller-api.json.",
       "sources": [
         {
@@ -837,7 +837,7 @@
         },
         {
           "input": "engine/contracts/stage-controller-api.json",
-          "sha256": "c536a2073c5e9dd5d58a77f7289695ec7a0cc0770e5730ebb12992a43a322285"
+          "sha256": "de5be220e080ca685b04747a7514de992d6ec522b3423a96e4f5f754f8096a72"
         }
       ]
     },

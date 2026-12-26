@@ -17,7 +17,7 @@ NovelTea grants one of two capability profiles per callback:
 - **`StageControllerAmbient`** (ordinary mounted controllers): grants gameplay queries and buffers gameplay mutations into one callback-local atomic batch. Durable `commit_*` handle methods are admitted on writable authored nodes. `ctx:finish` and `ctx:cancel` are denied.
 - **`StageControllerActivity`** (modal Stage Activities, secondary/background controllers while an Activity is open, preview Controllers, and Replay): grants read-only gameplay queries only. Gameplay mutations and durable `commit_*` methods are denied. Only the primary controller of the mounted modal Activity (or focused-preview Activity) may call `ctx:finish(outcome, payload)` or `ctx:cancel()`.
 
-In both authorities, disposable presentation overrides (transform, visibility, opacity, text, camera, material parameter, light, model clip/morph/wind, cursor, transient children, and `play_sfx`) do not enter the gameplay batch or write `SessionState`.
+In both authorities, disposable presentation overrides (transform, visibility, opacity, text, camera, material parameter, light, Compositing/Deformation parameters via `node:set_parameters` / `node:parameter`, model clip/morph/wind, cursor, transient children, and `play_sfx`) do not enter the gameplay batch or write `SessionState`. Durable `node:commit_parameters` follows `StageControllerAmbient` batch rules and is rejected in preview, under Activity authority, on transient nodes, and on Composition-expanded nodes.
 
 ## Atomic batch rollback and trailing transitions
 

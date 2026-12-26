@@ -112,10 +112,12 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
     across cameras, live feeds, shadows and outlines.
   - `tilt: 90` moves toward the front instead of within the plane, so use it in World3D only.
 - Blur radius, mask `offset|scale|rotation|cutoff|feather` and every deformation number can change at run time.
-  Name them by path, such as `compositing.blurRadius`, `compositing.mask.cutoff` or
-  `deformation.sway.amplitude` or `deformation.weightedTransform.r.rotation`: as a Composition binding target, in a Motion Track
-  (`property: stageParameter, parameter: <path>`, or `type: oscillate, kind: parameter`), in a
-  `set-stage-parameters` Scene step, or with `noveltea.stages.set_parameters(stage, node, patch)`. The
+  Name them by path, such as `compositing.blurRadius`, `compositing.mask.cutoff`,
+  `deformation.sway.amplitude`, or `deformation.weightedTransform.r.rotation`: as a Composition binding target, in a Motion Track
+  (`property: stageParameter, parameter: <path>`, or `type: oscillate, kind: parameter`), in a Reactive Driver
+  (`target: stageParameter, parameter: <path>`), in a `set-stage-parameters` Scene step, with
+  `noveltea.stages.set_parameters(stage, node, patch)`, or in a Stage Controller (`node:parameter(path)`,
+  disposable `node:set_parameters(patch)`, and durable Ambient `node:commit_parameters(patch)`). The
   Node must already have the mask, deformation kind, slot or `flatten`. An animated blur counts toward the four blurred
   groups even at radius 0.
 
@@ -157,7 +159,8 @@ directional first, authored tree order)` and demotes excess casters rather than 
 - Models are prepared on the host (`noveltea asset inspect <id>`, `noveltea stage import-gltf`)
   with verified Ozz clip fidelity and unified 7-attribute geometry (`Model Asset` under `assets`).
 - GPU skinning supports up to **256 joints/skin**, **64 skins/asset**, and **4 influences/vertex**
-  via vertex texture `s_skinMatrices` (sampler stage `15`). Sparse CPU morphing supports up to **64
+  via vertex texture `s_skinMatrices` (sampler stage `15`, mutually exclusive with `s_deformWeights`
+  on deformed World planes). Sparse CPU morphing supports up to **64
   morph targets/mesh** (`morph` bindings fan out across matching mesh nodes by target name or
   revision-pinned `(mesh/node, ordinal)`).
 - `nodeVisibility` hides meshes on a node subtree while preserving joint matrix evaluation.

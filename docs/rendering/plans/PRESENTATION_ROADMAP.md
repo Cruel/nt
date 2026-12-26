@@ -1,7 +1,7 @@
 # Presentation, Visual Effects & Spatial Media Roadmap
 
 **Status:** Active — succeeds the archived [Spatial Presentation Roadmap](../../archive/plans/SPATIAL_PRESENTATION_ROADMAP.md), whose completed delivery track (Phases 1–5C and 3DA–3DD) established the unified `Stage`/`Stage Node` runtime, `MotionTrack`, `ReactiveDriver`, `Composition` contracts, SDF `TextEngine`, Room–Stage continuity, Lua `Stage Controller` / `Stage Activity`, VN player loop, `miniaudio` DSP/speech reactivity, canonical sparse YAML, and glTF/PBR/skinning/morph/VRM 1.0 support.
-**Last updated:** 2026-12-25
+**Last updated:** 2026-12-26
 **Target rendering baseline:** `bgfx` across `glsl-330` (Desktop), `essl-300` (WebGL2 & Android), and `metal` (macOS/iOS). WebGPU (`renderer_webgpu.cpp` / `emdawnwebgpu`) is tracked separately in the backlog so web compatibility stays intact while preserving a clean upgrade seam for compute-backed effects later.
 
 ---
@@ -78,7 +78,7 @@ flowchart LR
 
 | Spec | Dependencies | Readiness | Core Focus |
 |---|---|---|---|
-| **[1. Visual Compositing & Grid Deformation](COMPOSITING_AND_GRID_DEFORMATION.md)** | None | **[Spec #905 published](https://github.com/Cruel/nt/issues/905)** | Registered Compositing and Deformation attachments, explicit Canvas isolation, live Stage Outputs, shared grids, typed numeric control, native inspection overlays and a dedicated reference Project. |
+| **[1. Visual Compositing & Grid Deformation](COMPOSITING_AND_GRID_DEFORMATION.md)** | None | **Delivered (#906–#923); [V2 #924](https://github.com/Cruel/nt/issues/924)** | Registered Compositing and Deformation attachments, explicit Canvas isolation, live Stage Outputs, shared grids, typed numeric control, native inspection overlays and a dedicated reference Project. |
 | **2. Internal HDR Color Pipeline & Stage-Output Postprocess** | Coordinate shared contracts with Spec 1 | **[Spec #957 published](https://github.com/Cruel/nt/issues/957)** | Per-output Canvas and World HDR, Compositing emission, visible-brightness bloom, one SDR resolve, ordered Stage Output Postprocess Chains and strict SDR parity. |
 | **3. Stateful GPU Runtime (Field Simulations, Particles, Curves & Impulses)** | Soft dependency on **Spec 1** (`BlendMode`, linear masks) & **Spec 2** (`RenderHost` float target capabilities) | Grill once Specs 1 & 2 `RenderHost` contracts settle | **Wave 1:** Multi-substep ping-pong MRT float pool, data-output Material contract, occurrence-scoped `Simulation Surface`s, pointer-UV & spatial impulse queue, `ReactiveSpring` impulses. **Wave 2:** `particle-process` role, `Particle Emitter`, particle-compatible draw contract, standard configurable preset, inline 1D LUT curve/gradient Material params, stateful Material previewer. |
 | **4. Parameter Coordination, Unified Binding & Integrated Reference Witness** | After **Specs 1–3** land their attachments | Queue as final integration spec *(numeric `Composition` input tracks can split earlier if desired)* | Motion Track channels for numeric `Composition` inputs & new attachment params, unified Editor binding control with full Authoritative/Finite/Controller/Disposable precedence, and the capstone **integrated illustrated-environment reference project** (V2 witness + reusable diorama `Composition`s). |
@@ -92,7 +92,7 @@ flowchart LR
 
 ### 1. Visual Compositing & Grid Deformation
 
-[Parent specification #905](https://github.com/Cruel/nt/issues/905) owns delivery and acceptance. The [design handoff](COMPOSITING_AND_GRID_DEFORMATION.md) records the agreed behavior, budgets, state boundaries and acceptance witnesses. [ADR 0023](../../adr/0023-stage-node-compositing-and-grid-deformation.md) explains attachment ownership, destination-preserving Multiply and the shared sampler allocation. Implementation is pending.
+[Parent specification #905](https://github.com/Cruel/nt/issues/905) owns delivery and acceptance. Implementation slices [#906](https://github.com/Cruel/nt/issues/906)–[#923](https://github.com/Cruel/nt/issues/923) are delivered on `master`, and integrated V2 certification evidence is recorded on [#924](https://github.com/Cruel/nt/issues/924). The [design record](COMPOSITING_AND_GRID_DEFORMATION.md) summarizes the delivered behavior, budgets, state boundaries and acceptance witnesses; [ADR 0023](../../adr/0023-stage-node-compositing-and-grid-deformation.md) explains attachment ownership, destination-preserving Multiply and the shared sampler allocation.
 
 - **Compositing** — one registered singleton on eligible Stage Nodes. Normal, Add, Multiply and Screen use fixed-function blending. Direct Visual Masks and Color Matrix require no extra target. Canvas subtree effects use explicit flattening, bounded Gaussian blur and child clipping. Image slots declare color and alpha interpretation separately from physical texture residency.
 - **Deformation** — one registered singleton independent of Material selection. A shared grid supports Canvas Visuals, flattened results and World plane Meshes. Seven stateless behaviors share weight sampling and displaced position evaluation across eligible passes. Preserve undeformed gameplay picking and conservative visual bounds.
@@ -314,4 +314,4 @@ Tracked here so nothing from the archived roadmap or adjacent discussions is los
 - **Built-in system Layout visual shell redesign** (tracked in `docs/archive/reports/BUILT_IN_LAYOUT_AUDIT.md`).
 - **Tracked engineering follow-ups:** `#817` (compiler parity discrepancy), `#839` (procedural test consolidation), `#840` (60 FPS VRM spring headroom).
 
-<!-- not-in-repo: tests/projects/compositing-deformation-reference renderer_webgpu.cpp -->
+<!-- not-in-repo: renderer_webgpu.cpp -->
