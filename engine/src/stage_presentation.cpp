@@ -806,6 +806,28 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     const bool snap_springs = metadata && metadata->snap_audio_filters &&
                               (!admitted_metadata || !admitted_metadata->snap_audio_filters);
     const Rect full_viewport{0, 0, viewport.width, viewport.height};
+    for (const auto& output : candidate->snapshot->outputs) {
+        if (output.postprocess.empty() || candidate->output_clocks.contains(output.stage))
+            continue;
+        auto& clock = candidate->output_clocks[output.stage];
+        if (!previous || snap_springs)
+            continue;
+        const auto old = previous->output_clocks.find(output.stage);
+        const auto old_stage =
+            std::ranges::find(previous->snapshot->stages, output.stage, &core::MountedStage::key);
+        const auto stage =
+            std::ranges::find(candidate->snapshot->stages, output.stage, &core::MountedStage::key);
+        if (old == previous->output_clocks.end() || old_stage == previous->snapshot->stages.end() ||
+            stage == candidate->snapshot->stages.end())
+            continue;
+        // A remount reuses the key but never an occurrence.
+        if (std::ranges::any_of(stage->nodes, [&](const auto& node) {
+                return std::ranges::find(old_stage->nodes, node.occurrence,
+                                         &core::MountedStageNode::occurrence) !=
+                       old_stage->nodes.end();
+            }))
+            clock = old->second;
+    }
     // A structural transient edit must not reset the admitted pose of retained
     // occurrences while rebuilding the render and picking data.
     std::map<core::StageOccurrenceId, core::StageControllerSample> retained_controllers;
@@ -1931,6 +1953,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             effect.tone_mapping = stage->tone_mapping;
             if (output.color_pipeline == core::ColorPipeline::Hdr)
                 effect.scratch_format = RenderSurfaceFormat::Rgba16f;
+            realized.postprocess_passes = output.postprocess;
             for (const auto& pass : output.postprocess) {
                 auto material =
                     m_resources.resolve_postprocess(pass.material, "stage/output/postprocess");
@@ -1947,13 +1970,13 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     const auto* literal =
                         std::get_if<core::compiled::MaterialApplicationLiteralSource>(
                             &parameter.source);
-                    const auto value =
-                        literal ? render_material_parameter_value(literal->value) : std::nullopt;
-                    if (!value)
+                    if (literal ? !render_material_parameter_value(literal->value)
+                                : !std::holds_alternative<
+                                      core::compiled::MaterialApplicationStandardFacetSource>(
+                                      parameter.source))
                         return failure<std::shared_ptr<RealizedStageFrame>>(
                             "stage.postprocess_parameter",
-                            "Stage output Material requires literal overrides");
-                    command.material_uniform_overrides.push_back({parameter.name, *value});
+                            "Stage output parameter is invalid or has an unresolved binding");
                 }
                 for (const auto& texture : pass.textures) {
                     auto resolved = m_resources.resolve(texture.source, std::nullopt,
@@ -2170,6 +2193,7 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
         } else
             rebuild_canvas(output, frame.sprites, frame.texts, frame.viewport, m_clock,
                            m_diagnostics, sample_media, motion, readback);
+        sample_output_postprocess(frame, output, m_clock);
         if (readback && !output.groups.empty())
             (void)compose_canvas_groups(output, nullptr, readback);
         if (readback)
@@ -2570,6 +2594,8 @@ void seed_fixed_sample_frame(RealizedStageFrame& frame, std::uint64_t sample_tim
         playback.playback.snap_humanoid_disposable();
         playback.sampled_at = std::chrono::microseconds{0};
     }
+    for (auto& [_, clock] : frame.output_clocks)
+        clock.gameplay_start = clock.unscaled_start = std::chrono::microseconds{0};
     for (auto& output : frame.outputs)
         for (auto& group : output.groups)
             group.started_at = std::chrono::microseconds{0};
@@ -2748,6 +2774,8 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
     }
     for (auto& [_, motion] : frame.dormant_motions)
         motion.started_at = epoch;
+    for (auto& [_, clock] : frame.output_clocks)
+        clock.gameplay_start = clock.unscaled_start = epoch;
     for (auto& output : frame.outputs)
         for (auto& group : output.groups)
             group.started_at = epoch;
@@ -3017,6 +3045,7 @@ bool StagePresentationBackend::restore_revision(
         return false;
     reset_reactive();
     reset_speech();
+    reset_output_clocks();
     if (m_revision != revision) {
         if (m_generation != std::numeric_limits<std::uint64_t>::max())
             ++m_generation;
@@ -3215,8 +3244,15 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             if (!highlight.unscaled_start)
                 highlight.unscaled_start = clock.unscaled_presentation_time;
         }
+        for (auto& [_, epoch] : frame->output_clocks) {
+            if (!epoch.gameplay_start)
+                epoch.gameplay_start = clock.gameplay_time;
+            if (!epoch.unscaled_start)
+                epoch.unscaled_start = clock.unscaled_presentation_time;
+        }
         for (auto& output : frame->outputs) {
             sample_canvas_groups(output, clock);
+            sample_output_postprocess(*frame, output, m_clock);
             if (output.world && !m_fixed_sample &&
                 (!m_focused_replacement || m_focused_live_mode)) {
                 auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
@@ -3539,6 +3575,13 @@ void StagePresentationBackend::reset_speech() noexcept
         for (auto& [occurrence, playback] : frame->character_model_playbacks)
             playback.reset = true;
     }
+}
+
+void StagePresentationBackend::reset_output_clocks() noexcept
+{
+    for (auto& [_, frame] : m_frames)
+        for (auto& [__, clock] : frame->output_clocks)
+            clock = {};
 }
 
 void StagePresentationBackend::reset_model_springs() noexcept

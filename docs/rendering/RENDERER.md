@@ -180,6 +180,8 @@ always use `normal`.
 - World planes are not frustum-culled, so displacement needs no extra bounds.
   `canonical_interactable_visible()` is a gameplay rule and uses the flat shape.
 - `RealizedStageFrame` keeps one clock start per Stage occurrence, so every output samples one time.
+  `output_clocks` does the same per mount for output passes, and `sample_output_postprocess()` evaluates
+  their facets each frame. `reset_output_clocks()` runs on session replacement and Semantic Skip.
 - A focused preview prepares its Stage before its environment commits.
   `Renderer::bind_candidate_presentation()` sizes that Stage's surfaces from the coming environment, so a
   first sample matches later ones.

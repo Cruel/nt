@@ -323,6 +323,13 @@ public:
             result.material = noveltea::MaterialId(material->text());
             if (material->text() == "rain")
                 result.tint = {0.75f, 0.85f, 1.0f, 0.25f};
+            if (context == "stage/output/postprocess") {
+                auto control = std::make_shared<TestLeaseControl<assets::MaterialAsset>>(
+                    assets::MaterialAsset{nullptr, material->text()});
+                control->retain_pin_on_owner();
+                result.material_lease =
+                    assets::AssetLease<assets::MaterialAsset>::adopt_existing_pin_on_owner(control);
+            }
         }
         return Result<WorldPreparedVisual, Diagnostics>::success(std::move(result));
     }
@@ -4058,6 +4065,184 @@ TEST_CASE("Sway shares one clock across outputs and leaves picking on the flat a
         const auto& command = candidate.value()->frame()->outputs.front().batch.commands().front();
         REQUIRE(command.deformation);
         CHECK(command.deformation->offset.x == Catch::Approx(time == 250 ? .5f : -.5f));
+    }
+}
+
+TEST_CASE("Output filter facets follow their mount clock, target pixels and producing Camera",
+          "[spatial][stage-backend][postprocess]")
+{
+    using namespace std::chrono_literals;
+    using Facet = compiled::MaterialApplicationStandardFacet;
+    FakeWorldResources resources;
+    // Two device pixels per logical unit.
+    StagePresentationBackend backend(resources, [](Rect viewport) {
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{1, 1},
+                                      {static_cast<std::uint16_t>(viewport.width * 2),
+                                       static_cast<std::uint16_t>(viewport.height * 2)}}));
+    });
+    const auto facet = [](std::string name, Facet value) {
+        return compiled::MaterialApplicationParameterOverride{
+            std::move(name), compiled::MaterialParameterType::Float,
+            compiled::MaterialApplicationStandardFacetSource{value}};
+    };
+    const auto material = id<core::MaterialId>("filter");
+    const compiled::MaterialApplication live{
+        material,
+        {facet("time", Facet::OccurrenceTime), facet("paint", Facet::PaintWidth),
+         facet("pixels", Facet::ViewportWidth), facet("zoom", Facet::CameraZoom)},
+        {}};
+    const auto camera = [](const char* name, float zoom) {
+        return StageNode{.id = id<StageNodeId>(name),
+                         .attachments = {Camera{Canvas2D{{100, 100}, zoom, 100}}}};
+    };
+    const auto near = camera("near", 1), far = camera("far", 3);
+    const auto stage_id = id<StageId>("canvas");
+    const Stage stage{
+        stage_id,
+        StageSpace::Canvas2D,
+        {near, far},
+        {{{{}, {near.id}},
+          ViewportOutput{},
+          {{live, LayoutClockDomain::Gameplay}, {live, LayoutClockDomain::UnscaledPresentation}}},
+         {{{}, {far.id}}, ViewportOutput{.bounds = {0, 0, .5f, 1}}, {{live}}}}};
+    const auto owner =
+        CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1), id<RoomId>("room")};
+    RuntimePresentationSnapshot snapshot;
+    snapshot.revision = PresentationSnapshotRevision::from_number(1);
+    StageOccurrences occurrences;
+    std::optional<double> wide;
+    bool skipped = false;
+    const auto publish = [&](bool mounted) {
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(stage_id, stage);
+        std::vector<StageMount> mounts;
+        if (mounted)
+            mounts.push_back({{owner, id<StageMountSlotId>("stage")}, stage_id});
+        REQUIRE(occurrences.recompose(definitions, mounts));
+        if (wide)
+            occurrences.bind_output_passes([&](StageOutputPassSnapshot& pass) {
+                pass.parameters.push_back({"strength", compiled::MaterialParameterType::Float,
+                                           compiled::MaterialApplicationLiteralSource{*wide}});
+                pass.material_wide.emplace("strength", MaterialClockPolicy::Gameplay);
+            });
+        snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+        snapshot.snap_audio_filters = skipped;
+        snapshot.revision =
+            PresentationSnapshotRevision::from_number(snapshot.revision.number() + 1);
+        REQUIRE(backend.reconcile(snapshot, {100, 100}));
+    };
+    const auto tick = [&](std::chrono::microseconds gameplay, std::chrono::microseconds unscaled) {
+        RuntimeClockUpdate clock;
+        clock.gameplay_time = gameplay;
+        clock.unscaled_presentation_time = unscaled;
+        backend.realize(clock);
+    };
+    const auto value = [](const RealizedStageOutput& output, std::size_t pass,
+                          std::string_view name) {
+        REQUIRE(output.output_effect);
+        const auto& uniforms =
+            output.output_effect->postprocess.at(pass).material_uniform_overrides;
+        const auto found = std::ranges::find(uniforms, name, &MaterialUniformOverride::name);
+        REQUIRE(found != uniforms.end());
+        return std::get<float>(found->value);
+    };
+    const auto check_time = [&](const RealizedStageFrame& frame, float gameplay, float unscaled) {
+        CHECK(value(frame.outputs[0], 0, "time") == Catch::Approx(gameplay).margin(1e-5));
+        CHECK(value(frame.outputs[0], 1, "time") == Catch::Approx(unscaled).margin(1e-5));
+        CHECK(value(frame.outputs[1], 0, "time") == Catch::Approx(gameplay).margin(1e-5));
+    };
+
+    publish(true);
+    tick(5s, 9s);
+    check_time(*backend.frame(), 0, 0);
+    const auto& outputs = backend.frame()->outputs;
+    CHECK(value(outputs[0], 0, "paint") == 100);
+    CHECK(value(outputs[0], 0, "pixels") == 200);
+    CHECK(value(outputs[0], 0, "zoom") == 1);
+    CHECK(value(outputs[1], 0, "paint") == 50);
+    CHECK(value(outputs[1], 0, "pixels") == 100);
+    CHECK(value(outputs[1], 0, "zoom") == 3);
+
+    // A pause stops the gameplay pass only, and publication and passive Save keep both phases.
+    tick(5s, 10s);
+    check_time(*backend.frame(), 0, 1);
+    tick(6s, 11s);
+    publish(true);
+    backend.reset_reactive();
+    check_time(*backend.frame(), 1, 2);
+    tick(7s, 12s);
+    check_time(*backend.frame(), 2, 3);
+
+    // An endpoint that is already mounted keeps its own phase beside a remounted one.
+    const auto first = snapshot.revision;
+    publish(false);
+    publish(true);
+    tick(8s, 13s);
+    check_time(*backend.frame(), 0, 0);
+    REQUIRE(backend.frame(first));
+    check_time(*backend.frame(first), 3, 4);
+
+    // Load and Semantic Skip start over.
+    tick(9s, 14s);
+    check_time(*backend.frame(), 1, 1);
+    backend.reset_output_clocks();
+    tick(9s, 14s);
+    check_time(*backend.frame(), 0, 0);
+    tick(10s, 15s);
+    skipped = true;
+    publish(true);
+    tick(10s, 15s);
+    check_time(*backend.frame(), 0, 0);
+    skipped = false;
+
+    // Rollback restores a retained revision with fresh phase.
+    REQUIRE(backend.restore_revision(first));
+    tick(11s, 16s);
+    check_time(*backend.frame(), 0, 0);
+
+    // A Material-wide tween reaches passes that inherit the parameter.
+    wide = 0;
+    publish(true);
+    const auto source = snapshot.revision;
+    wide = 1;
+    publish(true);
+    StageTransitionBackend transitions(backend);
+    MaterialParameterTransitionOperation tween{
+        {.id = PresentationOperationId::from_number(1),
+         .duration = std::chrono::milliseconds{100},
+         .skippable = true,
+         .clock = LayoutClockDomain::Gameplay,
+         .revisions = {source, snapshot.revision}},
+        {owner, MaterialWideMaterialOccurrence{}, material, "strength"},
+        0.0,
+        1.0,
+        std::nullopt};
+    REQUIRE(transitions.realize(
+        {{PresentationOperationId::from_number(1), PresentationOperationSequence::from_number(1),
+          PresentationOperationOwner::GameplayRuntime, CheckpointClass::Disposable,
+          NoPresentationCompletion{}},
+         lower_finite_operation(AuthoredPresentationOperation{std::move(tween)})}));
+    RuntimeClockUpdate step;
+    step.gameplay_time = 12s;
+    step.unscaled_presentation_time = 17s;
+    step.gameplay_delta = 50ms;
+    backend.realize(step);
+    transitions.advance(step);
+    const auto composed = transitions.compose(snapshot.revision);
+    REQUIRE(composed);
+    CHECK(value(composed.value()[0], 0, "strength") == Catch::Approx(.5f));
+    CHECK(value(composed.value()[1], 0, "zoom") == 3);
+
+    // The first seek agrees with every later one, whatever the live clock was.
+    for (const std::uint64_t time : {1500u, 250u, 1500u}) {
+        CAPTURE(time);
+        auto candidate = backend.prepare_replacement(resources, snapshot, {100, 100}, {}, time);
+        REQUIRE(candidate);
+        check_time(*candidate.value()->frame(), time / 1000.f, time / 1000.f);
+        REQUIRE(candidate.value()->set_focused_preview_sample_time(750));
+        check_time(*candidate.value()->frame(), .75f, .75f);
     }
 }
 

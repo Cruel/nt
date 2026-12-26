@@ -1383,6 +1383,115 @@ TEST_CASE("Room and Character authored Material Applications project parameters 
                                .value) == 0.6);
 }
 
+TEST_CASE("Output filter parameters resolve Global Properties, then Material-wide values")
+{
+    std::ifstream input(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/interaction-program.json");
+    REQUIRE(input.good());
+    const std::string source((std::istreambuf_iterator<char>(input)), {});
+    auto document = json_access::parse(source).value();
+    document["resources"]["materialInterfaces"].push_back(json_access::parse(R"({
+      "id":"tint","role":"postprocess","parameters":[
+        {"name":"u_heat","type":"float","rendererBinding":null},
+        {"name":"u_time","type":"float","rendererBinding":null},
+        {"name":"u_wide","type":"float","rendererBinding":null}]})")
+                                                              .value());
+    document["properties"].insert(
+        document["properties"].array_range().begin(),
+        json_access::parse(R"({"id":"heat","label":"Heat","description":"","type":"integer",
+          "nullable":false,"defaultValue":2,"enumValues":[],"scope":"global"})")
+            .value());
+    auto* stage =
+        noveltea::test_support::json_object_by_id(document["stages"], "room:start:default");
+    REQUIRE(stage);
+    (*stage)["outputs"][0]["postprocess"] = json_access::parse(R"([
+      {"material":{"kind":"material","id":"tint"},"textures":[],"clock":"unscaled","parameters":[
+        {"name":"u_heat","type":"float","source":{"kind":"property","property":"heat"}},
+        {"name":"u_time","type":"float","source":{"kind":"standard-facet","facet":"occurrence-time"}}]},
+      {"material":{"kind":"material","id":"tint"},"textures":[],"parameters":[]}
+    ])")
+                                                .value();
+
+    SECTION("incompatible sources are rejected")
+    {
+        const auto rejects = [&](const char* pointer, jsoncons::json value) {
+            auto invalid = document;
+            auto* target =
+                noveltea::test_support::json_object_by_id(invalid["stages"], "room:start:default");
+            auto& pass = (*target)["outputs"][0]["postprocess"][0];
+            if (std::string_view(pointer) == "clock")
+                pass["clock"] = std::move(value);
+            else
+                pass["parameters"][0]["source"] = std::move(value);
+            CHECK_FALSE(decode_compiled_project(invalid, "filters.json"));
+        };
+        rejects("clock", "wall");
+        rejects("source",
+                json_access::parse(R"({"kind":"property","property":"missing"})").value());
+        // Owned by a Room, so it is not global.
+        rejects("source", json_access::parse(R"({"kind":"property","property":"mood"})").value());
+        return;
+    }
+
+    auto decoded = decode_compiled_project(document, "filters.json");
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message << diagnostic.source_path);
+    REQUIRE(decoded);
+    const auto project = std::move(decoded).value();
+    auto created = SessionState::create(project);
+    REQUIRE(created);
+    auto state = std::move(created).value();
+    REQUIRE(state.commit_room_entry(project, id<RoomId>("start"), std::nullopt));
+    const auto room = resolve_room(project, state);
+    const auto material = id<MaterialId>("tint");
+    const MaterialParameterTarget wide{MaterialWideMaterialOccurrence{}};
+    const auto owner = state.session_presentation_owner();
+    StageOccurrences occurrences;
+    const auto passes = [&] {
+        RuntimeWorld world(project, state);
+        StageProjectionTransaction projection{occurrences};
+        auto projected =
+            PresentationProjector::prepare(project, world, state, &room, nullptr, &projection);
+        REQUIRE(projected);
+        REQUIRE(projected.value().publication.stages);
+        return projected.value().publication.stages->outputs.front().postprocess;
+    };
+    const auto literal = [](const StageOutputPassSnapshot& pass,
+                            std::string_view name) -> std::optional<double> {
+        const auto found = std::ranges::find(pass.parameters, name,
+                                             &compiled::MaterialApplicationParameterOverride::name);
+        if (found == pass.parameters.end())
+            return std::nullopt;
+        return std::get<double>(
+            std::get<compiled::MaterialApplicationLiteralSource>(found->source).value);
+    };
+
+    auto chain = passes();
+    REQUIRE(chain.size() == 2);
+    CHECK(chain[0].clock == LayoutClockDomain::UnscaledPresentation);
+    CHECK(chain[1].clock == LayoutClockDomain::Gameplay);
+    CHECK(literal(chain[0], "u_heat") == 2.0);
+    CHECK_FALSE(literal(chain[1], "u_heat"));
+
+    PropertyResolver properties(project, state);
+    REQUIRE(properties.set_global(id<PropertyId>("heat"), std::int64_t{7}));
+    for (const char* name : {"u_heat", "u_wide"})
+        REQUIRE(state.upsert_material_parameter(
+            project, DesiredMaterialParameter{owner, wide, material, name, 0.5, std::nullopt,
+                                              MaterialClockPolicy::Gameplay}));
+    chain = passes();
+    // The occurrence override wins on its own pass only.
+    CHECK(literal(chain[0], "u_heat") == 7.0);
+    CHECK(literal(chain[1], "u_heat") == 0.5);
+    CHECK(literal(chain[0], "u_wide") == 0.5);
+    CHECK(chain[1].material_wide.size() == 2);
+
+    REQUIRE(state.remove_material_parameter(wide, owner, material, "u_heat"));
+    CHECK_FALSE(literal(passes()[1], "u_heat"));
+}
+
 TEST_CASE("Interactable runtime Material parameters resolve scoped precedence and clearing")
 {
     const auto project = scoped_material_fixture();

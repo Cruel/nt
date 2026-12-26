@@ -113,6 +113,8 @@ struct RealizedStageOutput {
     RenderSurfaceLease surface = nullptr;
     RenderSurfaceLease filtered_canvas_viewport = nullptr;
     std::optional<StageSurfaceEffect> output_effect = std::nullopt;
+    // Resolved parameter sources of the chain, in pass order.
+    std::vector<core::StageOutputPassSnapshot> postprocess_passes = {};
     std::vector<assets::AssetLease<assets::MaterialAsset>> postprocess_materials = {};
     std::vector<assets::AssetLease<assets::TextureAsset>> postprocess_textures = {};
     // Producers that come before this output. Transition samples rebind from these.
@@ -204,6 +206,12 @@ struct RealizedStageFrame {
         std::optional<std::chrono::microseconds> started_at = std::nullopt;
     };
     std::map<core::StageOccurrenceId, DeformationClock> deformation_clocks = {};
+    // Disposable epochs of output passes, one per mounted Stage. Hidden outputs keep theirs.
+    struct OutputClock {
+        std::optional<std::chrono::microseconds> gameplay_start = std::nullopt;
+        std::optional<std::chrono::microseconds> unscaled_start = std::nullopt;
+    };
+    std::map<core::StageMountKey, OutputClock> output_clocks = {};
     // Detached editor-only clip clocks. Runtime poses always come from the
     // authoritative StageSnapshot playback state, never this preview state.
     struct FocusedModelPlayback {
@@ -437,6 +445,8 @@ public:
     void reset_reactive() noexcept { m_reactive.clear(); }
     void reset_speech() noexcept;
     void reset_model_springs() noexcept;
+    // The next live sample starts output pass time from zero.
+    void reset_output_clocks() noexcept;
     [[nodiscard]] core::Diagnostics take_diagnostics();
 
     [[nodiscard]] const RealizedStageFrame* frame() const noexcept;

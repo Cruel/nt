@@ -5,15 +5,14 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
 import { MaterialSelector } from '@/components/materials/MaterialSelector';
-import {
-  emptyMaterialApplication,
-  staticMaterialApplicationSchema,
-} from '../../../../shared/project-schema/authoring-material-applications';
+import { emptyMaterialApplication } from '../../../../shared/project-schema/authoring-material-applications';
+import { parseVariableData } from '../../../../shared/project-schema/authoring-variables';
 import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
 import {
   MAX_STAGE_OUTPUT_POSTPROCESS_PASSES,
   MAX_STAGE_SURFACE_AXIS,
   MAX_STAGE_SURFACE_SCALE,
+  stageOutputPassSchema,
   stageSurfaceSizeError,
 } from '../../../../shared/project-schema/authoring-spatial';
 import type { StageData, StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
@@ -199,6 +198,19 @@ function OutputPostprocessFields({
   onChange: (next: NonNullable<StageOutput['postprocess']>) => void;
 }) {
   const { t } = useTranslation('workspace');
+  // A Stage has no Property owner, so output passes bind Global Properties only.
+  const properties = useMemo(
+    () =>
+      Object.entries(project.variables)
+        .flatMap(([id, record]) => {
+          const data = parseVariableData(record.data);
+          return data
+            ? [{ id, contract: { type: data.type, label: record.label }, defaultValue: data.value }]
+            : [];
+        })
+        .sort((left, right) => left.id.localeCompare(right.id)),
+    [project.variables],
+  );
   const move = (from: number, to: number) => {
     const next = [...chain];
     const pass = next.splice(from, 1)[0];
@@ -257,18 +269,43 @@ function OutputPostprocessFields({
               expectedRole="postprocess"
               ariaLabel={t('stageInspector.outputs.passMaterial', label)}
               allowClear={false}
-              literalOnly
+              properties={properties}
               onChange={(value) => {
                 if (disabled) return;
-                const parsed = staticMaterialApplicationSchema.safeParse(
+                const next =
                   value && value.material.$ref.id !== pass.material.$ref.id
                     ? emptyMaterialApplication(value.material.$ref.id)
-                    : value,
+                    : value;
+                if (!next) return;
+                const parsed = stageOutputPassSchema.safeParse(
+                  pass.clock ? { ...next, clock: pass.clock } : next,
                 );
                 if (parsed.success)
                   onChange(chain.map((entry, i) => (i === position ? parsed.data : entry)));
               }}
             />
+            <label className="block space-y-0.5">
+              <span className="text-[10px] text-muted-foreground">
+                {t('stageInspector.outputs.passClock')}
+              </span>
+              <select
+                aria-label={t('stageInspector.outputs.passClockLabel', label)}
+                className="h-7 w-full rounded border bg-background px-1 text-xs"
+                disabled={disabled}
+                value={pass.clock ?? 'gameplay'}
+                onChange={(event) => {
+                  const { clock: _old, ...rest } = pass;
+                  const next =
+                    event.target.value === 'unscaled'
+                      ? { ...rest, clock: 'unscaled' as const }
+                      : rest;
+                  onChange(chain.map((entry, i) => (i === position ? next : entry)));
+                }}
+              >
+                <option value="gameplay">{t('stageInspector.outputs.passClockGameplay')}</option>
+                <option value="unscaled">{t('stageInspector.outputs.passClockUnscaled')}</option>
+              </select>
+            </label>
           </div>
         );
       })}

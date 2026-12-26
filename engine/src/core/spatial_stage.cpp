@@ -3787,8 +3787,10 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
             if (camera == keys.end())
                 return fail<StageOccurrences>("spatial.missing_camera",
                                               "Stage output has no mounted Camera");
-            StageOutputSnapshot snapshot{mount.key, camera->second,     output.target,
-                                         {},        output.postprocess, output.color_pipeline};
+            StageOutputSnapshot snapshot{mount.key, camera->second,       output.target, {},
+                                         {},        output.color_pipeline};
+            for (const auto& pass : output.postprocess)
+                snapshot.postprocess.push_back({pass});
             if (const auto* surface = std::get_if<SurfaceOutput>(&output.target))
                 for (const auto& address : surface->exclude) {
                     const auto excluded = keys.find(StageNodeKey{mount.key, address});
@@ -4007,6 +4009,13 @@ void StageOccurrences::bind_mesh_material_parameter(
         else
             parameters.push_back(parameter);
     }
+}
+
+void StageOccurrences::bind_output_passes(const std::function<void(StageOutputPassSnapshot&)>& bind)
+{
+    for (auto& output : m_snapshot.outputs)
+        for (auto& pass : output.postprocess)
+            bind(pass);
 }
 
 Result<void, Diagnostics> StageOccurrences::bind_desired_lights(const StageLightState& desired)

@@ -931,10 +931,15 @@ struct SurfaceOutput {
 
 inline constexpr std::size_t max_stage_output_postprocess_passes = 4;
 
+struct StageOutputPass : compiled::MaterialApplication {
+    LayoutClockDomain clock = LayoutClockDomain::Gameplay;
+    bool operator==(const StageOutputPass&) const = default;
+};
+
 struct StageOutput {
     StageNodeAddress camera;
     std::variant<ViewportOutput, SurfaceOutput> target;
-    std::vector<compiled::MaterialApplication> postprocess = {};
+    std::vector<StageOutputPass> postprocess = {};
     ColorPipeline color_pipeline = ColorPipeline::Sdr;
     bool operator==(const StageOutput&) const = default;
 };
@@ -1161,12 +1166,19 @@ struct SpatialHitResult {
     bool operator==(const SpatialHitResult&) const = default;
 };
 
+// Property bindings are already literals here; facets stay live.
+struct StageOutputPassSnapshot : StageOutputPass {
+    // Parameters supplied by the Material-wide runtime layer, with that layer's own clock.
+    std::map<std::string, MaterialClockPolicy> material_wide = {};
+    bool operator==(const StageOutputPassSnapshot&) const = default;
+};
+
 struct StageOutputSnapshot {
     StageMountKey stage;
     StageOccurrenceId camera;
     std::variant<ViewportOutput, SurfaceOutput> target;
     std::vector<StageOccurrenceId> excluded = {}; // Mounted SurfaceOutput::exclude roots.
-    std::vector<compiled::MaterialApplication> postprocess = {};
+    std::vector<StageOutputPassSnapshot> postprocess = {};
     ColorPipeline color_pipeline = ColorPipeline::Sdr;
     bool operator==(const StageOutputSnapshot&) const = default;
 };
@@ -1977,6 +1989,8 @@ public:
     void bind_mesh_material_parameter(const StageNodeKey& key, const MaterialId& material,
                                       compiled::MaterialApplicationParameterOverride parameter,
                                       MaterialClockPolicy clock);
+    // Resolves the parameter layers of every mounted output pass in place.
+    void bind_output_passes(const std::function<void(StageOutputPassSnapshot&)>& bind);
     [[nodiscard]] Result<std::vector<StageNodeKey>, Diagnostics>
     bind_desired_motion(const StageMotionState& desired_motion);
     [[nodiscard]] Result<void, Diagnostics>

@@ -414,6 +414,12 @@ void reference_rewrites(const Json& value, std::string pointer, const std::strin
                  R"(^/data/(background/asset|props/[0-9]+/asset|environments/[0-9]+/asset)$)")},
             {"rooms", "scripts",
              std::regex(R"(^/data/(compose/script|scriptHooks/[0-9]+/handler/module)$)")},
+            {"stages", "variables",
+             std::regex(
+                 R"(^/data/outputs/[0-9]+/postprocess/[0-9]+/parameters/[^/]+/source/property$)")},
+            {"rooms", "variables",
+             std::regex(
+                 R"(^/data/stages/[0-9]+/inline/outputs/[0-9]+/postprocess/[0-9]+/parameters/[^/]+/source/property$)")},
             {"interactables", "materials", std::regex(R"(^/data/presentation/material$)")},
             {"interactables", "assets", std::regex(R"(^/data/presentation/visual/image$)")},
             {"interactables", "animations", std::regex(R"(^/data/presentation/visual/animation$)")},
@@ -1113,8 +1119,12 @@ void collect_native_usages(const Json& record, const std::string& path, const st
         }
         return;
     }
-    if (record.contains("$var") && collection == "variables" && record.at("$var") == id) {
-        const auto pointer = path + "/$var";
+    const bool filter_binding =
+        path.find("/postprocess/") != path.npos && path.ends_with("/source") &&
+        json_access::value_or(record, "kind", std::string{}) == "property";
+    const std::string field = filter_binding ? "property" : "$var";
+    if (record.contains(field) && collection == "variables" && record.at(field) == id) {
+        const auto pointer = path + "/" + field;
         const auto source_key = source_key_for();
         const auto target_key = json_access::dump(Json::array({"record", collection, id}));
         usages.push_back(Json::object(

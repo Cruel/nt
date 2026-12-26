@@ -348,6 +348,22 @@ private:
                                                     : &m_input.material_interfaces[found->second];
     }
 
+    static bool material_property_matches(MaterialParameterType type,
+                                          const PropertyValueType& value) noexcept
+    {
+        switch (type) {
+        case MaterialParameterType::Float:
+            return std::holds_alternative<NumberPropertyType>(value) ||
+                   std::holds_alternative<IntegerPropertyType>(value);
+        case MaterialParameterType::Int:
+            return std::holds_alternative<IntegerPropertyType>(value);
+        case MaterialParameterType::Bool:
+            return std::holds_alternative<BooleanPropertyType>(value);
+        default:
+            return false;
+        }
+    }
+
     static bool material_value_matches(MaterialParameterType type,
                                        const MaterialParameterValue& value) noexcept
     {
@@ -1565,12 +1581,34 @@ private:
                     std::set<std::string> names;
                     for (const auto& parameter : pass.parameters) {
                         const auto parameter_path = pass_path + "/parameters/" + parameter.name;
-                        const auto* literal =
-                            std::get_if<MaterialApplicationLiteralSource>(&parameter.source);
-                        if (!names.insert(parameter.name).second || !literal ||
-                            !material_value_matches(parameter.type, literal->value))
+                        if (!names.insert(parameter.name).second)
                             error("spatial.postprocess_parameter",
-                                  "Expected a unique, matching literal parameter.", parameter_path);
+                                  "Expected a unique Material parameter.", parameter_path);
+                        if (const auto* literal =
+                                std::get_if<MaterialApplicationLiteralSource>(&parameter.source)) {
+                            if (!material_value_matches(parameter.type, literal->value))
+                                error("spatial.postprocess_parameter",
+                                      "Expected a literal matching the parameter type.",
+                                      parameter_path);
+                        } else if (const auto* bound =
+                                       std::get_if<MaterialApplicationPropertySource>(
+                                           &parameter.source)) {
+                            // A reusable Stage has no Property owner, so only globals resolve.
+                            const auto* declaration = property(bound->property);
+                            if (!declaration)
+                                require(m_properties, bound->property, "property", parameter_path);
+                            else if (!declaration->is_global())
+                                error("compiled_project.property_scope_mismatch",
+                                      "Stage output binding requires a Global Property.",
+                                      parameter_path);
+                            else if (!material_property_matches(parameter.type,
+                                                                declaration->value_type()))
+                                error("spatial.postprocess_parameter",
+                                      "Global Property type is incompatible with the parameter.",
+                                      parameter_path);
+                        } else if (parameter.type != MaterialParameterType::Float)
+                            error("spatial.postprocess_parameter",
+                                  "Standard facets require a float parameter.", parameter_path);
                         if (interface) {
                             const auto declaration =
                                 std::ranges::find(interface->parameters, parameter.name,

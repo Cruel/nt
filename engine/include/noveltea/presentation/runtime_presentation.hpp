@@ -253,6 +253,11 @@ public:
             const RoomPresentationVisualCatalog& visuals);
 };
 
+// Turns the Global Property bindings of one output pass into literals. A binding without a
+// usable value is dropped, which reveals the next parameter layer.
+void bind_output_pass_properties(const CompiledProject& project, const SessionState& state,
+                                 StageOutputPassSnapshot& pass);
+
 class PresentationProjector {
 public:
     [[nodiscard]] static Result<PresentationLoweringDraft, Diagnostics>

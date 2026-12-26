@@ -608,6 +608,77 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTe
         output.batch.draw(std::move(command));
     }
 }
+void sample_output_postprocess(const RealizedStageFrame& frame, RealizedStageOutput& output,
+                               const Clock& clock)
+{
+    auto& effect = output.world ? output.world->pass.effect : output.output_effect;
+    if (!effect || effect->postprocess.size() != output.postprocess_passes.size())
+        return;
+    const auto& target = output.world     ? output.world->pass.target
+                         : output.surface ? output.surface
+                                          : output.filtered_canvas_viewport;
+    float zoom = output.geometry.camera_zoom;
+    if (output.world) {
+        const auto& controllers = frame.ambient_samples.eval.controllers;
+        const auto controller = controllers.find(output.geometry.camera);
+        zoom = controller == controllers.end() ? 1 : controller->second.camera_zoom.value_or(1);
+    }
+    const auto epoch = frame.output_clocks.find(output.geometry.stage);
+    for (std::size_t i = 0; i < output.postprocess_passes.size(); ++i) {
+        const auto& pass = output.postprocess_passes[i];
+        auto& uniforms = effect->postprocess[i].material_uniform_overrides;
+        uniforms.clear();
+        for (const auto& parameter : pass.parameters) {
+            if (const auto* literal = std::get_if<core::compiled::MaterialApplicationLiteralSource>(
+                    &parameter.source)) {
+                if (const auto value = render_material_parameter_value(literal->value))
+                    uniforms.push_back({parameter.name, *value});
+                continue;
+            }
+            const auto* standard =
+                std::get_if<core::compiled::MaterialApplicationStandardFacetSource>(
+                    &parameter.source);
+            if (!standard)
+                continue;
+            using Facet = core::compiled::MaterialApplicationStandardFacet;
+            float scalar = 0;
+            switch (standard->facet) {
+            case Facet::OccurrenceTime:
+                if (clock && epoch != frame.output_clocks.end()) {
+                    const auto wide = pass.material_wide.find(parameter.name);
+                    const bool unscaled =
+                        wide == pass.material_wide.end()
+                            ? pass.clock == core::LayoutClockDomain::UnscaledPresentation
+                            : wide->second == core::MaterialClockPolicy::UnscaledPresentation;
+                    scalar = std::chrono::duration<float>(
+                                 elapsed_since(unscaled ? clock->unscaled_presentation_time
+                                                        : clock->gameplay_time,
+                                               unscaled ? epoch->second.unscaled_start
+                                                        : epoch->second.gameplay_start))
+                                 .count();
+                }
+                break;
+            case Facet::PaintWidth:
+                scalar = output.geometry.viewport.width;
+                break;
+            case Facet::PaintHeight:
+                scalar = output.geometry.viewport.height;
+                break;
+            case Facet::ViewportWidth:
+                scalar = target ? static_cast<float>(target->extent.width) : 0;
+                break;
+            case Facet::ViewportHeight:
+                scalar = target ? static_cast<float>(target->extent.height) : 0;
+                break;
+            case Facet::CameraZoom:
+                scalar = zoom;
+                break;
+            }
+            uniforms.push_back({parameter.name, ShaderUniformValue{scalar}});
+        }
+    }
+}
+
 void sample_canvas_groups(RealizedStageOutput& output, const core::RuntimeClockUpdate& clock)
 {
     for (auto& group : output.groups) {

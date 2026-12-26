@@ -872,6 +872,40 @@ build_room_visual_catalog_impl(const CompiledProject* project, const runtime::Ru
 }
 } // namespace
 
+void bind_output_pass_properties(const CompiledProject& project, const SessionState& state,
+                                 StageOutputPassSnapshot& pass)
+{
+    const PropertyResolver resolver(project, const_cast<SessionState&>(state));
+    std::erase_if(pass.parameters, [&](auto& parameter) {
+        const auto* binding =
+            std::get_if<compiled::MaterialApplicationPropertySource>(&parameter.source);
+        if (!binding)
+            return false;
+        const auto lookup = resolver.get_global(binding->property);
+        const auto* value = lookup ? std::get_if<RuntimeValue>(lookup.value_if()) : nullptr;
+        if (!value)
+            return true;
+        std::optional<compiled::MaterialParameterValue> literal;
+        const auto* integer = std::get_if<std::int64_t>(value);
+        if (parameter.type == compiled::MaterialParameterType::Float) {
+            if (const auto* number = std::get_if<double>(value))
+                literal = *number;
+            else if (integer)
+                literal = static_cast<double>(*integer);
+        } else if (parameter.type == compiled::MaterialParameterType::Int) {
+            if (integer && compiled::material_int_is_exact(*integer))
+                literal = *integer;
+        } else if (parameter.type == compiled::MaterialParameterType::Bool) {
+            if (const auto* flag = std::get_if<bool>(value))
+                literal = *flag;
+        }
+        if (!literal)
+            return true;
+        parameter.source = compiled::MaterialApplicationLiteralSource{*literal};
+        return false;
+    });
+}
+
 Result<PresentationActorModel, Diagnostics> resolve_focused_character_model(
     const compiled::AssetResource& asset, const compiled::CharacterDefinition& character,
     const compiled::CharacterPresentationProfile& profile, const CharacterPoseId& pose,
@@ -2827,6 +2861,36 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
                 }
             }
         }
+        candidate.value_if()->bind_output_passes([&](StageOutputPassSnapshot& pass) {
+            bind_output_pass_properties(project, state, pass);
+            const auto* interface = project.find_material_interface(pass.material);
+            if (!interface)
+                return;
+            for (const auto& declaration : interface->parameters) {
+                if (declaration.renderer_binding ||
+                    std::ranges::any_of(pass.parameters, [&](const auto& parameter) {
+                        return parameter.name == declaration.name;
+                    }))
+                    continue;
+                const auto* desired = active_material_parameter(state, material_scope,
+                                                                pass.material, declaration.name);
+                if (!desired)
+                    continue;
+                const auto projected = project_runtime_parameter(
+                    *desired, desired->owner, MaterialOccurrence{stage_background_material()});
+                if (!projected || (!projected->standard_facet && !projected->value))
+                    continue;
+                compiled::MaterialApplicationParameterSource source;
+                if (projected->standard_facet)
+                    source = compiled::MaterialApplicationStandardFacetSource{
+                        static_cast<compiled::MaterialApplicationStandardFacet>(
+                            *projected->standard_facet)};
+                else
+                    source = compiled::MaterialApplicationLiteralSource{*projected->value};
+                pass.parameters.push_back({declaration.name, declaration.type, std::move(source)});
+                pass.material_wide.emplace(declaration.name, projected->clock);
+            }
+        });
         if (activity)
             candidate.value_if()->bind_activity(std::move(*activity));
         auto desired = candidate.value_if()->bind_desired(state.stage_desired_state());

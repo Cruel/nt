@@ -3915,9 +3915,12 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
                 }
                 for (auto& pass : output["postprocess"].array_range()) {
                     const auto lowered_pass = material_application(pass);
+                    const bool unscaled = optional(pass, "clock") == "unscaled";
                     pass = Json::object({{"material", lowered_pass.at("material")},
                                          {"parameters", array(lowered_pass, "materialParameters")},
                                          {"textures", array(lowered_pass, "materialTextures")}});
+                    if (unscaled)
+                        pass["clock"] = "unscaled";
                 }
             }
         }

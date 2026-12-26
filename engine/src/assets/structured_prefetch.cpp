@@ -590,9 +590,9 @@ struct StructuredAssetDependencyIndex::Impl {
             {.request = typed, .cache_key = make_texture_cache_key(typed, source_generation)});
     }
 
-    void append_output_postprocess_textures(
-        DescriptorAccumulator& output,
-        std::span<const core::compiled::MaterialApplication> passes) const
+    template<class Passes>
+    void append_output_postprocess_textures(DescriptorAccumulator& output,
+                                            const Passes& passes) const
     {
         for (const auto& pass : passes)
             for (const auto& texture : pass.textures)

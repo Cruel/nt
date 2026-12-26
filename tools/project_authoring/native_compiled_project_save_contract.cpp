@@ -483,8 +483,13 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                 normalize_nodes(normalize_nodes, record.at("nodes"));
                 if (record.contains("outputs"))
                     for (auto& output : record["outputs"].array_range())
-                        if (output.contains("postprocess") && output.at("postprocess").empty())
-                            output.erase("postprocess");
+                        if (output.contains("postprocess")) {
+                            for (auto& pass : output["postprocess"].array_range())
+                                if (pass.contains("clock") && pass.at("clock") == "gameplay")
+                                    pass.erase("clock");
+                            if (output.at("postprocess").empty())
+                                output.erase("postprocess");
+                        }
                 if (record.contains("motionTracks") && record.at("motionTracks").empty())
                     record.erase("motionTracks");
                 if (std::string_view(field) == "compositions") {

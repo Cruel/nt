@@ -1756,6 +1756,40 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             return lowered;
         };
         auto spatial = lower_spatial_authoring_project(project, messages, false, model_lowerer);
+        // Focused documents carry no gameplay state, so output bindings show authored defaults.
+        if (spatial.contains("stages"))
+            for (auto& stage : spatial["stages"].array_range()) {
+                if (!stage.contains("outputs"))
+                    continue;
+                for (auto& output : stage["outputs"].array_range()) {
+                    if (!output.contains("postprocess"))
+                        continue;
+                    for (auto& pass : output["postprocess"].array_range()) {
+                        Json parameters = Json::array();
+                        for (auto parameter : pass.at("parameters").array_range()) {
+                            const auto& source = parameter.at("source");
+                            if (source.at("kind") == "property") {
+                                const auto id = source.at("property").as<std::string>();
+                                const auto value =
+                                    project.contains("variables") &&
+                                            project.at("variables").contains(id)
+                                        ? json_access::value_or(
+                                              project.at("variables").at(id).at("data"), "value",
+                                              Json(nullptr))
+                                        : Json(nullptr);
+                                if (value.is_null())
+                                    continue;
+                                parameter["source"] = Json::object(
+                                    {{"kind", "literal"},
+                                     {"value", Json::object({{"type", parameter.at("type")},
+                                                             {"value", value}})}});
+                            }
+                            parameters.push_back(std::move(parameter));
+                        }
+                        pass["parameters"] = std::move(parameters);
+                    }
+                }
+            }
         if (!audition_path.empty() && !audition_found)
             throw Failure(4, "Model audition target is outside the focused owner.");
         const auto controller_source_reader =

@@ -245,6 +245,9 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTe
                     bool sample_media, const StageMotionNodeSamples* motion = nullptr,
                     core::StageMaterialReadback* readback = nullptr);
 void sample_canvas_groups(RealizedStageOutput& output, const core::RuntimeClockUpdate& clock);
+// Evaluates the live facets of an output chain against its current target and Camera.
+void sample_output_postprocess(const RealizedStageFrame& frame, RealizedStageOutput& output,
+                               const Clock& clock);
 core::Result<void, core::Diagnostics> collect_world_sprites(
     const core::WorldStageOutputFrame& world,
     std::vector<std::pair<StageSpriteKey, core::Visual>>& visuals,

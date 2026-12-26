@@ -133,6 +133,8 @@ private:
         std::string parameter;
         ShaderUniformValue source;
         ShaderUniformValue target;
+        // Set for a Material-wide tween, which also reaches output passes.
+        std::optional<core::MaterialId> material_wide;
     };
     struct StageMotionEffect {
         core::StageNodeOperationTarget target;

@@ -36,10 +36,7 @@ import {
   stageRefSchema,
 } from './authoring-flow';
 import { visualSchema } from './authoring-animations';
-import {
-  materialApplicationSchema,
-  staticMaterialApplicationSchema,
-} from './authoring-material-applications';
+import { materialApplicationSchema } from './authoring-material-applications';
 import { modelTextureChannelsSchema } from './authoring-assets';
 import { hotspotHighlightSchema, imageNormalizedRectSchema } from './authoring-hotspots';
 import { cursorTargetSchema } from './authoring-cursor-vocabulary';
@@ -1105,16 +1102,23 @@ const nodeAddress = z
   .strict();
 export const MAX_STAGE_OUTPUT_POSTPROCESS_PASSES = 4;
 
+export const stageOutputPassClockValues = ['gameplay', 'unscaled'] as const;
+
+export const stageOutputPassSchema = materialApplicationSchema.extend({
+  clock: z
+    .enum(stageOutputPassClockValues)
+    .optional()
+    .describe('Clock of the occurrence-time facet. Defaults to gameplay.'),
+});
+export type StageOutputPass = z.infer<typeof stageOutputPassSchema>;
+
 export const spatialOutputSchema = z
   .object({
     camera: nodeAddress,
     colorPipeline: spatialColorPipelineSchema
       .optional()
       .describe('Defaults to sdr. hdr renders the output in linear RGBA16F and resolves to SDR.'),
-    postprocess: z
-      .array(staticMaterialApplicationSchema)
-      .max(MAX_STAGE_OUTPUT_POSTPROCESS_PASSES)
-      .optional(),
+    postprocess: z.array(stageOutputPassSchema).max(MAX_STAGE_OUTPUT_POSTPROCESS_PASSES).optional(),
     target: z.discriminatedUnion('kind', [
       z
         .object({

@@ -96,6 +96,18 @@ it('reorders and removes repeated output Materials by position', () => {
     second,
     first,
   ]);
+  // The default clock is never stored, and choosing it again removes the entry.
+  const clock = screen.getByLabelText('Output 1 pass 2 clock');
+  fireEvent.change(clock, { target: { value: 'unscaled' } });
+  expect(vi.mocked(commitStageOutputs).mock.lastCall?.[2]?.[0]?.postprocess).toEqual([
+    first,
+    { ...second, clock: 'unscaled' },
+  ]);
+  fireEvent.change(clock, { target: { value: 'gameplay' } });
+  expect(vi.mocked(commitStageOutputs).mock.lastCall?.[2]?.[0]?.postprocess).toEqual([
+    first,
+    second,
+  ]);
   fireEvent.click(screen.getByLabelText('Remove output 1 pass 1'));
   expect(vi.mocked(commitStageOutputs).mock.lastCall?.[2]?.[0]?.postprocess).toEqual([second]);
 });

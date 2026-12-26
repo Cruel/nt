@@ -2342,6 +2342,9 @@ FocusedPreviewPresenter::prepare_room_state(
                                                             executor.world(), {source}, authored);
         if (!projected)
             return Result::failure(std::move(projected).error());
+        projected.value().bind_output_passes([&](core::StageOutputPassSnapshot& pass) {
+            core::bind_output_pass_properties(project, executor.state(), pass);
+        });
         auto prepared = prepare_stage_state(request, *document.spatial, mounted_layouts, room,
                                             std::move(projected).value());
         if (!prepared)

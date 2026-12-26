@@ -130,7 +130,7 @@ Each parameter of an Interactable's selected Material is, highest first:
 
 A runtime layer holds a value or a binding. Runtime parameters are keyed by scope, Material and name, so they stay dormant while another Material is selected and return with it. Clearing a layer reveals the next one and never changes compiled data. Renderer-owned inputs are rejected at every layer. Selections and parameters are saved in checkpoints.
 
-Other hosts have no runtime selection and no Definition layer. Their parameters use the occurrence's runtime value, then its authored override, then the Material-wide runtime value, then the Material. Scenes can set or tween the occurrence value, and Lua sets any runtime layer with `noveltea.presentation.set_material_parameter`. Input Region highlights use authored overrides only.
+Other hosts have no runtime selection and no Definition layer. Their parameters use the occurrence's runtime value, then its authored override, then the Material-wide runtime value, then the Material. Scenes can set or tween the occurrence value, and Lua sets any runtime layer with `noveltea.presentation.set_material_parameter`. Input Region highlights use authored overrides only. Stage Output passes have no occurrence value.
 
 Texture specialization is permitted only for author-owned sampled images. Renderer-owned inputs such as Engine2D `s_texColor` remain contract supplied and cannot be replaced by a Material Application. Application texture Assets participate in dependency collection/prefetch and are supplied to the renderer as occurrence texture overrides for compatible author-owned sampler names.
 
@@ -169,7 +169,16 @@ For the `engine-2d` role, `s_texColor` is the renderer-owned `engine.draw_textur
 
 For the `postprocess` role, `s_texColor` is the renderer-owned `engine.postprocess_source` input at sampler stage 0. It is always bound from the current composition surface with clamp/linear sampling and cannot be assigned an authored texture source. Postprocess output is premultiplied RGBA and uses the role contract's replacement/no-blend pipeline state. A saved Postprocess Effect selects either `world` or `full-game-viewport` scope.
 
-A Canvas or World Stage Output may declare up to four `postprocess` Material Applications in the Outputs Inspector or in its Stage record. Passes consume the preceding premultiplied SDR image in list order. The viewport or named Render Surface publishes its complete result only after all passes bind. A Material may appear more than once, each time with independent sparse literal and author-owned image overrides. Reset an override to use the Material's inherited value. These passes belong to the Stage definition and add no saved effect instances.
+A Canvas or World Stage Output may declare up to four `postprocess` Material Applications in the Outputs Inspector or in its Stage record. Passes consume the preceding premultiplied SDR image in list order. The viewport or named Render Surface publishes its complete result only after all passes bind. A Material may appear more than once, each time with independent sparse parameter and author-owned image overrides. Reset an override to use the Material's inherited value. These passes belong to the Stage definition and add no saved effect instances.
+
+Each parameter of a pass is a literal, a Property binding or a standard facet:
+
+- A Property binding reads a Global Property from the published snapshot. A Stage is reusable and has no Property owner, so Room, Character and Interactable Properties are rejected. Floats accept number and integer Properties, ints accept integer, bools accept boolean. A null value reveals the next layer.
+- The pass override wins, then the Material-wide runtime value, then the Material or preset default. A Material-wide tween animates only the passes that inherit the parameter. Tracks, controllers, drivers and Composition inputs cannot address a pass.
+- `paint-width` and `paint-height` are the logical output frame. `viewport-width` and `viewport-height` are the pixels of its target. `camera-zoom` is the zoom of the Camera that produces the output, and is 1 for a World Camera unless a Stage Controller sets a zoom. Global Postprocess Effects keep their own facet values.
+- `occurrence-time` counts seconds since the Stage was mounted. A pass may set `clock` to `gameplay` (the default, not stored) or `unscaled`, which keeps running while the game is paused. A Material-wide facet binding uses its own clock.
+
+Recomposition, a hidden viewport and passive Save keep the phase. Load, Rollback, Semantic Skip and a remount start it again, and no phase is saved. Each side of a transition has its own phase. Focused scrubbing and `noveltea render stage` measure from zero, so time equals `sampleTimeMs / 1000` on the first seek too. Previews without a running game show the authored default of a Global Property.
 
 ## Validation
 

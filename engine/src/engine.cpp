@@ -456,6 +456,7 @@ Engine::Impl::Impl()
                   m_checkpoint_thumbnail_captures.reset();
                   m_stage_presentation.reset_reactive();
                   m_stage_presentation.reset_speech();
+                  m_stage_presentation.reset_output_clocks();
                   m_presentation_layouts.replace_runtime_session();
               },
           .diagnostic_sink =

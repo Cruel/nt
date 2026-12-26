@@ -3194,22 +3194,28 @@ std::optional<StageOutput> output(Decoder& decoder, const Json& value, const std
     auto address = node_address(decoder, *camera_value, pointer_child(path, "camera"));
     if (!address)
         return std::nullopt;
-    std::vector<MaterialApplication> postprocess;
+    std::vector<StageOutputPass> postprocess;
     if (const auto* chain = field(value, "postprocess")) {
         const auto pp = pointer_child(path, "postprocess");
-        auto decoded = decoder.array<MaterialApplication>(
-            *chain, pp, [&](const Json& pass, const std::string& p) {
-                auto application = decode_material_application(decoder, pass, p);
-                if (application &&
-                    std::ranges::any_of(application->parameters, [](const auto& parameter) {
-                        return !std::holds_alternative<MaterialApplicationLiteralSource>(
-                            parameter.source);
-                    })) {
-                    decoder.error(k_code_variant,
-                                  "Stage output postprocess requires literal overrides.", p);
-                    return std::optional<MaterialApplication>{};
+        auto decoded =
+            decoder.array<StageOutputPass>(*chain, pp, [&](const Json& pass, const std::string& p) {
+                using Output = std::optional<StageOutputPass>;
+                if (!decoder.object(pass, p, {"material", "parameters", "textures", "clock"}))
+                    return Output{};
+                auto clock = LayoutClockDomain::Gameplay;
+                if (const auto* clock_value = field(pass, "clock")) {
+                    const auto selected = decoder.enumeration<LayoutClockDomain>(
+                        *clock_value, pointer_child(p, "clock"),
+                        {{"gameplay", LayoutClockDomain::Gameplay},
+                         {"unscaled", LayoutClockDomain::UnscaledPresentation}});
+                    if (!selected)
+                        return Output{};
+                    clock = *selected;
                 }
-                return application;
+                auto source = pass;
+                source.erase("clock");
+                auto application = decode_material_application(decoder, source, p);
+                return application ? Output{{std::move(*application), clock}} : Output{};
             });
         if (!decoded)
             return std::nullopt;

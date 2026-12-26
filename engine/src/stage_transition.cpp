@@ -819,6 +819,7 @@ StageTransitionBackend::apply_room_camera_sample(const RealizedStageFrame& frame
         output.material_readback ? &*output.material_readback : nullptr);
     output.geometry = std::move(geometry).value();
     rebuild(output, std::move(items));
+    stage_detail::sample_output_postprocess(frame, output, m_stages.m_clock);
     output.input_transforms_sampled = output.geometry.admits_input;
     return Result::success();
 }
@@ -930,7 +931,9 @@ std::optional<StageTransitionBackend::Effect> StageTransitionBackend::prepare_ma
     const auto to = render_material_parameter_value(value.target_value);
     if (!from || !to || from->index() != to->index())
         return std::nullopt;
-    MaterialBlend blend{{}, value.target.parameter, *from, *to};
+    MaterialBlend blend{{}, value.target.parameter, *from, *to, std::nullopt};
+    if (std::holds_alternative<core::MaterialWideMaterialOccurrence>(value.target.occurrence))
+        blend.material_wide = value.target.material;
     const auto keys = core::stage_material_operation_nodes(*target.snapshot, value.target);
     for (const auto& key : keys) {
         const auto* stage = mounted(target, key.mount);
@@ -1485,6 +1488,7 @@ void StageTransitionBackend::snap_to_target(core::PresentationOperationRef opera
 void StageTransitionBackend::snap_disposable_model_state() noexcept
 {
     m_stages.reset_model_springs();
+    m_stages.reset_output_clocks();
 }
 
 void StageTransitionBackend::skip_operation(core::PresentationOperationRef operation)
@@ -2595,6 +2599,27 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                     flash->opacity * std::sin(std::numbers::pi_v<double> * progress(active)));
                 output.batch.draw_colored_quad(output.geometry.viewport, color);
             }
+    }
+    for (auto& output : outputs) {
+        stage_detail::sample_output_postprocess(*current, output, m_stages.m_clock);
+        auto& effect = output.world ? output.world->pass.effect : output.output_effect;
+        if (!effect || effect->postprocess.size() != output.postprocess_passes.size())
+            continue;
+        for (const auto& active : m_active) {
+            const auto* material = std::get_if<MaterialBlend>(&active.effect);
+            if (!material || !material->material_wide)
+                continue;
+            for (std::size_t i = 0; i < output.postprocess_passes.size(); ++i) {
+                const auto& pass = output.postprocess_passes[i];
+                if (pass.material != *material->material_wide ||
+                    !pass.material_wide.contains(material->parameter))
+                    continue;
+                for (auto& uniform : effect->postprocess[i].material_uniform_overrides)
+                    if (uniform.name == material->parameter)
+                        uniform.value = interpolate_uniform(material->source, material->target,
+                                                            progress(active));
+            }
+        }
     }
     return Result::success(std::move(outputs));
 }

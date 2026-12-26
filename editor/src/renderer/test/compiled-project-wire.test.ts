@@ -77,21 +77,29 @@ const outputWire = (postprocess: unknown) => {
 };
 
 it('round-trips ordered sparse Stage output passes and rejects malformed passes', () => {
-  const chain = [outputPass(0.25), { ...outputPass(0.75), parameters: [] }, outputPass(0.5)];
+  const chain = [
+    outputPass(0.25),
+    { ...outputPass(0.75), parameters: [] },
+    {
+      ...outputPass(0.5),
+      clock: 'unscaled',
+      parameters: [
+        { name: 'u_heat', type: 'float', source: { kind: 'property', property: 'heat' } },
+        {
+          name: 'u_time',
+          type: 'float',
+          source: { kind: 'standard-facet', facet: 'occurrence-time' },
+        },
+      ],
+    },
+  ];
   const wire = parseCompiledProjectWire(outputWire(chain));
   const roundTrip = JSON.parse(serializeCompiledProjectWire(wire));
   expect(roundTrip.stages[0].outputs[0].postprocess).toEqual(chain);
   for (const invalid of [
     [...chain, ...chain],
     [{ ...chain[0], id: 'durable-pass' }],
-    [
-      {
-        ...chain[0],
-        parameters: [
-          { name: 'u_tint', type: 'float', source: { kind: 'property', property: 'heat' } },
-        ],
-      },
-    ],
+    [{ ...chain[0], clock: 'wall' }],
   ])
     expect(compiledProjectWireSchema.safeParse(outputWire(invalid)).success).toBe(false);
 });
@@ -155,13 +163,15 @@ nativeIt(
   },
 );
 
-nativeIt('hashes output pass order and literal changes and omits the empty chain', () => {
+nativeIt('hashes output pass order, literals and clocks and omits their defaults', () => {
   const hash = (chain: unknown) => nativeSaveContract(parseCompiledProjectWire(outputWire(chain)));
   expect(hash([])).toBe(hash(undefined));
   const first = outputPass(0.25);
   const second = outputPass(0.75);
   expect(hash([first, second])).not.toBe(hash([second, first]));
   expect(hash([first, second])).not.toBe(hash([first, outputPass(0.5)]));
+  expect(hash([{ ...first, clock: 'gameplay' }])).toBe(hash([first]));
+  expect(hash([{ ...first, clock: 'unscaled' }])).not.toBe(hash([first]));
 });
 
 nativeIt('preserves the pre-Controller Save Contract with Canvas tone mapping', () => {

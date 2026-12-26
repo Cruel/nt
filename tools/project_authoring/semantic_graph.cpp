@@ -879,6 +879,14 @@ void walk(const Json& value, const std::string& path, const Json& owner, Builder
             graph.edge(owner, record_key("variables", id), path + "/$var",
                        "/variables/" + escape_pointer(id), "variable-ref");
     }
+    // Output filters bind Global Properties by scalar ID; owner-scoped Material bindings do not.
+    if (path.find("/postprocess/") != path.npos && path.ends_with("/source") &&
+        member_string(value, "kind") == "property") {
+        const auto id = member_string(value, "property");
+        if (!id.empty())
+            graph.edge(owner, record_key("variables", id), path + "/property",
+                       "/variables/" + escape_pointer(id), "variable-ref");
+    }
     // Composition Text Style values address the project Typography registry,
     // rather than a record collection. Retain the complete closed domain even
     // when the non-default style is not otherwise referenced.

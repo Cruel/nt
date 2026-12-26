@@ -53,6 +53,7 @@ import {
   validateActivityScope,
   spatialGridMeshSchema,
   MAX_STAGE_OUTPUT_POSTPROCESS_PASSES,
+  stageOutputPassClockValues,
   spatialOutputSchema,
   stageSurfaceSourceSchema,
   spatialTransformSchema,
@@ -4026,13 +4027,7 @@ export const compiledProjectWireSchema = strict({
                 postprocess: z
                   .array(
                     spatialMaterialApplicationSchema.extend({
-                      parameters: z.array(
-                        compiledMaterialApplicationParameterOverrideSchema.extend({
-                          source:
-                            compiledMaterialApplicationParameterOverrideSchema.shape.source
-                              .options[0],
-                        }),
-                      ),
+                      clock: z.enum(stageOutputPassClockValues).optional(),
                     }),
                   )
                   .max(MAX_STAGE_OUTPUT_POSTPROCESS_PASSES)

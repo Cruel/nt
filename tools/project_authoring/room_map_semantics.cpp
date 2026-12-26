@@ -757,6 +757,32 @@ private:
                     if (!material || material->role != "postprocess")
                         report(path + "/material/$ref", "spatial.postprocess_material_role",
                                "Stage output requires a postprocess Material.");
+                    if (const auto* parameters = field(pass, "parameters");
+                        parameters && parameters->is_object())
+                        for (const auto& parameter : parameters->object_range()) {
+                            const auto target = path + "/parameters/" + path_token(parameter.key());
+                            const auto* source = field(&parameter.value(), "source");
+                            const auto type = attribute(&parameter.value(), "type");
+                            const auto kind = attribute(source, "kind");
+                            if (kind == "standard-facet" && type != "float")
+                                report(target + "/source", "spatial.postprocess_parameter",
+                                       "Standard facets require a float parameter.");
+                            if (kind != "property")
+                                continue;
+                            const auto id = attribute(source, "property");
+                            const auto* variable = data("variables", id);
+                            const auto value = attribute(variable, "type");
+                            if (!variable)
+                                report(target + "/source/property",
+                                       "spatial.postprocess_property_missing",
+                                       "Missing Global Property '" + id + "'.");
+                            else if (!((type == "float" &&
+                                        (value == "number" || value == "integer")) ||
+                                       (type == "int" && value == "integer") ||
+                                       (type == "bool" && value == "boolean")))
+                                report(target + "/source/property", "spatial.postprocess_parameter",
+                                       "Global Property type is incompatible with the parameter.");
+                        }
                     const auto* textures = field(pass, "textures");
                     if (!textures || !textures->is_object())
                         continue;
