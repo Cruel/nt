@@ -137,7 +137,7 @@ TEST_CASE("shader compiler maps supported NovelTea shader variants")
     CHECK_FALSE(noveltea::shader_compile_variant_from_name("spirv"));
 }
 
-TEST_CASE("shader compiler compiles project shader sources and updates compiled refs")
+TEST_CASE("shader compiler publishes compiled refs and reuses unchanged outputs")
 {
     const auto temp = unique_temp_dir("compile");
     const auto options = make_options(temp);
@@ -172,29 +172,15 @@ TEST_CASE("shader compiler compiles project shader sources and updates compiled 
     CHECK(has_compiled_ref(*fragment, "essl-300",
                            "project:/shaders/bgfx/essl-300/sample_effect.fs.bin"));
 
-    std::filesystem::remove_all(temp);
-}
-
-TEST_CASE("shader compiler reports cache hits on unchanged second run")
-{
-    const auto temp = unique_temp_dir("cache");
-    const auto options = make_options(temp);
-    const auto project = make_source_project(options.project_root);
-
-    const noveltea::ShaderCompilerService compiler;
-    const auto first = compiler.compile_shader_project(project, options);
-    REQUIRE(first.success());
-    REQUIRE_FALSE(first.outputs.empty());
-
-    const auto second = compiler.compile_shader_project(project, options);
-    REQUIRE(second.success());
-    REQUIRE(second.outputs.size() == first.outputs.size());
-    for (std::size_t index = 0; index < second.outputs.size(); ++index) {
-        const auto& output = second.outputs[index];
+    const auto cached = compiler.compile_shader_project(project, options);
+    REQUIRE(cached.success());
+    REQUIRE(cached.outputs.size() == result.outputs.size());
+    for (std::size_t index = 0; index < cached.outputs.size(); ++index) {
+        const auto& output = cached.outputs[index];
         CHECK(output.cache_hit);
-        CHECK(output.byte_hash == first.outputs[index].byte_hash);
-        CHECK(output.byte_size == first.outputs[index].byte_size);
-        CHECK(output.cache_key == first.outputs[index].cache_key);
+        CHECK(output.byte_hash == result.outputs[index].byte_hash);
+        CHECK(output.byte_size == result.outputs[index].byte_size);
+        CHECK(output.cache_key == result.outputs[index].cache_key);
     }
 
     std::filesystem::remove_all(temp);
