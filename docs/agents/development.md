@@ -94,9 +94,14 @@ change.
 - Use the lowest sufficient layer: unit/component → semantic integration → authored semantic Test
   → authored UI Test → selected visual/readback integration → manual Feature Lab. Prefer existing
   seams over parallel test infrastructure; use visual tests when appearance itself is the contract.
-- Bug fixes normally gain regression coverage when the exact behavior is not already protected.
-  Update the natural existing test instead of duplicating it; use test-first regression reproduction
-  where practical.
+- Add a permanent bug-regression test only when the bug is **silent, high-blast-radius, or
+  structurally likely to recur** (e.g., save/schema corruption, determinism/rollback desync, crash
+  atomicity, path/security containment, or subtle async/race/rendering invariants not caught
+  immediately in ordinary use). Prefer adding one case or row to an existing boundary test rather
+  than a standalone `TEST_CASE` with fresh boilerplate, and use test-first reproduction where
+  practical. Do **not** keep permanent regression tests for incidental coding-time mistakes
+  (missed prop/field wiring, typos, one-off review findings, or trivial edge guards in fast-moving
+  UI) once the fix is verified.
 - Source/configuration tests are appropriate when the artifact itself is the external contract,
   rather than a proxy for runtime behavior. Assert the externally meaningful declarative property,
   not incidental source text or command syntax; do not restate an implementation as presence/absence

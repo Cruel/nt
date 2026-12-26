@@ -69,6 +69,10 @@ Do **not** preserve these by copy-pasting their assertions into surviving tests:
 - **Brittle source/workflow regex greps & hand-copied inventories:** CMake or `tests/ci/*.mjs`
   regex checks over source text or `.github/workflows/*.yml`, or manual "all/complete" lists that
   duplicate an owning schema/registry/CTest inventory.
+- **Historical one-off bug-fix tests on volatile code:** Tests retained solely because a past
+  commit fixed an incidental wiring bug, typo, review finding, or UI glitch. Unless the bug class
+  is silent, high-blast-radius, or structurally likely to recur (Tier A), delete it with a 1-line
+  accepted-risk note rather than treating git history as a retention mandate.
 - **Historical certification ledgers treated as permanent CI mandates:** Finished certification
   reports in `docs/archive/` or GitHub issues are historical evidence, never a mandate to keep
   superseded tests alive.

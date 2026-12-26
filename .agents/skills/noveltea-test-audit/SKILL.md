@@ -72,6 +72,11 @@ Tests whose maintenance, compile, or refactor cost outweighs the pre-release ris
 - **Heavy boilerplate & Cartesian sprawl:** Repeated `tests/projects/feature-lab` clones per
   `SECTION`/case, Cartesian `fault × fixture-size` matrices, redundant valid-to-valid
   `--no-daemon` replays, and one-`TEST_CASE`-per-ticket copies duplicating setup.
+- **Incidental historical bug-fix tests:** Permanent tests left behind from one-off coding-time
+  mistakes, missed prop/field wiring, review-round nits, or transient UI glitches on volatile
+  surfaces. Coming from a past bug-fix commit does **not** make a test Tier A; keep a historical
+  regression test only if the failure mode is silent, high-blast-radius, or structurally likely to
+  recur.
 - **Tautologies, brittle greps & test-only seams:** Assertion-free probes, self-comparisons,
   copied inventories, source/workflow-YAML regex greps duplicating executable checks, negative
   controls passing for an unrelated earlier guard, and tests whose sole purpose is keeping a
@@ -113,9 +118,10 @@ Before adding or keeping a new test or certification suite in a PR/ticket, answe
 4. **Seam cost & proportionality:** Does it force a test-only production export, flag, or wrapper,
    or add more test code than the change's risk justifies? If yes, move to a real boundary or trim.
 
-Bug regression tests should still fail pre-fix for the intended reason and pass after repair. If a
-behavior-preserving refactor breaks a Tier B test, delete or move it to the real boundary rather than
-preserving old internals.
+Permanent bug-regression tests are reserved for silent, high-blast-radius, or structurally
+recurring bugs (failing pre-fix and passing post-fix); reject permanent tests for incidental
+coding-time wiring mistakes or one-off review nits. If a behavior-preserving refactor breaks a
+Tier B test, delete or move it to the real boundary rather than preserving old internals.
 
 ## Misplaced, Skipped, and Major Retirements
 
