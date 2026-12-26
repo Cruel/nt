@@ -360,12 +360,18 @@ public:
     using OutputSurfaceAllocator =
         std::function<core::Result<RenderSurfaceLease, core::Diagnostics>(
             const core::StageSurfaceSize&, bool with_depth)>;
+    // Allocates linear RGBA16F storage for one Canvas group of an HDR output. `size` is the
+    // named output's own size, or null for a viewport output.
+    using GroupSurfaceAllocator = std::function<core::Result<RenderSurfaceLease, core::Diagnostics>(
+        Rect, const core::StageSurfaceSize* size)>;
     explicit StagePresentationBackend(SpriteResourceResolver& resources,
                                       SurfaceAllocator surfaces = {},
                                       SurfaceAllocator depth_surfaces = {},
-                                      OutputSurfaceAllocator output_surfaces = {})
+                                      OutputSurfaceAllocator output_surfaces = {},
+                                      GroupSurfaceAllocator linear_groups = {})
         : m_resources(resources), m_surfaces(std::move(surfaces)),
-          m_depth_surfaces(std::move(depth_surfaces)), m_output_surfaces(std::move(output_surfaces))
+          m_depth_surfaces(std::move(depth_surfaces)),
+          m_output_surfaces(std::move(output_surfaces)), m_linear_groups(std::move(linear_groups))
     {
     }
 
@@ -536,6 +542,7 @@ private:
     // Color and depth allocators for one output, honoring the size its producer chose.
     [[nodiscard]] std::pair<SurfaceAllocator, SurfaceAllocator>
     output_allocators(const core::StageOutputSnapshot& output) const;
+    [[nodiscard]] SurfaceAllocator group_allocator(const core::StageOutputSnapshot& output) const;
     [[nodiscard]] std::map<core::StageOccurrenceId, Vec2>
     resolve_ripple_pointers(const RealizedStageFrame& frame) const;
     void rebuild_batches(RealizedStageFrame& frame, bool sample_media = true);
@@ -546,6 +553,7 @@ private:
     SurfaceAllocator m_surfaces;
     SurfaceAllocator m_depth_surfaces;
     OutputSurfaceAllocator m_output_surfaces;
+    GroupSurfaceAllocator m_linear_groups;
     std::map<core::PresentationSnapshotRevision, std::shared_ptr<RealizedStageFrame>> m_frames;
     std::map<core::PresentationSnapshotRevision, core::RuntimePresentationSnapshot> m_snapshots;
     std::optional<core::PresentationSnapshotRevision> m_revision;

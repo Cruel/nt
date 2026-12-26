@@ -197,6 +197,11 @@ always use `normal`.
   using per-draw `u_outputPipeline`, decode straight sRGB once, then resolve with `hdr_resolve`
   (Stage curve + sRGB encode + transparent premultiplied resolve) into the public premultiplied
   RGBA8 surface. SDR Canvas outputs stay on the existing path with no float targets or extra passes.
+- A flattened group of an HDR output sets `StageSurfaceEffect::keep_linear`. Its scratch, blur
+  intermediates and own surface are RGBA16F, and its promotion is a plain copy, so its parent reads
+  linear light and only the output resolves. `allocate_stage_group_surface()` falls back to RGBA8,
+  and the lease's `format` decides whether that group can be linear. `u_outputPipeline` tells a
+  shader when its source is already linear and when Screen or Multiply needs source RGB clamped.
 - `RenderHost::probe_hdr_capability()` checks native RGBA16F 2D sampling, framebuffer support,
   texture validity with linear clamp flags and attachment/size limits without requiring MRT,
   indexed blending, float32 blending or HDR MSAA. Unsupported devices fall back to SDR with a

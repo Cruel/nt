@@ -29,7 +29,8 @@ policies.
   HDR pipelines, set `shaderOutput: sdr-and-linear-hdr`, declare renderer-owned `uniform vec4
 u_outputPipeline;` so it reflects in every compiled variant, and convert outputs with
   `noveltea_shader.sc` helpers (`noveltea_output_is_linear_hdr`, `noveltea_output_from_linear`,
-  `noveltea_output_from_srgb`).
+  `noveltea_output_from_srgb`). In the HDR branch read `s_texColor` color through
+  `noveltea_draw_texture_to_linear`, because a flattened group already holds linear light.
 - **Reserved renderer inputs:** Renderer-owned samplers and uniforms come from the selected role in
   [`../reference/materials.md`](../reference/materials.md); never override their sources in
   authoring data.

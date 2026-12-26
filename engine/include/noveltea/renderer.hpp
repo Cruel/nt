@@ -198,6 +198,10 @@ public:
     // One named Stage output, at the size its author chose rather than a logical viewport.
     [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
     allocate_stage_output_surface(const core::StageSurfaceSize& size, bool with_depth);
+    // Linear RGBA16F storage for a flattened group of an HDR output, or RGBA8 where that is
+    // unsupported. The lease records which. `size` is the named output's own size, if any.
+    [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
+    allocate_stage_group_surface(Rect logical_area, const core::StageSurfaceSize* size = nullptr);
     [[nodiscard]] core::Result<void, core::Diagnostics> draw_stage_surface_passes(
         std::span<const StageSurfacePass> passes,
         const std::function<core::Result<void, core::Diagnostics>(

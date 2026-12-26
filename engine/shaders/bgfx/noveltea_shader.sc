@@ -28,7 +28,9 @@ vec3 noveltea_linear_to_srgb(vec3 linear_rgb)
                step(vec3_splat(0.0031308), c));
 }
 
-// `output_pipeline` is the renderer-owned `vec4 u_outputPipeline` (x = 0 SDR, x = 1 linear HDR).
+// `output_pipeline` is the renderer-owned `vec4 u_outputPipeline`.
+// x: 0 SDR, 1 linear HDR. y: 1 when s_texColor already holds linear light (HDR only).
+// z: 1 when the Blend Mode needs source RGB within [0, 1] (HDR Screen and Multiply). w: reserved.
 bool noveltea_output_is_linear_hdr(vec4 output_pipeline)
 {
     return output_pipeline.x > 0.5;
@@ -46,6 +48,21 @@ vec3 noveltea_stage_tone_map(vec3 linear_rgb, float mode)
     return c;
 }
 
+// Linear light from straight s_texColor RGB, decoding only display-referred sources. HDR only.
+vec3 noveltea_draw_texture_to_linear(vec3 straight_rgb, vec4 output_pipeline)
+{
+    return output_pipeline.y > 0.5 ? max(straight_rgb, vec3_splat(0.0))
+                                   : noveltea_srgb_to_linear(straight_rgb);
+}
+
+// Bounding premultiplied RGB by alpha is the same as clamping straight RGB to 1.
+vec4 noveltea_limit_blend_source(vec4 premultiplied, vec4 output_pipeline)
+{
+    return output_pipeline.z > 0.5
+        ? vec4(min(premultiplied.rgb, vec3_splat(premultiplied.a)), premultiplied.a)
+        : premultiplied;
+}
+
 // Converts straight-alpha linear RGB to premultiplied output for the active output pipeline.
 vec4 noveltea_output_from_linear(vec4 straight_linear_rgba, vec4 output_pipeline)
 {
@@ -53,7 +70,7 @@ vec4 noveltea_output_from_linear(vec4 straight_linear_rgba, vec4 output_pipeline
     vec3 rgb = noveltea_output_is_linear_hdr(output_pipeline)
         ? max(straight_linear_rgba.rgb, vec3_splat(0.0))
         : noveltea_linear_to_srgb(straight_linear_rgba.rgb);
-    return noveltea_premultiply_alpha(vec4(rgb, alpha));
+    return noveltea_limit_blend_source(noveltea_premultiply_alpha(vec4(rgb, alpha)), output_pipeline);
 }
 
 // Converts straight-alpha sRGB color to premultiplied output for the active output pipeline.
@@ -63,7 +80,7 @@ vec4 noveltea_output_from_srgb(vec4 straight_srgb_rgba, vec4 output_pipeline)
     vec3 rgb = noveltea_output_is_linear_hdr(output_pipeline)
         ? noveltea_srgb_to_linear(straight_srgb_rgba.rgb)
         : clamp(straight_srgb_rgba.rgb, vec3_splat(0.0), vec3_splat(1.0));
-    return noveltea_premultiply_alpha(vec4(rgb, alpha));
+    return noveltea_limit_blend_source(noveltea_premultiply_alpha(vec4(rgb, alpha)), output_pipeline);
 }
 
 // `premultiplied_textures` is the renderer's `engine.premultiplied_textures` input.

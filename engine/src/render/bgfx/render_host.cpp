@@ -187,12 +187,13 @@ allocate_surface_resource(RenderSurfaceExtent size, bool with_depth,
 #endif
         return std::nullopt;
     }
-    return RenderSurfaceResource{texture.idx, framebuffer.idx, attachments[1].idx
+    return RenderSurfaceResource{.texture = texture.idx,
+                                 .framebuffer = framebuffer.idx,
+                                 .depth_texture = attachments[1].idx,
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-                                 ,
-                                 bounds.idx
+                                 .editor_bounds_texture = bounds.idx,
 #endif
-    };
+                                 .format = color_format};
 }
 } // namespace
 
@@ -1013,14 +1014,14 @@ RenderHost::stage_surface_intermediate(std::uint16_t slot, std::uint16_t index,
     return Result::success(*target.resource);
 }
 
-core::DiagnosticResult<RenderSurface> RenderHost::create_surface(RenderSurfaceExtent extent,
-                                                                 bool with_depth)
+core::DiagnosticResult<RenderSurface>
+RenderHost::create_surface(RenderSurfaceExtent extent, bool with_depth, RenderSurfaceFormat format)
 {
     using Result = core::DiagnosticResult<RenderSurface>;
     if (!m_initialized)
         return Result::failure({"render_host.uninitialized", "Render host is not initialized"});
-    auto result = m_surfaces.acquire(extent, [with_depth](RenderSurfaceExtent size) {
-        return allocate_surface_resource(size, with_depth);
+    auto result = m_surfaces.acquire(extent, [with_depth, format](RenderSurfaceExtent size) {
+        return allocate_surface_resource(size, with_depth, BGFX_TEXTURE_RT, format);
     });
     if (result) {
         ++m_spatial_counters.color_target_allocations;
@@ -1031,17 +1032,18 @@ core::DiagnosticResult<RenderSurface> RenderHost::create_surface(RenderSurfaceEx
 }
 
 core::DiagnosticResult<RenderSurface> RenderHost::create_stage_surface(RenderSurfaceExtent extent,
-                                                                       bool with_depth)
+                                                                       bool with_depth,
+                                                                       RenderSurfaceFormat format)
 {
     using Result = core::DiagnosticResult<RenderSurface>;
     if (!m_initialized)
         return Result::failure({"render_host.uninitialized", "Render host is not initialized"});
     const auto reusable = std::ranges::find_if(m_idle_stage_surfaces, [&](const auto& item) {
         return item.extent == extent && item.resource.has_depth() == with_depth &&
-               item.retired_frame != m_bgfx_frame;
+               item.resource.format == format && item.retired_frame != m_bgfx_frame;
     });
     if (reusable == m_idle_stage_surfaces.end())
-        return create_surface(extent, with_depth);
+        return create_surface(extent, with_depth, format);
     auto acquired = m_surfaces.acquire(
         extent, [&](RenderSurfaceExtent) { return std::optional{reusable->resource}; });
     if (acquired)
@@ -1058,19 +1060,23 @@ bool RenderHost::release_stage_surface(RenderSurface surface, RenderSurfaceExten
     // recently retired physical targets (and at most 64 MiB of backing).
     // Reacquisition waits for a frame boundary and always creates a new
     // generation, so preflight cannot mistake reused pixels for admission.
-    const auto bytes = [](RenderSurfaceExtent e) { return std::uint64_t{e.width} * e.height * 8; };
+    const auto bytes = [](RenderSurfaceExtent e, RenderSurfaceFormat format) {
+        // Color plus up to 32 bits of depth.
+        return std::uint64_t{e.width} * e.height * (render_surface_bytes_per_pixel(format) + 4);
+    };
     constexpr std::uint64_t budget = 64 * 1024 * 1024;
-    const auto size = bytes(extent);
+    const auto size = bytes(extent, released.value().format);
     if (size > budget) {
         destroy_surface_resource(released.value());
         return true;
     }
     std::uint64_t total = size;
     for (const auto& item : m_idle_stage_surfaces)
-        total += bytes(item.extent);
+        total += bytes(item.extent, item.resource.format);
     while (!m_idle_stage_surfaces.empty() &&
            (m_idle_stage_surfaces.size() >= 4 || total > budget)) {
-        total -= bytes(m_idle_stage_surfaces.front().extent);
+        total -= bytes(m_idle_stage_surfaces.front().extent,
+                       m_idle_stage_surfaces.front().resource.format);
         destroy_surface_resource(m_idle_stage_surfaces.front().resource);
         m_idle_stage_surfaces.erase(m_idle_stage_surfaces.begin());
     }

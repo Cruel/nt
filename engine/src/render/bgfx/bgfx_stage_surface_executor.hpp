@@ -37,10 +37,12 @@ public:
     {
         m_candidate_presentation = presentation;
     }
-    core::Result<RenderSurfaceLease, core::Diagnostics> allocate_stage_surface(Rect,
-                                                                               bool with_depth);
     core::Result<RenderSurfaceLease, core::Diagnostics>
-    allocate_stage_output_surface(const core::StageSurfaceSize& size, bool with_depth);
+    allocate_stage_surface(Rect, bool with_depth,
+                           RenderSurfaceFormat format = RenderSurfaceFormat::Rgba8);
+    core::Result<RenderSurfaceLease, core::Diagnostics>
+    allocate_stage_output_surface(const core::StageSurfaceSize& size, bool with_depth,
+                                  RenderSurfaceFormat format = RenderSurfaceFormat::Rgba8);
     core::Result<void, core::Diagnostics>
         validate_stage_surface_passes(std::span<const StageSurfacePass>) const;
     core::Result<void, core::Diagnostics> draw_stage_surface_passes(
@@ -103,6 +105,12 @@ private:
         core::ColorPipeline requested = core::ColorPipeline::Sdr;
         core::ColorPipeline effective = core::ColorPipeline::Sdr;
         std::string fallback_reason;
+
+        // Every color target of a pass that fell back to SDR is RGBA8.
+        [[nodiscard]] RenderSurfaceFormat storage(RenderSurfaceFormat reserved) const noexcept
+        {
+            return requested == effective ? reserved : RenderSurfaceFormat::Rgba8;
+        }
     };
     [[nodiscard]] EffectivePipeline resolve_effective_pipeline(const StageSurfacePass& pass,
                                                                bool record_diagnostics);
@@ -121,9 +129,13 @@ private:
     // and the vertical step share the first intermediate; no step samples its own target.
     core::DiagnosticResult<FilteredImage>
     filter_stage_surface(const StageSurfaceEffect& effect, const StageProducerInterval& interval,
-                         std::uint16_t scratch, RenderSurfaceExtent extent, bool effective_hdr);
+                         std::uint16_t scratch, RenderSurfaceExtent extent,
+                         const EffectivePipeline& pipeline);
     core::Result<RenderSurfaceLease, core::Diagnostics>
-    lease_stage_surface(RenderSurfaceExtent extent, bool with_depth, std::uint64_t output_bytes);
+    lease_stage_surface(RenderSurfaceExtent extent, bool with_depth, std::uint64_t output_bytes,
+                        RenderSurfaceFormat format);
+    [[nodiscard]] RenderSurfaceFormat storable_format(RenderSurfaceFormat format) const;
+    [[nodiscard]] bool linear_hdr_ready() const;
     core::Result<void, core::Diagnostics>
     append_shadow_passes(std::vector<StageSurfacePass>& passes, bool preflight);
     RenderHost* m_render_host;

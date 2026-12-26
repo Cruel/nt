@@ -259,7 +259,7 @@ core::Result<void, core::Diagnostics>
 prepare_canvas(RealizedStageOutput& realized, const core::MountedStage& stage,
                const core::StageOutputSnapshot& output,
                std::span<const RealizedStageOutput> previous, SpriteResourceResolver& resources,
-               const SurfaceAllocator& surfaces,
+               const SurfaceAllocator& surfaces, const SurfaceAllocator& group_surfaces,
                const std::set<core::StageOccurrenceId>& blur_writers)
 {
     using Result = core::Result<void, core::Diagnostics>;
@@ -316,7 +316,7 @@ prepare_canvas(RealizedStageOutput& realized, const core::MountedStage& stage,
                 range.maximum + (outer_reach == reaches.end() ? 0.0f : outer_reach->second);
             reaches.emplace(node.occurrence, node.flatten_bounds ? 0.0f : reach);
             const auto area = group_surface_area(realized.geometry, node.occurrence, reach);
-            auto surface = surfaces(area);
+            auto surface = group_surfaces(area);
             if (!surface)
                 return Result::failure(std::move(surface).error());
             if (!surface.value())
@@ -828,6 +828,8 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
     }
     // Everything drawn only for a named surface counts against the effect working set.
     const auto effect = output.surface ? std::optional{StageSurfaceEffect{}} : std::nullopt;
+    const bool hdr = output.geometry.color_pipeline == core::ColorPipeline::Hdr;
+    const auto group_format = hdr ? RenderSurfaceFormat::Rgba16f : RenderSurfaceFormat::Rgba8;
     // Mounted nodes are parent-before-child. Reverse traversal gives a valid
     // producer-before-consumer order, including nested flatten groups.
     for (auto group = output.groups.rbegin(); group != output.groups.rend(); ++group) {
@@ -918,9 +920,16 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
             // larger filter scale for it.
             const float projection =
                 local ? 0.0f : std::max(group->raster_scale.x, group->raster_scale.y);
-            pass_effect =
-                stage_blur_demand(group->surface->extent, group->blur_range, projection, shaded)
-                    .effect;
+            pass_effect = stage_blur_demand(group->surface->extent, group->blur_range, projection,
+                                            shaded, group_format)
+                              .effect;
+        }
+        if (hdr) {
+            if (!pass_effect)
+                pass_effect = StageSurfaceEffect{};
+            pass_effect->requested_pipeline = core::ColorPipeline::Hdr;
+            pass_effect->scratch_format = group_format;
+            pass_effect->keep_linear = true;
         }
         QuadBatch batch;
         for (auto& item : items) {

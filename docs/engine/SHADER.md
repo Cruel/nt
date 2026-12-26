@@ -47,7 +47,11 @@ The renderer supplies `uniform vec4 u_outputPipeline;` to `engine-2d` and `engin
 stages:
 
 - `u_outputPipeline.x` is `0.0` for SDR output and `1.0` for linear HDR output.
-- `u_outputPipeline.yzw` are reserved at `0.0`.
+- `u_outputPipeline.y` is `1.0` when `s_texColor` already holds linear light, as it does for a
+  flattened group of an HDR output, and `0.0` when it holds display color. It is only set in HDR.
+- `u_outputPipeline.z` is `1.0` when the draw's Blend Mode needs source RGB within `[0, 1]` before
+  premultiplication: Screen and Multiply in HDR.
+- `u_outputPipeline.w` is reserved at `0.0`.
 - `u_outputPipeline` is renderer-owned, excluded from editable parameters and orphan diagnostics,
   and rejects authored or runtime overrides.
 
@@ -60,6 +64,10 @@ wrongly typed declarations fail certification and identify the affected target v
 
 - `noveltea_srgb_to_linear(vec3 srgb)` and `noveltea_linear_to_srgb(vec3 linear_rgb)`
 - `noveltea_output_is_linear_hdr(vec4 output_pipeline)`
+- `noveltea_draw_texture_to_linear(vec3 straight_rgb, vec4 output_pipeline)`, which decodes
+  `s_texColor` for HDR only when it holds display color
+- `noveltea_limit_blend_source(vec4 premultiplied, vec4 output_pipeline)`, which the two output
+  helpers below already apply
 - `noveltea_output_from_linear(vec4 straight_linear_rgba, vec4 output_pipeline)`
 - `noveltea_output_from_srgb(vec4 straight_srgb_rgba, vec4 output_pipeline)`
 

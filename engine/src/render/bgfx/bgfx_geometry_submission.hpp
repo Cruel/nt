@@ -208,7 +208,9 @@ private:
                                                     std::uint16_t ordinary) const;
     void set_color_grade(const std::optional<core::ColorMatrix>&, bool keep_alpha,
                          bool premultiplied_source) const;
-    void set_output_pipeline(MaterialOutputPipeline pipeline) const;
+    void set_output_pipeline(
+        MaterialOutputPipeline pipeline, bool linear_texture = false,
+        stage_node_registry::BlendMode mode = stage_node_registry::default_blend_mode) const;
     bool submit_default_quad(const QuadCommand&, std::uint16_t view,
                              std::optional<RasterScissor> clip);
     bool bind_material_quad(const QuadCommand&, std::optional<std::uint16_t> view,

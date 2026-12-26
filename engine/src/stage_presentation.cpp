@@ -1939,11 +1939,11 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             auto blur_writers = core::stage_blur_writers(*candidate->snapshot, *stage);
             if (!blur_writers)
                 return Result::failure(std::move(blur_writers).error());
-            auto prepared =
-                prepare_canvas(realized, *stage, output,
-                               previous ? std::span<const RealizedStageOutput>{previous->outputs}
-                                        : std::span<const RealizedStageOutput>{},
-                               m_resources, allocate_color, blur_writers.value());
+            auto prepared = prepare_canvas(
+                realized, *stage, output,
+                previous ? std::span<const RealizedStageOutput>{previous->outputs}
+                         : std::span<const RealizedStageOutput>{},
+                m_resources, allocate_color, group_allocator(output), blur_writers.value());
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
         }
@@ -2129,6 +2129,18 @@ StagePresentationBackend::output_allocators(const core::StageOutputSnapshot& out
         };
     };
     return {allocate(false), allocate(true)};
+}
+
+StagePresentationBackend::SurfaceAllocator
+StagePresentationBackend::group_allocator(const core::StageOutputSnapshot& output) const
+{
+    if (output.color_pipeline != core::ColorPipeline::Hdr || !m_linear_groups)
+        return output_allocators(output).first;
+    const auto* surface = std::get_if<core::SurfaceOutput>(&output.target);
+    return [allocator = m_linear_groups,
+            size = surface ? std::optional{surface->size} : std::nullopt](Rect area) {
+        return allocator(area, size ? &*size : nullptr);
+    };
 }
 
 std::map<core::StageOccurrenceId, Vec2>

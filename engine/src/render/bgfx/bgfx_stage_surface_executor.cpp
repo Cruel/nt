@@ -17,7 +17,8 @@
 namespace noveltea::bgfx_backend {
 
 core::Result<RenderSurfaceLease, core::Diagnostics>
-StageSurfaceExecutor::allocate_stage_surface(Rect viewport, bool with_depth)
+StageSurfaceExecutor::allocate_stage_surface(Rect viewport, bool with_depth,
+                                             RenderSurfaceFormat format)
 {
     using Result = core::Result<RenderSurfaceLease, core::Diagnostics>;
     const auto& presentation =
@@ -35,12 +36,13 @@ StageSurfaceExecutor::allocate_stage_surface(Rect viewport, bool with_depth)
         return Result::failure({{.code = "stage.surface_extent_invalid",
                                  .message = "Invalid Stage surface raster extent"}});
     return lease_stage_surface(
-        {static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height)}, with_depth, 0);
+        {static_cast<std::uint16_t>(width), static_cast<std::uint16_t>(height)}, with_depth, 0,
+        storable_format(format));
 }
 
 core::Result<RenderSurfaceLease, core::Diagnostics>
 StageSurfaceExecutor::allocate_stage_output_surface(const core::StageSurfaceSize& size,
-                                                    bool with_depth)
+                                                    bool with_depth, RenderSurfaceFormat format)
 {
     using Result = core::Result<RenderSurfaceLease, core::Diagnostics>;
     const auto* caps = bgfx::getCaps();
@@ -57,8 +59,11 @@ StageSurfaceExecutor::allocate_stage_output_surface(const core::StageSurfaceSize
     const RenderSurfaceExtent extent{static_cast<std::uint16_t>(resolved.value().width),
                                      static_cast<std::uint16_t>(resolved.value().height)};
     // Refuse before creating the texture. Leases of the revision being replaced still count.
-    const EffectSurfaceAllocation output{
-        .kind = EffectSurfaceAllocation::Kind::Output, .extent = extent, .depth = with_depth};
+    format = storable_format(format);
+    const EffectSurfaceAllocation output{.kind = EffectSurfaceAllocation::Kind::Output,
+                                         .extent = extent,
+                                         .format = format,
+                                         .depth = with_depth};
     const auto bytes = output.checked_bytes();
     const auto demand = bytes ? checked_add_u64(*m_output_surface_bytes, *bytes) : std::nullopt;
     if (!demand || *demand > m_effect_memory.limit())
@@ -66,19 +71,31 @@ StageSurfaceExecutor::allocate_stage_output_surface(const core::StageSurfaceSize
             {{.code = "stage.effect_memory_capacity",
               .message = EffectWorkingSet::format_capacity_error(
                   demand, m_effect_memory.limit(), {}, output, bytes, *m_output_surface_bytes)}});
-    return lease_stage_surface(extent, with_depth, *bytes);
+    return lease_stage_surface(extent, with_depth, *bytes, format);
+}
+
+RenderSurfaceFormat StageSurfaceExecutor::storable_format(RenderSurfaceFormat format) const
+{
+    return format == RenderSurfaceFormat::Rgba16f && linear_hdr_ready()
+               ? format
+               : RenderSurfaceFormat::Rgba8;
+}
+
+bool StageSurfaceExecutor::linear_hdr_ready() const
+{
+    return m_render_host->probe_hdr_capability().supported && m_geometry.hdr_resolve_ready();
 }
 
 core::Result<RenderSurfaceLease, core::Diagnostics>
 StageSurfaceExecutor::lease_stage_surface(RenderSurfaceExtent extent, bool with_depth,
-                                          std::uint64_t output_bytes)
+                                          std::uint64_t output_bytes, RenderSurfaceFormat format)
 {
     using Result = core::Result<RenderSurfaceLease, core::Diagnostics>;
-    auto allocated = m_render_host->create_stage_surface(extent, with_depth);
+    auto allocated = m_render_host->create_stage_surface(extent, with_depth, format);
     if (!allocated && allocated.error().code == "render_surface.pool_exhausted" &&
         !m_idle_shadow_targets.empty()) {
         m_idle_shadow_targets.clear();
-        allocated = m_render_host->create_stage_surface(extent, with_depth);
+        allocated = m_render_host->create_stage_surface(extent, with_depth, format);
     }
     if (!allocated)
         return Result::failure({allocated.error()});
@@ -87,7 +104,7 @@ StageSurfaceExecutor::lease_stage_surface(RenderSurfaceExtent extent, bool with_
     const std::weak_ptr<int> lifetime = m_surface_lifetime;
     *m_output_surface_bytes += output_bytes;
     return Result::success(RenderSurfaceLease(
-        new RetainedRenderSurface{allocated.value(), extent},
+        new RetainedRenderSurface{allocated.value(), extent, format},
         [host = m_render_host, lifetime, charged = m_output_surface_bytes,
          output_bytes](const RetainedRenderSurface* resource) {
             *charged -= output_bytes;
@@ -177,12 +194,16 @@ StageSurfaceExecutor::probe_effective_pipeline(const StageSurfacePass& pass) con
 {
     if (!pass.effect || pass.effect->requested_pipeline != core::ColorPipeline::Hdr)
         return {};
-    const auto capability = m_render_host->probe_hdr_capability();
-    if (capability.supported && m_geometry.hdr_resolve_ready())
+    // A group whose surface fell back to RGBA8 composites in display color for this frame.
+    const bool storable = !pass.effect->keep_linear ||
+                          (pass.target && pass.target->format == RenderSurfaceFormat::Rgba16f);
+    if (storable && linear_hdr_ready())
         return {core::ColorPipeline::Hdr, core::ColorPipeline::Hdr, {}};
+    const auto capability = m_render_host->probe_hdr_capability();
     return {core::ColorPipeline::Hdr, core::ColorPipeline::Sdr,
-            capability.supported ? "Built-in HDR resolve shader is unavailable."
-                                 : capability.reason};
+            !capability.supported ? capability.reason
+            : !storable           ? "Canvas group surface has no linear storage."
+                                  : "Built-in HDR resolve shader is unavailable."};
 }
 
 StageSurfaceExecutor::EffectivePipeline
@@ -319,6 +340,7 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
             auto charged = charge({.kind = EffectSurfaceAllocation::Kind::Output,
                                    .surface = target,
                                    .extent = extent,
+                                   .format = pass.target->format,
                                    .depth = m_render_host->has_depth(target)});
             if (!charged)
                 return Result::failure({charged.error()});
@@ -354,11 +376,7 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
                         {{.code = "stage.scratch_capacity",
                           .message = "Stage producer intermediate budget exhausted"}});
                 const auto effective_pipeline = probe_effective_pipeline(pass);
-                const auto scratch_format =
-                    effective_pipeline.requested == core::ColorPipeline::Hdr &&
-                            effective_pipeline.effective == core::ColorPipeline::Sdr
-                        ? RenderSurfaceFormat::Rgba8
-                        : pass.effect->scratch_format;
+                const auto scratch_format = effective_pipeline.storage(pass.effect->scratch_format);
                 const std::uint16_t scratch_samples =
                     world && scratch_format == RenderSurfaceFormat::Rgba8
                         ? RenderHost::world_scratch_samples()
@@ -377,7 +395,8 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
                                       .scratch_slot = interval.scratch_slot,
                                       .index = intermediate,
                                       .extent = pass.effect->intermediates[intermediate],
-                                      .format = pass.effect->intermediate_format(intermediate)});
+                                      .format = effective_pipeline.storage(
+                                          pass.effect->intermediate_format(intermediate))});
                 }
                 if (!charged)
                     return Result::failure({charged.error()});
@@ -707,9 +726,10 @@ core::DiagnosticResult<StageSurfaceExecutor::FilteredImage>
 StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
                                            const StageProducerInterval& interval,
                                            std::uint16_t scratch, RenderSurfaceExtent extent,
-                                           bool effective_hdr)
+                                           const EffectivePipeline& pipeline)
 {
     using Result = core::DiagnosticResult<FilteredImage>;
+    const bool effective_hdr = pipeline.effective == core::ColorPipeline::Hdr;
     if (!effect.postprocess.empty()) {
         const auto count = effect.postprocess.size();
         const bool hdr_resolve_step = effective_hdr;
@@ -794,9 +814,9 @@ StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
         return Result::failure({"stage.blur_reservation", "Stage blur exceeds its reservation"});
     std::array<RenderSurfaceResource, 2> targets;
     for (std::uint16_t index = 0; index < 2; ++index) {
-        auto target = m_render_host->stage_surface_intermediate(interval.scratch_slot, index,
-                                                                effect.intermediates[index],
-                                                                effect.intermediate_format(index));
+        auto target = m_render_host->stage_surface_intermediate(
+            interval.scratch_slot, index, effect.intermediates[index],
+            pipeline.storage(effect.intermediate_format(index)));
         if (!target)
             return Result::failure(target.error());
         targets[index] = target.value();
@@ -848,9 +868,13 @@ StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
         begin(0, extent, blur.viewport);
         auto shade = *blur.shade;
         shade.texture = Texture{scratch};
-        if (!m_geometry.submit_quad(shade, view, 1,
-                                    RasterScissor{0, 0, extent.width, extent.height}, true, true,
-                                    std::nullopt))
+        shade.linear_texture = effective_hdr;
+        QuadBatch shading;
+        shading.draw(std::move(shade));
+        if (!m_geometry.submit_batch(
+                shading, view, 1, RasterScissor{0, 0, extent.width, extent.height}, true,
+                std::nullopt,
+                effective_hdr ? MaterialOutputPipeline::LinearHdr : MaterialOutputPipeline::Sdr))
             return failed();
         source = targets[0].texture;
         source_extent = effect.intermediates[0];
@@ -1100,18 +1124,14 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             continue;
         const auto pipeline = resolve_effective_pipeline(pass, !preflight);
         const bool effective_hdr = pipeline.effective == core::ColorPipeline::Hdr;
-        if (!preflight) {
+        if (!preflight && !(pass.effect && pass.effect->keep_linear)) {
             m_color_pipeline_diagnostics.push_back(
                 {.requested = pipeline.requested == core::ColorPipeline::Hdr ? "hdr" : "sdr",
                  .effective = effective_hdr ? "hdr" : "sdr",
                  .fallback_reason = pipeline.fallback_reason});
         }
-        const auto scratch_format =
-            pass.effect ? (effective_hdr ? RenderSurfaceFormat::Rgba16f
-                                         : (pipeline.requested == core::ColorPipeline::Hdr
-                                                ? RenderSurfaceFormat::Rgba8
-                                                : pass.effect->scratch_format))
-                        : RenderSurfaceFormat::Rgba8;
+        const auto scratch_format = pass.effect ? pipeline.storage(pass.effect->scratch_format)
+                                                : RenderSurfaceFormat::Rgba8;
         auto scratch = m_render_host->stage_surface_scratch(
             plan.fresh[index]->scratch_slot, extent,
             std::holds_alternative<WorldMeshBatch>(pass.content), scratch_format);
@@ -1122,7 +1142,7 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             effective_hdr && pass.effect && !pass.effect->postprocess.empty();
         if (pass.effect) {
             auto filtered = filter_stage_surface(*pass.effect, *plan.fresh[index], image.texture,
-                                                 extent, effective_hdr);
+                                                 extent, pipeline);
             if (!filtered)
                 return retain_or_fail({filtered.error()});
             image = filtered.value();
@@ -1133,7 +1153,7 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                             m_render_host->framebuffer_index(pass.target->surface),
                             extent,
                             {},
-                            effective_hdr && !resolve_in_filter,
+                            effective_hdr && !resolve_in_filter && !pass.effect->keep_linear,
                             pass.effect ? pass.effect->tone_mapping : core::ToneMapping::None};
         QuadCommand copy;
         copy.rect = {0, 0, 1, 1};

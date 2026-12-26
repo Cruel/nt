@@ -39,6 +39,7 @@ struct RenderSurfaceExtent {
 struct RetainedRenderSurface {
     RenderSurface surface;
     RenderSurfaceExtent extent;
+    RenderSurfaceFormat format = RenderSurfaceFormat::Rgba8;
 };
 
 // The RenderHost supplies the deleter, which retires the exact generation.

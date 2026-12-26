@@ -199,6 +199,8 @@ struct StageSurfaceEffect {
     std::vector<QuadCommand> postprocess = {};
     core::ColorPipeline requested_pipeline = core::ColorPipeline::Sdr;
     core::ToneMapping tone_mapping = core::ToneMapping::None;
+    // An HDR group stays linear for its parent instead of resolving to display color.
+    bool keep_linear = false;
 
     void reserve_postprocess(RenderSurfaceExtent extent)
     {

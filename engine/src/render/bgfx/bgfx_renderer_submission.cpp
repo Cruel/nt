@@ -311,6 +311,14 @@ Renderer::allocate_stage_output_surface(const core::StageSurfaceSize& size, bool
     return m_stage_surfaces->allocate_stage_output_surface(size, with_depth);
 }
 
+core::Result<RenderSurfaceLease, core::Diagnostics>
+Renderer::allocate_stage_group_surface(Rect area, const core::StageSurfaceSize* size)
+{
+    constexpr auto format = RenderSurfaceFormat::Rgba16f;
+    return size ? m_stage_surfaces->allocate_stage_output_surface(*size, false, format)
+                : m_stage_surfaces->allocate_stage_surface(area, false, format);
+}
+
 core::Result<void, core::Diagnostics>
 Renderer::validate_stage_surface_passes(std::span<const StageSurfacePass> passes) const
 {

@@ -24,7 +24,7 @@ Future Particle Emitters reuse the Compositing attachment. Keep 3D subtree isola
 
 ## Compositing
 
-Composite both Canvas and World in the existing display-referred SDR target space. Apply grading after shading and any existing display encoding, then blur, mask, opacity and blending in that same domain. Keep intermediate color surfaces premultiplied RGBA8. Do not add a decode/encode round trip or move World tone mapping. Linear data sampling for masks and weights is independent of this color policy. As and Ad denote source and destination alpha. Use these one-draw factors.
+For SDR outputs, composite both Canvas and World in the existing display-referred target space. HDR Canvas outputs run the same order in linear light, as [Linear HDR](#linear-hdr) describes. Apply grading after shading and any existing display encoding, then blur, mask, opacity and blending in that same domain. Keep intermediate color surfaces premultiplied RGBA8. Do not add a decode/encode round trip or move World tone mapping. Linear data sampling for masks and weights is independent of this color policy. As and Ad denote source and destination alpha. Use these one-draw factors.
 
 | Mode | RGB source / destination factors | Alpha source / destination factors |
 |---|---|---|
@@ -42,6 +42,15 @@ Multiply preserves destination coverage, including empty pixels in a transparent
 - Continuous mode uses the resulting value x directly. Threshold mode uses `step(t,x)` for zero feather or `smoothstep(t-f/2,t+f/2,x)` for positive feather. Defaults are continuous, inversion off, t = 0.5, f = 0. Multiply premultiplied RGB and alpha together. Keep Video Alpha Masks and Input Region sampling independent.
 - Blur uses a separable Gaussian with radius 0–64 logical pixels. Filter premultiplied RGBA, expand working bounds by the footprint, sample transparent beyond isolated content and allow half/quarter resolution. Static zero costs nothing extra. For animated blur reserve the maximum admitted demand before publication and bypass filter work at zero.
 - Use a truncated Gaussian with sigma equal to one third of the radius and normalized symmetric weights. Choose full, half or quarter resolution for projected radii up to 8, up to 16 or above 16 raster pixels respectively. Preserve the logical footprint at every scale. For dynamic writers reserve the worst simultaneous demand over the reachable range, including resolution changes. Use the entire 0–64 range when a tighter bound cannot be proved.
+
+### Linear HDR
+
+An output with `colorPipeline: hdr` keeps the order, views and reservations above, with these differences.
+
+- Decode display color to linear light once. Recover straight RGB first for a premultiplied SDR source. Never decode an isolated group, which already holds linear light. Masks, weights and video alpha stay numeric.
+- The Color Matrix works on straight linear RGBA. It floors RGB at zero, keeps values above one and clamps alpha.
+- Add sums RGB with source-over alpha. Screen and Multiply clamp straight source RGB to [0, 1] before premultiplication. No mode clamps the destination.
+- Group surfaces, scratch and blur intermediates are RGBA16F at 8 B/px, twice the SDR cost for the same views.
 
 ## Textures and shaders
 

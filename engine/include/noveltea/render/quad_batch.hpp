@@ -146,6 +146,8 @@ struct QuadCommand {
     std::optional<VisualMaskDraw> visual_mask = std::nullopt;
     // `texture` is a finished premultiplied renderer image, oriented like a surface.
     bool premultiplied_texture = false;
+    // That image holds linear light. Set by the renderer, never by a producer.
+    bool linear_texture = false;
     // Needs `grid`.
     std::optional<DeformationDraw> deformation = std::nullopt;
     // Axis-aligned clip in the batch's logical coordinates. An empty one draws nothing.

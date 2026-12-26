@@ -94,6 +94,10 @@ enum class MaterialOutputPipeline : std::uint8_t {
 [[nodiscard]] uint64_t
 stage_blend_state(stage_node_registry::BlendMode mode,
                   MaterialOutputPipeline pipeline = MaterialOutputPipeline::Sdr) noexcept;
+// Packs `u_outputPipeline`. `noveltea_shader.sc` documents its components.
+[[nodiscard]] std::array<float, 4> pack_output_pipeline(
+    MaterialOutputPipeline pipeline, bool linear_texture = false,
+    stage_node_registry::BlendMode mode = stage_node_registry::default_blend_mode) noexcept;
 [[nodiscard]] std::optional<uint64_t> material_pipeline_state(const MaterialDefinition& material,
                                                               bool mirrored) noexcept;
 [[nodiscard]] core::Mat4 engine_3d_normal_matrix(const core::Mat4& world) noexcept;

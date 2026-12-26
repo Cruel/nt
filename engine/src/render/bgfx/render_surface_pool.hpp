@@ -20,6 +20,7 @@ struct RenderSurfaceResource {
     std::uint16_t editor_bounds_texture = UINT16_MAX;
 #endif
     bool depth16 = false;
+    RenderSurfaceFormat format = RenderSurfaceFormat::Rgba8;
 
     [[nodiscard]] bool has_depth() const noexcept { return depth_texture != UINT16_MAX; }
     [[nodiscard]] std::uint16_t sampler_texture() const noexcept

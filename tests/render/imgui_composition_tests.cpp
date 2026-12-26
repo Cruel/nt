@@ -3637,21 +3637,32 @@ struct CanvasRender {
     std::vector<noveltea::QuadCommand> composites = {};
     // Runs on the composed output before it is drawn.
     std::function<void(noveltea::CanvasOutputComposition&)> inspect = {};
+    // Renders a linear HDR output resolved with this curve.
+    std::optional<noveltea::core::ToneMapping> hdr = {};
 
     void operator()(std::vector<CanvasNode> nodes, noveltea::core::Transform view = {})
     {
         using namespace noveltea;
         using namespace noveltea::core;
-        const auto definitions = canvas_definitions(std::move(nodes), view);
+        auto definitions = canvas_definitions(std::move(nodes), view);
+        if (hdr) {
+            auto& stage = definitions.stages.begin()->second;
+            stage.tone_mapping = *hdr;
+            stage.outputs.front().color_pipeline = ColorPipeline::Hdr;
+        }
         const PresentationOwner owner =
             ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
         StageOccurrences occurrences;
         REQUIRE(
             occurrences.recompose(definitions, {{{owner, StageMountSlotId::create("main").value()},
                                                  definitions.stages.begin()->first}}));
-        StagePresentationBackend backend(resources, [&](Rect viewport) {
-            return fixture.renderer.allocate_stage_surface(viewport);
-        });
+        StagePresentationBackend backend(
+            resources,
+            [&](Rect viewport) { return fixture.renderer.allocate_stage_surface(viewport); }, {},
+            {},
+            [&](Rect area, const StageSurfaceSize* size) {
+                return fixture.renderer.allocate_stage_group_surface(area, size);
+            });
         const auto before = fixture.renderer.spatial_render_counters().color_target_allocations;
         REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
                                   PresentationSnapshotRevision::from_number(1),
@@ -6736,6 +6747,299 @@ TEST_CASE("HDR Canvas Stage outputs render in linear RGBA16F, resolve with Stage
         CHECK(validated_on_capable.error().front().code == "stage.hdr_incompatible_material");
     }
 
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
+}
+
+namespace {
+double decode_srgb(double value)
+{
+    return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+}
+
+// Premultiplied linear light in, resolved premultiplied display color out.
+Rgba resolved_reinhard(const Rgba& linear)
+{
+    const double alpha = linear[3];
+    Rgba result{0, 0, 0, alpha};
+    for (std::size_t i = 0; i < 3 && alpha > 1e-6; ++i) {
+        const double straight = linear[i] / alpha, mapped = straight / (1 + straight);
+        result[i] = alpha * (mapped <= 0.0031308 ? mapped * 12.92
+                                                 : 1.055 * std::pow(mapped, 1 / 2.4) - 0.055);
+    }
+    return result;
+}
+
+// Lifts red and green far above white, drives blue negative and halves alpha. The red offset and
+// alpha row must not reveal anything where nothing was drawn.
+const noveltea::core::ColorMatrix hdr_gain{4, 0, 0, 0, .25f, 0, 3, 0, 0,   0,
+                                           0, 0, 1, 0, -2,   0, 0, 0, .5f, 0};
+
+// The same grade on a straight display color, premultiplied in linear light.
+Rgba hdr_graded(const noveltea::Color& color)
+{
+    const double alpha = color.a * .5;
+    return {(4 * decode_srgb(color.r) + .25) * alpha, 3 * decode_srgb(color.g) * alpha, 0, alpha};
+}
+} // namespace
+
+TEST_CASE("HDR Canvas groups blend graded highlights in linear light",
+          "[gpu][spatial][compositing][hdr]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    enum class Isolation {
+        Direct,
+        Group,
+        Nested
+    };
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    CanvasRender render{fixture};
+    render.hdr = ToneMapping::Reinhard;
+    const auto mode = blend_test_modes[GENERATE(0u, 1u, 2u, 3u)];
+    const auto isolation = GENERATE(Isolation::Direct, Isolation::Group, Isolation::Nested);
+    CAPTURE(static_cast<int>(mode), static_cast<int>(isolation));
+
+    const Color source{.8f, .6f, .9f, .8f};
+    const Rect left{16, 16, 64, 96};
+    auto art = canvas_artwork("art", left, source);
+    Compositing grade{.color_matrix = hdr_gain};
+    if (isolation == Isolation::Direct) {
+        grade.blend_mode = mode;
+        art.attachments.emplace_back(grade);
+    } else {
+        auto group = canvas_node("group");
+        group.flatten = true;
+        if (isolation == Isolation::Group)
+            grade.blend_mode = mode;
+        group.attachments.emplace_back(grade);
+        group.children = {std::move(art)};
+        art = std::move(group);
+        if (isolation == Isolation::Nested) {
+            auto outer = canvas_node("outer");
+            outer.flatten = true;
+            outer.attachments.emplace_back(Compositing{.blend_mode = mode});
+            outer.children = {std::move(art)};
+            art = std::move(outer);
+        }
+    }
+    // Two layers put the lower half of the destination above white.
+    const Rect lower{0, 64, 128, 64};
+    auto lift = canvas_artwork("lift", lower, {.9f, .7f, .5f, 1});
+    lift.attachments.emplace_back(Compositing{.blend_mode = stage_node_registry::BlendMode::add});
+    render({canvas_artwork("white", lower, {1, 1, 1, 1}), lift, art});
+    CHECK_FALSE(fixture.renderer.retained_stage_sample());
+
+    const auto over = [&](const Rgba& destination) {
+        using Mode = stage_node_registry::BlendMode;
+        auto shaded = hdr_graded(source);
+        const double alpha = shaded[3];
+        Rgba result{0, 0, 0,
+                    mode == Mode::multiply ? destination[3] : alpha + destination[3] * (1 - alpha)};
+        for (std::size_t i = 0; i < 3; ++i) {
+            const double d = destination[i];
+            const double limited = std::min(shaded[i] / alpha, 1.0) * alpha;
+            result[i] = mode == Mode::normal   ? shaded[i] + d * (1 - alpha)
+                        : mode == Mode::add    ? shaded[i] + d
+                        : mode == Mode::screen ? limited + d * (1 - limited)
+                                               : limited * d + d * (1 - alpha);
+        }
+        return result;
+    };
+    const Rgba bright{1 + decode_srgb(.9f), 1 + decode_srgb(.7f), 1 + decode_srgb(.5f), 1};
+    check_near(fixture, 48, 32, resolved_reinhard(over({})), .012);
+    check_near(fixture, 48, 96, resolved_reinhard(over(bright)), .012);
+    // Empty pixels of the group stay empty whatever the matrix offsets are.
+    check_near(fixture, 104, 32, {}, .001);
+    check_near(fixture, 104, 96, resolved_reinhard(bright), .012);
+}
+
+TEST_CASE("HDR Canvas groups shade once, blur, mask and deform in linear light",
+          "[gpu][spatial][compositing][blur][deformation][hdr]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    ShaderMaterialProject materials;
+    const MaskTexture image;
+    CanvasRender render{fixture};
+    render.resources.image = {image.handle.idx};
+    render.hdr = ToneMapping::Reinhard;
+    std::vector<StageSurfacePass> passes;
+    render.inspect = [&](CanvasOutputComposition& composed) { passes = composed.passes; };
+
+    const Color source{.8f, .6f, .9f, .8f};
+    const auto shown = hdr_graded(source);
+    const auto highlight = [&](Rect rect) {
+        auto art = canvas_artwork("art", rect, source);
+        art.attachments.emplace_back(Compositing{.color_matrix = hdr_gain});
+        return art;
+    };
+
+    SECTION("nested blur keeps the mask on the artwork and leaks nothing past it")
+    {
+        enum class Shade {
+            None,
+            Preset,
+            Custom
+        };
+        const auto shade = GENERATE(Shade::None, Shade::Preset, Shade::Custom);
+        const float radius = GENERATE(8.f, 20.f);
+        CAPTURE(static_cast<int>(shade), radius);
+        auto inner = canvas_node("inner");
+        inner.flatten = true;
+        inner.children = {highlight({-100, -100, 100, 200})};
+        auto group = blurred_group({inner}, radius);
+        group.flatten_bounds = Rect{-32, -16, 64, 32};
+        group.transform.position = {64, 64, 0};
+        std::get<Compositing>(group.attachments.back()).mask =
+            visual_mask(stage_node_registry::VisualMaskChannel::b);
+        if (shade != Shade::None) {
+            bind_tone_material(fixture, materials,
+                               shade == Shade::Custom ? "premultiplied_quad" : "quad");
+            materials.materials.front().shader_output = MaterialShaderOutput::SdrAndLinearHdr;
+            group.flatten_material =
+                compiled::MaterialApplication{.material = core::MaterialId::create("tone").value()};
+        }
+        render({group});
+        CHECK_FALSE(fixture.renderer.retained_stage_sample());
+        REQUIRE(passes.size() == 3);
+        CHECK(passes[1].effect->filter_views == (shade == Shade::None ? 2 : 3));
+        for (int y = 44; y < 90; y += 5)
+            for (int x = 30; x < 110; x += 5) {
+                const bool inside = x >= 32 && x < 96 && y >= 48 && y < 80;
+                const auto quadrant = static_cast<std::size_t>((y >= 64) * 2 + (x >= 64));
+                const double coverage = inside ? mask_channels[2][quadrant] / 255.0 : 0;
+                check_near(fixture, x, y,
+                           resolved_reinhard(scaled(
+                               shown, coverage * blurred_rect(x, y, {32, 48, 32, 32}, radius))),
+                           .02);
+            }
+    }
+    SECTION("a deformed group moves its finished highlights")
+    {
+        auto group = canvas_node("group");
+        group.flatten = true;
+        group.flatten_bounds = Rect{24, 16, 64, 96};
+        group.grid_mesh = GridMesh{4, 32};
+        // Held at its peak, so row v moves right by 24 v squared.
+        group.attachments.emplace_back(
+            Deformation{.behavior = SwayDeformation{.amplitude = 24, .frequency = 0, .phase = 90}});
+        group.children = {highlight({24, 16, 64, 96})};
+        render({group});
+        for (const int y : {18, 64, 108}) {
+            const float v = (static_cast<float>(y) + .5f - 16) / 96;
+            const int shift = static_cast<int>(24 * v * v);
+            check_near(fixture, 24 + shift - 3, y, {}, .001);
+            check_near(fixture, 24 + shift + 4, y, resolved_reinhard(shown), .012);
+            check_near(fixture, 88 + shift - 3, y, resolved_reinhard(shown), .012);
+            check_near(fixture, 88 + shift + 4, y, {}, .001);
+        }
+    }
+    SECTION("Stage Text and video alpha inside a group match the SDR control")
+    {
+        ActiveTextLayoutOptions options;
+        options.bounds = {8, 8, 112, 60};
+        options.default_font_alias = "sys";
+        options.default_text_size = 48;
+        options.default_color = {.8f, .4f, .2f, .75f};
+        const auto layout = std::make_shared<const ActiveTextLayout>(
+            build_active_text_layout(parse_rich_text("HI"), options, [&](const StyledText& text) {
+                return fixture.renderer.layout_text(text);
+            }));
+        const std::uint8_t color[] = {200, 100, 50, 255}, coverage[] = {128, 0, 0, 255};
+        const auto pixel = [](const std::uint8_t* bytes) {
+            return bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                         bgfx::copy(bytes, 4));
+        };
+        const auto frame = pixel(color), alpha = pixel(coverage);
+        render.inspect = [&](CanvasOutputComposition& composed) {
+            QuadBatch content;
+            QuadCommand text;
+            text.rect = {0, 0, 128, 128};
+            text.color = {1, 1, 1, 1};
+            text.text = StageTextPaint{.layout = layout, .transform = identity_matrix};
+            content.draw(text);
+            QuadCommand video;
+            video.rect = {16, 80, 96, 32};
+            video.color = {1, 1, 1, 1};
+            video.texture = {frame.idx};
+            video.video_alpha_mask = Texture{alpha.idx};
+            video.video_alpha_required = true;
+            content.draw(video);
+            composed.passes.front().content = std::move(content);
+        };
+        auto group = canvas_node("group");
+        group.flatten = true;
+        group.children = {canvas_artwork("full", {0, 0, 128, 128}, {1, 1, 1, 1})};
+        render.hdr.reset();
+        render({group});
+        const auto control = fixture.pixels;
+        // An identity curve resolves a single linear layer back to its display color.
+        render.hdr = ToneMapping::None;
+        render({group});
+        int worst = 0, drawn = 0;
+        for (std::size_t i = 0; i < control.size(); ++i) {
+            drawn += control[i][3] > 128;
+            for (std::size_t channel = 0; channel < 4; ++channel)
+                worst = std::max(
+                    worst, std::abs(int(control[i][channel]) - int(fixture.pixels[i][channel])));
+        }
+        CHECK(drawn > 300);
+        CHECK(worst <= 3);
+        check_near(fixture, 64, 96, scaled({200 / 255.0, 100 / 255.0, 50 / 255.0, 1}, 128 / 255.0),
+                   .01);
+        bgfx::destroy(frame);
+        bgfx::destroy(alpha);
+    }
+    SECTION("four blurred groups reserve the same views as SDR at twice the bytes")
+    {
+        std::vector<CanvasNode> groups;
+        for (int i = 0; i < 4; ++i) {
+            auto group =
+                blurred_group({canvas_artwork("child", {float(30 * i), 20, 20, 60}, source)}, 8);
+            group.id = StageNodeId::create("group-" + std::to_string(i)).value();
+            if (i % 2)
+                std::get<Compositing>(group.attachments.back()).color_matrix = hdr_gain;
+            groups.push_back(std::move(group));
+        }
+        const auto measure = [&] {
+            render(groups);
+            CHECK_FALSE(fixture.renderer.retained_stage_sample());
+            std::pair<std::uint32_t, std::uint64_t> total{};
+            for (const auto& pass : std::span(passes).first(4)) {
+                const auto bytes = [](RenderSurfaceExtent extent, RenderSurfaceFormat format) {
+                    return std::uint64_t{extent.width} * extent.height *
+                           render_surface_bytes_per_pixel(format);
+                };
+                const auto& effect = pass.effect.value();
+                total.first += 2 + effect.filter_views;
+                total.second += bytes(pass.target->extent, pass.target->format) +
+                                bytes(pass.target->extent, effect.scratch_format);
+                for (std::size_t i = 0; i < effect.intermediates.size(); ++i)
+                    total.second += bytes(effect.intermediates[i], effect.intermediate_format(i));
+            }
+            return total;
+        };
+        const auto linear = measure();
+        CHECK(linear.first == 18);
+        CHECK(passes.front().target->format == RenderSurfaceFormat::Rgba16f);
+        render.hdr.reset();
+        const auto display = measure();
+        CHECK(display.first == linear.first);
+        CHECK(2 * display.second == linear.second);
+        const auto control = fixture.pixels;
+
+        // Without float targets the same groups draw exactly like SDR.
+        render.hdr = ToneMapping::Reinhard;
+        fixture.renderer.set_force_hdr_unsupported_for_test("no float targets");
+        render(groups);
+        CHECK(passes.front().target->format == RenderSurfaceFormat::Rgba8);
+        CHECK(fixture.pixels == control);
+        fixture.renderer.set_force_hdr_unsupported_for_test(std::nullopt);
+    }
     fixture.renderer.set_shader_material_project(nullptr);
     fixture.assets.clear_supplemental_leases_on_owner();
 }

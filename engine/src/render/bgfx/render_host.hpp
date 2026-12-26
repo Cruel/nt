@@ -233,7 +233,8 @@ public:
     [[nodiscard]] core::DiagnosticResult<RenderSurface>
     create_color_depth_surface(RenderSurfaceExtent extent);
     [[nodiscard]] core::DiagnosticResult<RenderSurface>
-    create_stage_surface(RenderSurfaceExtent extent, bool with_depth);
+    create_stage_surface(RenderSurfaceExtent extent, bool with_depth,
+                         RenderSurfaceFormat format = RenderSurfaceFormat::Rgba8);
     [[nodiscard]] bool release_stage_surface(RenderSurface surface, RenderSurfaceExtent extent);
 
     [[nodiscard]] core::DiagnosticResult<RenderSurface>
@@ -283,6 +284,11 @@ public:
         const auto resource = m_surfaces.resolve(surface);
         return resource && resource.value().has_depth();
     }
+    [[nodiscard]] RenderSurfaceFormat surface_format(RenderSurface surface) const
+    {
+        const auto resource = m_surfaces.resolve(surface);
+        return resource ? resource.value().format : RenderSurfaceFormat::Rgba8;
+    }
     [[nodiscard]] std::uint16_t texture_index(RenderSurface surface) const;
     [[nodiscard]] std::uint16_t framebuffer_index(RenderSurface surface) const;
     [[nodiscard]] core::DiagnosticResult<void>
@@ -313,8 +319,9 @@ public:
 
 private:
     friend class RenderPassContext;
-    [[nodiscard]] core::DiagnosticResult<RenderSurface> create_surface(RenderSurfaceExtent extent,
-                                                                       bool with_depth);
+    [[nodiscard]] core::DiagnosticResult<RenderSurface>
+    create_surface(RenderSurfaceExtent extent, bool with_depth,
+                   RenderSurfaceFormat format = RenderSurfaceFormat::Rgba8);
     [[nodiscard]] core::DiagnosticResult<void> set_view_target(bgfx::ViewId view,
                                                                std::optional<RenderSurface> target);
     std::array<std::optional<RenderSurface>, 1024> m_view_targets{};

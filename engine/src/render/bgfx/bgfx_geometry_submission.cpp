@@ -275,9 +275,8 @@ bool submit_default_quad_run(RenderHost& host, std::span<const QuadCommand> run,
     }
     RenderPassContext::bind_transient(tvb, tib);
     if (bgfx::isValid(bgfx::UniformHandle{output_pipeline_uniform})) {
-        const float value[4]{pipeline == MaterialOutputPipeline::LinearHdr ? 1.0f : 0.0f, 0.0f,
-                             0.0f, 0.0f};
-        bgfx::setUniform(bgfx::UniformHandle{output_pipeline_uniform}, value);
+        const auto value = pack_output_pipeline(pipeline, false, key.blend_mode);
+        bgfx::setUniform(bgfx::UniformHandle{output_pipeline_uniform}, value.data());
     }
     bgfx::setTexture(0, bgfx::UniformHandle{sampler_uniform}, bgfx::TextureHandle{key.texture},
                      bgfx_backend::bgfx_sampler_flags(key.sampler));
@@ -990,13 +989,13 @@ bool GeometrySubmission::hdr_resolve_ready() const noexcept
            bgfx::isValid(bgfx::UniformHandle{m_output_pipeline_uniform});
 }
 
-void GeometrySubmission::set_output_pipeline(MaterialOutputPipeline pipeline) const
+void GeometrySubmission::set_output_pipeline(MaterialOutputPipeline pipeline, bool linear_texture,
+                                             stage_node_registry::BlendMode mode) const
 {
     if (!bgfx::isValid(bgfx::UniformHandle{m_output_pipeline_uniform}))
         return;
-    const float value[4]{pipeline == MaterialOutputPipeline::LinearHdr ? 1.0f : 0.0f, 0.0f, 0.0f,
-                         0.0f};
-    bgfx::setUniform(bgfx::UniformHandle{m_output_pipeline_uniform}, value);
+    const auto value = pack_output_pipeline(pipeline, linear_texture, mode);
+    bgfx::setUniform(bgfx::UniformHandle{m_output_pipeline_uniform}, value.data());
 }
 
 bool GeometrySubmission::shadow_ready() const noexcept
@@ -2057,6 +2056,8 @@ bool GeometrySubmission::submit_quad(const QuadCommand& command, std::uint16_t v
             if (!sampled)
                 return false;
             adjusted.texture = Texture{sampled.value().idx};
+            adjusted.linear_texture = m_render_host->surface_format(*adjusted.surface_source) ==
+                                      RenderSurfaceFormat::Rgba16f;
         }
         adjusted.uv = RenderHost::surface_uv(adjusted.uv);
         if (adjusted.material.valid())
@@ -2425,7 +2426,7 @@ bool GeometrySubmission::submit_default_quad(const QuadCommand& command, std::ui
         return false;
     const auto sampler =
         use_texture ? command.texture_sampler : MaterialTextureSampler::ClampLinear;
-    set_output_pipeline(m_active_output_pipeline);
+    set_output_pipeline(m_active_output_pipeline, command.linear_texture, command.blend_mode);
     bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, texture_handle,
                      bgfx_backend::bgfx_sampler_flags(sampler));
     if (command.visual_mask && !set_visual_mask(canvas_mask(command), command.uv))
@@ -2476,7 +2477,7 @@ bool GeometrySubmission::submit_premultiplied_quad(const QuadCommand& command, s
     if (!use_texture || !bgfx::isValid(program) || !bgfx::isValid(bgfx::UniformHandle{m_sampler}))
         return false;
 
-    set_output_pipeline(m_active_output_pipeline);
+    set_output_pipeline(m_active_output_pipeline, command.linear_texture, command.blend_mode);
     bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture},
                      bgfx_backend::bgfx_sampler_flags(command.texture_sampler));
     if (command.deformation)

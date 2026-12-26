@@ -230,7 +230,7 @@ core::Result<void, core::Diagnostics>
 prepare_canvas(RealizedStageOutput& realized, const core::MountedStage& stage,
                const core::StageOutputSnapshot& output,
                std::span<const RealizedStageOutput> previous, SpriteResourceResolver& resources,
-               const SurfaceAllocator& surfaces,
+               const SurfaceAllocator& surfaces, const SurfaceAllocator& group_surfaces,
                const std::set<core::StageOccurrenceId>& blur_writers);
 // Copies the sampled blur, mask and deformation of each group into its composite.
 void refresh_canvas_groups(RealizedStageOutput& output, const StageMotionNodeSamples* motion);

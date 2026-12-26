@@ -408,6 +408,9 @@ Engine::Impl::Impl()
           [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport, true); },
           [this](const core::StageSurfaceSize& size, bool with_depth) {
               return m_renderer.allocate_stage_output_surface(size, with_depth);
+          },
+          [this](Rect area, const core::StageSurfaceSize* size) {
+              return m_renderer.allocate_stage_group_surface(area, size);
           }),
       m_stage_hotspots(m_stage_presentation),
       m_focused_stage(
@@ -416,6 +419,9 @@ Engine::Impl::Impl()
           [this](Rect viewport) { return m_renderer.allocate_stage_surface(viewport, true); },
           [this](const core::StageSurfaceSize& size, bool with_depth) {
               return m_renderer.allocate_stage_output_surface(size, with_depth);
+          },
+          [this](Rect area, const core::StageSurfaceSize* size) {
+              return m_renderer.allocate_stage_group_surface(area, size);
           }),
       m_focused_stage_input(m_focused_stage),
       m_stage_transitions(

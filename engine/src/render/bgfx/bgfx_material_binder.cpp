@@ -193,6 +193,16 @@ uint64_t stage_blend_state(stage_node_registry::BlendMode mode,
     return BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA);
 }
 
+std::array<float, 4> pack_output_pipeline(MaterialOutputPipeline pipeline, bool linear_texture,
+                                          stage_node_registry::BlendMode mode) noexcept
+{
+    if (pipeline != MaterialOutputPipeline::LinearHdr)
+        return {};
+    using Mode = stage_node_registry::BlendMode;
+    const bool limited = mode == Mode::screen || mode == Mode::multiply;
+    return {1.0f, linear_texture ? 1.0f : 0.0f, limited ? 1.0f : 0.0f, 0.0f};
+}
+
 std::optional<uint64_t> material_pipeline_state(ShaderRole role) noexcept
 {
     if (role == ShaderRole::Engine3D) {
@@ -992,9 +1002,10 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             return BgfxMaterialBindResult{};
         }
     }
-    const std::array<float, 4> output_pipeline_uniform{
-        inputs.output_pipeline == MaterialOutputPipeline::LinearHdr ? 1.0f : 0.0f, 0.0f, 0.0f,
-        0.0f};
+    const auto output_pipeline_uniform = pack_output_pipeline(
+        inputs.output_pipeline, inputs.quad_command && inputs.quad_command->linear_texture,
+        inputs.quad_command ? inputs.quad_command->blend_mode
+                            : stage_node_registry::default_blend_mode);
     if (transition) {
         const auto reject = [&](std::string message) {
             add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
