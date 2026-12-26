@@ -1,7 +1,8 @@
 # Development Policy
 
 Apply this policy to NovelTea planning, ticket decomposition and implementation, including
-`noveltea-to-spec`, `noveltea-to-tickets`, `noveltea-implement` and upstream skills such as `tdd`.
+`noveltea-to-spec`, `noveltea-to-tickets`, `noveltea-implement`, `noveltea-test-audit` and
+optional upstream skills such as `tdd`.
 NovelTea-specific rules take precedence over generic skill guidance. Keep the policy here rather
 than duplicating it across skills.
 
@@ -73,9 +74,23 @@ Keep public headers lean so changes stay fast to compile across Clang, GCC, and 
 
 ## Meaningful tests
 
+NovelTea is a rapidly evolving pre-release engine; test compile time, CI minutes, and refactor
+friction are real engineering costs. Keep test code proportionate to the risk and stability of the
+change.
+
 - Add or update tests when they protect meaningful externally observable behavior, contracts,
-  invariants, failure modes, or integration boundaries. Identify a plausible regression the test
-  would catch; implementation changes alone do not warrant a test. There is no one-new-test-per-change rule.
+  invariants, failure modes, or integration boundaries. Identify a plausible, high-impact
+  regression the test would catch; implementation changes alone do not warrant a test. There is no
+  one-new-test-per-change rule.
+- Prefer a small number of coarse, high-leverage boundary or table-driven tests over fine-grained
+  micro-tests for every helper, struct default, flag, or volatile UI wiring detail.
+- `/tdd` is **opt-in** for tricky pure algorithms, codecs, or state machines—not the default. If
+  you write TDD stepping-stone tests while developing, prune them before committing once a stronger
+  boundary test covers the feature.
+- Avoid mocking or spying on volatile internals (`toHaveBeenCalledWith` chains, prop plumbing,
+  private helper call sequences) and avoid replaying the same validation or projection rule across
+  multiple layers without a distinct boundary risk (relocation, IPC, process isolation, crash
+  atomicity, or cross-target parity).
 - Use the lowest sufficient layer: unit/component → semantic integration → authored semantic Test
   → authored UI Test → selected visual/readback integration → manual Feature Lab. Prefer existing
   seams over parallel test infrastructure; use visual tests when appearance itself is the contract.
@@ -88,8 +103,8 @@ Keep public headers lean so changes stay fast to compile across Clang, GCC, and 
   checks when the behavior can be exercised through a semantic seam.
 - Keep ordinary implementation work focused on directly affected tests. Unrelated test cleanup
   belongs in a separately scoped audit or follow-up; use `/noveltea-test-audit`
-  (`.agents/skills/noveltea-test-audit/`) for write-time test gating, focused audits, and
-  whole-subsystem pruning campaigns.
+  (`.agents/skills/noveltea-test-audit/`) for write-time test gating and risk-budgeted pruning
+  audits/campaigns.
 - Use targeted CTest selections or the quick native tier for ordinary development. Do not
   repeat an exhaustive certification matrix on every implementation slice; run the regression
   and optimized certification tiers at their owning integration boundary, according to

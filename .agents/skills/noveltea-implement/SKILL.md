@@ -25,7 +25,7 @@ Avoid late surprises:
 - Format touched files before the final build, so formatting does not trigger another rebuild.
 - Put unrelated bug fixes in separate commits. If one is large, open an issue instead.
 
-Use /tdd where possible, at pre-agreed seams.
+Prefer a small number of high-leverage boundary or table-driven tests over fine-grained micro-tests. Treat `/tdd` as opt-in for tricky pure algorithms, codecs, or state machines—and prune TDD stepping-stone tests before committing once a stronger boundary test covers the behavior.
 
 Compile affected targets and run relevant typechecking and focused tests regularly. Reuse the worktree's standard CMake preset build directories per `docs/build/BUILD_AND_VERIFY.md`; do not create per-ticket `-B` build directories. Default to V1; reserve broader verification for the owning V2/V3 boundary unless the policy requires it earlier.
 

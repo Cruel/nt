@@ -1,6 +1,6 @@
 ---
 name: noveltea-test-audit
-description: Gate new or changed tests at write time, audit existing unit tests and certification suites for redundant or implementation-coupled coverage, and run whole-subsystem test-pruning campaigns across NovelTea's C++, CLI, fixture, and Editor suites.
+description: Gate new or changed tests at write time and run risk-budgeted test pruning audits and campaigns across NovelTea's C++, CLI, fixture, and Editor suites to eliminate low-ROI TDD bloat and slow-down drag.
 argument-hint: "Optional mode (gate | audit | campaign) and scope or path"
 disable-model-invocation: true
 ---
@@ -9,155 +9,169 @@ disable-model-invocation: true
 
 Read `docs/agents/development.md` (verification boundaries and meaningful-test policy) and
 [`references/noveltea-boundaries.md`](references/noveltea-boundaries.md) (NovelTea's six
-test/certification surfaces, repo-specific junk patterns, retention bar, and validation commands)
-before judging or editing tests.
+test/certification surfaces, Tier A vs. Tier B classification, junk patterns, and validation
+commands) before judging or editing tests.
+
+## Core Philosophy: Risk-Budgeted Pruning (Not Lossless Dedupe)
+
+NovelTea is a rapidly evolving pre-release engine. Test compile time, CI runner minutes, and
+refactor drag are real engineering costs. Optimize for **maximum fault-detection value per line of
+test and compile minute**—NOT 100% preservation of every historical TDD assertion.
+
+Do **not** fold low-value tests verbatim into another `TEST_CASE` just to keep assertion counts
+constant. Deleting genuinely low-ROI tests outright (with a brief accepted-risk note) is the point.
 
 ## Modes
 
-All three modes enforce one shared value bar: optimize for fault-detection confidence and low
-maintenance cost, not raw deletion count.
-
 | Mode | When to use | Default authority |
 | --- | --- | --- |
-| **Gate** (`gate`) | Reviewing or writing tests for a diff, ticket, or PR | Reject or rewrite low-value additions before they land |
-| **Audit** (`audit`, default) | Sweeping a directory, subsystem, or certification family | Read-only discovery and candidate evidence table first; edit only after user confirmation (or when invoked explicitly with edit authority) |
+| **Gate** (`gate`) | Reviewing or writing tests for a diff, ticket, or PR | Reject or collapse low-value / overly granular additions before they land |
+| **Audit** (`audit`, default) | Sweeping a directory, subsystem, or certification family | Read-only discovery first unless the user or owning ticket grants upfront edit authority for Tier B cuts (always pause before retiring permanent fixtures, `*_certify` targets, or policy gates) |
 | **Campaign** (`campaign`) | Pruning a whole subsystem, certification group, or cross-surface suite | Read [`references/campaign.md`](references/campaign.md) first; execute step by step |
 
-## Authoring Gate
+## Tier A vs. Tier B Classification
 
-Before adding or keeping a new test or certification suite, answer four questions. A missing answer
-means do not add it yet:
+Classify every audited test, `SECTION`, or certification scenario into **Tier A** or **Tier B**
+before deciding what to keep, consolidate, or delete.
 
-1. **Contract:** What externally observable behavior, invariant, failure mode, or independent
-   contract does it protect?
-2. **Regression:** What credible regression makes it fail?
-3. **Unique owner:** Why does existing coverage not already catch that failure? Each contract has
-   one primary owner at the lowest sufficient boundary (`docs/agents/development.md`); another
-   layer needs its own distinct boundary risk (e.g., process isolation, relocation, IPC transport,
-   or cross-target parity). Extend an existing test, parametrized case, or shared fixture before
-   creating a new file, binary, or fixture project.
-4. **Seam cost:** Does it require a production export, flag, wrapper, or injection hook that no
-   production caller needs? If yes, move the test to the real boundary instead.
+### Tier A — Hard Contracts (Keep or Prove Replacement)
 
-Check the test against the junk patterns below and in
-[`references/noveltea-boundaries.md`](references/noveltea-boundaries.md). Bug regression tests
-must fail pre-fix for the intended reason and pass after repair; report unavailable baseline proof
-explicitly. If a behavior-preserving refactor breaks a test, confirm whether the contract changed
-first—if not, rewrite the test at the owning boundary rather than preserving old internals.
+High-blast-radius, stable contracts where silent regression is costly:
 
-## Junk Patterns
+- Public CLI, IPC, and file-format contracts (JSON envelope, exit codes, diagnostic codes/positions,
+  relocated binary execution, daemon/worker parity).
+- Single-current-schema fail-closed rejection (`docs/architecture/SCHEMA_VERSION_POLICY.md`,
+  `contracts.tsv`), `sc2:` Save Contract hash invariance, and save/load round-trips.
+- Determinism, rollback, clock-domain, and six-axis invariance guarantees.
+- Crash atomicity, working vs. saved cache isolation, lock ownership, and path/symlink containment.
+- Visual readback, WebGL2/native parity, and resource-budget/limit failure boundaries.
+- Enforced architectural policy gates (`cxx-policy`, `module-boundary-policy`,
+  `json-boundary-policy`, `noveltea-schema-version-policy`, `public-header-probes`, graphics-free
+  CLI link-closure, `NOVELTEA_ENABLE_EDITOR_VIEWPORT=OFF`).
 
-Reject new matches unless the retention bar names an independent contract; hunt for existing
-matches during audits:
+**Tier A rule:** Never delete a Tier A contract without a named surviving owner-boundary keeper.
+Unless the keeper already carries the removed assertions verbatim, prove it with a deliberate
+**mutation** of the production owner that turns the keeper red, then revert byte for byte.
 
-- Assertion-free coverage probes, or "does not throw" checks on paths that cannot throw.
-- Self-comparisons, identity copiers, or expected values computed by the helper under test.
-- Copied inventories, manifests, or export lists; exact source, import, or workflow-YAML greps
-  that break on identifier/layout refactors while missing real behavior changes.
-- Private predicate or call-shape tests (`toHaveBeenCalledWith` on internals) duplicating stronger
-  boundary proof.
-- Duplicate invocations of one contract across layers, or repeated heavy fixture builds checking
-  overlapping properties.
-- Tests whose sole purpose is keeping a test-only export, flag, wrapper, or dead production path
-  alive.
-- Mocks that implement the asserted behavior, or fixtures that supply the ordering/receipt/state
-  the production owner should produce.
-- Capability or config checks that restate declared flags instead of exercising what they promise.
-- Negative controls that pass for an unrelated reason (e.g., an earlier guard).
-- Test names that promise more than the assertions actually check—always judge by assertions.
+### Tier B — Low-ROI, Volatile, or TDD Bloat (Delete Directly With Accepted-Risk Note)
 
-See [`references/noveltea-boundaries.md`](references/noveltea-boundaries.md#noveltea-specific-junk-patterns)
-for NovelTea-specific accumulation patterns (`feature-lab` re-copying, Cartesian matrices,
-phase-era fixtures, and multi-layer certification replays).
+Tests whose maintenance, compile, or refactor cost outweighs the pre-release risk they guard:
 
-## Misplaced and Skipped Tests
+- **TDD stepping-stone micro-tests:** Small unit checks written during red-green-refactor (struct
+  defaults, trivial getters/enums, per-flag boilerplate, exhaustive single-field validation
+  permutations) where a coarse happy-path + representative failure boundary test gives adequate
+  pre-release confidence.
+- **Volatile UI / mock-echo / spy-chain tests:** React/Editor tests asserting internal hook calls,
+  prop-plumbing spies (`toHaveBeenCalled*`), CSS/DOM implementation details, mock-implemented
+  behavior, or repeated full-editor shell mounts (`<StageEditor>`, `<SceneEditor>`, etc.) checking
+  single minor field tweaks.
+- **Multi-layer contract replays:** Re-checking the same schema, validation, or projection rule
+  across Catch2, `tools/*_certify.cpp`, `tests/native_cli/*.py`, Editor Vitest, and
+  `editor/scripts/certify-*.mjs` without a distinct boundary risk (process isolation, relocation,
+  IPC framing, crash atomicity, or WebGL2 parity).
+- **Heavy boilerplate & Cartesian sprawl:** Repeated `tests/projects/feature-lab` clones per
+  `SECTION`/case, Cartesian `fault × fixture-size` matrices, redundant valid-to-valid
+  `--no-daemon` replays, and one-`TEST_CASE`-per-ticket copies duplicating setup.
+- **Tautologies, brittle greps & test-only seams:** Assertion-free probes, self-comparisons,
+  copied inventories, source/workflow-YAML regex greps duplicating executable checks, negative
+  controls passing for an unrelated earlier guard, and tests whose sole purpose is keeping a
+  test-only export, flag, wrapper, or dead production path alive.
 
-Neither is a deletion candidate on that fact alone:
+**Tier B rule:** Delete Tier B tests **directly**—do **not** copy-paste their assertions into a
+surviving test, and do **not** require a surviving keeper or mutation proof. Record a concise
+**1-line accepted-risk note** explaining what low-probability or low-blast-radius check is dropped
+and why its maintenance/compile cost is not justified.
 
-- **Misplaced:** A test living in one suite that only exercises another owner's contract. Move it
-  to the canonical owner's suite (or appropriate tier) instead of deleting its coverage.
-- **Skipped:** A disabled or silently skipping test (`.skip`, `xit`, `SKIP 77`, or unfulfilled
-  prerequisite). Unskip or diagnose it first; never delete on sight. If it passes, keep it enabled
-  and evaluate it normally; if it fails, treat it as a possible product bug under the retention
-  bar. Conditional skips for genuine platform/tool availability are not findings.
+## Active Pruning Bar (Anti-Timidity Rule)
 
-## Retention Bar
+Open-ended audits stall when agents rationalize keeping ~99% of every file because each test sounds
+plausible in isolation. Counter that bias directly:
 
-Keep a test when it independently enforces a public API, CLI/IPC protocol, schema/save contract,
-security/containment, platform/cross-target parity, determinism, visual/readback, packaging, or
-architectural boundary contract. Also keep:
+- **Actively challenge the lowest-ROI 20–40%** of test declarations/LOC in every audited lane
+  (higher in spy-heavy Editor suites and multi-layer certification overlays).
+- **Do not treat a <2% trim via verbatim folding as a completed audit** unless you explicitly
+  document why the remaining suite is overwhelmingly Tier A contracts (for example, a small pure
+  math or security-boundary file).
+- **Prefer whole-file and whole-suite retirements** where an entire test file, helper harness,
+  `*_certify.cpp` binary, or `certify-*.mjs` script is a Tier B replay or spy-heavy wrapper—rather
+  than trimming 5 lines inside a 600-line file.
+- **Retain only what earns its compile/maintenance rent.** When a volatile UI or helper test is
+  borderline Tier B, bias toward deleting it with an accepted-risk note rather than preserving it
+  "just in case."
 
-- Observable call ordering, diagnostic codes, and source positions where user-facing.
-- Regressions with a credible failure mode.
-- Source inspection only when it is the cheapest independent guard of a user-facing key, byte, or
-  path and survives identifier-only refactors.
-- Baseline failures: treat as potential product bugs—reproduce and fix at the owner rather than
-  deleting the test.
+## Authoring Gate (`gate` mode)
 
-**Load-bearing rules:**
-- Slow or static is never a deletion reason by itself; move expensive valid suites to the right
-  tier (`quick` / `regression` / `optimized certification`) rather than deleting unique contracts.
-- **Coverage equality is not assertion equality.** Two tests hitting the same lines can verify
-  different oracles or edge cases; never delete solely on line/branch coverage overlap.
+Before adding or keeping a new test or certification suite in a PR/ticket, answer four questions:
 
-See [`references/noveltea-boundaries.md`](references/noveltea-boundaries.md#noveltea-retention-bar)
-for NovelTea's mandatory protected contracts.
+1. **Tier & risk:** Does it guard a Tier A contract or a high-impact regression? Reject fine-grained
+   TDD stepping-stone tests and volatile internal wiring checks.
+2. **Coarse boundary:** Is it at the lowest sufficient public boundary using table-driven or shared
+   fixtures—rather than adding a new file, binary, fixture project, or full-shell UI mount per
+   flag?
+3. **Unique owner:** Does another layer already own this contract? Never replay the same rule
+   across C++, CLI, and Editor without a distinct boundary risk.
+4. **Seam cost & proportionality:** Does it force a test-only production export, flag, or wrapper,
+   or add more test code than the change's risk justifies? If yes, move to a real boundary or trim.
 
-## Discovery and Candidate Evidence
+Bug regression tests should still fail pre-fix for the intended reason and pass after repair. If a
+behavior-preserving refactor breaks a Tier B test, delete or move it to the real boundary rather than
+preserving old internals.
 
-Keep discovery read-only and report findings before editing (unless the user explicitly grants
-edit authority upfront). Before judging any candidate, read the full test (including tables,
-`SECTION`s, and fixture helpers), its production owner, callers, overlapping suites across all
-relevant NovelTea surfaces, CTest/CI routing, and git/doc history.
+## Misplaced, Skipped, and Major Retirements
 
-Record every field below for each candidate before editing. A missing field means the candidate is
-not ready:
+- **Misplaced:** A Tier A test living in the wrong suite moves to its canonical owner suite instead
+  of being deleted. (A misplaced Tier B test is simply deleted.)
+- **Skipped:** Diagnose `.skip`, `xit`, or `SKIP 77` before deleting on sight—if it hides a broken
+  Tier A contract or product defect, surface or fix it; if it is an obsolete Tier B check, delete
+  it. Conditional skips for genuine platform/tool availability are not findings.
+- **Major-retirement approval gate:** Even when upfront edit authority is granted for Tier B unit
+  tests, **pause and post the candidate ledger for maintainer approval before** deleting any
+  permanent authored fixture under `tests/projects/*`, retiring a standalone `tools/*/*_certify.cpp`
+  binary or `editor/scripts/certify-*.mjs` script, or removing a top-level CI/policy gate.
+- **Coverage equality is not assertion equality:** Never judge Tier A redundancy by line-coverage
+  overlap alone.
 
-1. **Test name & location** (file, symbol/`TEST_CASE`/registration name).
-2. **Detectable failure** (exact behavior or fault it can actually catch).
-3. **Non-test callers** of the covered production or test-support seam.
-4. **Surviving owner-boundary proof** (name the exact keeper test, or explain why no contract
-   exists). Unless the keeper carries the removed assertions verbatim, prove it with a deliberate
-   **mutation** of the production owner that turns the keeper red, then revert the mutation byte
-   for byte.
-5. **History & rationale** (why the test or certification suite was introduced).
-6. **Unlocked deletions** (test-only production seams, helper files, obsolete fixtures, CTest
-   targets, or stale CI/shard wiring).
-7. **Risk & focused validation command** (plus matched-host timing command when runtime cost is a
-   goal).
+## Candidate Evidence & Edit Shape
 
-Prefer a small, high-confidence owner batch over a large speculative inventory. Never turn
-uncertainty into a deletion.
+Record concise evidence per candidate before editing:
 
-## Edit Shape, Validation, and Handoff
+- **For Tier A consolidations / duplicate deletions (`C`, `D-dup`):** location, contract protected,
+  surviving owner-boundary keeper, mutation proof (if assertions are not verbatim), unlocked
+  test-only seams, and focused validation command.
+- **For Tier B risk-budgeted deletions (`D-risk`):** location, bloat category (TDD stepping stone,
+  spy chain / full-shell UI mount, multi-layer replay, Cartesian/boilerplate, dead seam), **1-line
+  accepted-risk note**, and any unlocked test-only seams/helpers deleted with it.
 
 Edit in coherent owner-boundary batches:
 
-- Merge distinct edge cases into the keeper that already builds the fixture; delete unlocked
-  test-only production seams, dead wrappers, and orphaned helpers in the same batch rather than
-  leaving compatibility aliases.
-- Update CTest registrations, `scripts/ci/linux-native-shards.py`, `editor/vite.config.ts`, or
-  workflow references only as a clean side-effect of the test/suite changes—never weaken required
-  policy gates or acceptance thresholds.
+- Delete unlocked test-only production exports, flags, wrappers, `data-testid` hooks, and orphaned
+  helpers in the same batch rather than leaving compatibility aliases.
+- Update CTest registrations, `scripts/ci/linux-native-shards.py`,
+  `scripts/ci/linux-{native,coverage}-test-costs.json`, `editor/vite.config.ts`, or
+  `editor/package.json` cleanly as a side-effect of the test changes.
 - Follow `docs/build/BUILD_AND_VERIFY.md` strictly: reuse standard preset build directories, run
   CMake builds sequentially, inherit `CMAKE_BUILD_PARALLEL_LEVEL`, run `format-check` on C/C++
-  edits, and run affected owner/sibling tests plus policy targets (see
+  edits, and run affected owner tests plus policy targets (see
   [`references/noveltea-boundaries.md`](references/noveltea-boundaries.md#validation-and-timing)).
 - Commit, push, or open a PR only when authorized by the user.
 
-Report in handoff:
+## Handoff Report
 
-- Removed/consolidated categories, root causes of accumulation, and the surviving keeper per
-  contract (noting mutation proofs run).
-- Retained false positives and why each stays.
-- Production and test-support simplifications separately from test line counts (`git diff --numstat`).
-- Focused verification run, results, and matched-host before/after timings when applicable.
-- Durable anti-regrowth rules added to the owning guide or reference (e.g.,
-  `docs/build/NATIVE_TEST_CONSOLIDATION.md`), and follow-ups.
+Post the retirement ledger on the owning GitHub issue, never in new files under `docs/`:
 
-Put the report and any retirement ledger in the owning GitHub issue, not in files under `docs/`.
+- **Tier B accepted-risk deletions:** grouped by category with 1-line accepted-risk notes and
+  removed test/file counts.
+- **Tier A consolidations / duplicate deletions:** surviving keeper per contract and mutation
+  proofs run.
+- **Pending major retirements (if any):** permanent `tests/projects/*` fixtures, `*_certify.cpp`
+  binaries, `certify-*.mjs` scripts, or policy gates awaiting maintainer approval.
+- **Diff & timing impact:** separate production, test, and test-support `git diff --numstat`,
+  before/after test case & file counts, and matched-host compile/run timings.
+- **Retained clusters & anti-regrowth:** brief rationale for large retained Tier A suites and any
+  durable ownership rule added to the owning guide.
 
 ## Provenance
 
-Adapted from OpenClaw's `test-audit` skill and NVIDIA Isaac Lab's `isaaclab-auditing-tests`
-adaptation (MIT licensed; see [`LICENSE-openclaw.txt`](LICENSE-openclaw.txt)).
+Originally adapted from OpenClaw's `test-audit` skill and NVIDIA Isaac Lab's
+`isaaclab-auditing-tests` adaptation (MIT licensed; see [`LICENSE-openclaw.txt`](LICENSE-openclaw.txt)),
+extended with risk-budgeted Tier A / Tier B pruning for NovelTea's pre-release pace.
