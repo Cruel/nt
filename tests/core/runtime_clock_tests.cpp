@@ -63,14 +63,13 @@ TEST_CASE("runtime clock freezes both domains during host suspension")
     CHECK(suspended.value().gameplay_paused);
 }
 
-TEST_CASE("runtime clock resume boundary does not accumulate suspended or resize time")
+TEST_CASE("runtime clock resumes without accumulating host suspension time")
 {
     noveltea::core::RuntimeClock clock;
     REQUIRE(clock.advance(0.1, false, false));
 
-    const auto before_resize = clock.current();
-    CHECK(clock.current().unscaled_presentation_time == before_resize.unscaled_presentation_time);
-    CHECK(clock.current().gameplay_time == before_resize.gameplay_time);
+    CHECK(clock.current().unscaled_presentation_time == 100ms);
+    CHECK(clock.current().gameplay_time == 100ms);
 
     const auto suspended = clock.advance(12.0, false, true);
     REQUIRE(suspended);

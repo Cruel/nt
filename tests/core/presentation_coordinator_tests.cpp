@@ -200,25 +200,6 @@ TEST_CASE("coordinator replacement requires a live accepted replacement")
     CHECK(coordinator.checkpoint_status().active_barriers.size() == 1);
 }
 
-TEST_CASE("finite acceptance replaces only the same exact typed target")
-{
-    PresentationCoordinator coordinator;
-    auto first = coordinator.accept(PresentationOperation{actor(1, "hero")});
-    auto concurrent = coordinator.accept(PresentationOperation{actor(2, "guide")});
-    auto replacement = coordinator.accept(PresentationOperation{actor(3, "hero")});
-    REQUIRE(first);
-    REQUIRE(concurrent);
-    REQUIRE(replacement);
-    REQUIRE(coordinator.lifecycles().size() == 3);
-
-    const auto* replaced =
-        std::get_if<PresentationOperationReplaced>(&coordinator.lifecycles()[0].state);
-    REQUIRE(replaced != nullptr);
-    CHECK(replaced->replacement == replacement.value().metadata.operation);
-    CHECK(std::holds_alternative<PresentationOperationAccepted>(coordinator.lifecycles()[1].state));
-    CHECK(std::holds_alternative<PresentationOperationAccepted>(coordinator.lifecycles()[2].state));
-}
-
 TEST_CASE("finite skip completes skippable work and stops at non-skippable work")
 {
     PresentationCoordinator coordinator;
@@ -815,31 +796,39 @@ TEST_CASE("finite operation replacement requires the same typed target")
         .target = ActorOperationTarget{hero},
         .kind = ActorOperationKind::Fade,
     }});
-    auto same_target = coordinator.accept(PresentationOperation{ActorPresentationOperation{
-        .common = finite_common(2, 2, 3),
-        .target = ActorOperationTarget{hero},
-        .kind = ActorOperationKind::Slide,
-    }});
     auto other_target = coordinator.accept(PresentationOperation{ActorPresentationOperation{
-        .common = finite_common(3, 2, 3),
+        .common = finite_common(2, 2, 3),
         .target = ActorOperationTarget{rival},
+        .kind = ActorOperationKind::Fade,
+    }});
+    auto same_target = coordinator.accept(PresentationOperation{ActorPresentationOperation{
+        .common = finite_common(3, 2, 3),
+        .target = ActorOperationTarget{hero},
         .kind = ActorOperationKind::Fade,
     }});
     REQUIRE(first);
     REQUIRE(same_target);
     REQUIRE(other_target);
+    REQUIRE(coordinator.lifecycles().size() == 3);
     const auto* automatic_replacement =
         std::get_if<PresentationOperationReplaced>(&coordinator.lifecycles()[0].state);
     REQUIRE(automatic_replacement != nullptr);
     CHECK(automatic_replacement->replacement == same_target.value().metadata.operation);
 
-    auto second_first = coordinator.accept(PresentationOperation{ActorPresentationOperation{
+    CHECK(std::holds_alternative<PresentationOperationAccepted>(coordinator.lifecycles()[1].state));
+    CHECK(std::holds_alternative<PresentationOperationAccepted>(coordinator.lifecycles()[2].state));
+
+    auto cross_kind = coordinator.accept(PresentationOperation{ActorPresentationOperation{
         .common = finite_common(4, 3, 4),
         .target = ActorOperationTarget{hero},
-        .kind = ActorOperationKind::Fade,
+        .kind = ActorOperationKind::Slide,
     }});
-    REQUIRE(second_first);
-    auto rejected = coordinator.replace(second_first.value().metadata.operation,
+    REQUIRE(cross_kind);
+    const auto* cross_kind_replacement =
+        std::get_if<PresentationOperationReplaced>(&coordinator.lifecycles()[2].state);
+    REQUIRE(cross_kind_replacement != nullptr);
+    CHECK(cross_kind_replacement->replacement == cross_kind.value().metadata.operation);
+    auto rejected = coordinator.replace(cross_kind.value().metadata.operation,
                                         other_target.value().metadata.operation);
     REQUIRE_FALSE(rejected);
     CHECK(rejected.error().front().code == "presentation.replacement_target_mismatch");

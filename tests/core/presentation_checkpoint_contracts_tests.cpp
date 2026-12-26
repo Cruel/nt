@@ -3,33 +3,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <array>
-#include <filesystem>
-#include <fstream>
-#include <string>
 #include <type_traits>
 
 using namespace noveltea::core;
-
-namespace {
-std::string read_source_file(const std::filesystem::path& path)
-{
-    std::ifstream input(path);
-    REQUIRE(input.good());
-    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-}
-
-std::size_t occurrence_count(const std::string& source, const std::string& needle)
-{
-    std::size_t count = 0;
-    std::size_t position = 0;
-    while ((position = source.find(needle, position)) != std::string::npos) {
-        ++count;
-        position += needle.size();
-    }
-    return count;
-}
-} // namespace
 
 TEST_CASE("presentation and checkpoint identities cannot authorize unrelated operations")
 {
