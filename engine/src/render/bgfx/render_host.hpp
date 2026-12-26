@@ -252,10 +252,14 @@ public:
     [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
     layout_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent);
     [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
-    stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent, bool depth);
-    // Reserved filter targets of one Stage producer.
+    stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent, bool depth,
+                          RenderSurfaceFormat format = RenderSurfaceFormat::Rgba8,
+                          std::uint16_t samples = 0);
+    // Reserved on-demand private intermediate targets of one Stage producer (0..5).
     [[nodiscard]] core::DiagnosticResult<RenderSurfaceResource>
-    stage_surface_intermediate(std::uint16_t slot, std::uint16_t index, RenderSurfaceExtent extent);
+    stage_surface_intermediate(std::uint16_t slot, std::uint16_t index, RenderSurfaceExtent extent,
+                               RenderSurfaceFormat format = RenderSurfaceFormat::Rgba8,
+                               bool depth = false, std::uint16_t samples = 1);
     // Samples requested for World scratch targets. Other scratch is single-sampled.
     [[nodiscard]] static std::uint16_t world_scratch_samples();
     void retire_idle_layout_surface_scratch();
@@ -375,11 +379,24 @@ private:
         RenderSurfaceExtent extent{};
         bool used = false;
     };
+    struct StageSurfaceStorageKey {
+        RenderSurfaceExtent extent{};
+        RenderSurfaceFormat format = RenderSurfaceFormat::Rgba8;
+        bool depth = false;
+        std::uint16_t samples = 1;
+        bool operator==(const StageSurfaceStorageKey&) const = default;
+    };
+    struct StageSurfaceCacheEntry {
+        std::optional<RenderSurfaceResource> resource;
+        StageSurfaceStorageKey key{};
+        bool used = false;
+    };
     std::array<LayoutSurfaceScratch, layout_surface_producer_capacity> m_layout_surface_scratch{};
-    std::array<LayoutSurfaceScratch, stage_producer_capacity> m_stage_surface_scratch{};
-    // Two for each producer slot.
-    std::array<LayoutSurfaceScratch, 2 * stage_producer_capacity> m_stage_intermediates{};
-    std::array<bool, stage_producer_capacity> m_stage_surface_scratch_depth{};
+    std::array<StageSurfaceCacheEntry, stage_producer_capacity> m_stage_surface_scratch{};
+    // Up to six on-demand private intermediates for each producer slot.
+    std::array<StageSurfaceCacheEntry,
+               std::size_t{stage_producer_intermediate_capacity} * stage_producer_capacity>
+        m_stage_intermediates{};
     FrameSurfaceProducers m_frame_producers;
 };
 

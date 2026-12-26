@@ -7,7 +7,7 @@ namespace noveltea::bgfx_backend {
 
 // Native media conversions run before consumers. This is a per-frame GPU work budget,
 // not an occurrence count: held videos use no conversion view.
-inline constexpr bgfx::ViewId native_video_view_capacity = 216;
+inline constexpr bgfx::ViewId native_video_view_capacity = 168;
 inline constexpr bgfx::ViewId shadow_producer_begin = native_video_view_capacity;
 inline constexpr bgfx::ViewId shadow_producer_capacity = 16;
 inline constexpr bgfx::ViewId layout_surface_view_begin =
@@ -19,21 +19,24 @@ inline constexpr bgfx::ViewId layout_surface_view_end =
 // Stage view of their own.
 inline constexpr bgfx::ViewId stage_retained_sample_view = layout_surface_view_end;
 // Stage producers share these views as consecutive intervals of varying length.
-inline constexpr bgfx::ViewId stage_view_capacity = 48;
+inline constexpr bgfx::ViewId stage_view_capacity = 96;
 inline constexpr bgfx::ViewId stage_producer_begin = layout_surface_view_end + 1;
 inline constexpr bgfx::ViewId presentation_view_base = stage_producer_begin + stage_view_capacity;
 inline constexpr bgfx::ViewId render_view_capacity = 1024;
 // Keep geometry producers before all screen composition consumers and after
 // shadow and LayoutSurface producers, independently of the leased pool size.
 inline constexpr bgfx::ViewId stage_producer_capacity = 24;
+// Private on-demand intermediates per Stage producer, beyond scratch and promotion.
+inline constexpr std::uint16_t stage_producer_intermediate_capacity = 6;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 inline constexpr bgfx::ViewId editor_gizmo_view_count = 3;
 #else
 inline constexpr bgfx::ViewId editor_gizmo_view_count = 0;
 #endif
 static_assert(presentation_view_base + 255 + editor_gizmo_view_count < render_view_capacity);
-static_assert(shadow_producer_begin == 216 && layout_surface_view_begin == 232);
-static_assert(stage_retained_sample_view == 711 && stage_producer_begin == 712);
+static_assert(shadow_producer_begin == 168 && layout_surface_view_begin == 184);
+static_assert(stage_retained_sample_view == 663 && stage_producer_begin == 664);
+static_assert(presentation_view_base == 760);
 [[nodiscard]] constexpr bgfx::ViewId layout_surface_first_view(std::uint16_t slot) noexcept
 {
     return layout_surface_view_begin + slot * layout_surface_views_per_producer;

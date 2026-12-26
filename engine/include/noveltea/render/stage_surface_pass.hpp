@@ -190,9 +190,17 @@ struct StageSurfaceEffect {
     // Views between the scratch render and the promotion, one for every filter,
     // downsample or upsample step.
     std::uint16_t filter_views = 0;
-    std::vector<RenderSurfaceExtent> intermediates;
+    std::vector<RenderSurfaceExtent> intermediates = {};
     // Empty at a zero radius: the filter work is skipped but its reservation stays.
     std::optional<StageBlur> blur = std::nullopt;
+    RenderSurfaceFormat scratch_format = RenderSurfaceFormat::Rgba8;
+    std::vector<RenderSurfaceFormat> intermediate_formats = {};
+
+    [[nodiscard]] RenderSurfaceFormat intermediate_format(std::size_t index) const noexcept
+    {
+        return index < intermediate_formats.size() ? intermediate_formats[index]
+                                                   : RenderSurfaceFormat::Rgba8;
+    }
 };
 
 struct StageSurfacePass {

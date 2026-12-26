@@ -7,6 +7,7 @@
 #include "noveltea/assets/asset_request_orchestrator.hpp"
 #include "render/bgfx/bgfx_shader_loader.hpp"
 #include "render/bgfx/bgfx_renderer_internal.hpp"
+#include "render/bgfx/stage_producer_schedule.hpp"
 
 #include <bgfx/bgfx.h>
 #include <algorithm>
@@ -27,7 +28,7 @@ using Request = assets::TextureAssetRequest;
 using Task = assets::AssetPreparationTask<Texture>;
 using Prepared = assets::PreparedAsset<Texture>;
 
-std::uint16_t next_upload_view = 0;
+NativeVideoViewLedger upload_views;
 std::atomic<std::uint64_t> next_session{1};
 std::atomic<std::uint64_t> next_sample_task{1};
 std::atomic<std::uint64_t> render_epoch{0};
@@ -211,9 +212,10 @@ core::Result<Texture, core::Diagnostics> upload(Session& session, const Request&
              .video_source = session.factory,
              .video_session = session.shared_from_this()});
     }
-    if (next_upload_view >= native_video_view_capacity)
+    const auto device_views = bgfx::getCaps()->limits.maxViews;
+    if (const auto available = upload_views.peek(device_views); !available)
         return core::Result<Texture, core::Diagnostics>::failure(
-            error("upload_capacity", "Per-frame media conversion view resources are exhausted."));
+            error(available.error().code, available.error().message));
     if (!session.surfaces) {
         auto surfaces = std::make_shared<Surfaces>();
         const auto width = frame.width;
@@ -275,7 +277,11 @@ core::Result<Texture, core::Diagnostics> upload(Session& session, const Request&
     const std::array<std::uint16_t, 6> triangles{0, 1, 2, 0, 2, 3};
     std::memcpy(vertices.data, quad.data(), sizeof(quad));
     std::memcpy(indices.data, triangles.data(), sizeof(triangles));
-    const auto view = next_upload_view++;
+    const auto reserved_view = upload_views.reserve(device_views);
+    if (!reserved_view)
+        return core::Result<Texture, core::Diagnostics>::failure(
+            error(reserved_view.error().code, reserved_view.error().message));
+    const auto view = reserved_view.value();
     // A discarded seek result does not release the surface still held by presentation.
     surfaces.last_output = *page;
     const auto output = surfaces.output[surfaces.last_output];
@@ -690,7 +696,7 @@ std::unique_ptr<Task> NativeVideoTextureLoader::create_task(Request request)
 
 void reset_native_video_upload_views() noexcept
 {
-    next_upload_view = 0;
+    upload_views.reset();
     render_epoch.fetch_add(1, std::memory_order_release);
 }
 

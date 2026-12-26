@@ -48,20 +48,22 @@ struct StageBlurDemand {
 // `minimum_projection` is the least raster pixels one logical pixel can cover while reserved; 0
 // when unknown. Small projected radii filter at full resolution, so they need the most memory.
 // `shaded` adds one full-size step for the group's Material or Color Matrix.
-[[nodiscard]] inline StageBlurDemand stage_blur_demand(RenderSurfaceExtent surface,
-                                                       StageBlurRange radius,
-                                                       float minimum_projection, bool shaded)
+[[nodiscard]] inline StageBlurDemand
+stage_blur_demand(RenderSurfaceExtent surface, StageBlurRange radius, float minimum_projection,
+                  bool shaded, RenderSurfaceFormat format = RenderSurfaceFormat::Rgba8)
 {
-    const auto bytes = [](RenderSurfaceExtent extent) {
-        return std::uint64_t{extent.width} * extent.height * 4;
+    const auto bpp = render_surface_bytes_per_pixel(format);
+    const auto bytes = [&](RenderSurfaceExtent extent) {
+        return std::uint64_t{extent.width} * extent.height * bpp;
     };
-    StageBlurDemand result{.effect = {}, .bytes = 2 * bytes(surface)};
+    StageBlurDemand result{.effect = {.scratch_format = format}, .bytes = 2 * bytes(surface)};
     if (!(radius.maximum > 0))
         return result;
     const auto reduced = reduced_blur_extent(
         surface, stage_blur_scale(std::max(0.0f, radius.minimum) * minimum_projection));
     result.effect.filter_views = shaded ? 3 : 2;
     result.effect.intermediates = {shaded ? surface : reduced, reduced};
+    result.effect.intermediate_formats = {format, format};
     result.views += result.effect.filter_views;
     for (const auto extent : result.effect.intermediates)
         result.bytes += bytes(extent);

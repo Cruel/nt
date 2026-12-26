@@ -6,9 +6,63 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <limits>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace noveltea::bgfx_backend {
+
+[[nodiscard]] constexpr std::optional<std::uint64_t> checked_mul_u64(std::uint64_t a,
+                                                                     std::uint64_t b) noexcept
+{
+    if (a == 0 || b == 0)
+        return std::uint64_t{0};
+    if (a > std::numeric_limits<std::uint64_t>::max() / b)
+        return std::nullopt;
+    return a * b;
+}
+
+[[nodiscard]] constexpr std::optional<std::uint64_t> checked_add_u64(std::uint64_t a,
+                                                                     std::uint64_t b) noexcept
+{
+    if (a > std::numeric_limits<std::uint64_t>::max() - b)
+        return std::nullopt;
+    return a + b;
+}
+
+// Per-frame native video conversion view ledger, bounded by both the fixed
+// video slice and the active device's view limit.
+class NativeVideoViewLedger {
+public:
+    [[nodiscard]] core::DiagnosticResult<std::uint16_t> peek(std::uint32_t device_views) const
+    {
+        using Result = core::DiagnosticResult<std::uint16_t>;
+        if (m_views >= native_video_view_capacity)
+            return Result::failure(
+                {"upload_capacity", "Per-frame media conversion view resources are exhausted."});
+        if (m_views >= device_views)
+            return Result::failure(
+                {"upload_capacity",
+                 "Per-frame media conversion view is not available on this device."});
+        return Result::success(m_views);
+    }
+
+    [[nodiscard]] core::DiagnosticResult<std::uint16_t> reserve(std::uint32_t device_views)
+    {
+        auto next = peek(device_views);
+        if (next)
+            ++m_views;
+        return next;
+    }
+
+    void reset() noexcept { m_views = 0; }
+    [[nodiscard]] std::uint16_t views() const noexcept { return m_views; }
+
+private:
+    std::uint16_t m_views = 0;
+};
 
 // Final view is inclusive. The scratch slot identifies the producer, not its views.
 struct StageProducerInterval {
@@ -55,7 +109,7 @@ private:
 };
 
 // One physical render target. Equal values are the same allocation, so a replacement with
-// another shape is a second allocation while both exist.
+// another shape or format is a second allocation while both exist.
 struct EffectSurfaceAllocation {
     enum class Kind : std::uint8_t {
         Output,
@@ -67,17 +121,43 @@ struct EffectSurfaceAllocation {
     std::uint16_t scratch_slot = 0;
     std::uint16_t index = 0; // Intermediate only
     RenderSurfaceExtent extent{};
+    RenderSurfaceFormat format = RenderSurfaceFormat::Rgba8;
     std::uint16_t samples = 1;
     bool depth = false;
     bool operator==(const EffectSurfaceAllocation&) const = default;
 
+    [[nodiscard]] std::optional<std::uint64_t> checked_bytes() const noexcept
+    {
+        const auto pixels = checked_mul_u64(extent.width, extent.height);
+        if (!pixels)
+            return std::nullopt;
+        const std::uint64_t sampled = std::max<std::uint16_t>(samples, 1);
+        // Multisampled color owns both the sample buffer and its single-sample resolve target.
+        const std::uint64_t color_planes = sampled > 1 ? sampled + 1 : 1;
+        const auto color_stride =
+            checked_mul_u64(color_planes, render_surface_bytes_per_pixel(format));
+        if (!color_stride)
+            return std::nullopt;
+        const auto color_bytes = checked_mul_u64(*pixels, *color_stride);
+        if (!color_bytes)
+            return std::nullopt;
+        std::uint64_t depth_bytes = 0;
+        if (depth) {
+            // Depth is counted separately at up to 32 bits per sample.
+            const auto depth_stride = checked_mul_u64(sampled, 4);
+            if (!depth_stride)
+                return std::nullopt;
+            const auto total_depth = checked_mul_u64(*pixels, *depth_stride);
+            if (!total_depth)
+                return std::nullopt;
+            depth_bytes = *total_depth;
+        }
+        return checked_add_u64(*color_bytes, depth_bytes);
+    }
+
     [[nodiscard]] std::uint64_t bytes() const noexcept
     {
-        // RGBA8 color and at most 32-bit depth. Multisampled color also owns a resolve texture.
-        const std::uint64_t sampled = std::max<std::uint16_t>(samples, 1);
-        const std::uint64_t planes =
-            1 + (sampled > 1 ? sampled : 0) + (depth ? sampled : std::uint64_t{0});
-        return std::uint64_t{extent.width} * extent.height * 4 * planes;
+        return checked_bytes().value_or(std::numeric_limits<std::uint64_t>::max());
     }
 };
 
@@ -85,20 +165,28 @@ struct EffectSurfaceAllocation {
 // the idle surface cache have their own budgets and never appear here.
 class EffectWorkingSet {
 public:
-    static constexpr std::uint64_t capacity = 256ull * 1024 * 1024;
+    static constexpr std::uint64_t capacity = 768ull * 1024 * 1024;
 
-    // A failure charges nothing.
+    EffectWorkingSet() = default;
+    explicit EffectWorkingSet(std::uint64_t device_limit) noexcept
+        : m_limit(std::min(device_limit, capacity))
+    {
+    }
+
+    // A failure charges nothing and reports demand, limit and contributors.
     [[nodiscard]] core::DiagnosticResult<void> charge(const EffectSurfaceAllocation& allocation)
     {
         using Result = core::DiagnosticResult<void>;
         if (std::ranges::find(m_allocations, allocation) != m_allocations.end())
             return Result::success();
-        const auto bytes = allocation.bytes();
-        if (bytes > capacity - m_bytes)
+        const auto bytes = allocation.checked_bytes();
+        const auto demand = bytes ? checked_add_u64(m_bytes, *bytes) : std::nullopt;
+        if (!demand || *demand > m_limit)
             return Result::failure(
-                {"stage.effect_memory_capacity", "Stage effect and feed surfaces exceed 256 MiB"});
+                {"stage.effect_memory_capacity",
+                 format_capacity_error(demand, m_limit, m_allocations, allocation, bytes)});
         m_allocations.push_back(allocation);
-        m_bytes += bytes;
+        m_bytes = *demand;
         return Result::success();
     }
 
@@ -113,14 +201,75 @@ public:
     }
 
     [[nodiscard]] std::uint64_t bytes() const noexcept { return m_bytes; }
+    [[nodiscard]] std::uint64_t limit() const noexcept { return m_limit; }
     [[nodiscard]] const std::vector<EffectSurfaceAllocation>& allocations() const noexcept
     {
         return m_allocations;
     }
 
+    [[nodiscard]] static std::string
+    format_capacity_error(std::optional<std::uint64_t> demand, std::uint64_t limit,
+                          const std::vector<EffectSurfaceAllocation>& existing,
+                          const EffectSurfaceAllocation& requested,
+                          std::optional<std::uint64_t> requested_bytes,
+                          std::uint64_t extra_output_bytes = 0)
+    {
+        std::size_t output_count = 0, scratch_count = 0, intermediate_count = 0;
+        std::uint64_t output_bytes = extra_output_bytes, scratch_bytes = 0, intermediate_bytes = 0;
+        for (const auto& item : existing) {
+            const auto item_bytes = item.bytes();
+            if (item.kind == EffectSurfaceAllocation::Kind::Output) {
+                ++output_count;
+                output_bytes += item_bytes;
+            } else if (item.kind == EffectSurfaceAllocation::Kind::Scratch) {
+                ++scratch_count;
+                scratch_bytes += item_bytes;
+            } else {
+                ++intermediate_count;
+                intermediate_bytes += item_bytes;
+            }
+        }
+        const auto format_mib = [](std::uint64_t value) {
+            char buffer[48];
+            std::snprintf(buffer, sizeof(buffer), "%.2f",
+                          static_cast<double>(value) / (1024.0 * 1024.0));
+            return std::string(buffer);
+        };
+        const char* kind_name = requested.kind == EffectSurfaceAllocation::Kind::Output ? "output"
+                                : requested.kind == EffectSurfaceAllocation::Kind::Scratch
+                                    ? "scratch"
+                                    : "intermediate";
+        const char* fmt_name =
+            requested.format == RenderSurfaceFormat::Rgba16f ? "RGBA16F" : "RGBA8";
+        std::string message = "Stage effect and feed surfaces demand ";
+        if (demand)
+            message += std::to_string(*demand) + " B (" + format_mib(*demand) + " MiB)";
+        else
+            message += "overflow";
+        message += ", exceeding limit " + std::to_string(limit) + " B (" + format_mib(limit) +
+                   " MiB); contributors: outputs=" + std::to_string(output_count) + " (" +
+                   std::to_string(output_bytes) + " B), scratch=" + std::to_string(scratch_count) +
+                   " (" + std::to_string(scratch_bytes) +
+                   " B), intermediates=" + std::to_string(intermediate_count) + " (" +
+                   std::to_string(intermediate_bytes) + " B), requested=" + kind_name + " " +
+                   std::to_string(requested.extent.width) + "x" +
+                   std::to_string(requested.extent.height) + " " + fmt_name;
+        if (requested.depth)
+            message += " depth";
+        if (requested.samples > 1)
+            message += " " + std::to_string(requested.samples) + "x";
+        message += " (";
+        if (requested_bytes)
+            message += std::to_string(*requested_bytes) + " B)";
+        else
+            message += "overflow)";
+        return message;
+    }
+
 private:
     std::vector<EffectSurfaceAllocation> m_allocations;
     std::uint64_t m_bytes = 0;
+    std::uint64_t m_limit = capacity;
 };
 
 } // namespace noveltea::bgfx_backend

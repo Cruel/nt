@@ -53,14 +53,16 @@ StageSurfaceExecutor::allocate_stage_output_surface(const core::StageSurfaceSize
     const RenderSurfaceExtent extent{static_cast<std::uint16_t>(resolved.value().width),
                                      static_cast<std::uint16_t>(resolved.value().height)};
     // Refuse before creating the texture. Leases of the revision being replaced still count.
-    const auto bytes = EffectSurfaceAllocation{.kind = EffectSurfaceAllocation::Kind::Output,
-                                               .extent = extent,
-                                               .depth = with_depth}
-                           .bytes();
-    if (bytes > EffectWorkingSet::capacity - *m_output_surface_bytes)
-        return Result::failure({{.code = "stage.effect_memory_capacity",
-                                 .message = "Stage effect and feed surfaces exceed 256 MiB"}});
-    return lease_stage_surface(extent, with_depth, bytes);
+    const EffectSurfaceAllocation output{
+        .kind = EffectSurfaceAllocation::Kind::Output, .extent = extent, .depth = with_depth};
+    const auto bytes = output.checked_bytes();
+    const auto demand = bytes ? checked_add_u64(*m_output_surface_bytes, *bytes) : std::nullopt;
+    if (!demand || *demand > m_effect_memory.limit())
+        return Result::failure(
+            {{.code = "stage.effect_memory_capacity",
+              .message = EffectWorkingSet::format_capacity_error(
+                  demand, m_effect_memory.limit(), {}, output, bytes, *m_output_surface_bytes)}});
+    return lease_stage_surface(extent, with_depth, *bytes);
 }
 
 core::Result<RenderSurfaceLease, core::Diagnostics>
@@ -288,20 +290,30 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
                 return Result::failure({reserved.error()});
             const auto interval = reserved.value();
             if (pass.effect) {
-                auto charged = charge(
-                    {.kind = EffectSurfaceAllocation::Kind::Scratch,
-                     .scratch_slot = interval.scratch_slot,
-                     .extent = extent,
-                     .samples = world ? RenderHost::world_scratch_samples() : std::uint16_t{1},
-                     .depth = world});
-                std::uint16_t intermediate = 0;
-                for (const auto size : pass.effect->intermediates) {
+                if (pass.effect->intermediates.size() > stage_producer_intermediate_capacity)
+                    return Result::failure(
+                        {{.code = "stage.scratch_capacity",
+                          .message = "Stage producer intermediate budget exhausted"}});
+                const auto scratch_format = pass.effect->scratch_format;
+                const std::uint16_t scratch_samples =
+                    world && scratch_format == RenderSurfaceFormat::Rgba8
+                        ? RenderHost::world_scratch_samples()
+                        : std::uint16_t{1};
+                auto charged = charge({.kind = EffectSurfaceAllocation::Kind::Scratch,
+                                       .scratch_slot = interval.scratch_slot,
+                                       .extent = extent,
+                                       .format = scratch_format,
+                                       .samples = scratch_samples,
+                                       .depth = world});
+                for (std::uint16_t intermediate = 0;
+                     intermediate < pass.effect->intermediates.size(); ++intermediate) {
                     if (!charged)
                         break;
                     charged = charge({.kind = EffectSurfaceAllocation::Kind::Intermediate,
                                       .scratch_slot = interval.scratch_slot,
-                                      .index = intermediate++,
-                                      .extent = size});
+                                      .index = intermediate,
+                                      .extent = pass.effect->intermediates[intermediate],
+                                      .format = pass.effect->intermediate_format(intermediate)});
                 }
                 if (!charged)
                     return Result::failure({charged.error()});
@@ -646,7 +658,8 @@ StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
     std::array<RenderSurfaceResource, 2> targets;
     for (std::uint16_t index = 0; index < 2; ++index) {
         auto target = m_render_host->stage_surface_intermediate(interval.scratch_slot, index,
-                                                                effect.intermediates[index]);
+                                                                effect.intermediates[index],
+                                                                effect.intermediate_format(index));
         if (!target)
             return Result::failure(target.error());
         targets[index] = target.value();
@@ -944,7 +957,8 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             continue;
         auto scratch = m_render_host->stage_surface_scratch(
             plan.fresh[index]->scratch_slot, extent,
-            std::holds_alternative<WorldMeshBatch>(pass.content));
+            std::holds_alternative<WorldMeshBatch>(pass.content),
+            pass.effect ? pass.effect->scratch_format : RenderSurfaceFormat::Rgba8);
         if (!scratch)
             return retain_or_fail({scratch.error()});
         FilteredImage image{scratch.value().texture, {0, 0, 1, 1}};

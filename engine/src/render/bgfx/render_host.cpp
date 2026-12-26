@@ -111,25 +111,34 @@ std::optional<RenderSurfaceResource> allocate_shadow_resource(RenderSurfaceExten
     }
     return std::nullopt;
 }
-std::optional<RenderSurfaceResource> allocate_surface_resource(RenderSurfaceExtent size,
-                                                               bool with_depth,
-                                                               uint64_t target = BGFX_TEXTURE_RT
+std::optional<RenderSurfaceResource>
+allocate_surface_resource(RenderSurfaceExtent size, bool with_depth,
+                          uint64_t target = BGFX_TEXTURE_RT,
+                          RenderSurfaceFormat color_format = RenderSurfaceFormat::Rgba8
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-                                                               ,
-                                                               bool editor_mask = false
+                          ,
+                          bool editor_mask = false
 #endif
 )
 {
     if (!size.width || !size.height)
         return std::nullopt;
     const auto* caps = bgfx::getCaps();
-    if (size.width > caps->limits.maxTextureSize || size.height > caps->limits.maxTextureSize)
+    if (!caps || size.width > caps->limits.maxTextureSize ||
+        size.height > caps->limits.maxTextureSize)
+        return std::nullopt;
+    const auto bgfx_format = color_format == RenderSurfaceFormat::Rgba16f
+                                 ? bgfx::TextureFormat::RGBA16F
+                                 : bgfx::TextureFormat::RGBA8;
+    constexpr auto required = BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER | BGFX_CAPS_FORMAT_TEXTURE_2D;
+    if (color_format == RenderSurfaceFormat::Rgba16f &&
+        (caps->formats[bgfx_format] & required) != required)
         return std::nullopt;
     const auto flags = target | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
-    if (!bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::RGBA8, flags))
+    if (!bgfx::isTextureValid(0, false, 1, bgfx_format, flags))
         return std::nullopt;
     const auto texture =
-        bgfx::createTexture2D(size.width, size.height, false, 1, bgfx::TextureFormat::RGBA8, flags);
+        bgfx::createTexture2D(size.width, size.height, false, 1, bgfx_format, flags);
     if (!bgfx::isValid(texture))
         return std::nullopt;
     bgfx::TextureHandle attachments[]{texture, BGFX_INVALID_HANDLE};
@@ -809,7 +818,8 @@ RenderHost::create_editor_mask_surface(RenderSurfaceExtent extent)
         return core::DiagnosticResult<RenderSurface>::failure(
             {"render_host.uninitialized", "Render host is not initialized"});
     auto result = m_surfaces.acquire(extent, [](RenderSurfaceExtent size) {
-        return allocate_surface_resource(size, true, BGFX_TEXTURE_RT, true);
+        return allocate_surface_resource(size, true, BGFX_TEXTURE_RT, RenderSurfaceFormat::Rgba8,
+                                         true);
     });
     if (result) {
         m_spatial_counters.color_target_allocations += 2;
@@ -887,34 +897,43 @@ std::uint16_t RenderHost::world_scratch_samples()
 }
 
 core::DiagnosticResult<RenderSurfaceResource>
-RenderHost::stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent, bool depth)
+RenderHost::stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent, bool depth,
+                                  RenderSurfaceFormat format, std::uint16_t samples)
 {
     using Result = core::DiagnosticResult<RenderSurfaceResource>;
     if (slot >= m_stage_surface_scratch.size())
         return Result::failure({"stage.scratch_capacity", "Stage scratch slot unavailable"});
+    const std::uint16_t effective_samples =
+        format == RenderSurfaceFormat::Rgba16f
+            ? std::uint16_t{1}
+            : (samples ? samples : (depth ? world_scratch_samples() : std::uint16_t{1}));
+    const StageSurfaceStorageKey key{extent, format, depth, effective_samples};
     auto& scratch = m_stage_surface_scratch[slot];
-    if (!scratch.resource || scratch.extent != extent ||
-        m_stage_surface_scratch_depth[slot] != depth) {
+    if (scratch.used && scratch.resource && scratch.key != key)
+        return Result::failure(
+            {"stage.surface_aliasing", "Stage scratch target is already in use this frame"});
+    if (!scratch.resource || scratch.key != key) {
         // Scratch storage must not consume an admission slot in the public pool.
-        // Resolve World geometry before promotion. Retained outputs stay single-sampled.
+        // Resolve World SDR geometry before promotion. HDR and retained outputs stay
+        // single-sampled.
         std::optional<RenderSurfaceResource> resource;
-        if (depth) {
-            const auto samples = world_scratch_samples();
-            if (samples == 4)
-                resource = allocate_surface_resource(extent, true, BGFX_TEXTURE_RT_MSAA_X4);
-            else if (samples == 2)
-                resource = allocate_surface_resource(extent, true, BGFX_TEXTURE_RT_MSAA_X2);
+        if (format == RenderSurfaceFormat::Rgba8 && effective_samples > 1) {
+            if (effective_samples == 4)
+                resource =
+                    allocate_surface_resource(extent, depth, BGFX_TEXTURE_RT_MSAA_X4, format);
+            else if (effective_samples == 2)
+                resource =
+                    allocate_surface_resource(extent, depth, BGFX_TEXTURE_RT_MSAA_X2, format);
         }
         if (!resource)
-            resource = allocate_surface_resource(extent, depth);
+            resource = allocate_surface_resource(extent, depth, BGFX_TEXTURE_RT, format);
         if (!resource)
             return Result::failure(
                 {"stage.scratch_allocation_failed", "Stage scratch framebuffer unavailable"});
         if (scratch.resource)
             destroy_surface_resource(*scratch.resource);
         scratch.resource = resource.value();
-        scratch.extent = extent;
-        m_stage_surface_scratch_depth[slot] = depth;
+        scratch.key = key;
         ++m_spatial_counters.color_target_allocations;
         if (depth)
             ++m_spatial_counters.depth_target_allocations;
@@ -925,22 +944,43 @@ RenderHost::stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent
 
 core::DiagnosticResult<RenderSurfaceResource>
 RenderHost::stage_surface_intermediate(std::uint16_t slot, std::uint16_t index,
-                                       RenderSurfaceExtent extent)
+                                       RenderSurfaceExtent extent, RenderSurfaceFormat format,
+                                       bool depth, std::uint16_t samples)
 {
     using Result = core::DiagnosticResult<RenderSurfaceResource>;
-    if (slot >= stage_producer_capacity || index >= 2)
+    if (slot >= stage_producer_capacity || index >= stage_producer_intermediate_capacity)
         return Result::failure({"stage.scratch_capacity", "Stage filter slot unavailable"});
-    auto& target = m_stage_intermediates[std::size_t{slot} * 2 + index];
-    if (!target.resource || target.extent != extent) {
-        auto resource = allocate_surface_resource(extent, false);
+    const std::uint16_t effective_samples = format == RenderSurfaceFormat::Rgba16f
+                                                ? std::uint16_t{1}
+                                                : std::max<std::uint16_t>(samples, 1);
+    const StageSurfaceStorageKey key{extent, format, depth, effective_samples};
+    auto& target =
+        m_stage_intermediates[std::size_t{slot} * stage_producer_intermediate_capacity + index];
+    if (target.used && target.resource && target.key != key)
+        return Result::failure(
+            {"stage.surface_aliasing", "Stage intermediate target is already in use this frame"});
+    if (!target.resource || target.key != key) {
+        std::optional<RenderSurfaceResource> resource;
+        if (format == RenderSurfaceFormat::Rgba8 && effective_samples > 1) {
+            if (effective_samples == 4)
+                resource =
+                    allocate_surface_resource(extent, depth, BGFX_TEXTURE_RT_MSAA_X4, format);
+            else if (effective_samples == 2)
+                resource =
+                    allocate_surface_resource(extent, depth, BGFX_TEXTURE_RT_MSAA_X2, format);
+        }
+        if (!resource)
+            resource = allocate_surface_resource(extent, depth, BGFX_TEXTURE_RT, format);
         if (!resource)
             return Result::failure(
                 {"stage.scratch_allocation_failed", "Stage filter framebuffer unavailable"});
         if (target.resource)
             destroy_surface_resource(*target.resource);
         target.resource = *resource;
-        target.extent = extent;
+        target.key = key;
         ++m_spatial_counters.color_target_allocations;
+        if (depth)
+            ++m_spatial_counters.depth_target_allocations;
     }
     target.used = true;
     return Result::success(*target.resource);

@@ -44,8 +44,16 @@ TEST_CASE("Shadow depth-only surface is shared by ordered camera consumers",
 {
     STATIC_REQUIRE(RenderSurfacePool::capacity == 32);
     STATIC_REQUIRE(layout_surface_producer_capacity == 24);
-    STATIC_REQUIRE(shadow_producer_begin == 216);
+    STATIC_REQUIRE(native_video_view_capacity == 168);
+    STATIC_REQUIRE(shadow_producer_begin == 168);
     STATIC_REQUIRE(shadow_producer_capacity == 16);
+    STATIC_REQUIRE(layout_surface_view_begin == 184);
+    STATIC_REQUIRE(stage_retained_sample_view == 663);
+    STATIC_REQUIRE(stage_producer_begin == 664);
+    STATIC_REQUIRE(stage_view_capacity == 96);
+    STATIC_REQUIRE(presentation_view_base == 760);
+    STATIC_REQUIRE(stage_producer_capacity == 24);
+    STATIC_REQUIRE(stage_producer_intermediate_capacity == 6);
     RenderSurfacePool pool;
     FrameSurfaceProducers frame;
     const auto shadow = pool.acquire({64, 64},
@@ -342,15 +350,16 @@ TEST_CASE("Render surface intervals share one view window without tying slots to
           "[render][render-surface]")
 {
     // Retained samples sit directly before the Stage window.
-    STATIC_REQUIRE(stage_retained_sample_view == 711);
-    STATIC_REQUIRE(stage_producer_begin == 712);
+    STATIC_REQUIRE(stage_retained_sample_view == 663);
+    STATIC_REQUIRE(stage_producer_begin == 664);
+    STATIC_REQUIRE(presentation_view_base == 760);
     constexpr std::uint32_t device_views = 1024;
 
     StageProducerLedger mixed;
-    CHECK(mixed.reserve(2, device_views).value() == StageProducerInterval{0, 712, 713});
-    CHECK(mixed.reserve(4, device_views).value() == StageProducerInterval{1, 714, 717});
-    CHECK(mixed.reserve(1, device_views).value() == StageProducerInterval{2, 718, 718});
-    CHECK(mixed.reserve(2, device_views).value() == StageProducerInterval{3, 719, 720});
+    CHECK(mixed.reserve(2, device_views).value() == StageProducerInterval{0, 664, 665});
+    CHECK(mixed.reserve(4, device_views).value() == StageProducerInterval{1, 666, 669});
+    CHECK(mixed.reserve(1, device_views).value() == StageProducerInterval{2, 670, 670});
+    CHECK(mixed.reserve(14, device_views).value() == StageProducerInterval{3, 671, 684});
     CHECK(mixed.reserve(0, device_views).error().code == "stage.surface_interval_invalid");
 
     StageProducerLedger producers;
@@ -360,38 +369,64 @@ TEST_CASE("Render surface intervals share one view window without tying slots to
     CHECK(producers.views() == 24);
 
     StageProducerLedger views;
-    for (int i = 0; i < 11; ++i)
-        REQUIRE(views.reserve(4, device_views));
-    CHECK(views.reserve(5, device_views).error().code == "stage.surface_view_capacity");
-    // The refused interval left room for one that fits exactly.
-    CHECK(views.reserve(4, device_views).value().final_view == ViewPresentationClear - 1);
+    for (int i = 0; i < 15; ++i)
+        REQUIRE(views.reserve(6, device_views));
+    CHECK(views.views() == 90);
+    CHECK(views.reserve(7, device_views).error().code == "stage.surface_view_capacity");
+    // The refused interval left room for one that fits exactly at 96 views.
+    CHECK(views.reserve(6, device_views).value().final_view == ViewPresentationClear - 1);
+    CHECK(views.views() == 96);
     CHECK(views.reserve(1, device_views).error().code == "stage.surface_view_capacity");
-    CHECK(views.producers() == 12);
+    CHECK(views.producers() == 16);
 
     // The last view of a long interval must exist, not only its first.
     StageProducerLedger device;
-    CHECK(device.reserve(4, 715).error().code == "stage.surface_view_unavailable");
-    CHECK(device.reserve(4, 716));
+    CHECK(device.reserve(4, 667).error().code == "stage.surface_view_unavailable");
+    CHECK(device.views() == 0);
+    CHECK(device.producers() == 0);
+    CHECK(device.reserve(4, 668));
 }
 
-TEST_CASE("Render surface budget admits fused blurs on both transition endpoints",
+TEST_CASE("Native video view ledger enforces 168-slot boundary and device caps",
           "[render][render-surface]")
 {
-    const auto reserve = [](std::uint32_t blur_views) {
-        StageProducerLedger ledger;
-        std::string error;
-        for (int endpoint = 0; endpoint < 2 && error.empty(); ++endpoint)
-            for (int pass = 0; pass < 5 && error.empty(); ++pass)
-                if (const auto interval = ledger.reserve(pass < 4 ? blur_views : 2, 1024);
-                    !interval)
-                    error = interval.error().code;
-        return std::pair{ledger.views(), error};
-    };
-    CHECK(reserve(4) == std::pair{std::uint16_t{36}, std::string{}});
-    CHECK(reserve(6).second == "stage.surface_view_capacity");
+    NativeVideoViewLedger ledger;
+    for (std::uint16_t i = 0; i < native_video_view_capacity; ++i) {
+        const auto view = ledger.reserve(render_view_capacity);
+        REQUIRE(view);
+        CHECK(view.value() == i);
+    }
+    CHECK(ledger.views() == 168);
+    CHECK(ledger.peek(render_view_capacity).error().code == "upload_capacity");
+    CHECK(ledger.reserve(render_view_capacity).error().code == "upload_capacity");
+    CHECK(ledger.views() == 168);
+
+    ledger.reset();
+    CHECK(ledger.views() == 0);
+    for (std::uint16_t i = 0; i < 64; ++i)
+        REQUIRE(ledger.reserve(64));
+    CHECK(ledger.reserve(64).error().code == "upload_capacity");
+    CHECK(ledger.views() == 64);
 }
 
-TEST_CASE("Render surface effect memory counts each allocation once up to its ceiling",
+TEST_CASE("Render surface budget admits full dual-endpoint HDR and blur graph at 96 views",
+          "[render][render-surface]")
+{
+    // Two endpoints each with a 14-view World, 14-view Canvas and four 5-view shaded blurs
+    // consume 2 * (14 + 14 + 4 * 5) = 96 views exactly.
+    StageProducerLedger ledger;
+    for (int endpoint = 0; endpoint < 2; ++endpoint) {
+        REQUIRE(ledger.reserve(14, render_view_capacity));
+        REQUIRE(ledger.reserve(14, render_view_capacity));
+        for (int group = 0; group < 4; ++group)
+            REQUIRE(ledger.reserve(5, render_view_capacity));
+    }
+    CHECK(ledger.producers() == 12);
+    CHECK(ledger.views() == 96);
+    CHECK(ledger.reserve(1, render_view_capacity).error().code == "stage.surface_view_capacity");
+}
+
+TEST_CASE("Render surface effect memory counts physical formats once up to its ceiling",
           "[render][render-surface]")
 {
     using Allocation = EffectSurfaceAllocation;
@@ -402,36 +437,189 @@ TEST_CASE("Render surface effect memory counts each allocation once up to its ce
     CHECK(output.bytes() == 8 * mib);
     auto scratch =
         Allocation{.kind = Kind::Scratch, .extent = {1024, 1024}, .samples = 4, .depth = true};
-    // Resolve texture, four color samples and four depth samples.
+    // Resolve texture, four color samples and four depth samples (RGBA8 + 32-bit depth).
     CHECK(scratch.bytes() == 36 * mib);
+    const Allocation hdr_scratch{.kind = Kind::Scratch,
+                                 .scratch_slot = 1,
+                                 .extent = {1024, 1024},
+                                 .format = RenderSurfaceFormat::Rgba16f,
+                                 .samples = 1,
+                                 .depth = true};
+    // 8 B/px RGBA16F color + 4 B/px depth = 12 MiB.
+    CHECK(hdr_scratch.bytes() == 12 * mib);
 
     EffectWorkingSet memory;
     REQUIRE(memory.charge(output));
     REQUIRE(memory.charge(output));
     REQUIRE(memory.charge(scratch));
-    CHECK(memory.bytes() == 44 * mib);
+    REQUIRE(memory.charge(hdr_scratch));
+    CHECK(memory.bytes() == 56 * mib);
     // A recycled slot is a new revision, and a resized scratch overlaps the old one.
     auto revision = output;
     revision.surface.generation = 2;
     REQUIRE(memory.charge(revision));
     scratch.extent = {1024, 512};
     REQUIRE(memory.charge(scratch));
-    CHECK(memory.bytes() == 70 * mib);
+    CHECK(memory.bytes() == 82 * mib);
     memory.release_if([&](const Allocation& entry) { return entry == output; });
-    CHECK(memory.bytes() == 62 * mib);
+    CHECK(memory.bytes() == 74 * mib);
 
-    Allocation step{.kind = Kind::Intermediate, .extent = {8192, 4096}};
+    // Exact 768 MiB ceiling and over-ceiling rejection with demand, limit and contributors.
+    Allocation step{
+        .kind = Kind::Intermediate, .extent = {8192, 4096}, .format = RenderSurfaceFormat::Rgba16f};
+    // 8192 * 4096 * 8 = 256 MiB each; 3 intermediates = 768 MiB exact.
     EffectWorkingSet full;
-    REQUIRE(full.charge(step));
-    step.index = 1;
-    REQUIRE(full.charge(step));
+    for (std::uint16_t i = 0; i < 3; ++i) {
+        step.index = i;
+        REQUIRE(full.charge(step));
+    }
     CHECK(full.bytes() == EffectWorkingSet::capacity);
-    step.index = 2;
+    step.index = 3;
     step.extent = {1, 1};
-    CHECK(full.charge(step).error().code == "stage.effect_memory_capacity");
+    step.format = RenderSurfaceFormat::Rgba8;
+    const auto rejected = full.charge(step);
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().code == "stage.effect_memory_capacity");
+    CHECK(rejected.error().message.find("demand") != std::string::npos);
+    CHECK(rejected.error().message.find("limit") != std::string::npos);
+    CHECK(rejected.error().message.find("contributors") != std::string::npos);
     CHECK(full.bytes() == EffectWorkingSet::capacity);
-    step.extent = {UINT16_MAX, UINT16_MAX};
-    step.samples = 4;
-    step.depth = true;
-    CHECK_FALSE(EffectWorkingSet{}.charge(step));
+    CHECK(full.allocations().size() == 3);
+
+    // Lower device limit: exact limit succeeds, one byte over fails atomically.
+    const Allocation small{
+        .kind = Kind::Intermediate, .extent = {64, 64}, .format = RenderSurfaceFormat::Rgba16f};
+    const std::uint64_t exact = small.bytes();
+    CHECK(exact == 64ull * 64 * 8);
+    CHECK(EffectWorkingSet{exact}.charge(small));
+    EffectWorkingSet one_byte_short{exact - 1};
+    const auto short_fail = one_byte_short.charge(small);
+    REQUIRE_FALSE(short_fail);
+    CHECK(short_fail.error().code == "stage.effect_memory_capacity");
+    CHECK(short_fail.error().message.find(std::to_string(exact)) != std::string::npos);
+    CHECK(short_fail.error().message.find(std::to_string(exact - 1)) != std::string::npos);
+    CHECK(one_byte_short.bytes() == 0);
+    CHECK(one_byte_short.allocations().empty());
+
+    // Independent 4K HDR World footprint (~242.5 MiB) and dual-endpoint pair (~485 MiB).
+    const auto charge_4k_hdr_world = [](EffectWorkingSet& set, std::uint16_t slot,
+                                        std::uint64_t generation) {
+        REQUIRE(set.charge({.kind = Kind::Output,
+                            .surface = {slot, generation},
+                            .extent = {3840, 2160},
+                            .format = RenderSurfaceFormat::Rgba8,
+                            .depth = true}));
+        REQUIRE(set.charge({.kind = Kind::Scratch,
+                            .scratch_slot = slot,
+                            .extent = {3840, 2160},
+                            .format = RenderSurfaceFormat::Rgba16f,
+                            .samples = 1,
+                            .depth = true}));
+        const std::array<RenderSurfaceExtent, 4> bloom_levels{
+            {{1920, 1080}, {960, 540}, {480, 270}, {240, 135}}};
+        for (std::uint16_t i = 0; i < 4; ++i)
+            REQUIRE(set.charge({.kind = Kind::Intermediate,
+                                .scratch_slot = slot,
+                                .index = i,
+                                .extent = bloom_levels[i],
+                                .format = RenderSurfaceFormat::Rgba16f}));
+        for (std::uint16_t i = 4; i < 6; ++i)
+            REQUIRE(set.charge({.kind = Kind::Intermediate,
+                                .scratch_slot = slot,
+                                .index = i,
+                                .extent = {3840, 2160},
+                                .format = RenderSurfaceFormat::Rgba8}));
+    };
+    const std::uint64_t expected_4k_world =
+        (3840ull * 2160 * (8 + 4)) + (3840ull * 2160 * (4 + 4)) + (2 * 3840ull * 2160 * 4) +
+        (1920ull * 1080 + 960ull * 540 + 480ull * 270 + 240ull * 135) * 8;
+    CHECK(expected_4k_world == 254'275'200ull);
+    EffectWorkingSet world_4k;
+    charge_4k_hdr_world(world_4k, 0, 1);
+    CHECK(world_4k.bytes() == expected_4k_world);
+    charge_4k_hdr_world(world_4k, 1, 2);
+    CHECK(world_4k.bytes() == 2 * expected_4k_world);
+    CHECK(world_4k.bytes() <= EffectWorkingSet::capacity);
+}
+
+TEST_CASE("RenderHost keys private stage scratch and intermediates by format, extent and depth",
+          "[gpu][render][render-surface]")
+{
+    Platform platform;
+    REQUIRE(platform.initialize(
+        {.title = "Stage intermediate keying", .width = 64, .height = 64, .vsync = false}));
+    RenderHost host;
+    const auto handles = platform.native_window_handles();
+    REQUIRE(host.initialize({.native_display = handles.display,
+                             .native_window = handles.window,
+                             .native_window_type = handles.type,
+                             .vsync = false},
+                            {64, 64}));
+
+    // Index bounds: 0..5 allowed, 6 and slot 24 rejected.
+    CHECK(host.stage_surface_intermediate(0, stage_producer_intermediate_capacity, {16, 16})
+              .error()
+              .code == "stage.scratch_capacity");
+    CHECK(host.stage_surface_intermediate(stage_producer_capacity, 0, {16, 16}).error().code ==
+          "stage.scratch_capacity");
+    CHECK(host.stage_surface_scratch(stage_producer_capacity, {16, 16}, false).error().code ==
+          "stage.scratch_capacity");
+
+    // Ordinary SDR scratch allocates no intermediates on demand.
+    const auto before = host.spatial_render_counters().color_target_allocations;
+    const auto scratch = host.stage_surface_scratch(0, {32, 32}, false);
+    REQUIRE(scratch);
+    CHECK(host.spatial_render_counters().color_target_allocations == before + 1);
+    // Mid-frame aliasing with a different extent or depth is rejected.
+    CHECK(host.stage_surface_scratch(0, {64, 32}, false).error().code == "stage.surface_aliasing");
+    CHECK(host.stage_surface_scratch(0, {32, 32}, true).error().code == "stage.surface_aliasing");
+    // Same key in the same frame reuses cleanly.
+    CHECK(host.stage_surface_scratch(0, {32, 32}, false).value().texture ==
+          scratch.value().texture);
+
+    // All six intermediates allocate on demand and stay distinct.
+    std::array<std::uint16_t, stage_producer_intermediate_capacity> handles_rgba8{};
+    for (std::uint16_t i = 0; i < stage_producer_intermediate_capacity; ++i) {
+        const auto target = host.stage_surface_intermediate(0, i, {32, 32});
+        REQUIRE(target);
+        handles_rgba8[i] = target.value().texture;
+    }
+    CHECK(host.spatial_render_counters().color_target_allocations ==
+          before + 1 + stage_producer_intermediate_capacity);
+    // Mid-frame incompatible reuse on an intermediate is rejected.
+    CHECK(host.stage_surface_intermediate(0, 0, {16, 16}).error().code == "stage.surface_aliasing");
+
+    // Next frame: matching key reuses without reallocating; incompatible key reallocates.
+    host.retire_idle_layout_surface_scratch();
+    const auto after_first = host.spatial_render_counters().color_target_allocations;
+    CHECK(host.stage_surface_intermediate(0, 0, {32, 32}).value().texture == handles_rgba8[0]);
+    CHECK(host.spatial_render_counters().color_target_allocations == after_first);
+    const auto resized = host.stage_surface_intermediate(0, 1, {16, 16});
+    REQUIRE(resized);
+    CHECK(host.spatial_render_counters().color_target_allocations == after_first + 1);
+    const auto with_depth =
+        host.stage_surface_intermediate(0, 2, {32, 32}, RenderSurfaceFormat::Rgba8, true);
+    REQUIRE(with_depth);
+    CHECK(with_depth.value().has_depth());
+    CHECK(host.spatial_render_counters().color_target_allocations == after_first + 2);
+
+    const auto* caps = bgfx::getCaps();
+    constexpr auto hdr_caps = BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER | BGFX_CAPS_FORMAT_TEXTURE_2D;
+    if (caps && (caps->formats[bgfx::TextureFormat::RGBA16F] & hdr_caps) == hdr_caps &&
+        bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::RGBA16F,
+                             BGFX_TEXTURE_RT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP)) {
+        const auto before_hdr = host.spatial_render_counters().color_target_allocations;
+        const auto hdr =
+            host.stage_surface_intermediate(0, 3, {32, 32}, RenderSurfaceFormat::Rgba16f);
+        REQUIRE(hdr);
+        CHECK(host.spatial_render_counters().color_target_allocations == before_hdr + 1);
+        host.retire_idle_layout_surface_scratch();
+        CHECK(host.stage_surface_intermediate(0, 3, {32, 32}, RenderSurfaceFormat::Rgba16f)
+                  .value()
+                  .texture == hdr.value().texture);
+        CHECK(host.spatial_render_counters().color_target_allocations == before_hdr + 1);
+    }
+
+    host.shutdown();
+    platform.shutdown();
 }

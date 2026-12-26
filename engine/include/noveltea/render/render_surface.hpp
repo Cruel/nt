@@ -15,8 +15,21 @@ struct RenderSurface {
     bool operator==(const RenderSurface&) const = default;
 };
 
+// Physical color attachment format for Stage targets and private intermediates.
+enum class RenderSurfaceFormat : std::uint8_t {
+    Rgba8,
+    Rgba16f
+};
+
+[[nodiscard]] constexpr std::uint64_t
+render_surface_bytes_per_pixel(RenderSurfaceFormat format) noexcept
+{
+    return format == RenderSurfaceFormat::Rgba16f ? 8 : 4;
+}
+
 // Spatial color targets store premultiplied RGBA8 in the renderer's existing
-// compositing color space. No implicit sRGB conversion; depth is opt-in.
+// compositing color space, or linear RGBA16F for internal HDR scratch/intermediates.
+// No implicit sRGB conversion; depth is opt-in.
 struct RenderSurfaceExtent {
     std::uint16_t width = 0;
     std::uint16_t height = 0;

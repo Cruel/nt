@@ -185,11 +185,13 @@ always use `normal`.
 
 - A `RenderSurface` is a lease with a generation number. The pool holds 32. A released surface cannot be
   used by accident, because its generation no longer matches.
-- Surfaces are RGBA8 with premultiplied alpha. World cameras add depth.
+- Surfaces are RGBA8 with premultiplied alpha (4 B/px); HDR scratch and private intermediates use
+  linear RGBA16F (8 B/px, single-sampled). World cameras add depth.
 - A surface must be produced in an earlier view than the one that samples it. Feedback, undeclared and
   out-of-order reads are errors. Postprocess chains use a separate surface per step.
-- Stage producers draw to scratch, then copy the finished image to the public surface.
-- Reuse targets when the size is unchanged.
+- Stage producers draw to scratch, optionally through up to six on-demand private intermediates keyed
+  by format, extent, depth and sample count, then copy the finished image to the public surface.
+- Reuse targets only when format, extent, depth and sample count match, without mid-frame aliasing.
 - A Stage [camera feed](../architecture/SPATIAL_STAGE_CONTRACTS.md#camera-feeds) counts toward the effect
   memory limit below. `allocate_stage_output_surface()` checks the bytes before it allocates, including
   the image being replaced.
@@ -198,10 +200,10 @@ bgfx views are fixed ranges, declared in `bgfx_renderer_internal.hpp`:
 
 | Views | Use |
 | --- | --- |
-| 0–215 | native video conversion |
-| 216–231 | shadows (16) |
-| 232–711 | Layout panels (24, with 20 views each) |
-| 712–759 | Stage producers (up to 24, sharing 48 views) |
+| 0–167 | native video conversion (168) |
+| 168–183 | shadows (16) |
+| 184–663 | Layout panels (24, with 20 views each) |
+| 664–759 | Stage producers (up to 24, sharing 96 views) |
 | 760 and up | world, transitions, UI planes, postprocess, debug |
 
 `StageProducerLedger` (`stage_producer_schedule.hpp`) reserves the Stage range for planning, preflight
@@ -212,13 +214,15 @@ and drawing alike:
 - The whole graph is reserved before anything is published. Asking for a surface again in the same frame
   reuses its interval. The scratch slot belongs to the producer and is not derived from its views.
 - `validate_stage_surface_passes()` charges every pass, including both transition endpoints. Preflight
-  declares images that are already complete at view 711, at no cost.
-- `EffectWorkingSet` limits surfaces with an `effect` to 256 MiB, counting scratch, samples, depth,
-  intermediates and revisions that are still leased. Ordinary surfaces, assets and idle targets are not
-  counted.
+  declares images that are already complete at view 663, at no cost.
+- `EffectWorkingSet` limits surfaces with an `effect` to 768 MiB (subject to lower device limits),
+  using checked arithmetic to count RGBA8 (4 B/px), RGBA16F (8 B/px), depth separately, MSAA and
+  resolve storage, intermediates, simultaneous endpoints and revisions that are still leased. Ordinary
+  surfaces, assets and idle targets are not counted. Rejections report demand, limit and contributors.
 - Each limit has its own error: `stage.surface_pass_capacity` (producers),
   `stage.surface_view_capacity`, `stage.surface_view_unavailable` (device),
-  `stage.effect_memory_capacity`, `stage.transient_capacity` and `render_surface.pool_exhausted`.
+  `stage.effect_memory_capacity`, `stage.scratch_capacity`, `stage.transient_capacity` and
+  `render_surface.pool_exhausted`.
 
 A new pass needs both a free surface and a view range. The build must allow 1,024 views; startup checks
 this. Each RmlUi plane needs one unbroken range.

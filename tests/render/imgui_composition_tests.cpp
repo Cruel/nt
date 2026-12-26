@@ -3121,17 +3121,21 @@ TEST_CASE("Render surface executor schedules mixed intervals and retains complet
 
     SECTION("named output surfaces are refused before they exceed the effect budget")
     {
-        // 4096 x 4096 color is 64 MiB, so depth makes two of them the whole budget.
+        // 4096 x 4096 color + depth is 128 MiB, so six of them fill the 768 MiB ceiling.
         std::vector<RenderSurfaceLease> held;
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < 6; ++i) {
             auto lease =
                 renderer.allocate_stage_output_surface(core::StageSurfaceExtent{4096, 4096}, true);
             REQUIRE(lease);
             held.push_back(std::move(lease).value());
         }
         const core::StageSurfaceExtent one{1, 1};
-        CHECK(code(renderer.allocate_stage_output_surface(one, false)) ==
-              "stage.effect_memory_capacity");
+        const auto refused = renderer.allocate_stage_output_surface(one, false);
+        REQUIRE_FALSE(refused);
+        CHECK(refused.error().front().code == "stage.effect_memory_capacity");
+        CHECK(refused.error().front().message.find("demand") != std::string::npos);
+        CHECK(refused.error().front().message.find("limit") != std::string::npos);
+        CHECK(refused.error().front().message.find("contributors") != std::string::npos);
         held.pop_back();
         CHECK(renderer.allocate_stage_output_surface(one, false));
         CHECK(code(renderer.allocate_stage_output_surface(core::StageSurfaceScale{3}, false)) ==
@@ -3164,37 +3168,51 @@ TEST_CASE("Render surface executor schedules mixed intervals and retains complet
         CHECK(finish(passes.back().target) == Pixel{0, 255, 0, 255});
     }
 
-    SECTION("producer, view and transition budgets fail independently")
+    SECTION("producer, view, intermediate and transition budgets fail independently")
     {
         CHECK(code(renderer.validate_stage_surface_passes(many(24, 0))).empty());
         CHECK(code(renderer.validate_stage_surface_passes(many(25, 0))) ==
               "stage.surface_pass_capacity");
-        CHECK(code(renderer.validate_stage_surface_passes(many(12, 2))).empty());
-        CHECK(code(renderer.validate_stage_surface_passes(many(13, 2))) ==
+        // 16 producers * (2 + 4) = 96 views exact; one more filter view (97) fails.
+        auto exact_views = many(16, 4);
+        CHECK(code(renderer.validate_stage_surface_passes(exact_views)).empty());
+        exact_views.back().effect->filter_views = 5;
+        CHECK(code(renderer.validate_stage_surface_passes(exact_views)) ==
               "stage.surface_view_capacity");
-        for (const std::uint16_t filter_views : {2, 4}) {
+        // Two endpoints each with 14 + 14 + 4 * 5 = 96 views exact; 97 fails.
+        for (const std::uint16_t extra_view : {0, 1}) {
             std::vector<StageSurfacePass> endpoints;
             for (int endpoint = 0; endpoint < 2; ++endpoint) {
-                for (auto& blur : many(4, filter_views))
+                endpoints.push_back(colored(green, StageSurfaceEffect{12, {}}));
+                endpoints.push_back(colored(green, StageSurfaceEffect{12, {}}));
+                for (auto& blur : many(4, 3))
                     endpoints.push_back(std::move(blur));
-                endpoints.push_back(colored(green));
             }
+            endpoints.back().effect->filter_views += extra_view;
             CHECK(code(renderer.validate_stage_surface_passes(endpoints)) ==
-                  (filter_views == 2 ? "" : "stage.surface_view_capacity"));
+                  (extra_view == 0 ? "" : "stage.surface_view_capacity"));
         }
+        // Up to six private intermediates per producer are admitted; seven are rejected.
+        auto six = colored(green, StageSurfaceEffect{});
+        six.effect->intermediates.assign(6, {16, 16});
+        CHECK(code(renderer.validate_stage_surface_passes(std::span{&six, 1})).empty());
+        six.effect->intermediates.push_back({16, 16});
+        CHECK(code(renderer.validate_stage_surface_passes(std::span{&six, 1})) ==
+              "stage.scratch_capacity");
     }
 
     SECTION("retained samples cost no views and survive an exhausted live frame")
     {
-        auto source = many(12, 2);
+        // 12 producers * (2 + 6) = 96 views exact.
+        auto source = many(12, 6);
         begin();
         REQUIRE(renderer.draw_stage_surface_passes(source));
         CHECK(finish(source.back().target) == Pixel{0, 255, 0, 255});
 
         auto transition = source;
-        for (auto& pass : many(12, 2))
+        for (auto& pass : many(12, 6))
             transition.push_back(std::move(pass));
-        // Drawing both endpoints needs 96 views. Admission draws only the new one.
+        // Drawing both endpoints needs 192 views. Admission draws only the new one (96 views).
         CHECK(code(renderer.validate_stage_surface_passes(transition)) ==
               "stage.surface_view_capacity");
         begin();
@@ -3244,10 +3262,10 @@ TEST_CASE("Render surface executor schedules mixed intervals and retains complet
 
     SECTION("only opt-in surfaces use the effect working set")
     {
-        // Each output and its scratch take 64 MiB together.
+        // Each RGBA8 output and its scratch take 64 MiB together; 12 fill the 768 MiB ceiling.
         const Rect large{0, 0, 4096, 2048};
         std::vector<StageSurfacePass> passes;
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 12; ++i)
             passes.push_back(colored(green, StageSurfaceEffect{}, large));
         CHECK(code(renderer.validate_stage_surface_passes(passes)).empty());
         passes.push_back(colored(green, std::nullopt, large));
@@ -6201,6 +6219,20 @@ TEST_CASE("Flatten surface blur demand covers the worst reachable radius",
     const auto shaded = demand({20, 20}, 1, true);
     CHECK(shaded.views == 5);
     CHECK(shaded.effect.intermediates == std::vector<RenderSurfaceExtent>{surface, {26, 13}});
+
+    // HDR (RGBA16F) blur doubles every surface byte count to 8 B/px.
+    const auto hdr_none =
+        stage_blur_demand(surface, {0, 0}, 1, false, RenderSurfaceFormat::Rgba16f);
+    CHECK(hdr_none.bytes == 2 * none.bytes);
+    CHECK(hdr_none.effect.scratch_format == RenderSurfaceFormat::Rgba16f);
+    const auto hdr_quarter =
+        stage_blur_demand(surface, {20, 64}, 1, false, RenderSurfaceFormat::Rgba16f);
+    CHECK(hdr_quarter.bytes == 2 * quarter.bytes);
+    CHECK(hdr_quarter.effect.intermediate_format(0) == RenderSurfaceFormat::Rgba16f);
+    CHECK(hdr_quarter.effect.intermediate_format(1) == RenderSurfaceFormat::Rgba16f);
+    const auto hdr_shaded =
+        stage_blur_demand(surface, {20, 20}, 1, true, RenderSurfaceFormat::Rgba16f);
+    CHECK(hdr_shaded.bytes == 2 * shaded.bytes);
 }
 
 TEST_CASE("Flatten surface admission limits nesting and blurred groups per output",
