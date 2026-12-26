@@ -869,6 +869,13 @@ AssetWorldPresentationResourceResolver::resolve_world_mesh(std::optional<core::A
 }
 
 core::Result<WorldPreparedVisual, core::Diagnostics>
+AssetWorldPresentationResourceResolver::resolve_postprocess(core::MaterialId material,
+                                                            std::string_view context)
+{
+    return resolve_with_role(std::nullopt, std::move(material), context, ShaderRole::Postprocess);
+}
+
+core::Result<WorldPreparedVisual, core::Diagnostics>
 AssetWorldPresentationResourceResolver::resolve_with_role(std::optional<core::AssetId> asset,
                                                           std::optional<core::MaterialId> material,
                                                           std::string_view context, ShaderRole role)
@@ -915,7 +922,9 @@ AssetWorldPresentationResourceResolver::resolve_with_role(std::optional<core::As
         if (definition == nullptr || definition->role != role) {
             return core::Result<WorldPreparedVisual, core::Diagnostics>::failure({diagnostic(
                 "presentation.world_material_role_invalid",
-                std::string(role == ShaderRole::Engine3D
+                std::string(role == ShaderRole::Postprocess
+                                ? "Stage output material must declare the postprocess role: "
+                            : role == ShaderRole::Engine3D
                                 ? "World Mesh material must declare the engine-3d role: "
                                 : "World presentation material must declare the engine-2d role: ") +
                     material->text(),

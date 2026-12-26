@@ -294,6 +294,11 @@ void Renderer::draw_direct_world_overlay(const PreparedDirectCanvasBatch& batch,
         overlay_clip_map(local_target));
 }
 
+void Renderer::bind_candidate_presentation(const PresentationMetrics* presentation) noexcept
+{
+    m_stage_surfaces->bind_candidate_presentation(presentation);
+}
+
 core::Result<RenderSurfaceLease, core::Diagnostics>
 Renderer::allocate_stage_surface(Rect viewport, bool with_depth)
 {

@@ -33,6 +33,10 @@ public:
     {
     }
 
+    void bind_candidate_presentation(const PresentationMetrics* presentation) noexcept
+    {
+        m_candidate_presentation = presentation;
+    }
     core::Result<RenderSurfaceLease, core::Diagnostics> allocate_stage_surface(Rect,
                                                                                bool with_depth);
     core::Result<RenderSurfaceLease, core::Diagnostics>
@@ -126,6 +130,7 @@ private:
     GeometrySubmission& m_geometry;
     const bool& m_initialized;
     const PresentationMetrics& m_presentation;
+    const PresentationMetrics* m_candidate_presentation = nullptr;
     const ShaderMaterialProject* const& m_shader_materials;
     StageProducerLedger m_stage_producers;
     std::uint16_t m_shadow_producer_count = 0;

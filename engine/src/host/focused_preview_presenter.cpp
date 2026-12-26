@@ -4915,6 +4915,10 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         return;
     }
     m_dependencies.bind_candidate_materials(&*candidate.state.materials);
+    // The environment commits only after the Stage is ready, but its raster size already decides
+    // the Stage's surface extents.
+    if (m_dependencies.bind_candidate_environment)
+        m_dependencies.bind_candidate_environment(&*candidate.state.environment);
     auto world_result = m_dependencies.stage.prepare_replacement(
         *candidate.prepared_world_resources, *candidate.state.snapshot,
         {static_cast<float>(candidate.state.environment->reference_resolution.width),
@@ -4922,6 +4926,8 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         {}, candidate.state.sample_time_ms, candidate.state.model_preview_fades,
         candidate.state.character_audition,
         candidate.state.spring_bone_preview == core::editor::FocusedSpringBonePreview::Live);
+    if (m_dependencies.bind_candidate_environment)
+        m_dependencies.bind_candidate_environment(nullptr);
     if (world_result && m_dependencies.admit_stage) {
         auto admitted = m_dependencies.admit_stage(*world_result.value(), candidate.request);
         if (!admitted)

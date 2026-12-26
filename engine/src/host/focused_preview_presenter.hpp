@@ -73,6 +73,8 @@ public:
         std::function<void(RuntimeUiGameplayValues)> commit_ui_values;
         std::function<void(const ShaderMaterialProject&)> apply_materials;
         std::function<void(const ShaderMaterialProject*)> bind_candidate_materials;
+        std::function<void(const core::editor::TypedFocusedRoomPreviewEnvironment*)>
+            bind_candidate_environment;
         std::function<void(RuntimeUiInputSink*)> bind_input_sink;
         std::function<void(const core::editor::TypedEditorPreviewCursorSettings&)>
             configure_cursors;

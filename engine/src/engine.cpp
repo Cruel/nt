@@ -383,6 +383,21 @@ runtime_postprocess_stack(const core::CompiledProject& project,
     return result;
 }
 
+core::editor::TypedEditorAuthoredPreviewEnvironment
+authored_environment(const core::editor::TypedFocusedRoomPreviewEnvironment& environment)
+{
+    core::editor::TypedEditorAuthoredPreviewEnvironment result;
+    result.profile_name = environment.profile_name;
+    result.native_resolution = environment.native_resolution;
+    result.project_display.reference_resolution = environment.reference_resolution;
+    result.project_display.world_raster_policy = environment.world_raster_policy == "native"
+                                                     ? core::compiled::WorldRasterPolicy::Native
+                                                     : core::compiled::WorldRasterPolicy::Capped;
+    result.project_display.bar_color = environment.bar_color;
+    result.accessibility = environment.accessibility;
+    return result;
+}
+
 } // namespace
 
 Engine::Impl::Impl()
@@ -530,31 +545,27 @@ Engine::Impl::Impl()
               [this]() { return prepare_clear_authored_preview_environment_commit(); },
           .apply_focused_environment =
               [this](const core::editor::TypedFocusedRoomPreviewEnvironment& environment) {
-                  core::editor::TypedEditorAuthoredPreviewEnvironment adapted;
-                  adapted.profile_name = environment.profile_name;
-                  adapted.native_resolution = environment.native_resolution;
-                  adapted.project_display.reference_resolution = environment.reference_resolution;
-                  adapted.project_display.world_raster_policy =
-                      environment.world_raster_policy == "native"
-                          ? core::compiled::WorldRasterPolicy::Native
-                          : core::compiled::WorldRasterPolicy::Capped;
-                  adapted.project_display.bar_color = environment.bar_color;
-                  adapted.accessibility = environment.accessibility;
-                  return apply_authored_preview_environment(adapted);
+                  return apply_authored_preview_environment(authored_environment(environment));
               },
           .prepare_focused_environment =
               [this](const core::editor::TypedFocusedRoomPreviewEnvironment& environment) {
-                  core::editor::TypedEditorAuthoredPreviewEnvironment adapted;
-                  adapted.profile_name = environment.profile_name;
-                  adapted.native_resolution = environment.native_resolution;
-                  adapted.project_display.reference_resolution = environment.reference_resolution;
-                  adapted.project_display.world_raster_policy =
-                      environment.world_raster_policy == "native"
-                          ? core::compiled::WorldRasterPolicy::Native
-                          : core::compiled::WorldRasterPolicy::Capped;
-                  adapted.project_display.bar_color = environment.bar_color;
-                  adapted.accessibility = environment.accessibility;
-                  return prepare_authored_preview_environment_commit(adapted);
+                  return prepare_authored_preview_environment_commit(
+                      authored_environment(environment));
+              },
+          .bind_candidate_environment =
+              [this](const core::editor::TypedFocusedRoomPreviewEnvironment* environment) {
+                  m_renderer.bind_candidate_presentation(nullptr);
+                  m_candidate_presentation.reset();
+                  if (!environment)
+                      return;
+                  // An invalid display is reported when the environment is prepared.
+                  auto metrics = make_presentation_metrics(
+                      m_platform.surface(),
+                      authored_preview_settings(authored_environment(*environment)));
+                  if (!metrics)
+                      return;
+                  m_candidate_presentation = std::move(*metrics.value_if());
+                  m_renderer.bind_candidate_presentation(&*m_candidate_presentation);
               },
           .world_presentation_changed =
               [this]() {
@@ -1076,10 +1087,7 @@ bool Engine::Impl::load_project_shader_materials()
 core::Result<void, core::Diagnostics> Engine::Impl::apply_authored_preview_environment(
     const core::editor::TypedEditorAuthoredPreviewEnvironment& environment)
 {
-    auto display = environment.project_display;
-    if (!m_static_focused_preview)
-        display.reference_resolution = environment.native_resolution;
-    const auto candidate_settings = presentation_settings_from(display);
+    const auto candidate_settings = authored_preview_settings(environment);
     auto candidate_presentation =
         make_presentation_metrics(m_platform.surface(), candidate_settings);
     if (!candidate_presentation) {
@@ -1118,14 +1126,20 @@ core::Result<void, core::Diagnostics> Engine::Impl::apply_authored_preview_envir
     return core::Result<void, core::Diagnostics>::success();
 }
 
-core::Result<std::function<void()>, core::Diagnostics>
-Engine::Impl::prepare_authored_preview_environment_commit(
-    const core::editor::TypedEditorAuthoredPreviewEnvironment& environment)
+PresentationSettings Engine::Impl::authored_preview_settings(
+    const core::editor::TypedEditorAuthoredPreviewEnvironment& environment) const
 {
     auto display = environment.project_display;
     if (!m_static_focused_preview)
         display.reference_resolution = environment.native_resolution;
-    const auto candidate_settings = presentation_settings_from(display);
+    return presentation_settings_from(display);
+}
+
+core::Result<std::function<void()>, core::Diagnostics>
+Engine::Impl::prepare_authored_preview_environment_commit(
+    const core::editor::TypedEditorAuthoredPreviewEnvironment& environment)
+{
+    const auto candidate_settings = authored_preview_settings(environment);
     auto candidate_presentation =
         make_presentation_metrics(m_platform.surface(), candidate_settings);
     if (!candidate_presentation) {

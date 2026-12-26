@@ -20,14 +20,16 @@ core::Result<RenderSurfaceLease, core::Diagnostics>
 StageSurfaceExecutor::allocate_stage_surface(Rect viewport, bool with_depth)
 {
     using Result = core::Result<RenderSurfaceLease, core::Diagnostics>;
-    if (!m_initialized || m_presentation.reference.size.width <= 0 ||
-        m_presentation.reference.size.height <= 0)
+    const auto& presentation =
+        m_candidate_presentation ? *m_candidate_presentation : m_presentation;
+    if (!m_initialized || presentation.reference.size.width <= 0 ||
+        presentation.reference.size.height <= 0)
         return Result::failure({{.code = "stage.surface_renderer_unavailable",
                                  .message = "Stage RenderHost is not initialized"}});
-    const auto width = std::ceil(viewport.width * m_presentation.world_raster.size.width /
-                                 m_presentation.reference.size.width);
-    const auto height = std::ceil(viewport.height * m_presentation.world_raster.size.height /
-                                  m_presentation.reference.size.height);
+    const auto width = std::ceil(viewport.width * presentation.world_raster.size.width /
+                                 presentation.reference.size.width);
+    const auto height = std::ceil(viewport.height * presentation.world_raster.size.height /
+                                  presentation.reference.size.height);
     if (!std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0 ||
         width > UINT16_MAX || height > UINT16_MAX)
         return Result::failure({{.code = "stage.surface_extent_invalid",
@@ -45,8 +47,10 @@ StageSurfaceExecutor::allocate_stage_output_surface(const core::StageSurfaceSize
     if (!m_initialized || !caps)
         return Result::failure({{.code = "stage.surface_renderer_unavailable",
                                  .message = "Stage RenderHost is not initialized"}});
+    const auto& presentation =
+        m_candidate_presentation ? *m_candidate_presentation : m_presentation;
     const auto resolved = core::resolve_stage_surface_extent(
-        size, m_presentation.world_raster.size.width, m_presentation.world_raster.size.height,
+        size, presentation.world_raster.size.width, presentation.world_raster.size.height,
         std::min<std::uint32_t>(caps->limits.maxTextureSize, UINT16_MAX));
     if (!resolved)
         return Result::failure({resolved.error()});

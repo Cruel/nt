@@ -358,6 +358,7 @@ PreviewHost::PreviewHost(Dependencies dependencies) noexcept
                   m_dependencies.renderer.set_shader_material_project(
                       materials != nullptr ? materials : &m_dependencies.shader_materials);
               },
+          .bind_candidate_environment = m_dependencies.bind_candidate_environment,
           .bind_input_sink =
               [this](RuntimeUiInputSink* sink) { m_dependencies.runtime_ui.bind_input_sink(sink); },
           .configure_cursors =

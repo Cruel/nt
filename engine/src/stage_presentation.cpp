@@ -1933,7 +1933,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 effect.scratch_format = RenderSurfaceFormat::Rgba16f;
             for (const auto& pass : output.postprocess) {
                 auto material =
-                    m_resources.resolve(std::nullopt, pass.material, "stage/output/postprocess");
+                    m_resources.resolve_postprocess(pass.material, "stage/output/postprocess");
                 if (!material)
                     return Result::failure(std::move(material).error());
                 if (!material.value().material || !material.value().material_lease)

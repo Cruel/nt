@@ -7176,6 +7176,30 @@ TEST_CASE("transparent video preserves mandatory authored Material validation")
     CHECK(opaque.error().front().code == "presentation.world_material_lease_missing");
 }
 
+TEST_CASE("Output filter Materials resolve only through their postprocess role")
+{
+    assets::AssetManager assets;
+    AssetWorldPresentationResourceResolver resolver(assets);
+    MaterialDefinition definition;
+    definition.role = ShaderRole::Postprocess;
+    const assets::MaterialAssetRequest request{.id = "grade"};
+    const auto key = assets::make_material_cache_key(request, assets.source_generation_on_owner());
+    auto control = std::make_shared<TestLeaseControl<assets::MaterialAsset>>(
+        assets::MaterialAsset{&definition, "grade"}, key);
+    control->retain_pin_on_owner();
+    std::vector<assets::StructuredAssetLeaseRecord> leases;
+    leases.push_back(
+        {{request, key},
+         assets::AssetLease<assets::MaterialAsset>::adopt_existing_pin_on_owner(control)});
+    assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(std::move(leases)));
+
+    const auto grade = id<core::MaterialId>("grade");
+    CHECK(resolver.resolve_postprocess(grade, "output"));
+    CHECK_FALSE(resolver.resolve(std::nullopt, grade, "sprite"));
+    definition.role = ShaderRole::Engine2D;
+    CHECK_FALSE(resolver.resolve_postprocess(grade, "output"));
+}
+
 TEST_CASE("prepared video motions decouple ranges, canvases, alpha, playheads, and locales")
 {
     const auto source_id = id<AssetId>("video-base");

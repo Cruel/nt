@@ -190,6 +190,9 @@ public:
     // of other consumers in the next frame.
     void set_direct_canvas_next_budget(std::size_t quads, std::size_t text_quads = 0,
                                        std::vector<GridSize> grids = {}) noexcept;
+    // Borrowed metrics that size Stage surfaces for a frame prepared ahead of its resize().
+    // Pass null once preparation ends.
+    void bind_candidate_presentation(const PresentationMetrics* presentation) noexcept;
     [[nodiscard]] core::Result<RenderSurfaceLease, core::Diagnostics>
     allocate_stage_surface(Rect logical_viewport, bool with_depth = false);
     // One named Stage output, at the size its author chose rather than a logical viewport.

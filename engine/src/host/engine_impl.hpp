@@ -132,6 +132,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
                                bool stop_runtime_after_load = true);
     [[nodiscard]] core::Result<void, core::Diagnostics> apply_authored_preview_environment(
         const core::editor::TypedEditorAuthoredPreviewEnvironment& environment);
+    [[nodiscard]] PresentationSettings authored_preview_settings(
+        const core::editor::TypedEditorAuthoredPreviewEnvironment& environment) const;
     [[nodiscard]] core::Result<std::function<void()>, core::Diagnostics>
     prepare_authored_preview_environment_commit(
         const core::editor::TypedEditorAuthoredPreviewEnvironment& environment);
@@ -244,6 +246,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     std::optional<AuthoredPreviewBaseline> m_authored_preview_baseline;
     std::optional<core::editor::TypedEditorAuthoredPreviewEnvironment>
         m_authored_preview_environment;
+    std::optional<PresentationMetrics> m_candidate_presentation;
     host::ScreenshotService m_screenshot_service;
     std::optional<std::uint64_t> m_tooling_memory_capture;
     bool m_tooling_memory_capture_canceled = false;
