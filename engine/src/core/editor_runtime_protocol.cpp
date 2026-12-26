@@ -7706,7 +7706,8 @@ bool TypedPlaybackSpec::requires_rollback_capture() const noexcept
             return expectation.kind == TypedPlaybackExpectationKind::RollbackAvailable;
         });
     };
-    return has_expectation(final_expectations) || std::ranges::any_of(steps, [&](const auto& step) {
+    return has_expectation(final_expectations) ||
+           std::ranges::any_of(steps, [&](const TypedPlaybackStep& step) {
                if (has_expectation(step.expectations))
                    return true;
                const auto* semantic = std::get_if<RuntimeInputMessage>(&step.input);
@@ -7726,7 +7727,7 @@ bool TypedPlaybackSpec::requires_headless_runner() const noexcept
         });
     };
     return requires_rollback_capture() || profile_expectation(final_expectations) ||
-           std::ranges::any_of(steps, [&](const auto& step) {
+           std::ranges::any_of(steps, [&](const TypedPlaybackStep& step) {
                if (profile_expectation(step.expectations) ||
                    std::holds_alternative<ProfileStateSeed>(step.input) ||
                    std::holds_alternative<TypedPlaybackVoiceLocaleInput>(step.input) ||

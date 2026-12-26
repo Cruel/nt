@@ -7,6 +7,7 @@
 #include "noveltea/core/player_bootstrap.hpp"
 #include "noveltea/core/package_export.hpp"
 #include "noveltea/presentation/runtime_presentation_model.hpp"
+#include "noveltea/runtime/runtime_ports.hpp"
 
 #include <algorithm>
 #include <cctype>

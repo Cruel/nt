@@ -1,6 +1,8 @@
 #include "noveltea/core/editor_playback_expectations.hpp"
 
 #include "noveltea/core/json_access.hpp"
+#include "noveltea/core/session_state.hpp"
+#include "noveltea/runtime/runtime_command_gateway.hpp"
 
 #include <algorithm>
 #include <cmath>

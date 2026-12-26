@@ -2976,7 +2976,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
     CHECK_FALSE(cinematic_host.active());
     CHECK_FALSE(fake->paused_voices[music_voice]);
     CHECK_FALSE(fake->paused_voices[ambience_voice]);
-    CHECK(std::ranges::any_of(torn_down.inputs, [](const auto& input) {
+    CHECK(std::ranges::any_of(torn_down.inputs, [](const core::RuntimeInputMessage& input) {
         return input.holds<core::CancelPresentationInput>();
     }));
 

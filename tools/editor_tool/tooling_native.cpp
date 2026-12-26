@@ -246,7 +246,7 @@ public:
                         value.common.id, value.completion->owner, value.completion->blocker});
                 }
             },
-            operation);
+            operation.value);
         return Result<noveltea::runtime::PresentationAcceptance, Diagnostics>::success({true});
     }
 

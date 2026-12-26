@@ -7,6 +7,7 @@
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/preview_bridge.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
+#include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "ui/rmlui/runtime_ui_facade_access.hpp"
 
 #include <jsoncons/json.hpp>

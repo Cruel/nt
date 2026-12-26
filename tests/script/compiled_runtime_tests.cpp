@@ -7,6 +7,7 @@
 #include <noveltea/assets/asset_manager.hpp>
 #include <noveltea/assets/asset_source.hpp>
 #include <noveltea/runtime/running_game.hpp>
+#include <noveltea/runtime/runtime_command_gateway.hpp>
 #include <noveltea/boundary/running_game_loader.hpp>
 #include <noveltea/script/script_runtime.hpp>
 

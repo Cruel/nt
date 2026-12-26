@@ -35,7 +35,7 @@ std::vector<std::uint8_t> bytes(std::string text)
 
 template<class Command> bool is_runtime_command(const runtime::DeferredRuntimeCommand& command)
 {
-    return std::holds_alternative<Command>(command.payload);
+    return command.payload.holds<Command>();
 }
 
 core::CompiledProject load_compiled_fixture(std::string_view filename,

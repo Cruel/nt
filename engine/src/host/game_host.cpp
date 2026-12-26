@@ -396,7 +396,7 @@ public:
         }
         for (const auto& operation : m_operations) {
             auto accepted =
-                operation.visit([&](const auto& value) { return m_delegate->accept(value); });
+                std::visit([&](const auto& value) { return m_delegate->accept(value); }, operation);
             if (!accepted || !accepted.value_if()->accepted) {
                 auto diagnostics = accepted ? one({.code = "host.game_load_presentation_rejected",
                                                    .message = "Prepared presentation operation was "
@@ -1130,8 +1130,9 @@ GameHost::prepare_runtime_replacement_candidate(const core::RuntimeInputMessage&
     if (is_rollback_request(input))
         return m_running_game->prepare_rollback_candidate(input, candidate_scripts,
                                                           candidate_presentation);
-    return m_running_game->prepare_load_candidate(input.get<core::LoadRuntimeInput>().slot,
-                                                  candidate_scripts, candidate_presentation);
+    return m_running_game->prepare_load_candidate(
+        std::get<core::LoadRuntimeInput>(input.value).slot, candidate_scripts,
+        candidate_presentation);
 }
 
 runtime::RuntimeDispatchResult
@@ -2397,13 +2398,14 @@ bool GameHost::dispatch_pending_runtime_inputs()
             std::optional<runtime::RuntimeRollbackHistory> virtual_history;
             for (;;) {
                 const auto& step = pending[index].input;
-                const auto* target = virtual_history
-                                         ? (step.holds<core::RollbackInput>()
-                                                ? virtual_history->backward_target(
-                                                      step.get<core::RollbackInput>().steps)
-                                                : virtual_history->forward_target(
-                                                      step.get<core::RollforwardInput>().steps))
-                                         : session.rollback_target(step);
+                const auto* target =
+                    virtual_history
+                        ? (step.holds<core::RollbackInput>()
+                               ? virtual_history->backward_target(
+                                     std::get<core::RollbackInput>(step.value).steps)
+                               : virtual_history->forward_target(
+                                     std::get<core::RollforwardInput>(step.value).steps))
+                        : session.rollback_target(step);
                 if (target)
                     virtual_history = original.fork_at(target->id);
                 if (index + 1 == pending.size() || !is_step(pending[index + 1].input) ||

@@ -4,6 +4,7 @@
 
 #include "noveltea/audio/audio_system.hpp"
 #include "noveltea/assets/asset_manager.hpp"
+#include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 

@@ -1,3 +1,4 @@
+#include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/presentation/runtime_system_layouts.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -142,7 +143,7 @@ struct FakeSystemLayoutHost final : RuntimeSystemLayoutHost {
     template<typename T> bool dispatched() const
     {
         return std::any_of(inputs.begin(), inputs.end(),
-                           [](const auto& input) { return std::holds_alternative<T>(input); });
+                           [](const core::RuntimeInputMessage& input) { return input.holds<T>(); });
     }
 
     std::uint64_t next_instance = 1;

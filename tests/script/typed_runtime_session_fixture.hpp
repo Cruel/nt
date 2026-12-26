@@ -10,6 +10,7 @@
 #include "noveltea/core/save_state_text_codec.hpp"
 #include "noveltea/script/script_runtime.hpp"
 #include "noveltea/script/stage_controller_context.hpp"
+#include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "noveltea/runtime/runtime_session.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/presentation/presentation_operation_requests.hpp"

@@ -12,6 +12,8 @@
 
 namespace noveltea::runtime {
 
+class ScriptRuntimePort;
+
 struct RunningGameLoadInput {
     core::LoadedCompiledPackage package;
     std::string runtime_locale;

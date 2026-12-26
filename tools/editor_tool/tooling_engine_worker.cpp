@@ -16,6 +16,7 @@
 #include <noveltea/render/material_codec.hpp>
 #include <noveltea/runtime/running_game.hpp>
 #include <noveltea/runtime/runtime_capabilities.hpp>
+#include <noveltea/runtime/runtime_command_gateway.hpp>
 #include <noveltea/runtime/runtime_ports.hpp>
 #include <noveltea/script/script_runtime.hpp>
 #include <noveltea/text/text_asset_loader.hpp>
@@ -84,7 +85,7 @@ public:
                         value.common.id, value.completion->owner, value.completion->blocker});
                 }
             },
-            operation);
+            operation.value);
         return Result<noveltea::runtime::PresentationAcceptance, Diagnostics>::success({true});
     }
 

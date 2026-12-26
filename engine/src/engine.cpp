@@ -18,6 +18,7 @@
 #include "noveltea/preview_bridge.hpp"
 #include "noveltea/boundary/running_game_loader.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
+#include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 #include "noveltea/stage_viewport_inspection.hpp"

@@ -23,6 +23,7 @@ namespace noveltea {
 
 namespace core {
 class CompiledProject;
+struct RuntimeInputMessage;
 } // namespace core
 
 class RuntimeUI;

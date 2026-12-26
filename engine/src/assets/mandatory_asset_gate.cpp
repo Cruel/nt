@@ -1916,7 +1916,7 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
                 common = &value.common;
             }
         },
-        operation);
+        operation.value);
     if (transition_material)
         common = &navigation->common;
     if (play_video)

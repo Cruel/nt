@@ -12,6 +12,7 @@
 #include "noveltea/core/save_state_codec.hpp"
 #include "noveltea/jobs/inline_job_executor.hpp"
 #include "noveltea/jobs/job_executor.hpp"
+#include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "noveltea/runtime_audio_adapter.hpp"
 #include "noveltea/runtime_presentation_bridge.hpp"
 #include "noveltea/script/script_runtime.hpp"
