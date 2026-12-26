@@ -1,3 +1,4 @@
+#include <noveltea/core/compiled_project.hpp>
 #include <noveltea/core/compiled_project_codec.hpp>
 
 #include <cstddef>
