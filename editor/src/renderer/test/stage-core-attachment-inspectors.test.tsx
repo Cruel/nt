@@ -366,7 +366,24 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
 
   it('edits Mesh primitive, live-scrubs size with transient ops & Escape revert, enforces material/transparent/shadow rules, and locks plane for Layout Surface', async () => {
     const flushRaf = stubRaf();
-    admitNativeRendererCommandFixture(createBaseProject('world-3d'));
+    const project = createBaseProject('world-3d');
+    project.materials.paint = {
+      id: 'paint',
+      label: 'Paint',
+      data: defaultMaterialData('Paint', 'engine-3d-pbr'),
+    };
+    const application = {
+      material: { $ref: { collection: 'materials' as const, id: 'mat3d' } },
+      parameters: {
+        u_test: { type: 'float' as const, source: { kind: 'literal' as const, value: 0.5 } },
+      },
+      textures: {},
+    };
+    project.stages.hall!.data.nodes.push({
+      id: 'painted-crate',
+      mesh: { primitive: 'box', materialApplication: application },
+    });
+    admitNativeRendererCommandFixture(project);
     render(<StageEditor tab={tab} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'crate' }));
@@ -452,6 +469,25 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
           ?.surface,
       ).toBe('hud-panel'),
     );
+    fireEvent.click(screen.getByRole('button', { name: 'painted-crate' }));
+    const readPaintedMesh = () =>
+      useProjectStore
+        .getState()
+        .admittedProject!.stages.hall!.data.nodes.find((node) => node.id === 'painted-crate')?.mesh;
+    const material = screen.getByLabelText('Material') as HTMLSelectElement;
+    expect(Array.from(material.options, (option) => option.value)).toEqual(['', 'mat3d', 'paint']);
+    fireEvent.change(material, { target: { value: 'paint' } });
+    await waitFor(() =>
+      expect(readPaintedMesh()?.materialApplication?.material.$ref.id).toBe('paint'),
+    );
+    expect(readPaintedMesh()?.materialApplication?.parameters).toEqual(application.parameters);
+    fireEvent.click(screen.getByLabelText('Receive shadows'));
+    await waitFor(() => expect(readPaintedMesh()?.receiveShadows).toBe(false));
+    expect(readPaintedMesh()?.materialApplication?.parameters).toEqual(application.parameters);
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(readPaintedMesh()?.receiveShadows).toBeUndefined();
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(readPaintedMesh()?.materialApplication).toEqual(application);
   });
 
   it('edits a sparse Blend Mode, gates it on Mesh transparency, and removes it with its target', async () => {
@@ -889,9 +925,23 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     flushRaf();
   });
 
-  it('edits Canvas Layout and manages Stage Outputs in the Stage Root Inspector with Undo/Redo', async () => {
-    admitNativeRendererCommandFixture(createBaseProject('canvas-2d'));
+  it('edits Canvas tone mapping, Stage Outputs, and Canvas Layout through history', async () => {
+    const project = createBaseProject('canvas-2d');
+    project.stages.hall!.data.toneMapping = 'none';
+    admitNativeRendererCommandFixture(project);
     render(<StageEditor tab={tab} />);
+
+    const read = () => useProjectStore.getState().admittedProject!.stages.hall!.data;
+    const curve = screen.getByLabelText<HTMLSelectElement>('Tone mapping');
+    expect(Array.from(curve.options, (option) => option.value)).toEqual(['none']);
+    expect(curve).toHaveValue('none');
+    const reset = screen.getByRole('button', { name: 'Reset tone mapping' });
+    fireEvent.click(reset);
+    await waitFor(() => expect(read().toneMapping).toBeUndefined());
+    expect(curve).toHaveValue('none');
+    expect(reset).toBeDisabled();
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read().toneMapping).toBe('none');
 
     // Stage Root is selected initially -> Stage Outputs panel is visible
     expect(screen.getByText('Stage Outputs')).toBeInTheDocument();

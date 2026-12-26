@@ -99,7 +99,7 @@ describe('StageSceneTree', () => {
     vi.restoreAllMocks();
   });
 
-  it('creates self-contained & ref-backed presets with Godot parent rule and clear empty states', async () => {
+  it('creates Stage presets at the selected parent and restores their subtree on Undo', async () => {
     const project = makeProject({
       kind: 'stage',
       space: 'world-3d',
@@ -141,6 +141,15 @@ describe('StageSceneTree', () => {
       layoutSurface: { layout: { $ref: { collection: 'layouts', id: 'hud' } }, surface: 'hud' },
       inputRegion: { shape: 'rect', rect: { x: -0.5, y: -0.5, width: 1, height: 1 } },
     });
+
+    const subtree = structuredClone(nodes()[2]);
+    fireEvent.click(screen.getByRole('button', { name: 'box' }));
+    fireEvent.keyDown(screen.getByRole('complementary', { name: 'Scene Tree' }), {
+      key: 'Delete',
+    });
+    await waitFor(() => expect(nodes().map((node) => node.id)).toEqual(['camera', 'mounted']));
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(nodes()[2]).toEqual(subtree);
 
     // Empty state when no Video Assets exist.
     fireEvent.click(screen.getByRole('button', { name: 'Add Stage node' }));

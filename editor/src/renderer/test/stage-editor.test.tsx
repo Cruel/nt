@@ -370,67 +370,6 @@ describe('Stage editor viewport command boundary', () => {
       expect('inline' in mount && mount.inline.toneMapping).toBeUndefined();
     });
   });
-  it('preserves Mesh application overrides on Engine3D Material changes and isolates shadow edits', async () => {
-    const project = createAuthoringProject();
-    for (const id of ['first', 'second']) {
-      project.materials[id] = { id, label: id, data: defaultMaterialData(id, 'engine-3d-pbr') };
-    }
-    project.materials.flat = { id: 'flat', label: 'Flat', data: defaultMaterialData('Flat') };
-    const application = {
-      material: { $ref: { collection: 'materials' as const, id: 'first' } },
-      parameters: {
-        u_test: { type: 'float' as const, source: { kind: 'literal' as const, value: 0.5 } },
-      },
-      textures: {},
-    };
-    project.stages.hall = {
-      id: 'hall',
-      label: 'Hall',
-      data: {
-        kind: 'stage',
-        space: 'world-3d',
-        nodes: [{ id: 'sprite', mesh: { primitive: 'box', materialApplication: application } }],
-      },
-    };
-    admitNativeRendererCommandFixture(project);
-    render(<StageEditor tab={tab} />);
-    fireEvent.click(screen.getByRole('button', { name: 'sprite' }));
-    const mesh = () => useProjectStore.getState().admittedProject!.stages.hall!.data.nodes[0]!.mesh;
-    const material = screen.getByLabelText('Material') as HTMLSelectElement;
-    expect(Array.from(material.options, (option) => option.value)).toEqual(['', 'first', 'second']);
-    fireEvent.change(material, { target: { value: 'second' } });
-    await waitFor(() => expect(mesh()?.materialApplication?.material.$ref.id).toBe('second'));
-    expect(mesh()?.materialApplication?.parameters).toEqual(application.parameters);
-    fireEvent.click(screen.getByLabelText('Receive shadows'));
-    await waitFor(() => expect(mesh()?.receiveShadows).toBe(false));
-    expect(mesh()?.materialApplication?.parameters).toEqual(application.parameters);
-    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
-    expect(mesh()?.receiveShadows).toBeUndefined();
-    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
-    expect(mesh()?.materialApplication).toEqual(application);
-  });
-  it('shows the neutral Canvas curve and resets its explicit value to an omission', async () => {
-    const project = createAuthoringProject();
-    project.stages.hall = {
-      id: 'hall',
-      label: 'Hall',
-      data: { kind: 'stage', space: 'canvas-2d', nodes: [], toneMapping: 'none' },
-    };
-    admitNativeRendererCommandFixture(project);
-    render(<StageEditor tab={tab} />);
-    const read = () => useProjectStore.getState().admittedProject!.stages.hall!.data;
-    const curve = screen.getByLabelText<HTMLSelectElement>('Tone mapping');
-    expect(Array.from(curve.options, (option) => option.value)).toEqual(['none']);
-    expect(curve).toHaveValue('none');
-    const reset = screen.getByRole('button', { name: 'Reset tone mapping' });
-    fireEvent.click(reset);
-    await waitFor(() => expect(read().toneMapping).toBeUndefined());
-    expect(curve).toHaveValue('none');
-    expect(reset).toBeDisabled();
-    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
-    expect(read().toneMapping).toBe('none');
-  });
-
   it('authors World3D tone mapping and kind-specific Light fields in native history', async () => {
     const project = createAuthoringProject();
     project.stages.hall = {
@@ -2794,42 +2733,6 @@ describe('Stage editor viewport command boundary', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Preview build failed');
     act(() => host.publish?.());
     expect((await editConfiguration()).configurationId).toBe(config.configurationId);
-  });
-
-  it('creates root and child nodes, removes only the authored subtree, and undoes removal', async () => {
-    render(<StageEditor tab={tab} />);
-    const nodes = () =>
-      getJsonAtPointer(useProjectStore.getState().document, '/stages/hall/data/nodes');
-    fireEvent.click(screen.getByRole('button', { name: 'Add Stage node' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Node' }));
-    await waitFor(() =>
-      expect(nodes()).toMatchObject([{ id: 'sprite' }, { id: 'other' }, { id: 'node' }]),
-    );
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'node' })).toHaveAttribute('aria-pressed', 'true'),
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Add Stage node' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Node' }));
-    await waitFor(() =>
-      expect(nodes()).toMatchObject([
-        { id: 'sprite' },
-        { id: 'other' },
-        { id: 'node', children: [{ id: 'node' }] },
-      ]),
-    );
-    fireEvent.click(screen.getAllByRole('button', { name: 'node' })[0]!);
-    fireEvent.keyDown(screen.getByRole('complementary', { name: 'Scene Tree' }), {
-      key: 'Delete',
-    });
-    await waitFor(() => expect(nodes()).toMatchObject([{ id: 'sprite' }, { id: 'other' }]));
-    await act(async () => {
-      await useCommandStore.getState().undoAsync();
-    });
-    expect(nodes()).toMatchObject([
-      { id: 'sprite' },
-      { id: 'other' },
-      { id: 'node', children: [{ id: 'node' }] },
-    ]);
   });
 
   it('forces group Move without forgetting the previous tool and keeps snap controls local', async () => {
