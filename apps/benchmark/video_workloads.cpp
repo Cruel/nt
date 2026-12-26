@@ -27,16 +27,21 @@ constexpr std::uint16_t kClipHeight = 16;
 
 template<class Id> Id identifier(const char* name) { return Id::create(name).value(); }
 
-core::PreparedVideoMotion prepared_clip()
+core::PreparedVideo prepared_clip()
 {
-    return {identifier<core::AnimationId>("benchmark-video"),
-            identifier<core::AnimationMotionId>("loop"),
-            std::string(64, 'b'),
-            {{"unused-frame-0.png", 50},
-             {"unused-frame-1.png", 50},
-             {"unused-frame-2.png", 50},
-             {"unused-frame-3.png", 50}},
-            core::PreparedBrowserVideo{"opaque-vp9.webm", kClipWidth, kClipHeight}};
+    return {
+        .asset = identifier<core::AssetId>("video-source"),
+        .content_hash = std::string(64, 'b'),
+        .browser_video = core::PreparedBrowserVideo{"opaque-vp9.webm", kClipWidth, kClipHeight},
+        .samples = {{50}, {50}, {50}, {50}},
+    };
+}
+
+core::ResolvedPreparedVideoMotion resolved_prepared_clip(const core::PreparedVideo& media)
+{
+    return core::resolve_prepared_video_motion(
+               media, core::compiled::VideoAnimationSourceRange{0, kClipDurationMs})
+        .value();
 }
 
 std::string diagnostics_text(const core::Diagnostics& diagnostics)
@@ -201,7 +206,7 @@ bool VideoScenario::prepare(const Options& options, std::string& reason)
         return false;
     }
     const auto media = prepared_clip();
-    const auto request = assets::prepared_video_texture_request(media, 0);
+    const auto request = assets::prepared_video_texture_request(resolved_prepared_clip(media), 0);
     auto queued = assets_.request_texture(request, assets::AssetRequestReason::Demand);
     if (!queued) {
         reason = queued.error().code + ": " + queued.error().message;
@@ -247,25 +252,29 @@ bool VideoScenario::prepare(const Options& options, std::string& reason)
 bool VideoScenario::admit_seed(assets::AssetLease<assets::TextureAsset> seed, std::string& reason)
 {
     const auto media = prepared_clip();
-    const auto request = assets::prepared_video_texture_request(media, 0);
+    const auto animation = identifier<core::AnimationId>("benchmark-video");
+    const auto motion = identifier<core::AnimationMotionId>("loop");
+    const auto request = assets::prepared_video_texture_request(resolved_prepared_clip(media), 0);
+    std::vector<assets::StructuredAssetLeaseRecord> lease_records;
+    lease_records.push_back({{request, seed.cache_key()}, seed});
     assets_.set_supplemental_leases_on_owner(
-        assets::StructuredAssetLeaseSet({{{request, seed.cache_key()}, seed}}));
+        assets::StructuredAssetLeaseSet(std::move(lease_records)));
     AssetWorldPresentationResourceResolver resolver(assets_);
     resolver.bind_catalog(
         {.images = {},
-         .animations = {{media.animation,
+         .animations = {{animation,
                          {kClipWidth, kClipHeight},
-                         media.motion,
-                         {{media.motion,
+                         motion,
+                         {{motion,
                            {},
                            {},
                            core::compiled::AnimationMotionKind::Video,
-                           identifier<core::AssetId>("video-source"),
+                           media.asset,
                            core::compiled::VideoAnimationSourceRange{0, kClipDurationMs}}}}},
-         .prepared_video_motions = {media}});
+         .prepared_videos = {media}});
     auto visual = resolver.resolve_visual(
-        core::compiled::Visual{core::compiled::AnimationVisual{media.animation, media.motion}},
-        std::nullopt, "benchmark-video");
+        core::compiled::Visual{core::compiled::AnimationVisual{animation, motion}}, std::nullopt,
+        "benchmark-video");
     if (!visual || !visual.value().video_stream) {
         reason = visual ? "production video stream unavailable" : diagnostics_text(visual.error());
         return false;
