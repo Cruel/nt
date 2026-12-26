@@ -16,11 +16,6 @@ import {
   preparedVideoAudioPackagePath,
 } from '../../shared/prepared-media';
 
-nativeIt('preserves the exact pre-Controller Save Contract for the unchanged golden', () => {
-  const baseline = parseCompiledProjectWire(minimalGolden);
-  expect(nativeSaveContract(baseline)).toBe('sc2:d10b8a2c1704d33e625412fc2e6cb69a');
-});
-
 it('round-trips sparse Canvas tone mapping and rejects non-neutral curves', () => {
   const canvas = minimalGolden.stages[0]!;
   for (const toneMapping of [undefined, 'none']) {
@@ -37,8 +32,9 @@ it('round-trips sparse Canvas tone mapping and rejects non-neutral curves', () =
   }
 });
 
-nativeIt('preserves the exact Canvas tone mapping Save Contract', () => {
+nativeIt('preserves the pre-Controller Save Contract with Canvas tone mapping', () => {
   const expected = 'sc2:d10b8a2c1704d33e625412fc2e6cb69a';
+  expect(nativeSaveContract(parseCompiledProjectWire(minimalGolden))).toBe(expected);
   const canvas = minimalGolden.stages[0]!;
   const neutral = parseCompiledProjectWire({
     ...minimalGolden,
