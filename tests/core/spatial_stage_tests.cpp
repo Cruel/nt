@@ -5030,10 +5030,6 @@ TEST_CASE("Every live blur writer is known before the revision is realized",
     // The next projection starts without the reservation.
     REQUIRE(fixture.admit({group, still}).empty());
     CHECK(writers() == 0);
-    // A saved zero can rise again without another revision having to find capacity.
-    REQUIRE(fixture.occurrences.bind_desired_parameters(
-        {{fixture.key("group"), {{std::string{stage_blur_parameter}, 0.}}}}));
-    CHECK(writers() == 1);
 
     MotionOscillate wave{{}, MotionOscillationKind::Parameter, 8, 1000};
     wave.parameter = stage_blur_parameter;

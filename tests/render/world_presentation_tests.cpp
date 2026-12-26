@@ -1075,6 +1075,13 @@ TEST_CASE("Stage Canvas publication retains pixels, input and leases on late out
     REQUIRE(retained_overlay != backend.frame()->sprites.end());
     REQUIRE(retained_overlay->second.displayed_lease);
     CHECK(&**retained_overlay->second.displayed_lease == &**overlay_lease);
+
+    REQUIRE(backend.restore_revision(third));
+    backend.retain_only({});
+    REQUIRE(backend.frame());
+    CHECK(backend.revision() == third);
+    CHECK(backend.frame() == backend.frame(third));
+    CHECK_FALSE(backend.frame(fourth));
 }
 
 TEST_CASE("Focused Stage transform delta retains leases and occurrence identity",
@@ -4052,52 +4059,6 @@ TEST_CASE("Sway shares one clock across outputs and leaves picking on the flat a
     }
 }
 
-TEST_CASE("Weighted transforms leave picking on the flat artwork and need no steady frames",
-          "[spatial][stage-backend][deformation]")
-{
-    FakeWorldResources resources;
-    resources.add_texture("sprite", 7, 20, 20);
-    resources.add_texture("weights", 8, 4, 4);
-    StagePresentationBackend backend(resources);
-    const PresentationOwner owner =
-        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
-    const StageNode camera{.id = id<StageNodeId>("camera"),
-                           .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
-    WeightedTransformDeformation slots;
-    slots.slots[1] = WeightedTransformSlot{.translation = {40, 0}};
-    StageNode face{.id = id<StageNodeId>("face"), .grid_mesh = GridMesh{4, 4}};
-    face.attachments = {
-        Visual{.source = compiled::ImageVisual{id<AssetId>("sprite")},
-               .bounds = Rect{10, 10, 20, 20}},
-        InputRegion{.id = id<InputRegionId>("hit"),
-                    .shape = Rect{10, 10, 20, 20},
-                    .target = semantic_target("face")},
-        Deformation{.behavior = slots,
-                    .influence = DeformationInfluence{.image = id<AssetId>("weights")}}};
-    const auto stage_id = id<StageId>("canvas");
-    SpatialDefinitions definitions;
-    definitions.stages.emplace(stage_id, Stage{stage_id,
-                                               StageSpace::Canvas2D,
-                                               {camera, face},
-                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
-    StageOccurrences occurrences;
-    REQUIRE(
-        occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("canvas")}, stage_id}}));
-    REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
-                              PresentationSnapshotRevision::from_number(1), {100, 100}));
-    backend.realize(RuntimeClockUpdate{});
-    CHECK(backend.frame()->deformation_clocks.empty());
-    const auto& command = backend.frame()->outputs.front().batch.commands().front();
-    REQUIRE(command.deformation);
-    CHECK(command.deformation->weighted);
-    CHECK(command.deformation->weights.handle == 8);
-    REQUIRE(command.deformation->transform);
-    CHECK(command.deformation->transform->x[2][1] == Catch::Approx(2));
-    CHECK(command.deformation->reach.x == Catch::Approx(2));
-    CHECK(backend.pick({20, 20}));
-    CHECK_FALSE(backend.pick({60, 20}));
-}
-
 TEST_CASE("Only a wave keeps time, and every kind leaves picking on the flat artwork",
           "[spatial][stage-backend][deformation]")
 {
@@ -4111,13 +4072,17 @@ TEST_CASE("Only a wave keeps time, and every kind leaves picking on the flat art
     const StageNode camera{.id = id<StageNodeId>("camera"),
                            .attachments = {Camera{Canvas2D{{100, 100}, 1, 100}}}};
     const auto influence = DeformationInfluence{.image = id<AssetId>("weights")};
+    WeightedTransformDeformation slots;
+    slots.slots[1] = WeightedTransformSlot{.translation = {40, 0}};
     const Deformation deformation = GENERATE_COPY(
+        Deformation{.behavior = slots, .influence = influence},
         Deformation{.behavior = WaveDeformation{.amplitude = 40, .wavelength = 20, .speed = 5}},
         Deformation{.behavior = BendDeformation{.angle = 90}},
         Deformation{.behavior = ExpandDeformation{.scale = {9, 9}}, .influence = influence},
         Deformation{.behavior = DisplacementMapDeformation{.amplitude = {40, 0}},
                     .influence = influence});
     const bool wave = std::holds_alternative<WaveDeformation>(deformation.behavior);
+    CAPTURE(deformation.behavior.index());
     StageNode shape{.id = id<StageNodeId>("shape"), .grid_mesh = GridMesh{4, 4}};
     shape.attachments = {Visual{.source = compiled::ImageVisual{id<AssetId>("sprite")},
                                 .bounds = Rect{10, 10, 20, 20}},
@@ -4147,6 +4112,12 @@ TEST_CASE("Only a wave keeps time, and every kind leaves picking on the flat art
     };
     const auto start = sampled(3s);
     CHECK(backend.frame()->deformation_clocks.size() == (wave ? 1u : 0u));
+    if (std::holds_alternative<WeightedTransformDeformation>(deformation.behavior)) {
+        CHECK(start.weights.handle == 8);
+        REQUIRE(start.transform);
+        CHECK(start.transform->x[2][1] == Catch::Approx(2));
+        CHECK(start.reach.x == Catch::Approx(2));
+    }
     const auto later = sampled(4s), looped = sampled(7s);
     // A quarter cycle later the crest has moved. A whole one later the shape repeats.
     CHECK((start.curve == later.curve) == !wave);
@@ -5042,6 +5013,10 @@ TEST_CASE("world backend interleaves WorldContent families by authored order")
     StageOccurrences occurrences;
 
     auto snapshot = room_draft();
+    snapshot.background = PresentationBackground{.asset = std::nullopt,
+                                                 .color = std::string{"#204060"},
+                                                 .fit = compiled::BackgroundFit::Cover,
+                                                 .material = std::nullopt};
     snapshot.environments.push_back(
         {id<PresentationEnvironmentInstanceId>("weather"),
          SessionPresentationOwner{PresentationSessionId::from_number(1)},
@@ -5095,23 +5070,25 @@ TEST_CASE("world backend interleaves WorldContent families by authored order")
     REQUIRE(backend.frame());
     const auto& output = backend.frame()->outputs.front();
     const auto& commands = output.batch.commands();
-    REQUIRE(commands.size() == 11);
+    REQUIRE(commands.size() == 12);
+    REQUIRE(output.geometry.sprites.size() == 12);
+    CHECK(output.geometry.sprites.front().canvas.plane == PresentationPlane::WorldBackground);
     const auto check = [&](std::size_t index, const StageNodeAddress& address) {
         REQUIRE(find_command(*backend.frame(), address));
         CHECK(&commands[index] == find_command(*backend.frame(), address));
     };
-    check(0, stage_environment_material(snapshot.environments.front().instance).address);
-    check(1, stage_actor_layer_address(snapshot.actors[3].key, snapshot.actors[3].layers[0].id));
-    check(2, stage_actor_layer_address(snapshot.actors[3].key, snapshot.actors[3].layers[1].id));
-    check(3, stage_interactable_material(snapshot.interactables.front()).address);
-    CHECK(commands[3].rect.x == Catch::Approx(400));
-    CHECK(commands[3].rect.y == Catch::Approx(250));
-    CHECK(commands[3].rect.width == Catch::Approx(100));
-    CHECK(commands[3].material.value() == "item-material");
-    check(4, stage_actor_layer_address(snapshot.actors[2].key, snapshot.actors[2].layers[0].id));
-    check(6, stage_prop_material(snapshot.props.front().key).address);
-    check(7, stage_actor_layer_address(snapshot.actors[1].key, snapshot.actors[1].layers[0].id));
-    check(9, stage_actor_layer_address(snapshot.actors[0].key, snapshot.actors[0].layers[0].id));
+    check(1, stage_environment_material(snapshot.environments.front().instance).address);
+    check(2, stage_actor_layer_address(snapshot.actors[3].key, snapshot.actors[3].layers[0].id));
+    check(3, stage_actor_layer_address(snapshot.actors[3].key, snapshot.actors[3].layers[1].id));
+    check(4, stage_interactable_material(snapshot.interactables.front()).address);
+    CHECK(commands[4].rect.x == Catch::Approx(400));
+    CHECK(commands[4].rect.y == Catch::Approx(250));
+    CHECK(commands[4].rect.width == Catch::Approx(100));
+    CHECK(commands[4].material.value() == "item-material");
+    check(5, stage_actor_layer_address(snapshot.actors[2].key, snapshot.actors[2].layers[0].id));
+    check(7, stage_prop_material(snapshot.props.front().key).address);
+    check(8, stage_actor_layer_address(snapshot.actors[1].key, snapshot.actors[1].layers[0].id));
+    check(10, stage_actor_layer_address(snapshot.actors[0].key, snapshot.actors[0].layers[0].id));
 }
 
 TEST_CASE("world rendering keeps Stage slot painter ordering independent of slot geometry")
@@ -5730,35 +5707,6 @@ TEST_CASE("world reconciliation is failure atomic and identical snapshots do no 
           Catch::Approx(100.0f));
 }
 
-TEST_CASE("world backend can roll back a rejected target revision")
-{
-    FakeWorldResources resources;
-    StagePresentationBackend backend(resources);
-    StageOccurrences occurrences;
-
-    auto source = room_draft(1);
-    source.background = PresentationBackground{.asset = std::nullopt,
-                                               .color = std::string{"#102030"},
-                                               .fit = compiled::BackgroundFit::Cover,
-                                               .material = std::nullopt};
-    auto target = room_draft(2);
-    target.background = PresentationBackground{.asset = std::nullopt,
-                                               .color = std::string{"#405060"},
-                                               .fit = compiled::BackgroundFit::Cover,
-                                               .material = std::nullopt};
-
-    REQUIRE(publish_room(backend, resources, occurrences, source, {1000.0f, 500.0f}));
-    REQUIRE(publish_room(backend, resources, occurrences, target, {1000.0f, 500.0f}));
-    REQUIRE(backend.frame());
-    CHECK(backend.revision().value().number() == 2);
-
-    REQUIRE(backend.restore_revision(PresentationSnapshotRevision::from_number(1)));
-    backend.retain_only({});
-    REQUIRE(backend.frame());
-    CHECK(backend.revision().value().number() == 1);
-    CHECK(backend.frame(PresentationSnapshotRevision::from_number(2)) == nullptr);
-}
-
 TEST_CASE("reconstructible environment loops restart from phase zero after backend reset")
 {
     FakeWorldResources resources;
@@ -6200,25 +6148,6 @@ TEST_CASE("World layered Character blink samples use the same post-picking sched
     backend.realize(clock);
     backend.sample_character_speech(clock, {});
     CHECK(command().texture.handle == 21);
-}
-
-TEST_CASE("world transition composition contains only world presentation draws")
-{
-    FakeWorldResources resources;
-    StagePresentationBackend backend(resources);
-    StageOccurrences occurrences;
-
-    auto snapshot = room_draft();
-    snapshot.background = PresentationBackground{.asset = std::nullopt,
-                                                 .color = std::string{"#204060"},
-                                                 .fit = compiled::BackgroundFit::Cover,
-                                                 .material = std::nullopt};
-    REQUIRE(publish_room(backend, resources, occurrences, snapshot, {1000.0f, 500.0f}));
-    REQUIRE(backend.frame());
-    REQUIRE(backend.frame()->outputs.front().batch.commands().size() == 1);
-    REQUIRE(backend.frame()->outputs.front().geometry.sprites.size() == 1);
-    CHECK(backend.frame()->outputs.front().geometry.sprites.front().canvas.plane ==
-          PresentationPlane::WorldBackground);
 }
 
 TEST_CASE("hotspot overlays reuse the prepared owner geometry and update transiently")

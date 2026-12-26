@@ -3564,8 +3564,6 @@ struct CanvasRender {
     std::vector<noveltea::QuadCommand> composites = {};
     // Runs on the composed output before it is drawn.
     std::function<void(noveltea::CanvasOutputComposition&)> inspect = {};
-    // Rewrites the realized output, as a live sample would.
-    std::function<void(noveltea::RealizedStageOutput&)> sample = {};
 
     void operator()(std::vector<CanvasNode> nodes, noveltea::core::Transform view = {})
     {
@@ -3601,10 +3599,7 @@ struct CanvasRender {
             fixture.renderer.draw_direct_canvas(*prepared.value().front(), output.geometry.viewport,
                                                 WorldCompositionPass::Ordinary);
         } else {
-            auto live = output;
-            if (sample)
-                sample(live);
-            auto composed = compose_canvas_groups(live);
+            auto composed = compose_canvas_groups(output);
             if (inspect)
                 inspect(composed);
             composites.assign(composed.batch.commands().begin(), composed.batch.commands().end());
@@ -6089,27 +6084,63 @@ TEST_CASE("Flatten surface blur keeps its footprint across filter scales and tra
         fixture.renderer.set_shader_material_project(nullptr);
         fixture.assets.clear_supplemental_leases_on_owner();
     }
-    SECTION("a zero radius costs nothing unless its capacity is reserved")
+    SECTION("a desired radius reserves capacity before it leaves zero")
     {
         const Rect rect{18, 37, 44, 20};
         const auto group = blurred_group({canvas_artwork("child", rect, source)}, 0);
-        render({group});
-        CHECK(effects.front().filter_views == 0);
-        CHECK(effects.front().intermediates.empty());
-        CHECK_FALSE(effects.front().blur);
-        const auto sharp = fixture.pixels;
+        const auto definitions = canvas_definitions({group});
+        const StageMountKey mount{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                                  StageMountSlotId::create("main").value()};
+        const StageNodeKey key{mount, {{}, {group.id}}};
+        StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(definitions, {{mount, definitions.stages.begin()->first}}));
+        StagePresentationBackend backend(render.resources, [&](Rect viewport) {
+            return fixture.renderer.allocate_stage_surface(viewport);
+        });
+        std::uint64_t revision = 0;
+        const auto draw = [&](std::optional<double> radius) {
+            StageParameterState desired;
+            if (radius)
+                desired[key] = {{std::string{stage_blur_parameter}, *radius}};
+            REQUIRE(occurrences.bind_desired_parameters(desired));
+            REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                      PresentationSnapshotRevision::from_number(++revision),
+                                      {blend_size, blend_size},
+                                      [&](const RealizedStageFrame& frame) {
+                                          return fixture.renderer.validate_stage_surface_passes(
+                                              compose_canvas_groups(frame.outputs.front()).passes);
+                                      }));
 
-        render.sample = [](RealizedStageOutput& output) {
-            output.groups.front().blur_range = unbounded_stage_blur;
+            const auto& output = backend.frame()->outputs.front();
+            const auto composed = compose_canvas_groups(output);
+            REQUIRE(composed.passes.size() == 1);
+            begin_blend_frame(fixture);
+            REQUIRE(fixture.renderer.draw_stage_surface_passes(composed.passes));
+            fixture.renderer.draw_stage_canvas(composed.batch, output.geometry.viewport,
+                                               WorldCompositionPass::Ordinary);
+            read_blend_pixels(fixture);
+            return composed.passes.front().effect.value_or(StageSurfaceEffect{});
         };
-        const auto before = fixture.renderer.spatial_render_counters().passes;
-        render({group});
-        // The counter restarts each frame: the reserved draw did no more passes than the plain one.
-        CHECK(fixture.renderer.spatial_render_counters().passes == before);
-        CHECK(effects.front().filter_views == 2);
-        CHECK(effects.front().intermediates.size() == 2);
-        CHECK_FALSE(effects.front().blur);
+
+        const auto absent = draw({});
+        CHECK(absent.filter_views == 0);
+        CHECK(absent.intermediates.empty());
+        CHECK_FALSE(absent.blur);
+        const auto sharp = fixture.pixels;
+        const auto passes = fixture.renderer.spatial_render_counters().passes;
+
+        const auto idle = draw(0);
+        CHECK(idle.filter_views == 2);
+        REQUIRE(idle.intermediates.size() == 2);
+        CHECK_FALSE(idle.blur);
+        CHECK(fixture.renderer.spatial_render_counters().passes == passes);
         CHECK(fixture.pixels == sharp);
+
+        const auto active = draw(64);
+        REQUIRE(active.blur);
+        CHECK(active.intermediates == idle.intermediates);
+        CHECK(active.filter_views == idle.filter_views);
+        check_near(fixture, 14, 47, scaled(shown, blurred_rect(14, 47, rect, 64)), .015);
     }
     SECTION("the grade runs before the blur, and the mask does not move or leak")
     {
@@ -6144,50 +6175,6 @@ TEST_CASE("Flatten surface blur keeps its footprint across filter scales and tra
                            .015);
             }
     }
-}
-
-TEST_CASE("A blur writer reserves its filter before the radius leaves zero",
-          "[gpu][spatial][compositing][blur]")
-{
-    using namespace noveltea;
-    using namespace noveltea::core;
-    DebugCompositionFixture fixture;
-    initialize_blend_fixture(fixture);
-    ColorResources resources;
-    const auto definitions = canvas_definitions(
-        {blurred_group({canvas_artwork("child", {18, 37, 44, 20}, {1, 1, 1, 1})}, 0)});
-    const PresentationOwner owner =
-        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
-    const StageMountKey mount{owner, StageMountSlotId::create("main").value()};
-    const StageNodeKey key{mount, {{}, {StageNodeId::create("group").value()}}};
-    StageOccurrences occurrences;
-    REQUIRE(occurrences.recompose(definitions, {{mount, definitions.stages.begin()->first}}));
-    StagePresentationBackend backend(resources, [&](Rect viewport) {
-        return fixture.renderer.allocate_stage_surface(viewport);
-    });
-    std::uint64_t revision = 0;
-    const auto blur = [&](std::optional<double> radius) {
-        StageParameterState desired;
-        if (radius)
-            desired[key] = {{std::string{stage_blur_parameter}, *radius}};
-        REQUIRE(occurrences.bind_desired_parameters(desired));
-        REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
-                                  PresentationSnapshotRevision::from_number(++revision),
-                                  {blend_size, blend_size}, [&](const RealizedStageFrame& frame) {
-                                      return fixture.renderer.validate_stage_surface_passes(
-                                          compose_canvas_groups(frame.outputs.front()).passes);
-                                  }));
-        const auto& output = backend.frame()->outputs.front();
-        return compose_canvas_groups(output).passes.front().effect.value_or(StageSurfaceEffect{});
-    };
-    CHECK(blur({}).intermediates.empty());
-    const auto idle = blur(0);
-    CHECK_FALSE(idle.blur);
-    const auto active = blur(64);
-    CHECK(active.blur);
-    CHECK_FALSE(idle.intermediates.empty());
-    CHECK(active.intermediates == idle.intermediates);
-    CHECK(active.filter_views == idle.filter_views);
 }
 
 TEST_CASE("Flatten surface blur demand covers the worst reachable radius",

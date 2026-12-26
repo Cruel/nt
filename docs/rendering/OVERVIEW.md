@@ -144,6 +144,9 @@ Build and run what you touched, as described in [Build and Verify](../build/BUIL
 - `noveltea_tween_tests`: tweens
 - `noveltea_asset_tests`: viewport and scaling formulas
 
+Exercise Canvas blur reservation through the desired Stage parameter in the renderer test. Check
+the capacity reserved at zero and the filtered pixels once the radius rises in the same case.
+
 ## Read more
 
 - [Spatial Stage contracts](../architecture/SPATIAL_STAGE_CONTRACTS.md): identity, coordinates, lights,

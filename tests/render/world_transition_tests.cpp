@@ -474,6 +474,11 @@ TEST_CASE("Stage transitions retain both revisions and obey their clock domain",
     (void)transitions.take_acknowledgements();
     clocks.gameplay_paused = true;
     clocks.gameplay_delta = {};
+    clocks.unscaled_presentation_delta = std::chrono::milliseconds{25};
+    transitions.advance(clocks);
+    REQUIRE(transitions.render_state());
+    CHECK(transitions.render_state()->kind == WorldTransitionVisualKind::Dissolve);
+    CHECK(transitions.render_state()->progress == Catch::Approx(0.25f));
     transitions.advance(clocks);
     REQUIRE(transitions.render_state());
     CHECK(transitions.render_state()->progress == Catch::Approx(0.5f));
@@ -1217,60 +1222,6 @@ TEST_CASE("Room Camera navigation diagnoses incompatible and ambiguous retained 
     CHECK(transitions.active_revisions().empty());
 }
 
-TEST_CASE("gameplay world transitions freeze while gameplay is paused")
-{
-    EmptyWorldResources resources;
-    StagePresentationBackend world(resources);
-    StageOccurrences occurrences;
-    REQUIRE(publish_stage(world, occurrences, snapshot(1), {1280.0f, 720.0f}));
-    REQUIRE(publish_stage(world, occurrences, snapshot(2), {1280.0f, 720.0f}));
-    StageTransitionBackend transitions(world);
-    REQUIRE(transitions.realize(stage_delivery(delivery(2, LayoutClockDomain::Gameplay))));
-    auto facts = transitions.take_acknowledgements();
-    REQUIRE(facts.size() == 1);
-    CHECK(std::holds_alternative<BackendOperationRunning>(facts.front().fact));
-
-    RuntimeClockUpdate clocks;
-    clocks.gameplay_paused = true;
-    clocks.unscaled_presentation_delta = std::chrono::milliseconds{50};
-    transitions.advance(clocks);
-    REQUIRE(transitions.render_state());
-    CHECK(transitions.render_state()->progress == 0.0f);
-
-    clocks.gameplay_paused = false;
-    clocks.gameplay_delta = std::chrono::milliseconds{50};
-    transitions.advance(clocks);
-    REQUIRE(transitions.render_state());
-    CHECK(transitions.render_state()->progress == Catch::Approx(0.5f));
-
-    transitions.advance(clocks);
-    CHECK_FALSE(transitions.render_state());
-    facts = transitions.take_acknowledgements();
-    REQUIRE(facts.size() == 1);
-    CHECK(std::holds_alternative<BackendOperationCompleted>(facts.front().fact));
-}
-
-TEST_CASE("unscaled world transitions continue while gameplay is paused")
-{
-    EmptyWorldResources resources;
-    StagePresentationBackend world(resources);
-    StageOccurrences occurrences;
-    REQUIRE(publish_stage(world, occurrences, snapshot(1), {1280.0f, 720.0f}));
-    REQUIRE(publish_stage(world, occurrences, snapshot(2), {1280.0f, 720.0f}));
-    StageTransitionBackend transitions(world);
-    REQUIRE(transitions.realize(stage_delivery(
-        delivery(3, LayoutClockDomain::UnscaledPresentation, compiled::TransitionKind::Dissolve))));
-    (void)transitions.take_acknowledgements();
-
-    RuntimeClockUpdate clocks;
-    clocks.gameplay_paused = true;
-    clocks.unscaled_presentation_delta = std::chrono::milliseconds{25};
-    transitions.advance(clocks);
-    REQUIRE(transitions.render_state());
-    CHECK(transitions.render_state()->kind == WorldTransitionVisualKind::Dissolve);
-    CHECK(transitions.render_state()->progress == Catch::Approx(0.25f));
-}
-
 TEST_CASE("world transition resize rebuilds both retained revisions")
 {
     EmptyWorldResources resources;
@@ -1634,15 +1585,24 @@ TEST_CASE("targeted actor slide rejects hidden subtree Visual changes")
     CHECK(failed->diagnostic.code == "stage.transition_slide_semantics_invalid");
 }
 
-TEST_CASE("targeted actor show slide derives nearest horizontal offscreen endpoint")
+TEST_CASE("targeted actor show and hide slides use the nearest horizontal offscreen endpoint")
 {
+    const bool appearing = GENERATE(true, false);
+    CAPTURE(appearing);
     EmptyWorldResources resources;
     StagePresentationBackend world(resources);
     StageOccurrences occurrences;
     const ActorPresentationKey key = CharacterActorKey{id<CharacterId>("hero")};
     auto source = snapshot(1);
     auto target = snapshot(2);
-    target.actors.push_back(actor(key, compiled::ActorPosition::Left));
+    if (appearing) {
+        target.actors.push_back(actor(key, compiled::ActorPosition::Left));
+    } else {
+        source.actors.push_back(actor(key, compiled::ActorPosition::Right));
+        auto hidden = actor(key, compiled::ActorPosition::Right);
+        hidden.visible = false;
+        target.actors.push_back(hidden);
+    }
     REQUIRE(publish_stage(world, occurrences, source, {1000.0f, 500.0f}));
     REQUIRE(publish_stage(world, occurrences, target, {1000.0f, 500.0f}));
 
@@ -1650,38 +1610,16 @@ TEST_CASE("targeted actor show slide derives nearest horizontal offscreen endpoi
     ActorPresentationOperation slide{common(24), {key}, ActorOperationKind::Slide, std::nullopt};
     REQUIRE(transitions.realize(stage_delivery(targeted_delivery(24, slide))));
     (void)transitions.take_acknowledgements();
+    if (!appearing) {
+        RuntimeClockUpdate clocks;
+        clocks.gameplay_delta = std::chrono::milliseconds{50};
+        transitions.advance(clocks);
+    }
     auto batch = transitions.compose(world.revision().value());
     REQUIRE(batch);
     REQUIRE(batch.value().front().batch.commands().size() == 1);
-    CHECK(batch.value().front().batch.commands().front().rect.x == Catch::Approx(-320.0f));
-}
-
-TEST_CASE("targeted actor hide slide converges to the nearest horizontal offscreen endpoint")
-{
-    EmptyWorldResources resources;
-    StagePresentationBackend world(resources);
-    StageOccurrences occurrences;
-    const ActorPresentationKey key = CharacterActorKey{id<CharacterId>("hero")};
-    auto source = snapshot(1);
-    source.actors.push_back(actor(key, compiled::ActorPosition::Right));
-    auto target = snapshot(2);
-    auto hidden = actor(key, compiled::ActorPosition::Right);
-    hidden.visible = false;
-    target.actors.push_back(hidden);
-    REQUIRE(publish_stage(world, occurrences, source, {1000.0f, 500.0f}));
-    REQUIRE(publish_stage(world, occurrences, target, {1000.0f, 500.0f}));
-
-    StageTransitionBackend transitions(world);
-    ActorPresentationOperation slide{common(33), {key}, ActorOperationKind::Slide, std::nullopt};
-    REQUIRE(transitions.realize(stage_delivery(targeted_delivery(33, slide))));
-    (void)transitions.take_acknowledgements();
-    RuntimeClockUpdate clocks;
-    clocks.gameplay_delta = std::chrono::milliseconds{50};
-    transitions.advance(clocks);
-    auto batch = transitions.compose(world.revision().value());
-    REQUIRE(batch);
-    REQUIRE(batch.value().front().batch.commands().size() == 1);
-    CHECK(batch.value().front().batch.commands().front().rect.x == Catch::Approx(795.0f));
+    CHECK(batch.value().front().batch.commands().front().rect.x ==
+          Catch::Approx(appearing ? -320.0f : 795.0f));
 }
 
 TEST_CASE("targeted realization remains active beneath a concurrent full-world transition")
