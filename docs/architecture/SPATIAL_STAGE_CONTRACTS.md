@@ -110,7 +110,8 @@ Standalone and inline Stages default to `none` in Canvas2D and `aces` in World3D
 Each Stage output selects `colorPipeline: sdr` (default) or `hdr` independently on both viewport
 and Render Surface targets. SDR-only Canvas2D accepts only `none`; Canvas2D with at least one HDR
 output accepts `none`, `aces` and `reinhard`, applied only to its HDR outputs while SDR siblings
-remain unchanged. World3D accepts `aces`, `reinhard` and `none`.
+remain unchanged. World3D accepts `aces`, `reinhard` and `none`. A World SDR output applies the curve
+to each lit draw; a World HDR output applies it once to the completed image, unlit artwork included.
 Source and compiled Stage fields may stay sparse. The Inspector’s reset removes the field and shows
 the effective default. Save Contracts omit each space’s default and strip `colorPipeline: sdr`,
 hashing `hdr` and non-default curves while preserving existing hashes. Pure Canvas HDR requires no

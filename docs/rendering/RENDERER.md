@@ -202,6 +202,11 @@ always use `normal`.
   linear light and only the output resolves. `allocate_stage_group_surface()` falls back to RGBA8,
   and the lease's `format` decides whether that group can be linear. `u_outputPipeline` tells a
   shader when its source is already linear and when Screen or Multiply needs source RGB clamped.
+- World outputs with `colorPipeline: hdr` use the same executor with a depth buffer. PBR and toon
+  draws leave tone mapping and sRGB encoding to the resolve, so lighting and Engine3D emission above
+  white blend in linear light and the Stage curve runs once. Depth testing and transparent sorting are
+  unchanged. The mode is set per draw, so an SDR sibling output shares the same Material program.
+  HDR scratch stays single-sampled when World MSAA is on; the SDR fallback keeps MSAA.
 - `RenderHost::probe_hdr_capability()` checks native RGBA16F 2D sampling, framebuffer support,
   texture validity with linear clamp flags and attachment/size limits without requiring MRT,
   indexed blending, float32 blending or HDR MSAA. Unsupported devices fall back to SDR with a

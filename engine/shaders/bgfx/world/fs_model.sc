@@ -5,6 +5,7 @@ $input v_texcoord0, v_color0
 
 SAMPLER2D(s_texColor, 0);
 uniform vec4 u_ntModel[3];
+uniform vec4 u_outputPipeline;
 
 void main()
 {
@@ -17,9 +18,5 @@ void main()
         discard;
     if (u_ntModel[2].z < 2.0)
         color.a = 1.0;
-    // World surfaces store display-encoded premultiplied RGBA.
-    vec3 linearRgb = clamp(color.rgb, vec3_splat(0.0), vec3_splat(1.0));
-    color.rgb = mix(linearRgb * 12.92, 1.055 * pow(linearRgb, vec3_splat(1.0 / 2.4)) - 0.055,
-                    step(vec3_splat(0.0031308), linearRgb));
-    gl_FragColor = noveltea_premultiply_alpha(color);
+    gl_FragColor = noveltea_output_from_linear(color, u_outputPipeline);
 }

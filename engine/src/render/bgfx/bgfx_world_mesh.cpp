@@ -125,6 +125,7 @@ std::optional<GeometryDemand> world_mesh_demand(const WorldMeshCommand& command)
 bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldMeshCommand& command,
                                std::uint16_t mesh_program, std::uint16_t surface_program,
                                std::uint16_t white_texture, std::uint16_t sampler,
+                               MaterialOutputPipeline output,
                                std::optional<std::uint64_t> pipeline_state, bool material_prebound)
 {
     auto texture =
@@ -232,7 +233,7 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
                          bgfx_sampler_flags(command.texture_sampler));
     auto state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_DEPTH_TEST_LEQUAL;
     if (command.transparent)
-        state |= stage_blend_state(command.blend_mode);
+        state |= stage_blend_state(command.blend_mode, output);
     else
         state |= BGFX_STATE_WRITE_Z;
     if (pipeline_state)

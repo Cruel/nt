@@ -208,6 +208,21 @@ TEST_CASE("Stage tone mapping round-trips through native disk compilation", "[li
     CHECK(stage(world_aces, "world").at("toneMapping") == "aces");
     CHECK(world_aces.at("saveContract") == world_baseline.at("saveContract"));
 
+    // World outputs strip SDR and hash HDR on both targets.
+    std::set<std::string> world_contracts;
+    for (const std::string_view target : {"viewport", "surface, surface: feed"})
+        for (const std::string_view pipeline :
+             {"", ", colorPipeline: sdr", ", colorPipeline: hdr"}) {
+            write(world, "id: world\nlabel: World\ndata:\n  space: world-3d\n  nodes:\n"
+                         "    - id: cam\n      camera: {projection: perspective-3d, "
+                         "fovDeg: 50, near: 0.1, far: 10}\n"
+                         "  outputs: [{camera: {compositionInstances: [], terminal: [cam]}, "
+                         "target: {kind: " +
+                             std::string(target) + "}" + std::string(pipeline) + "}]\n");
+            world_contracts.insert(compile().at("saveContract").as<std::string>());
+        }
+    CHECK(world_contracts.size() == 4);
+
     // Pure Canvas HDR Stage: accepts viewport + surface colorPipeline and none/aces/reinhard
     // curves, hashes HDR and strips SDR, and adds no compiledFeatures / spatial-3d requirement.
     std::filesystem::remove(world);

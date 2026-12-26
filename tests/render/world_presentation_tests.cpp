@@ -2923,6 +2923,9 @@ TEST_CASE("World Mesh Material and Stage lighting survive realization",
     stage.id = dark;
     stage.nodes.pop_back();
     stage.tone_mapping = ToneMapping::None;
+    // An HDR viewport beside an SDR feed of the same Camera.
+    stage.outputs.front().color_pipeline = ColorPipeline::Hdr;
+    stage.outputs.push_back({{{}, {camera.id}}, SurfaceOutput{id<RenderSurfaceId>("feed")}});
     definitions.stages.emplace(dark, stage);
     const PresentationOwner owner =
         ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
@@ -2931,7 +2934,8 @@ TEST_CASE("World Mesh Material and Stage lighting survive realization",
                                                 {{owner, id<StageMountSlotId>("dark")}, dark}}));
     auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
     REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(1), {100, 100}));
-    REQUIRE(backend.frame()->outputs.size() == 2);
+    REQUIRE(backend.frame()->outputs.size() == 3);
+    std::size_t hdr_outputs = 0;
     for (const auto& output : backend.frame()->outputs) {
         REQUIRE(output.world);
         const auto& batch = std::get<WorldMeshBatch>(output.world->pass.content);
@@ -2948,7 +2952,17 @@ TEST_CASE("World Mesh Material and Stage lighting survive realization",
         const bool is_lit = output.world->geometry.stage.slot == id<StageMountSlotId>("lit");
         CHECK(batch.lighting.sky.x == (is_lit ? 1.0f : 0.0f));
         CHECK(batch.tone_mapping == (is_lit ? ToneMapping::Reinhard : ToneMapping::None));
+        const auto& effect = output.world->pass.effect;
+        const bool hdr = !is_lit && !output.surface_id;
+        hdr_outputs += hdr;
+        CHECK(effect.has_value() == !is_lit);
+        if (effect) {
+            CHECK(effect->requested_pipeline == (hdr ? ColorPipeline::Hdr : ColorPipeline::Sdr));
+            CHECK(effect->scratch_format ==
+                  (hdr ? RenderSurfaceFormat::Rgba16f : RenderSurfaceFormat::Rgba8));
+        }
     }
+    CHECK(hdr_outputs == 1);
     resources.mesh_material->role = ShaderRole::Engine2D;
     backend.invalidate_resources();
     CHECK_FALSE(

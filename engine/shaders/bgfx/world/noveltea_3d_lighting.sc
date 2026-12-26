@@ -159,12 +159,13 @@ vec3 noveltea_3d_display_rgb(vec3 rgb)
                step(vec3_splat(0.0031308), rgb));
 }
 
-// Grades display-referred color after shading. Only Compositing enables it.
-vec4 noveltea_3d_graded(vec3 display_rgb, float alpha)
+// Grades straight color after shading, display-referred on SDR and linear on HDR outputs.
+// Only Compositing enables it.
+vec4 noveltea_3d_graded(vec3 rgb, float alpha)
 {
     if (u_colorGrade[5].x > 0.5)
-        return noveltea_color_grade(vec4(display_rgb, alpha)) * u_colorGrade[5].z;
-    return vec4(display_rgb * alpha, alpha);
+        return noveltea_color_grade(vec4(rgb, alpha)) * u_colorGrade[5].z;
+    return vec4(rgb * alpha, alpha);
 }
 
 vec4 noveltea_3d_output(vec3 rgb, float alpha)
@@ -174,7 +175,9 @@ vec4 noveltea_3d_output(vec3 rgb, float alpha)
         discard;
     if (u_alphaParams.x < 2.0)
         alpha = 1.0;
-    return noveltea_3d_graded(noveltea_3d_display_rgb(rgb), alpha);
+    return noveltea_3d_graded(noveltea_output_is_linear_hdr(u_outputPipeline)
+                                  ? max(rgb, vec3_splat(0.0)) : noveltea_3d_display_rgb(rgb),
+                              alpha);
 }
 
 #if !defined(NOVELTEA_3D_UNLIT)
@@ -205,13 +208,10 @@ SAMPLER2D(s_shadowMap2, 14);
 
 vec3 noveltea_apply_tone_mapping(vec3 linearRgb, float mode)
 {
-    vec3 c = max(linearRgb, vec3_splat(0.0));
-    if (mode == 0.0)
-        return clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14),
-                     vec3_splat(0.0), vec3_splat(1.0));
-    if (mode == 1.0)
-        return c / (vec3_splat(1.0) + c);
-    return c;
+    // An HDR output applies the curve once, to the completed image.
+    if (noveltea_output_is_linear_hdr(u_outputPipeline))
+        return max(linearRgb, vec3_splat(0.0));
+    return noveltea_stage_tone_map(linearRgb, mode);
 }
 
 highp float noveltea_shadow_depth(int index, highp vec2 uv)

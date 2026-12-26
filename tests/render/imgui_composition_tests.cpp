@@ -7043,3 +7043,227 @@ TEST_CASE("HDR Canvas groups shade once, blur, mask and deform in linear light",
     fixture.renderer.set_shader_material_project(nullptr);
     fixture.assets.clear_supplemental_leases_on_owner();
 }
+
+TEST_CASE("World HDR Stage outputs keep lit highlights until one Stage curve",
+          "[gpu][spatial][lighting][hdr]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    std::string preset;
+    SECTION("PBR") { preset = "pbr"; }
+    SECTION("toon") { preset = "toon"; }
+    CAPTURE(preset);
+
+    const auto encode = [](double value, ToneMapping curve) {
+        double c = std::max(value, 0.0);
+        if (curve == ToneMapping::Aces)
+            c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+        else if (curve == ToneMapping::Reinhard)
+            c /= 1 + c;
+        c = std::clamp(c, 0.0, 1.0);
+        return c < 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1 / 2.4) - 0.055;
+    };
+    const auto decode = [](double c) {
+        return c < 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+    };
+    constexpr double tolerance = 3.0 / 255.0;
+
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    REQUIRE(fixture.renderer.hdr_capability().supported);
+    ShaderMaterialProject materials;
+    bind_blend_pbr(fixture, materials, preset); // Alpha 0.5, blended.
+    materials.materials.front().shader_output = MaterialShaderOutput::SdrAndLinearHdr;
+
+    std::array<PreparedModelVertex, 4> vertices{};
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+        vertices[i].position = {i == 1 || i == 2 ? 1.f : 0.f, i >= 2 ? 1.f : 0.f, 0};
+        vertices[i].normal = {0, 0, 1};
+    }
+    constexpr std::array<std::uint16_t, 6> indices{0, 1, 2, 0, 2, 3};
+    struct Geometry {
+        bgfx::VertexBufferHandle vertices;
+        bgfx::IndexBufferHandle indices;
+        ~Geometry()
+        {
+            bgfx::destroy(vertices);
+            bgfx::destroy(indices);
+        }
+    } geometry{bgfx::createVertexBuffer(bgfx::copy(vertices.data(), sizeof(vertices)),
+                                        engine_3d_vertex_layout()),
+               bgfx::createIndexBuffer(bgfx::copy(indices.data(), sizeof(indices)))};
+
+    const Rect viewport{0, 0, blend_size, blend_size};
+    const auto camera =
+        camera_matrices(CameraProjection{Orthographic3D{4, 0.1f, 100}}, identity_matrix, viewport);
+    REQUIRE(camera);
+    using Emission = std::array<float, 3>;
+    const auto place = [](WorldMeshCommand command, float x, float z) {
+        command.world[12] = x;
+        command.world[14] = z;
+        return command;
+    };
+    // Unit squares, one per column, from x = -2.
+    const auto model = [&](float x, float z, Emission emission) {
+        WorldMeshCommand command{.shape = InputBox{{0, 0, 0}, {1, 1, 0}},
+                                 .color = {1, 1, 1, 1},
+                                 .surface_source = std::nullopt};
+        command.model = ModelDrawBuffers{geometry.vertices.idx,
+                                         geometry.indices.idx,
+                                         ModelAlphaMode::Opaque,
+                                         .5f,
+                                         true,
+                                         {0, 0, 1, 1},
+                                         0};
+        command.model->pbr = ModelPbrDraw{.factors = {0, 1, 0, 1}, .emissive = emission};
+        return place(std::move(command), x, z);
+    };
+    const auto primitive = [&](float x, float z, Emission emission) {
+        WorldMeshCommand command{.shape = Rect{0, 0, 1, 1},
+                                 .color = {1, 1, 1, 1},
+                                 .transparent = true,
+                                 .surface_source = std::nullopt};
+        command.primitive_mesh = true;
+        auto& binding = command.material_binding.emplace();
+        binding.material = noveltea::MaterialId("blend-pbr");
+        binding.material_uniform_overrides.push_back(
+            {"u_emissiveFactor", std::array<float, 4>{emission[0], emission[1], emission[2], 1}});
+        return place(std::move(command), x, z);
+    };
+    constexpr Emission bright{4, 1, .25f}, green{0, 2, 0};
+    WorldMeshBatch emissive{*camera, {}};
+    emissive.commands = {
+        primitive(-2, -3, bright),
+        model(-1, -3, green),
+        model(-1, -5, bright), // Nearer Model occludes a later one.
+        primitive(0, -3, green),
+        model(0, -5, bright), // Blends over a later opaque Model.
+        place({.shape = Rect{0, 0, 1, 1}, .color = {.5f, .5f, .5f, 1}}, 1, -3),
+    };
+    WorldMeshBatch lit{*camera, {}};
+    lit.commands = {primitive(-2, -3, {}), model(-1, -3, {})};
+
+    const auto hdr_surface = fixture.renderer.allocate_stage_surface(viewport, true);
+    const auto sdr_surface = fixture.renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(hdr_surface);
+    REQUIRE(sdr_surface);
+    // One frame draws the same commands for an HDR output and an SDR sibling.
+    const auto passes_for = [&](WorldMeshBatch batch, ToneMapping curve) {
+        batch.tone_mapping = curve;
+        StageSurfaceEffect effect;
+        effect.requested_pipeline = ColorPipeline::Hdr;
+        effect.tone_mapping = curve;
+        effect.scratch_format = RenderSurfaceFormat::Rgba16f;
+        return std::vector<StageSurfacePass>{{hdr_surface.value(), viewport, batch, effect},
+                                             {sdr_surface.value(), viewport, batch}};
+    };
+    const auto render = [&](const WorldMeshBatch& batch, ToneMapping curve, bool hdr) {
+        const auto passes = passes_for(batch, curve);
+        REQUIRE(fixture.renderer.validate_stage_surface_passes(passes));
+        begin_blend_frame(fixture);
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+        QuadBatch composite;
+        composite.draw({.rect = viewport,
+                        .surface_source = (hdr ? hdr_surface : sdr_surface).value()->surface});
+        fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        read_blend_pixels(fixture);
+        std::array<Rgba, 4> columns;
+        for (int column = 0; column < 4; ++column)
+            columns[column] = canvas_pixel(fixture, 16 + 32 * column, 48);
+        return columns;
+    };
+    const auto check = [&](const Rgba& actual, const Rgba& expected) {
+        for (std::size_t channel = 0; channel < 4; ++channel) {
+            CAPTURE(channel, actual[channel], expected[channel]);
+            CHECK(std::abs(actual[channel] - expected[channel]) <= tolerance);
+        }
+    };
+
+    for (const auto curve : {ToneMapping::None, ToneMapping::Reinhard, ToneMapping::Aces}) {
+        CAPTURE(static_cast<int>(curve));
+        const auto shade = [&](double r, double g, double b, double alpha) {
+            return Rgba{alpha * encode(r, curve), alpha * encode(g, curve),
+                        alpha * encode(b, curve), alpha};
+        };
+        const auto hdr = render(emissive, curve, true);
+        check(hdr[0], shade(4, 1, .25, .5));
+        check(hdr[1], shade(0, 2, 0, 1));
+        check(hdr[2], shade(2, 1.5, .125, 1)); // Mixed in linear light, then mapped once.
+        check(hdr[3], shade(decode(.5), decode(.5), decode(.5), 1));
+
+        // SDR maps each draw before blending, and leaves unlit artwork alone.
+        const auto sdr = render(emissive, curve, false);
+        auto direct = shade(4, 1, .25, .5);
+        if (curve == ToneMapping::None) // The target clamps only after premultiplication.
+            direct[0] = .5 * (1.055 * std::pow(4, 1 / 2.4) - .055);
+        check(sdr[0], direct);
+        check(sdr[1], shade(0, 2, 0, 1));
+        check(sdr[2], {.5 * encode(4, curve), .5 * (encode(1, curve) + encode(2, curve)),
+                       .5 * encode(.25, curve), 1});
+        check(sdr[3], {.5, .5, .5, 1});
+
+        // Reflected light sixteen times brighter reaches the curve sixteen times brighter.
+        lit.lighting.sky = lit.lighting.ground = {.25f, .25f, .25f};
+        const auto dim = render(lit, ToneMapping::None, true);
+        lit.lighting.sky = lit.lighting.ground = {4, 4, 4};
+        const auto lamp = render(lit, curve, true);
+        for (std::size_t column = 0; column < 2; ++column) {
+            const double alpha = column ? 1 : .5;
+            const double radiance = 16 * decode(dim[column][0] / alpha);
+            CAPTURE(column, radiance);
+            CHECK(radiance > 1);
+            check(lamp[column], shade(radiance, radiance, radiance, alpha));
+        }
+    }
+
+    // World MSAA replaces only the SDR sibling's scratch: HDR scratch stays single-sampled.
+    // Consecutive frames, because an idle frame retires scratch.
+    {
+        struct Msaa {
+            ~Msaa() { SDL_unsetenv_unsafe("NOVELTEA_WORLD_MSAA_SAMPLES"); }
+        } restore;
+        const auto passes = passes_for(emissive, ToneMapping::Aces);
+        constexpr std::array<std::uint32_t, 3> expected{2, 0, 1};
+        for (std::size_t frame = 0; frame < expected.size(); ++frame) {
+            CAPTURE(frame);
+            if (frame == 2)
+                SDL_setenv_unsafe("NOVELTEA_WORLD_MSAA_SAMPLES", "4", 1);
+            begin_blend_frame(fixture);
+            const auto before = fixture.renderer.spatial_render_counters();
+            REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+            const auto& after = fixture.renderer.spatial_render_counters();
+            CHECK(after.color_target_allocations - before.color_target_allocations ==
+                  expected[frame]);
+            CHECK(after.depth_target_allocations - before.depth_target_allocations ==
+                  expected[frame]);
+            fixture.renderer.end_frame();
+        }
+        check(render(emissive, ToneMapping::Aces, true)[1],
+              {0, encode(2, ToneMapping::Aces), 0, 1});
+    }
+
+    // Without the capability the HDR output matches its SDR sibling, emission included.
+    const auto control = render(emissive, ToneMapping::Aces, false);
+    fixture.renderer.set_force_hdr_unsupported_for_test("Forced RGBA16F capability absence");
+    const auto fallback = render(emissive, ToneMapping::Aces, true);
+    for (std::size_t column = 0; column < 4; ++column)
+        check(fallback[column], control[column]);
+    const auto pipelines = fixture.renderer.stage_output_color_pipeline_diagnostics();
+    REQUIRE(pipelines.size() == 2);
+    CHECK(pipelines[0].requested == "hdr");
+    CHECK(pipelines[0].effective == "sdr");
+
+    // An SDR-only fragment is refused with and without the capability.
+    materials.materials.front().shader_output = MaterialShaderOutput::Sdr;
+    const auto incompatible = passes_for(emissive, ToneMapping::Aces);
+    for (const bool supported : {false, true}) {
+        if (supported)
+            fixture.renderer.set_force_hdr_unsupported_for_test(std::nullopt);
+        const auto refused = fixture.renderer.validate_stage_surface_passes(incompatible);
+        REQUIRE_FALSE(refused);
+        CHECK(refused.error().front().code == "stage.hdr_incompatible_material");
+    }
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
+}

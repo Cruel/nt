@@ -15,7 +15,12 @@ void main()
     vec4 base = texture2D(s_baseColor, uv) * v_color0 * u_baseColorFactor;
     if (u_alphaParams.z > 0.5)
     {
-        gl_FragColor = noveltea_3d_graded(base.rgb, base.a) *
+        // Straight sRGB artwork. HDR decodes the texel and the tint, like the 2D quads.
+        vec3 rgb = base.rgb;
+        if (noveltea_output_is_linear_hdr(u_outputPipeline))
+            rgb = noveltea_srgb_to_linear(texture2D(s_baseColor, uv).rgb) *
+                noveltea_srgb_to_linear(v_color0.rgb) * u_baseColorFactor.rgb;
+        gl_FragColor = noveltea_3d_graded(rgb, base.a) *
         noveltea_visual_mask(v_texcoord0, v_worldPos);
         return;
     }

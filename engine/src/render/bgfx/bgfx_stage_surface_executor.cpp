@@ -239,6 +239,14 @@ StageSurfaceExecutor::validate_hdr_materials(std::span<const StageSurfacePass> p
                                              .message = hdr_incompatible_material.message}});
             }
         }
+        if (const auto* world = std::get_if<WorldMeshBatch>(&pass.content)) {
+            for (const auto& command : world->commands) {
+                if (command.material_binding &&
+                    !m_geometry.accepts_hdr_output(command.material_binding->material))
+                    return Result::failure({{.code = hdr_incompatible_material.code,
+                                             .message = hdr_incompatible_material.message}});
+            }
+        }
         if (pass.effect->blur && pass.effect->blur->shade &&
             pass.effect->blur->shade->material.valid() &&
             !m_geometry.accepts_hdr_output(pass.effect->blur->shade->material))
@@ -1165,6 +1173,8 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         bgfx::setViewFrameBuffer(view, bgfx::FrameBufferHandle{scratch.value().framebuffer});
         bgfx::setViewMode(view, bgfx::ViewMode::Sequential);
         bgfx::setViewRect(view, 0, 0, extent.width, extent.height);
+        const auto output =
+            effective_hdr ? MaterialOutputPipeline::LinearHdr : MaterialOutputPipeline::Sdr;
         if (const auto* world = std::get_if<WorldMeshBatch>(&pass.content)) {
             bgfx::setViewClear(view, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x00000000, 1.0f);
             m_render_host->pass(view).set_camera(world->camera);
@@ -1218,14 +1228,14 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
                                         .message = "World mesh submission failed"}});
             };
             for (auto it = ordered.begin(); it != transparent; ++it)
-                if (!m_geometry.submit_world_mesh(view, *it->command, *world, false))
+                if (!m_geometry.submit_world_mesh(view, *it->command, *world, false, output))
                     return failed();
             for (auto it = ordered.begin(); it != ordered.end(); ++it) {
                 if (it >= transparent &&
-                    !m_geometry.submit_world_mesh(view, *it->command, *world, false))
+                    !m_geometry.submit_world_mesh(view, *it->command, *world, false, output))
                     return failed();
                 if (it->pipeline.outline &&
-                    !m_geometry.submit_world_mesh(view, *it->command, *world, true))
+                    !m_geometry.submit_world_mesh(view, *it->command, *world, true, output))
                     return failed();
             }
             continue;
@@ -1252,10 +1262,9 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             }
             continue;
         }
-        const bool complete = m_geometry.submit_batch(
-            std::get<QuadBatch>(pass.content), view, 1, clip, true,
-            StageTextRasterTarget{pass.viewport, extent},
-            effective_hdr ? MaterialOutputPipeline::LinearHdr : MaterialOutputPipeline::Sdr);
+        const bool complete =
+            m_geometry.submit_batch(std::get<QuadBatch>(pass.content), view, 1, clip, true,
+                                    StageTextRasterTarget{pass.viewport, extent}, output);
         if (!complete)
             return retain_or_fail({{.code = "stage.canvas_submission_failed",
                                     .message = "Canvas surface quad submission failed"}});

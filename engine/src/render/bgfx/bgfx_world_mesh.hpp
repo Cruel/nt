@@ -1,5 +1,6 @@
 #pragma once
 
+#include "bgfx_material_binder.hpp"
 #include "noveltea/render/stage_surface_pass.hpp"
 #include <bgfx/bgfx.h>
 
@@ -20,6 +21,7 @@ morph_model_vertices(const core::PreparedModelPrimitive&,
 bool submit_indexed_world_mesh(RenderHost&, bgfx::ViewId, const WorldMeshCommand&,
                                std::uint16_t mesh_program, std::uint16_t surface_program,
                                std::uint16_t white_texture, std::uint16_t sampler,
+                               MaterialOutputPipeline output,
                                std::optional<std::uint64_t> pipeline_state = std::nullopt,
                                bool material_prebound = false);
 // The World vertex format is the larger stride used by the Stage admission estimate.

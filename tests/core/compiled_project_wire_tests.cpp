@@ -1327,6 +1327,54 @@ TEST_CASE("Compiled Stage tone mapping is sparse and space-specific", "[spatial]
     }
 }
 
+TEST_CASE("World HDR outputs reject reachable SDR-only Materials", "[spatial][lighting][hdr]")
+{
+    using jsoncons::json;
+    auto document = fixture("minimal");
+    auto& interfaces = document["resources"]["materialInterfaces"];
+    interfaces = json(jsoncons::json_array_arg);
+    for (const char* mode : {"sdr", "sdr-and-linear-hdr"})
+        interfaces.push_back(
+            json(jsoncons::json_object_arg, {{"id", mode},
+                                             {"role", "engine-3d"},
+                                             {"shaderOutput", mode},
+                                             {"parameters", json(jsoncons::json_array_arg)}}));
+    document["stages"] = noveltea::core::json_access::parse(R"([
+      {"id":"world","space":"world-3d","nodes":[
+        {"id":"cam","camera":{"projection":"perspective-3d"}},
+        {"id":"box","mesh":{"primitive":"box","materialApplication":
+          {"material":{"kind":"material","id":"sdr"},"parameters":[],"textures":[]}}}
+      ],"outputs":[
+        {"camera":{"compositionInstances":[],"terminal":["cam"]},"target":{"kind":"viewport"}},
+        {"camera":{"compositionInstances":[],"terminal":["cam"]},"target":{"kind":"surface","surface":"feed"}}
+      ]}
+    ])")
+                             .value();
+    document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
+      "start":[{"slotId":"world","stage":{"kind":"stage","id":"world"}}]
+    })")
+                                      .value();
+    REQUIRE(decode_compiled_project(document));
+    auto& stage = document["stages"][0];
+    for (const std::size_t output : {0u, 1u}) {
+        CAPTURE(output);
+        stage["outputs"][output]["colorPipeline"] = "hdr";
+        const auto refused = decode_compiled_project(document);
+        REQUIRE_FALSE(refused);
+        CHECK(has_code(refused.error(), "spatial.hdr_incompatible_material"));
+        stage["outputs"][output].erase("colorPipeline");
+    }
+    // A feed never shows the Node it excludes.
+    stage["outputs"][1]["colorPipeline"] = "hdr";
+    stage["outputs"][1]["target"]["exclude"] =
+        noveltea::core::json_access::parse(R"([{"compositionInstances":[],"terminal":["box"]}])")
+            .value();
+    CHECK(decode_compiled_project(document));
+    stage["outputs"][0]["colorPipeline"] = "hdr";
+    stage["nodes"][1]["mesh"]["materialApplication"]["material"]["id"] = "sdr-and-linear-hdr";
+    CHECK(decode_compiled_project(document));
+}
+
 TEST_CASE("Compiled World3D lighting validates kind bounds and expanded space",
           "[spatial][lighting]")
 {

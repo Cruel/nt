@@ -109,7 +109,7 @@ public:
                                 RenderSurface target, float progress);
     void submit_fullscreen_color(const QuadCommand&, std::uint16_t view);
     bool submit_world_mesh(std::uint16_t view, const WorldMeshCommand&, const WorldMeshBatch&,
-                           bool outline);
+                           bool outline, MaterialOutputPipeline output);
     // Automatic grading runs only inside an engine fragment.
     [[nodiscard]] static bool supports_visual_mask() noexcept;
     [[nodiscard]] static bool supports_deformation_weights(const bgfx::Caps& caps) noexcept;

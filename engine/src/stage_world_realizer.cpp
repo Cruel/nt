@@ -299,10 +299,19 @@ core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realize
         realized.surface_id = target->surface;
         realized.surface = surface.value();
     }
+    const bool hdr = output.color_pipeline == core::ColorPipeline::Hdr;
+    std::optional<StageSurfaceEffect> effect;
+    if (realized.surface || hdr)
+        effect.emplace();
+    if (hdr) {
+        effect->requested_pipeline = core::ColorPipeline::Hdr;
+        effect->tone_mapping = geometry.tone_mapping;
+        effect->scratch_format = RenderSurfaceFormat::Rgba16f;
+    }
     StageSurfacePass pass{
         std::move(surface).value(), geometry.viewport,
         WorldMeshBatch{geometry.matrices, {}, geometry.lighting, geometry.tone_mapping},
-        realized.surface ? std::optional{StageSurfaceEffect{}} : std::nullopt};
+        std::move(effect)};
     realized.world.emplace(output, std::move(geometry), std::move(pass));
     return Result::success();
 }

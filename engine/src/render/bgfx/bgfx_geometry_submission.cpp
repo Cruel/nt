@@ -510,12 +510,13 @@ bool GeometrySubmission::submit_batch(const QuadBatch& batch, std::uint16_t view
 }
 
 bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCommand& command,
-                                           const WorldMeshBatch& batch, bool outline)
+                                           const WorldMeshBatch& batch, bool outline,
+                                           MaterialOutputPipeline output)
 {
     if (command.visual_mask && command.visual_mask->surface) {
         auto resolved = command;
         return resolve_visual_mask(resolved.visual_mask, view) &&
-               submit_world_mesh(view, resolved, batch, outline);
+               submit_world_mesh(view, resolved, batch, outline, output);
     }
     if (reject_world_draw(command))
         return false;
@@ -562,6 +563,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                 const auto bound = m_render_host->pass(view).bind_material(
                     *m_shader_materials, binding.material,
                     {.role = ShaderRole::Engine3D,
+                     .output_pipeline = output,
                      .occurrence_uniform_overrides = binding.material_uniform_overrides,
                      .occurrence_texture_overrides = binding.material_texture_overrides,
                      .prepared = &prepared,
@@ -606,6 +608,9 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
             if (!command.material_binding &&
                 !m_render_host->bind_model_skin(&part, {m_white_texture}))
                 return false;
+            // Material bindings already set it, and bgfx allows one write per draw.
+            if (!command.material_binding)
+                set_output_pipeline(output);
             if (outline)
                 program = {m_mtoon_outline_program};
             if (!bgfx::isValid(program))
@@ -637,11 +642,13 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
         if (!bind_material_quad(*command.hotspot_overlay, view, program, nullptr))
             return false;
         return submit_indexed_world_mesh(*m_render_host, view, command, program,
-                                         m_world_surface_program, m_white_texture, m_sampler);
+                                         m_world_surface_program, m_white_texture, m_sampler,
+                                         output);
     }
     if (command.text) {
         auto paint = *command.text;
         paint.opacity *= command.color.a;
+        paint.linear_hdr = output == MaterialOutputPipeline::LinearHdr;
         auto prepared = m_prepare_text ? m_prepare_text(paint, false, std::nullopt) : std::nullopt;
         if (!prepared)
             return false;
@@ -661,6 +668,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
             const auto bound = m_render_host->pass(view).bind_material(
                 *m_shader_materials, binding.material,
                 {.role = ShaderRole::Engine3D,
+                 .output_pipeline = output,
                  .occurrence_uniform_overrides = binding.material_uniform_overrides,
                  .occurrence_texture_overrides = binding.material_texture_overrides,
                  .prepared = &prepared,
@@ -679,12 +687,14 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                 return true;
             prepared.bind();
             if (state & BGFX_STATE_BLEND_MASK)
-                state = (state & ~BGFX_STATE_BLEND_MASK) | stage_blend_state(command.blend_mode);
+                state = (state & ~BGFX_STATE_BLEND_MASK) |
+                        stage_blend_state(command.blend_mode, output);
             if (pipeline.transparent_with_z_write)
                 state |= BGFX_STATE_WRITE_Z;
             if (outline) {
                 // The hull belongs to the drawable, so it combines the same way.
-                state = (state & ~BGFX_STATE_BLEND_MASK) | stage_blend_state(command.blend_mode);
+                state = (state & ~BGFX_STATE_BLEND_MASK) |
+                        stage_blend_state(command.blend_mode, output);
                 state &= ~cull;
                 state |= core::model_transform_mirrored(command.world) ? BGFX_STATE_CULL_CW
                                                                        : BGFX_STATE_CULL_CCW;
@@ -706,7 +716,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
             }
             if (!submit_indexed_world_mesh(*m_render_host, view, command, program,
                                            m_world_surface_program, m_white_texture, m_sampler,
-                                           state, true))
+                                           output, state, true))
                 return false;
             if (outline)
                 m_render_host->record_mtoon_outline();
@@ -722,14 +732,16 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
         if (command.deformation ? !set_world_deformation(command, false)
                                 : !m_render_host->bind_model_skin(nullptr, {m_white_texture}))
             return false;
+        set_output_pipeline(output);
         const auto program = command.deformation
                                  ? deformed_system_program("deformed_engine_3d", "engine_3d_unlit")
                                  : m_engine_3d_unlit_program;
         return submit_indexed_world_mesh(*m_render_host, view, command, program,
                                          m_world_surface_program, m_white_texture, m_sampler,
-                                         std::nullopt, true);
+                                         output, std::nullopt, true);
     }
     const auto submit = [&](const WorldMeshCommand& draw) {
+        set_output_pipeline(output);
         if (draw.deformation && !set_world_deformation(draw, draw.surface_source.has_value()))
             return false;
         if (!draw.color_matrix && !draw.visual_mask)
@@ -739,7 +751,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                                  : m_world_mesh_program,
                 draw.deformation ? deformed_system_program("deformed_world_mesh", "world_surface")
                                  : m_world_surface_program,
-                m_white_texture, m_sampler);
+                m_white_texture, m_sampler, output);
         set_color_grade(draw.color_matrix, !command.transparent, draw.surface_source.has_value());
         bgfx::setTexture(1, bgfx::UniformHandle{m_video_alpha_sampler},
                          bgfx::TextureHandle{m_white_texture});
@@ -754,7 +766,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                     ? deformed_system_program("deformed_masked_world_mesh", "masked_world_mesh")
                     : deformed_system_program("deformed_world_mesh", "graded_world_mesh");
         return submit_indexed_world_mesh(*m_render_host, view, draw, program, program,
-                                         m_white_texture, m_sampler);
+                                         m_white_texture, m_sampler, output);
     };
     if (command.surface_source && !command.transparent) {
         // A surface image can have transparent pixels. An opaque mesh stays solid by drawing
@@ -1149,7 +1161,8 @@ bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMes
     auto caster = command;
     caster.surface_source.reset();
     return submit_indexed_world_mesh(*m_render_host, view, caster, program, program,
-                                     m_white_texture, m_sampler, state, true);
+                                     m_white_texture, m_sampler, MaterialOutputPipeline::Sdr, state,
+                                     true);
 }
 
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
@@ -1219,7 +1232,8 @@ bool GeometrySubmission::submit_editor_outline_geometry(std::uint16_t view,
                 "/editor_outline_mask.fs.bin");
     }
     return submit_indexed_world_mesh(*m_render_host, view, command, program, program,
-                                     m_white_texture, m_sampler, state);
+                                     m_white_texture, m_sampler, MaterialOutputPipeline::Sdr,
+                                     state);
 }
 
 bool GeometrySubmission::submit_editor_outline_depth(std::uint16_t view,
