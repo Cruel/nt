@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_COMPILED_PROJECT_CODEC_HPP
+#define NOVELTEA_CORE_COMPILED_PROJECT_CODEC_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
@@ -39,3 +41,5 @@ decode_compiled_typography(const jsoncons::basic_json<char>& document,
                            std::string source_path = {});
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_COMPILED_PROJECT_CODEC_HPP

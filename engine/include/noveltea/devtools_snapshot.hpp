@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_DEVTOOLS_SNAPSHOT_HPP
+#define NOVELTEA_DEVTOOLS_SNAPSHOT_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/spatial_stage.hpp"
@@ -133,3 +135,5 @@ struct DevtoolsSnapshot {
 };
 
 } // namespace noveltea::devtools
+
+#endif // NOVELTEA_DEVTOOLS_SNAPSHOT_HPP

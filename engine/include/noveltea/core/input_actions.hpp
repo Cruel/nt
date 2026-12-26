@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_INPUT_ACTIONS_HPP
+#define NOVELTEA_CORE_INPUT_ACTIONS_HPP
 
 #include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/core/diagnostic.hpp"
@@ -65,3 +67,5 @@ using ProjectInputActions = std::map<std::string, InputBindingOverride>;
 build_input_action_catalog(const ProjectInputActions& declarations);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_INPUT_ACTIONS_HPP

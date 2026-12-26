@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_AUDIO_AUDIO_TYPES_HPP
+#define NOVELTEA_AUDIO_AUDIO_TYPES_HPP
 
 #include "noveltea/core/audio_loop_range.hpp"
 
@@ -123,3 +125,5 @@ struct AudioTrackDesc {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_AUDIO_AUDIO_TYPES_HPP

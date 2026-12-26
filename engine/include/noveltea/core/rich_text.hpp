@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RICH_TEXT_HPP
+#define NOVELTEA_CORE_RICH_TEXT_HPP
 
 #include <array>
 #include <cstdint>
@@ -154,3 +156,5 @@ void append_rich_text_icon_assets(std::set<AssetId>& assets, std::string_view te
 make_rich_text_timeline(const RichTextDocument& document, std::size_t max_plain_chars);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RICH_TEXT_HPP

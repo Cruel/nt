@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_SCRIPT_STAGE_CONTROLLER_CONTEXT_HPP
+#define NOVELTEA_SCRIPT_STAGE_CONTROLLER_CONTEXT_HPP
 
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_controller_resources.hpp"
@@ -319,3 +321,5 @@ private:
 void merge_controller_samples(ControllerSamples& target, const ControllerSamples& source);
 
 } // namespace noveltea::script
+
+#endif // NOVELTEA_SCRIPT_STAGE_CONTROLLER_CONTEXT_HPP

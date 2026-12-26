@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_FLOW_PREDICTION_HPP
+#define NOVELTEA_RUNTIME_FLOW_PREDICTION_HPP
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/diagnostic.hpp"
@@ -219,3 +221,5 @@ private:
 };
 
 } // namespace noveltea::runtime
+
+#endif // NOVELTEA_RUNTIME_FLOW_PREDICTION_HPP

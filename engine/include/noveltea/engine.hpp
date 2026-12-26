@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ENGINE_HPP
+#define NOVELTEA_ENGINE_HPP
 
 #include "noveltea/assets/asset_residency.hpp"
 #include "noveltea/surface.hpp"
@@ -62,3 +64,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_ENGINE_HPP

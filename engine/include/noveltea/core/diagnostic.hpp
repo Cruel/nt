@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_DIAGNOSTIC_HPP
+#define NOVELTEA_CORE_DIAGNOSTIC_HPP
 #include <cstdint>
 #include <iterator>
 #include <memory>
@@ -53,3 +55,5 @@ inline void append_diagnostics(Diagnostics& destination, Diagnostics source)
     return false;
 }
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_DIAGNOSTIC_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ASSETS_STRUCTURED_PREFETCH_HPP
+#define NOVELTEA_ASSETS_STRUCTURED_PREFETCH_HPP
 
 #include "noveltea/assets/asset_request.hpp"
 #include "noveltea/assets/asset_manager.hpp"
@@ -230,3 +232,5 @@ private:
 };
 
 } // namespace noveltea::assets
+
+#endif // NOVELTEA_ASSETS_STRUCTURED_PREFETCH_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_SPRITE_RESOURCES_HPP
+#define NOVELTEA_RENDER_SPRITE_RESOURCES_HPP
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/active_text_playback.hpp"
@@ -225,3 +227,5 @@ public:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_SPRITE_RESOURCES_HPP

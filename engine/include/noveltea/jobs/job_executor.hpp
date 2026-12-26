@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_JOBS_JOB_EXECUTOR_HPP
+#define NOVELTEA_JOBS_JOB_EXECUTOR_HPP
 
 #include "noveltea/core/result.hpp"
 #include "noveltea/jobs/job_types.hpp"
@@ -45,3 +47,5 @@ public:
 };
 
 } // namespace noveltea::jobs
+
+#endif // NOVELTEA_JOBS_JOB_EXECUTOR_HPP

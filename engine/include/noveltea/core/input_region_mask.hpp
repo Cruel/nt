@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_INPUT_REGION_MASK_HPP
+#define NOVELTEA_CORE_INPUT_REGION_MASK_HPP
 
 #include "noveltea/core/domain_ids.hpp"
 
@@ -37,3 +39,5 @@ struct InputRegionMaskDependency {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_INPUT_REGION_MASK_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_VRM_CONSTRAINTS_HPP
+#define NOVELTEA_VRM_CONSTRAINTS_HPP
 
 #include "noveltea/core/prepared_model.hpp"
 
@@ -21,3 +23,5 @@ evaluate_constraints(const core::PreparedModel& model,
     const core::Mat4& model_to_world = core::identity_matrix);
 
 } // namespace noveltea::vrm
+
+#endif // NOVELTEA_VRM_CONSTRAINTS_HPP

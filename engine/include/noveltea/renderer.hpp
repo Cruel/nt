@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDERER_HPP
+#define NOVELTEA_RENDERER_HPP
 
 #include "noveltea/platform.hpp"
 #include "noveltea/render_diagnostics.hpp"
@@ -353,3 +355,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDERER_HPP

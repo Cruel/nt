@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_COMPILED_TYPES_HPP
+#define NOVELTEA_CORE_COMPILED_TYPES_HPP
 
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/core/gameplay_references.hpp"
@@ -262,3 +264,5 @@ struct CharacterBlinkTiming {
     bool operator==(const CharacterBlinkTiming&) const = default;
 };
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_COMPILED_TYPES_HPP

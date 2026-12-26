@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_WORLD_PRESENTATION_HPP
+#define NOVELTEA_WORLD_PRESENTATION_HPP
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/active_text_layout.hpp"
@@ -213,3 +215,5 @@ struct WorldHotspotDebugObservation {
 [[nodiscard]] std::string world_hotspot_identity(const core::compiled::HotspotRef& ref);
 
 } // namespace noveltea
+
+#endif // NOVELTEA_WORLD_PRESENTATION_HPP

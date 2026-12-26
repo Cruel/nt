@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_JOBS_OWNER_THREAD_HPP
+#define NOVELTEA_JOBS_OWNER_THREAD_HPP
 
 #include <cassert>
 #include <thread>
@@ -24,3 +26,5 @@ private:
 };
 
 } // namespace noveltea::jobs
+
+#endif // NOVELTEA_JOBS_OWNER_THREAD_HPP

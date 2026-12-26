@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_EDITOR_PLAYBACK_EXPECTATIONS_HPP
+#define NOVELTEA_CORE_EDITOR_PLAYBACK_EXPECTATIONS_HPP
 
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/runtime/runtime_contracts.hpp"
@@ -21,3 +23,5 @@ evaluate_profile_playback_expectation(const TypedPlaybackExpectation&, const Com
     const std::vector<runtime::RuntimeEvent>& events, const Diagnostics& diagnostics);
 
 } // namespace noveltea::core::editor
+
+#endif // NOVELTEA_CORE_EDITOR_PLAYBACK_EXPECTATIONS_HPP

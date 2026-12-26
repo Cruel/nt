@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_WAIT_HPP
+#define NOVELTEA_CORE_WAIT_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
@@ -96,3 +98,5 @@ using ChildFlowInstructionWait = std::variant<ImmediateWait, ChildFlowCompletion
 using ScriptInstructionWait = std::variant<ImmediateWait, ScriptCompletionWait>;
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_WAIT_HPP

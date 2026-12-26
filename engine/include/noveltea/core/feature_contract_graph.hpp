@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_FEATURE_CONTRACT_GRAPH_HPP
+#define NOVELTEA_CORE_FEATURE_CONTRACT_GRAPH_HPP
 
 #include "noveltea/core/spatial_stage.hpp"
 
@@ -156,3 +158,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_FEATURE_CONTRACT_GRAPH_HPP

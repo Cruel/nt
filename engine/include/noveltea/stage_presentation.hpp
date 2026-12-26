@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_STAGE_PRESENTATION_HPP
+#define NOVELTEA_STAGE_PRESENTATION_HPP
 
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/character_automatic_motion.hpp"
@@ -565,3 +567,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_STAGE_PRESENTATION_HPP

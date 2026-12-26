@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RUNTIME_LOCALE_HPP
+#define NOVELTEA_CORE_RUNTIME_LOCALE_HPP
 
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/feature_view.hpp"
@@ -23,3 +25,5 @@ inline RuntimeLocaleOptionView runtime_locale_option(const compiled::LocaleDefin
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RUNTIME_LOCALE_HPP

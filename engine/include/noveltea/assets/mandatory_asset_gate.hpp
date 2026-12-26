@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ASSETS_MANDATORY_ASSET_GATE_HPP
+#define NOVELTEA_ASSETS_MANDATORY_ASSET_GATE_HPP
 
 #include "noveltea/assets/structured_prefetch.hpp"
 #include "noveltea/core/loading_progress.hpp"
@@ -300,3 +302,5 @@ private:
 };
 
 } // namespace noveltea::assets
+
+#endif // NOVELTEA_ASSETS_MANDATORY_ASSET_GATE_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_TEXT_FONT_HPP
+#define NOVELTEA_TEXT_FONT_HPP
 
 #include <cstdint>
 #include <filesystem>
@@ -68,3 +70,5 @@ struct ResolvedFont {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_TEXT_FONT_HPP

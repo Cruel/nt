@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_SHADER_HPP
+#define NOVELTEA_RENDER_SHADER_HPP
 
 #include "noveltea/math/geometry.hpp"
 
@@ -198,3 +200,5 @@ struct ShaderDefinition {
 [[nodiscard]] std::string_view to_string(ShaderSamplerSemantic semantic) noexcept;
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_SHADER_HPP

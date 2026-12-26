@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_DIAGNOSTICS_HPP
+#define NOVELTEA_RENDER_DIAGNOSTICS_HPP
 
 #include <initializer_list>
 #include <string>
@@ -55,3 +57,5 @@ struct VideoOccurrenceDiagnostics {
 }
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_DIAGNOSTICS_HPP

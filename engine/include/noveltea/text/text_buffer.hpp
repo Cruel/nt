@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_TEXT_TEXT_BUFFER_HPP
+#define NOVELTEA_TEXT_TEXT_BUFFER_HPP
 
 #include "noveltea/text/font.hpp"
 #include "noveltea/text/text_lab.hpp"
@@ -23,3 +25,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_TEXT_TEXT_BUFFER_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_STAGE_TRANSITION_HPP
+#define NOVELTEA_STAGE_TRANSITION_HPP
 
 #include "noveltea/stage_presentation.hpp"
 #include "noveltea/world_transition.hpp"
@@ -199,3 +201,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_STAGE_TRANSITION_HPP

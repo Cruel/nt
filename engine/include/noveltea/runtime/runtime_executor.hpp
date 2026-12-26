@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_RUNTIME_EXECUTOR_HPP
+#define NOVELTEA_RUNTIME_RUNTIME_EXECUTOR_HPP
 
 #include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/core/feature_view.hpp"
@@ -536,3 +538,5 @@ private:
 };
 
 } // namespace noveltea::runtime
+
+#endif // NOVELTEA_RUNTIME_RUNTIME_EXECUTOR_HPP

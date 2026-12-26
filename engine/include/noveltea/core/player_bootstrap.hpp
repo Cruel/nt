@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PLAYER_BOOTSTRAP_HPP
+#define NOVELTEA_CORE_PLAYER_BOOTSTRAP_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -117,3 +119,5 @@ materialize_packaged_player(const std::filesystem::path& bootstrap_root,
 [[nodiscard]] const char* player_bootstrap_error_name(PlayerBootstrapError error) noexcept;
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PLAYER_BOOTSTRAP_HPP

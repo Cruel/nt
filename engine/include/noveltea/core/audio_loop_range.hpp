@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_AUDIO_LOOP_RANGE_HPP
+#define NOVELTEA_CORE_AUDIO_LOOP_RANGE_HPP
 
 #include <cstdint>
 #include <optional>
@@ -38,3 +40,5 @@ resolve_audio_loop_range(std::optional<AudioLoopRange> physical_default,
 }
 
 } // namespace noveltea::core::compiled
+
+#endif // NOVELTEA_CORE_AUDIO_LOOP_RANGE_HPP

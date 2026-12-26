@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_STAGE_PARAMETER_HPP
+#define NOVELTEA_CORE_STAGE_PARAMETER_HPP
 
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 
@@ -36,3 +38,5 @@ stage_parameter_descriptor(std::string_view path,
 void merge_stage_parameters(StageParameterOverride& target, const StageParameterOverride& patch);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_STAGE_PARAMETER_HPP

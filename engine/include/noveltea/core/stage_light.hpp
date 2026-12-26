@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_STAGE_LIGHT_HPP
+#define NOVELTEA_CORE_STAGE_LIGHT_HPP
 
 #include "noveltea/math/geometry.hpp"
 
@@ -64,3 +66,5 @@ apply_light_override(const Light& light, const LightOverride& patch, LightOverri
 [[nodiscard]] std::optional<Color> parse_light_color(std::string_view text);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_STAGE_LIGHT_HPP

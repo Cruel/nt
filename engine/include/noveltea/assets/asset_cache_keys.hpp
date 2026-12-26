@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ASSETS_ASSET_CACHE_KEYS_HPP
+#define NOVELTEA_ASSETS_ASSET_CACHE_KEYS_HPP
 
 #include "noveltea/assets/asset_request.hpp"
 #include "noveltea/assets/typed_assets.hpp"
@@ -124,3 +126,5 @@ make_shader_program_cache_key(const ShaderProgramAssetRequest& request,
 }
 
 } // namespace noveltea::assets
+
+#endif // NOVELTEA_ASSETS_ASSET_CACHE_KEYS_HPP

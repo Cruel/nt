@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_SCRIPT_SOURCE_PORT_HPP
+#define NOVELTEA_RUNTIME_SCRIPT_SOURCE_PORT_HPP
 
 #include "noveltea/core/layout_contracts.hpp"
 #include "noveltea/core/result.hpp"
@@ -23,3 +25,5 @@ public:
 };
 
 } // namespace noveltea::runtime
+
+#endif // NOVELTEA_RUNTIME_SCRIPT_SOURCE_PORT_HPP

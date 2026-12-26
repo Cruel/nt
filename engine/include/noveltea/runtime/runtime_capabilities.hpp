@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_RUNTIME_CAPABILITIES_HPP
+#define NOVELTEA_RUNTIME_RUNTIME_CAPABILITIES_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/domain_ids.hpp"
@@ -838,3 +840,5 @@ private:
 };
 
 } // namespace noveltea::runtime
+
+#endif // NOVELTEA_RUNTIME_RUNTIME_CAPABILITIES_HPP

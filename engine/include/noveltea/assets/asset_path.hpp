@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ASSETS_ASSET_PATH_HPP
+#define NOVELTEA_ASSETS_ASSET_PATH_HPP
 
 #include <optional>
 #include <string>
@@ -28,3 +30,5 @@ private:
 };
 
 } // namespace noveltea::assets
+
+#endif // NOVELTEA_ASSETS_ASSET_PATH_HPP

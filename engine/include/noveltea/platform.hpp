@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_PLATFORM_HPP
+#define NOVELTEA_PLATFORM_HPP
 
 #include <cstdint>
 #include <memory>
@@ -72,3 +74,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_PLATFORM_HPP

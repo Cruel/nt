@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_STAGE_CONTROLLER_INPUT_HPP
+#define NOVELTEA_CORE_STAGE_CONTROLLER_INPUT_HPP
 
 #include "noveltea/core/domain_ids.hpp"
 
@@ -224,3 +226,5 @@ stage_controller_key_from_name(std::string_view name) noexcept
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_STAGE_CONTROLLER_INPUT_HPP

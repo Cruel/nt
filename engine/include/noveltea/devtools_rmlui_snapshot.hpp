@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_DEVTOOLS_RMLUI_SNAPSHOT_HPP
+#define NOVELTEA_DEVTOOLS_RMLUI_SNAPSHOT_HPP
 
 #include <cstdint>
 #include <optional>
@@ -56,3 +58,5 @@ struct RmlUiDebuggerCommand {
 };
 
 } // namespace noveltea::devtools
+
+#endif // NOVELTEA_DEVTOOLS_RMLUI_SNAPSHOT_HPP

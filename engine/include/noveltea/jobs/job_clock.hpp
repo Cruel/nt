@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_JOBS_JOB_CLOCK_HPP
+#define NOVELTEA_JOBS_JOB_CLOCK_HPP
 
 #include <chrono>
 
@@ -15,3 +17,5 @@ public:
 };
 
 } // namespace noveltea::jobs
+
+#endif // NOVELTEA_JOBS_JOB_CLOCK_HPP

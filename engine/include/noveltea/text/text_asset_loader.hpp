@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_TEXT_TEXT_ASSET_LOADER_HPP
+#define NOVELTEA_TEXT_TEXT_ASSET_LOADER_HPP
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/assets/asset_request_orchestrator.hpp"
@@ -79,3 +81,5 @@ private:
 };
 
 } // namespace noveltea::text
+
+#endif // NOVELTEA_TEXT_TEXT_ASSET_LOADER_HPP

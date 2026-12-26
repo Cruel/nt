@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_COMPOSITION_CONTRACT_HPP
+#define NOVELTEA_CORE_COMPOSITION_CONTRACT_HPP
 
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/composition_value.hpp"
@@ -95,3 +97,5 @@ resolve_composition_inputs(const CompositionContract& contract, const Compositio
 [[nodiscard]] std::string composition_pointer_child(std::string_view path, std::string_view key);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_COMPOSITION_CONTRACT_HPP

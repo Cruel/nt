@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_DATA_ASSET_HPP
+#define NOVELTEA_CORE_DATA_ASSET_HPP
 
 #include <string_view>
 
@@ -20,3 +22,5 @@ namespace noveltea::core {
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_DATA_ASSET_HPP

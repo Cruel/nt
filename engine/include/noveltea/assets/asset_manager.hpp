@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ASSETS_ASSET_MANAGER_HPP
+#define NOVELTEA_ASSETS_ASSET_MANAGER_HPP
 
 #include "noveltea/assets/asset_request.hpp"
 #include "noveltea/assets/asset_residency.hpp"
@@ -260,3 +262,5 @@ private:
 };
 
 } // namespace noveltea::assets
+
+#endif // NOVELTEA_ASSETS_ASSET_MANAGER_HPP

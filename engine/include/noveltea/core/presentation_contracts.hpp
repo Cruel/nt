@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PRESENTATION_CONTRACTS_HPP
+#define NOVELTEA_CORE_PRESENTATION_CONTRACTS_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/motion_policy.hpp"
@@ -238,3 +240,5 @@ struct PresentationOperationLifecycle {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PRESENTATION_CONTRACTS_HPP

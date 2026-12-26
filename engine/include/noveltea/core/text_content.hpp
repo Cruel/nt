@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_TEXT_CONTENT_HPP
+#define NOVELTEA_CORE_TEXT_CONTENT_HPP
 
 #include <compare>
 #include <cstdint>
@@ -32,3 +34,5 @@ struct TextContent {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_TEXT_CONTENT_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_TYPED_SAVE_SLOT_ID_HPP
+#define NOVELTEA_CORE_TYPED_SAVE_SLOT_ID_HPP
 
 #include <compare>
 #include <cstddef>
@@ -70,3 +72,5 @@ struct TypedSaveSlotIdHash {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_TYPED_SAVE_SLOT_ID_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_SCRIPT_SCRIPT_RUNTIME_HPP
+#define NOVELTEA_SCRIPT_SCRIPT_RUNTIME_HPP
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/result.hpp"
@@ -260,3 +262,5 @@ private:
 };
 
 } // namespace noveltea::script
+
+#endif // NOVELTEA_SCRIPT_SCRIPT_RUNTIME_HPP

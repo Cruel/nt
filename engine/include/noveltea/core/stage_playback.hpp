@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_STAGE_PLAYBACK_HPP
+#define NOVELTEA_CORE_STAGE_PLAYBACK_HPP
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -233,3 +235,5 @@ struct StageMotionPosition {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_CORE_STAGE_PLAYBACK_HPP

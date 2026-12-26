@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RUNTIME_CAPABILITY_TYPES_HPP
+#define NOVELTEA_CORE_RUNTIME_CAPABILITY_TYPES_HPP
 
 #include <cstdint>
 #include <optional>
@@ -25,3 +27,5 @@ struct ProjectDefinitionSummary {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RUNTIME_CAPABILITY_TYPES_HPP

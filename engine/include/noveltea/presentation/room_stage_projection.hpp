@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_PRESENTATION_ROOM_STAGE_PROJECTION_HPP
+#define NOVELTEA_PRESENTATION_ROOM_STAGE_PROJECTION_HPP
 
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
@@ -122,3 +124,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_PRESENTATION_ROOM_STAGE_PROJECTION_HPP

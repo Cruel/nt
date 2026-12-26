@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_SHADER_BINARY_INTEGRITY_HPP
+#define NOVELTEA_CORE_SHADER_BINARY_INTEGRITY_HPP
 
 #include <noveltea/core/json_access.hpp>
 #include <noveltea/core/player_bootstrap.hpp>
@@ -137,3 +139,5 @@ template<class Json>
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_SHADER_BINARY_INTEGRITY_HPP

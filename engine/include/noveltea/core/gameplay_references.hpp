@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_GAMEPLAY_REFERENCES_HPP
+#define NOVELTEA_CORE_GAMEPLAY_REFERENCES_HPP
 
 #include "noveltea/core/domain_ids.hpp"
 
@@ -109,3 +111,5 @@ struct CommandResultBinding {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_GAMEPLAY_REFERENCES_HPP

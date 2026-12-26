@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RUNTIME_CLOCK_HPP
+#define NOVELTEA_CORE_RUNTIME_CLOCK_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
@@ -36,3 +38,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RUNTIME_CLOCK_HPP

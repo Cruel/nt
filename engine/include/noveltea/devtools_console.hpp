@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_DEVTOOLS_CONSOLE_HPP
+#define NOVELTEA_DEVTOOLS_CONSOLE_HPP
 
 #include "noveltea/devtools_sequence.hpp"
 
@@ -76,3 +78,5 @@ private:
 [[nodiscard]] std::string_view console_severity_name(ConsoleSeverity severity) noexcept;
 
 } // namespace noveltea::devtools
+
+#endif // NOVELTEA_DEVTOOLS_CONSOLE_HPP

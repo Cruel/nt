@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_SURFACE_HPP
+#define NOVELTEA_SURFACE_HPP
 
 #include "noveltea/core/result.hpp"
 #include "noveltea/math/geometry.hpp"
@@ -229,3 +231,5 @@ resolve_context_metrics(const PresentationMetrics& presentation, float runtime_u
                                  Vec2 pivot = {0.5f, 0.5f});
 
 } // namespace noveltea
+
+#endif // NOVELTEA_SURFACE_HPP

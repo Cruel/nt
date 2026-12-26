@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_AUDIO_FILTER_PARAMETERS_HPP
+#define NOVELTEA_CORE_AUDIO_FILTER_PARAMETERS_HPP
 
 #include <cstdint>
 #include <variant>
@@ -51,3 +53,5 @@ valid_audio_filter_parameters(AudioFilterKind kind, const AudioFilterParameters&
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_AUDIO_FILTER_PARAMETERS_HPP

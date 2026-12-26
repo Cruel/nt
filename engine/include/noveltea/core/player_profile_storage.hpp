@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PLAYER_PROFILE_STORAGE_HPP
+#define NOVELTEA_CORE_PLAYER_PROFILE_STORAGE_HPP
 
 #include "noveltea/core/player_profile.hpp"
 #include "noveltea/core/typed_save_slot_store.hpp"
@@ -79,3 +81,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PLAYER_PROFILE_STORAGE_HPP

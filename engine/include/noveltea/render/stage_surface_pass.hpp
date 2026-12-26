@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_STAGE_SURFACE_PASS_HPP
+#define NOVELTEA_RENDER_STAGE_SURFACE_PASS_HPP
 
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/render/quad_batch.hpp"
@@ -204,3 +206,5 @@ struct StageSurfacePass {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_STAGE_SURFACE_PASS_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_STAGE_BLUR_HPP
+#define NOVELTEA_RENDER_STAGE_BLUR_HPP
 
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/render/stage_surface_pass.hpp"
@@ -67,3 +69,5 @@ struct StageBlurDemand {
 }
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_STAGE_BLUR_HPP

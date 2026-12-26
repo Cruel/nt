@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_STAGE_CONTROLLER_RESOURCES_HPP
+#define NOVELTEA_CORE_STAGE_CONTROLLER_RESOURCES_HPP
 
 #include "noveltea/core/feature_contract_graph.hpp"
 
@@ -120,3 +122,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_STAGE_CONTROLLER_RESOURCES_HPP

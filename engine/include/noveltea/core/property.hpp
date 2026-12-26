@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PROPERTY_HPP
+#define NOVELTEA_CORE_PROPERTY_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/domain_ids.hpp"
@@ -179,3 +181,5 @@ make_dynamic_property_override(PropertyTargetRef target, PropertyId property, Ru
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PROPERTY_HPP

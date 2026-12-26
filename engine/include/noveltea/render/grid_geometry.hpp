@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_GRID_GEOMETRY_HPP
+#define NOVELTEA_RENDER_GRID_GEOMETRY_HPP
 
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 
@@ -66,3 +68,5 @@ inline void cover_grids(std::vector<GridSize>& budget, std::span<const GridSize>
 }
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_GRID_GEOMETRY_HPP

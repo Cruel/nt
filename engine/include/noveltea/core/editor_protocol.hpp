@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_EDITOR_PROTOCOL_HPP
+#define NOVELTEA_CORE_EDITOR_PROTOCOL_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
@@ -33,3 +35,5 @@ parse_editor_protocol_document(std::string_view text,
                                const EditorRuntimeProtocolLimits& limits = {});
 
 } // namespace noveltea::core::editor
+
+#endif // NOVELTEA_CORE_EDITOR_PROTOCOL_HPP

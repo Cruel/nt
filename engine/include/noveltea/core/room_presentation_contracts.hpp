@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_ROOM_PRESENTATION_CONTRACTS_HPP
+#define NOVELTEA_CORE_ROOM_PRESENTATION_CONTRACTS_HPP
 
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/core/presentation_keys.hpp"
@@ -334,3 +336,5 @@ public:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_ROOM_PRESENTATION_CONTRACTS_HPP

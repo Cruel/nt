@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PLAYER_PROFILE_CODEC_HPP
+#define NOVELTEA_CORE_PLAYER_PROFILE_CODEC_HPP
 
 #include "noveltea/core/player_profile.hpp"
 
@@ -16,3 +18,5 @@ decode_player_profile_state_text(std::string_view, const ProfileDeclarations&,
                                  std::string source_path = {});
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PLAYER_PROFILE_CODEC_HPP

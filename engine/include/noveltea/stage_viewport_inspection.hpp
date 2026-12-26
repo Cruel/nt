@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_STAGE_VIEWPORT_INSPECTION_HPP
+#define NOVELTEA_STAGE_VIEWPORT_INSPECTION_HPP
 
 #if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
 
@@ -890,3 +892,5 @@ inline void append_inspection_world_overlays(
 } // namespace noveltea::editor_inspection
 
 #endif
+
+#endif // NOVELTEA_STAGE_VIEWPORT_INSPECTION_HPP

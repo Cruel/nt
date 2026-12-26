@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_EXECUTION_PRIMITIVES_HPP
+#define NOVELTEA_CORE_EXECUTION_PRIMITIVES_HPP
 
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/core/gameplay_references.hpp"
@@ -332,3 +334,5 @@ struct EndFlow {
 using FlowTarget = std::variant<SceneId, DialogueId, RoomId, ReturnFlow, EndFlow>;
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_EXECUTION_PRIMITIVES_HPP

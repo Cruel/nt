@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_TEXTURE_HPP
+#define NOVELTEA_RENDER_TEXTURE_HPP
 
 #include <cstdint>
 
@@ -11,3 +13,5 @@ struct TextureId {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_TEXTURE_HPP

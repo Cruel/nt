@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_GAMEPLAY_PAUSE_HPP
+#define NOVELTEA_CORE_GAMEPLAY_PAUSE_HPP
 
 #include "noveltea/core/presentation_contracts.hpp"
 
@@ -35,3 +37,5 @@ derive_effective_gameplay_pause(bool explicit_session_pause,
                                 bool platform_suspended, bool engine_suspended = false);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_GAMEPLAY_PAUSE_HPP

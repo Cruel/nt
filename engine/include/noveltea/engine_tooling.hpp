@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ENGINE_TOOLING_HPP
+#define NOVELTEA_ENGINE_TOOLING_HPP
 
 #include "noveltea/audio/audio_backend.hpp"
 #include "noveltea/core/asset_telemetry.hpp"
@@ -341,3 +343,5 @@ public:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_ENGINE_TOOLING_HPP

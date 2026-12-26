@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ASSETS_REGION_MASK_COVERAGE_HPP
+#define NOVELTEA_ASSETS_REGION_MASK_COVERAGE_HPP
 
 #include "noveltea/core/input_region_mask.hpp"
 #include "noveltea/assets/raster_coverage_index.hpp"
@@ -153,3 +155,5 @@ decode_region_highlight_bytes(std::span<const std::uint8_t> rgba8, std::uint16_t
 }
 
 } // namespace noveltea::assets
+
+#endif // NOVELTEA_ASSETS_REGION_MASK_COVERAGE_HPP

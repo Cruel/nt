@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PREPARED_MODEL_PATHS_HPP
+#define NOVELTEA_CORE_PREPARED_MODEL_PATHS_HPP
 
 #include <cstdint>
 #include <string>
@@ -28,3 +30,5 @@ namespace noveltea::core {
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PREPARED_MODEL_PATHS_HPP

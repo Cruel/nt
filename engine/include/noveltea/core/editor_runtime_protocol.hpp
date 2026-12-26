@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_EDITOR_RUNTIME_PROTOCOL_HPP
+#define NOVELTEA_CORE_EDITOR_RUNTIME_PROTOCOL_HPP
 
 #include "noveltea/core/editor_protocol.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
@@ -368,3 +370,5 @@ encode_editor_debug_snapshot_text(const runtime::RuntimePublication& publication
                                   const Diagnostics& diagnostics, bool preview_running);
 
 } // namespace noveltea::core::editor
+
+#endif // NOVELTEA_CORE_EDITOR_RUNTIME_PROTOCOL_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_RESOURCES_HPP
+#define NOVELTEA_RENDER_RESOURCES_HPP
 
 #include <cstdint>
 
@@ -47,3 +49,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_RESOURCES_HPP

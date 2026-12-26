@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_RENDER_HOST_TYPES_HPP
+#define NOVELTEA_RENDER_RENDER_HOST_TYPES_HPP
 
 #include "noveltea/platform.hpp"
 #include "noveltea/surface.hpp"
@@ -76,3 +78,5 @@ struct RendererScreenshotCapture {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_RENDER_HOST_TYPES_HPP

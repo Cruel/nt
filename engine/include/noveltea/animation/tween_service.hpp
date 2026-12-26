@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ANIMATION_TWEEN_SERVICE_HPP
+#define NOVELTEA_ANIMATION_TWEEN_SERVICE_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
@@ -95,3 +97,5 @@ private:
 };
 
 } // namespace noveltea::animation
+
+#endif // NOVELTEA_ANIMATION_TWEEN_SERVICE_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_SPATIAL_STAGE_HPP
+#define NOVELTEA_CORE_SPATIAL_STAGE_HPP
 
 #include "noveltea/core/composition_contract.hpp"
 #include "noveltea/core/feature_state.hpp"
@@ -1992,3 +1994,5 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
     const StageTransformSamples& motion_additive, const StageTransformSamples& disposable);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_SPATIAL_STAGE_HPP

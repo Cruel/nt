@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_PLATFORM_WINDOW_EVENT_HPP
+#define NOVELTEA_PLATFORM_WINDOW_EVENT_HPP
 
 namespace noveltea {
 
@@ -9,3 +11,5 @@ struct WindowEvent {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_PLATFORM_WINDOW_EVENT_HPP

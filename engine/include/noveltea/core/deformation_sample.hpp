@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_DEFORMATION_SAMPLE_HPP
+#define NOVELTEA_CORE_DEFORMATION_SAMPLE_HPP
 
 #include <array>
 #include <cstdint>
@@ -45,3 +47,5 @@ struct CurveSample {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_DEFORMATION_SAMPLE_HPP

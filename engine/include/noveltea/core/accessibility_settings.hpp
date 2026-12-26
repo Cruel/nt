@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_ACCESSIBILITY_SETTINGS_HPP
+#define NOVELTEA_CORE_ACCESSIBILITY_SETTINGS_HPP
 
 namespace noveltea::core::compiled {
 
@@ -14,3 +16,5 @@ struct AccessibilitySettings {
 };
 
 } // namespace noveltea::core::compiled
+
+#endif // NOVELTEA_CORE_ACCESSIBILITY_SETTINGS_HPP

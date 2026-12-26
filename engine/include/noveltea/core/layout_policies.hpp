@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_LAYOUT_POLICIES_HPP
+#define NOVELTEA_CORE_LAYOUT_POLICIES_HPP
 
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
@@ -39,3 +41,5 @@ namespace noveltea::core {
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_LAYOUT_POLICIES_HPP

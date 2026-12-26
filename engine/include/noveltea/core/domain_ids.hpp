@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_DOMAIN_IDS_HPP
+#define NOVELTEA_CORE_DOMAIN_IDS_HPP
 
 #include "noveltea/core/strong_id.hpp"
 
@@ -132,3 +134,5 @@ enum class PropertyOwnerKind : std::uint8_t {
 using PropertyOwnerRef = std::variant<RoomId, CharacterId, InteractableInstanceId, RoomFeatureRef,
                                       InteractableFeatureRef>;
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_DOMAIN_IDS_HPP

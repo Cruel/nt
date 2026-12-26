@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_SPATIAL_MATH_HPP
+#define NOVELTEA_CORE_SPATIAL_MATH_HPP
 
 #include "noveltea/math/geometry.hpp"
 
@@ -151,3 +153,5 @@ intersect_rectangle(const SpatialRay& ray, const Mat4& world, Rect bounds);
 intersect_box(const SpatialRay& ray, const Mat4& world, Vec3 minimum, Vec3 maximum);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_SPATIAL_MATH_HPP

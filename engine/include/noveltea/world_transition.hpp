@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_WORLD_TRANSITION_HPP
+#define NOVELTEA_WORLD_TRANSITION_HPP
 
 #include "noveltea/animation/tween_service.hpp"
 #include "noveltea/core/motion_track.hpp"
@@ -104,3 +106,5 @@ public:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_WORLD_TRANSITION_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_TYPOGRAPHY_HPP
+#define NOVELTEA_CORE_TYPOGRAPHY_HPP
 
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/diagnostic.hpp"
@@ -107,3 +109,5 @@ resolve_typography(const Typography& typography, const Localization& localizatio
                                                              bool bold, bool italic);
 
 } // namespace noveltea::core::compiled
+
+#endif // NOVELTEA_CORE_TYPOGRAPHY_HPP

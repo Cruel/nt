@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ASSETS_ASSET_REQUEST_HPP
+#define NOVELTEA_ASSETS_ASSET_REQUEST_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 
@@ -371,3 +373,5 @@ private:
 static_assert(!std::is_copy_constructible_v<PrefetchTicket>);
 
 } // namespace noveltea::assets
+
+#endif // NOVELTEA_ASSETS_ASSET_REQUEST_HPP

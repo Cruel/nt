@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_PRESENTATION_PRESENTATION_OPERATION_REQUESTS_HPP
+#define NOVELTEA_PRESENTATION_PRESENTATION_OPERATION_REQUESTS_HPP
 
 #include "noveltea/core/presentation_operation_contracts.hpp"
 #include "noveltea/core/result.hpp"
@@ -23,3 +25,5 @@ build_transition_group_target(const PresentationTargetDraft& source,
                               const std::vector<TransitionGroupTargetMutation>& mutations);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_PRESENTATION_PRESENTATION_OPERATION_REQUESTS_HPP

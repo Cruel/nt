@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_SAVE_STATE_HPP
+#define NOVELTEA_CORE_SAVE_STATE_HPP
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/feature_state.hpp"
@@ -522,3 +524,5 @@ struct SaveState {
                                                              const SessionState& session);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_SAVE_STATE_HPP

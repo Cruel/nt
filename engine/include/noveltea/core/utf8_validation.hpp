@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_UTF8_VALIDATION_HPP
+#define NOVELTEA_CORE_UTF8_VALIDATION_HPP
 
 #include <cstdint>
 #include <string_view>
@@ -47,3 +49,5 @@ namespace noveltea::core {
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_UTF8_VALIDATION_HPP

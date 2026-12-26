@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PACKAGE_EXPORT_HPP
+#define NOVELTEA_CORE_PACKAGE_EXPORT_HPP
 
 #include <cstddef>
 #include <cstdint>
@@ -103,3 +105,5 @@ public:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PACKAGE_EXPORT_HPP

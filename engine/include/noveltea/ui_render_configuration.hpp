@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_UI_RENDER_CONFIGURATION_HPP
+#define NOVELTEA_UI_RENDER_CONFIGURATION_HPP
 
 #include <cstdint>
 
@@ -33,3 +35,5 @@ struct UiRenderConfiguration {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_UI_RENDER_CONFIGURATION_HPP

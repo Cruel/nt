@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_REACTIVE_DRIVER_HPP
+#define NOVELTEA_CORE_REACTIVE_DRIVER_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/motion_policy.hpp"
@@ -116,3 +118,5 @@ step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterState& state,
                      std::uint64_t seed, bool static_scrub = false, SpeechSignalSample speech = {});
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_REACTIVE_DRIVER_HPP

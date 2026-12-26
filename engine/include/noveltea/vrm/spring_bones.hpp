@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_VRM_SPRING_BONES_HPP
+#define NOVELTEA_VRM_SPRING_BONES_HPP
 
 #include "noveltea/core/prepared_model.hpp"
 
@@ -43,3 +45,5 @@ private:
 };
 
 } // namespace noveltea::vrm
+
+#endif // NOVELTEA_VRM_SPRING_BONES_HPP

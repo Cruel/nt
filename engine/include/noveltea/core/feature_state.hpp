@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_FEATURE_STATE_HPP
+#define NOVELTEA_CORE_FEATURE_STATE_HPP
 
 #include "noveltea/core/message_realization.hpp"
 
@@ -544,3 +546,5 @@ struct DialogueChoiceState {
 using ActiveChoiceState = std::variant<SceneChoiceState, DialogueChoiceState>;
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_FEATURE_STATE_HPP

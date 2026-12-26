@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_MODEL_IK_HPP
+#define NOVELTEA_CORE_MODEL_IK_HPP
 
 #include "noveltea/core/spatial_math.hpp"
 
@@ -49,3 +51,5 @@ struct ModelIkEvaluator {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_MODEL_IK_HPP

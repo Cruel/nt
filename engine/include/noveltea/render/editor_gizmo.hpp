@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_EDITOR_GIZMO_HPP
+#define NOVELTEA_RENDER_EDITOR_GIZMO_HPP
 
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/render/render_surface.hpp"
@@ -67,3 +69,5 @@ struct EditorGizmoDraw {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_EDITOR_GIZMO_HPP

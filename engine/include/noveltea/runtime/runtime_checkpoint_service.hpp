@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_RUNTIME_CHECKPOINT_SERVICE_HPP
+#define NOVELTEA_RUNTIME_RUNTIME_CHECKPOINT_SERVICE_HPP
 
 #include "noveltea/core/checkpoint_contracts.hpp"
 #include "noveltea/core/flow.hpp"
@@ -234,3 +236,5 @@ private:
 };
 
 } // namespace noveltea::runtime
+
+#endif // NOVELTEA_RUNTIME_RUNTIME_CHECKPOINT_SERVICE_HPP

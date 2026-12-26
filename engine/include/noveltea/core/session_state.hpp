@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_SESSION_STATE_HPP
+#define NOVELTEA_CORE_SESSION_STATE_HPP
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/feature_state.hpp"
@@ -712,3 +714,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_SESSION_STATE_HPP

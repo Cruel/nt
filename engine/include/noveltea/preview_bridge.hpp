@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_PREVIEW_BRIDGE_HPP
+#define NOVELTEA_PREVIEW_BRIDGE_HPP
 
 #include <cstdint>
 
@@ -24,3 +26,5 @@ void emit_focused_document_applied(const char* request_id, std::uint64_t host_ge
                                    const char* disposition, const char* diagnostics_json);
 
 } // namespace noveltea::preview_bridge
+
+#endif // NOVELTEA_PREVIEW_BRIDGE_HPP

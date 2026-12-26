@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_AUDIO_AUDIO_BACKEND_HPP
+#define NOVELTEA_AUDIO_AUDIO_BACKEND_HPP
 
 #include "noveltea/assets/typed_assets.hpp"
 #include "noveltea/audio/audio_filter.hpp"
@@ -161,3 +163,5 @@ struct MiniaudioBackendConfig {
 make_miniaudio_backend(MiniaudioBackendConfig config = {});
 
 } // namespace noveltea
+
+#endif // NOVELTEA_AUDIO_AUDIO_BACKEND_HPP

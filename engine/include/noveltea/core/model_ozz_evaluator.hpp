@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_MODEL_OZZ_EVALUATOR_HPP
+#define NOVELTEA_CORE_MODEL_OZZ_EVALUATOR_HPP
 
 #include "noveltea/core/model_playback.hpp"
 
@@ -25,3 +27,5 @@ sample_model_clip(std::span<const std::byte> bytes, std::uint32_t node_count, fl
 [[nodiscard]] ModelClipEvaluator default_model_clip_evaluator();
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_MODEL_OZZ_EVALUATOR_HPP

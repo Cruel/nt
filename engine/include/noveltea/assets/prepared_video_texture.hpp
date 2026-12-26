@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ASSETS_PREPARED_VIDEO_TEXTURE_HPP
+#define NOVELTEA_ASSETS_PREPARED_VIDEO_TEXTURE_HPP
 
 #include "noveltea/assets/typed_assets.hpp"
 #include "noveltea/core/compiled_package.hpp"
@@ -11,3 +13,5 @@ namespace noveltea::assets {
 prepared_video_texture_request(const core::ResolvedPreparedVideoMotion& motion, std::size_t index);
 
 } // namespace noveltea::assets
+
+#endif // NOVELTEA_ASSETS_PREPARED_VIDEO_TEXTURE_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_PRESENTATION_RUNTIME_SYSTEM_LAYOUTS_HPP
+#define NOVELTEA_PRESENTATION_RUNTIME_SYSTEM_LAYOUTS_HPP
 
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/result.hpp"
@@ -122,3 +124,5 @@ private:
 };
 
 } // namespace noveltea::presentation
+
+#endif // NOVELTEA_PRESENTATION_RUNTIME_SYSTEM_LAYOUTS_HPP

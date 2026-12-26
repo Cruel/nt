@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_LOADING_PROGRESS_HPP
+#define NOVELTEA_CORE_LOADING_PROGRESS_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 
@@ -88,3 +90,5 @@ struct LoadingProgress {
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_LOADING_PROGRESS_HPP

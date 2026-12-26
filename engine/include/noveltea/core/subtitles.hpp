@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_SUBTITLES_HPP
+#define NOVELTEA_CORE_SUBTITLES_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
@@ -66,3 +68,5 @@ parse_subtitle_track(std::string_view raw_bytes, SubtitleFormat format,
                                                          std::uint64_t time_ms);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_SUBTITLES_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_CINEMATIC_PLAYBACK_HPP
+#define NOVELTEA_CORE_CINEMATIC_PLAYBACK_HPP
 
 #include "noveltea/core/stage_playback.hpp"
 
@@ -236,3 +238,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_CINEMATIC_PLAYBACK_HPP

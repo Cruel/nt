@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_FLOW_HANDLES_HPP
+#define NOVELTEA_CORE_FLOW_HANDLES_HPP
 
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/core/wait.hpp"
@@ -86,3 +88,5 @@ enum class ExecutionState : std::uint8_t {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_FLOW_HANDLES_HPP

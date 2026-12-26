@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_STAGE_TEXT_RESOURCES_HPP
+#define NOVELTEA_RENDER_STAGE_TEXT_RESOURCES_HPP
 
 #include <noveltea/assets/asset_request.hpp>
 #include <noveltea/assets/typed_assets.hpp>
@@ -27,3 +29,5 @@ struct StageTextMaterialResources {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_STAGE_TEXT_RESOURCES_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_PLATFORM_INPUT_EVENT_HPP
+#define NOVELTEA_PLATFORM_INPUT_EVENT_HPP
 
 #include <cstdint>
 
@@ -13,3 +15,5 @@ struct InputEvent {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_PLATFORM_INPUT_EVENT_HPP

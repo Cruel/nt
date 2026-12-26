@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_TYPED_SAVE_SLOT_STORE_HPP
+#define NOVELTEA_CORE_TYPED_SAVE_SLOT_STORE_HPP
 
 #include "noveltea/core/checkpoint_contracts.hpp"
 #include "noveltea/core/result.hpp"
@@ -77,3 +79,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_TYPED_SAVE_SLOT_STORE_HPP

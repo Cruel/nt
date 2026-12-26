@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_AUDIO_AUDIO_SYSTEM_HPP
+#define NOVELTEA_AUDIO_AUDIO_SYSTEM_HPP
 
 #include "noveltea/assets/asset_request.hpp"
 #include "noveltea/audio/audio_backend.hpp"
@@ -107,3 +109,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_AUDIO_AUDIO_SYSTEM_HPP

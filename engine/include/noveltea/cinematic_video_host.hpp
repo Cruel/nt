@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CINEMATIC_VIDEO_HOST_HPP
+#define NOVELTEA_CINEMATIC_VIDEO_HOST_HPP
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/audio/audio_system.hpp"
@@ -176,3 +178,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_CINEMATIC_VIDEO_HOST_HPP

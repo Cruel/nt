@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_BOUNDARY_RUNNING_GAME_LOADER_HPP
+#define NOVELTEA_BOUNDARY_RUNNING_GAME_LOADER_HPP
 
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/core/compiled_package.hpp"
@@ -45,3 +47,5 @@ load_running_game(RunningGameLoadInput input, ScriptRuntimePort& scripts,
                   RuntimeProfileContext profile = {});
 
 } // namespace noveltea::runtime
+
+#endif // NOVELTEA_BOUNDARY_RUNNING_GAME_LOADER_HPP

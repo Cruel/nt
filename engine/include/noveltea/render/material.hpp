@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_MATERIAL_HPP
+#define NOVELTEA_RENDER_MATERIAL_HPP
 
 #include "noveltea/render/shader.hpp"
 
@@ -193,3 +195,5 @@ resolve_active_text_material_occurrences(const ShaderMaterialProject& project,
 [[nodiscard]] std::string_view to_string(PostprocessScope scope) noexcept;
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_MATERIAL_HPP

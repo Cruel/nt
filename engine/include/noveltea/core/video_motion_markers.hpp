@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_VIDEO_MOTION_MARKERS_HPP
+#define NOVELTEA_CORE_VIDEO_MOTION_MARKERS_HPP
 
 #include "noveltea/core/motion_policy.hpp"
 
@@ -29,3 +31,5 @@ bool valid_selection(const CompiledProject& project, const SpriteAnimationMotion
                      const MotionPlaybackPolicy& policy);
 
 } // namespace noveltea::core::compiled
+
+#endif // NOVELTEA_CORE_VIDEO_MOTION_MARKERS_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_AUDIO_ADAPTER_HPP
+#define NOVELTEA_RUNTIME_AUDIO_ADAPTER_HPP
 
 #include "noveltea/audio/audio_system.hpp"
 #include "noveltea/assets/asset_manager.hpp"
@@ -270,3 +272,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RUNTIME_AUDIO_ADAPTER_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_PRESENTATION_RUNTIME_PRESENTATION_HPP
+#define NOVELTEA_PRESENTATION_RUNTIME_PRESENTATION_HPP
 
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
@@ -261,3 +263,5 @@ public:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_PRESENTATION_RUNTIME_PRESENTATION_HPP

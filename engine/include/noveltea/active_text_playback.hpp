@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ACTIVE_TEXT_PLAYBACK_HPP
+#define NOVELTEA_ACTIVE_TEXT_PLAYBACK_HPP
 
 #include <cstdint>
 #include <string>
@@ -109,3 +111,5 @@ struct ActiveTextPreviewPlayback {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_ACTIVE_TEXT_PLAYBACK_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_STAGE_INPUT_HPP
+#define NOVELTEA_STAGE_INPUT_HPP
 
 #include "noveltea/stage_presentation.hpp"
 #include "noveltea/world_presentation.hpp"
@@ -67,3 +69,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_STAGE_INPUT_HPP

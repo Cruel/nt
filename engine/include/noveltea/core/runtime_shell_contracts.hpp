@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RUNTIME_SHELL_CONTRACTS_HPP
+#define NOVELTEA_CORE_RUNTIME_SHELL_CONTRACTS_HPP
 
 #include "noveltea/core/checkpoint_contracts.hpp"
 #include "noveltea/core/feature_view.hpp"
@@ -225,3 +227,5 @@ struct RuntimeShellCommand {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RUNTIME_SHELL_CONTRACTS_HPP

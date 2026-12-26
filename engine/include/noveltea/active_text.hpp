@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ACTIVE_TEXT_HPP
+#define NOVELTEA_ACTIVE_TEXT_HPP
 
 #include <noveltea/core/rich_text.hpp>
 #include <noveltea/math/geometry.hpp>
@@ -38,3 +40,5 @@ struct ActiveTextFrame {
                                                       const ActiveTextOptions& options = {});
 
 } // namespace noveltea
+
+#endif // NOVELTEA_ACTIVE_TEXT_HPP

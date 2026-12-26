@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_RUNTIME_QUERY_PROVIDER_HPP
+#define NOVELTEA_RUNTIME_RUNTIME_QUERY_PROVIDER_HPP
 
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/diagnostic.hpp"
@@ -62,3 +64,5 @@ public:
 };
 
 } // namespace noveltea::runtime
+
+#endif // NOVELTEA_RUNTIME_RUNTIME_QUERY_PROVIDER_HPP

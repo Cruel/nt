@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PRESENTATION_OPERATION_CONTRACTS_HPP
+#define NOVELTEA_CORE_PRESENTATION_OPERATION_CONTRACTS_HPP
 
 #include "noveltea/core/cinematic_playback.hpp"
 #include "noveltea/core/diagnostic.hpp"
@@ -564,3 +566,5 @@ using TransitionGroupTargetMutation =
 [[nodiscard]] TransitionGroupLayoutMutation layout_mutation(DesiredMountedLayout replacement);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PRESENTATION_OPERATION_CONTRACTS_HPP

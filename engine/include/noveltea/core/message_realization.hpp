@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_MESSAGE_REALIZATION_HPP
+#define NOVELTEA_CORE_MESSAGE_REALIZATION_HPP
 
 #include "noveltea/core/compiled_project.hpp"
 
@@ -69,3 +71,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_MESSAGE_REALIZATION_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_RENDER_SURFACE_HPP
+#define NOVELTEA_RENDER_RENDER_SURFACE_HPP
 
 #include <cstdint>
 #include <memory>
@@ -30,3 +32,5 @@ struct RetainedRenderSurface {
 using RenderSurfaceLease = std::shared_ptr<const RetainedRenderSurface>;
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_RENDER_SURFACE_HPP

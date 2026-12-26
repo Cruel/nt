@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_DEVTOOLS_TRACE_HPP
+#define NOVELTEA_DEVTOOLS_TRACE_HPP
 
 #include "noveltea/devtools_sequence.hpp"
 #include "noveltea/core/spatial_stage.hpp"
@@ -142,3 +144,5 @@ private:
 [[nodiscard]] const char* trace_record_kind_name(TraceRecordKind kind) noexcept;
 
 } // namespace noveltea::devtools
+
+#endif // NOVELTEA_DEVTOOLS_TRACE_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_MOTION_TRACK_HPP
+#define NOVELTEA_CORE_MOTION_TRACK_HPP
 
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/composition_contract.hpp"
@@ -291,3 +293,5 @@ collect_motion_marker_crossings(const MotionTrack& track, std::int64_t previous_
                                 std::int64_t current_ms, bool include_start);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_MOTION_TRACK_HPP

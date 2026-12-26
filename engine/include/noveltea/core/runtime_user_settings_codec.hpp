@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RUNTIME_USER_SETTINGS_CODEC_HPP
+#define NOVELTEA_CORE_RUNTIME_USER_SETTINGS_CODEC_HPP
 
 #include "noveltea/core/runtime_user_settings_text_codec.hpp"
 
@@ -17,3 +19,5 @@ decode_runtime_user_settings(const jsoncons::json& document,
                              std::string source_path = {});
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RUNTIME_USER_SETTINGS_CODEC_HPP

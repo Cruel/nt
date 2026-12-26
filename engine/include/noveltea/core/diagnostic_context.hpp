@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_DIAGNOSTIC_CONTEXT_HPP
+#define NOVELTEA_CORE_DIAGNOSTIC_CONTEXT_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/domain_ids.hpp"
@@ -141,3 +143,5 @@ using NestedOwnerPath =
                  DialogueSegmentPath, DialogueEdgePath, RoomPlacementPath, RoomExitPath>;
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_DIAGNOSTIC_CONTEXT_HPP

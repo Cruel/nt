@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_JSON_ACCESS_HPP
+#define NOVELTEA_CORE_JSON_ACCESS_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
@@ -801,3 +803,5 @@ require_member(const Json& object, std::string_view key, std::string code, std::
 }
 
 } // namespace noveltea::core::json_access
+
+#endif // NOVELTEA_CORE_JSON_ACCESS_HPP

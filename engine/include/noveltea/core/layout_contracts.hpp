@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_LAYOUT_CONTRACTS_HPP
+#define NOVELTEA_CORE_LAYOUT_CONTRACTS_HPP
 
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/core/property.hpp"
@@ -160,3 +162,5 @@ struct LayoutSignalFieldValue {
                                                  const RuntimeValue& value) noexcept;
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_LAYOUT_CONTRACTS_HPP

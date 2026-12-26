@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_MOTION_LOOP_HPP
+#define NOVELTEA_CORE_MOTION_LOOP_HPP
 
 namespace noveltea::core {
 
@@ -14,3 +16,5 @@ enum class ModelClock {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_MOTION_LOOP_HPP

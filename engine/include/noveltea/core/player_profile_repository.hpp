@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PLAYER_PROFILE_REPOSITORY_HPP
+#define NOVELTEA_CORE_PLAYER_PROFILE_REPOSITORY_HPP
 
 #include "noveltea/core/player_profile_storage.hpp"
 #include "noveltea/core/runtime_user_settings.hpp"
@@ -119,3 +121,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PLAYER_PROFILE_REPOSITORY_HPP

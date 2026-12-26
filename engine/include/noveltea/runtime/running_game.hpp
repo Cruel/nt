@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_RUNNING_GAME_HPP
+#define NOVELTEA_RUNTIME_RUNNING_GAME_HPP
 
 #include "noveltea/core/compiled_package.hpp"
 #include "noveltea/core/typed_save_slot_store.hpp"
@@ -126,3 +128,5 @@ private:
 };
 
 } // namespace noveltea::runtime
+
+#endif // NOVELTEA_RUNTIME_RUNNING_GAME_HPP

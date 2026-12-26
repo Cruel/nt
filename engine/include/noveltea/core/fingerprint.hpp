@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_FINGERPRINT_HPP
+#define NOVELTEA_CORE_FINGERPRINT_HPP
 
 #include <cstddef>
 #include <span>
@@ -67,3 +69,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_FINGERPRINT_HPP

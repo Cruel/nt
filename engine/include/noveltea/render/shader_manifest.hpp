@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_SHADER_MANIFEST_HPP
+#define NOVELTEA_RENDER_SHADER_MANIFEST_HPP
 
 #include "noveltea/render/material.hpp"
 
@@ -80,3 +82,5 @@ shader_program_binary_cache_key(const ShaderProgramResolution& resolution);
 [[nodiscard]] std::string_view to_string(ShaderProgramDiagnosticCode code) noexcept;
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_SHADER_MANIFEST_HPP

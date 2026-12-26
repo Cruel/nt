@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ASSETS_RASTER_COVERAGE_INDEX_HPP
+#define NOVELTEA_ASSETS_RASTER_COVERAGE_INDEX_HPP
 
 #include <algorithm>
 #include <array>
@@ -150,3 +152,5 @@ private:
     std::vector<Level> m_levels;
 };
 } // namespace noveltea::assets
+
+#endif // NOVELTEA_ASSETS_RASTER_COVERAGE_INDEX_HPP

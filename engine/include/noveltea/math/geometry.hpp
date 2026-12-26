@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_MATH_GEOMETRY_HPP
+#define NOVELTEA_MATH_GEOMETRY_HPP
 
 #include <array>
 #include <cmath>
@@ -102,3 +104,5 @@ struct Viewport {
 }
 
 } // namespace noveltea
+
+#endif // NOVELTEA_MATH_GEOMETRY_HPP

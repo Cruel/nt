@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_PRESENTATION_RUNTIME_PRESENTATION_MODEL_HPP
+#define NOVELTEA_PRESENTATION_RUNTIME_PRESENTATION_MODEL_HPP
 
 #include "noveltea/runtime/runtime_ports.hpp"
 
@@ -39,3 +41,5 @@ public:
 };
 
 } // namespace noveltea::presentation
+
+#endif // NOVELTEA_PRESENTATION_RUNTIME_PRESENTATION_MODEL_HPP

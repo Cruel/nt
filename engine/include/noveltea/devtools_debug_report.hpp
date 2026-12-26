@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_DEVTOOLS_DEBUG_REPORT_HPP
+#define NOVELTEA_DEVTOOLS_DEBUG_REPORT_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/devtools_console.hpp"
@@ -36,3 +38,5 @@ struct DevtoolsDebugReport {
 };
 
 } // namespace noveltea::devtools
+
+#endif // NOVELTEA_DEVTOOLS_DEBUG_REPORT_HPP

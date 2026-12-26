@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_FEATURE_VIEW_HPP
+#define NOVELTEA_CORE_FEATURE_VIEW_HPP
 
 #include "noveltea/core/gameplay_pause.hpp"
 
@@ -284,3 +286,5 @@ using FeatureView =
     std::variant<SceneView, DialogueView, RoomView, InteractionView, InventoryView, MapView>;
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_FEATURE_VIEW_HPP

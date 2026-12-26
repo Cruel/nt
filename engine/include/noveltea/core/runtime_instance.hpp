@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RUNTIME_INSTANCE_HPP
+#define NOVELTEA_CORE_RUNTIME_INSTANCE_HPP
 
 #include "noveltea/core/compiled_project.hpp"
 
@@ -106,3 +108,5 @@ using RuntimeInteractableConfiguration =
     const compiled::InteractableInstanceDeclaration& declaration);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RUNTIME_INSTANCE_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_JOBS_JOB_TYPES_HPP
+#define NOVELTEA_JOBS_JOB_TYPES_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 
@@ -94,3 +96,5 @@ struct JobExecutorSnapshot {
 };
 
 } // namespace noveltea::jobs
+
+#endif // NOVELTEA_JOBS_JOB_TYPES_HPP

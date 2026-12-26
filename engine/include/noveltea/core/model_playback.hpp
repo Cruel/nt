@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_MODEL_PLAYBACK_HPP
+#define NOVELTEA_CORE_MODEL_PLAYBACK_HPP
 #include "noveltea/core/model_humanoid_intent.hpp"
 #include "noveltea/core/motion_loop.hpp"
 #include "noveltea/core/spatial_math.hpp"
@@ -305,3 +307,5 @@ private:
 };
 using ModelPlaybackState = std::map<StageNodeKey, ModelPlayback>;
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_MODEL_PLAYBACK_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_TEXT_TEXT_STYLE_HPP
+#define NOVELTEA_TEXT_TEXT_STYLE_HPP
 
 #include "noveltea/math/geometry.hpp"
 
@@ -25,3 +27,5 @@ struct TextStyle {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_TEXT_TEXT_STYLE_HPP

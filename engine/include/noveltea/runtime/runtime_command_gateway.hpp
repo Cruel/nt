@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_RUNTIME_COMMAND_GATEWAY_HPP
+#define NOVELTEA_RUNTIME_RUNTIME_COMMAND_GATEWAY_HPP
 
 #include "noveltea/runtime/runtime_query_provider.hpp"
 
@@ -598,3 +600,5 @@ private:
 };
 
 } // namespace noveltea::runtime
+
+#endif // NOVELTEA_RUNTIME_RUNTIME_COMMAND_GATEWAY_HPP

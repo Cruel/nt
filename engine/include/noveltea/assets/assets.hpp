@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ASSETS_ASSETS_HPP
+#define NOVELTEA_ASSETS_ASSETS_HPP
 
 #include <cstdint>
 #include <filesystem>
@@ -29,3 +31,5 @@ void log_info(const char* area, const char* message);
 void log_error(const char* area, const char* message);
 
 } // namespace noveltea
+
+#endif // NOVELTEA_ASSETS_ASSETS_HPP

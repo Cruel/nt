@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PREPARED_MODEL_CODEC_HPP
+#define NOVELTEA_CORE_PREPARED_MODEL_CODEC_HPP
 
 #include "noveltea/core/prepared_model.hpp"
 #include "noveltea/core/result.hpp"
@@ -63,3 +65,5 @@ decode_prepared_model(std::span<const std::byte> bytes);
                                                  std::size_t pending_trs_clips);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PREPARED_MODEL_CODEC_HPP

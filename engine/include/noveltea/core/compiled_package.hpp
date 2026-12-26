@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_COMPILED_PACKAGE_HPP
+#define NOVELTEA_CORE_COMPILED_PACKAGE_HPP
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/result.hpp"
@@ -443,3 +445,5 @@ private:
     PreparedMediaCatalog prepared_media = {}, AssembleCompiledPackageOptions options = {});
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_COMPILED_PACKAGE_HPP

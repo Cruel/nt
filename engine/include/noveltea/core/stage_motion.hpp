@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_STAGE_MOTION_HPP
+#define NOVELTEA_CORE_STAGE_MOTION_HPP
 
 #include "noveltea/core/presentation_operation_contracts.hpp"
 #include "noveltea/core/spatial_stage.hpp"
@@ -101,3 +103,5 @@ mounted_motion_visual(const StageSnapshot& stages, const MotionOperationTarget& 
                                                                const MotionOperationTarget& target);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_STAGE_MOTION_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_SHADER_COMPILER_HPP
+#define NOVELTEA_RENDER_SHADER_COMPILER_HPP
 
 #include "noveltea/render/material.hpp"
 
@@ -172,3 +174,5 @@ public:
 [[nodiscard]] std::string_view to_string(ShaderCompileDiagnosticCode code) noexcept;
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_SHADER_COMPILER_HPP

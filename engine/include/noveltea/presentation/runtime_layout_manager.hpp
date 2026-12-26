@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_PRESENTATION_RUNTIME_LAYOUT_MANAGER_HPP
+#define NOVELTEA_PRESENTATION_RUNTIME_LAYOUT_MANAGER_HPP
 
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/feature_state.hpp"
@@ -225,3 +227,5 @@ private:
 };
 
 } // namespace noveltea::presentation
+
+#endif // NOVELTEA_PRESENTATION_RUNTIME_LAYOUT_MANAGER_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_TEXT_TEXT_LAB_HPP
+#define NOVELTEA_TEXT_TEXT_LAB_HPP
 
 #include "noveltea/math/geometry.hpp"
 #include "noveltea/text/font.hpp"
@@ -31,3 +33,5 @@ struct TextRun {
 }
 
 } // namespace noveltea
+
+#endif // NOVELTEA_TEXT_TEXT_LAB_HPP

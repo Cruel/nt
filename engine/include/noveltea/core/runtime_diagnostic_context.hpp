@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RUNTIME_DIAGNOSTIC_CONTEXT_HPP
+#define NOVELTEA_CORE_RUNTIME_DIAGNOSTIC_CONTEXT_HPP
 
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/core/flow.hpp"
@@ -77,3 +79,5 @@ struct RuntimeDiagnosticContext {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RUNTIME_DIAGNOSTIC_CONTEXT_HPP

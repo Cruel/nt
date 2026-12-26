@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PRESENTATION_KEYS_HPP
+#define NOVELTEA_CORE_PRESENTATION_KEYS_HPP
 
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/core/flow_handles.hpp"
@@ -122,3 +124,5 @@ using ResolvedRoomInteractableOccurrenceId =
     std::variant<RoomInteractableEntryId, DynamicRoomInteractableOccurrenceId>;
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PRESENTATION_KEYS_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PROPERTY_RESOLVER_HPP
+#define NOVELTEA_CORE_PROPERTY_RESOLVER_HPP
 
 #include "noveltea/core/property.hpp"
 #include "noveltea/core/result.hpp"
@@ -51,3 +53,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PROPERTY_RESOLVER_HPP

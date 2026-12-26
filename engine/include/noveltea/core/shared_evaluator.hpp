@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_SHARED_EVALUATOR_HPP
+#define NOVELTEA_CORE_SHARED_EVALUATOR_HPP
 
 #include "noveltea/core/flow_executor.hpp"
 
@@ -95,3 +97,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_SHARED_EVALUATOR_HPP

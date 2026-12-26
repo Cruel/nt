@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_MODEL_HUMANOID_INTENT_HPP
+#define NOVELTEA_CORE_MODEL_HUMANOID_INTENT_HPP
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/core/spatial_math.hpp"
 
@@ -76,3 +78,5 @@ struct ModelIkIntent {
 [[nodiscard]] bool valid_model_ik_chains(std::span<const ModelIkChain> chains);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_MODEL_HUMANOID_INTENT_HPP

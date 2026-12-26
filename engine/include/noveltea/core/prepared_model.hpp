@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PREPARED_MODEL_HPP
+#define NOVELTEA_CORE_PREPARED_MODEL_HPP
 
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/result.hpp"
@@ -782,3 +784,5 @@ evaluate_model_pose(const PreparedModel& model,
     const PreparedModelStaticOccurrence& occurrence, const Mat4& stage_world);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PREPARED_MODEL_HPP

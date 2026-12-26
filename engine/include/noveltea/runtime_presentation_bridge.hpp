@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_PRESENTATION_BRIDGE_HPP
+#define NOVELTEA_RUNTIME_PRESENTATION_BRIDGE_HPP
 
 #include "noveltea/presentation/presentation_coordinator.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
@@ -276,3 +278,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RUNTIME_PRESENTATION_BRIDGE_HPP

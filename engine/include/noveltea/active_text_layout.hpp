@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ACTIVE_TEXT_LAYOUT_HPP
+#define NOVELTEA_ACTIVE_TEXT_LAYOUT_HPP
 
 #include <noveltea/active_text.hpp>
 #include <noveltea/core/typography.hpp>
@@ -196,3 +198,5 @@ using ActiveTextStyledShaper = std::function<TextLayout(const StyledText&)>;
                                                         const ActiveTextStyledShaper& shape_text);
 
 } // namespace noveltea
+
+#endif // NOVELTEA_ACTIVE_TEXT_LAYOUT_HPP

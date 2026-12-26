@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_RUNTIME_IDENTITY_HPP
+#define NOVELTEA_RUNTIME_RUNTIME_IDENTITY_HPP
 
 #include <compare>
 #include <cstdint>
@@ -43,3 +45,5 @@ struct RuntimePublicationRevisionTag;
 using RuntimePublicationRevision = RuntimeMonotonicId<RuntimePublicationRevisionTag>;
 
 } // namespace noveltea::runtime
+
+#endif // NOVELTEA_RUNTIME_RUNTIME_IDENTITY_HPP

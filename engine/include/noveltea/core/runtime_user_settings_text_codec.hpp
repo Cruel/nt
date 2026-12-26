@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RUNTIME_USER_SETTINGS_TEXT_CODEC_HPP
+#define NOVELTEA_CORE_RUNTIME_USER_SETTINGS_TEXT_CODEC_HPP
 
 #include "noveltea/core/runtime_user_settings.hpp"
 
@@ -15,3 +17,5 @@ decode_runtime_user_settings_text(std::string_view text,
                                   std::string source_path = {});
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RUNTIME_USER_SETTINGS_TEXT_CODEC_HPP

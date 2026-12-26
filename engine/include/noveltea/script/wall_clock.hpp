@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_SCRIPT_WALL_CLOCK_HPP
+#define NOVELTEA_SCRIPT_WALL_CLOCK_HPP
 
 #include <cstdint>
 #include <ctime>
@@ -20,3 +22,5 @@ public:
 [[nodiscard]] const WallClock& system_wall_clock() noexcept;
 
 } // namespace noveltea::script
+
+#endif // NOVELTEA_SCRIPT_WALL_CLOCK_HPP

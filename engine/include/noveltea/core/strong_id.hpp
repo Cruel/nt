@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_STRONG_ID_HPP
+#define NOVELTEA_CORE_STRONG_ID_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/result.hpp"
@@ -102,3 +104,5 @@ struct hash<noveltea::core::StrongId<Tag, Syntax>> {
     }
 };
 } // namespace std
+
+#endif // NOVELTEA_CORE_STRONG_ID_HPP

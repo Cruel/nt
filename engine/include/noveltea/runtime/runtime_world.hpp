@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_RUNTIME_WORLD_HPP
+#define NOVELTEA_RUNTIME_RUNTIME_WORLD_HPP
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
@@ -217,3 +219,5 @@ private:
 };
 
 } // namespace noveltea::runtime
+
+#endif // NOVELTEA_RUNTIME_RUNTIME_WORLD_HPP

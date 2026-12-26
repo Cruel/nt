@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RESULT_HPP
+#define NOVELTEA_CORE_RESULT_HPP
 #include "noveltea/core/diagnostic.hpp"
 #include <cassert>
 #include <functional>
@@ -122,3 +124,5 @@ private:
 };
 template<class T> using DiagnosticResult = Result<T, Diagnostic>;
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RESULT_HPP

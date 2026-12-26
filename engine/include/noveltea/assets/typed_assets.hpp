@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ASSETS_TYPED_ASSETS_HPP
+#define NOVELTEA_ASSETS_TYPED_ASSETS_HPP
 
 #include "noveltea/assets/asset_source.hpp"
 #include "noveltea/assets/region_mask_coverage.hpp"
@@ -409,3 +411,5 @@ public:
 };
 
 } // namespace noveltea::assets
+
+#endif // NOVELTEA_ASSETS_TYPED_ASSETS_HPP

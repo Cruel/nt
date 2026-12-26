@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_ASSETS_RESOURCE_ALIASES_HPP
+#define NOVELTEA_ASSETS_RESOURCE_ALIASES_HPP
 
 #include "noveltea/assets/typed_assets.hpp"
 
@@ -30,3 +32,5 @@ struct ResourceAliasRegistry {
 parse_resource_alias_registry(std::string_view json_text);
 
 } // namespace noveltea::assets
+
+#endif // NOVELTEA_ASSETS_RESOURCE_ALIASES_HPP

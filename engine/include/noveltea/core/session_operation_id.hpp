@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_SESSION_OPERATION_ID_HPP
+#define NOVELTEA_CORE_SESSION_OPERATION_ID_HPP
 
 #include "noveltea/core/flow_handles.hpp"
 
@@ -62,3 +64,5 @@ using CommandBuilderOccurrenceId = SessionSequence<CommandBuilderOccurrenceTag>;
 using AudioCompletionHandle = std::variant<AudioFlowBlockerHandle, ScriptInvocationHandle>;
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_SESSION_OPERATION_ID_HPP

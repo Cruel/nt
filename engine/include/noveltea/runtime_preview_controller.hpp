@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_PREVIEW_CONTROLLER_HPP
+#define NOVELTEA_RUNTIME_PREVIEW_CONTROLLER_HPP
 
 #include "noveltea/audio/audio_types.hpp"
 #include "noveltea/core/compiled_types.hpp"
@@ -123,3 +125,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RUNTIME_PREVIEW_CONTROLLER_HPP

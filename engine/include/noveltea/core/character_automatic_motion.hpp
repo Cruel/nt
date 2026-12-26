@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_CHARACTER_AUTOMATIC_MOTION_HPP
+#define NOVELTEA_CORE_CHARACTER_AUTOMATIC_MOTION_HPP
 
 #include "noveltea/core/reactive_driver.hpp"
 
@@ -77,3 +79,5 @@ struct CharacterSpeechClipState {
                                               bool gameplay_paused = false, bool reset = false);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_CHARACTER_AUTOMATIC_MOTION_HPP

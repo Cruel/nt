@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_TEXT_TEXT_RENDERER_HPP
+#define NOVELTEA_TEXT_TEXT_RENDERER_HPP
 
 #include "noveltea/text/font.hpp"
 #include "noveltea/text/text.hpp"
@@ -16,3 +18,5 @@ TextMetrics measure_text(Renderer& renderer, const Text& text);
 TextLayout layout_text(Renderer& renderer, const Text& text);
 
 } // namespace noveltea
+
+#endif // NOVELTEA_TEXT_TEXT_RENDERER_HPP

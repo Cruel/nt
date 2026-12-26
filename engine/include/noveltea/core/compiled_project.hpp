@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_COMPILED_PROJECT_HPP
+#define NOVELTEA_CORE_COMPILED_PROJECT_HPP
 #include "noveltea/core/accessibility_settings.hpp"
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/speech_sync_mode.hpp"
@@ -3125,3 +3127,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_COMPILED_PROJECT_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RUNTIME_VALUE_HPP
+#define NOVELTEA_CORE_RUNTIME_VALUE_HPP
 
 #include <cstdint>
 #include <string>
@@ -61,3 +63,5 @@ enum class RuntimeValueType {
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RUNTIME_VALUE_HPP

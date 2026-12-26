@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_MODEL_BINDING_HPP
+#define NOVELTEA_CORE_MODEL_BINDING_HPP
 
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/prepared_model.hpp"
@@ -136,3 +138,5 @@ resolve_model_morph_name(const ModelBindingSource& source, std::span<const Model
                          std::string_view key_or_name);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_MODEL_BINDING_HPP

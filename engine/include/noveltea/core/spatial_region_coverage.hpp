@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_SPATIAL_REGION_COVERAGE_HPP
+#define NOVELTEA_CORE_SPATIAL_REGION_COVERAGE_HPP
 
 #include "noveltea/core/spatial_stage.hpp"
 
@@ -26,3 +28,5 @@ pick_world_output(const WorldStageOutputFrame& output, Vec2 pointer,
                   const InputRegionRasterSampler& raster);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_SPATIAL_REGION_COVERAGE_HPP

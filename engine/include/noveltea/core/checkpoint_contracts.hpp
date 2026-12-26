@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_CHECKPOINT_CONTRACTS_HPP
+#define NOVELTEA_CORE_CHECKPOINT_CONTRACTS_HPP
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/flow_handles.hpp"
@@ -223,3 +225,5 @@ using CheckpointSaveOutcome =
     std::variant<CheckpointWriteSucceeded, DeferredAutosaveQueued, CheckpointSaveFailed>;
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_CHECKPOINT_CONTRACTS_HPP

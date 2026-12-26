@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_VRM_HUMANOID_HPP
+#define NOVELTEA_VRM_HUMANOID_HPP
 
 #include "noveltea/core/prepared_model.hpp"
 
@@ -53,3 +55,5 @@ struct LookAtResult {
                                                            Vec3 target);
 
 } // namespace noveltea::vrm
+
+#endif // NOVELTEA_VRM_HUMANOID_HPP

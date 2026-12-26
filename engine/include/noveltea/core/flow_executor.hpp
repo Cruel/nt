@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_FLOW_EXECUTOR_HPP
+#define NOVELTEA_CORE_FLOW_EXECUTOR_HPP
 
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/runtime/runtime_world.hpp"
@@ -220,3 +222,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_FLOW_EXECUTOR_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_FLOW_HPP
+#define NOVELTEA_CORE_FLOW_HPP
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/flow_handles.hpp"
@@ -353,3 +355,5 @@ using FlowBlocker = std::variant<InputFlowBlocker, DurationFlowBlocker, Presenta
 [[nodiscard]] FlowBlockerKind flow_blocker_kind(const FlowBlocker& blocker) noexcept;
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_FLOW_HPP

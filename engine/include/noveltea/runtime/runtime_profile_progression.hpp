@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_RUNTIME_PROFILE_PROGRESSION_HPP
+#define NOVELTEA_RUNTIME_RUNTIME_PROFILE_PROGRESSION_HPP
 
 #include "noveltea/core/player_profile_repository.hpp"
 
@@ -87,3 +89,5 @@ private:
 };
 
 } // namespace noveltea::runtime
+
+#endif // NOVELTEA_RUNTIME_RUNTIME_PROFILE_PROGRESSION_HPP

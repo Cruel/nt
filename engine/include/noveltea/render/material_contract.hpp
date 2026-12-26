@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_MATERIAL_CONTRACT_HPP
+#define NOVELTEA_RENDER_MATERIAL_CONTRACT_HPP
 
 #include <array>
 #include <cstdint>
@@ -90,3 +92,5 @@ struct MaterialPresetContract {
 [[nodiscard]] std::string_view material_contract_fingerprint_encoding() noexcept;
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_MATERIAL_CONTRACT_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_EDITOR_PREVIEW_CONTRACTS_HPP
+#define NOVELTEA_CORE_EDITOR_PREVIEW_CONTRACTS_HPP
 
 #include "noveltea/core/compiled_package.hpp"
 #include "noveltea/core/compiled_project.hpp"
@@ -683,3 +685,5 @@ using TypedEditorPreviewDocument =
     std::variant<TypedEditorLayoutPreviewDocument, TypedEditorShaderPreviewDocument>;
 
 } // namespace noveltea::core::editor
+
+#endif // NOVELTEA_CORE_EDITOR_PREVIEW_CONTRACTS_HPP

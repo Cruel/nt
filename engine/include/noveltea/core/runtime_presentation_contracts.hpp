@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RUNTIME_PRESENTATION_CONTRACTS_HPP
+#define NOVELTEA_CORE_RUNTIME_PRESENTATION_CONTRACTS_HPP
 
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
@@ -178,3 +180,5 @@ struct RuntimePresentationSnapshot {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RUNTIME_PRESENTATION_CONTRACTS_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_PRESENTATION_PRESENTATION_COORDINATOR_HPP
+#define NOVELTEA_PRESENTATION_PRESENTATION_COORDINATOR_HPP
 
 #include "noveltea/core/checkpoint_contracts.hpp"
 #include "noveltea/core/result.hpp"
@@ -167,3 +169,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_PRESENTATION_PRESENTATION_COORDINATOR_HPP

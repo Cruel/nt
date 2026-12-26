@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_DEVTOOLS_SEQUENCE_HPP
+#define NOVELTEA_DEVTOOLS_SEQUENCE_HPP
 
 #include <cstdint>
 
@@ -13,3 +15,5 @@ private:
 };
 
 } // namespace noveltea::devtools
+
+#endif // NOVELTEA_DEVTOOLS_SEQUENCE_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_PRESENTATION_ROOM_PRESENTATION_HPP
+#define NOVELTEA_PRESENTATION_ROOM_PRESENTATION_HPP
 
 #include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/runtime/runtime_world.hpp"
@@ -47,3 +49,5 @@ public:
     RoomCompositionCallback* composition = nullptr);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_PRESENTATION_ROOM_PRESENTATION_HPP

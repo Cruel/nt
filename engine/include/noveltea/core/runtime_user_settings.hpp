@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RUNTIME_USER_SETTINGS_HPP
+#define NOVELTEA_CORE_RUNTIME_USER_SETTINGS_HPP
 
 #include "noveltea/core/accessibility_settings.hpp"
 #include "noveltea/core/diagnostic.hpp"
@@ -206,3 +208,5 @@ validate_input_bindings(const RuntimeUserSettings& settings,
                         std::span<const InputActionDefinition> catalog);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RUNTIME_USER_SETTINGS_HPP

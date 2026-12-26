@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PATH_UTF8_HPP
+#define NOVELTEA_CORE_PATH_UTF8_HPP
 
 #include <filesystem>
 #include <string>
@@ -15,3 +17,5 @@ namespace noveltea::core {
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PATH_UTF8_HPP

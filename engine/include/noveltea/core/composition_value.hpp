@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_COMPOSITION_VALUE_HPP
+#define NOVELTEA_CORE_COMPOSITION_VALUE_HPP
 
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/math/geometry.hpp"
@@ -15,3 +17,5 @@ using CompositionValue = std::variant<bool, std::int64_t, double, std::string, C
 using CompositionInputs = std::map<std::string, CompositionValue>;
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_COMPOSITION_VALUE_HPP

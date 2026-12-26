@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_MOTION_POLICY_HPP
+#define NOVELTEA_CORE_MOTION_POLICY_HPP
 
 #include <cmath>
 #include <algorithm>
@@ -77,3 +79,5 @@ raster_motion_phase(const MotionPlaybackPolicy& policy, std::uint64_t duration,
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_MOTION_POLICY_HPP

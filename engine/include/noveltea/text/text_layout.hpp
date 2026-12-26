@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_TEXT_TEXT_LAYOUT_HPP
+#define NOVELTEA_TEXT_TEXT_LAYOUT_HPP
 
 #include "noveltea/math/geometry.hpp"
 #include "noveltea/text/font.hpp"
@@ -78,3 +80,5 @@ struct TextLayout {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_TEXT_TEXT_LAYOUT_HPP

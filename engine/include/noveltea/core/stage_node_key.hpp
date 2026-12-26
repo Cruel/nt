@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_STAGE_NODE_KEY_HPP
+#define NOVELTEA_CORE_STAGE_NODE_KEY_HPP
 
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/composition_value.hpp"
@@ -103,3 +105,5 @@ using CompositionDesiredInputs = std::map<StageNodeKey, CompositionInputs>;
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_STAGE_NODE_KEY_HPP

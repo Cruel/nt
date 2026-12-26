@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_RASTERIZATION_POLICY_HPP
+#define NOVELTEA_RENDER_RASTERIZATION_POLICY_HPP
 
 #include "noveltea/math/geometry.hpp"
 
@@ -39,3 +41,5 @@ public:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_RASTERIZATION_POLICY_HPP

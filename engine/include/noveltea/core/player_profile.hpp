@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_PLAYER_PROFILE_HPP
+#define NOVELTEA_CORE_PLAYER_PROFILE_HPP
 
 #include "noveltea/core/layout_contracts.hpp"
 
@@ -115,3 +117,5 @@ private:
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_PLAYER_PROFILE_HPP

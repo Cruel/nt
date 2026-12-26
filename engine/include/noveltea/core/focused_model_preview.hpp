@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_FOCUSED_MODEL_PREVIEW_HPP
+#define NOVELTEA_CORE_FOCUSED_MODEL_PREVIEW_HPP
 
 #include "noveltea/core/model_playback.hpp"
 
@@ -13,3 +15,5 @@ struct FocusedModelPreviewFadePolicy {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_FOCUSED_MODEL_PREVIEW_HPP

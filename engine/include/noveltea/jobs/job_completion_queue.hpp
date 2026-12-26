@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_JOBS_JOB_COMPLETION_QUEUE_HPP
+#define NOVELTEA_JOBS_JOB_COMPLETION_QUEUE_HPP
 
 #include "noveltea/jobs/job_executor.hpp"
 #include "noveltea/jobs/owner_thread.hpp"
@@ -95,3 +97,5 @@ private:
 };
 
 } // namespace noveltea::jobs
+
+#endif // NOVELTEA_JOBS_JOB_COMPLETION_QUEUE_HPP

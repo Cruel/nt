@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_SPATIAL_STAGE_PERSISTENCE_HPP
+#define NOVELTEA_CORE_SPATIAL_STAGE_PERSISTENCE_HPP
 
 #include "noveltea/core/save_state.hpp"
 #include "noveltea/core/spatial_stage.hpp"
@@ -21,3 +23,5 @@ restore_stage_desired_state(const SavedStageDesiredState& saved, const StageOccu
                             const SessionState& session, const RestoredFrameMap& frames);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_SPATIAL_STAGE_PERSISTENCE_HPP

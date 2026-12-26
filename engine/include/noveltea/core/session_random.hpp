@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_SESSION_RANDOM_HPP
+#define NOVELTEA_CORE_SESSION_RANDOM_HPP
 
 #include <cstdint>
 
@@ -21,3 +23,5 @@ namespace noveltea::core {
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_SESSION_RANDOM_HPP

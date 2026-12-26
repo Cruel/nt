@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_UI_CONTRACTS_HPP
+#define NOVELTEA_RUNTIME_UI_CONTRACTS_HPP
 
 #include "noveltea/core/feature_view.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
@@ -94,3 +96,5 @@ public:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RUNTIME_UI_CONTRACTS_HPP

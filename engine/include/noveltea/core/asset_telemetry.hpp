@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_ASSET_TELEMETRY_HPP
+#define NOVELTEA_CORE_ASSET_TELEMETRY_HPP
 
 #include "noveltea/assets/asset_residency.hpp"
 #include "noveltea/core/result.hpp"
@@ -469,3 +471,5 @@ struct AssetProfilerDelta {
 };
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_ASSET_TELEMETRY_HPP

@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_JOBS_SDL_THREAD_POOL_JOB_EXECUTOR_HPP
+#define NOVELTEA_JOBS_SDL_THREAD_POOL_JOB_EXECUTOR_HPP
 
 #include "noveltea/jobs/job_executor.hpp"
 
@@ -40,3 +42,5 @@ private:
 };
 
 } // namespace noveltea::jobs
+
+#endif // NOVELTEA_JOBS_SDL_THREAD_POOL_JOB_EXECUTOR_HPP

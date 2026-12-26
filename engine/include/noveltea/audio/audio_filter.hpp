@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_AUDIO_AUDIO_FILTER_HPP
+#define NOVELTEA_AUDIO_AUDIO_FILTER_HPP
 
 #include "noveltea/core/audio_filter_parameters.hpp"
 
@@ -34,3 +36,5 @@ struct AudioFilterUpdate {
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_AUDIO_AUDIO_FILTER_HPP

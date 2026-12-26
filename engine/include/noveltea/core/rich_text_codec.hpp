@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_RICH_TEXT_CODEC_HPP
+#define NOVELTEA_CORE_RICH_TEXT_CODEC_HPP
 
 #include "noveltea/core/rich_text.hpp"
 
@@ -15,3 +17,5 @@ encode_rich_text_timeline_item(const RichTextTimelineItem& item);
                                              RichTextDocument& out);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_RICH_TEXT_CODEC_HPP

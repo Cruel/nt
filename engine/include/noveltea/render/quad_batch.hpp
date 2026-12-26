@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_RENDER_QUAD_BATCH_HPP
+#define NOVELTEA_RENDER_QUAD_BATCH_HPP
 
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "noveltea/core/deformation_sample.hpp"
@@ -227,3 +229,5 @@ private:
 };
 
 } // namespace noveltea
+
+#endif // NOVELTEA_RENDER_QUAD_BATCH_HPP

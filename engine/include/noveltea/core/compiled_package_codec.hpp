@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_COMPILED_PACKAGE_CODEC_HPP
+#define NOVELTEA_CORE_COMPILED_PACKAGE_CODEC_HPP
 
 #include "noveltea/core/compiled_package.hpp"
 
@@ -56,3 +58,5 @@ decode_engine_license_index_json(std::string_view text, std::size_t max_notice_b
 decode_project_notice_index_json(std::string_view text, std::size_t max_notices = 512);
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_COMPILED_PACKAGE_CODEC_HPP

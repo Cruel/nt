@@ -1,4 +1,6 @@
 #pragma once
+#ifndef NOVELTEA_CORE_LAYOUT_SCALE_POLICY_HPP
+#define NOVELTEA_CORE_LAYOUT_SCALE_POLICY_HPP
 
 #include <compare>
 #include <cstdint>
@@ -35,3 +37,5 @@ apply_layout_scale_overrides(LayoutScalePolicy policy,
 }
 
 } // namespace noveltea::core
+
+#endif // NOVELTEA_CORE_LAYOUT_SCALE_POLICY_HPP
