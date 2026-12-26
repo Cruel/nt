@@ -1,8 +1,7 @@
-#include "noveltea/runtime/runtime_session.hpp"
+#include "runtime_session_internal.hpp"
 
 #include "noveltea/core/save_state.hpp"
 #include "noveltea/core/save_state_text_codec.hpp"
-#include "noveltea/runtime/runtime_executor.hpp"
 
 #include <algorithm>
 
@@ -56,11 +55,12 @@ RuntimeSession::create(const core::CompiledProject& project, runtime::ScriptInvo
     if (!ready_diagnostics.empty())
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(ready_diagnostics));
-    auto session = std::unique_ptr<RuntimeSession>(new RuntimeSession(
+    auto session = std::unique_ptr<RuntimeSession>(new RuntimeSession(std::make_unique<Impl>(
         project, scripts, presentation_model, presentation, saves, std::move(*kernel.value_if()),
         std::move(runtime_locale), runtime_budget, std::move(motion_duration_lookup),
-        std::move(profile), std::move(video_duration_lookup)));
-    auto checkpoint = session->m_checkpoint_service.publish_candidate(session->m_kernel->state());
+        std::move(profile), std::move(video_duration_lookup))));
+    auto checkpoint =
+        session->m_impl->m_checkpoint_service.publish_candidate(session->m_impl->m_kernel->state());
     if (!checkpoint)
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(checkpoint).error());
@@ -93,7 +93,7 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(decoded).error());
 
-    return restore_candidate(
+    return Impl::restore_candidate(
         project, scripts, presentation_model, presentation, saves, std::move(decoded).value(),
         std::move(stored.value_if()->encoded_save), std::move(stored.value_if()->metadata),
         std::move(stored.value_if()->thumbnail), std::move(runtime_locale), runtime_budget,
@@ -119,14 +119,15 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
     if (!encoded)
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(encoded).error());
-    return restore_candidate(project, scripts, presentation_model, presentation, saves,
-                             std::move(save), std::move(encoded).value(), std::nullopt,
-                             std::nullopt, std::move(runtime_locale), runtime_budget,
-                             std::move(motion_duration_lookup), std::move(profile),
-                             std::move(video_duration_lookup));
+    return Impl::restore_candidate(project, scripts, presentation_model, presentation, saves,
+                                   std::move(save), std::move(encoded).value(), std::nullopt,
+                                   std::nullopt, std::move(runtime_locale), runtime_budget,
+                                   std::move(motion_duration_lookup), std::move(profile),
+                                   std::move(video_duration_lookup));
 }
 
-core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession::restore_candidate(
+core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
+RuntimeSession::Impl::restore_candidate(
     const core::CompiledProject& project, ScriptInvocationPort& scripts,
     PresentationModelPort& presentation_model, PresentationRuntimePort& presentation,
     core::TypedSaveSlotStore& saves, core::SaveState save, std::string encoded_save,
@@ -212,29 +213,31 @@ core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics> RuntimeSession:
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(ready_diagnostics));
 
-    auto session = std::unique_ptr<RuntimeSession>(new RuntimeSession(
+    auto session = std::unique_ptr<RuntimeSession>(new RuntimeSession(std::make_unique<Impl>(
         project, scripts, presentation_model, presentation, saves, std::move(*kernel.value_if()),
         std::move(runtime_locale), runtime_budget, std::move(motion_duration_lookup),
-        std::move(profile), std::move(video_duration_lookup)));
+        std::move(profile), std::move(video_duration_lookup))));
 
-    auto checkpoint = session->m_checkpoint_service.prepare_loaded_checkpoint(
+    auto checkpoint = session->m_impl->m_checkpoint_service.prepare_loaded_checkpoint(
         std::move(encoded_save), save, std::move(metadata), std::move(thumbnail));
     if (!checkpoint)
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             std::move(checkpoint).error());
-    session->m_checkpoint_service.commit_loaded_checkpoint(std::move(*checkpoint.value_if()));
+    session->m_impl->m_checkpoint_service.commit_loaded_checkpoint(
+        std::move(*checkpoint.value_if()));
     // A restored checkpoint represents an already-started Session. Loading
     // publishes that state directly rather than dispatching StartRuntimeInput
     // (which would execute the entry flow again).
-    session->m_running = true;
+    session->m_impl->m_running = true;
     return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::success(
         std::move(session));
 }
 
 core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
-RuntimeSession::prepare_rollback_candidate(std::uint64_t entry_id, ScriptInvocationPort& scripts,
-                                           PresentationRuntimePort& presentation,
-                                           core::TypedSaveSlotStore& saves) const
+RuntimeSession::Impl::prepare_rollback_candidate(std::uint64_t entry_id,
+                                                 ScriptInvocationPort& scripts,
+                                                 PresentationRuntimePort& presentation,
+                                                 core::TypedSaveSlotStore& saves) const
 {
     assert_owner_thread();
     const auto& history = m_checkpoint_service.rollback_history();
@@ -244,29 +247,29 @@ RuntimeSession::prepare_rollback_candidate(std::uint64_t entry_id, ScriptInvocat
         return core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>::failure(
             {{.code = "rollback.target_unavailable",
               .message = "Rollback target is unavailable at the current runtime boundary."}});
-    auto restored = restore_structured(m_project, scripts, m_presentation_model, presentation,
-                                       saves, *entry->state, m_runtime_locale, m_runtime_budget,
-                                       m_motion_duration_lookup, replacement_profile_context(),
-                                       m_video_duration_lookup);
+    auto restored = RuntimeSession::restore_structured(
+        m_project, scripts, m_presentation_model, presentation, saves, *entry->state,
+        m_runtime_locale, m_runtime_budget, m_motion_duration_lookup, replacement_profile_context(),
+        m_video_duration_lookup);
     if (!restored)
         return restored;
     auto& candidate = *restored.value();
     // IDs from discarded future branches must never be reused.
-    candidate.m_kernel->state().reserve_text_log_occurrence_ids(
+    candidate.m_impl->m_kernel->state().reserve_text_log_occurrence_ids(
         m_kernel->state().next_text_log_occurrence_id());
     const auto& state = candidate.presentation_state();
     if (!state.flow_stack().empty()) {
         const auto* frame = std::get_if<core::SceneFrame>(&state.flow_stack().back());
-        candidate.m_rollback_activity_hold =
+        candidate.m_impl->m_rollback_activity_hold =
             frame &&
             std::holds_alternative<core::SceneActivityPreEntryPosition>(frame->position.substate);
     }
-    candidate.m_checkpoint_service.adopt_rollback_history(std::move(*timeline), state);
+    candidate.m_impl->m_checkpoint_service.adopt_rollback_history(std::move(*timeline), state);
     return restored;
 }
 
 const RuntimeRollbackHistory::Entry*
-RuntimeSession::rollback_target(const core::RuntimeInputMessage& input) const noexcept
+RuntimeSession::Impl::rollback_target(const core::RuntimeInputMessage& input) const noexcept
 {
     if (!rollback_capture_enabled() || !m_running ||
         !m_checkpoint_service.readiness().can_capture() || m_pending_operation_publication ||
@@ -289,7 +292,7 @@ RuntimeSession::rollback_target(const core::RuntimeInputMessage& input) const no
     return nullptr;
 }
 
-void RuntimeSession::project_rollback_availability(core::TypedRuntimeUIViewState& view) const
+void RuntimeSession::Impl::project_rollback_availability(core::TypedRuntimeUIViewState& view) const
 {
     view.text_log.can_rollback = rollback_target(core::RollbackInput{}) != nullptr;
     view.text_log.can_rollforward = rollback_target(core::RollforwardInput{}) != nullptr;
@@ -302,7 +305,7 @@ void RuntimeSession::project_rollback_availability(core::TypedRuntimeUIViewState
             view.text_log.jumpable_occurrences.push_back(row.occurrence_id);
 }
 
-std::size_t RuntimeSession::rollback_depth(bool forward) const noexcept
+std::size_t RuntimeSession::Impl::rollback_depth(bool forward) const noexcept
 {
     const auto& history = m_checkpoint_service.rollback_history();
     if (forward)
@@ -310,7 +313,7 @@ std::size_t RuntimeSession::rollback_depth(bool forward) const noexcept
     return rollback_target(core::RollbackInput{}) ? history.backward_depth() : 0;
 }
 
-core::Diagnostics RuntimeSession::seed_profile_state(const core::ProfileStateSeed& seed)
+core::Diagnostics RuntimeSession::Impl::seed_profile_state(const core::ProfileStateSeed& seed)
 {
     if (m_profile.has_draft() || m_pending_operation_publication ||
         m_kernel->room_precommit_active() || m_kernel->pending_presentation_operation())

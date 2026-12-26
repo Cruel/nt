@@ -2,6 +2,7 @@
 
 #include "noveltea/core/checkpoint_contracts.hpp"
 #include "noveltea/core/feature_view.hpp"
+#include "noveltea/core/runtime_shell_screen.hpp"
 #include "noveltea/core/runtime_user_settings.hpp"
 #include "noveltea/core/typed_save_slot_store.hpp"
 
@@ -17,19 +18,6 @@
 #include <vector>
 
 namespace noveltea::core {
-
-enum class RuntimeShellScreen : std::uint8_t {
-    None,
-    Title,
-    Pause,
-    Settings,
-    Save,
-    Load,
-    TextLog,
-    Confirmation,
-    Debug,
-    Licenses,
-};
 
 enum class RuntimeShellConfirmationKind : std::uint8_t {
     ReturnToTitle,

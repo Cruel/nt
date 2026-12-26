@@ -1,5 +1,7 @@
 #include "noveltea/core/deferred_video.hpp"
+#include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/runtime/running_game.hpp"
+#include "noveltea/runtime/runtime_ports.hpp"
 
 #include <algorithm>
 #include <type_traits>

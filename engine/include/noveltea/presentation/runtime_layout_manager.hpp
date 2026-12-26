@@ -4,6 +4,7 @@
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
+#include "noveltea/presentation/runtime_layout_input_policy.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -134,22 +135,6 @@ struct RuntimeLayoutMountRequest {
     core::PresentationSnapshotRevision publication_revision =
         core::PresentationSnapshotRevision::from_number(0);
     std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
-};
-
-enum class GameplayInputDisposition : std::uint8_t {
-    Eligible,
-    BlockedByLayout,
-};
-
-struct RuntimeLayoutInputPolicyEvaluation {
-    GameplayInputDisposition gameplay = GameplayInputDisposition::Eligible;
-    std::optional<core::MountedLayoutInstanceId> governing_instance;
-    core::LayoutInputMode governing_mode = core::LayoutInputMode::None;
-};
-
-struct RuntimeLayoutDismissal {
-    core::MountedLayoutInstanceId instance;
-    core::MountedLayoutOwner owner;
 };
 
 class RuntimeLayoutManager {

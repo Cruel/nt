@@ -16,6 +16,8 @@ struct RuntimeInputMessage;
 
 namespace noveltea::runtime {
 
+class ScriptCertificationPort;
+
 class RuntimeSessionCandidate final {
 public:
     RuntimeSessionCandidate(const RuntimeSessionCandidate&) = delete;

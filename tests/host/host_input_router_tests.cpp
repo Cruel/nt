@@ -1,5 +1,7 @@
 #include "host/host_input_router.hpp"
 #include "host/vn_playback_controller.hpp"
+#include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/runtime_shell_contracts.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <SDL3/SDL_events.h>
@@ -433,7 +435,9 @@ TEST_CASE("HostInputRouter emits captured RuntimeUI inputs after routing")
     REQUIRE(result.tooling_actions.size() == 1);
     REQUIRE(
         std::holds_alternative<RuntimeShellCommandToolingAction>(result.tooling_actions.front()));
-    CHECK((std::get<RuntimeShellCommandToolingAction>(result.tooling_actions.front()).command).holds<core::OpenPauseShellCommand>());
+    CHECK(std::get<RuntimeShellCommandToolingAction>(result.tooling_actions.front())
+              .command.value()
+              .holds<core::OpenPauseShellCommand>());
 }
 
 TEST_CASE("HostInputRouter suppresses captured RuntimeUI gameplay input while paused")

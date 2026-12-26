@@ -1,5 +1,6 @@
 #include "host/host_input_router.hpp"
 
+#include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/engine.hpp"
 #include "noveltea/engine_tooling.hpp"
 #include "noveltea/devtools_console.hpp"

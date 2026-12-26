@@ -2,7 +2,7 @@
 
 namespace noveltea::runtime {
 
-std::optional<core::SeenContentId> RuntimeSession::advancing_text_identity(bool skipping) const
+std::optional<core::SeenContentId> RuntimeSession::Impl::advancing_text_identity(bool skipping) const
 {
     const auto& state = m_kernel->state();
     if (state.flow_stack().empty() || !state.presented_text())
@@ -18,7 +18,7 @@ std::optional<core::SeenContentId> RuntimeSession::advancing_text_identity(bool 
     return current_text_identity();
 }
 
-std::optional<core::SeenContentId> RuntimeSession::current_text_identity() const
+std::optional<core::SeenContentId> RuntimeSession::Impl::current_text_identity() const
 {
     const auto& state = m_kernel->state();
     if (state.flow_stack().empty() || !state.presented_text())
@@ -59,7 +59,7 @@ std::optional<core::SeenContentId> RuntimeSession::current_text_identity() const
     return std::nullopt;
 }
 
-core::Diagnostics RuntimeSession::settle_profile_host_transaction(bool admitted)
+core::Diagnostics RuntimeSession::Impl::settle_profile_host_transaction(bool admitted)
 {
     assert_owner_thread();
     if (!admitted) {
@@ -76,7 +76,7 @@ core::Diagnostics RuntimeSession::settle_profile_host_transaction(bool admitted)
     return diagnostics;
 }
 
-bool RuntimeSession::layout_profile_event_ready() const noexcept
+bool RuntimeSession::Impl::layout_profile_event_ready() const noexcept
 {
     return m_running && !m_pending_operation_publication && !m_kernel->room_precommit_active() &&
            !m_kernel->pending_presentation_operation() &&
@@ -84,7 +84,7 @@ bool RuntimeSession::layout_profile_event_ready() const noexcept
            !m_profile.has_draft();
 }
 
-std::shared_ptr<LayoutProfileWriteScope> RuntimeSession::begin_layout_profile_event()
+std::shared_ptr<LayoutProfileWriteScope> RuntimeSession::Impl::begin_layout_profile_event()
 {
     assert_owner_thread();
     std::erase_if(m_layout_profile_work, [](const auto& work) { return work.token.expired(); });
@@ -98,7 +98,7 @@ std::shared_ptr<LayoutProfileWriteScope> RuntimeSession::begin_layout_profile_ev
 }
 
 std::optional<core::LayoutProfileEventInput>
-RuntimeSession::finish_layout_profile_event(std::shared_ptr<LayoutProfileWriteScope> scope,
+RuntimeSession::Impl::finish_layout_profile_event(std::shared_ptr<LayoutProfileWriteScope> scope,
                                             bool succeeded,
                                             std::vector<core::RuntimeInputMessage>& inputs,
                                             bool has_shell_commands, core::Diagnostics& diagnostics)
@@ -161,7 +161,7 @@ RuntimeSession::finish_layout_profile_event(std::shared_ptr<LayoutProfileWriteSc
     return core::LayoutProfileEventInput{std::move(token)};
 }
 
-void RuntimeSession::apply_layout_profile_event(const core::LayoutProfileEventInput& input,
+void RuntimeSession::Impl::apply_layout_profile_event(const core::LayoutProfileEventInput& input,
                                                 WorkResult& result)
 {
     const auto found = std::ranges::find_if(m_layout_profile_work, [&](const auto& work) {

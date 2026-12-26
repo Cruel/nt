@@ -215,6 +215,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/include/noveltea/core/runtime_clock.hpp
     engine/include/noveltea/core/runtime_messages.hpp
     engine/include/noveltea/core/runtime_shell_contracts.hpp
+    engine/include/noveltea/core/runtime_shell_screen.hpp
     engine/include/noveltea/core/runtime_world_types.hpp
     engine/include/noveltea/core/shared_evaluator.hpp
     engine/include/noveltea/core/typed_save_slot_store.hpp
@@ -283,6 +284,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_presentation
     engine/include/noveltea/presentation/room_presentation.hpp
     engine/include/noveltea/presentation/room_stage_projection.hpp
     engine/include/noveltea/presentation/runtime_presentation.hpp
+    engine/include/noveltea/presentation/runtime_layout_input_policy.hpp
     engine/include/noveltea/presentation/runtime_layout_manager.hpp
     engine/include/noveltea/presentation/runtime_system_layouts.hpp
     engine/src/presentation/presentation_coordinator.cpp
@@ -451,6 +453,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/host/game_host.hpp
     engine/src/host/host_input_router.cpp
     engine/src/host/host_input_router.hpp
+    engine/src/host/host_input_router_messages.cpp
     engine/src/host/vn_playback_controller.hpp
     engine/src/host/stage_controller_clock.hpp
     engine/src/host/stage_controller_host.hpp

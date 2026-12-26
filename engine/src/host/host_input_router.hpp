@@ -2,23 +2,138 @@
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/gameplay_pause.hpp"
-#include "noveltea/core/runtime_messages.hpp"
-#include "noveltea/core/runtime_shell_contracts.hpp"
+#include "noveltea/core/input_actions.hpp"
+#include "noveltea/core/runtime_shell_screen.hpp"
+#include "noveltea/core/runtime_user_settings.hpp"
 #include "noveltea/core/stage_controller_input.hpp"
-#include "noveltea/presentation/runtime_layout_manager.hpp"
+#include "noveltea/presentation/runtime_layout_input_policy.hpp"
 #include "noveltea/surface.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <memory>
 #include <optional>
+#include <span>
+#include <string>
 #include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
 
 union SDL_Event;
 
+namespace noveltea::core {
+struct RuntimeInputMessage;
+struct RuntimeShellCommand;
+} // namespace noveltea::core
+
 namespace noveltea::host {
+
+class HostRuntimeInputSlot final {
+public:
+    HostRuntimeInputSlot() noexcept;
+    HostRuntimeInputSlot(std::nullopt_t) noexcept;
+    HostRuntimeInputSlot(core::RuntimeInputMessage input);
+    ~HostRuntimeInputSlot();
+    HostRuntimeInputSlot(const HostRuntimeInputSlot&);
+    HostRuntimeInputSlot& operator=(const HostRuntimeInputSlot&);
+    HostRuntimeInputSlot(HostRuntimeInputSlot&&) noexcept;
+    HostRuntimeInputSlot& operator=(HostRuntimeInputSlot&&) noexcept;
+
+    [[nodiscard]] explicit operator bool() const noexcept { return static_cast<bool>(m_value); }
+    [[nodiscard]] bool has_value() const noexcept { return static_cast<bool>(m_value); }
+    void reset() noexcept;
+    [[nodiscard]] const core::RuntimeInputMessage* get() const noexcept { return m_value.get(); }
+    [[nodiscard]] const core::RuntimeInputMessage& operator*() const noexcept { return *m_value; }
+
+private:
+    std::unique_ptr<core::RuntimeInputMessage> m_value;
+};
+
+class HostRuntimeInputBatch final {
+public:
+    HostRuntimeInputBatch() noexcept;
+    HostRuntimeInputBatch(std::vector<core::RuntimeInputMessage> items);
+    ~HostRuntimeInputBatch();
+    HostRuntimeInputBatch(const HostRuntimeInputBatch&);
+    HostRuntimeInputBatch& operator=(const HostRuntimeInputBatch&);
+    HostRuntimeInputBatch(HostRuntimeInputBatch&&) noexcept;
+    HostRuntimeInputBatch& operator=(HostRuntimeInputBatch&&) noexcept;
+
+    [[nodiscard]] bool empty() const noexcept;
+    [[nodiscard]] std::size_t size() const noexcept;
+    void clear() noexcept;
+
+    void push_back(const HostRuntimeInputSlot& slot);
+    void push_back(core::RuntimeInputMessage input);
+    template<class Msg = core::RuntimeInputMessage, class... Args>
+    void emplace_back(Args&&... args)
+    {
+        push_back(Msg(std::forward<Args>(args)...));
+    }
+
+    [[nodiscard]] core::RuntimeInputMessage* begin() noexcept;
+    [[nodiscard]] core::RuntimeInputMessage* end() noexcept;
+    [[nodiscard]] const core::RuntimeInputMessage* begin() const noexcept;
+    [[nodiscard]] const core::RuntimeInputMessage* end() const noexcept;
+    [[nodiscard]] core::RuntimeInputMessage& front() noexcept;
+    [[nodiscard]] const core::RuntimeInputMessage& front() const noexcept;
+    [[nodiscard]] core::RuntimeInputMessage& back() noexcept;
+    [[nodiscard]] const core::RuntimeInputMessage& back() const noexcept;
+    [[nodiscard]] core::RuntimeInputMessage& operator[](std::size_t index) noexcept;
+    [[nodiscard]] const core::RuntimeInputMessage& operator[](std::size_t index) const noexcept;
+
+private:
+    std::unique_ptr<std::vector<core::RuntimeInputMessage>> m_items;
+};
+
+class HostShellCommandSlot final {
+public:
+    HostShellCommandSlot();
+    HostShellCommandSlot(core::RuntimeShellCommand command);
+    ~HostShellCommandSlot();
+    HostShellCommandSlot(const HostShellCommandSlot&);
+    HostShellCommandSlot& operator=(const HostShellCommandSlot&);
+    HostShellCommandSlot(HostShellCommandSlot&&) noexcept;
+    HostShellCommandSlot& operator=(HostShellCommandSlot&&) noexcept;
+
+    [[nodiscard]] const core::RuntimeShellCommand& value() const noexcept;
+    [[nodiscard]] operator const core::RuntimeShellCommand&() const noexcept { return value(); }
+
+private:
+    std::unique_ptr<core::RuntimeShellCommand> m_value;
+};
+
+class HostShellCommandBatch final {
+public:
+    HostShellCommandBatch() noexcept;
+    HostShellCommandBatch(std::vector<core::RuntimeShellCommand> items);
+    ~HostShellCommandBatch();
+    HostShellCommandBatch(const HostShellCommandBatch&);
+    HostShellCommandBatch& operator=(const HostShellCommandBatch&);
+    HostShellCommandBatch(HostShellCommandBatch&&) noexcept;
+    HostShellCommandBatch& operator=(HostShellCommandBatch&&) noexcept;
+
+    [[nodiscard]] bool empty() const noexcept;
+    [[nodiscard]] std::size_t size() const noexcept;
+    void clear() noexcept;
+
+    void push_back(core::RuntimeShellCommand command);
+    template<class Cmd = core::RuntimeShellCommand, class... Args>
+    void emplace_back(Args&&... args)
+    {
+        push_back(Cmd(std::forward<Args>(args)...));
+    }
+
+    [[nodiscard]] const core::RuntimeShellCommand* begin() const noexcept;
+    [[nodiscard]] const core::RuntimeShellCommand* end() const noexcept;
+
+private:
+    std::unique_ptr<std::vector<core::RuntimeShellCommand>> m_items;
+};
 
 enum class HostInputRouteStage : std::uint8_t {
     PlatformLifecycle,
@@ -81,7 +196,7 @@ struct NormalizedHostEvent {
     bool shift = false;
     bool touch_generated_mouse = false;
     std::uint64_t timestamp_ms = 0;
-    std::optional<core::RuntimeInputMessage> proposed_runtime_input;
+    HostRuntimeInputSlot proposed_runtime_input;
 };
 
 [[nodiscard]] NormalizedHostEvent normalize_host_event(const SDL_Event& event,
@@ -102,8 +217,8 @@ struct RuntimeUiInputResult {
     bool wants_keyboard = false;
     bool scrollable_pointer_target = false;
     bool active_text_pointer_target = false;
-    std::vector<core::RuntimeInputMessage> runtime_inputs;
-    std::vector<core::RuntimeShellCommand> shell_commands;
+    HostRuntimeInputBatch runtime_inputs;
+    HostShellCommandBatch shell_commands;
 };
 
 enum class HostActionMode : std::uint8_t {
@@ -168,7 +283,7 @@ struct RequestQuitFallbackAction {
 };
 
 struct RuntimeShellCommandToolingAction {
-    core::RuntimeShellCommand command;
+    HostShellCommandSlot command;
 };
 
 struct FastForwardPresentationToolingAction {};
@@ -181,6 +296,13 @@ using HostToolingAction =
                  RuntimeShellCommandToolingAction, FastForwardPresentationToolingAction,
                  ToggleNativeDebugUiToolingAction, ResetNativeDebugUiRectToolingAction,
                  ResetAndShowNativeDebugUiToolingAction>;
+
+void append_shell_command_actions(const HostShellCommandBatch& commands,
+                                  std::vector<HostToolingAction>& actions);
+[[nodiscard]] bool append_admitted_ui_inputs(const HostRuntimeInputBatch& ui_inputs,
+                                             bool gameplay_eligible, bool history_screen,
+                                             core::RuntimeShellScreen shell_screen,
+                                             HostRuntimeInputBatch& out);
 
 struct HostPointerStateUpdate {
     Vec2 reference_position{};
@@ -218,7 +340,7 @@ enum class HostInputDisposition : std::uint8_t {
 
 struct HostInputRouteResult {
     std::vector<HostLifecycleAction> lifecycle_actions;
-    std::vector<core::RuntimeInputMessage> runtime_inputs;
+    HostRuntimeInputBatch runtime_inputs;
     std::vector<HostToolingAction> tooling_actions;
     std::vector<HostInputActionEvent> input_actions;
     std::optional<core::DesktopInputBinding> captured_binding;

@@ -2,7 +2,7 @@
 
 namespace noveltea::runtime {
 
-bool RuntimeSession::source_owner_is_current(
+bool RuntimeSession::Impl::source_owner_is_current(
     const runtime::DeferredRuntimeCommand& command) const noexcept
 {
     if (command.payload.holds<runtime::RequestAutosaveCommand>() ||
@@ -12,7 +12,7 @@ bool RuntimeSession::source_owner_is_current(
            core::flow_frame_id(m_kernel->state().flow_stack().back()) == *command.source.frame;
 }
 
-core::Diagnostics RuntimeSession::start_detached_scene(const StartDetachedSceneCommand& command,
+core::Diagnostics RuntimeSession::Impl::start_detached_scene(const StartDetachedSceneCommand& command,
                                                        const RuntimeSourceContext& source)
 {
     auto started =
@@ -24,7 +24,7 @@ core::Diagnostics RuntimeSession::start_detached_scene(const StartDetachedSceneC
     return {};
 }
 
-void RuntimeSession::run_detached_flows(std::vector<runtime::RuntimeEvent>& events,
+void RuntimeSession::Impl::run_detached_flows(std::vector<runtime::RuntimeEvent>& events,
                                         std::vector<core::RuntimeObservation>& observations,
                                         core::Diagnostics& diagnostics,
                                         std::chrono::milliseconds elapsed)
@@ -83,7 +83,7 @@ void RuntimeSession::run_detached_flows(std::vector<runtime::RuntimeEvent>& even
     }
 }
 
-void RuntimeSession::stage_spatial_cut(core::SessionState source_state)
+void RuntimeSession::Impl::stage_spatial_cut(core::SessionState source_state)
 {
     std::optional<core::RoomPresentationResolution> source_room;
     if (m_kernel->room_presentation())
@@ -92,7 +92,7 @@ void RuntimeSession::stage_spatial_cut(core::SessionState source_state)
                                          std::move(source_room));
 }
 
-void RuntimeSession::attach_command_context(core::Diagnostics& diagnostics,
+void RuntimeSession::Impl::attach_command_context(core::Diagnostics& diagnostics,
                                             const runtime::DeferredRuntimeCommand& command) const
 {
     if (!command.source.diagnostic)
@@ -104,7 +104,7 @@ void RuntimeSession::attach_command_context(core::Diagnostics& diagnostics,
     }
 }
 
-core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntimeCommand& command)
+core::Diagnostics RuntimeSession::Impl::execute_deferred_command(const DeferredRuntimeCommand& command)
 {
     if (!source_owner_is_current(command)) {
         core::Diagnostics diagnostics{
@@ -504,7 +504,7 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
     return diagnostics;
 }
 
-void RuntimeSession::drain_deferred_commands(std::vector<runtime::RuntimeEvent>& events,
+void RuntimeSession::Impl::drain_deferred_commands(std::vector<runtime::RuntimeEvent>& events,
                                              std::vector<core::RuntimeObservation>& observations,
                                              core::Diagnostics& diagnostics)
 {

@@ -1,30 +1,8 @@
-#include "noveltea/runtime/runtime_session.hpp"
-
-#include "noveltea/runtime/runtime_executor.hpp"
-
-#include <algorithm>
-#include <cmath>
-#include <type_traits>
+#include "runtime_session_internal.hpp"
 
 namespace noveltea::runtime {
-namespace {
 
-core::Diagnostics as_diagnostics(RuntimeExecutionError error)
-{
-    if (auto* diagnostics = std::get_if<core::Diagnostics>(&error))
-        return std::move(*diagnostics);
-    return {core::Diagnostic{.code = "runtime.script_failed",
-                             .message = std::get<ScriptInvocationError>(error).message}};
-}
-
-template<class T> const T* active_blocker(const RuntimeExecutor& kernel)
-{
-    return kernel.state().blocker() ? std::get_if<T>(&*kernel.state().blocker()) : nullptr;
-}
-
-} // namespace
-
-bool RuntimeSession::scene_event_audio_operation_active(
+bool RuntimeSession::Impl::scene_event_audio_operation_active(
     const core::FlowFrameId& owner, const core::SceneId& scene,
     const core::SceneStepId& event) const noexcept
 {
@@ -33,7 +11,7 @@ bool RuntimeSession::scene_event_audio_operation_active(
             return operation.owner == owner && operation.scene == scene && operation.event == event;
         });
 }
-core::Result<void, core::Diagnostics> RuntimeSession::request_audio(
+core::Result<void, core::Diagnostics> RuntimeSession::Impl::request_audio(
     core::compiled::AudioAction action, core::compiled::AudioPurpose purpose,
     std::optional<core::AssetId> asset, std::chrono::milliseconds fade, double gain, double pan,
     bool await_completion, core::compiled::AudioCausality causality,
@@ -149,7 +127,7 @@ core::Result<void, core::Diagnostics> RuntimeSession::request_audio(
     return core::Result<void, core::Diagnostics>::success();
 }
 core::Result<std::size_t, core::Diagnostics>
-RuntimeSession::seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms)
+RuntimeSession::Impl::seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms)
 {
     // A distinct sequence avoids changing causal playback operation identities.
     using Result = core::Result<std::size_t, core::Diagnostics>;
@@ -171,7 +149,7 @@ RuntimeSession::seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms)
 }
 
 core::Result<runtime::PresentationAcceptance, core::Diagnostics>
-RuntimeSession::accept_audio(const core::AudioOperation& operation)
+RuntimeSession::Impl::accept_audio(const core::AudioOperation& operation)
 {
     auto accepted = m_presentation.accept(operation);
     if (!accepted)
@@ -212,7 +190,7 @@ RuntimeSession::accept_audio(const core::AudioOperation& operation)
     return accepted;
 }
 
-void RuntimeSession::reset_audio_replay_lineage()
+void RuntimeSession::Impl::reset_audio_replay_lineage()
 {
     const auto& barriers = m_presentation.checkpoint_status().active_barriers;
     std::erase_if(m_audio_replay_lineage, [&](const auto& entry) {
@@ -234,7 +212,7 @@ void RuntimeSession::reset_audio_replay_lineage()
         track_audio_replay_operation(*m_pending_audio);
 }
 
-void RuntimeSession::track_audio_replay_operation(const core::AudioOperation& operation)
+void RuntimeSession::Impl::track_audio_replay_operation(const core::AudioOperation& operation)
 {
     if (operation.causality != core::compiled::AudioCausality::Causal || !operation.audio_owner)
         return;
@@ -275,7 +253,7 @@ void RuntimeSession::track_audio_replay_operation(const core::AudioOperation& op
          operation.id});
 }
 
-void RuntimeSession::record_audio_boundary(core::AudioOperationId operation,
+void RuntimeSession::Impl::record_audio_boundary(core::AudioOperationId operation,
                                            core::AudioBoundaryOutcome outcome)
 {
     const auto found = std::ranges::find_if(
@@ -288,7 +266,7 @@ void RuntimeSession::record_audio_boundary(core::AudioOperationId operation,
     m_audio_replay_lineage.erase(found);
 }
 
-core::Diagnostics RuntimeSession::replay_audio_boundary(const core::ReplayAudioBoundaryInput& input)
+core::Diagnostics RuntimeSession::Impl::replay_audio_boundary(const core::ReplayAudioBoundaryInput& input)
 {
     const auto mismatch = [this] {
         return core::Diagnostics{
@@ -325,7 +303,7 @@ core::Diagnostics RuntimeSession::replay_audio_boundary(const core::ReplayAudioB
                           input.outcome == core::AudioBoundaryOutcome::Cancelled);
 }
 
-std::span<const core::AudioOperationId> RuntimeSession::current_line_voice_operations() const
+std::span<const core::AudioOperationId> RuntimeSession::Impl::current_line_voice_operations() const
 {
     const auto& blocker = m_kernel->state().blocker();
     const auto* wait = blocker ? std::get_if<core::InputFlowBlocker>(&*blocker) : nullptr;
@@ -333,7 +311,7 @@ std::span<const core::AudioOperationId> RuntimeSession::current_line_voice_opera
         return {};
     return m_line_voice_operations;
 }
-core::Diagnostics RuntimeSession::complete_audio(core::AudioOperationId operation,
+core::Diagnostics RuntimeSession::Impl::complete_audio(core::AudioOperationId operation,
                                                  const core::FlowFrameId& owner,
                                                  const core::AudioCompletionHandle& completion,
                                                  bool cancel)

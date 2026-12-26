@@ -602,10 +602,8 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
         !canceled_action_touch && consumers.runtime_ui) {
         result.route_diagnostics.runtime_ui_processed = true;
         result.runtime_ui_result = consumers.runtime_ui();
-        for (const auto& command : result.runtime_ui_result.shell_commands) {
-            result.tooling_actions.emplace_back(
-                RuntimeShellCommandToolingAction{.command = command});
-        }
+        append_shell_command_actions(result.runtime_ui_result.shell_commands,
+                                     result.tooling_actions);
     }
 
     std::optional<Vec2> projected_pointer;
@@ -706,7 +704,7 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
         if (!diagnostics.gameplay_admitted) {
             result.disposition = HostInputDisposition::Consumed;
         } else if (event.proposed_runtime_input) {
-            result.runtime_inputs.push_back(*event.proposed_runtime_input);
+            result.runtime_inputs.push_back(event.proposed_runtime_input);
             result.disposition = HostInputDisposition::Consumed;
         } else if ((event.kind == NormalizedHostEventKind::MouseButtonDown &&
                     event.mouse_button == SDL_BUTTON_LEFT) ||
@@ -727,26 +725,12 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
         const bool gameplay_eligible =
             context.layout_admission.gameplay == presentation::GameplayInputDisposition::Eligible &&
             !context.effective_pause.paused;
-        bool suppressed = false;
-        for (const auto& input : result.runtime_ui_result.runtime_inputs) {
-            // The modal Pause and Text Log documents deliberately block ordinary
-            // gameplay input. Their history controls request checkpoint replacement,
-            // not gameplay progression. Admit only these captured UI requests from
-            // the corresponding active system screen; the runtime still validates
-            // the exact history target and checkpoint readiness.
-            const bool history_screen = actions.mode == HostActionMode::Shell &&
-                                        (context.shell_screen == core::RuntimeShellScreen::Pause ||
-                                         context.shell_screen == core::RuntimeShellScreen::TextLog);
-            const bool shell_history =
-                history_screen && (input.holds<core::RollbackInput>() ||
-                                   input.holds<core::RollforwardInput>() ||
-                                   (context.shell_screen == core::RuntimeShellScreen::TextLog &&
-                                    input.holds<core::TextLogJumpInput>()));
-            if (gameplay_eligible || shell_history)
-                result.runtime_inputs.push_back(input);
-            else
-                suppressed = true;
-        }
+        const bool history_screen = actions.mode == HostActionMode::Shell &&
+                                    (context.shell_screen == core::RuntimeShellScreen::Pause ||
+                                     context.shell_screen == core::RuntimeShellScreen::TextLog);
+        const bool suppressed = append_admitted_ui_inputs(result.runtime_ui_result.runtime_inputs,
+                                                          gameplay_eligible, history_screen,
+                                                          context.shell_screen, result.runtime_inputs);
         if (suppressed) {
             result.diagnostics.push_back(
                 {.code = context.effective_pause.paused

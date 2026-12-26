@@ -1,12 +1,5 @@
-#include "noveltea/runtime/runtime_session.hpp"
+#include "runtime_session_internal.hpp"
 #include "model_playback_target.hpp"
-
-#include "noveltea/runtime/runtime_executor.hpp"
-
-#include "noveltea/core/message_realization.hpp"
-#include "noveltea/core/rich_text.hpp"
-
-#include <algorithm>
 
 namespace noveltea::runtime {
 namespace {
@@ -74,7 +67,7 @@ double dialogue_cue_progress(const core::compiled::DialogueSemanticCue& cue,
 } // namespace
 
 core::Diagnostics
-RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& input)
+RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& input)
 {
     if (m_dialogue_audio_wait || m_dialogue_presentation_wait)
         return {};
@@ -514,7 +507,7 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
     }
     return {};
 }
-RuntimeDispatchResult RuntimeSession::commit_locale(std::string locale)
+RuntimeDispatchResult RuntimeSession::Impl::commit_locale(std::string locale)
 {
     assert_owner_thread();
     runtime::RuntimeDispatchResult result;
@@ -676,7 +669,7 @@ RuntimeDispatchResult RuntimeSession::commit_locale(std::string locale)
     m_dispatch_active = false;
     return result;
 }
-RuntimeDispatchResult RuntimeSession::reconcile_committed_locale_cues()
+RuntimeDispatchResult RuntimeSession::Impl::reconcile_committed_locale_cues()
 {
     assert_owner_thread();
     runtime::RuntimeDispatchResult result;

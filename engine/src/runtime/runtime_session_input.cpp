@@ -81,7 +81,7 @@ void attach_runtime_context(core::Diagnostics& diagnostics, const RuntimeExecuto
 
 } // namespace
 
-RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputMessage& input,
+RuntimeSession::Impl::WorkResult RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input,
                                                        bool scripted)
 {
     WorkResult result;

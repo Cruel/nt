@@ -68,7 +68,7 @@ void discover_prediction_requirements(
 } // namespace
 
 
-FlowPredictionContext RuntimeSession::build_prediction_context(
+FlowPredictionContext RuntimeSession::Impl::build_prediction_context(
     const FlowPredictionContext& navigation_context,
     const std::optional<ActiveScenePredictionRoot>& active_scene,
     const std::optional<ActiveDialoguePredictionRoot>& active_dialogue,
@@ -140,7 +140,7 @@ FlowPredictionContext RuntimeSession::build_prediction_context(
     return context;
 }
 
-RuntimeSession::RuntimeSession(const core::CompiledProject& project, ScriptInvocationPort& scripts,
+RuntimeSession::Impl::Impl(const core::CompiledProject& project, ScriptInvocationPort& scripts,
                                PresentationModelPort& presentation_model,
                                PresentationRuntimePort& presentation,
                                core::TypedSaveSlotStore& saves,
@@ -209,7 +209,7 @@ RuntimeSession::RuntimeSession(const core::CompiledProject& project, ScriptInvoc
         });
 }
 
-RuntimeSession::~RuntimeSession()
+RuntimeSession::Impl::~Impl()
 {
     assert_owner_thread();
     if (m_layout_profile_scope)
@@ -218,31 +218,31 @@ RuntimeSession::~RuntimeSession()
     invalidate_kernel(runtime::ScriptCancellationReason::RunningGameDestroyed);
 }
 
-void RuntimeSession::assert_owner_thread() const noexcept
+void RuntimeSession::Impl::assert_owner_thread() const noexcept
 {
     assert(std::this_thread::get_id() == m_owner_thread &&
            "RuntimeSession must be used only from its owning thread");
 }
 
-std::size_t RuntimeSession::pending_command_count() const noexcept
+std::size_t RuntimeSession::Impl::pending_command_count() const noexcept
 {
     assert_owner_thread();
     return m_kernel->gateway().command_queue().size();
 }
 
-RuntimeCommandGateway& RuntimeSession::gateway() noexcept
+RuntimeCommandGateway& RuntimeSession::Impl::gateway() noexcept
 {
     assert_owner_thread();
     return m_kernel->gateway();
 }
 
-const RuntimeCommandGateway& RuntimeSession::gateway() const noexcept
+const RuntimeCommandGateway& RuntimeSession::Impl::gateway() const noexcept
 {
     assert_owner_thread();
     return m_kernel->gateway();
 }
 
-void RuntimeSession::record_structural_mutation() noexcept
+void RuntimeSession::Impl::record_structural_mutation() noexcept
 {
     m_transaction_impacts.record(runtime::MutationImpact::StructuralStateChanged);
     m_transaction_impacts.record(runtime::MutationImpact::GameplayUiInvalidated);
@@ -251,7 +251,7 @@ void RuntimeSession::record_structural_mutation() noexcept
     m_transaction_impacts.record(runtime::MutationImpact::ObservationInvalidated);
 }
 
-void RuntimeSession::record_time_mutation(std::chrono::milliseconds elapsed) noexcept
+void RuntimeSession::Impl::record_time_mutation(std::chrono::milliseconds elapsed) noexcept
 {
     if (elapsed.count() <= 0)
         return;
@@ -264,7 +264,7 @@ void RuntimeSession::record_time_mutation(std::chrono::milliseconds elapsed) noe
         m_transaction_elapsed += elapsed;
 }
 
-bool RuntimeSession::scene_event_dependency_pending(const core::FlowFrameId& owner,
+bool RuntimeSession::Impl::scene_event_dependency_pending(const core::FlowFrameId& owner,
                                                     const core::SceneId& scene,
                                                     const core::SceneStepId& event) const noexcept
 {
@@ -290,26 +290,26 @@ bool RuntimeSession::scene_event_dependency_pending(const core::FlowFrameId& own
         });
 }
 
-const core::SessionState& RuntimeSession::presentation_state() const noexcept
+const core::SessionState& RuntimeSession::Impl::presentation_state() const noexcept
 {
     assert_owner_thread();
     return m_kernel->state();
 }
 
-bool RuntimeSession::controller_snapshot_settled() const noexcept
+bool RuntimeSession::Impl::controller_snapshot_settled() const noexcept
 {
     assert_owner_thread();
     return !m_kernel->room_precommit_active() && !m_kernel->pending_presentation_operation() &&
            !m_pending_operation_publication;
 }
 
-std::uint64_t RuntimeSession::presentation_rollback_serial() const noexcept
+std::uint64_t RuntimeSession::Impl::presentation_rollback_serial() const noexcept
 {
     assert_owner_thread();
     return m_kernel->presentation_rollback_serial();
 }
 
-core::Diagnostics RuntimeSession::settle_transaction(bool capture_rollback)
+core::Diagnostics RuntimeSession::Impl::settle_transaction(bool capture_rollback)
 {
     // The execution fault is already reported. Re-projecting the same unsaveable state every frame
     // only repeats save.execution_fault and cannot produce a usable checkpoint.
@@ -367,13 +367,13 @@ core::Diagnostics RuntimeSession::settle_transaction(bool capture_rollback)
     return diagnostics;
 }
 
-void RuntimeSession::queue_input(core::RuntimeInputMessage input)
+void RuntimeSession::Impl::queue_input(core::RuntimeInputMessage input)
 {
     m_script_inputs.push_back(std::move(input));
 }
 
 std::shared_ptr<const core::ModelPoseInputs>
-RuntimeSession::model_playback_source(const core::StageNodeKey& key) const
+RuntimeSession::Impl::model_playback_source(const core::StageNodeKey& key) const
 {
     const auto& snapshot = m_stage_occurrences.snapshot();
     const auto* target = m_stage_occurrences.resolve(key);
@@ -384,7 +384,7 @@ RuntimeSession::model_playback_source(const core::StageNodeKey& key) const
     return found == inputs.end() ? nullptr : found->second;
 }
 
-void RuntimeSession::commit_logical_stage_sample()
+void RuntimeSession::Impl::commit_logical_stage_sample()
 {
     const auto snapshot = m_current_publication ? m_current_publication->stages : nullptr;
     if (snapshot != m_logical_stage_snapshot) {
@@ -400,7 +400,7 @@ void RuntimeSession::commit_logical_stage_sample()
     m_committed_stage_clock = m_logical_clock;
 }
 
-bool RuntimeSession::logical_stage_sample_settled() const
+bool RuntimeSession::Impl::logical_stage_sample_settled() const
 {
     assert_owner_thread();
     return !(!m_current_publication || !m_current_publication->stages || m_force_publication ||
@@ -415,7 +415,7 @@ bool RuntimeSession::logical_stage_sample_settled() const
 }
 
 core::SpatialClickability
-RuntimeSession::spatial_clickability(const core::compiled::ResolvedHotspotTarget& target) const
+RuntimeSession::Impl::spatial_clickability(const core::compiled::ResolvedHotspotTarget& target) const
 {
     if (!logical_stage_sample_settled())
         return {};
@@ -462,7 +462,7 @@ RuntimeSession::spatial_clickability(const core::compiled::ResolvedHotspotTarget
 }
 
 core::Result<InteractableVisibilityObservation, core::Diagnostics>
-RuntimeSession::interactable_visibility(const core::InteractableInstanceId& interactable) const
+RuntimeSession::Impl::interactable_visibility(const core::InteractableInstanceId& interactable) const
 {
     if (!logical_stage_sample_settled())
         return core::Result<InteractableVisibilityObservation, core::Diagnostics>::failure(
@@ -487,13 +487,13 @@ RuntimeSession::interactable_visibility(const core::InteractableInstanceId& inte
         {m_current_publication->revision, *visible.value_if()});
 }
 
-core::Diagnostic RuntimeSession::diagnostic(std::string code, std::string message) const
+core::Diagnostic RuntimeSession::Impl::diagnostic(std::string code, std::string message) const
 {
     return core::Diagnostic{.code = std::move(code), .message = std::move(message)};
 }
 
 core::Diagnostics
-RuntimeSession::capture_command_builder_subject(const core::compiled::InteractionSubject& subject)
+RuntimeSession::Impl::capture_command_builder_subject(const core::compiled::InteractionSubject& subject)
 {
     auto reference = m_kernel->command_builder_reference(subject, m_runtime_locale);
     if (!reference)
@@ -513,7 +513,7 @@ RuntimeSession::capture_command_builder_subject(const core::compiled::Interactio
     return {};
 }
 
-void RuntimeSession::invalidate_kernel(ScriptCancellationReason reason) noexcept
+void RuntimeSession::Impl::invalidate_kernel(ScriptCancellationReason reason) noexcept
 {
     if (!m_kernel)
         return;
@@ -527,7 +527,7 @@ void RuntimeSession::invalidate_kernel(ScriptCancellationReason reason) noexcept
     m_scripts.invalidate_capabilities(generation);
 }
 
-core::Diagnostics RuntimeSession::run_kernel(std::vector<runtime::RuntimeEvent>& events,
+core::Diagnostics RuntimeSession::Impl::run_kernel(std::vector<runtime::RuntimeEvent>& events,
                                              std::vector<core::RuntimeObservation>& observations,
                                              bool fast_forward)
 {
@@ -575,7 +575,7 @@ core::Diagnostics RuntimeSession::run_kernel(std::vector<runtime::RuntimeEvent>&
 }
 
 core::Diagnostics
-RuntimeSession::run_kernel_once(std::vector<runtime::RuntimeEvent>& events,
+RuntimeSession::Impl::run_kernel_once(std::vector<runtime::RuntimeEvent>& events,
                                 std::vector<core::RuntimeObservation>& observations,
                                 bool fast_forward)
 {
@@ -628,20 +628,20 @@ RuntimeSession::run_kernel_once(std::vector<runtime::RuntimeEvent>& events,
     return diagnostics;
 }
 
-void RuntimeSession::stage_gateway_events()
+void RuntimeSession::Impl::stage_gateway_events()
 {
     for (auto& event : m_kernel->gateway().take_events())
         m_pending_events.emplace_back(std::move(event));
 }
 
-void RuntimeSession::drain_pending_events(std::vector<runtime::RuntimeEvent>& events)
+void RuntimeSession::Impl::drain_pending_events(std::vector<runtime::RuntimeEvent>& events)
 {
     events.insert(events.end(), std::make_move_iterator(m_pending_events.begin()),
                   std::make_move_iterator(m_pending_events.end()));
     m_pending_events.clear();
 }
 
-void RuntimeSession::drain_script_inputs(std::vector<runtime::RuntimeEvent>& events,
+void RuntimeSession::Impl::drain_script_inputs(std::vector<runtime::RuntimeEvent>& events,
                                          std::vector<core::RuntimeObservation>& observations,
                                          core::Diagnostics& diagnostics)
 {
@@ -678,7 +678,7 @@ void RuntimeSession::drain_script_inputs(std::vector<runtime::RuntimeEvent>& eve
     m_draining_script_inputs = false;
 }
 
-void RuntimeSession::collect_runtime_actions(core::Diagnostics& diagnostics)
+void RuntimeSession::Impl::collect_runtime_actions(core::Diagnostics& diagnostics)
 {
     // Before admission, gateway events and commands belong to the candidate.
     // They must not escape into the host's committed presentation or audio.
@@ -751,7 +751,7 @@ void RuntimeSession::collect_runtime_actions(core::Diagnostics& diagnostics)
 
 
 core::Result<core::ControllerCommandBatchInput, core::Diagnostics>
-RuntimeSession::rebind_controller_replay(const core::ControllerCommandBatchInput& batch,
+RuntimeSession::Impl::rebind_controller_replay(const core::ControllerCommandBatchInput& batch,
                                          ControllerReplayLineage& lineage) const
 {
     using Result = core::Result<core::ControllerCommandBatchInput, core::Diagnostics>;
@@ -864,7 +864,7 @@ RuntimeSession::rebind_controller_replay(const core::ControllerCommandBatchInput
     return Result::success(std::move(rebound));
 }
 
-void RuntimeSession::finish_controller_recording(bool accepted)
+void RuntimeSession::Impl::finish_controller_recording(bool accepted)
 {
     if (!m_pending_controller_recording)
         return;
@@ -920,7 +920,7 @@ void RuntimeSession::finish_controller_recording(bool accepted)
     }
 }
 
-bool RuntimeSession::settle_presentation_publication(core::PresentationOperationId operation,
+bool RuntimeSession::Impl::settle_presentation_publication(core::PresentationOperationId operation,
                                                      bool admitted)
 {
     assert_owner_thread();
@@ -992,7 +992,7 @@ bool RuntimeSession::settle_presentation_publication(core::PresentationOperation
     return true;
 }
 
-bool RuntimeSession::cancel_pending_presentation_publication()
+bool RuntimeSession::Impl::cancel_pending_presentation_publication()
 {
     assert_owner_thread();
     if (!m_pending_operation_publication)
@@ -1002,7 +1002,7 @@ bool RuntimeSession::cancel_pending_presentation_publication()
 
 
 
-RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& input)
+RuntimeDispatchResult RuntimeSession::Impl::dispatch(const core::RuntimeInputMessage& input)
 {
     assert_owner_thread();
     runtime::RuntimeDispatchResult result;
@@ -1185,7 +1185,7 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
     return result;
 }
 
-RuntimeDispatchResult RuntimeSession::publish_initial_state()
+RuntimeDispatchResult RuntimeSession::Impl::publish_initial_state()
 {
     assert_owner_thread();
     runtime::RuntimeDispatchResult result;
@@ -1229,7 +1229,7 @@ RuntimeDispatchResult RuntimeSession::publish_initial_state()
 
 
 
-void RuntimeSession::set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept
+void RuntimeSession::Impl::set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept
 {
     assert_owner_thread();
     if (m_effective_gameplay_pause == pause)
@@ -1238,11 +1238,304 @@ void RuntimeSession::set_effective_gameplay_pause(core::EffectiveGameplayPause p
     m_force_publication = true;
 }
 
-bool RuntimeSession::explicit_gameplay_paused() const noexcept
+bool RuntimeSession::Impl::explicit_gameplay_paused() const noexcept
 {
     assert_owner_thread();
     return m_kernel->state().gameplay_paused();
 }
 
+RuntimeSession::RuntimeSession(std::unique_ptr<Impl> impl) noexcept : m_impl(std::move(impl)) {}
+RuntimeSession::~RuntimeSession() = default;
+RuntimeSession::RuntimeSession(RuntimeSession&&) noexcept = default;
+RuntimeSession& RuntimeSession::operator=(RuntimeSession&&) noexcept = default;
+
+core::Result<std::unique_ptr<RuntimeSession>, core::Diagnostics>
+RuntimeSession::prepare_rollback_candidate(std::uint64_t entry_id, ScriptInvocationPort& scripts,
+                                           PresentationRuntimePort& presentation,
+                                           core::TypedSaveSlotStore& saves) const
+{
+    return m_impl->prepare_rollback_candidate(entry_id, scripts, presentation, saves);
+}
+
+const RuntimeRollbackHistory::Entry*
+RuntimeSession::rollback_target(const core::RuntimeInputMessage& input) const noexcept
+{
+    return m_impl->rollback_target(input);
+}
+
+void RuntimeSession::project_rollback_availability(core::TypedRuntimeUIViewState& view) const
+{
+    m_impl->project_rollback_availability(view);
+}
+
+std::size_t RuntimeSession::rollback_depth(bool forward) const noexcept
+{
+    return m_impl->rollback_depth(forward);
+}
+
+bool RuntimeSession::rollback_capture_enabled() const noexcept
+{
+    return m_impl->rollback_capture_enabled();
+}
+
+void RuntimeSession::set_rollback_capture_enabled(bool enabled) noexcept
+{
+    m_impl->m_runtime_budget.capture_rollback = enabled;
+    if (!enabled)
+        m_impl->m_checkpoint_service.block_rollback();
+}
+
+RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& input)
+{
+    return m_impl->dispatch(input);
+}
+
+const core::CompiledProject& RuntimeSession::compiled_project() const noexcept
+{
+    return m_impl->m_project;
+}
+
+core::Diagnostics RuntimeSession::seed_profile_state(const core::ProfileStateSeed& seed)
+{
+    return m_impl->seed_profile_state(seed);
+}
+
+const core::PlayerProfileState& RuntimeSession::profile_state() const noexcept
+{
+    return m_impl->m_profile.accepted_state();
+}
+
+RuntimeProfileContext RuntimeSession::replacement_profile_context() const
+{
+    return m_impl->replacement_profile_context();
+}
+
+void RuntimeSession::bind_profile_host_admission() noexcept
+{
+    m_impl->m_profile_host_admission = true;
+}
+
+core::Diagnostics RuntimeSession::settle_profile_host_transaction(bool admitted)
+{
+    return m_impl->settle_profile_host_transaction(admitted);
+}
+
+std::shared_ptr<LayoutProfileWriteScope> RuntimeSession::begin_layout_profile_event()
+{
+    return m_impl->begin_layout_profile_event();
+}
+
+std::optional<core::LayoutProfileEventInput> RuntimeSession::finish_layout_profile_event(
+    std::shared_ptr<LayoutProfileWriteScope> scope, bool succeeded,
+    std::vector<core::RuntimeInputMessage>& inputs, bool has_shell_commands,
+    core::Diagnostics& diagnostics)
+{
+    return m_impl->finish_layout_profile_event(std::move(scope), succeeded, inputs,
+                                               has_shell_commands, diagnostics);
+}
+
+core::Diagnostics RuntimeSession::take_profile_diagnostics()
+{
+    return std::exchange(m_impl->m_profile_diagnostics, {});
+}
+
+bool RuntimeSession::settle_presentation_publication(core::PresentationOperationId operation,
+                                                     bool admitted)
+{
+    return m_impl->settle_presentation_publication(operation, admitted);
+}
+
+bool RuntimeSession::cancel_pending_presentation_publication()
+{
+    return m_impl->cancel_pending_presentation_publication();
+}
+
+RuntimeDispatchResult RuntimeSession::publish_initial_state()
+{
+    return m_impl->publish_initial_state();
+}
+
+RuntimeDispatchResult RuntimeSession::commit_locale(std::string locale)
+{
+    return m_impl->commit_locale(std::move(locale));
+}
+
+RuntimeDispatchResult RuntimeSession::reconcile_committed_locale_cues()
+{
+    return m_impl->reconcile_committed_locale_cues();
+}
+
+std::string_view RuntimeSession::runtime_locale() const noexcept
+{
+    return m_impl->m_runtime_locale;
+}
+
+core::Result<StageMotionPosition, core::Diagnostics> RuntimeSession::control_stage_playback(
+    const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
+    const PlaybackIdentity* expected, const StageMotionControl* control)
+{
+    return m_impl->stage_playback(key, occurrence, expected, control);
+}
+
+core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+RuntimeSession::control_cinematic_playback(const core::CinematicPlaybackFilter& filter,
+                                           const PlaybackIdentity* expected,
+                                           const StageMotionControl* control)
+{
+    return m_impl->cinematic_playback(filter, expected, control);
+}
+
+core::Result<core::CinematicPlaybackStatus, core::Diagnostics>
+RuntimeSession::control_cinematic_audio(core::PresentationOperationId operation,
+                                        const PlaybackIdentity* expected,
+                                        std::optional<float> volume, std::optional<bool> muted)
+{
+    return m_impl->cinematic_audio_control(operation, expected, volume, muted);
+}
+
+core::PresentationOperationId RuntimeSession::allocate_presentation_operation_id() noexcept
+{
+    m_impl->assert_owner_thread();
+    return core::PresentationOperationId::from_number(m_impl->m_next_presentation_id++);
+}
+
+core::AudioOperationId RuntimeSession::allocate_audio_operation_id() noexcept
+{
+    m_impl->assert_owner_thread();
+    return core::AudioOperationId::from_number(m_impl->m_next_audio_id++);
+}
+
+const core::SessionState& RuntimeSession::presentation_state() const noexcept
+{
+    return m_impl->presentation_state();
+}
+
+std::optional<core::SeenContentId> RuntimeSession::current_text_identity() const
+{
+    return m_impl->current_text_identity();
+}
+
+std::span<const core::AudioOperationId> RuntimeSession::current_line_voice_operations() const
+{
+    return m_impl->current_line_voice_operations();
+}
+
+const RuntimeCheckpointService& RuntimeSession::checkpoint_service() const noexcept
+{
+    m_impl->assert_owner_thread();
+    return m_impl->m_checkpoint_service;
+}
+
+std::vector<core::CheckpointSaveOutcome> RuntimeSession::take_checkpoint_save_outcomes()
+{
+    m_impl->assert_owner_thread();
+    return m_impl->m_checkpoint_service.take_completed_save_outcomes();
+}
+
+std::optional<core::CheckpointThumbnailCaptureRequest>
+RuntimeSession::pending_checkpoint_thumbnail_capture() const noexcept
+{
+    m_impl->assert_owner_thread();
+    return m_impl->m_checkpoint_service.pending_thumbnail_capture();
+}
+
+core::Result<void, core::Diagnostics> RuntimeSession::attach_checkpoint_thumbnail(
+    const core::CheckpointThumbnailCaptureRequest& request, core::SaveCheckpointThumbnail thumbnail)
+{
+    m_impl->assert_owner_thread();
+    return m_impl->m_checkpoint_service.attach_thumbnail(request, std::move(thumbnail));
+}
+
+bool RuntimeSession::discard_checkpoint_thumbnail_capture(
+    const core::CheckpointThumbnailCaptureRequest& request) noexcept
+{
+    m_impl->assert_owner_thread();
+    return m_impl->m_checkpoint_service.discard_thumbnail_capture(request);
+}
+
+std::size_t RuntimeSession::pending_command_count() const noexcept
+{
+    return m_impl->pending_command_count();
+}
+
+RuntimeCommandGateway& RuntimeSession::gateway() noexcept
+{
+    return m_impl->gateway();
+}
+
+const RuntimeCommandGateway& RuntimeSession::gateway() const noexcept
+{
+    return m_impl->gateway();
+}
+
+core::SpatialClickability
+RuntimeSession::spatial_clickability(const core::compiled::ResolvedHotspotTarget& target) const
+{
+    return m_impl->spatial_clickability(target);
+}
+
+bool RuntimeSession::explicit_gameplay_paused() const noexcept
+{
+    return m_impl->explicit_gameplay_paused();
+}
+
+bool RuntimeSession::controller_snapshot_settled() const noexcept
+{
+    return m_impl->controller_snapshot_settled();
+}
+
+std::uint64_t RuntimeSession::presentation_rollback_serial() const noexcept
+{
+    return m_impl->presentation_rollback_serial();
+}
+
+bool RuntimeSession::controller_replay_active() const noexcept
+{
+    return m_impl->m_controller_replay;
+}
+
+bool RuntimeSession::audio_replay_active() const noexcept
+{
+    return m_impl->m_audio_replay_active;
+}
+
+const std::vector<core::RecordedControllerBatch>&
+RuntimeSession::recorded_controller_batches() const noexcept
+{
+    return m_impl->m_recorded_controller_batches;
+}
+
+std::size_t RuntimeSession::controller_replay_position() const noexcept
+{
+    return m_impl->m_controller_replay_position;
+}
+
+const std::vector<core::RecordedStageActivityOutcome>&
+RuntimeSession::recorded_stage_activity_outcomes() const noexcept
+{
+    return m_impl->m_recorded_stage_activity_outcomes;
+}
+
+const std::vector<core::RecordedAudioSeekReceipt>&
+RuntimeSession::recorded_audio_seek_receipts() const noexcept
+{
+    return m_impl->m_recorded_audio_seek_receipts;
+}
+
+const std::vector<core::RecordedAudioBoundary>&
+RuntimeSession::recorded_audio_boundaries() const noexcept
+{
+    return m_impl->m_recorded_audio_boundaries;
+}
+
+void RuntimeSession::set_effective_gameplay_pause(core::EffectiveGameplayPause pause) noexcept
+{
+    m_impl->set_effective_gameplay_pause(std::move(pause));
+}
+
+std::vector<CinematicControlCommand> RuntimeSession::take_cinematic_controls()
+{
+    return m_impl->take_cinematic_controls();
+}
 
 } // namespace noveltea::runtime
