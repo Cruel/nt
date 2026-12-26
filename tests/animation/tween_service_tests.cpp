@@ -86,22 +86,6 @@ TEST_CASE("TweenService resolves zero-duration tracks without a backend tick")
     CHECK(sample->completed);
 }
 
-TEST_CASE("TweenService exposes Twink easing without exposing Twink types")
-{
-    TweenService tweens;
-    const auto started = tweens.start_scalar({.from = 0.0f,
-                                              .to = 1.0f,
-                                              .duration = std::chrono::seconds{1},
-                                              .easing = TweenEasing::QuadraticIn});
-    REQUIRE(started);
-
-    tweens.advance(std::chrono::milliseconds{500});
-    const auto sample = tweens.sample(*started.value_if());
-    REQUIRE(sample);
-    CHECK(sample->value == Catch::Approx(0.25f));
-    CHECK(sample->normalized_time == Catch::Approx(0.5f));
-}
-
 TEST_CASE("TweenService samples independent of clock partition")
 {
     TweenService single;
@@ -191,6 +175,8 @@ TEST_CASE("TweenService scalar presets match the independent legacy easing refer
             REQUIRE(sample);
             CHECK(sample->value == Catch::Approx(reference.samples[step]).epsilon(0).margin(1e-5));
             CHECK(sample->completed == (step == 100));
+            if (step == 50)
+                CHECK(sample->normalized_time == Catch::Approx(0.5f));
             if (step < 100)
                 tweens.advance(std::chrono::milliseconds{1});
         }

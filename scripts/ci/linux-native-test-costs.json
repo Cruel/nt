@@ -531,7 +531,6 @@
     "Texture preparation task obeys inline cooperative and threaded executor contracts": 0.01,
     "TransitionGroup target construction is atomic and rejects excluded planes": 0,
     "TweenService advances retained scalar samples through Twink": 0,
-    "TweenService exposes Twink easing without exposing Twink types": 0,
     "TweenService rejects invalid endpoints and negative duration": 0,
     "TweenService resolves zero-duration tracks without a backend tick": 0,
     "TweenService supports independent backend-local tracks": 0,
