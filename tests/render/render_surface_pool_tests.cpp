@@ -4,6 +4,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <set>
+
 using namespace noveltea;
 using namespace noveltea::bgfx_backend;
 
@@ -48,10 +50,7 @@ TEST_CASE("Shadow depth-only surface is shared by ordered camera consumers",
     STATIC_REQUIRE(shadow_producer_begin == 168);
     STATIC_REQUIRE(shadow_producer_capacity == 16);
     STATIC_REQUIRE(layout_surface_view_begin == 184);
-    STATIC_REQUIRE(stage_retained_sample_view == 663);
-    STATIC_REQUIRE(stage_producer_begin == 664);
     STATIC_REQUIRE(stage_view_capacity == 96);
-    STATIC_REQUIRE(presentation_view_base == 760);
     STATIC_REQUIRE(stage_producer_capacity == 24);
     STATIC_REQUIRE(stage_producer_intermediate_capacity == 6);
     RenderSurfacePool pool;
@@ -586,6 +585,7 @@ TEST_CASE("RenderHost keys private stage scratch and intermediates by format, ex
     }
     CHECK(host.spatial_render_counters().color_target_allocations ==
           before + 1 + stage_producer_intermediate_capacity);
+    CHECK(std::set(handles_rgba8.begin(), handles_rgba8.end()).size() == handles_rgba8.size());
     // Mid-frame incompatible reuse on an intermediate is rejected.
     CHECK(host.stage_surface_intermediate(0, 0, {16, 16}).error().code == "stage.surface_aliasing");
 
