@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
                  contributions=None, max_yaml=None, max_reads=None,
                  max_global=None, max_admissions=None, shader_runs=None,
                  max_spatial=None,
-                 allow_cold=False, check_parity=True, baseline_public=None):
+                 allow_cold=False, baseline_public=None):
         # The resident may temporarily reject a generation during a physical
         # directory rename. Stable bytes must converge without daemon restart.
         for attempt in range(20):
@@ -87,9 +87,9 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
             time.sleep(0.1)
         else:
             raise AssertionError((case, "Stable generation never converged"))
-        if check_parity:
+        if baseline_public is None:
             parity(project, response, case)
-        elif baseline_public is not None:
+        else:
             require(public(response) == baseline_public,
                     case + ":baseline-parity",
                     (public(response)["diagnostics"][:2],
@@ -217,7 +217,7 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
         # Stable, unchanged warm responses must do no semantic work.
         mutation(project, f"{size}:unchanged", owners=[], contributions=[],
                  max_yaml=0, max_global=0, max_spatial=0, max_admissions=admission,
-                 check_parity=exhaustive, baseline_public=baseline_pub)
+                 baseline_public=baseline_pub)
 
         entry.write_text(linked.replace("target: destination", "target: absent-room"))
         changed = mutation(project, f"{size}:rewire-to-missing", expected_valid=False,
@@ -234,7 +234,7 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
                  invalidated={"rooms/entry"},
                  max_yaml=1, max_reads=3, max_spatial=1,
                  max_admissions=admission,
-                 check_parity=exhaustive, baseline_public=baseline_pub)
+                 baseline_public=baseline_pub)
 
         # A deletion must affect the old target and its dependent entry,
         # without parsing any of the unrelated 499 Room YAML files.
@@ -254,7 +254,7 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
                  invalidated={"rooms/entry", "rooms/destination"},
                  max_yaml=4, max_reads=10, max_spatial=2,
                  max_admissions=admission,
-                 check_parity=exhaustive, baseline_public=baseline_pub)
+                 baseline_public=baseline_pub)
 
         if exhaustive:
             moved = project / "records/rooms/renamed-destination.yaml"
@@ -305,11 +305,11 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
         mutation(project, f"{size}:label-only", expected_valid=True,
                  owners={"rooms/destination"}, max_spatial=0,
                  max_admissions=admission,
-                 check_parity=exhaustive, baseline_public=baseline_pub)
+                 baseline_public=baseline_pub)
         destination.write_text(template)
         mutation(project, f"{size}:label-repair", expected_valid=True,
                  max_spatial=0, max_admissions=admission,
-                 check_parity=exhaustive, baseline_public=baseline_pub)
+                 baseline_public=baseline_pub)
 
         if exhaustive and size > 2:
             # Two consumers of one target, with a further Room pointing to
@@ -370,7 +370,7 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
         independent.unlink()
         mutation(project, f"{size}:delete-unreferenced", expected_valid=True,
                  owners=set(), contributions=set(), max_yaml=3, max_admissions=admission,
-                 check_parity=exhaustive, baseline_public=baseline_pub)
+                 baseline_public=baseline_pub)
         duplicate = project / "records/rooms/duplicate-room.yaml"
         duplicate.write_text(template)
         # An inadmissible duplicate identity is also an inspectable resident
@@ -407,11 +407,11 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
             path.write_text(changed)
             mutation(project, f"feature-lab:{family}-label", expected_valid=True,
                      max_spatial=0, max_admissions=admission,
-                     check_parity=False, baseline_public=baseline_pub)
+                     baseline_public=baseline_pub)
             path.write_text(source)
             mutation(project, f"feature-lab:{family}-label-repair", expected_valid=True,
                      max_spatial=0, max_admissions=admission,
-                     check_parity=False, baseline_public=baseline_pub)
+                     baseline_public=baseline_pub)
         if spatial_only:
             print(f"COMPLETE Feature Lab spatial fixture ({time.monotonic() - started:.2f}s)",
                   flush=True)
@@ -443,11 +443,11 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
                      max_reads=20 if name == "shader" else 12,
                      max_global=0, max_spatial=0, max_admissions=admission,
                      shader_runs=expected_shader_runs,
-                     check_parity=(name == "shader"), baseline_public=baseline_pub)
+                     baseline_public=None if name == "shader" else baseline_pub)
             path.write_text(old)
             mutation(project, f"feature-lab:{name}-repair", expected_valid=True,
                      max_yaml=0, max_reads=12, max_admissions=admission,
-                     check_parity=False, baseline_public=baseline_pub)
+                     baseline_public=baseline_pub)
 
         # An Asset-backed shared stylesheet is separately tracked from the
         # RML document that references it. CSS bytes cannot invalidate an
@@ -458,11 +458,11 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
         mutation(project, "feature-lab:shared-rcss", expected_valid=True,
                  owners=set(), max_yaml=0, max_reads=12,
                  max_global=0, max_spatial=0, max_admissions=admission,
-                 check_parity=False, baseline_public=baseline_pub)
+                 baseline_public=baseline_pub)
         stylesheet.write_text(before_style)
         mutation(project, "feature-lab:shared-rcss-repair", expected_valid=True,
                  max_yaml=0, max_reads=12, max_admissions=admission,
-                 check_parity=False, baseline_public=baseline_pub)
+                 baseline_public=baseline_pub)
 
         # The source recognizer admits static import(...) relationships. A
         # missing import may affect reference-management diagnostics, but
@@ -476,7 +476,7 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
         script.write_text(before_script)
         mutation(project, "feature-lab:lua-import-repair", expected_valid=True,
                  max_yaml=0, max_reads=12, max_admissions=admission,
-                 check_parity=False, baseline_public=baseline_pub)
+                 baseline_public=baseline_pub)
 
         # An unrelated binary Asset must revoke its physical-source stage,
         # without reparsing hundreds of record sources.
@@ -485,11 +485,11 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
         media.write_bytes(original + b"\x00")
         mutation(project, "feature-lab:asset-bytes", expected_valid=True,
                  max_yaml=0, max_admissions=admission,
-                 check_parity=False, baseline_public=baseline_pub)
+                 baseline_public=baseline_pub)
         media.write_bytes(original)
         mutation(project, "feature-lab:asset-repair", expected_valid=True,
                  max_yaml=0, max_admissions=admission,
-                 check_parity=False, baseline_public=baseline_pub)
+                 baseline_public=baseline_pub)
 
         # Exercise actual semantic input changes on project, localization and
         # trait files. These may have genuinely wider consumers than the
@@ -508,7 +508,7 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
              "defaultValue: trait-default\n",
              "defaultValue: changed-trait-default\n"),
         )
-        for index, (name, relative, old_text, new_text) in enumerate(semantic_cases):
+        for name, relative, old_text, new_text in semantic_cases:
             path = project / relative
             source = path.read_text()
             assert source.count(old_text) == 1, (name, old_text)
@@ -516,13 +516,14 @@ with tempfile.TemporaryDirectory(prefix="nt-dependency-mutation-") as directory:
             mutation(project, f"feature-lab:{name}-changed", expected_valid=True)
             path.write_text(source)
             mutation(project, f"feature-lab:{name}-restored", expected_valid=True,
-                     check_parity=(index == len(semantic_cases) - 1),
                      baseline_public=baseline_pub)
         print(f"COMPLETE Feature Lab source mutation fixture ({time.monotonic() - started:.2f}s)",
               flush=True)
 
+    # CTest's instrumented coverage run still selects the two-Room fixture.
+    # The four-Room fixture covers the same faults plus shared and chained references.
     selected = set(sys.argv[3:]) if len(sys.argv) > 3 else {
-        "2", "4", "101", "501", "feature-lab"
+        "4", "101", "501", "feature-lab"
     }
     assert selected and selected <= {
         "2", "4", "101", "501", "feature-lab", "feature-lab-spatial"

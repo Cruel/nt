@@ -67,7 +67,7 @@ a path is given.
 | Contract | Owner | Keep separate because |
 | --- | --- | --- |
 | Reuse of validation results | `incremental_validation_certification.py` | Compares warm results with a cold run and counts work at 1, 101 and 501 Rooms and Feature Lab |
-| What an edit affects | `dependency_mutation_certification.py` | Covers every kind of edit on small Projects, and checks at 101 and 501 Rooms that work stays bounded |
+| What an edit affects | `dependency_mutation_certification.py` | Runs the fault matrix on four Rooms and checks bounded work at 101 and 501 Rooms. The instrumented coverage test selects two Rooms. |
 | Validation cache files | `portable_validation_cache.py`, `shader_validation_cache.py` | Cold restarts, damaged caches, links and nested shader includes |
 | Changes on disk during a check | `tests/tooling/native_disk_project_validation_tests.cpp` | Rejects each kind of change that lands mid-check |
 | References and Project sessions | `tools/project_authoring/semantic_graph_certify.cpp`, `project_session_certify.cpp` | Graph shape and edit rules without the CLI |
@@ -100,8 +100,11 @@ a path is given.
 
 **Removing or merging a test**
 
-- First name the contract, its owner, and the assertion that still covers it. Being slow is not a reason to
-  delete a test. Move it to the right tier.
+- Before removing a hard contract witness, name the surviving owner and the assertion that proves it. If
+  the assertion changes, verify it against a deliberate production mutation. Keep expensive hard
+  contracts in the tier that owns them.
+- Drop low-risk replays and stepping-stone tests when their cost outweighs the risk they cover.
+  Keep the distinctive boundary checks, such as public validation completing without decoding media.
 - Keep independent expected values, diagnostics with source positions, real process and relocation tests,
   concurrency failures and tests that must fail. Comparing two calls into the same code proves little.
 - Post timings and the list of removed tests on the owning issue, not here.

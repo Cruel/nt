@@ -11,7 +11,6 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
-#include <cstring>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,7 +21,6 @@
 #include <io.h>
 #include <windows.h>
 #else
-#include <sys/ioctl.h>
 #include <unistd.h>
 #endif
 
@@ -35,33 +33,6 @@ using NativeOperation = std::uint64_t (*)(const std::uint8_t*, std::uint64_t, st
 
 constexpr std::size_t native_response_headroom = 64 * 1024;
 constexpr std::size_t project_authority_response_capacity = 16 * 1024 * 1024;
-
-std::uint64_t terminal_size_json(const std::uint8_t*, std::uint64_t, std::uint8_t* response,
-                                 std::uint64_t response_capacity)
-{
-    Json result = Json::object({{"columns", nullptr}, {"rows", nullptr}});
-#if defined(_WIN32)
-    CONSOLE_SCREEN_BUFFER_INFO info{};
-    const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
-    if (output != INVALID_HANDLE_VALUE && output != nullptr &&
-        GetConsoleScreenBufferInfo(output, &info)) {
-        result["columns"] =
-            static_cast<std::uint64_t>(info.srWindow.Right - info.srWindow.Left + 1);
-        result["rows"] = static_cast<std::uint64_t>(info.srWindow.Bottom - info.srWindow.Top + 1);
-    }
-#else
-    winsize size{};
-    if (::ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0 && size.ws_col > 0 && size.ws_row > 0) {
-        result["columns"] = static_cast<std::uint64_t>(size.ws_col);
-        result["rows"] = static_cast<std::uint64_t>(size.ws_row);
-    }
-#endif
-    const auto text = json_access::dump(result);
-    const auto required = static_cast<std::uint64_t>(text.size());
-    if (response != nullptr && response_capacity >= required && required != 0)
-        std::memcpy(response, text.data(), text.size());
-    return required;
-}
 
 std::size_t response_capacity(std::uint64_t required)
 {
@@ -117,8 +88,6 @@ NativeOperation operation_for(std::string_view operation)
         return &noveltea_tooling_native_disk_project_validation_json;
     if (operation == "native-project-commands")
         return &noveltea_tooling_native_project_commands_json;
-    if (operation == "terminal-size")
-        return &terminal_size_json;
     return nullptr;
 }
 

@@ -85,14 +85,3 @@ TEST_CASE("Native daemon dispatch executes stateful broker actions once")
     request["action"] = "serve-wait";
     REQUIRE(invoke_daemon(request)["ok"] == true);
 }
-
-TEST_CASE("Native tooling dispatch reports terminal dimensions when available")
-{
-    const auto terminal = invoke_native_dispatch("terminal-size", "");
-    REQUIRE(terminal.contains("columns"));
-    REQUIRE(terminal.contains("rows"));
-    if (!terminal["columns"].is_null())
-        CHECK(terminal["columns"].as<std::uint64_t>() > 0);
-    if (!terminal["rows"].is_null())
-        CHECK(terminal["rows"].as<std::uint64_t>() > 0);
-}

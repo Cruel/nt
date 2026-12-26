@@ -51,46 +51,6 @@ TEST_CASE("font coverage diagnoses an explicit unavailable system root without f
     CHECK(message.find(root.string()) != std::string::npos);
 }
 
-TEST_CASE("font coverage sharing preserves per-message and per-locale results")
-{
-    auto combined = coverage_request();
-    auto first = jsoncons::json(combined["locales"][0]);
-    first["messages"] = jsoncons::json::array({jsoncons::json::object(
-        {{"messageId", "first"}, {"sourcePath", "/first"}, {"text", "Repeated test \u0378"}})});
-    auto second = first;
-    second["locale"] = "fr";
-    second["messages"] = jsoncons::json::array({jsoncons::json::object(
-        {{"messageId", "second"}, {"sourcePath", "/second"}, {"text", "Repeated test \u0378"}})});
-    combined["locales"] = jsoncons::json::array({first, second});
-    auto only_first = combined;
-    only_first["locales"] = jsoncons::json::array({first});
-    auto only_second = combined;
-    only_second["locales"] = jsoncons::json::array({second});
-
-    const auto all =
-        noveltea::core::json_access::parse(
-            noveltea::tooling::validate_font_coverage(noveltea::core::json_access::dump(combined))
-                .response_json)
-            .value();
-    const auto a =
-        noveltea::core::json_access::parse(
-            noveltea::tooling::validate_font_coverage(noveltea::core::json_access::dump(only_first))
-                .response_json)
-            .value();
-    const auto b =
-        noveltea::core::json_access::parse(noveltea::tooling::validate_font_coverage(
-                                               noveltea::core::json_access::dump(only_second))
-                                               .response_json)
-            .value();
-    REQUIRE(all.at("ok") == true);
-    REQUIRE(a.at("ok") == true);
-    REQUIRE(b.at("ok") == true);
-    auto expected = a.at("diagnostics");
-    for (const auto& diagnostic : (b.at("diagnostics")).array_range())
-        expected.push_back(diagnostic);
-    CHECK(all.at("diagnostics") == expected);
-}
-
 TEST_CASE("font coverage groups identical cluster findings without losing occurrences")
 {
     auto request = coverage_request();

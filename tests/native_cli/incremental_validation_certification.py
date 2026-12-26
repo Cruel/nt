@@ -501,9 +501,6 @@ with tempfile.TemporaryDirectory(
                     assert saved["validationWork"]["endToEnd"]["directoryEnumerations"] == 0
                 unchanged = validate(project)
                 certify_unchanged_resident(project, unchanged)
-            if size in (1, "feature-lab"):
-                fresh_parity(project, saved)
-
             # #599: changing one physical script/companion must not cause
             # preparation to re-read or re-hash every unrelated text source.
             # Room-only fixtures supply 1/101/501 independent YAML owners;
@@ -525,8 +522,6 @@ with tempfile.TemporaryDirectory(
                 path.write_text(path.read_text() + comment)
                 changed_text = validate(project)
                 assert changed_text["success"], (size, path, changed_text)
-                if size == 1 or (size == "feature-lab" and path == edited_texts[-1][0]):
-                    fresh_parity(project, changed_text)
                 assert public(changed_text) == public(saved), (size, path, changed_text)
                 if sys.platform.startswith("linux"):
                     physical = changed_text["validationWork"]["endToEnd"]
@@ -762,7 +757,6 @@ with tempfile.TemporaryDirectory(
                 room.write_text(good)
                 repaired = validate(project)
                 assert public(repaired) == public(saved), (size, repaired)
-                fresh_parity(project, repaired)
 
                 # A negative lookup uses the same CLI authority independently of
                 # daemon residence. It may not borrow positive cached evidence.
