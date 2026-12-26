@@ -241,28 +241,55 @@ public:
                                     : "intermediate";
         const char* fmt_name =
             requested.format == RenderSurfaceFormat::Rgba16f ? "RGBA16F" : "RGBA8";
-        std::string message = "Stage effect and feed surfaces demand ";
-        if (demand)
-            message += std::to_string(*demand) + " B (" + format_mib(*demand) + " MiB)";
-        else
+        std::string message;
+        message.reserve(256);
+        message += "Stage effect and feed surfaces demand ";
+        if (demand) {
+            message += std::to_string(*demand);
+            message += " B (";
+            message += format_mib(*demand);
+            message += " MiB)";
+        } else {
             message += "overflow";
-        message += ", exceeding limit " + std::to_string(limit) + " B (" + format_mib(limit) +
-                   " MiB); contributors: outputs=" + std::to_string(output_count) + " (" +
-                   std::to_string(output_bytes) + " B), scratch=" + std::to_string(scratch_count) +
-                   " (" + std::to_string(scratch_bytes) +
-                   " B), intermediates=" + std::to_string(intermediate_count) + " (" +
-                   std::to_string(intermediate_bytes) + " B), requested=" + kind_name + " " +
-                   std::to_string(requested.extent.width) + "x" +
-                   std::to_string(requested.extent.height) + " " + fmt_name;
+        }
+        message += ", exceeding limit ";
+        message += std::to_string(limit);
+        message += " B (";
+        message += format_mib(limit);
+        message += " MiB); contributors: outputs=";
+        message += std::to_string(output_count);
+        message += " (";
+        message += std::to_string(output_bytes);
+        message += " B), scratch=";
+        message += std::to_string(scratch_count);
+        message += " (";
+        message += std::to_string(scratch_bytes);
+        message += " B), intermediates=";
+        message += std::to_string(intermediate_count);
+        message += " (";
+        message += std::to_string(intermediate_bytes);
+        message += " B), requested=";
+        message += kind_name;
+        message += ' ';
+        message += std::to_string(requested.extent.width);
+        message += 'x';
+        message += std::to_string(requested.extent.height);
+        message += ' ';
+        message += fmt_name;
         if (requested.depth)
             message += " depth";
-        if (requested.samples > 1)
-            message += " " + std::to_string(requested.samples) + "x";
+        if (requested.samples > 1) {
+            message += ' ';
+            message += std::to_string(requested.samples);
+            message += 'x';
+        }
         message += " (";
-        if (requested_bytes)
-            message += std::to_string(*requested_bytes) + " B)";
-        else
+        if (requested_bytes) {
+            message += std::to_string(*requested_bytes);
+            message += " B)";
+        } else {
             message += "overflow)";
+        }
         return message;
     }
 
