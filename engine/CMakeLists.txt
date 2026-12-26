@@ -605,10 +605,31 @@ if(NOVELTEA_ENABLE_PCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         <vector>
     )
 
+    set(_noveltea_pch_domain_headers
+        <noveltea/core/compiled_project.hpp>
+        <noveltea/core/spatial_stage.hpp>
+        <noveltea/core/feature_state.hpp>
+        <noveltea/core/session_state.hpp>
+        <noveltea/core/save_state.hpp>
+    )
+    set(_noveltea_pch_runtime_headers
+        <noveltea/core/runtime_messages.hpp>
+        <noveltea/runtime/runtime_ports.hpp>
+        <noveltea/runtime/runtime_capabilities.hpp>
+        <noveltea/runtime/runtime_world.hpp>
+        <noveltea/runtime/runtime_session.hpp>
+    )
+
     add_library(noveltea_pch_runtime STATIC EXCLUDE_FROM_ALL "${_noveltea_pch_runtime_src}")
     noveltea_configure_internal_module(noveltea_pch_runtime)
+    set(_noveltea_pch_runtime_headers_list ${_noveltea_pch_std_headers})
+    if(NOVELTEA_PROJECT_PCH_ACTIVE)
+        # Keep noveltea_pch_runtime strictly within noveltea_domain headers so
+        # noveltea_content never pulls noveltea_runtime headers via PCH.
+        list(APPEND _noveltea_pch_runtime_headers_list ${_noveltea_pch_domain_headers})
+    endif()
     target_precompile_headers(noveltea_pch_runtime PRIVATE
-        ${_noveltea_pch_std_headers}
+        ${_noveltea_pch_runtime_headers_list}
     )
     foreach(_target IN ITEMS
             noveltea_domain
@@ -630,12 +651,24 @@ if(NOVELTEA_ENABLE_PCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     if(TARGET bx::bx)
         target_link_libraries(noveltea_pch_engine PRIVATE bx::bx)
     endif()
-    target_precompile_headers(noveltea_pch_engine PRIVATE
+    set(_noveltea_pch_engine_headers_list
         ${_noveltea_pch_std_headers}
         <jsoncons/json.hpp>
+    )
+    if(NOVELTEA_PROJECT_PCH_ACTIVE)
+        list(APPEND _noveltea_pch_engine_headers_list
+            ${_noveltea_pch_domain_headers}
+            ${_noveltea_pch_runtime_headers})
+    endif()
+    target_precompile_headers(noveltea_pch_engine PRIVATE
+        ${_noveltea_pch_engine_headers_list}
     )
     foreach(_target IN ITEMS noveltea_editor_protocol noveltea_engine)
         target_precompile_headers(${_target} REUSE_FROM noveltea_pch_engine)
     endforeach()
-    message(STATUS "NovelTea shared Clang PCH enabled (noveltea_pch_runtime, noveltea_pch_engine)")
+    if(NOVELTEA_PROJECT_PCH_ACTIVE)
+        message(STATUS "NovelTea shared Clang PCH enabled (noveltea_pch_runtime, noveltea_pch_engine; project headers: ON)")
+    else()
+        message(STATUS "NovelTea shared Clang PCH enabled (noveltea_pch_runtime, noveltea_pch_engine)")
+    endif()
 endif()

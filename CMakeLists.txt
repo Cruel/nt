@@ -526,6 +526,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND
     set(_noveltea_pch_default ON)
 endif()
 option(NOVELTEA_ENABLE_PCH "Use shared Clang precompiled headers for local Debug builds" ${_noveltea_pch_default})
+option(NOVELTEA_ENABLE_PROJECT_PCH
+    "Include core NovelTea headers in local Clang PCH (single-worktree sprints only; reduces cross-worktree ccache reuse)"
+    OFF)
+set(NOVELTEA_PROJECT_PCH_ACTIVE OFF)
+if(NOVELTEA_ENABLE_PROJECT_PCH AND NOVELTEA_ENABLE_PCH AND
+   CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC AND
+   NOT DEFINED ENV{CI} AND NOT DEFINED ENV{GITHUB_ACTIONS})
+    set(NOVELTEA_PROJECT_PCH_ACTIVE ON)
+endif()
 if(NOVELTEA_ENABLE_PCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT MSVC)
     # CMake's default Clang PCH flags wrap <PCH_HEADER>/<PCH_FILE> in -Xclang,
     # preventing ccache CCACHE_BASEDIR from normalizing them across worktrees,

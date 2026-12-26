@@ -1415,7 +1415,7 @@ if(NOVELTEA_ENABLE_PCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         Catch2::Catch2WithMain
     )
     noveltea_apply_runtime_compiler_policy(noveltea_pch_tests)
-    target_precompile_headers(noveltea_pch_tests PRIVATE
+    set(_noveltea_pch_tests_base_headers
         <algorithm>
         <array>
         <chrono>
@@ -1440,15 +1440,73 @@ if(NOVELTEA_ENABLE_PCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         <catch2/catch_test_macros.hpp>
         <jsoncons/json.hpp>
     )
+    set(_noveltea_pch_tests_domain_headers
+        <noveltea/core/compiled_project.hpp>
+        <noveltea/core/spatial_stage.hpp>
+        <noveltea/core/feature_state.hpp>
+        <noveltea/core/session_state.hpp>
+        <noveltea/core/save_state.hpp>
+    )
+    set(_noveltea_pch_tests_runtime_headers
+        <noveltea/core/runtime_messages.hpp>
+        <noveltea/runtime/runtime_ports.hpp>
+        <noveltea/runtime/runtime_capabilities.hpp>
+        <noveltea/runtime/runtime_world.hpp>
+        <noveltea/runtime/runtime_session.hpp>
+    )
+    set(_noveltea_pch_tests_headers ${_noveltea_pch_tests_base_headers})
+    if(NOVELTEA_PROJECT_PCH_ACTIVE)
+        list(APPEND _noveltea_pch_tests_headers
+            ${_noveltea_pch_tests_domain_headers}
+            ${_noveltea_pch_tests_runtime_headers})
+    endif()
+    target_precompile_headers(noveltea_pch_tests PRIVATE
+        ${_noveltea_pch_tests_headers}
+    )
+    if(NOVELTEA_PROJECT_PCH_ACTIVE)
+        # Keep domain/content test targets isolated from noveltea_runtime headers.
+        set(_noveltea_pch_tests_domain_src "${CMAKE_CURRENT_BINARY_DIR}/generated/pch_tests_domain_anchor.cpp")
+        file(GENERATE OUTPUT "${_noveltea_pch_tests_domain_src}"
+            CONTENT "// Domain-only shared PCH anchor for lower-layer NovelTea Catch2 tests.\n")
+        add_library(noveltea_pch_tests_domain STATIC EXCLUDE_FROM_ALL "${_noveltea_pch_tests_domain_src}")
+        target_compile_features(noveltea_pch_tests_domain PUBLIC cxx_std_20)
+        target_include_directories(noveltea_pch_tests_domain PRIVATE
+            "${CMAKE_SOURCE_DIR}/engine/include"
+            "${CMAKE_SOURCE_DIR}/engine/src"
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+        )
+        target_link_libraries(noveltea_pch_tests_domain PRIVATE
+            noveltea_domain
+            noveltea_jsoncons
+            noveltea_test_build_paths
+            Catch2::Catch2WithMain
+        )
+        noveltea_apply_runtime_compiler_policy(noveltea_pch_tests_domain)
+        target_precompile_headers(noveltea_pch_tests_domain PRIVATE
+            ${_noveltea_pch_tests_base_headers}
+            ${_noveltea_pch_tests_domain_headers}
+        )
+        foreach(_target IN ITEMS noveltea_domain_tests noveltea_content_tests)
+            if(TARGET ${_target})
+                target_precompile_headers(${_target} REUSE_FROM noveltea_pch_tests_domain)
+            endif()
+        endforeach()
+    else()
+        foreach(_target IN ITEMS
+                noveltea_domain_tests
+                noveltea_content_tests
+                noveltea_daemon_tests)
+            if(TARGET ${_target})
+                target_precompile_headers(${_target} REUSE_FROM noveltea_pch_tests)
+            endif()
+        endforeach()
+    endif()
     foreach(_target IN ITEMS
-            noveltea_domain_tests
-            noveltea_content_tests
             noveltea_runtime_tests
             noveltea_presentation_tests
             noveltea_script_lua_tests
             noveltea_host_tests
             noveltea_fixture_c_scrub_tests
-            noveltea_daemon_tests
             noveltea_tooling_tests
             noveltea_text_tests
             noveltea_tween_tests

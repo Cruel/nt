@@ -36,6 +36,19 @@ external PCH, building into `build/linux-clang-debug/`) as the daily-driver loca
 Clang 22 is installed. Keep `linux-debug` (GCC, `build/linux-debug/`) for compiler parity
 verification and CI matching.
 
+For focused single-worktree iteration on integration hubs and end-to-end tests that pull in many
+core headers, you can opt into the layered project-header Clang PCH:
+
+```sh
+cmake --preset linux-clang-debug -DNOVELTEA_ENABLE_PROJECT_PCH=ON
+```
+
+Leave `NOVELTEA_ENABLE_PROJECT_PCH=OFF` (the default, and forced `OFF` in CI) for normal
+multi-worktree development: `ccache` rejects cached project-header PCHs across newly checked-out
+worktrees due to newer header timestamps, and editing one of the precompiled core headers rebuilds
+the PCH and its consumers. Reset the cache back to `OFF` with
+`cmake --preset linux-clang-debug -DNOVELTEA_ENABLE_PROJECT_PCH=OFF` when finished.
+
 Use Ninja, and set `VCPKG_ROOT` to a bootstrapped vcpkg checkout, usually `$HOME/dev/vcpkg`. Native
 presets and `noveltea:build` fail without it. Install pinned dependencies with
 `pnpm install --frozen-lockfile` from the repository root in a fresh checkout. Before configuring with shader
