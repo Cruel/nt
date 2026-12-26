@@ -1,5 +1,7 @@
 #include "noveltea/presentation/runtime_system_layouts.hpp"
 
+#include "noveltea/core/runtime_messages.hpp"
+
 #include <algorithm>
 #include <type_traits>
 #include <utility>
@@ -610,7 +612,7 @@ RuntimeSystemLayouts::dispatch(const core::RuntimeShellCommand& command)
             }
             return core::Result<void, core::Diagnostics>::success();
         },
-        command);
+        command.value);
 }
 
 bool RuntimeSystemLayouts::handle_escape()

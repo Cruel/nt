@@ -43,7 +43,7 @@ TEST_CASE("typed runtime session dispatches lifecycle debug mutation save and re
     REQUIRE(failed_load_request.diagnostics.empty());
     REQUIRE(failed_load_request.session_replacement_request);
     const auto* corrupt_request =
-        std::get_if<core::LoadRuntimeInput>(&*failed_load_request.session_replacement_request);
+        failed_load_request.session_replacement_request->get_if<core::LoadRuntimeInput>();
     REQUIRE(corrupt_request);
     CHECK(corrupt_request->slot == corrupt_slot);
     auto rejected_candidate = runtime::RuntimeSession::restore(
@@ -61,7 +61,7 @@ TEST_CASE("typed runtime session dispatches lifecycle debug mutation save and re
     REQUIRE(load_request.diagnostics.empty());
     REQUIRE(load_request.session_replacement_request);
     const auto* requested_load =
-        std::get_if<core::LoadRuntimeInput>(&*load_request.session_replacement_request);
+        load_request.session_replacement_request->get_if<core::LoadRuntimeInput>();
     REQUIRE(requested_load);
     CHECK(requested_load->slot == slot);
     CHECK(fixture.session->gateway().global_property(count).value() ==
@@ -527,8 +527,7 @@ TEST_CASE("On Game Ready runs during candidate construction before replacement c
         fixture.session->dispatch(core::RuntimeInputMessage{core::ResetRuntimeInput{}});
     REQUIRE(reset_request.diagnostics.empty());
     REQUIRE(reset_request.session_replacement_request);
-    CHECK(std::holds_alternative<core::ResetRuntimeInput>(
-        *reset_request.session_replacement_request));
+    CHECK(reset_request.session_replacement_request->holds<core::ResetRuntimeInput>());
     CHECK(fixture.script_port.ready_calls == 1);
 
     auto failed_reset = test_support::create_runtime_session(fixture.project, fixture.script_port,
@@ -579,8 +578,7 @@ TEST_CASE("reset replacement request leaves live checkpoint state untouched unti
         dispatch_settled(*fixture.session, core::RuntimeInputMessage{core::ResetRuntimeInput{}});
     REQUIRE(reset_request.diagnostics.empty());
     REQUIRE(reset_request.session_replacement_request);
-    CHECK(std::holds_alternative<core::ResetRuntimeInput>(
-        *reset_request.session_replacement_request));
+    CHECK(reset_request.session_replacement_request->holds<core::ResetRuntimeInput>());
     CHECK(fixture.presentation.terminations.empty());
     CHECK(*fixture.session->checkpoint_service().latest_checkpoint() == checkpoint_before);
 

@@ -185,10 +185,9 @@ public:
     {
         auto result = m_running_game->session().dispatch(std::move(input));
         if (result.session_replacement_request && result.diagnostics.empty()) {
-            const auto* reset = std::get_if<noveltea::core::ResetRuntimeInput>(
-                &*result.session_replacement_request);
+            const auto* reset = result.session_replacement_request->get_if<noveltea::core::ResetRuntimeInput>();
             const auto* load =
-                std::get_if<noveltea::core::LoadRuntimeInput>(&*result.session_replacement_request);
+                result.session_replacement_request->get_if<noveltea::core::LoadRuntimeInput>();
             if (reset == nullptr && load == nullptr) {
                 m_diagnostics.push_back(
                     {.code = "tooling.ui_test_session_replacement_unsupported",
@@ -1119,7 +1118,7 @@ Json run_ui_test(const Json& request, const std::filesystem::path& system_asset_
         if (report.pre_action_spatial &&
             report.pre_action_spatial->verdict == SpatialClickabilityVerdict::ProvenUnreachable) {
             passed = false;
-        } else if (semantic_input && std::holds_alternative<LoadRuntimeInput>(*semantic_input)) {
+        } else if (semantic_input && semantic_input->holds<LoadRuntimeInput>()) {
             report.handled = ui_sink.submit_gameplay_input(*semantic_input);
             report.events.assign(ui_sink.events().begin(), ui_sink.events().end());
             report.diagnostics.assign(ui_sink.diagnostics().begin(), ui_sink.diagnostics().end());

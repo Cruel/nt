@@ -9,8 +9,12 @@
 #include "noveltea/core/stage_playback.hpp"
 
 #include <chrono>
+#include <concepts>
+#include <cstddef>
 #include <optional>
 #include <set>
+#include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -346,7 +350,7 @@ struct ActiveCinematic {
 
 // Semantic requests produced by the instruction executor. These are lowered
 // at admission; the coordinator and live backend do not retain this variant.
-using AuthoredPresentationOperation =
+using AuthoredPresentationOperationVariant =
     std::variant<SceneTransitionGroupOperation, RoomNavigationTransitionOperation,
                  BackgroundPresentationOperation, CameraPanOperation, CameraZoomOperation,
                  CameraRotationOperation, CameraFocusOperation, CameraShakeOperation,
@@ -354,6 +358,51 @@ using AuthoredPresentationOperation =
                  CharacterGestureOperation, PlayMotionOperation, TransitionMotionOperation,
                  LayoutFinitePresentationOperation, MaterialParameterTransitionOperation,
                  WorldCameraPoseOperation, StageMotionOperation, PlayVideoOperation>;
+
+struct AuthoredPresentationOperation {
+    AuthoredPresentationOperationVariant value;
+
+    ~AuthoredPresentationOperation();
+    AuthoredPresentationOperation(const AuthoredPresentationOperation&);
+    AuthoredPresentationOperation& operator=(const AuthoredPresentationOperation&);
+    AuthoredPresentationOperation(AuthoredPresentationOperation&&) noexcept;
+    AuthoredPresentationOperation& operator=(AuthoredPresentationOperation&&) noexcept;
+
+    template<class T>
+        requires(!std::same_as<std::remove_cvref_t<T>, AuthoredPresentationOperation>) &&
+                std::constructible_from<AuthoredPresentationOperationVariant, T>
+    AuthoredPresentationOperation(T&& alternative) : value(std::forward<T>(alternative))
+    {
+    }
+
+    template<class T> [[nodiscard]] bool holds() const noexcept
+    {
+        return std::holds_alternative<T>(value);
+    }
+    template<class T> [[nodiscard]] T* get_if() noexcept { return std::get_if<T>(&value); }
+    template<class T> [[nodiscard]] const T* get_if() const noexcept
+    {
+        return std::get_if<T>(&value);
+    }
+    template<class T> [[nodiscard]] T& get() & { return std::get<T>(value); }
+    template<class T> [[nodiscard]] const T& get() const& { return std::get<T>(value); }
+    template<class T> [[nodiscard]] T&& get() && { return std::get<T>(std::move(value)); }
+    template<class Visitor> decltype(auto) visit(Visitor&& visitor) &
+    {
+        return std::visit(std::forward<Visitor>(visitor), value);
+    }
+    template<class Visitor> decltype(auto) visit(Visitor&& visitor) const&
+    {
+        return std::visit(std::forward<Visitor>(visitor), value);
+    }
+    template<class Visitor> decltype(auto) visit(Visitor&& visitor) &&
+    {
+        return std::visit(std::forward<Visitor>(visitor), std::move(value));
+    }
+    [[nodiscard]] std::size_t index() const noexcept { return value.index(); }
+
+    [[nodiscard]] bool operator==(const AuthoredPresentationOperation&) const;
+};
 
 struct WholeStageFiniteEffect {
     compiled::TransitionKind kind;

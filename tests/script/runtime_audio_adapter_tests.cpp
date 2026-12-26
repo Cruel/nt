@@ -941,7 +941,7 @@ TEST_CASE("runtime presentation bridge owns live audio barrier until backend ter
     auto completed = bridge.poll_audio();
     REQUIRE(completed.diagnostics.empty());
     REQUIRE(completed.inputs.size() == 1);
-    CHECK(std::holds_alternative<core::AcknowledgeAudioTerminationInput>(completed.inputs.front()));
+    CHECK(completed.inputs.front().holds<core::AcknowledgeAudioTerminationInput>());
     CHECK(bridge.checkpoint_status().active_barriers.empty());
 }
 
@@ -1269,7 +1269,7 @@ TEST_CASE("runtime presentation bridge tracks nonlooping music until backend ter
     auto completed = bridge.poll_audio();
     REQUIRE(completed.diagnostics.empty());
     REQUIRE(completed.inputs.size() == 1);
-    CHECK(std::holds_alternative<core::AcknowledgeAudioTerminationInput>(completed.inputs.front()));
+    CHECK(completed.inputs.front().holds<core::AcknowledgeAudioTerminationInput>());
     CHECK(bridge.checkpoint_status().active_barriers.empty());
 }
 
@@ -1344,7 +1344,7 @@ TEST_CASE("runtime presentation bridge retains exact script audio completion tar
         auto completed = bridge.poll_audio();
         REQUIRE(completed.diagnostics.empty());
         REQUIRE(completed.inputs.size() == 1);
-        const auto* input = std::get_if<core::CompleteAudioInput>(&completed.inputs.front());
+        const auto* input = completed.inputs.front().get_if<core::CompleteAudioInput>();
         REQUIRE(input != nullptr);
         CHECK(*input == core::CompleteAudioInput{operation.id, owner, completion});
     }
@@ -1360,7 +1360,7 @@ TEST_CASE("runtime presentation bridge retains exact script audio completion tar
         const auto completed = bridge.poll_audio();
         REQUIRE(completed.diagnostics.empty());
         REQUIRE(completed.inputs.size() == 1);
-        const auto* input = std::get_if<core::CompleteAudioInput>(&completed.inputs.front());
+        const auto* input = completed.inputs.front().get_if<core::CompleteAudioInput>();
         REQUIRE(input);
         CHECK(*input == core::CompleteAudioInput{operation.id, owner, completion});
     }
@@ -1376,7 +1376,7 @@ TEST_CASE("runtime presentation bridge retains exact script audio completion tar
         CHECK(std::ranges::any_of(failed.diagnostics,
                                   [](const auto& d) { return d.code == "audio.seek_failed"; }));
         REQUIRE(failed.inputs.size() == 1);
-        const auto* input = std::get_if<core::CancelAudioInput>(&failed.inputs.front());
+        const auto* input = failed.inputs.front().get_if<core::CancelAudioInput>();
         REQUIRE(input);
         CHECK(*input == core::CancelAudioInput{operation.id, owner, completion});
     }
@@ -1406,7 +1406,7 @@ TEST_CASE("runtime presentation bridge retains exact script audio completion tar
         auto completed = bridge.poll_audio();
         REQUIRE(completed.diagnostics.empty());
         REQUIRE(completed.inputs.size() == 1);
-        const auto* input = std::get_if<core::CompleteAudioInput>(&completed.inputs.front());
+        const auto* input = completed.inputs.front().get_if<core::CompleteAudioInput>();
         REQUIRE(input != nullptr);
         CHECK(*input == core::CompleteAudioInput{operation.id, owner, completion});
     }
@@ -1430,7 +1430,7 @@ TEST_CASE("runtime presentation bridge retains exact script audio completion tar
         CHECK(std::ranges::any_of(failed.diagnostics,
                                   [](const auto& d) { return d.code == "audio.seek_failed"; }));
         REQUIRE(failed.inputs.size() == 1);
-        const auto* input = std::get_if<core::CancelAudioInput>(&failed.inputs.front());
+        const auto* input = failed.inputs.front().get_if<core::CancelAudioInput>();
         REQUIRE(input);
         CHECK(*input == core::CancelAudioInput{operation.id, owner, completion});
     }
@@ -1559,7 +1559,7 @@ TEST_CASE("voice locale selection preserves the current cue and resolves later a
     CHECK_FALSE(adapter.voice_operation_pending(cue.id));
     auto completed = bridge.poll_audio();
     REQUIRE(completed.inputs.size() == 1);
-    CHECK(std::get<core::CompleteAudioInput>(completed.inputs.front()) ==
+    CHECK(completed.inputs.front().get<core::CompleteAudioInput>() ==
           core::CompleteAudioInput{cue.id, owner, *cue.completion});
     frame.voice_pending = adapter.voice_operation_pending(cue.id);
     CHECK_FALSE(frame.voice_pending);
@@ -1669,7 +1669,7 @@ TEST_CASE("locale media replacement preserves active audio operation progress an
     auto completed = bridge.poll_audio();
     REQUIRE(completed.diagnostics.empty());
     REQUIRE(completed.inputs.size() == 1);
-    const auto* input = std::get_if<core::CompleteAudioInput>(&completed.inputs.front());
+    const auto* input = completed.inputs.front().get_if<core::CompleteAudioInput>();
     REQUIRE(input != nullptr);
     CHECK(*input ==
           core::CompleteAudioInput{operation.id, completion_owner, *operation.completion});
@@ -2844,7 +2844,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
     auto completed = bridge.flush();
     CHECK(completed.diagnostics.empty());
     REQUIRE(completed.inputs.size() == 1);
-    CHECK(std::holds_alternative<core::CompletePresentationInput>(completed.inputs.front()));
+    CHECK(completed.inputs.front().holds<core::CompletePresentationInput>());
 
     // 2. Silent cinematic source runs on Gameplay clock and still pauses/restores Music & Ambience.
     const auto op2 = core::PresentationOperationId::from_number(11);
@@ -2874,7 +2874,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
     CHECK_FALSE(fake->paused_voices[ambience_voice]);
     auto silent_done = bridge.flush();
     REQUIRE(silent_done.inputs.size() == 1);
-    CHECK(std::holds_alternative<core::CompletePresentationInput>(silent_done.inputs.front()));
+    CHECK(silent_done.inputs.front().holds<core::CompletePresentationInput>());
 
     // 4. Permitted skip stops media immediately, restores Music & Ambience, and marks skipped.
     const auto op_skip = core::PresentationOperationId::from_number(14);
@@ -2914,7 +2914,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
     CHECK_FALSE(fake->paused_voices[ambience_voice]);
     REQUIRE(skipped.inputs.size() == 1);
     const auto* skip_complete =
-        std::get_if<core::CompletePresentationInput>(&skipped.inputs.front());
+        skipped.inputs.front().get_if<core::CompletePresentationInput>();
     REQUIRE(skip_complete != nullptr);
     CHECK(skip_complete->outcome == PlaybackWaitOutcomeKind::Skipped);
 
@@ -2978,7 +2978,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
     CHECK_FALSE(fake->paused_voices[music_voice]);
     CHECK_FALSE(fake->paused_voices[ambience_voice]);
     CHECK(std::ranges::any_of(torn_down.inputs, [](const auto& input) {
-        return std::holds_alternative<core::CancelPresentationInput>(input);
+        return input.holds<core::CancelPresentationInput>();
     }));
 
     // 7. Mandatory asset load failure on cinematic operation fails cleanly without hanging.
@@ -3004,8 +3004,7 @@ TEST_CASE("cinematic host pauses prior music and ambience, synchronizes A/V, han
     REQUIRE(failed_load.operation_publication.has_value());
     CHECK_FALSE(failed_load.operation_publication->admitted);
     REQUIRE(failed_load.operation_publication->fallback_cancel_inputs.size() == 1);
-    const auto* cancel = std::get_if<core::CancelPresentationInput>(
-        &failed_load.operation_publication->fallback_cancel_inputs.front());
+    const auto* cancel = (failed_load.operation_publication->fallback_cancel_inputs.front()).get_if<core::CancelPresentationInput>();
     REQUIRE(cancel != nullptr);
     CHECK(cancel->failure.has_value());
 

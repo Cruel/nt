@@ -3178,9 +3178,9 @@ void RuntimeUI::begin_frame(const core::RuntimeClockUpdate& clocks, bool refresh
                 if (activation.input) {
                     if (controller.skip_active()) {
                         if (auto* reveal =
-                                std::get_if<core::AdvanceDialogueRevealInput>(&*activation.input))
+                                activation.input->get_if<core::AdvanceDialogueRevealInput>())
                             reveal->skipping = true;
-                        else if (std::holds_alternative<core::ContinueInput>(*activation.input))
+                        else if (activation.input->holds<core::ContinueInput>())
                             activation.input = core::RuntimeInputMessage{core::FastForwardInput{}};
                     }
                     (void)m_state->action_gateway->dispatch_input(*activation.input);

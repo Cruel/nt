@@ -259,7 +259,7 @@ TEST_CASE("system Layout workflow supports nested pause settings confirmation an
     REQUIRE(layouts.dispatch(core::RuntimeShellCommand{core::RequestReturnToTitleShellCommand{}}));
     REQUIRE(layouts.dispatch(core::RuntimeShellCommand{core::ConfirmShellCommand{}}));
     CHECK(host.dispatched<core::ResetRuntimeInput>());
-    CHECK(std::get<core::ResetRuntimeInput>(host.inputs.back()).show_title);
+    CHECK(host.inputs.back().get<core::ResetRuntimeInput>().show_title);
     CHECK_FALSE(host.dispatched<core::StopRuntimeInput>());
     CHECK(layouts.current_screen() == core::RuntimeShellScreen::Title);
     CHECK_FALSE(layouts.game_active());
@@ -280,7 +280,7 @@ TEST_CASE("Shell profile operations enforce policy, confirmation and active dele
     host.profiles_enabled = true;
     REQUIRE(layouts.dispatch(switch_profile));
     REQUIRE(host.profile_commands.size() == 1);
-    CHECK(std::holds_alternative<core::SwitchProfileShellCommand>(host.profile_commands.back()));
+    CHECK(host.profile_commands.back().holds<core::SwitchProfileShellCommand>());
     REQUIRE(layouts.dispatch(core::StartGameShellCommand{}));
     REQUIRE(layouts.dispatch(core::OpenPauseShellCommand{}));
     REQUIRE(layouts.dispatch(switch_profile));
@@ -300,7 +300,7 @@ TEST_CASE("Shell profile operations enforce policy, confirmation and active dele
     CHECK(host.profile_commands.size() == 2);
     REQUIRE(layouts.dispatch(core::ConfirmShellCommand{}));
     REQUIRE(host.profile_commands.size() == 3);
-    CHECK(std::holds_alternative<core::DeleteProfileShellCommand>(host.profile_commands.back()));
+    CHECK(host.profile_commands.back().holds<core::DeleteProfileShellCommand>());
 }
 
 TEST_CASE("licenses return to the originating title or pause without changing gameplay state")
@@ -337,7 +337,7 @@ TEST_CASE("completed game returns directly to title without confirmation")
 
     REQUIRE(layouts.complete_game());
     CHECK(host.dispatched<core::ResetRuntimeInput>());
-    CHECK(std::get<core::ResetRuntimeInput>(host.inputs.back()).show_title);
+    CHECK(host.inputs.back().get<core::ResetRuntimeInput>().show_title);
     CHECK_FALSE(host.dispatched<core::StopRuntimeInput>());
     CHECK(layouts.current_screen() == core::RuntimeShellScreen::Title);
     CHECK_FALSE(layouts.game_active());

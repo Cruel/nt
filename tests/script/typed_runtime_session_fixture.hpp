@@ -384,9 +384,9 @@ public:
         presentation_operations.push_back(operation);
         if (track_presentation_liveness) {
             active_presentation_operations.push_back(
-                std::visit([](const auto& value) { return value.common.id; }, operation));
+                operation.visit([](const auto& value) { return value.common.id; }));
         }
-        if (const auto* video = std::get_if<core::PlayVideoOperation>(&operation)) {
+        if (const auto* video = operation.get_if<core::PlayVideoOperation>()) {
             const double dur = static_cast<double>(video->common.duration.count());
             std::vector<StagePlaybackMarker> markers;
             if (auto found = cinematic_markers_by_video.find(video->video.text());
@@ -442,9 +442,9 @@ public:
                 {{.code = "presentation.test_rejected",
                   .message = "Test presentation service rejected finite work"}});
         if (install_barrier_on_presentation_accept) {
-            const auto* group = std::get_if<core::SceneTransitionGroupOperation>(&operation);
-            const auto* room = std::get_if<core::RoomNavigationTransitionOperation>(&operation);
-            const auto* video = std::get_if<core::PlayVideoOperation>(&operation);
+            const auto* group = operation.get_if<core::SceneTransitionGroupOperation>();
+            const auto* room = operation.get_if<core::RoomNavigationTransitionOperation>();
+            const auto* video = operation.get_if<core::PlayVideoOperation>();
             const auto operation_id =
                 group != nullptr && group->completion   ? std::optional{group->common.id}
                 : room != nullptr                       ? std::optional{room->common.id}

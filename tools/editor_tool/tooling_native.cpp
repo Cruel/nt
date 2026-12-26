@@ -1188,7 +1188,7 @@ Json run_compiled_playback(const Json& request, bool immutable_resources = false
         auto input = semantic ? *semantic : RuntimeInputMessage{AdvanceTimeInput{}};
         // The modal entry cursor is a real outer transaction boundary. A mock
         // must not settle the blocker in the same transaction that enters it.
-        if (std::holds_alternative<MockStageActivityOutcomeInput>(input)) {
+        if (input.holds<MockStageActivityOutcomeInput>()) {
             auto entered = session().dispatch(RuntimeInputMessage{AdvanceTimeInput{}});
             settle_headless_presentation(entered);
             if (entered.publication)
@@ -1208,9 +1208,9 @@ Json run_compiled_playback(const Json& request, bool immutable_resources = false
         noveltea::runtime::RuntimeDispatchResult result;
         bool skip_settle = false;
         std::size_t requested_steps = 0;
-        if (const auto* back = std::get_if<RollbackInput>(&input))
+        if (const auto* back = input.get_if<RollbackInput>())
             requested_steps = back->steps;
-        else if (const auto* forward = std::get_if<RollforwardInput>(&input))
+        else if (const auto* forward = input.get_if<RollforwardInput>())
             requested_steps = forward->steps;
         const auto reject = [&](std::string code, std::string message) {
             result.disposition = noveltea::runtime::RuntimeInputDisposition::Failed;
@@ -1253,7 +1253,7 @@ Json run_compiled_playback(const Json& request, bool immutable_resources = false
             passed = false;
         else if (requested_steps != 0) {
             report.steps_applied = 0;
-            const bool forward = std::holds_alternative<RollforwardInput>(input);
+            const bool forward = input.holds<RollforwardInput>();
             const auto available = session().rollback_depth(forward);
             if (step.rollback_clamp)
                 requested_steps = std::min(requested_steps, available);
@@ -1267,7 +1267,7 @@ Json run_compiled_playback(const Json& request, bool immutable_resources = false
                                 : RuntimeInputMessage{RollbackInput{requested_steps}};
                 result.session_replacement_request = input;
             }
-        } else if (const auto* load = std::get_if<LoadRuntimeInput>(&input);
+        } else if (const auto* load = input.get_if<LoadRuntimeInput>();
                    load && load->slot.is_quicksave()) {
             const auto present = saves.has_slot(load->slot);
             if (!present) {
@@ -1281,11 +1281,11 @@ Json run_compiled_playback(const Json& request, bool immutable_resources = false
         } else
             result = session().dispatch(input);
         if (result.session_replacement_request && result.diagnostics.empty()) {
-            const auto* load = std::get_if<LoadRuntimeInput>(&*result.session_replacement_request);
+            const auto* load = result.session_replacement_request->get_if<LoadRuntimeInput>();
             const bool rollback =
-                std::holds_alternative<RollbackInput>(*result.session_replacement_request) ||
-                std::holds_alternative<RollforwardInput>(*result.session_replacement_request) ||
-                std::holds_alternative<TextLogJumpInput>(*result.session_replacement_request);
+                result.session_replacement_request->holds<RollbackInput>() ||
+                result.session_replacement_request->holds<RollforwardInput>() ||
+                result.session_replacement_request->holds<TextLogJumpInput>();
             if (!load && !rollback)
                 return fail("Unsupported semantic playback session replacement.");
             auto candidate_scripts = std::make_unique<noveltea::script::ScriptRuntime>();

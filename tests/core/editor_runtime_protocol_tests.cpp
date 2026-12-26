@@ -859,7 +859,7 @@ TEST_CASE("editor runtime input protocol decodes only closed typed inputs")
          {"input", jsoncons::json::object({{"type", "navigate"}, {"exit", "north-exit"}})}});
     auto result = decode_editor_runtime_input(document);
     REQUIRE(result);
-    const auto* input = std::get_if<NavigateRoomInput>(&result.value());
+    const auto* input = result.value().get_if<NavigateRoomInput>();
     REQUIRE(input != nullptr);
     CHECK(input->exit.text() == "north-exit");
 
@@ -868,7 +868,7 @@ TEST_CASE("editor runtime input protocol decodes only closed typed inputs")
                                 {"version", 1},
                                 {"input", jsoncons::json::object({{"type", "fast-forward"}})}}));
     REQUIRE(fast_forward);
-    CHECK(std::holds_alternative<FastForwardInput>(fast_forward.value()));
+    CHECK(fast_forward.value().holds<FastForwardInput>());
 }
 
 TEST_CASE("editor runtime input protocol decodes owner-qualified Feature selection")
@@ -884,7 +884,7 @@ TEST_CASE("editor runtime input protocol decodes owner-qualified Feature selecti
                                                     {"ownerId", "key"},
                                                     {"featureId", "surface"}})})}})}}));
     REQUIRE(result);
-    const auto* input = std::get_if<SelectInteractionSubjectsInput>(&result.value());
+    const auto* input = result.value().get_if<SelectInteractionSubjectsInput>();
     REQUIRE(input != nullptr);
     REQUIRE(input->subjects.size() == 1);
     const auto* subject =
@@ -915,12 +915,12 @@ TEST_CASE("editor runtime input protocol accepts the reserved quicksave slot", "
     };
     auto save = input("save", "quicksave");
     REQUIRE(save);
-    REQUIRE(std::holds_alternative<SaveRuntimeInput>(save.value()));
-    CHECK(std::get<SaveRuntimeInput>(save.value()).slot == TypedSaveSlotId::quicksave());
+    REQUIRE(save.value().holds<SaveRuntimeInput>());
+    CHECK(save.value().get<SaveRuntimeInput>().slot == TypedSaveSlotId::quicksave());
     auto load = input("load", "quicksave");
     REQUIRE(load);
-    REQUIRE(std::holds_alternative<LoadRuntimeInput>(load.value()));
-    CHECK(std::get<LoadRuntimeInput>(load.value()).slot == TypedSaveSlotId::quicksave());
+    REQUIRE(load.value().holds<LoadRuntimeInput>());
+    CHECK(load.value().get<LoadRuntimeInput>().slot == TypedSaveSlotId::quicksave());
     CHECK_FALSE(input("save", "quicksave-0"));
 }
 
@@ -997,7 +997,7 @@ TEST_CASE("editor runtime input protocol decodes typed property debugger mutatio
                         {"property", "mood"},
                         {"value", "quiet"}})}}));
     REQUIRE(result);
-    const auto* input = std::get_if<SetPropertyDebugInput>(&result.value());
+    const auto* input = result.value().get_if<SetPropertyDebugInput>();
     REQUIRE(input != nullptr);
     CHECK(std::get<RoomId>(input->owner).text() == "atrium");
     CHECK(input->property.text() == "mood");
@@ -1779,12 +1779,9 @@ TEST_CASE("editor playback protocol lowers persisted steps to typed vocabulary")
     REQUIRE(std::holds_alternative<RuntimeInputMessage>(result.value().steps[0].input));
     REQUIRE(std::holds_alternative<RuntimeInputMessage>(result.value().steps[1].input));
     REQUIRE(std::holds_alternative<RuntimeInputMessage>(result.value().steps[2].input));
-    CHECK(std::holds_alternative<BeginPlaybackInput>(
-        std::get<RuntimeInputMessage>(result.value().steps[0].input)));
-    CHECK(std::holds_alternative<SelectInteractionSubjectsInput>(
-        std::get<RuntimeInputMessage>(result.value().steps[1].input)));
-    CHECK(std::holds_alternative<InvokeInteractionInput>(
-        std::get<RuntimeInputMessage>(result.value().steps[2].input)));
+    CHECK((std::get<RuntimeInputMessage>(result.value().steps[0].input)).holds<BeginPlaybackInput>());
+    CHECK((std::get<RuntimeInputMessage>(result.value().steps[1].input)).holds<SelectInteractionSubjectsInput>());
+    CHECK((std::get<RuntimeInputMessage>(result.value().steps[2].input)).holds<InvokeInteractionInput>());
     REQUIRE(result.value().steps[0].expectations.size() == 1);
     CHECK(result.value().steps[0].expectations[0].kind ==
           TypedPlaybackExpectationKind::CurrentRoom);
@@ -1811,7 +1808,7 @@ TEST_CASE("headless playback requests rollback capture only for history operatio
     CHECK(decoded.value().requires_rollback_capture());
     CHECK(decoded.value().steps.front().rollback_clamp);
     CHECK(
-        std::get<RollbackInput>(std::get<RuntimeInputMessage>(decoded.value().steps.front().input))
+        (std::get<RuntimeInputMessage>(decoded.value().steps.front().input)).get<RollbackInput>()
             .steps == 3);
     document["steps"][0]["input"]["steps"] = 0;
     CHECK_FALSE(decode_editor_playback(document));
@@ -1865,8 +1862,7 @@ TEST_CASE("editor playback protocol admits selector clicks beside semantic input
     CHECK(click.document_id == "layout-stateful-overlay-1");
     CHECK(click.selector == "#confirm");
     REQUIRE(std::holds_alternative<RuntimeInputMessage>(decoded.value().steps[1].input));
-    CHECK(std::holds_alternative<ContinueInput>(
-        std::get<RuntimeInputMessage>(decoded.value().steps[1].input)));
+    CHECK((std::get<RuntimeInputMessage>(decoded.value().steps[1].input)).holds<ContinueInput>());
 }
 
 TEST_CASE("editor playback protocol rejects invalid cardinality indexes and fields")
@@ -2017,13 +2013,11 @@ TEST_CASE("editor playback protocol requires stable choice and navigation identi
     REQUIRE(std::holds_alternative<RuntimeInputMessage>(decoded.value().steps[0].input));
     REQUIRE(std::holds_alternative<RuntimeInputMessage>(decoded.value().steps[1].input));
     REQUIRE(std::holds_alternative<RuntimeInputMessage>(decoded.value().steps[2].input));
-    CHECK(std::get<SelectDialogueChoiceInput>(
-              std::get<RuntimeInputMessage>(decoded.value().steps[0].input))
+    CHECK((std::get<RuntimeInputMessage>(decoded.value().steps[0].input)).get<SelectDialogueChoiceInput>()
               .edge.text() == "accept");
-    CHECK(std::get<SelectSceneChoiceInput>(
-              std::get<RuntimeInputMessage>(decoded.value().steps[1].input))
+    CHECK((std::get<RuntimeInputMessage>(decoded.value().steps[1].input)).get<SelectSceneChoiceInput>()
               .option.text() == "investigate");
-    CHECK(std::get<NavigateRoomInput>(std::get<RuntimeInputMessage>(decoded.value().steps[2].input))
+    CHECK((std::get<RuntimeInputMessage>(decoded.value().steps[2].input)).get<NavigateRoomInput>()
               .exit.text() == "north-exit");
 
     auto retired_dialogue = canonical;

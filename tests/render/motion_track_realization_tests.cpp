@@ -1813,7 +1813,7 @@ TEST_CASE("Finite Composition marker delivery retains exact instance payload and
     REQUIRE(initial.inputs.size() == 2);
     REQUIRE(bridge.composition_signal_deliveries_pending());
     for (const auto& input : initial.inputs) {
-        const auto& marker = std::get<CompositionSignalInput>(input);
+        const auto& marker = input.get<CompositionSignalInput>();
         REQUIRE(marker.operation);
         CHECK(marker.marker_index == 0);
         const bool first = marker.operation->number() == 1;
@@ -1829,7 +1829,7 @@ TEST_CASE("Finite Composition marker delivery retains exact instance payload and
     auto paused = bridge.flush();
     REQUIRE(paused.diagnostics.empty());
     REQUIRE(paused.inputs.size() == 1);
-    const auto& unscaled = std::get<CompositionSignalInput>(paused.inputs.front());
+    const auto& unscaled = paused.inputs.front().get<CompositionSignalInput>();
     CHECK(unscaled.operation == PresentationOperationId::from_number(2));
     CHECK(unscaled.marker_index == 1);
     CHECK(bridge.consume_composition_marker(unscaled));
@@ -1840,7 +1840,7 @@ TEST_CASE("Finite Composition marker delivery retains exact instance payload and
     REQUIRE(skipped.inputs.size() == 2);
     REQUIRE(bridge.composition_signal_deliveries_pending());
     for (std::size_t i = 0; i < skipped.inputs.size(); ++i) {
-        const auto& marker = std::get<CompositionSignalInput>(skipped.inputs[i]);
+        const auto& marker = skipped.inputs[i].get<CompositionSignalInput>();
         CHECK(marker.operation == PresentationOperationId::from_number(1));
         CHECK(marker.marker_index == i + 1);
         CHECK(bridge.consume_composition_marker(marker));
@@ -1850,7 +1850,7 @@ TEST_CASE("Finite Composition marker delivery retains exact instance payload and
     auto completed = bridge.flush();
     REQUIRE(completed.diagnostics.empty());
     REQUIRE(completed.inputs.size() == 1);
-    const auto& final_marker = std::get<CompositionSignalInput>(completed.inputs.front());
+    const auto& final_marker = completed.inputs.front().get<CompositionSignalInput>();
     CHECK(final_marker.operation == PresentationOperationId::from_number(2));
     CHECK(final_marker.marker_index == 2);
     CHECK(bridge.checkpoint_status().active_barriers.empty());
@@ -1865,12 +1865,12 @@ TEST_CASE("Finite Composition marker delivery retains exact instance payload and
     REQUIRE(superseded.diagnostics.empty());
     REQUIRE(superseded.inputs.size() == 1);
     CHECK(bridge.consume_composition_marker(
-        std::get<CompositionSignalInput>(superseded.inputs.front())));
+        superseded.inputs.front().get<CompositionSignalInput>()));
     REQUIRE(bridge.accept(operation(4, "a", LayoutClockDomain::Gameplay)));
     auto replacement = bridge.flush();
     REQUIRE(replacement.diagnostics.empty());
     REQUIRE(replacement.inputs.size() == 1);
-    const auto replacement_start = std::get<CompositionSignalInput>(replacement.inputs.front());
+    const auto replacement_start = replacement.inputs.front().get<CompositionSignalInput>();
     CHECK(replacement_start.operation == PresentationOperationId::from_number(4));
     CHECK(bridge.consume_composition_marker(replacement_start));
     transitions.advance(make_clock(100, 200, 100, 100));
@@ -1878,7 +1878,7 @@ TEST_CASE("Finite Composition marker delivery retains exact instance payload and
     REQUIRE(replacement_end.diagnostics.empty());
     REQUIRE(replacement_end.inputs.size() == 2);
     for (const auto& input : replacement_end.inputs) {
-        const auto& marker = std::get<CompositionSignalInput>(input);
+        const auto& marker = input.get<CompositionSignalInput>();
         CHECK(marker.operation == PresentationOperationId::from_number(4));
         CHECK(bridge.consume_composition_marker(marker));
     }

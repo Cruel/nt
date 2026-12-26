@@ -3234,8 +3234,7 @@ TEST_CASE("GameHost dispatches once and applies one coherent runtime publication
     for (std::size_t index = 0; index < host.runtime_events().size(); ++index)
         CHECK(host.runtime_events()[index].index() == dispatched.events[index].index());
     REQUIRE(host.pending_runtime_inputs().size() == 1);
-    CHECK(std::holds_alternative<core::StopRuntimeInput>(
-        host.pending_runtime_inputs().front().input));
+    CHECK(host.pending_runtime_inputs().front().input.holds<core::StopRuntimeInput>());
     CHECK(publication_callbacks == 1);
     CHECK(host.lifecycle_state() == LoadedGameLifecycleState::Running);
 
@@ -6030,7 +6029,7 @@ TEST_CASE("Stage Controller rollback discards disposable state while preserving 
         UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
     REQUIRE(host.runtime_presentation().mandatory_assets_pending());
     REQUIRE(host.pending_runtime_inputs().size() == 1);
-    CHECK(std::holds_alternative<core::AdvanceTimeInput>(host.pending_runtime_inputs()[0].input));
+    CHECK(host.pending_runtime_inputs()[0].input.holds<core::AdvanceTimeInput>());
     CHECK(std::ranges::none_of(host.runtime_diagnostics(), [](const auto& diagnostic) {
         return diagnostic.code == "host.runtime_input_blocked_by_mandatory_assets";
     }));

@@ -1012,7 +1012,7 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
             "runtime.reentrant_dispatch", "Public runtime dispatch cannot be called recursively"));
         return result;
     }
-    if (const auto* batch = std::get_if<core::ControllerCommandBatchInput>(&input)) {
+    if (const auto* batch = input.get_if<core::ControllerCommandBatchInput>()) {
         if (active_blocker<core::StageActivityFlowBlocker>(*m_kernel)) {
             result.disposition = runtime::RuntimeInputDisposition::Failed;
             result.diagnostics.push_back(diagnostic(
@@ -1039,11 +1039,11 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
     }
     if ((m_pending_controller_recording || m_pending_operation_publication ||
          m_kernel->room_precommit_active()) &&
-        (std::holds_alternative<core::BeginPlaybackInput>(input) ||
-         std::holds_alternative<core::EndPlaybackInput>(input) ||
-         std::holds_alternative<core::ClearPlaybackInput>(input) ||
-         std::holds_alternative<core::ReplayPlaybackInput>(input) ||
-         std::holds_alternative<core::UndoPlaybackStepInput>(input))) {
+        (input.holds<core::BeginPlaybackInput>() ||
+         input.holds<core::EndPlaybackInput>() ||
+         input.holds<core::ClearPlaybackInput>() ||
+         input.holds<core::ReplayPlaybackInput>() ||
+         input.holds<core::UndoPlaybackStepInput>())) {
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         result.diagnostics.push_back(
             diagnostic("runtime.controller_replay_pending",
@@ -1054,18 +1054,18 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         (m_pending_controller_recording || m_pending_operation_publication->composition_cut ||
          m_pending_operation_publication->room_navigation) &&
         (is_gameplay_advancement(input) ||
-         std::holds_alternative<core::ControllerCommandBatchInput>(input) ||
-         std::holds_alternative<core::CompleteStageActivityInput>(input) ||
-         std::holds_alternative<core::MockStageActivityOutcomeInput>(input) ||
-         std::holds_alternative<core::ReplayStageActivityOutcomeInput>(input) ||
-         std::holds_alternative<core::CompositionSignalInput>(input))) {
+         input.holds<core::ControllerCommandBatchInput>() ||
+         input.holds<core::CompleteStageActivityInput>() ||
+         input.holds<core::MockStageActivityOutcomeInput>() ||
+         input.holds<core::ReplayStageActivityOutcomeInput>() ||
+         input.holds<core::CompositionSignalInput>())) {
         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
         return result;
     }
 
     std::optional<core::RuntimeInputMessage> rebound_input;
     std::optional<ControllerReplayLineage> replay_lineage;
-    if (const auto* batch = std::get_if<core::ControllerCommandBatchInput>(&input);
+    if (const auto* batch = input.get_if<core::ControllerCommandBatchInput>();
         batch && batch->replay_ordinal) {
         replay_lineage = m_controller_replay_lineage;
         auto rebound = rebind_controller_replay(*batch, *replay_lineage);
@@ -1088,7 +1088,7 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         m_pending_controller_recording->replay_lineage = std::move(replay_lineage);
     result.disposition = work.disposition;
     core::append_diagnostics(result.diagnostics, std::move(work.diagnostics));
-    if (std::holds_alternative<core::ControllerCommandBatchInput>(input) &&
+    if (input.holds<core::ControllerCommandBatchInput>() &&
         has_blocking_diagnostic(result.diagnostics)) {
         // A rejected batch must not drain unrelated work, publish state, or
         // advance the playback observation counter.
@@ -1105,7 +1105,7 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         return result;
     }
     project_publication(work, result);
-    if (std::holds_alternative<core::ControllerCommandBatchInput>(input) &&
+    if (input.holds<core::ControllerCommandBatchInput>() &&
         has_blocking_diagnostic(result.diagnostics) && m_pending_controller_recording &&
         !m_pending_operation_publication && m_kernel->pending_presentation_operation())
         m_kernel->rollback_pending_presentation();
@@ -1115,8 +1115,8 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         accepted && m_transaction_impacts.contains(MutationImpact::RollbackBarrier);
     const bool rollback_divergence =
         accepted && m_transaction_impacts.contains(MutationImpact::StructuralStateChanged) &&
-        is_gameplay_advancement(input) && !std::holds_alternative<core::AdvanceTimeInput>(input) &&
-        !std::holds_alternative<core::AdvanceDialogueRevealInput>(input);
+        is_gameplay_advancement(input) && !input.holds<core::AdvanceTimeInput>() &&
+        !input.holds<core::AdvanceDialogueRevealInput>();
     if (m_pending_operation_publication) {
         m_pending_operation_publication->rollback_barrier |= rollback_barrier;
         m_pending_operation_publication->rollback_divergence |= rollback_divergence;
@@ -1135,7 +1135,7 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         finish_controller_recording(result.disposition ==
                                         runtime::RuntimeInputDisposition::Handled &&
                                     !has_blocking_diagnostic(result.diagnostics) &&
-                                    !std::holds_alternative<core::StopRuntimeInput>(input));
+                                    !input.holds<core::StopRuntimeInput>());
     result.events = std::move(work.events);
     const auto checkpoint_observation = m_checkpoint_service.observation(m_kernel->state());
     const bool checkpoint_observation_changed =
@@ -1164,7 +1164,7 @@ RuntimeDispatchResult RuntimeSession::dispatch(const core::RuntimeInputMessage& 
         result.session_replacement_request = std::move(m_session_replacement_request);
     }
     if (m_kernel->presentation_rollback_serial() != profile_rollback_serial ||
-        std::holds_alternative<core::StopRuntimeInput>(input) ||
+        input.holds<core::StopRuntimeInput>() ||
         result.session_replacement_request) {
         m_profile.discard();
     } else if (result.disposition == runtime::RuntimeInputDisposition::Failed) {

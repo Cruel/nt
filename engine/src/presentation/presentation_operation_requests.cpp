@@ -98,7 +98,7 @@ FinitePresentationOperation lower_finite_operation(const AuthoredPresentationOpe
                 return {value.common, MaterialParameterFiniteEffect{
                                           value.target, value.source_value, value.target_value}};
         },
-        request);
+        request.value);
 }
 
 FinitePresentationOperationTarget operation_target(const FinitePresentationOperation& operation)

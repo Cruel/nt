@@ -4050,9 +4050,9 @@ void Engine::Impl::handle_events()
                 m_preview_host.route_focused_runtime_input(input);
                 continue;
             }
-            if (std::holds_alternative<core::RollbackInput>(input) ||
-                std::holds_alternative<core::RollforwardInput>(input) ||
-                std::holds_alternative<core::TextLogJumpInput>(input)) {
+            if (input.holds<core::RollbackInput>() ||
+                input.holds<core::RollforwardInput>() ||
+                input.holds<core::TextLogJumpInput>()) {
                 m_game_host.enqueue_runtime_input(input);
                 continue;
             }
@@ -4068,7 +4068,7 @@ void Engine::Impl::handle_events()
                         else
                             return std::string("RuntimeInput");
                     },
-                    input);
+                    input.value);
 
                 std::string detail;
                 for (const auto& diagnostic : dispatched.diagnostics) {

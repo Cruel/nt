@@ -642,7 +642,7 @@ TEST_CASE("Stage transition reservation failure preserves the admitted operation
         });
     PresentationCoordinator coordinator(nullptr, &transitions);
     auto initial =
-        std::get<SceneTransitionGroupOperation>(delivery(1, LayoutClockDomain::Gameplay).operation);
+        delivery(1, LayoutClockDomain::Gameplay).operation.get<SceneTransitionGroupOperation>();
     const auto first = coordinator.accept(PresentationOperation{initial});
     REQUIRE(first);
     REQUIRE(coordinator.deliver_pending());
@@ -841,8 +841,7 @@ TEST_CASE("Stage transition backend keeps causal barrier until exact completion 
     static_assert(sizeof(PresentationFlowBlockerHandle) == sizeof(std::uint64_t));
     const auto owner = std::bit_cast<FlowFrameId>(std::uint64_t{7});
     const auto blocker = std::bit_cast<PresentationFlowBlockerHandle>(std::uint64_t{9});
-    auto operation = std::get<SceneTransitionGroupOperation>(
-        delivery(11, LayoutClockDomain::Gameplay).operation);
+    auto operation = delivery(11, LayoutClockDomain::Gameplay).operation.get<SceneTransitionGroupOperation>();
     operation.completion = PresentationFlowCompletion{owner, blocker};
 
     PresentationCoordinator coordinator(&snapshots, &transitions);
@@ -1703,7 +1702,7 @@ TEST_CASE("targeted realization remains active beneath a concurrent full-world t
     StageTransitionBackend transitions(world);
     auto whole_world =
         delivery(34, LayoutClockDomain::Gameplay, compiled::TransitionKind::Dissolve);
-    auto* group = std::get_if<SceneTransitionGroupOperation>(&whole_world.operation);
+    auto* group = whole_world.operation.get_if<SceneTransitionGroupOperation>();
     REQUIRE(group != nullptr);
     group->common.revisions = {PresentationSnapshotRevision::from_number(1),
                                PresentationSnapshotRevision::from_number(2)};

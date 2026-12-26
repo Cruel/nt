@@ -2,13 +2,16 @@
 
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/result.hpp"
-#include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/runtime_shell_contracts.hpp"
 #include "noveltea/presentation/runtime_layout_manager.hpp"
 
 #include <optional>
 #include <array>
 #include <vector>
+
+namespace noveltea::core {
+struct RuntimeInputMessage;
+} // namespace noveltea::core
 
 namespace noveltea::presentation {
 

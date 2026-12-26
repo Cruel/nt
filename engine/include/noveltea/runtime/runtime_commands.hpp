@@ -1,37 +1,32 @@
 #pragma once
+#ifndef NOVELTEA_RUNTIME_RUNTIME_COMMANDS_HPP
+#define NOVELTEA_RUNTIME_RUNTIME_COMMANDS_HPP
 
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/diagnostic.hpp"
-#include "noveltea/core/flow.hpp"
 #include "noveltea/core/feature_state.hpp"
+#include "noveltea/core/flow.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/runtime_diagnostic_context.hpp"
-#include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/runtime_world_types.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/runtime/runtime_command_types.hpp"
 #include "noveltea/runtime/runtime_identity.hpp"
 
-#include <algorithm>
 #include <chrono>
 #include <compare>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
-#include <limits>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace noveltea::runtime {
-
-struct RuntimeCommandSequenceTag;
-using RuntimeCommandSequence = RuntimeMonotonicId<RuntimeCommandSequenceTag>;
-
-struct RuntimeSourceContext {
-    std::optional<core::FlowFrameId> frame;
-    std::optional<core::RuntimeDiagnosticContext> diagnostic;
-    bool operator==(const RuntimeSourceContext&) const = default;
-};
 
 struct MoveInteractableCommand {
     core::InteractableInstanceId interactable;
@@ -39,11 +34,6 @@ struct MoveInteractableCommand {
     bool require_drop = false;
     std::optional<core::DropSelection> drop = std::nullopt;
     bool operator==(const MoveInteractableCommand&) const = default;
-};
-
-struct InteractableVisibilityObservation {
-    RuntimePublicationRevision revision;
-    bool visible;
 };
 
 struct SetInteractableWorldStateCommand {
@@ -149,54 +139,6 @@ struct RemovePresentationEnvironmentsByStopKeyCommand {
     core::PresentationOwner owner;
     bool operator==(const RemovePresentationEnvironmentsByStopKeyCommand&) const = default;
 };
-struct MotionRequest {
-    core::InteractableInstanceId interactable;
-    core::AnimationMotionId motion;
-    core::MotionPlaybackPolicy playback;
-    std::optional<core::DesiredMotionSelection> transition_target;
-    bool await_completion = false;
-    bool skippable = true;
-};
-
-using PlayVideoOutcomeKind = PlaybackWaitOutcomeKind;
-
-struct PlayVideoOutcome {
-    PlayVideoOutcomeKind kind = PlayVideoOutcomeKind::Completed;
-    std::optional<core::Diagnostic> failure = std::nullopt;
-    bool operator==(const PlayVideoOutcome&) const = default;
-};
-
-struct PlayVideoStarted {
-    core::PresentationOperationId operation;
-    std::shared_ptr<const PlaybackIdentity> identity;
-};
-
-struct PlayVideoRequest {
-    core::AssetId video;
-    core::PresentationOwner owner;
-    bool await_completion = true;
-    core::compiled::CinematicAudioSource audio_source =
-        core::compiled::CinematicAudioSource::Embedded;
-    std::optional<core::AssetId> audio_asset = std::nullopt;
-    double volume = 1.0;
-    bool muted = false;
-    core::compiled::CinematicBackgroundAudioMix background_audio_mix =
-        core::compiled::CinematicBackgroundAudioMix::Pause;
-    core::CinematicPresentationOptions presentation{};
-};
-
-enum class CinematicControlKind : std::uint8_t {
-    SetVolume,
-    SetMuted,
-};
-
-struct CinematicControlCommand {
-    CinematicControlKind kind = CinematicControlKind::SetVolume;
-    std::optional<core::AssetId> video = std::nullopt;
-    float volume = 1.0F;
-    bool muted = false;
-    bool operator==(const CinematicControlCommand&) const = default;
-};
 
 struct UpsertMotionSelectionCommand {
     core::DesiredMotionSelection value;
@@ -263,7 +205,6 @@ struct RemoveDesiredAudioFilterCommand {
     std::uint32_t fade_ms = 0;
     bool operator==(const RemoveDesiredAudioFilterCommand&) const = default;
 };
-using core::LayoutFadeRequest;
 struct UpsertMountedStageCommand {
     core::DesiredMountedStage value;
     bool operator==(const UpsertMountedStageCommand&) const = default;
@@ -316,7 +257,7 @@ struct SetStageLightCommand {
     bool operator==(const SetStageLightCommand&) const = default;
 };
 
-using DeferredRuntimeCommandPayload = std::variant<
+using DeferredRuntimeCommandPayloadVariant = std::variant<
     MoveInteractableCommand, SetInteractableWorldStateCommand, SetCharacterWorldStateCommand,
     NavigateRoomCommand, StartTransientSceneCommand, StartTransientDialogueCommand,
     CallChildSceneCommand, StartDetachedSceneCommand, CallChildDialogueCommand,
@@ -334,6 +275,51 @@ using DeferredRuntimeCommandPayload = std::variant<
     RemoveMountedStageCommand, ApplyModelPlaybackCommand, SetStageLightCommand,
     SetStageParametersCommand>;
 
+struct DeferredRuntimeCommandPayload {
+    DeferredRuntimeCommandPayloadVariant value;
+
+    ~DeferredRuntimeCommandPayload();
+    DeferredRuntimeCommandPayload(const DeferredRuntimeCommandPayload&);
+    DeferredRuntimeCommandPayload& operator=(const DeferredRuntimeCommandPayload&);
+    DeferredRuntimeCommandPayload(DeferredRuntimeCommandPayload&&) noexcept;
+    DeferredRuntimeCommandPayload& operator=(DeferredRuntimeCommandPayload&&) noexcept;
+
+    template<class T>
+        requires(!std::same_as<std::remove_cvref_t<T>, DeferredRuntimeCommandPayload>) &&
+                std::constructible_from<DeferredRuntimeCommandPayloadVariant, T>
+    DeferredRuntimeCommandPayload(T&& alternative) : value(std::forward<T>(alternative))
+    {
+    }
+
+    template<class T> [[nodiscard]] bool holds() const noexcept
+    {
+        return std::holds_alternative<T>(value);
+    }
+    template<class T> [[nodiscard]] T* get_if() noexcept { return std::get_if<T>(&value); }
+    template<class T> [[nodiscard]] const T* get_if() const noexcept
+    {
+        return std::get_if<T>(&value);
+    }
+    template<class T> [[nodiscard]] T& get() & { return std::get<T>(value); }
+    template<class T> [[nodiscard]] const T& get() const& { return std::get<T>(value); }
+    template<class T> [[nodiscard]] T&& get() && { return std::get<T>(std::move(value)); }
+    template<class Visitor> decltype(auto) visit(Visitor&& visitor) &
+    {
+        return std::visit(std::forward<Visitor>(visitor), value);
+    }
+    template<class Visitor> decltype(auto) visit(Visitor&& visitor) const&
+    {
+        return std::visit(std::forward<Visitor>(visitor), value);
+    }
+    template<class Visitor> decltype(auto) visit(Visitor&& visitor) &&
+    {
+        return std::visit(std::forward<Visitor>(visitor), std::move(value));
+    }
+    [[nodiscard]] std::size_t index() const noexcept { return value.index(); }
+
+    [[nodiscard]] bool operator==(const DeferredRuntimeCommandPayload&) const;
+};
+
 struct DeferredRuntimeCommand {
     RuntimeCommandSequence sequence;
     RuntimeSourceContext source;
@@ -349,58 +335,22 @@ struct DeferredRuntimeCommandRequest {
 
 class DeferredRuntimeCommandQueue final {
 public:
+    DeferredRuntimeCommandQueue();
+    ~DeferredRuntimeCommandQueue();
+    DeferredRuntimeCommandQueue(const DeferredRuntimeCommandQueue&);
+    DeferredRuntimeCommandQueue& operator=(const DeferredRuntimeCommandQueue&);
+    DeferredRuntimeCommandQueue(DeferredRuntimeCommandQueue&&) noexcept;
+    DeferredRuntimeCommandQueue& operator=(DeferredRuntimeCommandQueue&&) noexcept;
+
     [[nodiscard]] core::Result<RuntimeCommandSequence, core::Diagnostics>
-    enqueue(DeferredRuntimeCommandRequest request)
-    {
-        if (m_sequence_exhausted) {
-            return core::Result<RuntimeCommandSequence, core::Diagnostics>::failure(
-                {core::Diagnostic{.code = "runtime.command_sequence_exhausted",
-                                  .message =
-                                      "Deferred runtime command identity space is exhausted"}});
-        }
-        const auto sequence = RuntimeCommandSequence::from_number(m_next_sequence);
-        if (!sequence) {
-            return core::Result<RuntimeCommandSequence, core::Diagnostics>::failure(
-                {core::Diagnostic{.code = "runtime.command_sequence_exhausted",
-                                  .message =
-                                      "Deferred runtime command identity space is exhausted"}});
-        }
-        if (m_next_sequence == std::numeric_limits<std::uint64_t>::max()) {
-            m_sequence_exhausted = true;
-        } else {
-            ++m_next_sequence;
-        }
-        m_commands.push_back(DeferredRuntimeCommand{*sequence, std::move(request.source),
-                                                    std::move(request.payload)});
-        return core::Result<RuntimeCommandSequence, core::Diagnostics>::success(*sequence);
-    }
-
-    [[nodiscard]] std::optional<DeferredRuntimeCommand> pop_front() noexcept
-    {
-        if (m_commands.empty()) {
-            return std::nullopt;
-        }
-        auto command = std::move(m_commands.front());
-        m_commands.pop_front();
-        return command;
-    }
-
-    [[nodiscard]] bool empty() const noexcept { return m_commands.empty(); }
-    [[nodiscard]] std::size_t size() const noexcept { return m_commands.size(); }
-    [[nodiscard]] const auto& pending() const noexcept { return m_commands; }
-    [[nodiscard]] bool sequence_exhausted() const noexcept { return m_sequence_exhausted; }
-    [[nodiscard]] bool has_pending_layout_fade() const noexcept
-    {
-        return std::ranges::any_of(m_commands, [](const DeferredRuntimeCommand& command) {
-            if (const auto* upsert = std::get_if<UpsertMountedLayoutCommand>(&command.payload))
-                return upsert->entrance.has_value();
-            if (const auto* remove = std::get_if<RemoveMountedLayoutCommand>(&command.payload))
-                return remove->exit.has_value();
-            return false;
-        });
-    }
-
-    void clear() noexcept { m_commands.clear(); }
+    enqueue(DeferredRuntimeCommandRequest request);
+    [[nodiscard]] std::optional<DeferredRuntimeCommand> pop_front() noexcept;
+    [[nodiscard]] bool empty() const noexcept;
+    [[nodiscard]] std::size_t size() const noexcept;
+    [[nodiscard]] const std::deque<DeferredRuntimeCommand>& pending() const noexcept;
+    [[nodiscard]] bool sequence_exhausted() const noexcept;
+    [[nodiscard]] bool has_pending_layout_fade() const noexcept;
+    void clear() noexcept;
 
 private:
     std::deque<DeferredRuntimeCommand> m_commands;
@@ -408,79 +358,6 @@ private:
     bool m_sequence_exhausted = false;
 };
 
-enum class RuntimeCancellationReason : std::uint8_t {
-    RuntimeStop,
-    RuntimeReset,
-    CheckpointLoad,
-    ProjectReload,
-    RunningGameDestroyed
-};
-
-struct ExternalRequestIdTag;
-using ExternalRequestId = RuntimeMonotonicId<ExternalRequestIdTag>;
-
-enum class ExternalRequestCheckpointPolicy : std::uint8_t {
-    Barrier,
-    NonBlocking
-};
-
-enum class ExternalRequestState : std::uint8_t {
-    Pending,
-    Succeeded,
-    Failed,
-    Cancelled
-};
-
-class ExternalRequestLifecycle {
-public:
-    ExternalRequestLifecycle(ExternalRequestId id, RuntimeSourceContext source,
-                             ExternalRequestCheckpointPolicy checkpoint_policy) noexcept
-        : m_id(id), m_source(std::move(source)), m_checkpoint_policy(checkpoint_policy)
-    {
-    }
-
-    [[nodiscard]] ExternalRequestId id() const noexcept { return m_id; }
-    [[nodiscard]] const RuntimeSourceContext& source() const noexcept { return m_source; }
-    [[nodiscard]] ExternalRequestCheckpointPolicy checkpoint_policy() const noexcept
-    {
-        return m_checkpoint_policy;
-    }
-    [[nodiscard]] ExternalRequestState state() const noexcept { return m_state; }
-    [[nodiscard]] std::optional<RuntimeCancellationReason> cancellation_reason() const noexcept
-    {
-        return m_cancellation_reason;
-    }
-    [[nodiscard]] bool is_terminal() const noexcept
-    {
-        return m_state != ExternalRequestState::Pending;
-    }
-
-    [[nodiscard]] bool succeed() noexcept { return complete(ExternalRequestState::Succeeded); }
-    [[nodiscard]] bool fail() noexcept { return complete(ExternalRequestState::Failed); }
-    [[nodiscard]] bool cancel(RuntimeCancellationReason reason) noexcept
-    {
-        if (!complete(ExternalRequestState::Cancelled)) {
-            return false;
-        }
-        m_cancellation_reason = reason;
-        return true;
-    }
-
-private:
-    [[nodiscard]] bool complete(ExternalRequestState state) noexcept
-    {
-        if (is_terminal() || state == ExternalRequestState::Pending) {
-            return false;
-        }
-        m_state = state;
-        return true;
-    }
-
-    ExternalRequestId m_id;
-    RuntimeSourceContext m_source;
-    ExternalRequestCheckpointPolicy m_checkpoint_policy;
-    ExternalRequestState m_state = ExternalRequestState::Pending;
-    std::optional<RuntimeCancellationReason> m_cancellation_reason;
-};
-
 } // namespace noveltea::runtime
+
+#endif // NOVELTEA_RUNTIME_RUNTIME_COMMANDS_HPP

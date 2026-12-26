@@ -124,16 +124,16 @@ RuntimeSession::finish_layout_profile_event(std::shared_ptr<LayoutProfileWriteSc
     if (mutations.empty())
         return std::nullopt;
     const auto incompatible = [](const core::RuntimeInputMessage& input) {
-        return std::holds_alternative<core::StopRuntimeInput>(input) ||
-               std::holds_alternative<core::StartRuntimeInput>(input) ||
-               std::holds_alternative<core::ResetRuntimeInput>(input) ||
-               std::holds_alternative<core::LoadRuntimeInput>(input) ||
-               std::holds_alternative<core::BeginPlaybackInput>(input) ||
-               std::holds_alternative<core::EndPlaybackInput>(input) ||
-               std::holds_alternative<core::ClearPlaybackInput>(input) ||
-               std::holds_alternative<core::ReplayPlaybackInput>(input) ||
-               std::holds_alternative<core::UndoPlaybackStepInput>(input) ||
-               std::holds_alternative<core::LayoutProfileEventInput>(input);
+        return input.holds<core::StopRuntimeInput>() ||
+               input.holds<core::StartRuntimeInput>() ||
+               input.holds<core::ResetRuntimeInput>() ||
+               input.holds<core::LoadRuntimeInput>() ||
+               input.holds<core::BeginPlaybackInput>() ||
+               input.holds<core::EndPlaybackInput>() ||
+               input.holds<core::ClearPlaybackInput>() ||
+               input.holds<core::ReplayPlaybackInput>() ||
+               input.holds<core::UndoPlaybackStepInput>() ||
+               input.holds<core::LayoutProfileEventInput>();
     };
     if (std::ranges::any_of(inputs, incompatible) ||
         std::ranges::any_of(m_script_inputs, incompatible)) {
@@ -213,7 +213,7 @@ void RuntimeSession::apply_layout_profile_event(const core::LayoutProfileEventIn
                 "A later Layout event action cannot bypass pending presentation admission"));
             return;
         }
-        if (std::holds_alternative<core::LayoutProfileEventInput>(nested)) {
+        if (nested.holds<core::LayoutProfileEventInput>()) {
             result.diagnostics.push_back(diagnostic("runtime.layout_profile_nested_event",
                                                     "Nested Layout profile event is invalid"));
             return;

@@ -143,7 +143,7 @@ RuntimePresentationBridge::accept(const core::PresentationOperation& operation)
                        std::is_same_v<T, core::TransitionMotionOperation> ||
                        std::is_same_v<T, core::PlayVideoOperation>;
         },
-        operation);
+        operation.value);
     if (finite_resource_demand && m_mandatory_asset_gate) {
         auto included = m_mandatory_asset_gate->include_presentation_operation_on_owner(operation);
         if (!included) {
@@ -179,7 +179,7 @@ RuntimePresentationBridge::accept_group(std::span<const core::PresentationOperat
     for (std::size_t i = 0; i < operations.size(); ++i) {
         if (i != 0) {
             const auto* layout =
-                std::get_if<core::LayoutFinitePresentationOperation>(&operations[i]);
+                operations[i].get_if<core::LayoutFinitePresentationOperation>();
             if (!layout || layout->completion) {
                 m_coordinator = std::move(predecessor);
                 return Result::failure(

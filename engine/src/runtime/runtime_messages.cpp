@@ -1,4 +1,5 @@
 #include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/runtime_shell_contracts.hpp"
 #include "noveltea/runtime/runtime_contracts.hpp"
 
 #include <utility>
@@ -10,6 +11,30 @@ ControllerCommandBatchInput RecordedControllerBatch::replay_input() const
     auto result = input;
     result.replay_ordinal = ordinal;
     return result;
+}
+
+RuntimeInputMessage::RuntimeInputMessage() = default;
+RuntimeInputMessage::~RuntimeInputMessage() = default;
+RuntimeInputMessage::RuntimeInputMessage(const RuntimeInputMessage&) = default;
+RuntimeInputMessage& RuntimeInputMessage::operator=(const RuntimeInputMessage&) = default;
+RuntimeInputMessage::RuntimeInputMessage(RuntimeInputMessage&&) noexcept = default;
+RuntimeInputMessage& RuntimeInputMessage::operator=(RuntimeInputMessage&&) noexcept = default;
+
+bool RuntimeInputMessage::operator==(const RuntimeInputMessage& other) const
+{
+    return value == other.value;
+}
+
+RuntimeShellCommand::RuntimeShellCommand() = default;
+RuntimeShellCommand::~RuntimeShellCommand() = default;
+RuntimeShellCommand::RuntimeShellCommand(const RuntimeShellCommand&) = default;
+RuntimeShellCommand& RuntimeShellCommand::operator=(const RuntimeShellCommand&) = default;
+RuntimeShellCommand::RuntimeShellCommand(RuntimeShellCommand&&) noexcept = default;
+RuntimeShellCommand& RuntimeShellCommand::operator=(RuntimeShellCommand&&) noexcept = default;
+
+bool RuntimeShellCommand::operator==(const RuntimeShellCommand& other) const
+{
+    return value == other.value;
 }
 
 } // namespace noveltea::core

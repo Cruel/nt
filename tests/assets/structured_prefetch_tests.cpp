@@ -2072,7 +2072,7 @@ TEST_CASE("finite video motion prepares only its initial sample before causal st
     SECTION("the operation marker selects its own mandatory initial sample")
     {
         auto marked_operation = operation;
-        std::get<core::PlayMotionOperation>(marked_operation).playback.initial_marker = "middle";
+        marked_operation.get<core::PlayMotionOperation>().playback.initial_marker = "middle";
         REQUIRE(gate.include_presentation_operation_on_owner(marked_operation));
         CHECK(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Pending);
         fixture.run_until_idle();
@@ -2086,7 +2086,7 @@ TEST_CASE("finite video motion prepares only its initial sample before causal st
     SECTION("an unavailable operation initial sample still fails startup atomically")
     {
         auto marked_operation = operation;
-        std::get<core::PlayMotionOperation>(marked_operation).playback.initial_marker = "middle";
+        marked_operation.get<core::PlayMotionOperation>().playback.initial_marker = "middle";
         fixture.textures.rejected_video_time_ms = 100.0;
         REQUIRE(gate.include_presentation_operation_on_owner(marked_operation));
         fixture.run_until_idle();
@@ -8195,7 +8195,7 @@ TEST_CASE("mandatory gate prepares finite motion frames before operation deliver
         playback,
         std::nullopt}};
     auto missing = operation;
-    std::get<core::PlayMotionOperation>(missing).motion =
+    missing.get<core::PlayMotionOperation>().motion =
         id<core::AnimationMotionId>("missing-motion");
     const auto rejected = gate.include_presentation_operation_on_owner(missing);
     REQUIRE_FALSE(rejected);

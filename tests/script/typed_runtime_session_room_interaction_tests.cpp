@@ -834,8 +834,7 @@ TEST_CASE("Room navigation publishes the prepared target before transition compl
     REQUIRE(navigated.presentation_predecessor);
     REQUIRE(navigated.publication);
     REQUIRE(presentation.presentation_operations.size() == 1);
-    const auto* navigation = std::get_if<core::RoomNavigationTransitionOperation>(
-        &presentation.presentation_operations.back());
+    const auto* navigation = presentation.presentation_operations.back().get_if<core::RoomNavigationTransitionOperation>();
     REQUIRE(navigation != nullptr);
     REQUIRE(navigation->target.source_room);
     CHECK(navigated.presentation_predecessor->revision == navigation->common.revisions.source);
@@ -914,8 +913,7 @@ TEST_CASE("Room navigation publishes the prepared target before transition compl
         REQUIRE(retried.presentation_predecessor);
         CHECK(*retried.presentation_predecessor == entered.publication->presentation);
         REQUIRE(presentation.presentation_operations.size() == 2);
-        CHECK(std::get<core::RoomNavigationTransitionOperation>(
-                  presentation.presentation_operations.back())
+        CHECK(presentation.presentation_operations.back().get<core::RoomNavigationTransitionOperation>()
                   .common.id != operation);
     }
     SECTION("host admission keeps the destination and completion runs the after hooks")

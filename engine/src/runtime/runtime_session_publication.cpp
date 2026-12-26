@@ -700,7 +700,7 @@ void RuntimeSession::project_publication(WorkResult& work, runtime::RuntimeDispa
             record_scene_event_presentation_operation(operation_id);
         }
         if (operation)
-            if (const auto* video = std::get_if<core::PlayVideoOperation>(&*operation))
+            if (const auto* video = operation->get_if<core::PlayVideoOperation>())
                 record_active_cinematic(*video);
         if (m_staged_cinematic && m_staged_cinematic->operation == operation_id)
             m_staged_cinematic.reset();

@@ -2034,7 +2034,7 @@ RuntimeCommandGateway::set_stage_parameters(const core::StageId& stage, core::St
                           "Parameter target must be a unique mounted gameplay Stage Node"));
     auto candidate = m_state;
     for (const auto& pending : m_commands.pending())
-        if (const auto* earlier = std::get_if<SetStageParametersCommand>(&pending.payload);
+        if (const auto* earlier = pending.payload.get_if<SetStageParametersCommand>();
             earlier && earlier->occurrence == target->occurrence && earlier->key == target->key) {
             auto changed =
                 candidate.set_stage_node_parameters(m_project, earlier->key, earlier->patch);
@@ -2065,7 +2065,7 @@ RuntimeCommandGateway::set_stage_light(const core::StageId& stage, core::StageNo
         return bad();
     auto candidate = m_state;
     for (const auto& pending : m_commands.pending())
-        if (const auto* light = std::get_if<SetStageLightCommand>(&pending.payload);
+        if (const auto* light = pending.payload.get_if<SetStageLightCommand>();
             light && light->occurrence == target->occurrence && light->key == target->key) {
             auto changed = candidate.set_stage_node_light(m_project, light->key, light->patch);
             if (!changed)
@@ -2362,7 +2362,7 @@ RuntimeCommandGateway::apply_model_playback(core::PresentationOwner owner,
     // Validate against earlier queued writes to the same live occurrence, so a
     // play followed by pause in one Lua callback has the usual ordered semantics.
     for (const auto& pending : m_commands.pending())
-        if (const auto* playback = std::get_if<ApplyModelPlaybackCommand>(&pending.payload);
+        if (const auto* playback = pending.payload.get_if<ApplyModelPlaybackCommand>();
             playback && playback->occurrence == target->occurrence && playback->key == key) {
             const auto source =
                 playback->command.fade_ms ? m_services->model_playback_source(key) : nullptr;
@@ -2795,7 +2795,7 @@ bool RuntimeCommandGateway::has_frame_sensitive_command() const noexcept
     // changes or destroys the active Flow owner.
     auto copy = m_commands;
     while (auto command = copy.pop_front()) {
-        if (!std::holds_alternative<RequestAutosaveCommand>(command->payload))
+        if (!(command->payload).holds<RequestAutosaveCommand>())
             return true;
     }
     return false;

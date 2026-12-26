@@ -78,7 +78,7 @@ public:
     Result<runtime::PresentationAcceptance, Diagnostics>
     accept(const PresentationOperation& operation) override
     {
-        if (const auto* finite = std::get_if<StageMotionOperation>(&operation)) {
+        if (const auto* finite = operation.get_if<StageMotionOperation>()) {
             motion = *finite;
             status.active_barriers = {{CheckpointBarrierId::from_number(1),
                                        PresentationCheckpointBarrierSource{finite->common.id},

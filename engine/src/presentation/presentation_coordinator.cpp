@@ -613,7 +613,7 @@ PresentationCoordinator::accept(const PresentationOperation& operation)
             }
             return accept_normalized(std::move(finite), std::move(*metadata.value_if()));
         },
-        operation);
+        operation.value);
 }
 
 Result<PresentationOperationLifecycle, Diagnostics>

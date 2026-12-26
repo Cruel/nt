@@ -5,13 +5,13 @@
 #include "noveltea/core/message_realization.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/result.hpp"
-#include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
+#include "noveltea/core/runtime_world_types.hpp"
 #include "noveltea/core/stage_playback.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
 #include "noveltea/core/wait.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
-#include "noveltea/runtime/runtime_commands.hpp"
+#include "noveltea/runtime/runtime_command_types.hpp"
 #include "noveltea/runtime/script_source_port.hpp"
 
 #include <compare>
@@ -24,6 +24,7 @@
 
 namespace noveltea::core {
 class CompiledProject;
+struct CompositionSignalInput;
 struct StageProjectionTransaction;
 } // namespace noveltea::core
 

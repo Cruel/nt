@@ -978,7 +978,7 @@ bool LayoutRealizer::submit_focused_preview_input(const core::RuntimeInputMessag
                             });
     };
 
-    if (const auto* value = std::get_if<core::CommitLayoutStateInput>(&input)) {
+    if (const auto* value = input.get_if<core::CommitLayoutStateInput>()) {
         const auto found = find_mount(value->owner, value->key, value->occurrence);
         if (found == m_focused_committed_mounts.end() || !found->second.state_shape ||
             !found->second.semantic_key ||
@@ -1003,7 +1003,7 @@ bool LayoutRealizer::submit_focused_preview_input(const core::RuntimeInputMessag
         return m_backend.set_mount_context(found->first, found->second);
     }
 
-    if (const auto* value = std::get_if<core::ClearLayoutStateInput>(&input)) {
+    if (const auto* value = input.get_if<core::ClearLayoutStateInput>()) {
         const auto found = find_mount(value->owner, value->key, value->occurrence);
         if (found == m_focused_committed_mounts.end() || !found->second.state_shape ||
             !found->second.semantic_key)
@@ -1027,7 +1027,7 @@ bool LayoutRealizer::submit_focused_preview_input(const core::RuntimeInputMessag
         return m_backend.set_mount_context(found->first, found->second);
     }
 
-    if (const auto* value = std::get_if<core::LayoutSignalInput>(&input)) {
+    if (const auto* value = input.get_if<core::LayoutSignalInput>()) {
         const auto found = find_mount(value->owner, value->key, value->occurrence);
         if (found == m_focused_committed_mounts.end() ||
             std::find(found->second.connected_signals.begin(),

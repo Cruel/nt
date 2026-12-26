@@ -931,10 +931,8 @@ TEST_CASE("Asynchronous cinematics survive Save, Load and Rollback (#891)",
         auto player = load(*fixture, slot);
         REQUIRE(player->session->publish_initial_state().diagnostics.empty());
         REQUIRE(player->presentation.presentation_operations.size() == 1);
-        const auto& operation = std::get<core::PlayVideoOperation>(
-            player->presentation.presentation_operations.front());
-        const auto& original = std::get<core::PlayVideoOperation>(
-            fixture->presentation.presentation_operations.front());
+        const auto& operation = (player->presentation.presentation_operations.front()).get<core::PlayVideoOperation>();
+        const auto& original = (fixture->presentation.presentation_operations.front()).get<core::PlayVideoOperation>();
         CHECK_FALSE(operation.completion);
         CHECK(operation.identity != original.identity);
         CHECK(operation.audio_source == core::compiled::CinematicAudioSource::External);
@@ -996,8 +994,8 @@ TEST_CASE("Asynchronous cinematics survive Save, Load and Rollback (#891)",
             REQUIRE(player.session->publish_initial_state().diagnostics.empty());
             const auto& operations = player.presentation.presentation_operations;
             REQUIRE(operations.size() == 2);
-            const auto& first = std::get<core::PlayVideoOperation>(operations[0]);
-            const auto& second = std::get<core::PlayVideoOperation>(operations[1]);
+            const auto& first = operations[0].get<core::PlayVideoOperation>();
+            const auto& second = operations[1].get<core::PlayVideoOperation>();
             CHECK(std::holds_alternative<core::SessionPresentationOwner>(first.owner));
             CHECK(std::holds_alternative<core::ScenePresentationOwner>(second.owner));
             CHECK(first.presentation.order == 3);
@@ -1050,8 +1048,7 @@ TEST_CASE("Asynchronous cinematics survive Save, Load and Rollback (#891)",
 
         const auto restored_playback = [&](Player& player) {
             REQUIRE(player.presentation.presentation_operations.size() == 1);
-            const auto& operation = std::get<core::PlayVideoOperation>(
-                player.presentation.presentation_operations.front());
+            const auto& operation = player.presentation.presentation_operations.front().get<core::PlayVideoOperation>();
             REQUIRE(operation.restored);
             CHECK(operation.restored->transport.loop);
             return *operation.restored;

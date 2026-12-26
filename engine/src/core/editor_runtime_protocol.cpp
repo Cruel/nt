@@ -7710,9 +7710,9 @@ bool TypedPlaybackSpec::requires_rollback_capture() const noexcept
                if (has_expectation(step.expectations))
                    return true;
                const auto* semantic = std::get_if<RuntimeInputMessage>(&step.input);
-               return semantic && (std::holds_alternative<RollbackInput>(*semantic) ||
-                                   std::holds_alternative<RollforwardInput>(*semantic) ||
-                                   std::holds_alternative<TextLogJumpInput>(*semantic));
+               return semantic && (semantic->holds<RollbackInput>() ||
+                                   semantic->holds<RollforwardInput>() ||
+                                   semantic->holds<TextLogJumpInput>());
            });
 }
 
@@ -7735,9 +7735,9 @@ bool TypedPlaybackSpec::requires_headless_runner() const noexcept
                const auto* semantic = std::get_if<RuntimeInputMessage>(&step.input);
                if (!semantic)
                    return false;
-               if (const auto* save = std::get_if<SaveRuntimeInput>(semantic))
+               if (const auto* save = semantic->get_if<SaveRuntimeInput>())
                    return save->slot.is_quicksave();
-               if (const auto* load = std::get_if<LoadRuntimeInput>(semantic))
+               if (const auto* load = semantic->get_if<LoadRuntimeInput>())
                    return load->slot.is_quicksave();
                return false;
            });
@@ -7891,8 +7891,8 @@ decode_editor_playback(const jsoncons::json& document, const EditorRuntimeProtoc
                         if (!verify_flag ||
                             (*verify_flag &&
                              (!semantic ||
-                              (!std::holds_alternative<PrimaryActivateInput>(*semantic) &&
-                               !std::holds_alternative<OpenVerbMenuInput>(*semantic)))))
+                              (!semantic->holds<PrimaryActivateInput>() &&
+                               !semantic->holds<OpenVerbMenuInput>()))))
                             step_diagnostics.push_back(
                                 error("editor_protocol.invalid_verify_clickable",
                                       "verifyClickable is a boolean for primary-activate or "

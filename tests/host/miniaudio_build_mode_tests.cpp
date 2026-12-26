@@ -1977,7 +1977,7 @@ TEST_CASE("Fixture G authored radio and speech share the physical mixer", "[.fix
     const auto replace = [&](const core::RuntimeInputMessage& message) {
         auto next_scripts = fresh_scripts();
         const auto* target = session->rollback_target(message);
-        const auto* load = std::get_if<core::LoadRuntimeInput>(&message);
+        const auto* load = message.get_if<core::LoadRuntimeInput>();
         REQUIRE((target || load));
         auto candidate =
             load ? runtime::RuntimeSession::restore(project, *next_scripts,

@@ -5,7 +5,7 @@ namespace noveltea::runtime {
 bool RuntimeSession::source_owner_is_current(
     const runtime::DeferredRuntimeCommand& command) const noexcept
 {
-    if (std::holds_alternative<runtime::RequestAutosaveCommand>(command.payload) ||
+    if (command.payload.holds<runtime::RequestAutosaveCommand>() ||
         !command.source.frame)
         return true;
     return !m_kernel->state().flow_stack().empty() &&
@@ -494,12 +494,12 @@ core::Diagnostics RuntimeSession::execute_deferred_command(const DeferredRuntime
                 static_assert(always_false<T>, "Unhandled DeferredRuntimeCommandPayload");
             }
         },
-        command.payload);
+        command.payload.value);
     if (!diagnostics.empty()) {
         attach_command_context(diagnostics, command);
         return diagnostics;
     }
-    if (!std::holds_alternative<runtime::RequestAutosaveCommand>(command.payload))
+    if (!command.payload.holds<runtime::RequestAutosaveCommand>())
         record_structural_mutation();
     return diagnostics;
 }
@@ -539,7 +539,7 @@ void RuntimeSession::drain_deferred_commands(std::vector<runtime::RuntimeEvent>&
                                             std::is_same_v<T, TailReplaceFlowCommand> ||
                                             std::is_same_v<T, RequestAutosaveCommand>;
                              },
-                             command->payload)) {
+                             command->payload.value)) {
             diagnostics.push_back(
                 diagnostic("runtime.room_precommit_command_forbidden",
                            "Precommit Room hooks may only queue rollback-safe state mutations"));
@@ -564,7 +564,7 @@ void RuntimeSession::drain_deferred_commands(std::vector<runtime::RuntimeEvent>&
             std::holds_alternative<PendingSpatialCutOperation>(
                 *m_kernel->pending_presentation_operation()))
             continue;
-        if (!std::holds_alternative<runtime::RequestAutosaveCommand>(command->payload) &&
+        if (!(command->payload).holds<runtime::RequestAutosaveCommand>() &&
             (!precommit || commands.empty())) {
             auto continued = run_kernel_once(events, observations);
             if (!continued.empty()) {

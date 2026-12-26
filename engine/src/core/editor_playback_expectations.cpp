@@ -489,9 +489,9 @@ TypedPlaybackExpectationReport evaluate_desired_audio(const TypedPlaybackExpecta
 std::optional<SpatialClickability> verify_playback_action(const RuntimeInputMessage& input,
                                                           const runtime::RuntimeSession& session)
 {
-    if (const auto* activation = std::get_if<PrimaryActivateInput>(&input))
+    if (const auto* activation = input.get_if<PrimaryActivateInput>())
         return session.spatial_clickability(activation->subject);
-    if (const auto* menu = std::get_if<OpenVerbMenuInput>(&input))
+    if (const auto* menu = input.get_if<OpenVerbMenuInput>())
         return session.spatial_clickability(menu->subject);
     return std::nullopt;
 }

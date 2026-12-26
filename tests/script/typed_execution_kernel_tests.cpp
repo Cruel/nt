@@ -488,7 +488,7 @@ TEST_CASE(
     REQUIRE(kernel->gateway().command_queue().size() == 1);
     auto autosave = kernel->gateway().command_queue().pop_front();
     REQUIRE(autosave.has_value());
-    REQUIRE(std::holds_alternative<runtime::RequestAutosaveCommand>(autosave->payload));
+    REQUIRE((autosave->payload).holds<runtime::RequestAutosaveCommand>());
 
     REQUIRE(
         std::holds_alternative<core::FlowBudgetYieldOutcome>(kernel->run_until_blocked(1, "en")));

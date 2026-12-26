@@ -26,25 +26,25 @@ HostGeneration host_generation(GameSessionGeneration generation)
 
 bool is_start_input(const core::RuntimeInputMessage& input) noexcept
 {
-    return std::holds_alternative<core::StartRuntimeInput>(input);
+    return input.holds<core::StartRuntimeInput>();
 }
 
 bool is_stop_input(const core::RuntimeInputMessage& input) noexcept
 {
-    return std::holds_alternative<core::StopRuntimeInput>(input);
+    return input.holds<core::StopRuntimeInput>();
 }
 
 bool is_rollback_request(const core::RuntimeInputMessage& input) noexcept
 {
-    return std::holds_alternative<core::RollbackInput>(input) ||
-           std::holds_alternative<core::RollforwardInput>(input) ||
-           std::holds_alternative<core::TextLogJumpInput>(input);
+    return input.holds<core::RollbackInput>() ||
+           input.holds<core::RollforwardInput>() ||
+           input.holds<core::TextLogJumpInput>();
 }
 
 bool replaces_runtime_generation(const core::RuntimeInputMessage& input) noexcept
 {
-    return std::holds_alternative<core::ResetRuntimeInput>(input) ||
-           std::holds_alternative<core::LoadRuntimeInput>(input) || is_rollback_request(input);
+    return input.holds<core::ResetRuntimeInput>() ||
+           input.holds<core::LoadRuntimeInput>() || is_rollback_request(input);
 }
 
 runtime::RuntimeDispatchResult failed_runtime_replacement(core::Diagnostics diagnostics)
@@ -397,7 +397,7 @@ public:
         }
         for (const auto& operation : m_operations) {
             auto accepted =
-                std::visit([&](const auto& value) { return m_delegate->accept(value); }, operation);
+                operation.visit([&](const auto& value) { return m_delegate->accept(value); });
             if (!accepted || !accepted.value_if()->accepted) {
                 auto diagnostics = accepted ? one({.code = "host.game_load_presentation_rejected",
                                                    .message = "Prepared presentation operation was "
@@ -468,8 +468,8 @@ private:
         return std::ranges::any_of(m_operations, [&](const StagedOperation& staged) {
             const auto* presentation = std::get_if<core::PresentationOperation>(&staged);
             return presentation &&
-                   std::visit([&](const auto& value) { return value.common.id == operation; },
-                              *presentation);
+                   presentation->visit(
+                       [&](const auto& value) { return value.common.id == operation; });
         });
     }
 
@@ -510,7 +510,7 @@ public:
     {
         // Pointer refresh and playback callbacks without an outer SDL capture
         // cannot replace documents inside the RmlUi context traversal.
-        if (std::holds_alternative<core::LayoutProfileEventInput>(input) ||
+        if (input.holds<core::LayoutProfileEventInput>() ||
             is_rollback_request(input)) {
             if (!m_host.accepts(m_generation))
                 return false;
@@ -1089,7 +1089,7 @@ GameHost::prepare_runtime_replacement_candidate(const core::RuntimeInputMessage&
                          .source_path = initialized.error().chunk}));
     }
 
-    const auto* reset = std::get_if<core::ResetRuntimeInput>(&input);
+    const auto* reset = input.get_if<core::ResetRuntimeInput>();
     candidate_scripts.set_startup_context(
         profile ? core::PersistableValue{core::PersistableValue::Object{}}
         : reset ? reset->startup_context
@@ -1132,7 +1132,7 @@ GameHost::prepare_runtime_replacement_candidate(const core::RuntimeInputMessage&
     if (is_rollback_request(input))
         return m_running_game->prepare_rollback_candidate(input, candidate_scripts,
                                                           candidate_presentation);
-    return m_running_game->prepare_load_candidate(std::get<core::LoadRuntimeInput>(input).slot,
+    return m_running_game->prepare_load_candidate(input.get<core::LoadRuntimeInput>().slot,
                                                   candidate_scripts, candidate_presentation);
 }
 
@@ -1158,7 +1158,7 @@ GameHost::replace_runtime_session(const core::RuntimeInputMessage& input)
     if (!candidate)
         return failed_runtime_replacement(std::move(candidate).error());
 
-    const auto* reset = std::get_if<core::ResetRuntimeInput>(&input);
+    const auto* reset = input.get_if<core::ResetRuntimeInput>();
 
     auto prepared_candidate = std::move(*candidate.value_if());
     auto runtime_result = prepared_candidate->take_initial_result();
@@ -1167,7 +1167,7 @@ GameHost::replace_runtime_session(const core::RuntimeInputMessage& input)
     auto previous_presentation = std::move(m_running_game_presentation_port);
     if (previous_presentation)
         previous_presentation->detach();
-    const auto cancellation_reason = std::holds_alternative<core::ResetRuntimeInput>(input)
+    const auto cancellation_reason = input.holds<core::ResetRuntimeInput>()
                                          ? core::PresentationCancellationReason::RuntimeReset
                                          : core::PresentationCancellationReason::CheckpointLoad;
     m_runtime_presentation.begin_replacement(cancellation_reason);
@@ -1242,7 +1242,7 @@ GameHost::replace_runtime_session(const core::RuntimeInputMessage& input)
     if (reset)
         pending->admitted_lifecycle = reset->show_title ? LoadedGameLifecycleState::Stopped
                                                         : LoadedGameLifecycleState::Running;
-    else if (std::holds_alternative<core::LoadRuntimeInput>(input))
+    else if (input.holds<core::LoadRuntimeInput>())
         pending->admitted_lifecycle = LoadedGameLifecycleState::Running;
     pending->staged_operation = staged_operation;
     pending->result = std::move(runtime_result);
@@ -1587,12 +1587,12 @@ GameHost::apply_confirmed_profile_command(const core::RuntimeShellCommand& comma
             one({.code = "host.profile_operation_unavailable",
                  .message = "Profile operation requires an idle loaded player"}));
     auto& profiles = *m_profile_repository;
-    if (const auto* create = std::get_if<core::CreateProfileShellCommand>(&command))
+    if (const auto* create = command.get_if<core::CreateProfileShellCommand>())
         return profiles.create_profile(create->id, create->label, create->copy_settings_from);
-    if (const auto* rename = std::get_if<core::RenameProfileShellCommand>(&command))
+    if (const auto* rename = command.get_if<core::RenameProfileShellCommand>())
         return profiles.rename_profile(rename->id, rename->label);
-    const auto* change = std::get_if<core::SwitchProfileShellCommand>(&command);
-    const auto* remove = std::get_if<core::DeleteProfileShellCommand>(&command);
+    const auto* change = command.get_if<core::SwitchProfileShellCommand>();
+    const auto* remove = command.get_if<core::DeleteProfileShellCommand>();
     if (!change && !remove)
         return Outcome::failure(one({.code = "host.profile_command_invalid",
                                      .message = "Expected a profile management command"}));
@@ -1874,7 +1874,7 @@ GameHost::submit_regular_runtime_input(core::RuntimeInputMessage input, bool sto
 #if !defined(NDEBUG)
     std::optional<SmokeDialogueAdvance> captured;
     if (m_smoke_capture_dialogue_advance && m_runtime_publication) {
-        const auto* advance = std::get_if<core::AdvanceDialogueRevealInput>(&input);
+        const auto* advance = input.get_if<core::AdvanceDialogueRevealInput>();
         const auto& before = m_runtime_publication->gameplay_ui.dialogue;
         const auto& execution = m_runtime_publication->active_dialogue;
         if (advance && advance->page && before && before->line && execution &&
@@ -1931,8 +1931,8 @@ GameHost::submit_regular_runtime_input(core::RuntimeInputMessage input, bool sto
     }
 #endif
     if (runtime_result.disposition == runtime::RuntimeInputDisposition::Handled &&
-        (std::holds_alternative<core::SelectSceneChoiceInput>(input) ||
-         std::holds_alternative<core::SelectDialogueChoiceInput>(input)))
+        (input.holds<core::SelectSceneChoiceInput>() ||
+         input.holds<core::SelectDialogueChoiceInput>()))
         ++m_accepted_vn_choices;
     return runtime_result;
 }
@@ -2037,18 +2037,17 @@ void GameHost::finalize_runtime_dispatch(
     }
 
     if (result.accepted()) {
-        if (std::holds_alternative<core::ReplayPlaybackInput>(input)) {
+        if (input.holds<core::ReplayPlaybackInput>()) {
             const bool replay_audio = m_running_game->session().audio_replay_active();
             std::erase_if(m_pending_runtime_inputs, [replay_audio](
                                                         const PendingGameHostInput& pending) {
-                const auto* batch = std::get_if<core::ControllerCommandBatchInput>(&pending.input);
+                const auto* batch = pending.input.get_if<core::ControllerCommandBatchInput>();
                 return (batch && !batch->replay_ordinal) ||
-                       std::holds_alternative<core::CompleteStageActivityInput>(pending.input) ||
+                       pending.input.holds<core::CompleteStageActivityInput>() ||
                        (replay_audio &&
-                        (std::holds_alternative<core::CompleteAudioInput>(pending.input) ||
-                         std::holds_alternative<core::CancelAudioInput>(pending.input) ||
-                         std::holds_alternative<core::AcknowledgeAudioTerminationInput>(
-                             pending.input)));
+                        (pending.input.holds<core::CompleteAudioInput>() ||
+                         pending.input.holds<core::CancelAudioInput>() ||
+                         pending.input.holds<core::AcknowledgeAudioTerminationInput>()));
             });
             clear_stage_controller_input();
         }
@@ -2358,16 +2357,16 @@ bool GameHost::dispatch_pending_runtime_inputs()
             continue;
         }
         if (const auto* batch =
-                std::get_if<core::ControllerCommandBatchInput>(&pending_input.input);
+                pending_input.input.get_if<core::ControllerCommandBatchInput>();
             batch && !batch->replay_ordinal && m_running_game->session().controller_replay_active())
             continue;
-        if (std::holds_alternative<core::CompleteStageActivityInput>(pending_input.input) &&
+        if (pending_input.input.holds<core::CompleteStageActivityInput>() &&
             m_running_game->session().controller_replay_active())
             continue;
         if (m_running_game->session().audio_replay_active() &&
-            (std::holds_alternative<core::CompleteAudioInput>(pending_input.input) ||
-             std::holds_alternative<core::CancelAudioInput>(pending_input.input) ||
-             std::holds_alternative<core::AcknowledgeAudioTerminationInput>(pending_input.input)))
+            (pending_input.input.holds<core::CompleteAudioInput>() ||
+             pending_input.input.holds<core::CancelAudioInput>() ||
+             pending_input.input.holds<core::AcknowledgeAudioTerminationInput>()))
             continue;
         // A queued input can begin mandatory admission mid-drain. Preserve
         // subsequent inputs (including backend completion acknowledgements)
@@ -2379,9 +2378,9 @@ bool GameHost::dispatch_pending_runtime_inputs()
              !is_stop_input(pending_input.input) &&
              !replaces_runtime_generation(pending_input.input)) ||
             (!m_running_game->session().controller_snapshot_settled() &&
-             (std::holds_alternative<core::CompositionSignalInput>(pending_input.input) ||
-              std::holds_alternative<core::ControllerCommandBatchInput>(pending_input.input) ||
-              std::holds_alternative<core::CompleteStageActivityInput>(pending_input.input)))) {
+             (pending_input.input.holds<core::CompositionSignalInput>() ||
+              pending_input.input.holds<core::ControllerCommandBatchInput>() ||
+              pending_input.input.holds<core::CompleteStageActivityInput>()))) {
             defer_remaining = true;
             deferred.push_back(std::move(pending_input));
             continue;
@@ -2390,8 +2389,8 @@ bool GameHost::dispatch_pending_runtime_inputs()
         // logical timeline. Simulate clamped moves before hydrating, rather
         // than losing the opposite-direction request to the new generation.
         const auto is_step = [](const core::RuntimeInputMessage& value) {
-            return std::holds_alternative<core::RollbackInput>(value) ||
-                   std::holds_alternative<core::RollforwardInput>(value);
+            return value.holds<core::RollbackInput>() ||
+                   value.holds<core::RollforwardInput>();
         };
         if (is_step(pending_input.input) && index + 1 < pending.size() &&
             is_step(pending[index + 1].input) &&
@@ -2403,11 +2402,11 @@ bool GameHost::dispatch_pending_runtime_inputs()
             for (;;) {
                 const auto& step = pending[index].input;
                 const auto* target = virtual_history
-                                         ? (std::holds_alternative<core::RollbackInput>(step)
+                                         ? (step.holds<core::RollbackInput>()
                                                 ? virtual_history->backward_target(
-                                                      std::get<core::RollbackInput>(step).steps)
+                                                      step.get<core::RollbackInput>().steps)
                                                 : virtual_history->forward_target(
-                                                      std::get<core::RollforwardInput>(step).steps))
+                                                      step.get<core::RollforwardInput>().steps))
                                          : session.rollback_target(step);
                 if (target)
                     virtual_history = original.fork_at(target->id);
@@ -2562,8 +2561,8 @@ void GameHost::enqueue_runtime_input(GameSessionGeneration session_generation,
         if (previous.session_generation == session_generation &&
             previous.backend_generation == backend_generation) {
             const auto combine = [&]<class T>() {
-                auto* queued = std::get_if<T>(&previous.input);
-                const auto* next = std::get_if<T>(&input);
+                auto* queued = previous.input.get_if<T>();
+                const auto* next = input.get_if<T>();
                 if (!queued || !next)
                     return false;
                 // No request can traverse more than the engine history cap.

@@ -1013,7 +1013,6 @@ TEST_CASE("RmlUi callbacks validate argument domains and reject disallowed conte
     REQUIRE(doc->GetElementById("good-quicksave-load")->DispatchEvent("click", Rml::Dictionary{}));
     REQUIRE(doc->GetElementById("good-volume")->DispatchEvent("click", Rml::Dictionary{}));
     REQUIRE(sink.shell_commands.size() == 2);
-    CHECK(std::holds_alternative<core::RequestLoadShellSlotCommand>(sink.shell_commands[0]));
-    CHECK(std::holds_alternative<core::SetRuntimePlayerPreferenceShellCommand>(
-        sink.shell_commands[1]));
+    CHECK(sink.shell_commands[0].holds<core::RequestLoadShellSlotCommand>());
+    CHECK(sink.shell_commands[1].holds<core::SetRuntimePlayerPreferenceShellCommand>());
 }

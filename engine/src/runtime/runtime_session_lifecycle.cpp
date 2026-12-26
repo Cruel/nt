@@ -275,11 +275,11 @@ RuntimeSession::rollback_target(const core::RuntimeInputMessage& input) const no
         m_presentation.composition_signal_deliveries_pending())
         return nullptr;
     const auto& history = m_checkpoint_service.rollback_history();
-    if (const auto* back = std::get_if<core::RollbackInput>(&input))
+    if (const auto* back = input.get_if<core::RollbackInput>())
         return history.backward_target(back->steps);
-    if (const auto* forward = std::get_if<core::RollforwardInput>(&input))
+    if (const auto* forward = input.get_if<core::RollforwardInput>())
         return history.forward_target(forward->steps);
-    if (const auto* jump = std::get_if<core::TextLogJumpInput>(&input)) {
+    if (const auto* jump = input.get_if<core::TextLogJumpInput>()) {
         if (!std::ranges::any_of(m_kernel->state().text_log(), [&](const auto& entry) {
                 return entry.occurrence_id == jump->occurrence_id;
             }))

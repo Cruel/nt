@@ -6,9 +6,13 @@
 #include "noveltea/core/typed_save_slot_store.hpp"
 
 #include <compare>
+#include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -175,7 +179,7 @@ struct DeleteProfileShellCommand {
     auto operator<=>(const DeleteProfileShellCommand&) const = default;
 };
 
-using RuntimeShellCommand =
+using RuntimeShellCommandVariant =
     std::variant<StartGameShellCommand, OpenPauseShellCommand, ResumeGameShellCommand,
                  OpenSettingsShellCommand, OpenSaveShellCommand, OpenLoadShellCommand,
                  OpenTextLogShellCommand, OpenLicensesShellCommand, OpenDebugShellCommand,
@@ -185,5 +189,51 @@ using RuntimeShellCommand =
                  SetRuntimePlayerPreferenceShellCommand, ConfirmShellCommand, CancelShellCommand,
                  CreateProfileShellCommand, SwitchProfileShellCommand, RenameProfileShellCommand,
                  DeleteProfileShellCommand>;
+
+struct RuntimeShellCommand {
+    RuntimeShellCommandVariant value;
+
+    RuntimeShellCommand();
+    ~RuntimeShellCommand();
+    RuntimeShellCommand(const RuntimeShellCommand&);
+    RuntimeShellCommand& operator=(const RuntimeShellCommand&);
+    RuntimeShellCommand(RuntimeShellCommand&&) noexcept;
+    RuntimeShellCommand& operator=(RuntimeShellCommand&&) noexcept;
+
+    template<class T>
+        requires(!std::same_as<std::remove_cvref_t<T>, RuntimeShellCommand>) &&
+                std::constructible_from<RuntimeShellCommandVariant, T>
+    RuntimeShellCommand(T&& alternative) : value(std::forward<T>(alternative))
+    {
+    }
+
+    template<class T> [[nodiscard]] bool holds() const noexcept
+    {
+        return std::holds_alternative<T>(value);
+    }
+    template<class T> [[nodiscard]] T* get_if() noexcept { return std::get_if<T>(&value); }
+    template<class T> [[nodiscard]] const T* get_if() const noexcept
+    {
+        return std::get_if<T>(&value);
+    }
+    template<class T> [[nodiscard]] T& get() & { return std::get<T>(value); }
+    template<class T> [[nodiscard]] const T& get() const& { return std::get<T>(value); }
+    template<class T> [[nodiscard]] T&& get() && { return std::get<T>(std::move(value)); }
+    template<class Visitor> decltype(auto) visit(Visitor&& visitor) &
+    {
+        return std::visit(std::forward<Visitor>(visitor), value);
+    }
+    template<class Visitor> decltype(auto) visit(Visitor&& visitor) const&
+    {
+        return std::visit(std::forward<Visitor>(visitor), value);
+    }
+    template<class Visitor> decltype(auto) visit(Visitor&& visitor) &&
+    {
+        return std::visit(std::forward<Visitor>(visitor), std::move(value));
+    }
+    [[nodiscard]] std::size_t index() const noexcept { return value.index(); }
+
+    [[nodiscard]] bool operator==(const RuntimeShellCommand&) const;
+};
 
 } // namespace noveltea::core

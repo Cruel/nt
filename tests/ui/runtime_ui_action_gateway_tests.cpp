@@ -131,7 +131,7 @@ TEST_CASE("RuntimeUiActionGateway emits typed inputs and capabilities through th
         noveltea::core::RuntimeInputMessage{noveltea::core::ContinueInput{}}));
     CHECK(sink.gameplay_inputs == 1);
     REQUIRE(sink.last_gameplay_input);
-    CHECK(std::holds_alternative<noveltea::core::ContinueInput>(*sink.last_gameplay_input));
+    CHECK(sink.last_gameplay_input->holds<noveltea::core::ContinueInput>());
 
     const noveltea::core::PersistableValue restart_context{noveltea::core::PersistableValue::Object{
         {"scenario", noveltea::core::PersistableValue{std::string("dialogue")}}}};
@@ -143,7 +143,7 @@ TEST_CASE("RuntimeUiActionGateway emits typed inputs and capabilities through th
     REQUIRE(binder.action_restart(restart_context, true));
     REQUIRE(sink.last_gameplay_input);
     const auto* restart =
-        std::get_if<noveltea::core::ResetRuntimeInput>(&*sink.last_gameplay_input);
+        sink.last_gameplay_input->get_if<noveltea::core::ResetRuntimeInput>();
     REQUIRE(restart != nullptr);
     CHECK(restart->startup_context == restart_context);
     CHECK(restart->show_title);
@@ -179,7 +179,7 @@ TEST_CASE("RuntimeUiActionGateway opens only the configured exact Player Invento
     REQUIRE(gateway.action_present_player_inventory());
     REQUIRE(sink.last_gameplay_input);
     const auto* presented =
-        std::get_if<noveltea::core::PresentInventoryInput>(&*sink.last_gameplay_input);
+        sink.last_gameplay_input->get_if<noveltea::core::PresentInventoryInput>();
     REQUIRE(presented != nullptr);
     CHECK(presented->inventory == player_inventory);
     CHECK_FALSE(presented->layout);
@@ -220,7 +220,7 @@ TEST_CASE("RuntimeUiActionGateway presents a generic contextual child Layout")
     REQUIRE(gateway.action_present_child_layout("details", std::nullopt, trigger, parent));
     REQUIRE(sink.last_gameplay_input);
     const auto* presented =
-        std::get_if<noveltea::core::PresentContextualLayoutInput>(&*sink.last_gameplay_input);
+        sink.last_gameplay_input->get_if<noveltea::core::PresentContextualLayoutInput>();
     REQUIRE(presented != nullptr);
     CHECK(presented->layout == *layout.value_if());
     CHECK_FALSE(presented->instance);
@@ -246,10 +246,9 @@ TEST_CASE(
 
     auto captured = binder.finish_event_capture();
     REQUIRE(captured.runtime_inputs.size() == 1);
-    CHECK(std::holds_alternative<noveltea::core::ContinueInput>(captured.runtime_inputs.front()));
+    CHECK(captured.runtime_inputs.front().holds<noveltea::core::ContinueInput>());
     REQUIRE(captured.shell_commands.size() == 1);
-    CHECK(std::holds_alternative<noveltea::core::OpenPauseShellCommand>(
-        captured.shell_commands.front()));
+    CHECK(captured.shell_commands.front().holds<noveltea::core::OpenPauseShellCommand>());
 
     CHECK(binder.dispatch_input(
         noveltea::core::RuntimeInputMessage{noveltea::core::ContinueInput{}}));
@@ -321,24 +320,24 @@ TEST_CASE("RuntimeUiActionGateway routes exact Text Log jumps and quick slots", 
     REQUIRE(gateway.apply(values));
     CHECK(gateway.action_rollback());
     REQUIRE(sink.last_gameplay_input);
-    CHECK(std::holds_alternative<core::RollbackInput>(*sink.last_gameplay_input));
+    CHECK(sink.last_gameplay_input->holds<core::RollbackInput>());
     CHECK_FALSE(gateway.action_rollback(true));
     CHECK_FALSE(gateway.action_text_log_jump("1"));
     CHECK(gateway.action_text_log_jump("9007199254740993"));
     REQUIRE(sink.last_gameplay_input);
-    CHECK(std::get<core::TextLogJumpInput>(*sink.last_gameplay_input).occurrence_id ==
+    CHECK(sink.last_gameplay_input->get<core::TextLogJumpInput>().occurrence_id ==
           9007199254740993ULL);
     CHECK(gateway.action_quicksave());
-    CHECK(std::get<core::SaveRuntimeInput>(*sink.last_gameplay_input).slot.is_quicksave());
+    CHECK(sink.last_gameplay_input->get<core::SaveRuntimeInput>().slot.is_quicksave());
     // Quickload is a gameplay action. The authoritative runtime store, not
     // an absent or stale menu-slot projection, decides whether it can load.
     CHECK(gateway.action_quickload());
-    CHECK(std::get<core::LoadRuntimeInput>(*sink.last_gameplay_input).slot.is_quicksave());
+    CHECK(sink.last_gameplay_input->get<core::LoadRuntimeInput>().slot.is_quicksave());
     gateway.set_shell_slots({{.slot = core::TypedSaveSlotId::quicksave(), .occupied = false}});
     CHECK(gateway.action_quickload());
     gateway.set_shell_slots({{.slot = core::TypedSaveSlotId::quicksave(), .occupied = true}});
     CHECK(gateway.action_quickload());
-    CHECK(std::get<core::LoadRuntimeInput>(*sink.last_gameplay_input).slot.is_quicksave());
+    CHECK(sink.last_gameplay_input->get<core::LoadRuntimeInput>().slot.is_quicksave());
 }
 
 TEST_CASE("RuntimeUiActionGateway does not expose Hotspot geometry as a Lua gameplay action")
@@ -426,7 +425,7 @@ TEST_CASE("RuntimeUiActionGateway directly submits one-slot offers and progressi
     REQUIRE(gateway.action_invoke_interaction("use"));
     REQUIRE(sink.last_gameplay_input);
     const auto* one_slot =
-        std::get_if<noveltea::core::InvokeInteractionInput>(&*sink.last_gameplay_input);
+        sink.last_gameplay_input->get_if<noveltea::core::InvokeInteractionInput>();
     REQUIRE(one_slot != nullptr);
     REQUIRE(one_slot->bindings.size() == 1);
     CHECK(one_slot->bindings.front().slot_id == target.value());
@@ -435,8 +434,7 @@ TEST_CASE("RuntimeUiActionGateway directly submits one-slot offers and progressi
 
     REQUIRE(gateway.action_invoke_interaction("combine"));
     REQUIRE(sink.last_gameplay_input);
-    CHECK(std::holds_alternative<noveltea::core::BeginCommandBuilderInput>(
-        *sink.last_gameplay_input));
+    CHECK(sink.last_gameplay_input->holds<noveltea::core::BeginCommandBuilderInput>());
     auto draft = gateway.command_builder_draft();
     REQUIRE(draft.active);
     CHECK(draft.verb_id == "combine");
@@ -456,7 +454,7 @@ TEST_CASE("RuntimeUiActionGateway directly submits one-slot offers and progressi
     CHECK(sink.gameplay_inputs == inputs_before_press + 1);
     REQUIRE(sink.last_gameplay_input);
     const auto* captured =
-        std::get_if<noveltea::core::CommandBuilderSubjectPressInput>(&*sink.last_gameplay_input);
+        sink.last_gameplay_input->get_if<noveltea::core::CommandBuilderSubjectPressInput>();
     REQUIRE(captured != nullptr);
     CHECK(captured->subject == coin_subject);
 
@@ -467,7 +465,7 @@ TEST_CASE("RuntimeUiActionGateway directly submits one-slot offers and progressi
     CHECK(sink.gameplay_inputs == inputs_before_press + 2);
     REQUIRE(sink.last_gameplay_input);
     const auto* watch =
-        std::get_if<noveltea::core::UpdateCommandBuilderWatchInput>(&*sink.last_gameplay_input);
+        sink.last_gameplay_input->get_if<noveltea::core::UpdateCommandBuilderWatchInput>();
     REQUIRE(watch != nullptr);
     CHECK(watch->occurrence == noveltea::core::CommandBuilderOccurrenceId::from_number(7));
     REQUIRE(watch->watched_subjects.size() == 2);
@@ -483,7 +481,7 @@ TEST_CASE("RuntimeUiActionGateway directly submits one-slot offers and progressi
     REQUIRE(gateway.action_rebind_command_builder("second"));
     CHECK(sink.gameplay_inputs == inputs_before_rebind + 1);
     REQUIRE(sink.last_gameplay_input);
-    watch = std::get_if<noveltea::core::UpdateCommandBuilderWatchInput>(&*sink.last_gameplay_input);
+    watch = sink.last_gameplay_input->get_if<noveltea::core::UpdateCommandBuilderWatchInput>();
     REQUIRE(watch != nullptr);
     REQUIRE(watch->watched_subjects.size() == 1);
     CHECK(watch->watched_subjects.front() == key_subject);
@@ -505,7 +503,7 @@ TEST_CASE("RuntimeUiActionGateway directly submits one-slot offers and progressi
     REQUIRE(gateway.action_submit_command_builder());
     REQUIRE(sink.last_gameplay_input);
     const auto* submitted =
-        std::get_if<noveltea::core::SubmitCommandBuilderInput>(&*sink.last_gameplay_input);
+        sink.last_gameplay_input->get_if<noveltea::core::SubmitCommandBuilderInput>();
     REQUIRE(submitted != nullptr);
     CHECK(submitted->occurrence == noveltea::core::CommandBuilderOccurrenceId::from_number(7));
     CHECK(submitted->verb == combine.value());
@@ -537,7 +535,7 @@ TEST_CASE("RuntimeUiActionGateway exposes replacement Command Builder transport 
                                  "}))") == LUA_OK);
     REQUIRE(sink.last_gameplay_input);
     const auto* begun =
-        std::get_if<noveltea::core::BeginCommandBuilderInput>(&*sink.last_gameplay_input);
+        sink.last_gameplay_input->get_if<noveltea::core::BeginCommandBuilderInput>();
     REQUIRE(begun);
     REQUIRE(begun->watched_subjects.size() == 1);
     CHECK(begun->watched_subjects.front() ==
@@ -557,7 +555,7 @@ TEST_CASE("RuntimeUiActionGateway exposes replacement Command Builder transport 
                                  "}))") == LUA_OK);
     REQUIRE(sink.last_gameplay_input);
     const auto* watched =
-        std::get_if<noveltea::core::UpdateCommandBuilderWatchInput>(&*sink.last_gameplay_input);
+        sink.last_gameplay_input->get_if<noveltea::core::UpdateCommandBuilderWatchInput>();
     REQUIRE(watched);
     CHECK(watched->occurrence == noveltea::core::CommandBuilderOccurrenceId::from_number(17));
     REQUIRE(watched->watched_subjects.size() == 2);
@@ -574,7 +572,7 @@ TEST_CASE("RuntimeUiActionGateway exposes replacement Command Builder transport 
                        "}))") == LUA_OK);
     REQUIRE(sink.last_gameplay_input);
     const auto* submitted =
-        std::get_if<noveltea::core::SubmitCommandBuilderInput>(&*sink.last_gameplay_input);
+        sink.last_gameplay_input->get_if<noveltea::core::SubmitCommandBuilderInput>();
     REQUIRE(submitted);
     CHECK(submitted->occurrence == noveltea::core::CommandBuilderOccurrenceId::from_number(17));
     CHECK(submitted->verb == noveltea::core::VerbId::create("combine").value());

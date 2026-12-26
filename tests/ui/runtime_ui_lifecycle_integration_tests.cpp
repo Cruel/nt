@@ -763,10 +763,9 @@ TEST_CASE("RuntimeUI noveltea data model binds seeded state across authored life
     REQUIRE(choose_button->DispatchEvent("click", Rml::Dictionary{}));
     CHECK(input_sink.gameplay_inputs == 1);
     REQUIRE(input_sink.last_gameplay_input);
-    REQUIRE(std::holds_alternative<noveltea::core::SelectSceneChoiceInput>(
-        *input_sink.last_gameplay_input));
+    REQUIRE(input_sink.last_gameplay_input->holds<noveltea::core::SelectSceneChoiceInput>());
     CHECK(
-        std::get<noveltea::core::SelectSceneChoiceInput>(*input_sink.last_gameplay_input).option ==
+        input_sink.last_gameplay_input->get<noveltea::core::SelectSceneChoiceInput>().option ==
         choice.value());
 
     values.revision = 2;
@@ -968,7 +967,7 @@ TEST_CASE("RuntimeUI noveltea model callbacks preserve the Lua action paths and 
     CHECK(input_sink.gameplay_inputs == gameplay_before_restart + 1);
     REQUIRE(input_sink.last_gameplay_input);
     const auto* restart =
-        std::get_if<noveltea::core::ResetRuntimeInput>(&*input_sink.last_gameplay_input);
+        input_sink.last_gameplay_input->get_if<noveltea::core::ResetRuntimeInput>();
     REQUIRE(restart != nullptr);
     CHECK(restart->show_title);
     const noveltea::core::PersistableValue expected_restart_context{
@@ -1101,8 +1100,7 @@ TEST_CASE("RuntimeUI Layout Slot Lua conversion accepts only declared persistabl
                           "assert(m:commit_state('session', {{m.null, 'ok'}}))") == LUA_OK);
     REQUIRE(input_sink.gameplay_inputs == 1);
     REQUIRE(input_sink.last_gameplay_input);
-    CHECK(std::holds_alternative<noveltea::core::CommitLayoutStateInput>(
-        *input_sink.last_gameplay_input));
+    CHECK(input_sink.last_gameplay_input->holds<noveltea::core::CommitLayoutStateInput>());
 
     const auto accepted = input_sink.gameplay_inputs;
     REQUIRE(
@@ -1158,7 +1156,7 @@ TEST_CASE("RuntimeUI Layout Slot Lua conversion accepts only declared persistabl
                           "assert(m:commit_state('session', value))") == LUA_OK);
     REQUIRE(input_sink.last_gameplay_input);
     const auto& canonical_commit =
-        std::get<noveltea::core::CommitLayoutStateInput>(*input_sink.last_gameplay_input);
+        input_sink.last_gameplay_input->get<noveltea::core::CommitLayoutStateInput>();
     const auto& canonical_object =
         std::get<noveltea::core::PersistableValue::Object>(canonical_commit.value.value);
     REQUIRE(canonical_object.size() == 2);
@@ -1192,7 +1190,7 @@ TEST_CASE("RuntimeUI Layout Slot Lua conversion accepts only declared persistabl
                                                "assert(m:present_child('details'))") == LUA_OK);
     REQUIRE(input_sink.last_gameplay_input);
     const auto* child =
-        std::get_if<noveltea::core::PresentContextualLayoutInput>(&*input_sink.last_gameplay_input);
+        input_sink.last_gameplay_input->get_if<noveltea::core::PresentContextualLayoutInput>();
     REQUIRE(child != nullptr);
     CHECK(child->layout.text() == "details");
     CHECK(child->presentation_parent.owner == owner);
@@ -2016,16 +2014,14 @@ TEST_CASE("built-in Title and Pause Licenses buttons dispatch through the runtim
         REQUIRE(ui.load_builtin_for_layout(source, true, menu_policy, 1,
                                            noveltea::core::MountedLayoutOwner::Shell));
         click(document_id, button_id);
-        CHECK(std::holds_alternative<noveltea::core::OpenLicensesShellCommand>(
-            *sink.last_shell_command));
+        CHECK(sink.last_shell_command->holds<noveltea::core::OpenLicensesShellCommand>());
         REQUIRE(ui.unload_document(document_id));
 
         REQUIRE(ui.load_builtin_for_layout(
             noveltea::presentation::RuntimeLayoutBuiltinDocument::Licenses, true, menu_policy, 2,
             noveltea::core::MountedLayoutOwner::Shell));
         click("runtime_licenses", "nt-license-back");
-        CHECK(std::holds_alternative<noveltea::core::CloseShellScreenCommand>(
-            *sink.last_shell_command));
+        CHECK(sink.last_shell_command->holds<noveltea::core::CloseShellScreenCommand>());
         REQUIRE(ui.unload_document("runtime_licenses"));
     }
 }
@@ -2076,8 +2072,8 @@ TEST_CASE("RuntimeUI selector playback defers inputs until data-event dispatch r
     const auto click = driver->click({.document_id = "closing-menu", .selector = "#close"});
     CHECK(click.dispatched);
     REQUIRE(sink.commands.size() == 2);
-    CHECK(std::holds_alternative<noveltea::core::CloseShellScreenCommand>(sink.commands[0]));
-    CHECK(std::holds_alternative<noveltea::core::OpenSettingsShellCommand>(sink.commands[1]));
+    CHECK(sink.commands[0].holds<noveltea::core::CloseShellScreenCommand>());
+    CHECK(sink.commands[1].holds<noveltea::core::OpenSettingsShellCommand>());
     CHECK_FALSE(ui.has_document("closing-menu"));
     ui.bind_input_sink(nullptr);
 }
@@ -2780,9 +2776,8 @@ TEST_CASE("RuntimeUI built-in settings dispatch typed player preferences")
         input_sink.last_shell_command.reset();
         REQUIRE(button->DispatchEvent("click", Rml::Dictionary{}));
         REQUIRE(input_sink.last_shell_command);
-        REQUIRE(std::holds_alternative<SetRuntimePlayerPreferenceShellCommand>(
-            *input_sink.last_shell_command));
-        return std::get<SetRuntimePlayerPreferenceShellCommand>(*input_sink.last_shell_command)
+        REQUIRE(input_sink.last_shell_command->holds<SetRuntimePlayerPreferenceShellCommand>());
+        return input_sink.last_shell_command->get<SetRuntimePlayerPreferenceShellCommand>()
             .change;
     };
     const auto master = std::get<RuntimeAudioVolumeChange>(dispatch("nt-settings-master-down"));
@@ -2857,8 +2852,7 @@ TEST_CASE("RuntimeUI built-in title and modal render and dispatch through the da
 
     REQUIRE(start->DispatchEvent("click", Rml::Dictionary{}));
     REQUIRE(input_sink.last_shell_command);
-    CHECK(std::holds_alternative<noveltea::core::StartGameShellCommand>(
-        *input_sink.last_shell_command));
+    CHECK(input_sink.last_shell_command->holds<noveltea::core::StartGameShellCommand>());
 }
 
 TEST_CASE("RuntimeUI binds gameplay values to the active authored Game HUD document")
@@ -3590,16 +3584,16 @@ TEST_CASE("RuntimeUI VN strips dispatch typed actions and provide a custom Layou
     };
     click(builtin, "vn-back");
     REQUIRE(sink.last_gameplay_input);
-    CHECK(std::holds_alternative<core::RollbackInput>(*sink.last_gameplay_input));
+    CHECK(sink.last_gameplay_input->holds<core::RollbackInput>());
     click(builtin, "vn-forward");
-    CHECK(std::holds_alternative<core::RollforwardInput>(*sink.last_gameplay_input));
+    CHECK(sink.last_gameplay_input->holds<core::RollforwardInput>());
     click(builtin, "vn-log");
     REQUIRE(sink.last_shell_command);
-    CHECK(std::holds_alternative<core::OpenTextLogShellCommand>(*sink.last_shell_command));
+    CHECK(sink.last_shell_command->holds<core::OpenTextLogShellCommand>());
     click(builtin, "vn-quicksave");
-    CHECK(std::holds_alternative<core::SaveRuntimeInput>(*sink.last_gameplay_input));
+    CHECK(sink.last_gameplay_input->holds<core::SaveRuntimeInput>());
     click(builtin, "vn-quickload");
-    CHECK(std::holds_alternative<core::LoadRuntimeInput>(*sink.last_gameplay_input));
+    CHECK(sink.last_gameplay_input->holds<core::LoadRuntimeInput>());
     const auto before = sink.gameplay_inputs;
     click(builtin, "vn-auto");
     tick();
@@ -3643,7 +3637,7 @@ TEST_CASE("RuntimeUI VN strips dispatch typed actions and provide a custom Layou
     const auto up = ui.process_event(touch);
     CHECK((down.consumed || up.consumed));
     REQUIRE(up.runtime_inputs.size() == 1);
-    CHECK(std::holds_alternative<core::RollbackInput>(up.runtime_inputs.front()));
+    CHECK(up.runtime_inputs.front().holds<core::RollbackInput>());
     click(fallback, "vn-skip");
     tick();
     CHECK(driver->element(fallback, "vn-skip")->IsClassSet("active"));
@@ -3674,7 +3668,7 @@ TEST_CASE("RuntimeUI VN strips dispatch typed actions and provide a custom Layou
     tick();
     CHECK(driver->document(fallback)->IsVisible());
     click(fallback, "vn-log");
-    CHECK(std::holds_alternative<core::OpenTextLogShellCommand>(*sink.last_shell_command));
+    CHECK(sink.last_shell_command->holds<core::OpenTextLogShellCommand>());
     // Auto must wait for the current cue and a fresh delay after its finish.
     preferences.text_reveal_speed = core::InstantTextReveal{};
     preferences.auto_advance_delay_ms = 500;
@@ -3703,7 +3697,7 @@ TEST_CASE("RuntimeUI VN strips dispatch typed actions and provide a custom Layou
     elapsed(500ms);
     CHECK(sink.gameplay_inputs == auto_before + 1);
     REQUIRE(sink.last_gameplay_input);
-    CHECK(std::holds_alternative<core::ContinueInput>(*sink.last_gameplay_input));
+    CHECK(sink.last_gameplay_input->holds<core::ContinueInput>());
     shell.screen = core::RuntimeShellScreen::Pause;
     ui.apply_runtime_shell_view(shell);
     CHECK_FALSE(driver->document(fallback)->IsVisible());
@@ -4141,8 +4135,7 @@ TEST_CASE("RuntimeUI retains a dialogue reveal cursor while host admission is pa
     playback.paused = false;
     ui.begin_frame({.gameplay_delta = std::chrono::seconds(1)}, false, preferences, playback);
     REQUIRE(sink.last_gameplay_input);
-    CHECK(std::holds_alternative<noveltea::core::AdvanceDialogueRevealInput>(
-        *sink.last_gameplay_input));
+    CHECK(sink.last_gameplay_input->holds<noveltea::core::AdvanceDialogueRevealInput>());
     ui.bind_input_sink(nullptr);
 }
 
@@ -4295,7 +4288,7 @@ TEST_CASE("built-in Game HUD navigation button submits the selected Room exit")
     CHECK(input_sink.gameplay_inputs == 0);
     REQUIRE(released.runtime_inputs.size() == 1);
     const auto* navigation =
-        std::get_if<noveltea::core::NavigateRoomInput>(&released.runtime_inputs.front());
+        released.runtime_inputs.front().get_if<noveltea::core::NavigateRoomInput>();
     REQUIRE(navigation);
     CHECK(navigation->exit == *exit.value_if());
 }
@@ -4396,7 +4389,7 @@ TEST_CASE("built-in Verb Menu begins and Command Builder repairs a multi-slot Dr
     const auto begin = click_element(**action);
     REQUIRE(begin.runtime_inputs.size() == 1);
     const auto* begun =
-        std::get_if<noveltea::core::BeginCommandBuilderInput>(&begin.runtime_inputs.front());
+        begin.runtime_inputs.front().get_if<noveltea::core::BeginCommandBuilderInput>();
     REQUIRE(begun);
     REQUIRE(begun->watched_subjects.size() == 1);
     CHECK(begun->watched_subjects.front() == key_subject);
@@ -4437,7 +4430,7 @@ TEST_CASE("built-in Verb Menu begins and Command Builder repairs a multi-slot Dr
     CHECK(submit.dispatched);
     REQUIRE(input_sink.last_gameplay_input);
     const auto* submitted =
-        std::get_if<noveltea::core::SubmitCommandBuilderInput>(&*input_sink.last_gameplay_input);
+        input_sink.last_gameplay_input->get_if<noveltea::core::SubmitCommandBuilderInput>();
     REQUIRE(submitted);
     CHECK(submitted->occurrence == noveltea::core::CommandBuilderOccurrenceId::from_number(9));
     CHECK(submitted->verb == *combine.value_if());
@@ -4445,7 +4438,7 @@ TEST_CASE("built-in Verb Menu begins and Command Builder repairs a multi-slot Dr
     const auto repair = click_element(*visible_rebinds.front());
     REQUIRE(repair.runtime_inputs.size() == 1);
     const auto* watch =
-        std::get_if<noveltea::core::UpdateCommandBuilderWatchInput>(&repair.runtime_inputs.front());
+        repair.runtime_inputs.front().get_if<noveltea::core::UpdateCommandBuilderWatchInput>();
     REQUIRE(watch);
     CHECK(watch->occurrence == noveltea::core::CommandBuilderOccurrenceId::from_number(9));
     REQUIRE(watch->watched_subjects.size() == 1);

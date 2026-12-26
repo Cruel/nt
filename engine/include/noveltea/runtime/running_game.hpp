@@ -9,6 +9,11 @@
 #include <string_view>
 #include <utility>
 
+namespace noveltea::core {
+struct ResetRuntimeInput;
+struct RuntimeInputMessage;
+} // namespace noveltea::core
+
 namespace noveltea::runtime {
 
 class RuntimeSessionCandidate final {

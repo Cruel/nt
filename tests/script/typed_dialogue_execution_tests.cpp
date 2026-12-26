@@ -270,7 +270,7 @@ TEST_CASE("typed Dialogue execution covers blocks segments edges waits history a
     REQUIRE(kernel->gateway().command_queue().size() == 1);
     auto first_autosave = kernel->gateway().command_queue().pop_front();
     REQUIRE(first_autosave.has_value());
-    CHECK(std::holds_alternative<runtime::RequestAutosaveCommand>(first_autosave->payload));
+    CHECK((first_autosave->payload).holds<runtime::RequestAutosaveCommand>());
 
     complete_input(*kernel);
     REQUIRE(std::holds_alternative<core::FlowBlockedOutcome>(kernel->run_until_blocked(100, "en")));
@@ -305,7 +305,7 @@ TEST_CASE("typed Dialogue execution covers blocks segments edges waits history a
     REQUIRE(kernel->gateway().command_queue().size() == 1);
     auto second_autosave = kernel->gateway().command_queue().pop_front();
     REQUIRE(second_autosave.has_value());
-    CHECK(std::holds_alternative<runtime::RequestAutosaveCommand>(second_autosave->payload));
+    CHECK((second_autosave->payload).holds<runtime::RequestAutosaveCommand>());
 
     complete_input(*kernel);
     REQUIRE(std::holds_alternative<core::FlowBlockedOutcome>(kernel->run_until_blocked(100, "en")));

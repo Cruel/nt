@@ -1,6 +1,39 @@
 #include "runtime_session_internal.hpp"
 
 namespace noveltea::runtime {
+
+bool is_gameplay_advancement(const core::RuntimeInputMessage& input) noexcept
+{
+    return input.visit([](const auto& value) {
+        using T = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<T, core::CompositionSignalInput>)
+            return !value.operation.has_value();
+        return std::is_same_v<T, core::StartRuntimeInput> ||
+               std::is_same_v<T, core::AdvanceTimeInput> ||
+               std::is_same_v<T, core::ContinueInput> ||
+               std::is_same_v<T, core::FastForwardInput> ||
+               std::is_same_v<T, core::AdvanceDialogueRevealInput> ||
+               std::is_same_v<T, core::SelectSceneChoiceInput> ||
+               std::is_same_v<T, core::SelectDialogueChoiceInput> ||
+               std::is_same_v<T, core::NavigateRoomInput> ||
+               std::is_same_v<T, core::BlendWorldCameraInput> ||
+               std::is_same_v<T, core::PrimaryActivateInput> ||
+               std::is_same_v<T, core::OpenVerbMenuInput> ||
+               std::is_same_v<T, core::PresentInventoryInput> ||
+               std::is_same_v<T, core::InvokeInteractionInput> ||
+               std::is_same_v<T, core::BeginCommandBuilderInput> ||
+               std::is_same_v<T, core::CommandBuilderSubjectPressInput> ||
+               std::is_same_v<T, core::UpdateCommandBuilderWatchInput> ||
+               std::is_same_v<T, core::SubmitCommandBuilderInput> ||
+               std::is_same_v<T, core::CancelCommandBuilderInput> ||
+               std::is_same_v<T, core::LayoutSignalInput> ||
+               std::is_same_v<T, core::CommitLayoutStateInput> ||
+               std::is_same_v<T, core::ClearLayoutStateInput> ||
+               std::is_same_v<T, core::DismissLayoutInput> ||
+               std::is_same_v<T, core::LayoutProfileEventInput>;
+    });
+}
+
 namespace {
 
 bool active_scene_wait_skippable(const core::CompiledProject& project,
@@ -58,14 +91,14 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
         return apply_input(*resume, scripted);
     }
     if (active_blocker<core::StageActivityFlowBlocker>(*m_kernel) &&
-        is_gameplay_advancement(input) && !std::holds_alternative<core::AdvanceTimeInput>(input)) {
+        is_gameplay_advancement(input) && !input.holds<core::AdvanceTimeInput>()) {
         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
         return result;
     }
     // The stopped Title's modal layout is removed only after Start succeeds.
     // Do not let that layout pause deadlock the lifecycle transition. Host
     // suspension, explicit pause and ordinary gameplay inputs still gate.
-    const bool starting = !m_running && std::holds_alternative<core::StartRuntimeInput>(input);
+    const bool starting = !m_running && input.holds<core::StartRuntimeInput>();
     const bool externally_paused = std::any_of(
         m_effective_gameplay_pause.active_sources.begin(),
         m_effective_gameplay_pause.active_sources.end(),
@@ -78,7 +111,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
         // Gameplay remains paused, but a durable ambient Model Clip consumes
         // the unscaled clock. Do not run the flow executor or gameplay timers.
-        if (const auto* tick = std::get_if<core::AdvanceTimeInput>(&input);
+        if (const auto* tick = input.get_if<core::AdvanceTimeInput>();
             tick && !m_kernel->state().model_playback_state().empty()) {
             const auto ambient = tick->unscaled_elapsed.value_or(tick->elapsed);
             if (tick->elapsed.count() < 0 || ambient.count() < 0 ||
@@ -1661,9 +1694,9 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
                 } else
                     static_assert(always_false<T>, "Unhandled RuntimeInputMessage alternative");
             },
-            input);
+            input.value);
 
-    if (std::holds_alternative<core::ControllerCommandBatchInput>(input) &&
+    if (input.holds<core::ControllerCommandBatchInput>() &&
         has_blocking_diagnostic(result.diagnostics)) {
         result.disposition = runtime::RuntimeInputDisposition::Failed;
         return result;
@@ -1690,7 +1723,7 @@ RuntimeSession::WorkResult RuntimeSession::apply_input(const core::RuntimeInputM
         .game_completed = m_kernel->state().game_completed()}};
     result.observations.push_back(state_observation);
     result.events.emplace_back(runtime::ObservationEvent{std::move(state_observation)});
-    if (m_playback && !std::holds_alternative<core::ControllerCommandBatchInput>(input)) {
+    if (m_playback && !input.holds<core::ControllerCommandBatchInput>()) {
         core::RuntimeObservation playback_observation{core::PlaybackObservation{
             m_playback_step++, result.disposition == runtime::RuntimeInputDisposition::Handled}};
         result.observations.push_back(playback_observation);

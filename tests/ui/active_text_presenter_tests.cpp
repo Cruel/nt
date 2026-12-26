@@ -178,7 +178,7 @@ TEST_CASE("ActiveTextPresenter returns typed activation without dispatching it")
     CHECK(activation.consumed);
     CHECK_FALSE(activation.local_state_changed);
     REQUIRE(activation.input);
-    CHECK(std::holds_alternative<noveltea::core::ContinueInput>(*activation.input));
+    CHECK(activation.input->holds<noveltea::core::ContinueInput>());
 }
 
 TEST_CASE("ActiveTextPresenter owns local page playback but not desired gameplay state")
@@ -271,7 +271,7 @@ TEST_CASE("ActiveTextPresenter no-wait continues once after a lock and continuat
     view.effective_gameplay_pause.paused = false;
     const auto continued = presenter.advance(&view, 0.0f);
     REQUIRE(continued);
-    CHECK(std::holds_alternative<noveltea::core::ContinueInput>(*continued));
+    CHECK(continued->holds<noveltea::core::ContinueInput>());
     CHECK_FALSE(presenter.advance(&view, 0.0f));
 }
 
@@ -303,11 +303,11 @@ TEST_CASE("ActiveTextPresenter reconstructs a lock from the committed Dialogue c
     CHECK_FALSE(restored.advance(&view, 0.0f));
     const auto reveal = restored.advance(&view, 0.6f);
     REQUIRE(reveal);
-    CHECK(std::holds_alternative<core::AdvanceDialogueRevealInput>(*reveal));
+    CHECK(reveal->holds<core::AdvanceDialogueRevealInput>());
     view.dialogue->reveal_progress = 1.0;
     const auto continued = restored.advance(&view, 0.0f);
     REQUIRE(continued);
-    CHECK(std::holds_alternative<core::ContinueInput>(*continued));
+    CHECK(continued->holds<core::ContinueInput>());
     CHECK_FALSE(restored.advance(&view, 0.0f));
     CHECK_FALSE(restored.activate_continue(&view).input);
     // A rollback to the same occurrence re-arms disposable playback.
@@ -361,7 +361,7 @@ TEST_CASE("ActiveTextPresenter commits and restores the side of a page boundary"
     CHECK(first.render_snapshot().visible_text == "A");
     const auto click = first.activate_continue(&view);
     REQUIRE(click.input);
-    const auto* page = std::get_if<core::AdvanceDialogueRevealInput>(&*click.input);
+    const auto* page = click.input->get_if<core::AdvanceDialogueRevealInput>();
     REQUIRE(page);
     CHECK(page->progress == 0.5);
     CHECK(page->page == 1);
@@ -380,7 +380,7 @@ TEST_CASE("ActiveTextPresenter commits and restores the side of a page boundary"
         CHECK(restored.render_snapshot().visible_text.empty());
         const auto reveal = restored.advance(&view, 0.6f, true, false);
         REQUIRE(reveal);
-        const auto* advance = std::get_if<core::AdvanceDialogueRevealInput>(&*reveal);
+        const auto* advance = reveal->get_if<core::AdvanceDialogueRevealInput>();
         REQUIRE(advance);
         CHECK(advance->progress == 1.0);
         CHECK(advance->page == 1);
@@ -389,7 +389,7 @@ TEST_CASE("ActiveTextPresenter commits and restores the side of a page boundary"
     {
         const auto reveal = restored.advance(&view, 0.0f, true, true);
         REQUIRE(reveal);
-        const auto* advance = std::get_if<core::AdvanceDialogueRevealInput>(&*reveal);
+        const auto* advance = reveal->get_if<core::AdvanceDialogueRevealInput>();
         REQUIRE(advance);
         CHECK(advance->progress == 1.0);
         CHECK(advance->page == 1);
@@ -427,13 +427,13 @@ TEST_CASE(
     // An unchanged publication must not restart the active lock.
     const auto reveal = presenter.advance(&view, 0.5f);
     REQUIRE(reveal);
-    const auto* advance = std::get_if<core::AdvanceDialogueRevealInput>(&*reveal);
+    const auto* advance = reveal->get_if<core::AdvanceDialogueRevealInput>();
     REQUIRE(advance);
     CHECK(advance->progress == 1.0);
     view.dialogue->reveal_progress = advance->progress;
     const auto continued = presenter.advance(&view, 0.0f);
     REQUIRE(continued);
-    CHECK(std::holds_alternative<core::ContinueInput>(*continued));
+    CHECK(continued->holds<core::ContinueInput>());
     CHECK_FALSE(presenter.advance(&view, 0.0f));
 
     // A fresh external advance within a page must also reconcile the local

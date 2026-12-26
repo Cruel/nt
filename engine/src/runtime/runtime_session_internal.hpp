@@ -7,6 +7,7 @@
 #include "noveltea/core/message_realization.hpp"
 #include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/runtime_diagnostic_context.hpp"
+#include "noveltea/core/runtime_messages.hpp"
 
 #include <algorithm>
 #include <array>
@@ -53,39 +54,7 @@ inline bool activity_preentry(const core::SessionState& state)
            !state.blocker();
 }
 
-inline bool is_gameplay_advancement(const core::RuntimeInputMessage& input) noexcept
-{
-    return std::visit(
-        [](const auto& value) {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, core::CompositionSignalInput>)
-                return !value.operation.has_value();
-            return std::is_same_v<T, core::StartRuntimeInput> ||
-                   std::is_same_v<T, core::AdvanceTimeInput> ||
-                   std::is_same_v<T, core::ContinueInput> ||
-                   std::is_same_v<T, core::FastForwardInput> ||
-                   std::is_same_v<T, core::AdvanceDialogueRevealInput> ||
-                   std::is_same_v<T, core::SelectSceneChoiceInput> ||
-                   std::is_same_v<T, core::SelectDialogueChoiceInput> ||
-                   std::is_same_v<T, core::NavigateRoomInput> ||
-                   std::is_same_v<T, core::BlendWorldCameraInput> ||
-                   std::is_same_v<T, core::PrimaryActivateInput> ||
-                   std::is_same_v<T, core::OpenVerbMenuInput> ||
-                   std::is_same_v<T, core::PresentInventoryInput> ||
-                   std::is_same_v<T, core::InvokeInteractionInput> ||
-                   std::is_same_v<T, core::BeginCommandBuilderInput> ||
-                   std::is_same_v<T, core::CommandBuilderSubjectPressInput> ||
-                   std::is_same_v<T, core::UpdateCommandBuilderWatchInput> ||
-                   std::is_same_v<T, core::SubmitCommandBuilderInput> ||
-                   std::is_same_v<T, core::CancelCommandBuilderInput> ||
-                   std::is_same_v<T, core::LayoutSignalInput> ||
-                   std::is_same_v<T, core::CommitLayoutStateInput> ||
-                   std::is_same_v<T, core::ClearLayoutStateInput> ||
-                   std::is_same_v<T, core::DismissLayoutInput> ||
-                   std::is_same_v<T, core::LayoutProfileEventInput>;
-        },
-        input);
-}
+[[nodiscard]] bool is_gameplay_advancement(const core::RuntimeInputMessage& input) noexcept;
 
 inline const core::compiled::SceneInstruction*
 active_scene_instruction(const core::CompiledProject& project, const core::SceneFrame& frame)

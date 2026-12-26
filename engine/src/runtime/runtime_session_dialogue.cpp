@@ -493,7 +493,7 @@ RuntimeSession::advance_dialogue_reveal(const core::AdvanceDialogueRevealInput& 
             return std::move(accepted).error();
         if (completion) {
             const auto operation_id =
-                std::visit([](const auto& value) { return value.common.id; }, *operation);
+                operation->visit([](const auto& value) { return value.common.id; });
             m_pending_presentation =
                 PendingPresentationCompletion{operation_id, frame->frame_id, *completion, false};
             m_dialogue_presentation_wait =

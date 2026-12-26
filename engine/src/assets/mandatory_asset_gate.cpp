@@ -1898,8 +1898,8 @@ core::Result<void, core::Diagnostics> MandatoryAssetGate::include_presentation_o
     const core::PresentationOperation& operation,
     MandatoryAssetRequestGroup::Clock::time_point now) noexcept
 {
-    const auto* navigation = std::get_if<core::RoomNavigationTransitionOperation>(&operation);
-    const auto* play_video = std::get_if<core::PlayVideoOperation>(&operation);
+    const auto* navigation = operation.get_if<core::RoomNavigationTransitionOperation>();
+    const auto* play_video = operation.get_if<core::PlayVideoOperation>();
     const bool transition_material = navigation && navigation->material;
     const core::MotionOperationTarget* target = nullptr;
     const core::AnimationMotionId* motion = nullptr;

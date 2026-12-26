@@ -123,6 +123,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/character_automatic_motion.cpp
     engine/src/core/property_resolver.cpp
     engine/src/core/player_profile.cpp
+    engine/src/core/presentation_operation_contracts.cpp
     engine/src/core/rich_text.cpp
     engine/src/core/subtitles.cpp
     engine/src/core/runtime_user_settings.cpp
@@ -214,6 +215,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/include/noveltea/core/runtime_clock.hpp
     engine/include/noveltea/core/runtime_messages.hpp
     engine/include/noveltea/core/runtime_shell_contracts.hpp
+    engine/include/noveltea/core/runtime_world_types.hpp
     engine/include/noveltea/core/shared_evaluator.hpp
     engine/include/noveltea/core/typed_save_slot_store.hpp
     engine/include/noveltea/core/player_profile_storage.hpp
@@ -223,6 +225,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/include/noveltea/runtime/runtime_capabilities.hpp
     engine/include/noveltea/runtime/runtime_checkpoint_service.hpp
     engine/include/noveltea/runtime/runtime_command_gateway.hpp
+    engine/include/noveltea/runtime/runtime_command_types.hpp
     engine/include/noveltea/runtime/runtime_commands.hpp
     engine/include/noveltea/runtime/runtime_contracts.hpp
     engine/include/noveltea/runtime/runtime_executor.hpp
@@ -251,6 +254,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_runtime
     engine/src/runtime/runtime_capabilities.cpp
     engine/src/runtime/runtime_checkpoint_service.cpp
     engine/src/runtime/runtime_command_gateway.cpp
+    engine/src/runtime/runtime_commands.cpp
     engine/src/runtime/model_playback_target.hpp
     engine/src/runtime/runtime_executor.cpp
     engine/src/runtime/runtime_executor_dialogue.cpp

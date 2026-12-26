@@ -301,7 +301,7 @@ TEST_CASE("Resolved semantic dialogue replay preserves page identity and exactly
                 CHECK(witness.reveal == 0.0);
                 CHECK(witness.history.back() == "Next line");
             } else {
-                const auto& advance = std::get<core::AdvanceDialogueRevealInput>(recorded[i]);
+                const auto& advance = recorded[i].get<core::AdvanceDialogueRevealInput>();
                 CHECK(witness.reveal == advance.progress);
                 CHECK(witness.page == *advance.page);
             }
@@ -408,7 +408,7 @@ TEST_CASE("Dialogue camera cue emits one typed finite operation at its reveal po
     REQUIRE(crossed.diagnostics.empty());
     REQUIRE(presentation.presentation_operations.size() == 1);
     const auto* punch =
-        std::get_if<core::CameraPunchOperation>(&presentation.presentation_operations.front());
+        presentation.presentation_operations.front().get_if<core::CameraPunchOperation>();
     REQUIRE(punch != nullptr);
     CHECK(punch->translation.x == Catch::Approx(6.0));
     CHECK(punch->translation.y == Catch::Approx(-3.0));

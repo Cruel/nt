@@ -1910,17 +1910,17 @@ TEST_CASE("typed Lua host services expose validated state and closed requests on
     CHECK(is_runtime_command<runtime::TailReplaceFlowCommand>(commands[8]));
     CHECK(is_runtime_command<runtime::TailReplaceFlowCommand>(commands[9]));
     CHECK(is_runtime_command<runtime::TailReplaceFlowCommand>(commands[10]));
-    const auto* random_drop = std::get_if<runtime::MoveInteractableCommand>(&commands[11].payload);
+    const auto* random_drop = commands[11].payload.get_if<runtime::MoveInteractableCommand>();
     REQUIRE(random_drop);
     CHECK(random_drop->require_drop);
     CHECK_FALSE(random_drop->drop);
-    const auto* uv_drop = std::get_if<runtime::MoveInteractableCommand>(&commands[12].payload);
+    const auto* uv_drop = commands[12].payload.get_if<runtime::MoveInteractableCommand>();
     REQUIRE(uv_drop);
     CHECK(uv_drop->require_drop);
     REQUIRE(uv_drop->drop);
     CHECK(uv_drop->drop->claim_index == 0);
     CHECK(uv_drop->drop->target == core::DropTarget{noveltea::Vec2{.75f, .5f}});
-    const auto* slot_drop = std::get_if<runtime::MoveInteractableCommand>(&commands[13].payload);
+    const auto* slot_drop = commands[13].payload.get_if<runtime::MoveInteractableCommand>();
     REQUIRE(slot_drop);
     CHECK(slot_drop->require_drop);
     REQUIRE(slot_drop->drop);
@@ -1971,9 +1971,9 @@ TEST_CASE("typed Lua host services distinguish Room transient and navigation req
     REQUIRE(scene.has_value());
     REQUIRE(dialogue.has_value());
     REQUIRE(navigation.has_value());
-    CHECK(std::holds_alternative<runtime::StartTransientSceneCommand>(scene->payload));
-    CHECK(std::holds_alternative<runtime::StartTransientDialogueCommand>(dialogue->payload));
-    const auto* command = std::get_if<runtime::NavigateRoomCommand>(&navigation->payload);
+    CHECK((scene->payload).holds<runtime::StartTransientSceneCommand>());
+    CHECK((dialogue->payload).holds<runtime::StartTransientDialogueCommand>());
+    const auto* command = (navigation->payload).get_if<runtime::NavigateRoomCommand>();
     REQUIRE(command != nullptr);
     CHECK(command->target == core::RoomId::create("hall").value());
 }

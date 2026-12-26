@@ -212,7 +212,7 @@ TEST_CASE("HostInputRouter orders debug RuntimeUI and typed runtime admission")
     CHECK(result.route_diagnostics.gameplay_admitted);
     CHECK(result.route_diagnostics.block_reason == HostGameplayInputBlockReason::None);
     REQUIRE(result.runtime_inputs.size() == 1);
-    CHECK(std::holds_alternative<core::ContinueInput>(result.runtime_inputs.front()));
+    CHECK(result.runtime_inputs.front().holds<core::ContinueInput>());
     CHECK(result.disposition == HostInputDisposition::Consumed);
 }
 
@@ -426,15 +426,14 @@ TEST_CASE("HostInputRouter emits captured RuntimeUI inputs after routing")
         }});
 
     REQUIRE(result.runtime_inputs.size() == 2);
-    CHECK(std::holds_alternative<core::ContinueInput>(result.runtime_inputs.front()));
-    const auto* navigation = std::get_if<core::NavigateRoomInput>(&result.runtime_inputs.back());
+    CHECK(result.runtime_inputs.front().holds<core::ContinueInput>());
+    const auto* navigation = result.runtime_inputs.back().get_if<core::NavigateRoomInput>();
     REQUIRE(navigation);
     CHECK(navigation->exit == *exit.value_if());
     REQUIRE(result.tooling_actions.size() == 1);
     REQUIRE(
         std::holds_alternative<RuntimeShellCommandToolingAction>(result.tooling_actions.front()));
-    CHECK(std::holds_alternative<core::OpenPauseShellCommand>(
-        std::get<RuntimeShellCommandToolingAction>(result.tooling_actions.front()).command));
+    CHECK((std::get<RuntimeShellCommandToolingAction>(result.tooling_actions.front()).command).holds<core::OpenPauseShellCommand>());
 }
 
 TEST_CASE("HostInputRouter suppresses captured RuntimeUI gameplay input while paused")
@@ -490,7 +489,7 @@ TEST_CASE("HostInputRouter gates stationary synthetic mouse motion like physical
     context.layout_admission.gameplay = GameplayInputDisposition::Eligible;
     auto admitted = router.route(motion, context, consumers);
     REQUIRE(admitted.runtime_inputs.size() == 1);
-    CHECK(std::holds_alternative<core::ContinueInput>(admitted.runtime_inputs.front()));
+    CHECK(admitted.runtime_inputs.front().holds<core::ContinueInput>());
 }
 
 TEST_CASE("HostInputRouter admits only history restoration through the active history shell")
@@ -514,9 +513,9 @@ TEST_CASE("HostInputRouter admits only history restoration through the active hi
     context.shell_screen = core::RuntimeShellScreen::TextLog;
     auto result = router.route(gameplay_key(), context, consumers);
     REQUIRE(result.runtime_inputs.size() == 3);
-    CHECK(std::holds_alternative<core::RollbackInput>(result.runtime_inputs[0]));
-    CHECK(std::holds_alternative<core::RollforwardInput>(result.runtime_inputs[1]));
-    CHECK(std::get<core::TextLogJumpInput>(result.runtime_inputs[2]).occurrence_id ==
+    CHECK(result.runtime_inputs[0].holds<core::RollbackInput>());
+    CHECK(result.runtime_inputs[1].holds<core::RollforwardInput>());
+    CHECK(result.runtime_inputs[2].get<core::TextLogJumpInput>().occurrence_id ==
           9007199254740993ULL);
     REQUIRE(result.diagnostics.size() == 1);
     CHECK(result.diagnostics.front().code == "host.input.runtime_ui_input_paused");

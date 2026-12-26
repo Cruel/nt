@@ -48,8 +48,7 @@ TEST_CASE("Runtime publishes and rolls back a finite World Camera pose blend", "
     REQUIRE(pending.publication);
     REQUIRE(pending.presentation_predecessor);
     REQUIRE_FALSE(fixture.presentation.presentation_operations.empty());
-    const auto* operation = std::get_if<core::WorldCameraPoseOperation>(
-        &fixture.presentation.presentation_operations.back());
+    const auto* operation = fixture.presentation.presentation_operations.back().get_if<core::WorldCameraPoseOperation>();
     REQUIRE(operation);
     CHECK(operation->target.mount == key.mount);
     CHECK(operation->target.address == key.address);
@@ -844,8 +843,7 @@ TEST_CASE("atomic TransitionGroup publishes once and installs its causal barrier
     REQUIRE(started.diagnostics.empty());
     REQUIRE(started.publication);
     REQUIRE(presentation.presentation_operations.size() == 1);
-    const auto* operation = std::get_if<core::SceneTransitionGroupOperation>(
-        &presentation.presentation_operations.front());
+    const auto* operation = presentation.presentation_operations.front().get_if<core::SceneTransitionGroupOperation>();
     REQUIRE(operation != nullptr);
     REQUIRE(operation->completion);
     CHECK(operation->common.revisions.source.number() == 1);
@@ -887,8 +885,7 @@ TEST_CASE("disposable TransitionGroup emits and ends the transaction before adja
     REQUIRE(started.diagnostics.empty());
     REQUIRE(started.publication);
     REQUIRE(presentation.presentation_operations.size() == 1);
-    const auto* operation = std::get_if<core::SceneTransitionGroupOperation>(
-        &presentation.presentation_operations.front());
+    const auto* operation = presentation.presentation_operations.front().get_if<core::SceneTransitionGroupOperation>();
     REQUIRE(operation != nullptr);
     CHECK_FALSE(operation->completion);
     CHECK(presentation.status.active_barriers.empty());

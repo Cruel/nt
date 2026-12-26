@@ -4,7 +4,7 @@
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
-#include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/runtime_world_types.hpp"
 #include "noveltea/devtools_snapshot.hpp"
 #include "noveltea/runtime/runtime_contracts.hpp"
 #include "noveltea/surface.hpp"
@@ -16,6 +16,10 @@
 #include <vector>
 
 namespace noveltea {
+
+namespace core {
+struct RuntimeInputMessage;
+}
 
 namespace host {
 class PreviewHost;

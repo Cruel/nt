@@ -278,8 +278,7 @@ TEST_CASE("runtime Lua custom gameplay Layout mounts preserve typed policy owner
     CHECK(room_menu->policy.escape_dismissal == core::EscapeDismissalPolicy::Dismiss);
     CHECK(room_overlay->composition_group == core::PresentationCompositionGroup::World);
     REQUIRE(fixture.presentation.presentation_operations.size() == 1);
-    const auto* entrance = std::get_if<core::LayoutFinitePresentationOperation>(
-        &fixture.presentation.presentation_operations.back());
+    const auto* entrance = fixture.presentation.presentation_operations.back().get_if<core::LayoutFinitePresentationOperation>();
     REQUIRE(entrance);
     CHECK(entrance->common.duration == std::chrono::milliseconds{180});
     CHECK_FALSE(entrance->common.skippable);
@@ -320,8 +319,7 @@ TEST_CASE("runtime Lua custom gameplay Layout mounts preserve typed policy owner
     CHECK(find_scoped("room-menu") ==
           fixture.session->presentation_state().mounted_layouts().end());
     REQUIRE(fixture.presentation.presentation_operations.size() == 2);
-    const auto* exit = std::get_if<core::LayoutFinitePresentationOperation>(
-        &fixture.presentation.presentation_operations.back());
+    const auto* exit = fixture.presentation.presentation_operations.back().get_if<core::LayoutFinitePresentationOperation>();
     REQUIRE(exit);
     CHECK(exit->common.duration == std::chrono::milliseconds{90});
     CHECK(exit->common.skippable);

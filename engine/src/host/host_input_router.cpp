@@ -738,10 +738,10 @@ HostInputRouteResult HostInputRouter::route(const NormalizedHostEvent& event,
                                         (context.shell_screen == core::RuntimeShellScreen::Pause ||
                                          context.shell_screen == core::RuntimeShellScreen::TextLog);
             const bool shell_history =
-                history_screen && (std::holds_alternative<core::RollbackInput>(input) ||
-                                   std::holds_alternative<core::RollforwardInput>(input) ||
+                history_screen && (input.holds<core::RollbackInput>() ||
+                                   input.holds<core::RollforwardInput>() ||
                                    (context.shell_screen == core::RuntimeShellScreen::TextLog &&
-                                    std::holds_alternative<core::TextLogJumpInput>(input)));
+                                    input.holds<core::TextLogJumpInput>()));
             if (gameplay_eligible || shell_history)
                 result.runtime_inputs.push_back(input);
             else

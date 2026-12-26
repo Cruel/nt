@@ -4,7 +4,7 @@
 #include "noveltea/core/stage_controller_resources.hpp"
 #include "noveltea/core/stage_controller_input.hpp"
 #include "noveltea/core/stage_motion.hpp"
-#include "noveltea/core/runtime_messages.hpp"
+#include "noveltea/core/runtime_world_types.hpp"
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/runtime/runtime_capabilities.hpp"
 
