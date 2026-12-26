@@ -28,73 +28,28 @@ function customMaterial(label: string, fragmentPath: string) {
 }
 
 describe('shader source preview discovery', () => {
-  it('distinguishes direct entrypoint consumers from transitive include consumers using dirty buffers', () => {
+  it('classifies entrypoint and nested include consumers from dirty shader buffers', () => {
     const project = createAuthoringProject();
-    project.materials.panel = {
-      id: 'panel',
-      label: 'Panel',
-      data: customMaterial('Panel', 'shaders/panel.fs.sc'),
-    };
-    project.materials.badge = {
-      id: 'badge',
-      label: 'Badge',
-      data: customMaterial('Badge', 'shaders/badge.fs.sc'),
-    };
+    for (const [id, path] of Object.entries({
+      common: 'shaders/common/color.sh',
+      panel: 'shaders/panel.fs.sc',
+      badge: 'shaders/badge.fs.sc',
+      commented: 'shaders/commented.fs.sc',
+    })) {
+      project.materials[id] = { id, label: id, data: customMaterial(id, path) };
+    }
 
     const usages = discoverShaderSourceMaterialUsages(project, 'shaders/common/color.sh', {
-      'shaders/panel.fs.sc': '#include "common/color.sh"\nvoid main() {}',
+      'shaders/panel.fs.sc': '# include "common/color.sh"\nvoid main() {}',
       'shaders/badge.fs.sc': '#include "common/other.sh"\nvoid main() {}',
       'shaders/common/other.sh': '#include "color.sh"\n',
-      'shaders/common/color.sh': 'vec4 tint(vec4 c) { return c; }',
-    });
-
-    expect(usages.direct).toEqual([]);
-    expect(usages.transitive.map((usage) => usage.materialId)).toEqual(['badge', 'panel']);
-    expect(usages.affectedMaterialIds).toEqual(['badge', 'panel']);
-  });
-
-  it('matches compiler include directive syntax without treating commented text as a dependency', () => {
-    const project = createAuthoringProject();
-    project.materials.spaced = {
-      id: 'spaced',
-      label: 'Spaced',
-      data: customMaterial('Spaced', 'shaders/spaced.fs.sc'),
-    };
-    project.materials.commented = {
-      id: 'commented',
-      label: 'Commented',
-      data: customMaterial('Commented', 'shaders/commented.fs.sc'),
-    };
-
-    const usages = discoverShaderSourceMaterialUsages(project, 'shaders/common/color.sh', {
-      'shaders/spaced.fs.sc': '# include "common/color.sh"\nvoid main() {}',
       'shaders/commented.fs.sc': '// #include "common/color.sh"\nvoid main() {}',
       'shaders/common/color.sh': 'vec4 tint(vec4 c) { return c; }',
     });
 
-    expect(usages.transitive.map((usage) => usage.materialId)).toEqual(['spaced']);
-  });
-
-  it('reports a direct consumer separately even when another Material reaches the same source transitively', () => {
-    const project = createAuthoringProject();
-    project.materials.common = {
-      id: 'common',
-      label: 'Common',
-      data: customMaterial('Common', 'shaders/common/color.sh'),
-    };
-    project.materials.panel = {
-      id: 'panel',
-      label: 'Panel',
-      data: customMaterial('Panel', 'shaders/panel.fs.sc'),
-    };
-
-    const usages = discoverShaderSourceMaterialUsages(project, 'shaders/common/color.sh', {
-      'shaders/panel.fs.sc': '#include "common/color.sh"\nvoid main() {}',
-      'shaders/common/color.sh': 'void main() {}',
-    });
-
     expect(usages.direct.map((usage) => usage.materialId)).toEqual(['common']);
-    expect(usages.transitive.map((usage) => usage.materialId)).toEqual(['panel']);
+    expect(usages.transitive.map((usage) => usage.materialId)).toEqual(['badge', 'panel']);
+    expect(usages.affectedMaterialIds).toEqual(['badge', 'common', 'panel']);
   });
 
   it('builds a Project-scoped overlay from every dirty shader buffer, including dirty includes', () => {

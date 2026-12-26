@@ -316,17 +316,11 @@ describe('Material lightweight previews', () => {
     await waitFor(() => expect(getMaterial).toHaveBeenCalled());
   });
 
-  it('uses a reusable lightweight Material canvas instead of an engine-preview iframe', () => {
+  it('mounts a lightweight preview canvas only for the active preview tab', () => {
     const view = renderGroup(group(materialTab.id));
-
-    expect(view.container.querySelector('[data-material-preview="panel"]')).not.toBeNull();
+    expect(view.container.querySelector('canvas[data-material-preview="panel"]')).not.toBeNull();
     expect(view.container.querySelector('[data-preview-host-id]')).toBeNull();
     expect(view.container.querySelector('iframe')).toBeNull();
-  });
-
-  it('registers only while the Material preview surface is mounted', () => {
-    const view = renderGroup(group(materialTab.id));
-    expect(view.container.querySelector('[data-material-preview="panel"]')).not.toBeNull();
 
     rerenderGroup(view, group(nonPreviewTab.id));
     expect(view.container.querySelector('[data-material-preview="panel"]')).toBeNull();

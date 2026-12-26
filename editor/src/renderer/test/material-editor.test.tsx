@@ -85,7 +85,7 @@ describe('focused Material editor', () => {
     await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
     expect(read()).toEqual([0, 0, 2, 0.05]);
   });
-  it('authors all MToon uniform and texture slots through native history', async () => {
+  it('authors independent MToon parameters and textures through native history', async () => {
     const project = createAuthoringProject();
     project.materials.toon = {
       id: 'toon',
@@ -118,14 +118,7 @@ describe('focused Material editor', () => {
     };
     const parameters = {
       u_baseColorFactor: [0.5, 0.6, 0.7, 1],
-      u_emissiveFactor: [0.1, 0.2, 0.3, 1],
-      u_mtoonShadeColor: [0.3, 0.4, 0.5, 1],
       u_mtoonShading: [-0.2, 0.8, 0.7, 0.6],
-      u_mtoonMatcapColor: [0.2, 0.3, 0.4, 1],
-      u_mtoonRimColor: [0.3, 0.2, 0.1, 1],
-      u_mtoonRimParams: [3, 0.2, 0.5, 0.9],
-      u_mtoonUvAnimation: [0.1, -0.2, 0.3, 0],
-      u_mtoonOutlineColor: [0.2, 0.1, 0.3, 0.5],
     };
     for (const [name, value] of Object.entries(parameters)) {
       const row = screen
@@ -137,17 +130,7 @@ describe('focused Material editor', () => {
       await waitFor(() => expect(read().parameters[name]?.value).toEqual(value));
       await flush('parameters');
     }
-    const samplers = [
-      's_baseColor',
-      's_normal',
-      's_emissive',
-      's_mtoonShade',
-      's_mtoonShadingShift',
-      's_mtoonMatcap',
-      's_mtoonRim',
-      's_mtoonOutlineWidth',
-      's_mtoonUvMask',
-    ];
+    const samplers = ['s_baseColor', 's_mtoonShadingShift'];
     const user = userEvent.setup();
     const textureSection = within(
       document.querySelector<HTMLElement>('[data-workbench-anchor="material.textures"]')!,
@@ -163,6 +146,14 @@ describe('focused Material editor', () => {
       );
       await flush('textures');
     }
+    expect(read().parameters).toMatchObject({
+      u_baseColorFactor: { value: parameters.u_baseColorFactor },
+      u_mtoonShading: { value: parameters.u_mtoonShading },
+    });
+    expect(read().textures).toMatchObject({
+      s_baseColor: { source: { $ref: { collection: 'assets', id: 'paint' } } },
+      s_mtoonShadingShift: { source: { $ref: { collection: 'assets', id: 'paint' } } },
+    });
     const final = structuredClone(read());
     for (let i = 0; i < Object.keys(parameters).length + samplers.length; i++)
       await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));

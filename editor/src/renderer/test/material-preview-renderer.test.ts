@@ -1025,62 +1025,7 @@ describe('Material preview workbench-group renderer', () => {
     expect(gl.drawArrays).not.toHaveBeenCalled();
   });
 
-  it('renders the last good WebGL program on a shader failure and reports the actual compile error', async () => {
-    const gl = fakeWebGlContext();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (type) {
-      return type === 'webgl2' ? (gl as unknown as WebGL2RenderingContext) : null;
-    } as typeof HTMLCanvasElement.prototype.getContext);
-    const backend = createWebGlMaterialPreviewBackend({
-      onContextLost: vi.fn(),
-      onContextRestored: vi.fn(),
-    });
-    const resources = createResources();
-    resources.updateProject(materialProject());
-    const base = await resources.getMaterial('panel');
-    const valid = {
-      ...base!,
-      vertexShaderSource: '#version 300 es\nvoid main() {}',
-      fragmentShaderSource: '#version 300 es\nvoid main() {}',
-    };
-    backend!.render(surface('panel'), valid, 0);
-    const broken = { ...valid, fragmentShaderSource: 'BROKEN' };
-
-    expect(() => backend!.render(surface('panel'), broken, 1)).toThrow('broken preview shader');
-    const compileCountAfterFailure = vi.mocked(gl.compileShader).mock.calls.length;
-    expect(() => backend!.render(surface('panel'), broken, 2)).toThrow('broken preview shader');
-    expect(gl.drawArrays).toHaveBeenCalledTimes(3);
-    expect(gl.createProgram).toHaveBeenCalledTimes(1);
-    expect(gl.compileShader).toHaveBeenCalledTimes(compileCountAfterFailure);
-  });
-
-  it('preserves the last-good WebGL program across ordinary Project resource invalidation', async () => {
-    const gl = fakeWebGlContext();
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (type) {
-      return type === 'webgl2' ? (gl as unknown as WebGL2RenderingContext) : null;
-    } as typeof HTMLCanvasElement.prototype.getContext);
-    const backend = createWebGlMaterialPreviewBackend({
-      onContextLost: vi.fn(),
-      onContextRestored: vi.fn(),
-    });
-    const resources = createResources();
-    resources.updateProject(materialProject());
-    const base = await resources.getMaterial('panel');
-    const valid = {
-      ...base!,
-      vertexShaderSource: '#version 300 es\nvoid main() {}',
-      fragmentShaderSource: '#version 300 es\nvoid main() {}',
-    };
-    backend!.render(surface('panel'), valid, 0);
-
-    backend!.invalidateProjectResources();
-    const broken = { ...valid, fragmentShaderSource: 'BROKEN' };
-
-    expect(() => backend!.render(surface('panel'), broken, 1)).toThrow('broken preview shader');
-    expect(gl.drawArrays).toHaveBeenCalledTimes(2);
-    expect(gl.deleteProgram).not.toHaveBeenCalled();
-  });
-
-  it('selects cached shader-failure fallbacks independently for each Material', async () => {
+  it('reuses each Material’s last good program after resource invalidation and a shared shader failure', async () => {
     const gl = fakeWebGlContext();
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (type) {
       return type === 'webgl2' ? (gl as unknown as WebGL2RenderingContext) : null;
@@ -1110,6 +1055,9 @@ describe('Material preview workbench-group renderer', () => {
     const secondProgram = vi.mocked(gl.useProgram).mock.calls[1]?.[0];
     expect(firstProgram).not.toBe(secondProgram);
 
+    backend!.invalidateProjectResources();
+    expect(gl.deleteProgram).not.toHaveBeenCalled();
+
     const brokenVertex = '#version 300 es\n// shared broken request\nvoid main() {}';
     const brokenFirst = {
       ...first,
@@ -1124,12 +1072,16 @@ describe('Material preview workbench-group renderer', () => {
     expect(() => backend!.render(surface('first'), brokenFirst, 1)).toThrow(
       'broken preview shader',
     );
+    const compileCountAfterFailure = vi.mocked(gl.compileShader).mock.calls.length;
     expect(() => backend!.render(surface('second'), brokenSecond, 1)).toThrow(
       'broken preview shader',
     );
 
     expect(vi.mocked(gl.useProgram).mock.calls[2]?.[0]).toBe(firstProgram);
     expect(vi.mocked(gl.useProgram).mock.calls[3]?.[0]).toBe(secondProgram);
+    expect(gl.drawArrays).toHaveBeenCalledTimes(4);
+    expect(gl.createProgram).toHaveBeenCalledTimes(2);
+    expect(gl.compileShader).toHaveBeenCalledTimes(compileCountAfterFailure);
   });
 
   it('shares one backend and scheduler across 64 previews while preserving independent surface state', async () => {

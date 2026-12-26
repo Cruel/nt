@@ -113,14 +113,24 @@ describe('authoritative project publication', () => {
 
   it('merges an auto-committed Material shader copy without discarding unrelated dirty Material edits', async () => {
     const project = createAuthoringProject();
+    project.materials.base = {
+      id: 'base',
+      label: 'Base',
+      data: defaultMaterialData('Base', 'postprocess-tint'),
+    };
     project.materials.panel = {
       id: 'panel',
       label: 'Panel',
-      data: defaultMaterialData('Panel', 'postprocess-tint'),
+      data: defaultMaterialData('Panel', 'engine-2d'),
     };
     admitNativeRendererCommandFixture(project);
+    const base = {
+      kind: 'material' as const,
+      material: { $ref: { collection: 'materials' as const, id: 'base' } },
+    };
     const edited = {
       ...defaultMaterialData('Panel', 'postprocess-tint'),
+      base,
       parameters: { u_tint: { value: [0.2, 0.3, 0.4, 1] as [number, number, number, number] } },
     };
     expect(
@@ -146,10 +156,12 @@ describe('authoritative project publication', () => {
     if (!isAuthoringProject(state.document) || !isAuthoringProject(state.savedDocument))
       throw new Error('Expected valid Project state.');
     expect(state.document.materials.panel.data).toMatchObject({
+      base,
       parameters: { u_tint: { value: [0.2, 0.3, 0.4, 1] } },
       shader: { fragment: { kind: 'project', path: 'shaders/materials/panel/fs.sc' } },
     });
     expect(state.savedDocument.materials.panel.data).toMatchObject({
+      base: { kind: 'preset', preset: 'engine-2d' },
       parameters: {},
       shader: { fragment: { kind: 'project', path: 'shaders/materials/panel/fs.sc' } },
     });
