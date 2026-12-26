@@ -1934,10 +1934,17 @@ describe('compiled project wire', () => {
     expect(compiledProjectWireSchema.safeParse(fixture).success).toBe(true);
   });
   it('round-trips a representative wire document for every runtime-content family', () => {
-    const parsed = parseCompiledProjectWire(representativeWireFixture());
+    const fixture = representativeWireFixture();
+    const image = fixture.resources.assets[0]!;
+    fixture.resources.assets.push({ ...image, id: 'pixel-image', sampling: 'nearest' });
+    const parsed = parseCompiledProjectWire(fixture);
     const serialized = serializeCompiledProjectWire(parsed);
 
     expect(parseCompiledProjectWire(JSON.parse(serialized))).toEqual(parsed);
+    expect(parsed.resources.assets).toEqual([
+      expect.objectContaining({ id: 'foyer-image', kind: 'image', sampling: 'linear' }),
+      expect.objectContaining({ id: 'pixel-image', kind: 'image', sampling: 'nearest' }),
+    ]);
     expect(parsed.definitions).toMatchObject({
       characters: [{ id: 'hero' }],
       rooms: [{ id: 'foyer' }],
@@ -2122,18 +2129,6 @@ describe('compiled project wire', () => {
       },
     };
     expect(compiledProjectWireSchema.safeParse(nonImageSampling).success).toBe(false);
-  });
-
-  it('accepts explicit linear and nearest image sampling', () => {
-    const fixture = representativeWireFixture();
-    const image = fixture.resources.assets[0]!;
-    fixture.resources.assets.push({ ...image, id: 'pixel-image', sampling: 'nearest' });
-
-    const parsed = parseCompiledProjectWire(fixture);
-    expect(parsed.resources.assets).toEqual([
-      expect.objectContaining({ id: 'foyer-image', kind: 'image', sampling: 'linear' }),
-      expect.objectContaining({ id: 'pixel-image', kind: 'image', sampling: 'nearest' }),
-    ]);
   });
 
   it('requires wire durations to use whole milliseconds', () => {
