@@ -368,7 +368,7 @@ void validate_shader_manifest_shape(Decoder& decoder, const jsoncons::json& root
             const auto base = Decoder::child("/materials", material.key());
             if (!decoder.object(material.value(), base,
                                 {"display_name", "role", "shader", "uniforms", "textures",
-                                 "alphaMode", "alphaCutoff", "doubleSided"}))
+                                 "shaderOutput", "alphaMode", "alphaCutoff", "doubleSided"}))
                 continue;
             if (const auto* textures = json_access::member(material.value(), "textures");
                 textures && textures->is_object()) {

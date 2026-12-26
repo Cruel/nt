@@ -312,9 +312,11 @@ TEST_CASE("strict package shader manifest admits only valid Engine3D pipeline fi
                                 {"role_bindings", jsoncons::json::object()}});
     document["materials"]["world"] = jsoncons::json::object({{"role", "engine-3d"},
                                                              {"shader", "world"},
+                                                             {"shaderOutput", "sdr-and-linear-hdr"},
                                                              {"alphaMode", "mask"},
                                                              {"alphaCutoff", 0.25},
                                                              {"doubleSided", true}});
+    document["materials"]["sprite-material"]["shaderOutput"] = "sdr";
     auto decoded = decode_shader_material_manifest(document);
     REQUIRE(decoded.has_value());
     const auto& materials = decoded.value().materials;
@@ -323,14 +325,20 @@ TEST_CASE("strict package shader manifest admits only valid Engine3D pipeline fi
         materials, [](const auto& material) { return material.id.string() == "world"; });
     REQUIRE(it != materials.end());
     const auto& world = *it;
+    CHECK(world.shader_output == MaterialShaderOutput::SdrAndLinearHdr);
     CHECK(world.alpha_mode == MaterialAlphaMode::Mask);
     CHECK(world.alpha_cutoff == 0.25f);
     CHECK(world.double_sided);
     CHECK(world.alpha_mode_authored);
     CHECK(world.alpha_cutoff_authored);
     CHECK(world.double_sided_authored);
+    const auto sprite_it = std::ranges::find_if(
+        materials, [](const auto& material) { return material.id.string() == "sprite-material"; });
+    REQUIRE(sprite_it != materials.end());
+    CHECK(sprite_it->shader_output == MaterialShaderOutput::Sdr);
 
     auto sparse = document;
+    sparse["materials"]["world"].erase("shaderOutput");
     sparse["materials"]["world"].erase("alphaMode");
     sparse["materials"]["world"].erase("alphaCutoff");
     sparse["materials"]["world"].erase("doubleSided");
@@ -344,6 +352,11 @@ TEST_CASE("strict package shader manifest admits only valid Engine3D pipeline fi
     CHECK_FALSE(sparse_world->alpha_cutoff_authored);
     CHECK_FALSE(sparse_world->double_sided_authored);
 
+    SECTION("invalid shaderOutput") { document["materials"]["world"]["shaderOutput"] = "hdr"; }
+    SECTION("non-scene role cannot set shaderOutput")
+    {
+        document["materials"]["layout-material"]["shaderOutput"] = "sdr";
+    }
     SECTION("invalid alpha mode") { document["materials"]["world"]["alphaMode"] = "unknown"; }
     SECTION("out of range cutoff") { document["materials"]["world"]["alphaCutoff"] = 1.1; }
     SECTION("invalid sidedness") { document["materials"]["world"]["doubleSided"] = "true"; }
