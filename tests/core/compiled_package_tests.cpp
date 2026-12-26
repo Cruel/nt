@@ -261,7 +261,8 @@ void erase_manifest_entry(jsoncons::json& manifest, std::string_view path)
 TEST_CASE("strict package and shader manifests decode separately")
 {
     auto project = decode_project("minimal");
-    auto manifest = decode_runtime_package_manifest(package_manifest_for(project, false));
+    const auto package_document = package_manifest_for(project, false);
+    auto manifest = decode_runtime_package_manifest(package_document);
     REQUIRE(manifest.has_value());
     CHECK(manifest.value().entries.size() == 1);
     CHECK_FALSE(manifest.value().shader_materials.has_value());
@@ -271,13 +272,13 @@ TEST_CASE("strict package and shader manifests decode separately")
     CHECK(shaders.value().shaders.size() == 2);
     CHECK(shaders.value().materials.size() == 3);
 
-    auto unknown_package = package_manifest_for(project, false);
+    auto unknown_package = package_document;
     unknown_package["future"] = true;
     const auto rejected_package = decode_runtime_package_manifest(unknown_package);
     REQUIRE_FALSE(rejected_package.has_value());
     CHECK(has_code(rejected_package.error(), "runtime_package.unknown_field"));
 
-    auto oversized_display = package_manifest_for(project, false);
+    auto oversized_display = package_document;
     oversized_display["display"]["reference_resolution"]["width"] =
         compiled::max_reference_resolution_dimension + 1;
     const auto rejected_display = decode_runtime_package_manifest(oversized_display);
@@ -295,6 +296,18 @@ TEST_CASE("strict package and shader manifests decode separately")
     const auto rejected_reference = decode_shader_material_manifest(missing_shader);
     REQUIRE_FALSE(rejected_reference.has_value());
     CHECK(has_code(rejected_reference.error(), "shader_material.unknown_shader_ref"));
+
+    auto unsafe = package_document;
+    unsafe["entries"][0]["path"] = "../game";
+    const auto unsafe_result = decode_runtime_package_manifest(unsafe);
+    REQUIRE_FALSE(unsafe_result.has_value());
+    CHECK(has_code(unsafe_result.error(), "runtime_package.invalid_path"));
+
+    auto checksum = package_document;
+    checksum["checksums"] = jsoncons::json::object({{"game", "NOT-CRC"}});
+    const auto checksum_result = decode_runtime_package_manifest(checksum);
+    REQUIRE_FALSE(checksum_result.has_value());
+    CHECK(has_code(checksum_result.error(), "runtime_package.invalid_checksum"));
 }
 
 TEST_CASE("strict package shader manifest admits only valid Engine3D pipeline fields")
@@ -615,22 +628,6 @@ TEST_CASE("multiple video motions with distinct canvases and timings share one p
     CHECK(assembled.value().prepared_media().videos.size() == 1);
     CHECK(assembled.value().prepared_media().videos[0].browser_video.path == video_path);
     CHECK(assembled.value().prepared_media().videos[0].alpha_webp->path == alpha_path);
-}
-
-TEST_CASE("package manifest rejects unsafe paths and malformed checksums")
-{
-    auto project = decode_project("minimal");
-    auto unsafe = package_manifest_for(project, false);
-    unsafe["entries"][0]["path"] = "../game";
-    const auto unsafe_result = decode_runtime_package_manifest(unsafe);
-    REQUIRE_FALSE(unsafe_result.has_value());
-    CHECK(has_code(unsafe_result.error(), "runtime_package.invalid_path"));
-
-    auto checksum = package_manifest_for(project, false);
-    checksum["checksums"] = jsoncons::json::object({{"game", "NOT-CRC"}});
-    const auto checksum_result = decode_runtime_package_manifest(checksum);
-    REQUIRE_FALSE(checksum_result.has_value());
-    CHECK(has_code(checksum_result.error(), "runtime_package.invalid_checksum"));
 }
 
 TEST_CASE("compiled package assembles gameplay and prepared resource registries")

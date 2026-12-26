@@ -87,24 +87,6 @@ std::pair<jsoncons::json*, std::size_t> property_by_id(jsoncons::json& root, std
 
 } // namespace
 
-TEST_CASE("compiled project shared decoder consumes every golden boundary")
-{
-    STATIC_REQUIRE(!std::is_same_v<SharedProject, CompiledProject>);
-
-    for (const auto name :
-         {"minimal", "comprehensive", "trait-properties-localization", "resources", "scene-program",
-          "dialogue-program", "interaction-program"}) {
-        auto document = fixture(name);
-
-        const auto original = document;
-        auto result = decode_shared_project(document, std::string(name) + ".json");
-        INFO(name);
-        REQUIRE(result);
-        CHECK(document == original);
-        CHECK(result.value().identity.id.text().starts_with("golden-"));
-    }
-}
-
 TEST_CASE("compiled audio loop metadata is optional, ordered and audio-only", "[audio]")
 {
     auto document = fixture("minimal");
@@ -1820,6 +1802,8 @@ TEST_CASE("Room Transition Material declarations retain their author sampler dep
 
 TEST_CASE("compiled project shared decoder retains representative declarations and definitions")
 {
+    STATIC_REQUIRE(!std::is_same_v<SharedProject, CompiledProject>);
+
     auto result = decode_shared_project(fixture("comprehensive"), "comprehensive.json");
     REQUIRE(result);
     const auto& project = result.value();
@@ -2871,9 +2855,7 @@ TEST_CASE("compiled project shared decoder rejects strict structural failures wi
 
 TEST_CASE("compiled project public decoder atomically publishes all golden fixtures")
 {
-    for (const auto name :
-         {"minimal", "comprehensive", "trait-properties-localization", "resources", "scene-program",
-          "dialogue-program", "interaction-program"}) {
+    const auto publish = [](std::string_view name) {
         auto document = fixture(name);
         const auto original = document;
         auto result =
@@ -2887,21 +2869,19 @@ TEST_CASE("compiled project public decoder atomically publishes all golden fixtu
         CHECK(document == original);
         CHECK(result.value().identity().id.text().starts_with("golden-"));
         CHECK(result.value().find_room(RoomId::create("start").value()) != nullptr);
-    }
+        return std::move(result).value();
+    };
 
-    auto trait_project = noveltea::core::decode_compiled_project(
-        fixture("trait-properties-localization"), "traits.json");
-    REQUIRE(trait_project);
+    publish("minimal");
+    publish("resources");
+    const auto trait_project = publish("trait-properties-localization");
     const auto hall = RoomId::create("hall").value();
-    REQUIRE(trait_project.value().find_room(hall) != nullptr);
-    REQUIRE(trait_project.value().find_trait(TraitId::create("tense-room").value()) != nullptr);
-    REQUIRE(trait_project.value().find_room(hall)->identity.traits.size() == 1);
-    CHECK(trait_project.value().find_room(hall)->identity.traits.front().text() == "tense-room");
+    REQUIRE(trait_project.find_room(hall) != nullptr);
+    REQUIRE(trait_project.find_trait(TraitId::create("tense-room").value()) != nullptr);
+    REQUIRE(trait_project.find_room(hall)->identity.traits.size() == 1);
+    CHECK(trait_project.find_room(hall)->identity.traits.front().text() == "tense-room");
 
-    auto comprehensive =
-        noveltea::core::decode_compiled_project(fixture("comprehensive"), "comprehensive.json");
-    REQUIRE(comprehensive);
-    const auto& complete = comprehensive.value();
+    const auto complete = publish("comprehensive");
     CHECK(complete.properties().size() == 14);
     CHECK(complete.assets().size() == 7);
     CHECK(complete.layouts().size() == 2);
@@ -2942,23 +2922,18 @@ TEST_CASE("compiled project public decoder atomically publishes all golden fixtu
     CHECK(layout_material.parameters.empty());
     CHECK(layout_material.textures.empty());
 
-    auto scene = noveltea::core::decode_compiled_project(fixture("scene-program"), "scene.json");
-    REQUIRE(scene);
-    REQUIRE(scene.value().scenes().size() == 2);
-    CHECK(scene.value().scenes()[1].program.instructions.size() == 19);
+    const auto scene = publish("scene-program");
+    REQUIRE(scene.scenes().size() == 2);
+    CHECK(scene.scenes()[1].program.instructions.size() == 19);
 
-    auto dialogue =
-        noveltea::core::decode_compiled_project(fixture("dialogue-program"), "dialogue.json");
-    REQUIRE(dialogue);
-    REQUIRE(dialogue.value().dialogues().size() == 2);
-    CHECK(dialogue.value().dialogues()[1].program.blocks.size() == 4);
-    CHECK(dialogue.value().dialogues()[1].program.edges.size() == 3);
+    const auto dialogue = publish("dialogue-program");
+    REQUIRE(dialogue.dialogues().size() == 2);
+    CHECK(dialogue.dialogues()[1].program.blocks.size() == 4);
+    CHECK(dialogue.dialogues()[1].program.edges.size() == 3);
 
-    auto interaction =
-        noveltea::core::decode_compiled_project(fixture("interaction-program"), "interaction.json");
-    REQUIRE(interaction);
-    REQUIRE(interaction.value().interactions().size() == 2);
-    CHECK(interaction.value().interactions().front().rules.size() == 6);
+    const auto interaction = publish("interaction-program");
+    REQUIRE(interaction.interactions().size() == 2);
+    CHECK(interaction.interactions().front().rules.size() == 6);
 }
 
 TEST_CASE("compiled image sampling is required and decodes explicitly")
