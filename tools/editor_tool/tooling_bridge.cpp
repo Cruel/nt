@@ -1,3 +1,4 @@
+#include "tooling_bridge_paths.hpp"
 #include "tooling_native_c.h"
 #include <noveltea/core/json_access.hpp>
 
@@ -39,7 +40,7 @@ int main(int argc, char** argv)
             std::string_view(reinterpret_cast<const char*>(request.data()), request.size()));
         if (parsed && parsed->is_object() &&
             (!parsed->contains("systemRoot") || parsed->at("systemRoot") == "")) {
-            (*parsed)["systemRoot"] = NOVELTEA_TOOLING_SYSTEM_ASSET_ROOT;
+            (*parsed)["systemRoot"] = noveltea::tooling_paths::system_asset_root();
             const auto text = json_access::dump(*parsed);
             request.assign(text.begin(), text.end());
         }

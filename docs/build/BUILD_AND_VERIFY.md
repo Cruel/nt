@@ -29,6 +29,11 @@ After changing the check itself, also run `node --test scripts/check-docs.test.m
 
 ## Linux C++
 
+Prefer the `linux-clang-debug` preset (`clang++-22` + `lld-22` + cross-worktree-safe shared
+external PCH, building into `build/linux-clang-debug/`) as the daily-driver local Linux build when
+Clang 22 is installed. Keep `linux-debug` (GCC, `build/linux-debug/`) for compiler parity
+verification and CI matching.
+
 Use Ninja, and set `VCPKG_ROOT` to a bootstrapped vcpkg checkout, usually `$HOME/dev/vcpkg`. Native
 presets and `noveltea:build` fail without it. Install pinned dependencies with
 `pnpm install --frozen-lockfile` from the repository root in a fresh checkout. Before configuring with shader
@@ -38,8 +43,8 @@ compilation enabled, build or refresh the host CLI with `pnpm -C editor run nove
 Replace the target and test pattern with the ones for the change, and build the test executable before
 running CTest.
 
-- **Whole target:** run `./build/linux-debug/tests/<target>`. Exceptions are off, so the first failed
-  `REQUIRE` ends the program and hides every later test.
+- **Whole target:** run `./build/linux-clang-debug/tests/<target>` (or `./build/linux-debug/tests/<target>`).
+  Exceptions are off, so the first failed `REQUIRE` ends the program and hides every later test.
 - **Through CTest:** each Catch2 test case is its own CTest test and process, so one failure does not hide
   the others. `ctest -R` matches test case names, not the name of the executable.
 - **Without a display:** prefix either one with `xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"`. Without
@@ -47,9 +52,9 @@ running CTest.
   `noveltea_ui_backend_tests` and `noveltea_render_backend_tests` open windows and abort without it.
 
 ```sh
-cmake --preset linux-debug
-cmake --build --preset linux-debug --target <target>
-ctest --test-dir build/linux-debug --output-on-failure -R '<test-regex>' --no-tests=error
+cmake --preset linux-clang-debug
+cmake --build --preset linux-clang-debug --target <target>
+ctest --test-dir build/linux-clang-debug --output-on-failure -R '<test-regex>' --no-tests=error
 ```
 
 - **C/C++ edits** — Run `cmake --build --preset linux-debug --target format-check` before final
@@ -102,4 +107,4 @@ See [distribution](../editor/BUILD_AND_DISTRIBUTION.md) for packaging.
 Use the [platform helpers](PLATFORM_EXPORT_SUPPORT.md#testing) for Web and
 Android export smoke. The [build overview](OVERVIEW.md) points to coverage, benchmarks, and CI.
 
-<!-- not-in-repo: build/linux-debug/ build/cli/ -->
+<!-- not-in-repo: build/linux-debug/ build/linux-clang-debug/ build/cli/ -->

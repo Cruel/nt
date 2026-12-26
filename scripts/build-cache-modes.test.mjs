@@ -96,6 +96,17 @@ file(GENERATE OUTPUT "\${CMAKE_BINARY_DIR}/launchers.txt"
         const build = configure(sources[0], name, ['-DCMAKE_BUILD_TYPE=Release', ...args], overrides);
         assert.equal(readFileSync(join(build, 'launchers.txt'), 'utf8').trim(), '');
     }
+    const ciDebug = configure(sources[0], 'ci-debug', ['-DCMAKE_BUILD_TYPE=Debug'], { CI: 'true' });
+    assert.equal(readFileSync(join(ciDebug, 'launchers.txt'), 'utf8').trim(), '');
+    const ciDebugNinja = readFileSync(join(ciDebug, 'build.ninja'), 'utf8');
+    const ciDebugRules = readFileSync(join(ciDebug, 'CMakeFiles', 'rules.ninja'), 'utf8');
+    assert.ok(!ciDebugNinja.includes('-gsplit-dwarf'), 'CI Debug must keep split DWARF local-only');
+    assert.ok(!ciDebugNinja.includes('-gz='), 'CI Debug must keep debug compression local-only');
+    assert.match(ciDebugRules, /\bqcT\b/, 'CI Debug private builds should use thin archives');
+    const ciProducer = configure(sources[0], 'ci-debug-producer',
+        ['-DCMAKE_BUILD_TYPE=Debug', '-DNOVELTEA_LOCAL_CACHE_PRODUCER=bgfx'], { CI: 'true' });
+    assert.ok(!readFileSync(join(ciProducer, 'CMakeFiles', 'rules.ninja'), 'utf8').includes('qcT'),
+        'published local-cache producers must never use thin archives');
     const explicit = configure(sources[0], 'explicit', ['-DCMAKE_BUILD_TYPE=Release',
         '-DCMAKE_C_COMPILER_LAUNCHER=', '-DCMAKE_CXX_COMPILER_LAUNCHER=custom-launcher']);
     assert.equal(readFileSync(join(explicit, 'launchers.txt'), 'utf8'), '\ncustom-launcher\n');

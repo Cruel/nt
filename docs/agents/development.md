@@ -48,7 +48,10 @@ These levels describe scope, not a fixed command list.
 - Do not weaken required CI checks, bypass policies, or relax acceptance thresholds merely because
   local implementation verification is focused. Explicitly document any approved exception.
 
-Use [Build and Verify](../build/BUILD_AND_VERIFY.md) for commands and test tiers.
+Use [Build and Verify](../build/BUILD_AND_VERIFY.md) for commands and test tiers. On Linux hosts
+with Clang 22 installed, prefer `linux-clang-debug` (`clang++-22`, `lld-22`, and cross-worktree-safe
+shared external PCH) for daily-driver V1 iteration, and keep `linux-debug` (GCC) for parity
+verification and CI matching.
 
 ## Meaningful tests
 

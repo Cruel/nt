@@ -77,7 +77,6 @@ function(noveltea_resolve_local_package kind out)
         --input=cmake/NovelTeaCompilerPolicy.cmake --input=engine/include/noveltea/core/compiler_policy.hpp
         --input=cmake/NovelTeaCachedSources.cmake --input=cmake/DownloadCachedSource.cmake
         --input=cmake/ApplyGitPatchOnce.cmake --input=cmake/patches
-        --input=CMakeLists.txt --input=cmake/NovelTeaBgfxVersion.cmake
         "--identity=cmake=${CMAKE_VERSION}" "--identity=system=${CMAKE_SYSTEM_NAME}:${CMAKE_SYSTEM_PROCESSOR}"
         "--identity=compiler=${CMAKE_C_COMPILER_ID}:${CMAKE_C_COMPILER_VERSION}:${CMAKE_CXX_COMPILER_ID}:${CMAKE_CXX_COMPILER_VERSION}"
         "--identity=debug-compression=${_noveltea_compression}")

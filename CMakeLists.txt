@@ -342,13 +342,15 @@ if(NOVELTEA_LOCAL_CACHE_PRODUCER STREQUAL "lief")
     return()
 endif()
 
+include(NovelTeaBgfx)
 if(NOVELTEA_LOCAL_PACKAGES_ACTIVE AND NOT NOVELTEA_LOCAL_CACHE_PRODUCER)
     set(_cache_host_tools ${NOVELTEA_BUILD_HOST_TOOLS})
     if(NOVELTEA_PREBUILT_SHADERC_ROOT)
         set(_cache_host_tools OFF)
     endif()
     noveltea_resolve_local_package(bgfx NOVELTEA_CACHE_BGFX_BUILD
-        INPUTS cmake/NovelTeaEmbeddedShaderc.cmake cmake/patch-bgfx-miniz.cmake
+        INPUTS cmake/NovelTeaBgfx.cmake cmake/NovelTeaBgfxVersion.cmake
+            cmake/NovelTeaEmbeddedShaderc.cmake cmake/patch-bgfx-miniz.cmake
             cmake/patch-bgfx-dav1d-msvc.cmake cmake/patch-bgfx-glibc228.cmake
             cmake/patch-bgfx-shaderc-preprocess-leak.cmake cmake/patch-bimg-texturec-entry.cmake
         OPTIONS "-DNOVELTEA_BUILD_HOST_TOOLS=${_cache_host_tools}")
@@ -357,123 +359,8 @@ if(NOVELTEA_CACHE_BGFX_BUILD)
     noveltea_import_cached_bgfx("${NOVELTEA_CACHE_BGFX_BUILD}")
 elseif(NOVELTEA_LOCAL_CACHE_PRODUCER STREQUAL "rmlui" OR NOVELTEA_LOCAL_CACHE_PRODUCER STREQUAL "lief")
     # These packages do not link the renderer.
-elseif(NOVELTEA_FETCH_BGFX)
-    include(FetchContent)
-    unset(BGFX_DIR CACHE)
-    unset(BX_DIR CACHE)
-    unset(BIMG_DIR CACHE)
-
-    set(BGFX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    if(NOVELTEA_BUILD_HOST_TOOLS AND NOT EMSCRIPTEN AND NOT CMAKE_SYSTEM_NAME STREQUAL "Android")
-        set(BGFX_BUILD_TOOLS ON CACHE BOOL "" FORCE)
-        set(BGFX_BUILD_TOOLS_BIN2C OFF CACHE BOOL "" FORCE)
-        set(BGFX_BUILD_TOOLS_GEOMETRY OFF CACHE BOOL "" FORCE)
-        set(BGFX_BUILD_TOOLS_SHADER ON CACHE BOOL "" FORCE)
-        set(BGFX_BUILD_TOOLS_TEXTURE OFF CACHE BOOL "" FORCE)
-    else()
-        set(BGFX_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
-    endif()
-    set(BGFX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(BGFX_INSTALL OFF CACHE BOOL "" FORCE)
-    set(BGFX_CONFIG_MULTITHREADED OFF CACHE BOOL "" FORCE)
-    set(BGFX_LIBRARY_TYPE "STATIC" CACHE STRING "" FORCE)
-
-    # bgfx.cmake omits TinyEXR's vendored miniz sources when these are supplied,
-    # and links bimg/bimg_decode against the canonical standalone target.
-    get_target_property(NOVELTEA_MINIZ_INCLUDE_DIRS miniz::miniz INTERFACE_INCLUDE_DIRECTORIES)
-    set(MINIZ_LIBRARIES miniz::miniz)
-    set(MINIZ_INCLUDE_DIR ${NOVELTEA_MINIZ_INCLUDE_DIRS})
-
-    if(EMSCRIPTEN)
-        # bx/bimg add -msse4.2 unconditionally; Emscripten needs -msimd128 alongside
-        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -msimd128")
-        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -msimd128")
-
-        add_compile_definitions(
-            BIMG_CONFIG_DECODE_BC1=0  BIMG_CONFIG_DECODE_BC2=0
-            BIMG_CONFIG_DECODE_BC3=0  BIMG_CONFIG_DECODE_BC4=0
-            BIMG_CONFIG_DECODE_BC5=0  BIMG_CONFIG_DECODE_BC6=0
-            BIMG_CONFIG_DECODE_BC7=0  BIMG_CONFIG_DECODE_ATC=0
-            BIMG_CONFIG_DECODE_ASTC=0 BIMG_CONFIG_DECODE_ETC1=0
-            BIMG_CONFIG_DECODE_ETC2=0
-            BIMG_CONFIG_PARSE_BMP=0   BIMG_CONFIG_PARSE_EXR=0
-            BIMG_CONFIG_PARSE_GIF=0   BIMG_CONFIG_PARSE_HDR=0
-            BIMG_CONFIG_PARSE_PIC=0   BIMG_CONFIG_PARSE_PNM=0
-            BIMG_CONFIG_PARSE_PSD=0   BIMG_CONFIG_PARSE_TGA=0
-        )
-
-        noveltea_fetchcontent_declare(
-            bgfx.cmake
-            URL "https://github.com/bkaradzic/bgfx.cmake/releases/download/v${NOVELTEA_BGFX_VERSION}/bgfx.cmake.v${NOVELTEA_BGFX_VERSION}.tar.gz"
-            URL_HASH SHA256=${NOVELTEA_BGFX_ARCHIVE_SHA256}
-            SOURCE_SUBDIR .
-            PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-emscripten.cmake
-            COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-glibc228.cmake
-            COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-shaderc-preprocess-leak.cmake
-            COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bimg-texturec-entry.cmake
-        )
-    else()
-        noveltea_fetchcontent_declare(
-            bgfx.cmake
-            URL "https://github.com/bkaradzic/bgfx.cmake/releases/download/v${NOVELTEA_BGFX_VERSION}/bgfx.cmake.v${NOVELTEA_BGFX_VERSION}.tar.gz"
-            URL_HASH SHA256=${NOVELTEA_BGFX_ARCHIVE_SHA256}
-            SOURCE_SUBDIR .
-            PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-miniz.cmake
-            COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-dav1d-msvc.cmake
-            COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-glibc228.cmake
-            COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-shaderc-preprocess-leak.cmake
-            COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bimg-texturec-entry.cmake
-        )
-    endif()
-
-    FetchContent_MakeAvailable(bgfx.cmake)
-    if(EMSCRIPTEN)
-        # Apply on every configure as well as first fetch: an existing build
-        # directory's fetched bgfx tree may predate updates to this Emscripten patch.
-        FetchContent_GetProperties(bgfx.cmake SOURCE_DIR NOVELTEA_BGFX_EMSCRIPTEN_SOURCE_DIR)
-        execute_process(
-            COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-emscripten.cmake
-            WORKING_DIRECTORY "${NOVELTEA_BGFX_EMSCRIPTEN_SOURCE_DIR}"
-            RESULT_VARIABLE NOVELTEA_BGFX_EMSCRIPTEN_PATCH_RESULT
-        )
-        if(NOT NOVELTEA_BGFX_EMSCRIPTEN_PATCH_RESULT EQUAL 0)
-            message(FATAL_ERROR "Cannot apply pinned bgfx Emscripten compatibility patch")
-        endif()
-    endif()
-    if(CMAKE_SYSTEM_NAME STREQUAL "Android")
-        # Apply on every configure as well as first fetch: an existing Gradle
-        # .cxx source cache may predate this Android-only EGL lifecycle fix.
-        FetchContent_GetProperties(bgfx.cmake SOURCE_DIR NOVELTEA_BGFX_ANDROID_SOURCE_DIR)
-        execute_process(
-            COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/cmake/patch-bgfx-android-surface-rebind.cmake
-            WORKING_DIRECTORY "${NOVELTEA_BGFX_ANDROID_SOURCE_DIR}"
-            RESULT_VARIABLE NOVELTEA_BGFX_ANDROID_PATCH_RESULT
-        )
-        if(NOT NOVELTEA_BGFX_ANDROID_PATCH_RESULT EQUAL 0)
-            message(FATAL_ERROR "Cannot apply pinned bgfx Android surface lifecycle fix")
-        endif()
-    endif()
-    target_compile_definitions(bgfx PRIVATE BGFX_CONFIG_MAX_VIEWS=1024)
-    FetchContent_GetProperties(bgfx.cmake SOURCE_DIR NOVELTEA_BGFX_SOURCE_DIR)
-    if(NOVELTEA_BUILD_HOST_TOOLS AND NOT EMSCRIPTEN AND NOT CMAKE_SYSTEM_NAME STREQUAL "Android" AND
-       NOT TARGET texturec)
-        include("${NOVELTEA_BGFX_SOURCE_DIR}/cmake/bimg/texturec.cmake")
-    endif()
-    target_compile_definitions(bgfx PRIVATE
-        BGFX_GL_CONFIG_BLIT_EMULATION=1
-        BGFX_GL_CONFIG_TEXTURE_READ_BACK_EMULATION=1
-    )
-    foreach(_noveltea_dependency IN ITEMS bx bimg bimg_decode bimg_encode bgfx)
-        noveltea_apply_runtime_dependency_policy(${_noveltea_dependency})
-    endforeach()
-    if(NOT TARGET bgfx::bgfx)
-        add_library(bgfx::bgfx ALIAS bgfx)
-    endif()
-    if(NOT TARGET bx::bx)
-        add_library(bx::bx ALIAS bx)
-    endif()
-elseif(NOT EMSCRIPTEN AND NOT CMAKE_SYSTEM_NAME STREQUAL "Android")
-    find_package(bgfx CONFIG REQUIRED)
+else()
+    noveltea_provide_bgfx_dependency()
 endif()
 
 if(NOVELTEA_LOCAL_CACHE_PRODUCER STREQUAL "bgfx")
@@ -586,11 +473,13 @@ endif()
 
 # --- RmlUi bgfx renderer package ---
 
+include(NovelTeaRmlUiBgfx)
 string(LENGTH "${NOVELTEA_RMLUI_BGFX_GIT_TAG}" _rmlui_bgfx_tag_length)
 if(NOVELTEA_LOCAL_PACKAGES_ACTIVE AND NOT NOVELTEA_LOCAL_CACHE_PRODUCER AND
    NOT NOVELTEA_USE_LOCAL_RMLUI_BGFX AND _rmlui_bgfx_tag_length EQUAL 40 AND
    NOVELTEA_RMLUI_BGFX_GIT_TAG MATCHES "^[a-f0-9]+$")
     noveltea_resolve_local_package(rmlui-bgfx NOVELTEA_CACHE_RMLUI_BGFX_BUILD
+        INPUTS cmake/NovelTeaRmlUiBgfx.cmake
         OPTIONS -DNOVELTEA_BUILD_HOST_TOOLS=OFF
             "-DNOVELTEA_CACHE_BGFX_BUILD=${NOVELTEA_CACHE_BGFX_BUILD}"
             "-DNOVELTEA_CACHE_RMLUI_BUILD=${NOVELTEA_CACHE_RMLUI_BUILD}"
@@ -600,45 +489,8 @@ if(NOVELTEA_LOCAL_PACKAGES_ACTIVE AND NOT NOVELTEA_LOCAL_CACHE_PRODUCER AND
 endif()
 if(NOVELTEA_CACHE_RMLUI_BGFX_BUILD)
     noveltea_import_local_package("${NOVELTEA_CACHE_RMLUI_BGFX_BUILD}")
-elseif(NOVELTEA_USE_LOCAL_RMLUI_BGFX)
-    include(FetchContent)
-    if(NOT IS_ABSOLUTE "${NOVELTEA_LOCAL_RMLUI_BGFX_DIR}")
-        get_filename_component(NOVELTEA_LOCAL_RMLUI_BGFX_DIR_ABS
-            "${NOVELTEA_LOCAL_RMLUI_BGFX_DIR}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
-    else()
-        set(NOVELTEA_LOCAL_RMLUI_BGFX_DIR_ABS "${NOVELTEA_LOCAL_RMLUI_BGFX_DIR}")
-    endif()
-    if(NOT EXISTS "${NOVELTEA_LOCAL_RMLUI_BGFX_DIR_ABS}/CMakeLists.txt")
-        message(FATAL_ERROR "NOVELTEA_USE_LOCAL_RMLUI_BGFX=ON but no CMakeLists.txt was found at "
-            "NOVELTEA_LOCAL_RMLUI_BGFX_DIR='${NOVELTEA_LOCAL_RMLUI_BGFX_DIR_ABS}'.")
-    endif()
-    message(STATUS "Using local rmlui-bgfx checkout: ${NOVELTEA_LOCAL_RMLUI_BGFX_DIR_ABS}")
-    set(RMLUI_BGFX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(RMLUI_BGFX_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
-    set(RMLUI_BGFX_INSTALL OFF CACHE BOOL "" FORCE)
-    set(RMLUI_BGFX_ENABLE_RENDER_PERF ${NOVELTEA_ENABLE_RENDER_PERF} CACHE BOOL "" FORCE)
-    noveltea_fetchcontent_declare(
-        rmlui_bgfx
-        SOURCE_DIR "${NOVELTEA_LOCAL_RMLUI_BGFX_DIR_ABS}"
-    )
-    FetchContent_MakeAvailable(rmlui_bgfx)
 else()
-    if(NOT NOVELTEA_LOCAL_CACHE_PRODUCER STREQUAL "rmlui-bgfx")
-        find_package(rmlui_bgfx CONFIG QUIET)
-    endif()
-    if(NOT TARGET rmlui_bgfx::rmlui_bgfx AND NOVELTEA_FETCH_RMLUI_BGFX)
-        include(FetchContent)
-        set(RMLUI_BGFX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-        set(RMLUI_BGFX_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
-        set(RMLUI_BGFX_INSTALL OFF CACHE BOOL "" FORCE)
-        set(RMLUI_BGFX_ENABLE_RENDER_PERF ${NOVELTEA_ENABLE_RENDER_PERF} CACHE BOOL "" FORCE)
-        noveltea_fetchcontent_declare(
-            rmlui_bgfx
-            GIT_REPOSITORY "${NOVELTEA_RMLUI_BGFX_GIT_REPOSITORY}"
-            GIT_TAG ${NOVELTEA_RMLUI_BGFX_GIT_TAG}
-        )
-        FetchContent_MakeAvailable(rmlui_bgfx)
-    endif()
+    noveltea_provide_rmlui_bgfx_dependency()
 endif()
 if(NOT TARGET rmlui_bgfx::rmlui_bgfx)
     message(FATAL_ERROR "rmlui_bgfx::rmlui_bgfx is required for the NovelTea engine. "
@@ -658,6 +510,14 @@ include("${CMAKE_SOURCE_DIR}/cmake/NovelTeaJsoncons.cmake")
 if(COMMAND noveltea_enable_private_thin_archives)
     noveltea_enable_private_thin_archives()
 endif()
+set(_noveltea_ci_unity_groups_default OFF)
+if(DEFINED ENV{CI} OR DEFINED ENV{GITHUB_ACTIONS})
+    set(_noveltea_ci_unity_groups_default ON)
+endif()
+option(NOVELTEA_ENABLE_CI_UNITY_GROUPS
+    "Group split runtime_session and typed_runtime_session TUs via explicit UNITY_BUILD_MODE GROUP (default ON in CI)"
+    ${_noveltea_ci_unity_groups_default})
+
 set(_noveltea_pch_default OFF)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND
    CMAKE_BUILD_TYPE STREQUAL "Debug" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND

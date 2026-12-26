@@ -17,10 +17,13 @@ root so it can resolve the relative debug paths used with automatic ccache. Run
 `pnpm build:debug <binary>` from the root for the same GDB setup.
 
 Local Linux Debug builds use split DWARF, compressed debug sections, LLD, and thin private archives where
-supported. Keep the objects and `.dwo` files with the build for linking and debugging. For faster
-incremental C++ rebuilds on hosts with Clang 22 installed, use the `linux-clang-debug` preset
-(`build/linux-clang-debug/`), which pairs `clang++-22` and `lld` with `NOVELTEA_ENABLE_PCH=ON`
-shared `REUSE_FROM` precompiled headers (default `OFF` on GCC and CI). To switch an
+supported. Non-published Linux Debug CI test builds also probe LLD and private thin archives while
+keeping split DWARF and debug compression local-only (Release, authoring-release, and shared package
+producers always emit self-contained archives). Keep the objects and `.dwo` files with the build for
+linking and debugging. For faster incremental C++ rebuilds on hosts with Clang 22 installed, prefer the
+`linux-clang-debug` preset (`build/linux-clang-debug/`), which pairs `clang++-22` and `lld-22` with
+`NOVELTEA_ENABLE_PCH=ON` shared `REUSE_FROM` precompiled headers (default `OFF` on GCC and CI), and
+keep `linux-debug` (GCC) for parity verification and CI. To switch an
 old Makefiles build to Ninja, remove its generated build files before reconfiguring.
 Ninja link pools limit concurrent links. Use `LINK_POOL_SIZE` to tune the pool in
 `scripts/run-tests.sh`. If a Makefiles build runs short of memory during linking, build one

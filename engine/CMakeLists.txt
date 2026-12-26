@@ -47,6 +47,20 @@ target_link_libraries(noveltea_content
 noveltea_module_sources(NOVELTEA_RUNTIME_FILES noveltea_runtime)
 add_library(noveltea_runtime STATIC ${NOVELTEA_RUNTIME_FILES})
 noveltea_configure_internal_module(noveltea_runtime)
+if(NOVELTEA_ENABLE_CI_UNITY_GROUPS)
+    set_target_properties(noveltea_runtime PROPERTIES
+        UNITY_BUILD ON
+        UNITY_BUILD_MODE GROUP
+    )
+    set_source_files_properties(
+        "${CMAKE_SOURCE_DIR}/engine/src/runtime/runtime_session.cpp"
+        "${CMAKE_SOURCE_DIR}/engine/src/runtime/runtime_session_commands.cpp"
+        "${CMAKE_SOURCE_DIR}/engine/src/runtime/runtime_session_input.cpp"
+        "${CMAKE_SOURCE_DIR}/engine/src/runtime/runtime_session_profile.cpp"
+        "${CMAKE_SOURCE_DIR}/engine/src/runtime/runtime_session_publication.cpp"
+        PROPERTIES UNITY_GROUP "runtime_session"
+    )
+endif()
 if(MSVC)
     # RuntimeSession exceeds the standard COFF section limit.
     target_compile_options(noveltea_runtime PRIVATE /bigobj)
@@ -596,7 +610,12 @@ if(NOVELTEA_ENABLE_PCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     target_precompile_headers(noveltea_pch_runtime PRIVATE
         ${_noveltea_pch_std_headers}
     )
-    foreach(_target IN ITEMS noveltea_content noveltea_runtime noveltea_presentation)
+    foreach(_target IN ITEMS
+            noveltea_domain
+            noveltea_content
+            noveltea_runtime
+            noveltea_presentation
+            noveltea_script_lua)
         target_precompile_headers(${_target} REUSE_FROM noveltea_pch_runtime)
     endforeach()
 

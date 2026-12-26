@@ -6,6 +6,43 @@ set(NOVELTEA_TEST_PATHS_SOURCE_DIR "${CMAKE_SOURCE_DIR}")
 set(NOVELTEA_TEST_PATHS_RUNTIME_ASSET_ROOT "${NOVELTEA_RUNTIME_ASSET_ROOT}")
 set(NOVELTEA_TEST_PATHS_DOC_EXAMPLES "${CMAKE_CURRENT_BINARY_DIR}/doc-examples")
 set(NOVELTEA_TEST_PATHS_VRM_FIXTURE_DIR "${CMAKE_CURRENT_BINARY_DIR}/vrm-fixtures")
+set(NOVELTEA_TEST_PATHS_EDITOR_ASSET_ROOT "${CMAKE_CURRENT_BINARY_DIR}/editor-viewport-test-assets")
+set(NOVELTEA_RMLUI_READBACK_PPM "${CMAKE_BINARY_DIR}/rmlui-readback-gallery.ppm")
+set(NOVELTEA_RMLUI_RESIZE_READBACK_PPM "${CMAKE_BINARY_DIR}/rmlui-readback-gallery-after-resize.ppm")
+set(NOVELTEA_RMLUI_FEATURE_FIXTURES_PPM "${CMAKE_BINARY_DIR}/rmlui-feature-fixtures.ppm")
+set(NOVELTEA_PRESENTATION_READBACK_PPM "${CMAKE_BINARY_DIR}/presentation-readback.ppm")
+set(NOVELTEA_PRESENTATION_NO_DEBUG_READBACK_PPM
+    "${CMAKE_BINARY_DIR}/presentation-readback-no-debug.ppm")
+set(NOVELTEA_PRESENTATION_UNBARRED_READBACK_PPM
+    "${CMAKE_BINARY_DIR}/presentation-readback-unbarred.ppm")
+set(NOVELTEA_PRESENTATION_FIT_READBACK_PPM
+    "${CMAKE_BINARY_DIR}/presentation-readback-fit.ppm")
+set(NOVELTEA_PRESENTATION_FILL_READBACK_PPM
+    "${CMAKE_BINARY_DIR}/presentation-readback-fill.ppm")
+set(NOVELTEA_PRESENTATION_EXACT_READBACK_PPM
+    "${CMAKE_BINARY_DIR}/presentation-readback-exact.ppm")
+set(NOVELTEA_WORLD_PRESENTATION_READBACK_PPM
+    "${CMAKE_BINARY_DIR}/world-presentation-readback.ppm")
+set(NOVELTEA_LAYOUT_SCALE_READBACK_PPM
+    "${CMAKE_BINARY_DIR}/layout-scale-readback.ppm")
+set(NOVELTEA_WORLD_TRANSITION_CUT_PPM
+    "${CMAKE_BINARY_DIR}/world-transition-cut.ppm")
+set(NOVELTEA_WORLD_TRANSITION_FADE_SOURCE_PPM
+    "${CMAKE_BINARY_DIR}/world-transition-fade-source.ppm")
+set(NOVELTEA_WORLD_TRANSITION_FADE_MIDPOINT_PPM
+    "${CMAKE_BINARY_DIR}/world-transition-fade-midpoint.ppm")
+set(NOVELTEA_WORLD_TRANSITION_FADE_TARGET_PPM
+    "${CMAKE_BINARY_DIR}/world-transition-fade-target.ppm")
+set(NOVELTEA_WORLD_TRANSITION_DISSOLVE_PPM
+    "${CMAKE_BINARY_DIR}/world-transition-dissolve.ppm")
+set(NOVELTEA_POSTPROCESS_BASELINE_PPM
+    "${CMAKE_BINARY_DIR}/postprocess-baseline.ppm")
+set(NOVELTEA_POSTPROCESS_WORLD_PPM
+    "${CMAKE_BINARY_DIR}/postprocess-world.ppm")
+set(NOVELTEA_POSTPROCESS_FULL_GAME_PPM
+    "${CMAKE_BINARY_DIR}/postprocess-full-game.ppm")
+set(NOVELTEA_TEXTURE_SAMPLING_PPM
+    "${CMAKE_BINARY_DIR}/texture-sampling.ppm")
 if(TARGET noveltea-engine-worker)
     set(NOVELTEA_TEST_PATHS_ENGINE_WORKER "$<TARGET_FILE:noveltea-engine-worker>")
 else()
@@ -371,6 +408,35 @@ target_link_libraries(noveltea_script_lua_tests PRIVATE
     noveltea_test_build_paths
     Catch2::Catch2WithMain
 )
+if(NOVELTEA_ENABLE_CI_UNITY_GROUPS)
+    set_target_properties(noveltea_script_lua_tests PROPERTIES
+        UNITY_BUILD ON
+        UNITY_BUILD_MODE GROUP
+    )
+    # Split into 2 line-balanced groups (7 + 8, ~6.9k lines each) so GCC 12
+    # peak RSS stays comfortably below 3.5 GiB (a single 15-file group peaks at ~3.56 GiB).
+    set_source_files_properties(
+        script/typed_runtime_session_audio_tests.cpp
+        script/typed_runtime_session_fixture.cpp
+        script/typed_runtime_session_flow_tests.cpp
+        script/typed_runtime_session_lighting_stage_params_tests.cpp
+        script/typed_runtime_session_rollback_lifecycle_tests.cpp
+        script/typed_runtime_session_script_api_tests.cpp
+        script/typed_runtime_session_stage_controller_tests.cpp
+        PROPERTIES UNITY_GROUP "typed_runtime_session_tests_a"
+    )
+    set_source_files_properties(
+        script/typed_runtime_session_cinematic_control_save_tests.cpp
+        script/typed_runtime_session_cinematic_playback_tests.cpp
+        script/typed_runtime_session_command_builder_tests.cpp
+        script/typed_runtime_session_dialogue_choice_tests.cpp
+        script/typed_runtime_session_layout_profile_tests.cpp
+        script/typed_runtime_session_locale_tests.cpp
+        script/typed_runtime_session_model_tests.cpp
+        script/typed_runtime_session_room_interaction_tests.cpp
+        PROPERTIES UNITY_GROUP "typed_runtime_session_tests_b"
+    )
+endif()
 catch_discover_tests(noveltea_script_lua_tests)
 
 # --- Host characterization and Engine-boundary integration tests ---
@@ -862,7 +928,7 @@ catch_discover_tests(noveltea_render_backend_tests)
 if(NOVELTEA_ENABLE_EDITOR_VIEWPORT AND NOT EMSCRIPTEN)
     add_executable(noveltea_editor_viewport_readback_verifier
         render/editor_viewport_readback_verifier.cpp)
-    set(_editor_test_assets "${CMAKE_CURRENT_BINARY_DIR}/editor-viewport-test-assets")
+    set(_editor_test_assets "${NOVELTEA_TEST_PATHS_EDITOR_ASSET_ROOT}")
     add_custom_target(noveltea_editor_viewport_test_assets
         COMMAND "${CMAKE_COMMAND}" -E copy_directory
             "${NOVELTEA_EDITOR_SHADER_ASSET_ROOT}" "${_editor_test_assets}/editor-viewport"
@@ -871,8 +937,6 @@ if(NOVELTEA_ENABLE_EDITOR_VIEWPORT AND NOT EMSCRIPTEN)
     add_dependencies(noveltea_editor_viewport_readback_verifier noveltea_editor_viewport_test_assets)
     target_include_directories(noveltea_editor_viewport_readback_verifier PRIVATE
         "${CMAKE_SOURCE_DIR}/engine/src")
-    target_compile_definitions(noveltea_editor_viewport_readback_verifier PRIVATE
-        NOVELTEA_TEST_EDITOR_ASSET_ROOT="${_editor_test_assets}")
     target_link_libraries(noveltea_editor_viewport_readback_verifier PRIVATE
         noveltea_engine bgfx::bgfx noveltea_test_build_paths Catch2::Catch2WithMain)
     noveltea_attach_generated_shaders(noveltea_editor_viewport_readback_verifier)
@@ -964,115 +1028,47 @@ catch_discover_tests(noveltea_sdl_cursor_smoke_tests)
 # --- RmlUi readback capture/verify (requires sandbox target) ---
 
 if(TARGET noveltea-sandbox)
-    set(NOVELTEA_RMLUI_READBACK_PPM "${CMAKE_BINARY_DIR}/rmlui-readback-gallery.ppm")
-    set(NOVELTEA_RMLUI_RESIZE_READBACK_PPM "${CMAKE_BINARY_DIR}/rmlui-readback-gallery-after-resize.ppm")
-    set(NOVELTEA_RMLUI_FEATURE_FIXTURES_PPM "${CMAKE_BINARY_DIR}/rmlui-feature-fixtures.ppm")
-    set(NOVELTEA_PRESENTATION_READBACK_PPM "${CMAKE_BINARY_DIR}/presentation-readback.ppm")
-    set(NOVELTEA_PRESENTATION_NO_DEBUG_READBACK_PPM
-        "${CMAKE_BINARY_DIR}/presentation-readback-no-debug.ppm")
-    set(NOVELTEA_PRESENTATION_UNBARRED_READBACK_PPM
-        "${CMAKE_BINARY_DIR}/presentation-readback-unbarred.ppm")
-    set(NOVELTEA_PRESENTATION_FIT_READBACK_PPM
-        "${CMAKE_BINARY_DIR}/presentation-readback-fit.ppm")
-    set(NOVELTEA_PRESENTATION_FILL_READBACK_PPM
-        "${CMAKE_BINARY_DIR}/presentation-readback-fill.ppm")
-    set(NOVELTEA_PRESENTATION_EXACT_READBACK_PPM
-        "${CMAKE_BINARY_DIR}/presentation-readback-exact.ppm")
-    set(NOVELTEA_WORLD_PRESENTATION_READBACK_PPM
-        "${CMAKE_BINARY_DIR}/world-presentation-readback.ppm")
-    set(NOVELTEA_LAYOUT_SCALE_READBACK_PPM
-        "${CMAKE_BINARY_DIR}/layout-scale-readback.ppm")
-    set(NOVELTEA_WORLD_TRANSITION_CUT_PPM
-        "${CMAKE_BINARY_DIR}/world-transition-cut.ppm")
-    set(NOVELTEA_WORLD_TRANSITION_FADE_SOURCE_PPM
-        "${CMAKE_BINARY_DIR}/world-transition-fade-source.ppm")
-    set(NOVELTEA_WORLD_TRANSITION_FADE_MIDPOINT_PPM
-        "${CMAKE_BINARY_DIR}/world-transition-fade-midpoint.ppm")
-    set(NOVELTEA_WORLD_TRANSITION_FADE_TARGET_PPM
-        "${CMAKE_BINARY_DIR}/world-transition-fade-target.ppm")
-    set(NOVELTEA_WORLD_TRANSITION_DISSOLVE_PPM
-        "${CMAKE_BINARY_DIR}/world-transition-dissolve.ppm")
-    set(NOVELTEA_POSTPROCESS_BASELINE_PPM
-        "${CMAKE_BINARY_DIR}/postprocess-baseline.ppm")
-    set(NOVELTEA_POSTPROCESS_WORLD_PPM
-        "${CMAKE_BINARY_DIR}/postprocess-world.ppm")
-    set(NOVELTEA_POSTPROCESS_FULL_GAME_PPM
-        "${CMAKE_BINARY_DIR}/postprocess-full-game.ppm")
-    set(NOVELTEA_TEXTURE_SAMPLING_PPM
-        "${CMAKE_BINARY_DIR}/texture-sampling.ppm")
     set(NOVELTEA_RMLUI_COMPAT_MARKER "${CMAKE_BINARY_DIR}/rmlui-base-direct-compat.enabled")
     add_executable(noveltea_rmlui_readback_verifier
         ui/rmlui_readback_verifier.cpp
     )
-    target_compile_definitions(noveltea_rmlui_readback_verifier PRIVATE
-        NOVELTEA_RMLUI_READBACK_PPM="${NOVELTEA_RMLUI_READBACK_PPM}"
-    )
-    target_link_libraries(noveltea_rmlui_readback_verifier PRIVATE Catch2::Catch2WithMain)
+    target_link_libraries(noveltea_rmlui_readback_verifier PRIVATE
+        noveltea_test_build_paths Catch2::Catch2WithMain)
     add_executable(noveltea_rmlui_feature_fixtures_verifier
         ui/rmlui_feature_fixtures_verifier.cpp
     )
-    target_compile_definitions(noveltea_rmlui_feature_fixtures_verifier PRIVATE
-        NOVELTEA_RMLUI_FEATURE_FIXTURES_PPM="${NOVELTEA_RMLUI_FEATURE_FIXTURES_PPM}"
-    )
-    target_link_libraries(noveltea_rmlui_feature_fixtures_verifier PRIVATE Catch2::Catch2WithMain)
+    target_link_libraries(noveltea_rmlui_feature_fixtures_verifier PRIVATE
+        noveltea_test_build_paths Catch2::Catch2WithMain)
     add_executable(noveltea_presentation_readback_verifier
         ui/presentation_readback_verifier.cpp
     )
-    target_compile_definitions(noveltea_presentation_readback_verifier PRIVATE
-        NOVELTEA_PRESENTATION_READBACK_PPM="${NOVELTEA_PRESENTATION_READBACK_PPM}"
-        NOVELTEA_PRESENTATION_NO_DEBUG_READBACK_PPM="${NOVELTEA_PRESENTATION_NO_DEBUG_READBACK_PPM}"
-        NOVELTEA_PRESENTATION_UNBARRED_READBACK_PPM="${NOVELTEA_PRESENTATION_UNBARRED_READBACK_PPM}"
-        NOVELTEA_PRESENTATION_FIT_READBACK_PPM="${NOVELTEA_PRESENTATION_FIT_READBACK_PPM}"
-        NOVELTEA_PRESENTATION_FILL_READBACK_PPM="${NOVELTEA_PRESENTATION_FILL_READBACK_PPM}"
-        NOVELTEA_PRESENTATION_EXACT_READBACK_PPM="${NOVELTEA_PRESENTATION_EXACT_READBACK_PPM}"
-    )
-    target_link_libraries(noveltea_presentation_readback_verifier PRIVATE Catch2::Catch2WithMain)
+    target_link_libraries(noveltea_presentation_readback_verifier PRIVATE
+        noveltea_test_build_paths Catch2::Catch2WithMain)
     add_executable(noveltea_world_presentation_readback_verifier
         ui/world_presentation_readback_verifier.cpp
     )
-    target_compile_definitions(noveltea_world_presentation_readback_verifier PRIVATE
-        NOVELTEA_WORLD_PRESENTATION_READBACK_PPM="${NOVELTEA_WORLD_PRESENTATION_READBACK_PPM}"
-    )
     target_link_libraries(noveltea_world_presentation_readback_verifier PRIVATE
-        Catch2::Catch2WithMain)
+        noveltea_test_build_paths Catch2::Catch2WithMain)
     add_executable(noveltea_layout_scale_readback_verifier
         ui/layout_scale_readback_verifier.cpp
     )
-    target_compile_definitions(noveltea_layout_scale_readback_verifier PRIVATE
-        NOVELTEA_LAYOUT_SCALE_READBACK_PPM="${NOVELTEA_LAYOUT_SCALE_READBACK_PPM}"
-    )
     target_link_libraries(noveltea_layout_scale_readback_verifier PRIVATE
-        Catch2::Catch2WithMain)
+        noveltea_test_build_paths Catch2::Catch2WithMain)
     add_executable(noveltea_world_transition_readback_verifier
         ui/world_transition_readback_verifier.cpp
     )
-    target_compile_definitions(noveltea_world_transition_readback_verifier PRIVATE
-        NOVELTEA_WORLD_TRANSITION_CUT_PPM="${NOVELTEA_WORLD_TRANSITION_CUT_PPM}"
-        NOVELTEA_WORLD_TRANSITION_FADE_SOURCE_PPM="${NOVELTEA_WORLD_TRANSITION_FADE_SOURCE_PPM}"
-        NOVELTEA_WORLD_TRANSITION_FADE_MIDPOINT_PPM="${NOVELTEA_WORLD_TRANSITION_FADE_MIDPOINT_PPM}"
-        NOVELTEA_WORLD_TRANSITION_FADE_TARGET_PPM="${NOVELTEA_WORLD_TRANSITION_FADE_TARGET_PPM}"
-        NOVELTEA_WORLD_TRANSITION_DISSOLVE_PPM="${NOVELTEA_WORLD_TRANSITION_DISSOLVE_PPM}"
-    )
     target_link_libraries(noveltea_world_transition_readback_verifier PRIVATE
-        Catch2::Catch2WithMain)
+        noveltea_test_build_paths Catch2::Catch2WithMain)
     add_executable(noveltea_postprocess_scope_readback_verifier
         ui/postprocess_scope_readback_verifier.cpp
     )
-    target_compile_definitions(noveltea_postprocess_scope_readback_verifier PRIVATE
-        NOVELTEA_POSTPROCESS_BASELINE_PPM="${NOVELTEA_POSTPROCESS_BASELINE_PPM}"
-        NOVELTEA_POSTPROCESS_WORLD_PPM="${NOVELTEA_POSTPROCESS_WORLD_PPM}"
-        NOVELTEA_POSTPROCESS_FULL_GAME_PPM="${NOVELTEA_POSTPROCESS_FULL_GAME_PPM}"
-    )
     target_link_libraries(noveltea_postprocess_scope_readback_verifier PRIVATE
-        Catch2::Catch2WithMain)
+        noveltea_test_build_paths Catch2::Catch2WithMain)
     add_executable(noveltea_texture_sampling_readback_verifier
         ui/texture_sampling_readback_verifier.cpp
     )
-    target_compile_definitions(noveltea_texture_sampling_readback_verifier PRIVATE
-        NOVELTEA_TEXTURE_SAMPLING_PPM="${NOVELTEA_TEXTURE_SAMPLING_PPM}"
-    )
     target_link_libraries(noveltea_texture_sampling_readback_verifier PRIVATE
-        Catch2::Catch2WithMain)
+        noveltea_test_build_paths Catch2::Catch2WithMain)
     add_test(
         NAME noveltea_rmlui_readback_capture
         COMMAND /bin/sh -c
@@ -1445,10 +1441,17 @@ if(NOVELTEA_ENABLE_PCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         <jsoncons/json.hpp>
     )
     foreach(_target IN ITEMS
+            noveltea_domain_tests
             noveltea_content_tests
             noveltea_runtime_tests
             noveltea_presentation_tests
+            noveltea_script_lua_tests
             noveltea_host_tests
+            noveltea_fixture_c_scrub_tests
+            noveltea_daemon_tests
+            noveltea_tooling_tests
+            noveltea_text_tests
+            noveltea_tween_tests
             noveltea_ui_tests)
         if(TARGET ${_target})
             target_precompile_headers(${_target} REUSE_FROM noveltea_pch_tests)

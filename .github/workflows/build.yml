@@ -346,7 +346,7 @@ jobs:
           autotools: "true"
           graphics: "true"
           xvfb: "true"
-          extra-packages: libgl1-mesa-dri zstd
+          extra-packages: libgl1-mesa-dri zstd lld
 
       - name: Set up vcpkg
         uses: ./.github/actions/setup-linux-vcpkg

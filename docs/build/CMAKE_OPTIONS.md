@@ -105,9 +105,10 @@ these restrictions; CI continues to manage its own launchers.
 
 | Variable | Default | Description |
 |---|---|---|
-| `NOVELTEA_LOCAL_BUILD_OPTIMIZATIONS` | `ON` (eligible local builds) | Probe split DWARF, zstd (or zlib) debug compression, and LLD; retain full Debug information. |
-| `NOVELTEA_LOCAL_THIN_ARCHIVES` | `ON` (eligible local builds) | Use thin archives with a supported GNU/LLVM archiver for private build targets. Do not distribute these archives independently of their objects. |
+| `NOVELTEA_LOCAL_BUILD_OPTIMIZATIONS` | `ON` (eligible local builds) | Probe split DWARF, zstd (or zlib) debug compression, and LLD for local native Linux Debug builds; retain full Debug information. Non-published Linux Debug CI builds also probe LLD while keeping split DWARF and debug compression local-only. |
+| `NOVELTEA_LOCAL_THIN_ARCHIVES` | `ON` (eligible private Linux Debug builds, local and CI) | Use thin archives with a supported GNU/LLVM archiver for private Linux Debug targets. Never enabled for Release, authoring-release, or `NOVELTEA_LOCAL_CACHE_PRODUCER` builds. Do not distribute these archives independently of their objects. |
 | `NOVELTEA_ENABLE_PCH` | `ON` (local Linux Clang Debug), `OFF` otherwise | Share Clang `REUSE_FROM` precompiled headers across matching runtime, engine, and test targets. Defaults `OFF` for GCC and CI. |
+| `NOVELTEA_ENABLE_CI_UNITY_GROUPS` | `ON` in CI (`CI` or `GITHUB_ACTIONS`), `OFF` locally | Group the split `runtime_session` and `typed_runtime_session` translation units via explicit `UNITY_BUILD_MODE GROUP` to avoid cold-build CPU inflation in CI while keeping fast single-file local rebuilds. |
 | `NOVELTEA_LOCAL_CCACHE` | `ON` (local builds) | Use installed ccache for GNU/Clang-style C and C++ compilers, including Release, sanitizer, coverage, Web, Android and standalone host authoring, unless the caller supplies a launcher. |
 | `NOVELTEA_LOCAL_SOURCE_CACHE` | `ON` (supported local Linux hosts) | Reuse verified pinned source downloads across build types and worktrees independently of compiled packages. Requires Node.js and flock; bypassed in CI and disconnected FetchContent modes. |
 | `NOVELTEA_LOCAL_DEPENDENCY_CACHE` | `ON` (fresh eligible local builds) | Immutable compiled dependency packages; requires Node.js and flock. Existing private builds retain their previous provider until reconfigured with a fresh cache. |

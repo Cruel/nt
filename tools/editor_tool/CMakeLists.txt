@@ -164,10 +164,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     noveltea_apply_policy_warnings(noveltea-windowless-capture-certify)
 endif()
 
-add_executable(noveltea-tooling-bridge tooling_bridge.cpp)
+add_executable(noveltea-tooling-bridge
+    tooling_bridge.cpp
+    tooling_bridge_paths.cpp
+)
 target_link_libraries(noveltea-tooling-bridge PRIVATE noveltea_tooling_native noveltea_jsoncons)
-target_compile_definitions(noveltea-tooling-bridge PRIVATE
-    NOVELTEA_TOOLING_SYSTEM_ASSET_ROOT="${NOVELTEA_RUNTIME_ASSET_ROOT}/system")
+set_source_files_properties(tooling_bridge_paths.cpp PROPERTIES
+    COMPILE_DEFINITIONS "NOVELTEA_TOOLING_SYSTEM_ASSET_ROOT=\"${NOVELTEA_RUNTIME_ASSET_ROOT}/system\"")
 noveltea_apply_policy_warnings(noveltea-tooling-bridge)
 # The standalone release executable is direct C++; editor tooling remains a
 # separate native library for Electron and tests.
