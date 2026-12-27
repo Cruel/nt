@@ -1414,9 +1414,10 @@ TEST_CASE("desired audio Spatial Bindings survive Save round trips in their curr
                                  .visible = true,
                                  .presentation_complete = true}));
     const std::array<std::pair<std::string, compiled::AudioSpatialBinding>, 2> bindings{
-        {{"actor-loop", compiled::SceneActorAudioSpatialBinding{id<ActorSlotId>("hero-slot")}},
+        {{"actor-loop", {compiled::SceneActorAudioSpatialBinding{id<ActorSlotId>("hero-slot")}}},
          {"anchor-loop",
-          compiled::RoomAnchorAudioSpatialBinding{id<RoomId>("start"), id<RoomAnchorId>("door")}}}};
+          {compiled::RoomAnchorAudioSpatialBinding{id<RoomId>("start"),
+                                                   id<RoomAnchorId>("door")}}}}};
     for (const auto& [name, binding] : bindings)
         REQUIRE(state.upsert_desired_audio(
             project, DesiredAudioInstance{.instance = id<DesiredAudioInstanceId>(name.c_str()),
@@ -1448,6 +1449,7 @@ TEST_CASE("desired audio Spatial Bindings survive Save round trips in their curr
     }
     SECTION("obsolete spelling alongside the current field") { record["panSource"] = nullptr; }
     SECTION("unsupported selector") { record["spatialBinding"]["kind"] = "stage-node"; }
+    SECTION("sampling on a loop") { record["spatialBinding"]["sampling"] = "track"; }
     CHECK_FALSE(decode_save_state_wire(malformed, "invalid-spatial-binding-save.json"));
 }
 

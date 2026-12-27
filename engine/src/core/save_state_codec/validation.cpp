@@ -1605,7 +1605,7 @@ bool valid_desired_audio_record(const CompiledProject& project, const SaveState&
                                                        });
                 }
             },
-            *audio.spatial_binding);
+            audio.spatial_binding->target);
     return valid_saved_owner(project, save, audio.owner) &&
            (audio.purpose == compiled::AudioPurpose::Music ||
             audio.purpose == compiled::AudioPurpose::Ambience) &&
@@ -1613,6 +1613,7 @@ bool valid_desired_audio_record(const CompiledProject& project, const SaveState&
            asset->kind == compiled::AssetKind::Audio && std::isfinite(audio.gain) &&
            audio.gain >= 0.0 && audio.gain <= 1.0 && std::isfinite(audio.pan) &&
            audio.pan >= -1.0 && audio.pan <= 1.0 && spatial_binding_valid &&
+           (!audio.spatial_binding || !audio.spatial_binding->sampling) &&
            audio.fade_in.count() >= 0 && audio.fade_out.count() >= 0 &&
            compiled::valid_audio_loop_override(audio.loop_range);
 }

@@ -14,9 +14,9 @@ handle or a file path.
   missing lease blocks or fails the publication. It never loads the file synchronously.
 - Purpose, owner, pause policy, completion and skip behavior are independent settings.
 - A Scene audio cue may carry an **Audio Spatial Binding** (`spatialBinding`): a `scene-actor` slot or a
-  `room-anchor`. `SessionState::resolve_audio_pan` turns its position relative to Camera View into stereo
-  pan. Desired loops save the binding, not the resolved pan. The `sc2:` projection still hashes the field
-  under its former name, so identities did not change; no reader accepts that name.
+  `room-anchor`, with an optional `sampling`. See [Stereo position](#stereo-position). Desired loops save
+  the binding, not the mix. The `sc2:` projection still hashes the field under its former name, so
+  identities did not change; no reader accepts that name.
 
 ## Two kinds of audio
 
@@ -34,9 +34,31 @@ Ending an owner stops its transient sounds and removes its loops and filters.
 
 `evaluate_acoustics()` (`engine/include/noveltea/core/acoustic_evaluator.hpp`) turns source and listener
 poses into one pair of left and right gains. Distance, cone, cutoff, Stage audibility and transition weight
-are already included. Playback and the Inspector must share it and must not recompute any part. It has no
-authored caller yet. [ADR 0025](../adr/0025-stage-local-spatial-audio.md) has the reasons and the
-planned use.
+are already included. Playback and the Inspector must share it and must not recompute any part. Bound cues
+use its `Pan` mode. [ADR 0025](../adr/0025-stage-local-spatial-audio.md) has the reasons.
+
+**Listener.** Each mounted Stage has one, whatever its number of outputs. It is the Camera of the first
+visible viewport output in authored order; Render Surface feeds never listen. A Stage's `audioListener` names
+one of its own Nodes instead, which borrows that Camera's lens, or the Stage default. A Stage with no
+listener is silent, but its sounds keep playing. An unavailable `audioListener` also warns once per mount
+(`runtime_audio.listener_unavailable`) and never falls back to a Camera.
+
+**Source.** An actor sounds from its placement and an Anchor from the center of its transformed bounds.
+Visibility, opacity and culling do not matter. Only Anchors of the current Room are available.
+
+**Sampling.** `snapshot` keeps the source where it was when the cue was admitted; `track` follows it. Without
+`sampling`, Voice tracks and other one-shots take a snapshot. Desired loops always track and reject
+`snapshot`. A snapshot is a point in Stage space, so Camera motion and parallax still change its mix.
+
+- `core/stage_acoustics.hpp` elects listeners and resolves targets. `RuntimeAudioAdapter` owns the voices.
+- A cue takes its pose from the revision that admits it, including commands of the same frame, even when the
+  audio is ready later. `admit_acoustics()` does this without advancing a Controller or Reactive Driver.
+- `present_acoustics()` then updates every voice from the final poses of each drawn frame, after
+  Controllers and Reactive Drivers. Nothing in this path reaches picking, saves or replay.
+- A missing target of a causal cue is an error before any wait starts. A disposable cue is dropped with a
+  warning. Both use `runtime.audio_spatial_binding_unavailable`.
+- A one-shot that loses its source keeps the last pose. One that loses its mount keeps the last mix until it
+  ends. Neither moves to a replacement occurrence. A desired loop does, and is silent in between.
 
 Each voice runs in this order: decoded stereo, Voice meter, optional mono fold, pitch, stereo gains,
 instance filters, bus filters and ducking, player volume.

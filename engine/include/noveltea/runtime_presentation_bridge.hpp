@@ -215,6 +215,7 @@ private:
     StagePlayback m_stage_playback;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile(const core::RuntimePresentationSnapshot& snapshot) override;
+    void admit_acoustics(const core::RuntimePresentationSnapshot& snapshot);
     [[nodiscard]] core::Result<void, core::Diagnostics> commit_pending_mandatory_snapshot();
     [[nodiscard]] bool
     include_undelivered_cinematic_media(core::PresentationSnapshotRevision revision);

@@ -20,7 +20,13 @@ export const audioLoopOverrideSchema = z.union([
 ]);
 
 export function validateAudioCueTiming(
-  value: { action: string; lifetime: string; startMs?: number; loopRange?: unknown },
+  value: {
+    action: string;
+    lifetime: string;
+    startMs?: number;
+    loopRange?: unknown;
+    spatialBinding?: { sampling?: string } | null;
+  },
   context: z.RefinementCtx,
 ) {
   if (value.loopRange !== undefined && value.lifetime !== 'desired-loop')
@@ -28,6 +34,12 @@ export function validateAudioCueTiming(
       code: 'custom',
       path: ['loopRange'],
       message: 'Only desired looping audio accepts loopRange.',
+    });
+  if (value.lifetime === 'desired-loop' && value.spatialBinding?.sampling === 'snapshot')
+    context.addIssue({
+      code: 'custom',
+      path: ['spatialBinding', 'sampling'],
+      message: 'Desired looping audio can only track its Spatial Binding.',
     });
   if (value.startMs !== undefined && value.action !== 'play' && value.action !== 'fade-in')
     context.addIssue({
@@ -58,9 +70,26 @@ export type AudioCausality = (typeof audioCausalityValues)[number];
 export const audioSkipBehaviorValues = ['stop', 'suppress', 'play'] as const;
 export type AudioSkipBehavior = (typeof audioSkipBehaviorValues)[number];
 
+export const audioSpatialSamplingValues = ['snapshot', 'track'] as const;
+export type AudioSpatialSampling = (typeof audioSpatialSamplingValues)[number];
+const audioSpatialSamplingSchema = z
+  .enum(audioSpatialSamplingValues)
+  .optional()
+  .describe(
+    'snapshot keeps the point where the cue fired. track follows the target. Voice and desired loops default to track, other cues to snapshot. Desired loops only track.',
+  );
 export const audioSpatialBindingSchema = z.discriminatedUnion('kind', [
-  strict({ kind: z.literal('scene-actor'), slotId: entityIdSchema }),
-  strict({ kind: z.literal('room-anchor'), room: roomRefSchema, anchorId: entityIdSchema }),
+  strict({
+    kind: z.literal('scene-actor'),
+    slotId: entityIdSchema,
+    sampling: audioSpatialSamplingSchema,
+  }),
+  strict({
+    kind: z.literal('room-anchor'),
+    room: roomRefSchema,
+    anchorId: entityIdSchema,
+    sampling: audioSpatialSamplingSchema,
+  }),
 ]);
 export type AudioSpatialBinding = z.infer<typeof audioSpatialBindingSchema>;
 

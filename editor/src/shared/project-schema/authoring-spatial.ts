@@ -1216,6 +1216,7 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
     'spatial.activity-scope',
     schema.superRefine((raw, ctx) => {
       type Node = {
+        id?: string;
         controller?: { activityContract?: unknown };
         compositing?: { emission?: unknown };
         light?: unknown;
@@ -1235,6 +1236,7 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
         space?: string;
         toneMapping?: unknown;
         springWind?: unknown;
+        audioListener?: { compositionInstances: string[][]; terminal: string[] };
         outputs?: readonly { colorPipeline?: unknown; bloom?: unknown }[];
         nodes: Node[];
       };
@@ -1267,6 +1269,23 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
           path: ['springWind'],
           message: 'Spring wind requires World3D.',
         });
+      if (value.audioListener) {
+        const { compositionInstances, terminal } = value.audioListener;
+        let siblings: Node[] | undefined = value.nodes;
+        const owned =
+          compositionInstances.length === 0 &&
+          terminal.every((segment) => {
+            const next: Node | undefined = siblings?.find((node) => node.id === segment);
+            siblings = next?.children;
+            return next !== undefined;
+          });
+        if (!owned)
+          ctx.addIssue({
+            code: 'custom',
+            path: ['audioListener'],
+            message: 'The Audio Listener must be a Node owned by this Stage.',
+          });
+      }
       let seen = false;
       const visit = (nodes: Node[], path: (string | number)[]) => {
         nodes.forEach((node, index) => {
@@ -1393,6 +1412,11 @@ const stageDataFields = z
         'Defaults to none on Canvas2D and ACES on World3D. SDR-only Canvas2D accepts only none; Canvas2D with an HDR output accepts none, aces, or reinhard.',
       ),
     springWind: vec3.optional(),
+    audioListener: nodeAddress
+      .optional()
+      .describe(
+        'Node of this Stage that hears it. Omit to listen from the first visible viewport Camera. Without either, the Stage is silent.',
+      ),
     continuity: z.enum(['room-local', 'continuous']).optional(),
     cast: z
       .array(

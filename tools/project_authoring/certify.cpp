@@ -123,6 +123,17 @@ int main(int argc, char** argv)
         const auto canvas_wind = noveltea::authoring::validate_spatial_source(
             "stages",
             R"({"id":"world","label":"World","data":{"space":"canvas-2d","springWind":[0,0,0],"nodes":[]}})");
+        const auto listener_node = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"canvas-2d","audioListener":{"compositionInstances":[],"terminal":["ear"]},"nodes":[{"id":"ear"}]}})");
+        const auto listener_missing = noveltea::authoring::validate_spatial_source(
+            "stages",
+            R"({"id":"world","label":"World","data":{"space":"canvas-2d","audioListener":{"compositionInstances":[],"terminal":["gone"]},"nodes":[{"id":"ear"}]}})");
+        if (!listener_node.accepted || listener_missing.accepted) {
+            std::cerr << noveltea::authoring::validation_result_json(listener_node) << '\n'
+                      << noveltea::authoring::validation_result_json(listener_missing) << '\n';
+            return 1;
+        }
         const auto inline_wind = noveltea::authoring::validate_room_source(
             R"({"id":"hall","label":"Hall","data":{"displayName":"Hall","stages":[{"inline":{"space":"world-3d","springWind":[1,0,-2],"nodes":[]}}]}})");
         if (!stage_wind.accepted || canvas_wind.accepted || !inline_wind.accepted) {

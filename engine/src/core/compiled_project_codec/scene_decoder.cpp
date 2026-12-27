@@ -1612,7 +1612,7 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         if (spatial_binding_value && !spatial_binding_value->is_null()) {
             const auto binding_pointer = pointer_child(pointer, "spatialBinding");
             if (decoder.object(*spatial_binding_value, binding_pointer,
-                               {"anchorId", "kind", "room", "slotId"})) {
+                               {"anchorId", "kind", "room", "sampling", "slotId"})) {
                 const auto* source_kind_value =
                     decoder.member(*spatial_binding_value, "kind", binding_pointer);
                 auto source_kind =
@@ -1620,7 +1620,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                         ? decoder.string(*source_kind_value, pointer_child(binding_pointer, "kind"))
                         : std::nullopt;
                 if (source_kind && *source_kind == "scene-actor") {
-                    decoder.object(*spatial_binding_value, binding_pointer, {"kind", "slotId"});
+                    decoder.object(*spatial_binding_value, binding_pointer,
+                                   {"kind", "sampling", "slotId"});
                     const auto* slot_value =
                         decoder.member(*spatial_binding_value, "slotId", binding_pointer);
                     auto slot = slot_value
@@ -1628,10 +1629,11 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                                           *slot_value, pointer_child(binding_pointer, "slotId"))
                                     : std::nullopt;
                     if (slot)
-                        spatial_binding = SceneActorAudioSpatialBinding{std::move(*slot)};
+                        spatial_binding =
+                            AudioSpatialBinding{SceneActorAudioSpatialBinding{std::move(*slot)}};
                 } else if (source_kind && *source_kind == "room-anchor") {
                     decoder.object(*spatial_binding_value, binding_pointer,
-                                   {"anchorId", "kind", "room"});
+                                   {"anchorId", "kind", "room", "sampling"});
                     const auto* room_value =
                         decoder.member(*spatial_binding_value, "room", binding_pointer);
                     const auto* anchor_value =
@@ -1646,14 +1648,24 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                                                        pointer_child(binding_pointer, "anchorId"))
                             : std::nullopt;
                     if (room && anchor)
-                        spatial_binding =
-                            RoomAnchorAudioSpatialBinding{std::move(*room), std::move(*anchor)};
+                        spatial_binding = AudioSpatialBinding{
+                            RoomAnchorAudioSpatialBinding{std::move(*room), std::move(*anchor)}};
                 } else if (source_kind) {
                     decoder.error(k_code_enum,
                                   "Unknown audio Spatial Binding kind '" + *source_kind + "'.",
                                   pointer_child(binding_pointer, "kind"));
                 }
                 spatial_binding_ok = spatial_binding.has_value();
+                if (const auto* sampling_value =
+                        json_access::member(*spatial_binding_value, "sampling")) {
+                    const auto sampling = decoder.enumeration<AudioSpatialSampling>(
+                        *sampling_value, pointer_child(binding_pointer, "sampling"),
+                        {{"snapshot", AudioSpatialSampling::Snapshot},
+                         {"track", AudioSpatialSampling::Track}});
+                    spatial_binding_ok = spatial_binding_ok && sampling;
+                    if (spatial_binding)
+                        spatial_binding->sampling = sampling;
+                }
             } else {
                 spatial_binding_ok = false;
             }

@@ -9,6 +9,7 @@ import {
   SemanticNumberInput,
   useSceneEditorFields,
 } from '../scene-dialogue-fields';
+import { audioSpatialSamplingValues } from '../../../shared/project-schema/authoring-audio';
 import { SeenTrackingFields } from '../SeenTrackingFields';
 import { AudioFilterFields } from '../AudioFilterFields';
 import { ModelPlaybackFields, replaceModelPlayback } from '../ModelPlaybackFields';
@@ -2367,6 +2368,10 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                     onValueChange={(lifetime) => {
                       const next = { ...selected, lifetime: lifetime as typeof selected.lifetime };
                       if (lifetime !== 'desired-loop') delete next.loopRange;
+                      else if (next.spatialBinding?.sampling) {
+                        const { sampling: _sampling, ...target } = next.spatialBinding;
+                        next.spatialBinding = target;
+                      }
                       replaceStep(next);
                     }}
                   >
@@ -2597,7 +2602,13 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                         if (slotId)
                           replaceStep({
                             ...selected,
-                            spatialBinding: { kind: 'scene-actor', slotId },
+                            spatialBinding: {
+                              ...(selected.spatialBinding?.sampling
+                                ? { sampling: selected.spatialBinding.sampling }
+                                : {}),
+                              kind: 'scene-actor',
+                              slotId,
+                            },
                           });
                       }}
                     >
@@ -2622,6 +2633,9 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                           replaceStep({
                             ...selected,
                             spatialBinding: {
+                              ...(selected.spatialBinding?.sampling
+                                ? { sampling: selected.spatialBinding.sampling }
+                                : {}),
                               kind: 'room-anchor',
                               room: sceneRoomRef(anchor.roomId),
                               anchorId: anchor.anchorId,
@@ -2637,6 +2651,31 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                           {anchor.roomLabel} · {anchor.anchorId}
                         </SelectItem>
                       ))}
+                    </Select>
+                  </Label>
+                ) : null}
+                {selected.spatialBinding && selected.lifetime === 'one-shot' ? (
+                  <Label>
+                    Position
+                    <Select
+                      value={selected.spatialBinding.sampling ?? '__default__'}
+                      onValueChange={(value) => {
+                        if (!selected.spatialBinding) return;
+                        const { sampling: _previous, ...target } = selected.spatialBinding;
+                        const sampling = audioSpatialSamplingValues.find((item) => item === value);
+                        replaceStep({
+                          ...selected,
+                          spatialBinding: sampling ? { ...target, sampling } : target,
+                        });
+                      }}
+                    >
+                      <SelectItem value="__default__">
+                        {selected.purpose === 'voice'
+                          ? 'Default (follow the target)'
+                          : 'Default (stay where it fired)'}
+                      </SelectItem>
+                      <SelectItem value="snapshot">Stay where it fired</SelectItem>
+                      <SelectItem value="track">Follow the target</SelectItem>
                     </Select>
                   </Label>
                 ) : null}

@@ -121,6 +121,12 @@ describe('authoring scenes', () => {
       const source = encode({ ...cue, spatialBinding });
       expect(decode(source).data?.data.events[0]).toMatchObject({ spatialBinding });
       expect(decode(source.replace('spatialBinding:', 'panSource:')).success).toBe(false);
+      for (const sampling of ['snapshot', 'track'] as const) {
+        const sampled = { ...cue, spatialBinding: { ...spatialBinding, sampling } };
+        expect(decode(encode(sampled)).data?.data.events[0]).toMatchObject(sampled);
+        const loop = { ...sampled, lifetime: 'desired-loop', instanceId: 'hum' };
+        expect(sceneStepDataSchema.safeParse(loop).success).toBe(sampling === 'track');
+      }
     }
   });
   it('validates owner-qualified audio filters and canonical transition parameters', () => {

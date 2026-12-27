@@ -164,6 +164,8 @@ public:
     [[nodiscard]] bool advance(GameHostAdvanceInput input);
     [[nodiscard]] const std::map<core::StageOccurrenceId, core::StageControllerSample>&
     stage_controller_samples() const noexcept;
+    // Call once per drawn frame, after Reactive Drivers.
+    void present_stage_acoustics(core::StageAcousticFrame frame);
     [[nodiscard]] std::pair<std::uint32_t, std::uint32_t>
     stage_controller_work_counts() const noexcept
     {

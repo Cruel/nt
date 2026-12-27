@@ -39,6 +39,7 @@ import {
   audioFilterMutationSchemaFor,
   compiledAudioFilterTargetSchema,
   audioLoopOverrideSchema,
+  audioSpatialSamplingValues,
   audioStartMsSchema,
   validateAudioCueTiming,
 } from './authoring-audio';
@@ -1951,8 +1952,17 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     pan: finiteNumber.min(-1).max(1),
     spatialBinding: z
       .discriminatedUnion('kind', [
-        strict({ kind: z.literal('scene-actor'), slotId: id }),
-        strict({ kind: z.literal('room-anchor'), room: roomReferenceSchema, anchorId: id }),
+        strict({
+          kind: z.literal('scene-actor'),
+          slotId: id,
+          sampling: z.enum(audioSpatialSamplingValues).optional(),
+        }),
+        strict({
+          kind: z.literal('room-anchor'),
+          room: roomReferenceSchema,
+          anchorId: id,
+          sampling: z.enum(audioSpatialSamplingValues).optional(),
+        }),
       ])
       .nullable(),
     fadeMs: z.number().int().nonnegative(),
@@ -4003,6 +4013,7 @@ export const compiledProjectWireSchema = strict({
           space: z.enum(['canvas-2d', 'world-3d']),
           toneMapping: spatialToneMappingSchema.optional(),
           springWind: spatialVec3Schema.optional(),
+          audioListener: spatialOutputSchema.shape.camera.optional(),
           continuity: z.enum(['room-local', 'continuous']).optional(),
           cast: z
             .array(

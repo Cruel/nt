@@ -5406,6 +5406,15 @@ void Engine::Impl::render()
             }
             return neutral;
         };
+        const auto present_acoustics = [&](std::span<const RealizedStageOutput> neutral) {
+            if (live_stage && allow_disposable && draw_frame &&
+                stage_backend.revision() == revision)
+                m_game_host.present_stage_acoustics(stage_acoustic_frame(
+                    *draw_frame,
+                    reactive_frame ? std::span<const RealizedStageOutput>{reactive_frame->outputs}
+                                   : neutral,
+                    reactive_frame ? reactive_frame->reactive_poses : StageReactivePoses{}));
+        };
         const auto append_panels = [&](StageDrawPlan plan,
                                        std::span<const RealizedStageOutput> neutral) {
             if (const auto* frame = reactive_frame ? &*reactive_frame : draw_frame) {
@@ -5433,6 +5442,7 @@ void Engine::Impl::render()
             auto sampled = m_stage_transitions.compose(revision);
             if (sampled) {
                 auto plan = prepare_stage_outputs(reactive(sampled.value()), revision);
+                present_acoustics(sampled.value());
                 pin_sample(plan, sampled.value());
                 auto complete = append_panels(std::move(plan), sampled.value());
                 if (!transition && stage_backend.revision() == revision)
@@ -5453,6 +5463,7 @@ void Engine::Impl::render()
                                     [](const auto& output) { return output.world.has_value(); }))
                 input_sample = committed_frame->outputs;
             const auto& base_outputs = reactive(draw_frame->outputs);
+            present_acoustics(draw_frame->outputs);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
             std::optional<std::vector<RealizedStageOutput>> inspected_outputs;
             if (&stage_backend == &m_focused_stage && focused_stage_edit_active() &&

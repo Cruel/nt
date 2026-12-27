@@ -2692,13 +2692,17 @@ Result<void, Diagnostics> SessionState::upsert_desired_audio(const CompiledProje
                                                        });
                 }
             },
-            *value.spatial_binding);
+            value.spatial_binding->target);
+    // Tracking is the only sampling a loop can restore, so it is never stored.
+    if (value.spatial_binding &&
+        value.spatial_binding->sampling == compiled::AudioSpatialSampling::Track)
+        value.spatial_binding->sampling.reset();
     if (!owner || !purpose_valid || asset == nullptr || asset->kind != compiled::AssetKind::Audio ||
         !std::isfinite(value.gain) || value.gain < 0.0 || value.gain > 1.0 ||
         !std::isfinite(value.pan) || value.pan < -1.0 || value.pan > 1.0 ||
-        !spatial_binding_valid || value.pause_policy > compiled::AudioPausePolicy::Unscaled ||
-        value.fade_in.count() < 0 || value.fade_out.count() < 0 ||
-        !compiled::valid_audio_loop_override(value.loop_range) ||
+        !spatial_binding_valid || (value.spatial_binding && value.spatial_binding->sampling) ||
+        value.pause_policy > compiled::AudioPausePolicy::Unscaled || value.fade_in.count() < 0 ||
+        value.fade_out.count() < 0 || !compiled::valid_audio_loop_override(value.loop_range) ||
         (value.start_ms && *value.start_ms > compiled::max_audio_time_ms))
         return Result<void, Diagnostics>::failure(feature_error(
             "runtime.invalid_desired_audio",
@@ -2746,70 +2750,34 @@ Result<void, Diagnostics> SessionState::remove_desired_audio_purpose(compiled::A
     return Result<void, Diagnostics>::success();
 }
 
-Result<double, Diagnostics>
-SessionState::resolve_audio_pan(const CompiledProject& project, const PresentationOwner& owner,
-                                double fixed_pan,
-                                const std::optional<compiled::AudioSpatialBinding>& source) const
+bool SessionState::audio_spatial_target_present(const CompiledProject& project,
+                                                const PresentationOwner& owner,
+                                                const compiled::AudioSpatialTarget& target) const
 {
-    if (!std::isfinite(fixed_pan) || fixed_pan < -1.0 || fixed_pan > 1.0)
-        return Result<double, Diagnostics>::failure(feature_error(
-            "runtime.invalid_audio_pan", "Audio pan must be finite and between -1 and 1"));
-    if (!source)
-        return Result<double, Diagnostics>::success(fixed_pan);
-
-    const auto source_pan = std::visit(
-        [&](const auto& value) -> std::optional<double> {
+    return std::visit(
+        [&](const auto& value) {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, compiled::SceneActorAudioSpatialBinding>) {
                 const auto* scene_owner = std::get_if<ScenePresentationOwner>(&owner);
-                if (scene_owner == nullptr)
-                    return std::nullopt;
-                auto actor_records = actors();
-                const auto actor =
-                    std::find_if(actor_records.begin(), actor_records.end(),
-                                 [&](const DesiredActorPresentation& candidate) {
-                                     const auto* key = std::get_if<SceneActorKey>(&candidate.key);
-                                     return key != nullptr && key->owner == *scene_owner &&
-                                            key->slot == value.slot;
-                                 });
-                if (actor == actor_records.end())
-                    return std::nullopt;
-                double normalized_x = 0.5;
-                switch ((*actor).placement.position) {
-                case compiled::ActorPosition::Left:
-                    normalized_x = 0.25;
-                    break;
-                case compiled::ActorPosition::Right:
-                    normalized_x = 0.75;
-                    break;
-                case compiled::ActorPosition::Center:
-                case compiled::ActorPosition::Custom:
-                    break;
-                }
-                normalized_x += (*actor).placement.offset.x;
-                return std::clamp(normalized_x * 2.0 - 1.0, -1.0, 1.0);
+                return scene_owner &&
+                       std::ranges::any_of(actors(), [&](const DesiredActorPresentation& actor) {
+                           const auto* key = std::get_if<SceneActorKey>(&actor.key);
+                           return key && key->owner == *scene_owner && key->slot == value.slot;
+                       });
             } else {
+                // Only the current Room is mounted.
+                if (!m_room_visit || m_room_visit->room != value.room)
+                    return false;
                 const auto* room = runtime_room(*this, value.room);
-                if (room == nullptr)
+                if (!room)
                     room = project.find_room(value.room);
-                if (room == nullptr)
-                    return std::nullopt;
-                const auto anchor = std::find_if(room->anchors.begin(), room->anchors.end(),
-                                                 [&](const compiled::RoomAnchor& candidate) {
-                                                     return candidate.id == value.anchor;
-                                                 });
-                if (anchor == room->anchors.end())
-                    return std::nullopt;
-                const double normalized_x = anchor->bounds.x + anchor->bounds.width * 0.5;
-                return std::clamp(normalized_x * 2.0 - 1.0, -1.0, 1.0);
+                return room &&
+                       std::ranges::any_of(room->anchors, [&](const compiled::RoomAnchor& anchor) {
+                           return anchor.id == value.anchor;
+                       });
             }
         },
-        *source);
-    if (!source_pan)
-        return Result<double, Diagnostics>::failure(feature_error(
-            "runtime.audio_spatial_binding_unavailable",
-            "Audio Spatial Binding is stale, unavailable, or incompatible with its Owner"));
-    return Result<double, Diagnostics>::success(std::clamp(fixed_pan + *source_pan, -1.0, 1.0));
+        target);
 }
 
 const InteractableState* SessionState::interactable(const InteractableInstanceId& id) const noexcept

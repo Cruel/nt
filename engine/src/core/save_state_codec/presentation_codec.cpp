@@ -484,7 +484,7 @@ encode_audio_spatial_binding(const std::optional<compiled::AudioSpatialBinding>&
                                                {"room", value.room.text()},
                                                {"anchorId", value.anchor.text()}});
         },
-        *source);
+        source->target);
 }
 
 std::optional<std::optional<compiled::AudioSpatialBinding>>

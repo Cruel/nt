@@ -1634,8 +1634,25 @@ struct RoomAnchorAudioSpatialBinding {
     RoomAnchorId anchor;
     bool operator==(const RoomAnchorAudioSpatialBinding&) const = default;
 };
-using AudioSpatialBinding =
+using AudioSpatialTarget =
     std::variant<SceneActorAudioSpatialBinding, RoomAnchorAudioSpatialBinding>;
+enum class AudioSpatialSampling : std::uint8_t {
+    Snapshot,
+    Track
+};
+struct AudioSpatialBinding {
+    AudioSpatialTarget target;
+    // Absent selects the default for the cue. Desired loops always track and leave this absent.
+    std::optional<AudioSpatialSampling> sampling = std::nullopt;
+    bool operator==(const AudioSpatialBinding&) const = default;
+};
+[[nodiscard]] constexpr AudioSpatialSampling
+one_shot_spatial_sampling(const AudioSpatialBinding& binding, AudioPurpose purpose) noexcept
+{
+    return binding.sampling.value_or(purpose == AudioPurpose::Voice
+                                         ? AudioSpatialSampling::Track
+                                         : AudioSpatialSampling::Snapshot);
+}
 struct AudioCueInstruction {
     SceneStepId id;
     std::optional<Condition> condition;

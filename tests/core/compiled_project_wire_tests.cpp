@@ -168,13 +168,15 @@ TEST_CASE("compiled Audio Spatial Bindings decode only their current shape", "[a
             .spatial_binding;
     };
     event["spatialBinding"] = anchor;
-    CHECK(
-        (binding() == AudioSpatialBinding{RoomAnchorAudioSpatialBinding{
-                          RoomId::create("start").value(), RoomAnchorId::create("door").value()}}));
+    CHECK((binding() ==
+           AudioSpatialBinding{{RoomAnchorAudioSpatialBinding{
+               RoomId::create("start").value(), RoomAnchorId::create("door").value()}}}));
     event["spatialBinding"] =
         jsoncons::json::object({{"kind", "scene-actor"}, {"slotId", "hero-slot"}});
-    CHECK((binding() == AudioSpatialBinding{SceneActorAudioSpatialBinding{
-                            ActorSlotId::create("hero-slot").value()}}));
+    CHECK((binding() == AudioSpatialBinding{{SceneActorAudioSpatialBinding{
+                            ActorSlotId::create("hero-slot").value()}}}));
+    event["spatialBinding"]["sampling"] = "track";
+    CHECK(binding()->sampling == AudioSpatialSampling::Track);
 
     SECTION("obsolete spelling alongside the current field") { event["panSource"] = nullptr; }
     SECTION("obsolete spelling instead of the current field")
@@ -184,6 +186,7 @@ TEST_CASE("compiled Audio Spatial Bindings decode only their current shape", "[a
     }
     SECTION("mixed selector fields") { event["spatialBinding"]["anchorId"] = "door"; }
     SECTION("unsupported selector") { event["spatialBinding"]["kind"] = "stage-node"; }
+    SECTION("unsupported sampling") { event["spatialBinding"]["sampling"] = "follow"; }
     CHECK_FALSE(decode_shared_project(document, "spatial-binding.json"));
 }
 

@@ -299,6 +299,11 @@ RuntimePresentationBridge::settle_audio_replay(core::AudioOperationId operation,
 RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
 {
     RuntimePresentationDispatchResult result;
+    // An unchanged revision is never reconciled again, but can still admit a cue.
+    if (m_audio.acoustics_admission_pending())
+        if (const auto& snapshot =
+                m_pending_mandatory_snapshot ? m_pending_mandatory_snapshot : m_published_snapshot)
+            admit_acoustics(*snapshot);
     result.diagnostics = poll_audio_preparations();
     if (m_mandatory_asset_gate)
         result.advisories = m_mandatory_asset_gate->take_text_icon_advisories_on_owner();
@@ -1024,9 +1029,18 @@ void RuntimePresentationBridge::cancel_prepared_published_snapshot_resources() n
     m_hold_mandatory_commit = false;
 }
 
+void RuntimePresentationBridge::admit_acoustics(const core::RuntimePresentationSnapshot& snapshot)
+{
+    if (m_audio.acoustics_admission_pending() ||
+        std::ranges::any_of(snapshot.desired_audio,
+                            [](const auto& audio) { return audio.spatial_binding.has_value(); }))
+        m_audio.admit_acoustics(snapshot.stages, snapshot.current_room);
+}
+
 core::Result<void, core::Diagnostics>
 RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& snapshot)
 {
+    admit_acoustics(snapshot);
     if (m_published_snapshot && *m_published_snapshot == snapshot) {
         if (m_pending_mandatory_snapshot && !m_hold_mandatory_commit &&
             *m_pending_mandatory_snapshot != snapshot) {
@@ -1164,6 +1178,8 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
         }
     }
     const bool reconstruct_audio = !m_published_snapshot;
+    // Frames drawn while assets loaded still show the predecessor.
+    admit_acoustics(candidate);
     auto audio = m_audio.prepare_desired(candidate.desired_audio, candidate.effective_audio_filters,
                                          reconstruct_audio, candidate.audio_filter_transitions,
                                          candidate.snap_audio_filters);

@@ -290,6 +290,11 @@ describe('SceneEditor', () => {
         },
       }),
     );
+    await user.click(screen.getByLabelText('Position'));
+    await user.click(await screen.findByRole('option', { name: 'Follow the target' }));
+    await waitFor(() =>
+      expect(cue()).toMatchObject({ spatialBinding: { anchorId: 'left', sampling: 'track' } }),
+    );
     await choose('Fixed pan only');
     await waitFor(() => expect(cue()).toMatchObject({ spatialBinding: null }));
   });

@@ -3008,6 +3008,21 @@ Result<void, Diagnostics> validate_stage_definition(const SpatialDefinitions& de
         (stage.space == StageSpace::Canvas2D && stage.spring_wind != Vec3{}))
         return fail<void>("spatial.invalid_spring_wind",
                           "Spring wind requires a finite World3D vector");
+    const auto owns = [&](const StageNodePath& path) {
+        const auto* nodes = &stage.nodes;
+        for (const auto& id : path) {
+            const auto found = std::ranges::find(*nodes, id, &StageNode::id);
+            if (found == nodes->end())
+                return false;
+            nodes = &found->children;
+        }
+        return !path.empty();
+    };
+    // Unlike a slot, a listener may be the Node that hosts a Composition.
+    if (stage.audio_listener && (!stage.audio_listener->composition_instances.empty() ||
+                                 !owns(stage.audio_listener->terminal)))
+        return fail<void>("spatial.invalid_audio_listener",
+                          "Audio Listener requires a Node owned by this Stage");
     auto expanded = StageExpansion(definitions, stage.space).expand(stage);
     return expanded ? Result<void, Diagnostics>::success()
                     : Result<void, Diagnostics>::failure(std::move(expanded.error()));
@@ -3786,6 +3801,7 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
         mounted.reset = mount.reset;
         mounted.tone_mapping = stage.tone_mapping;
         mounted.spring_wind = stage.spring_wind;
+        mounted.audio_listener = stage.audio_listener;
         const auto prior = std::ranges::find(m_snapshot.stages, mount.key, &MountedStage::key);
         const bool retain_mount = prior != m_snapshot.stages.end() && prior->reset == mount.reset &&
                                   prior->stage == mount.stage;
@@ -4868,6 +4884,75 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
     return evaluate_stage(stage, desired, {}, finite_operations, {}, disposable);
 }
 
+namespace {
+
+CameraProjection sampled_projection_of(CameraProjection projection, StageOccurrenceId camera,
+                                       const StageEvaluationSamples& samples)
+{
+    const auto found = samples.controllers.find(camera);
+    if (found == samples.controllers.end())
+        return projection;
+    const auto& sample = found->second;
+    if (auto* canvas = std::get_if<Canvas2D>(&projection); canvas && sample.camera_zoom)
+        canvas->zoom = *sample.camera_zoom;
+    if (auto* perspective = std::get_if<Perspective3D>(&projection);
+        perspective && sample.camera_fov)
+        perspective->vertical_fov_degrees = *sample.camera_fov;
+    if (auto* orthographic = std::get_if<Orthographic3D>(&projection);
+        orthographic && sample.camera_zoom)
+        orthographic->vertical_size /= *sample.camera_zoom;
+    return projection;
+}
+
+// Clamps the evaluated camera, not the authored transform, so motion and desired poses share one
+// framing policy. Editor workspace cameras stay unconstrained.
+void contain_canvas_camera(const Camera& lens, const Canvas2D& projection, Mat4& camera_world)
+{
+    if (!lens.canvas_containment)
+        return;
+    const compiled::WorldPresentationSpace space{
+        .size = {projection.reference_size.width, projection.reference_size.height},
+        .bounds = lens.canvas_containment,
+        .edge_policy = compiled::WorldPresentationEdgePolicy::Contain,
+        .views = {}};
+    const auto direction = transform_vector(camera_world, {1, 0, 0});
+    constexpr double radians_to_degrees = 57.295779513082320877;
+    const auto view = resolve_canvas_camera_view(
+        space, {{camera_world[12] + space.size.x / 2, camera_world[13] + space.size.y / 2},
+                projection.zoom,
+                std::atan2(direction.y, direction.x) * radians_to_degrees});
+    camera_world[12] = static_cast<float>(view.center.x - space.size.x / 2);
+    camera_world[13] = static_cast<float>(view.center.y - space.size.y / 2);
+}
+
+} // namespace
+
+Rect viewport_output_rect(const ViewportOutput& output, Rect target) noexcept
+{
+    const auto& b = output.bounds;
+    return {target.x + b.x * target.width, target.y + b.y * target.height, b.width * target.width,
+            b.height * target.height};
+}
+
+std::optional<SampledCameraLens> sample_camera_lens(const MountedStage& stage,
+                                                    const StageOutputSnapshot& output,
+                                                    const StageEvaluationSamples& samples,
+                                                    const Mat4& camera_world)
+{
+    const auto node = std::ranges::find(stage.nodes, output.camera, &MountedStageNode::occurrence);
+    if (node == stage.nodes.end())
+        return std::nullopt;
+    for (const auto& attachment : node->attachments)
+        if (const auto* lens = std::get_if<Camera>(&attachment)) {
+            SampledCameraLens result{
+                sampled_projection_of(lens->projection, output.camera, samples), camera_world};
+            if (const auto* canvas = std::get_if<Canvas2D>(&result.projection))
+                contain_canvas_camera(*lens, *canvas, result.world);
+            return result;
+        }
+    return std::nullopt;
+}
+
 static Result<std::vector<EvaluatedStageNode>, Diagnostics> evaluate_stage_layers(
     const MountedStage& stage, const StageDesiredState& desired,
     const StageTransformSamples& motion_replace, const StageTransformSamples& finite_operations,
@@ -5053,9 +5138,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
         return fail<CanvasStageOutputFrame>("spatial.invalid_camera", "Canvas Camera is missing");
     auto sampled_projection = *projection;
     if (!workspace_view)
-        if (const auto controller = samples.controllers.find(camera->occurrence);
-            controller != samples.controllers.end() && controller->second.camera_zoom)
-            sampled_projection.zoom = *controller->second.camera_zoom;
+        sampled_projection = std::get<Canvas2D>(
+            sampled_projection_of(sampled_projection, camera->occurrence, samples));
     sampled_projection.workspace_uniform_scale =
         workspace_viewport && std::holds_alternative<ViewportOutput>(output.target);
     projection = &sampled_projection;
@@ -5063,25 +5147,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
     const auto camera_index = static_cast<std::size_t>(camera - stage.nodes.begin());
     auto camera_world =
         workspace_view ? workspace_view->world : evaluated.value()[camera_index].transform.world;
-    if (!workspace_view && !sampled_projection.workspace_uniform_scale && authored_lens &&
-        authored_lens->canvas_containment) {
-        // Clamp the evaluated camera, not the authored transform. Runtime
-        // motion and desired poses use the same framing policy; editor
-        // workspace cameras remain deliberately unconstrained.
-        const compiled::WorldPresentationSpace space{
-            .size = {projection->reference_size.width, projection->reference_size.height},
-            .bounds = authored_lens->canvas_containment,
-            .edge_policy = compiled::WorldPresentationEdgePolicy::Contain,
-            .views = {}};
-        const auto direction = transform_vector(camera_world, {1, 0, 0});
-        constexpr double radians_to_degrees = 57.295779513082320877;
-        const auto view = resolve_canvas_camera_view(
-            space, {{camera_world[12] + space.size.x / 2, camera_world[13] + space.size.y / 2},
-                    projection->zoom,
-                    std::atan2(direction.y, direction.x) * radians_to_degrees});
-        camera_world[12] = static_cast<float>(view.center.x - space.size.x / 2);
-        camera_world[13] = static_cast<float>(view.center.y - space.size.y / 2);
-    }
+    if (!workspace_view && !sampled_projection.workspace_uniform_scale && authored_lens)
+        contain_canvas_camera(*authored_lens, *projection, camera_world);
     frame.projection = *projection;
     frame.camera_world = camera_world;
     if (!canvas_view_matrix(*projection, camera_world, target_viewport, 0, true))
@@ -5343,10 +5410,7 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
         if (!valid_output(*viewport))
             return fail<WorldStageOutputFrame>("spatial.invalid_viewport",
                                                "Invalid normalized Stage viewport");
-        const auto& b = viewport->bounds;
-        target_viewport = {target_viewport.x + b.x * target_viewport.width,
-                           target_viewport.y + b.y * target_viewport.height,
-                           b.width * target_viewport.width, b.height * target_viewport.height};
+        target_viewport = viewport_output_rect(*viewport, target_viewport);
         visible = viewport->visible;
         admits_input = visible && viewport->admits_input;
     }
@@ -5363,17 +5427,9 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
             lens = value;
     if (!lens || std::holds_alternative<Canvas2D>(lens->projection))
         return fail<WorldStageOutputFrame>("spatial.invalid_camera", "Missing World Camera");
-    auto projection = workspace_view ? workspace_view->projection : lens->projection;
-    if (!workspace_view)
-        if (const auto controller = samples.controllers.find(camera->occurrence);
-            controller != samples.controllers.end()) {
-            if (auto* perspective = std::get_if<Perspective3D>(&projection);
-                perspective && controller->second.camera_fov)
-                perspective->vertical_fov_degrees = *controller->second.camera_fov;
-            if (auto* orthographic = std::get_if<Orthographic3D>(&projection);
-                orthographic && controller->second.camera_zoom)
-                orthographic->vertical_size /= *controller->second.camera_zoom;
-        }
+    auto projection = workspace_view
+                          ? workspace_view->projection
+                          : sampled_projection_of(lens->projection, camera->occurrence, samples);
     if (auto* orthographic = std::get_if<Orthographic3D>(&projection))
         orthographic->workspace_depth =
             workspace_viewport && std::holds_alternative<ViewportOutput>(output.target);

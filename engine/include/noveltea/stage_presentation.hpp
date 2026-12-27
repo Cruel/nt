@@ -3,6 +3,7 @@
 #define NOVELTEA_STAGE_PRESENTATION_HPP
 
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_acoustics.hpp"
 #include "noveltea/core/character_automatic_motion.hpp"
 #include "noveltea/core/focused_model_preview.hpp"
 #include "noveltea/core/stage_motion.hpp"
@@ -152,6 +153,9 @@ struct RealizedStageOutput {
     std::uint32_t authored_index = 0;
 };
 
+// Final driver poses, parallel to each mounted Stage's nodes. Empty without Reactive Drivers.
+using StageReactivePoses = std::map<core::StageMountKey, std::vector<core::Transform>>;
+
 struct CanvasOutputComposition {
     std::vector<StageSurfacePass> passes;
     QuadBatch batch;
@@ -170,6 +174,12 @@ struct CanvasHighlight {
 };
 
 struct StageDirectReplay;
+struct RealizedStageFrame;
+
+// What the Audio Listener of each mounted Stage hears: the poses and lenses these outputs draw.
+[[nodiscard]] core::StageAcousticFrame
+stage_acoustic_frame(const RealizedStageFrame& frame, std::span<const RealizedStageOutput> outputs,
+                     const StageReactivePoses& reactive);
 
 [[nodiscard]] CanvasOutputComposition
 compose_canvas_groups(const RealizedStageOutput& output, const CanvasHighlight* highlight = nullptr,
@@ -214,6 +224,7 @@ struct RealizedStageFrame {
         std::optional<std::chrono::microseconds> unscaled_start = std::nullopt;
     };
     std::map<core::StageMountKey, OutputClock> output_clocks = {};
+    StageReactivePoses reactive_poses = {};
     // Detached editor-only clip clocks. Runtime poses always come from the
     // authoritative StageSnapshot playback state, never this preview state.
     struct FocusedModelPlayback {

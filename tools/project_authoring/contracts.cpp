@@ -921,6 +921,12 @@ class Validator {
                 if (value->contains("loopRange") && value->at("lifetime") != "desired-loop")
                     issue(errors, path + "/loopRange", "semantic." + id,
                           "Only desired looping audio accepts loopRange.");
+                if (value->at("lifetime") == "desired-loop" && value->contains("spatialBinding") &&
+                    value->at("spatialBinding").is_object() &&
+                    value->at("spatialBinding").contains("sampling") &&
+                    value->at("spatialBinding").at("sampling") == "snapshot")
+                    issue(errors, path + "/spatialBinding/sampling", "semantic." + id,
+                          "Desired looping audio can only track its Spatial Binding.");
                 if (value->contains("startMs") && value->at("action") != "play" &&
                     value->at("action") != "fade-in")
                     issue(errors, path + "/startMs", "semantic." + id,
@@ -1391,6 +1397,30 @@ class Validator {
             if (canvas && value->contains("springWind"))
                 issue(errors, path + "/springWind", "semantic." + id,
                       "Spring wind requires World3D.");
+            if (value->contains("audioListener")) {
+                const auto& listener = value->at("audioListener");
+                const Json* siblings = &value->at("nodes");
+                bool owned = listener.is_object() && listener.contains("compositionInstances") &&
+                             listener.contains("terminal") && siblings->is_array() &&
+                             listener.at("compositionInstances").empty() &&
+                             !listener.at("terminal").empty();
+                if (owned)
+                    for (const auto& segment : listener.at("terminal").array_range()) {
+                        const Json* next = nullptr;
+                        if (siblings)
+                            for (const auto& node : siblings->array_range())
+                                if (node.contains("id") && node.at("id") == segment)
+                                    next = &node;
+                        if (!next) {
+                            owned = false;
+                            break;
+                        }
+                        siblings = next->contains("children") ? &next->at("children") : nullptr;
+                    }
+                if (!owned)
+                    issue(errors, path + "/audioListener", "semantic." + id,
+                          "The Audio Listener must be a Node owned by this Stage.");
+            }
             const auto visit = [&](const auto& self, const Json& nodes,
                                    const std::string& base) -> void {
                 if (!nodes.is_array())

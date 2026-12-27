@@ -2202,6 +2202,13 @@ GameHost::stage_controller_samples() const noexcept
     return m_stage_controllers ? m_stage_controllers->samples() : empty;
 }
 
+void GameHost::present_stage_acoustics(core::StageAcousticFrame frame)
+{
+    m_runtime_audio_adapter.present_acoustics(
+        std::move(frame),
+        m_runtime_publication ? m_runtime_publication->presentation.current_room : std::nullopt);
+}
+
 std::shared_ptr<const core::StageSnapshot>
 GameHost::compose_controller_transients(std::shared_ptr<const core::StageSnapshot> base) const
 {

@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { useEffect } from 'react';
+import type { StageData } from '../../shared/project-schema/authoring-spatial';
+import { rewriteSameRecordReferences } from '../editors/stages/stage-tree-refactoring';
 import { StageEditor } from '@/editors/stages/StageEditor';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { EDITOR_HOTKEYS } from '../../shared/editor-hotkeys';
@@ -423,6 +425,32 @@ describe('Stage editor viewport command boundary', () => {
     await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
     expect(read().nodes[0]?.light?.kind).toBe('hemisphere');
     expect(read().nodes[1]).toEqual({ id: 'other' });
+  });
+  it('chooses a Stage Audio Listener and keeps it through a rename', async () => {
+    const project = createAuthoringProject();
+    const data: StageData = {
+      kind: 'stage',
+      space: 'canvas-2d',
+      nodes: [{ id: 'room', children: [{ id: 'ear' }] }],
+    };
+    project.stages.hall = { id: 'hall', label: 'Hall', data };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    const read = () => useProjectStore.getState().admittedProject!.stages.hall!.data.audioListener;
+    const picker = () => screen.getByLabelText('Audio Listener');
+    fireEvent.change(picker(), { target: { value: 'room/ear' } });
+    const chosen = { compositionInstances: [], terminal: ['room', 'ear'] };
+    await waitFor(() => expect(read()).toEqual(chosen));
+    expect(
+      rewriteSameRecordReferences(
+        { ...data, audioListener: chosen },
+        [{ id: 'hall', children: [{ id: 'ear' }] }],
+        ['room'],
+        ['hall'],
+      ).audioListener,
+    ).toEqual({ compositionInstances: [], terminal: ['hall', 'ear'] });
+    fireEvent.change(picker(), { target: { value: '' } });
+    await waitFor(() => expect(read()).toBeUndefined());
   });
   it('authors and clears a World3D Stage spring wind through native history', async () => {
     const project = createAuthoringProject();

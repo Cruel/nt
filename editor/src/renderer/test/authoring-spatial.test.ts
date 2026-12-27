@@ -857,6 +857,27 @@ data:
     expect(stageRecordSchema.parse(decodeSparseRecordYaml('stages', encoded))).toEqual(stage);
   });
 
+  it('accepts only an Audio Listener Node owned by its Stage', () => {
+    const accepts = (compositionInstances: string[][], terminal: string[]) =>
+      stageRecordSchema.safeParse(
+        decodeSparseRecordYaml(
+          'stages',
+          `id: street
+label: Street
+data:
+  space: canvas-2d
+  audioListener: ${JSON.stringify({ compositionInstances, terminal })}
+  nodes:
+    - { id: rig, children: [{ id: ear }] }
+    - { id: desk, composition: desk }
+`,
+        ),
+      ).success;
+    expect(accepts([], ['rig', 'ear'])).toBe(true);
+    expect(accepts([], ['ear'])).toBe(false);
+    expect(accepts([], ['gone'])).toBe(false);
+    expect(accepts([['desk']], ['lamp'])).toBe(false);
+  });
   it('admits Composition records without treating them as Stages', () => {
     const source =
       'id: lantern\nlabel: Lantern\ndata:\n  nodes:\n    - id: body\n      visual: { kind: image, image: lantern-sprite }\n';

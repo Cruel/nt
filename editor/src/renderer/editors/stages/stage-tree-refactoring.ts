@@ -262,6 +262,9 @@ export function rewriteSameRecordReferences<T extends StageData | CompositionDat
       ...data,
       nodes,
       ...(outputs !== undefined ? { outputs } : {}),
+      ...(data.audioListener !== undefined
+        ? { audioListener: rewriteNodeAddress(data.audioListener, oldPath, newPath) }
+        : {}),
       ...(motionTracks !== undefined ? { motionTracks } : {}),
       ...(cast !== undefined ? { cast } : {}),
     };

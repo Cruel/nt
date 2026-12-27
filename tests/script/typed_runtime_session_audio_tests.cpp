@@ -372,6 +372,38 @@ TEST_CASE("Scene-only Voice emits an attributed speech operation", "[speech-sign
     CHECK(operation.speech_sync == speech_sync);
 }
 
+TEST_CASE("A Scene cue with an unmounted spatial target faults before it waits or is dropped",
+          "[spatial-audio]")
+{
+    const bool disposable = GENERATE(true, false);
+    auto document = load_document("scene-program.json");
+    auto& events = document["definitions"]["scenes"][1]["program"]["events"];
+    auto cue = jsoncons::json(events[6]["instruction"]);
+    cue["spatialBinding"] =
+        jsoncons::json::object({{"kind", "scene-actor"}, {"slotId", "hero-slot"}});
+    cue["waitForCompletion"] = !disposable;
+    cue["causality"] = disposable ? "disposable" : "causal";
+    events = scene_events(jsoncons::json::array(
+        {std::move(cue), set_global_property_instruction("after-audio", "count", 9)}));
+    auto project = decode_document(std::move(document), "scene-spatial-target.json");
+    test_support::MemoryScriptSource sources;
+    ScriptRuntime runtime;
+    REQUIRE(runtime.initialize({&sources}));
+    prepare_project_scripts(runtime, project);
+    FakePresentationRuntime presentation;
+    core::TypedMemorySaveSlotStore saves;
+    auto created =
+        test_support::create_runtime_session(project, runtime, presentation, saves, "en");
+    REQUIRE(created);
+    auto session = std::move(created).value();
+    const auto started = session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    CHECK(presentation.audio_operations.empty());
+    REQUIRE(started.diagnostics.size() == 1);
+    CHECK(started.diagnostics.front().code == "runtime.audio_spatial_binding_unavailable");
+    CHECK((started.diagnostics.front().severity == core::ErrorSeverity::Warning) == disposable);
+    CHECK((started.disposition == runtime::RuntimeInputDisposition::Failed) == !disposable);
+}
+
 TEST_CASE("Scene Audio Filter instructions commit and clear scoped overrides")
 {
     Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {

@@ -5789,7 +5789,13 @@ private:
                                             }
                                         }
                                     },
-                                    *instruction.spatial_binding);
+                                    instruction.spatial_binding->target);
+                                if (desired && instruction.spatial_binding->sampling ==
+                                                   AudioSpatialSampling::Snapshot)
+                                    error("compiled_project.invalid_audio_policy",
+                                          "Desired looping audio can only track its Spatial "
+                                          "Binding.",
+                                          instruction_path + "/spatialBinding/sampling");
                             }
                         } else if constexpr (std::is_same_v<T,
                                                             GameplayEffectBatchSceneInstruction>) {

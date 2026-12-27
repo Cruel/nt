@@ -3673,6 +3673,64 @@ void StagePresentationBackend::prune_reactive(const core::StageSnapshot& snapsho
     std::erase_if(m_reactive, [&](const auto& entry) { return !live.contains(entry.first); });
 }
 
+core::StageAcousticFrame stage_acoustic_frame(const RealizedStageFrame& frame,
+                                              std::span<const RealizedStageOutput> outputs,
+                                              const StageReactivePoses& reactive)
+{
+    core::StageAcousticFrame result{.snapshot = frame.snapshot,
+                                    .reference_size = frame.viewport,
+                                    .inputs =
+                                        core::stage_acoustic_inputs(frame.ambient_samples.eval),
+                                    .mounts = {}};
+    if (!frame.snapshot)
+        return result;
+    for (const auto& stage : frame.snapshot->stages) {
+        core::StageAcousticMount mount{.key = stage.key};
+        // Output samples include finite operations, which a fresh evaluation would miss.
+        for (const auto& output : outputs) {
+            if (output.geometry.stage != stage.key)
+                continue;
+            const auto& nodes = output.world ? output.world->geometry.evaluated_nodes
+                                             : output.geometry.evaluated_nodes;
+            if (nodes.size() != stage.nodes.size())
+                continue;
+            for (const auto& node : nodes)
+                mount.logical.push_back(node.transform.local);
+            break;
+        }
+        if (mount.logical.empty() && !stage.nodes.empty()) {
+            const auto evaluated =
+                core::evaluate_stage(stage, frame.snapshot->desired, frame.ambient_samples.eval);
+            if (!evaluated)
+                continue;
+            for (const auto& node : evaluated.value())
+                mount.logical.push_back(node.transform.local);
+        }
+        const auto driven = reactive.find(stage.key);
+        mount.final = driven != reactive.end() && driven->second.size() == mount.logical.size()
+                          ? driven->second
+                          : mount.logical;
+        if (const auto* selected = core::default_listening_output(*frame.snapshot, stage.key)) {
+            const auto output = std::ranges::find_if(outputs, [&](const auto& candidate) {
+                return !candidate.surface_id && candidate.geometry.stage == stage.key &&
+                       candidate.authored_index == selected->authored_index;
+            });
+            if (output != outputs.end())
+                mount.view = output->world
+                                 ? core::StageAcousticView{selected->camera,
+                                                           output->world->geometry.projection,
+                                                           output->world->geometry.camera_world,
+                                                           output->world->geometry.viewport}
+                                 : core::StageAcousticView{
+                                       selected->camera, output->geometry.projection,
+                                       output->geometry.camera_world, output->geometry.viewport};
+        }
+        core::elect_stage_listener(stage, result.reference_size, mount);
+        result.mounts.push_back(std::move(mount));
+    }
+    return result;
+}
+
 std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
     const RealizedStageFrame& source, const std::vector<RealizedStageOutput>& neutral,
     const core::RuntimeClockUpdate& clock, std::optional<Vec2> pointer,
@@ -3695,6 +3753,39 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
     // A driver advances once per mounted occurrence, not once per output.
     std::map<std::pair<core::StageOccurrenceId, std::size_t>, core::ReactiveValue> offsets;
     std::set<core::StageOccurrenceId> sampled_panels;
+    Vec2 normalized{};
+    const auto step = [&](const core::MountedStageNode& node, std::size_t index,
+                          core::ReactiveValue base) -> core::ReactiveValue {
+        const auto key = std::pair{node.occurrence, index};
+        if (const auto found = offsets.find(key); found != offsets.end())
+            return found->second;
+        const auto& driver = node.reactive_drivers[index];
+        const auto time = clock_time(clock, driver.clock);
+        auto [it, inserted] = m_reactive.try_emplace(key, ReactiveEpoch{driver, {}, time});
+        auto& epoch = it->second;
+        if (epoch.driver != driver || time < epoch.time)
+            epoch = {driver, {}, time};
+        const double dt = std::chrono::duration<double>(time - epoch.time).count();
+        epoch.time = time;
+        const auto* speech_driver = std::get_if<core::SpeechReactive>(&driver.filter);
+        auto value = core::step_reactive_driver(
+            driver, epoch.filter, base, normalized, dt, core::reactive_driver_seed(node.key, index),
+            false,
+            speech_driver ? speech.sample(speech_driver->speaker) : core::SpeechSignalSample{});
+        return offsets.emplace(key, value).first->second;
+    };
+    const auto drive = [&](const core::MountedStageNode& node, const core::Transform& base) {
+        auto pose = base;
+        for (std::size_t i = 0; i < node.reactive_drivers.size(); ++i) {
+            const auto& driver = node.reactive_drivers[i];
+            if (driver.property != core::ReactiveProperty::MaterialParameter &&
+                driver.property != core::ReactiveProperty::StageParameter)
+                apply_reactive_offset(
+                    pose, driver.property,
+                    std::get<Vec3>(step(node, i, transform_channel(base, driver.property))));
+        }
+        return pose;
+    };
     for (auto& output : sampled.outputs) {
         output.reactive_visual_only = true;
         const auto stage =
@@ -3706,7 +3797,7 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
         if (evaluated.size() != stage->nodes.size())
             continue;
         const auto& viewport = output.geometry.viewport;
-        Vec2 normalized{};
+        normalized = {};
         // The topmost visible viewport containing the pointer owns the sample for this Stage.
         for (auto it = neutral.rbegin(); pointer && it != neutral.rend(); ++it) {
             const auto& bounds = it->geometry.viewport;
@@ -3716,26 +3807,6 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                 break;
             }
         }
-        const auto step = [&](const core::MountedStageNode& node, std::size_t index,
-                              core::ReactiveValue base) -> core::ReactiveValue {
-            const auto key = std::pair{node.occurrence, index};
-            if (const auto found = offsets.find(key); found != offsets.end())
-                return found->second;
-            const auto& driver = node.reactive_drivers[index];
-            const auto time = clock_time(clock, driver.clock);
-            auto [it, inserted] = m_reactive.try_emplace(key, ReactiveEpoch{driver, {}, time});
-            auto& epoch = it->second;
-            if (epoch.driver != driver || time < epoch.time)
-                epoch = {driver, {}, time};
-            const double dt = std::chrono::duration<double>(time - epoch.time).count();
-            epoch.time = time;
-            const auto* speech_driver = std::get_if<core::SpeechReactive>(&driver.filter);
-            auto value = core::step_reactive_driver(
-                driver, epoch.filter, base, normalized, dt,
-                core::reactive_driver_seed(node.key, index), false,
-                speech_driver ? speech.sample(speech_driver->speaker) : core::SpeechSignalSample{});
-            return offsets.emplace(key, value).first->second;
-        };
         ReactiveMatrices pre, post;
         std::map<core::StageOccurrenceId, core::Transform> poses;
         std::map<core::StageOccurrenceId, const core::MountedStageNode*> nodes;
@@ -3744,15 +3815,7 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
             if (evaluated[i].occurrence != node.occurrence)
                 return std::nullopt;
             const auto& base = evaluated[i].transform.local;
-            auto pose = base;
-            for (std::size_t j = 0; j < node.reactive_drivers.size(); ++j) {
-                const auto& driver = node.reactive_drivers[j];
-                if (driver.property != core::ReactiveProperty::MaterialParameter &&
-                    driver.property != core::ReactiveProperty::StageParameter)
-                    apply_reactive_offset(
-                        pose, driver.property,
-                        std::get<Vec3>(step(node, j, transform_channel(base, driver.property))));
-            }
+            const auto pose = drive(node, base);
             const auto pre_local = core::local_matrix(base);
             const auto post_local = core::local_matrix(pose);
             if (!pre_local || !post_local)
@@ -3771,6 +3834,13 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
             poses.emplace(node.occurrence, pose);
             nodes.emplace(node.occurrence, &node);
         }
+        if (auto [entry, added] = sampled.reactive_poses.try_emplace(stage->key); added)
+            for (const auto& node : stage->nodes) {
+                const auto pose = poses.find(node.occurrence);
+                if (pose == poses.end())
+                    return std::nullopt;
+                entry->second.push_back(pose->second);
+            }
         const auto camera = output.geometry.camera;
         const auto old_camera =
             output.world ? output.world->geometry.camera_world : output.geometry.camera_world;
@@ -4072,6 +4142,21 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                 }
             }
         }
+    }
+    // An Audio Listener can hear a Stage that no output samples.
+    normalized = {};
+    for (const auto& stage : stages) {
+        if (sampled.reactive_poses.contains(stage.key) ||
+            std::ranges::all_of(stage.nodes,
+                                [](const auto& node) { return node.reactive_drivers.empty(); }))
+            continue;
+        const auto evaluated =
+            core::evaluate_stage(stage, source.snapshot->desired, source.ambient_samples.eval);
+        if (!evaluated)
+            continue;
+        auto& poses = sampled.reactive_poses[stage.key];
+        for (std::size_t i = 0; i < stage.nodes.size(); ++i)
+            poses.push_back(drive(stage.nodes[i], evaluated.value()[i].transform.local));
     }
     return sampled;
 }

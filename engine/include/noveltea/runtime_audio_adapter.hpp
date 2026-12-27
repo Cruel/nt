@@ -7,11 +7,13 @@
 #include "noveltea/core/runtime_messages.hpp"
 #include "noveltea/presentation/runtime_presentation.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_acoustics.hpp"
 
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -106,6 +108,13 @@ public:
     play_controller_sfx(core::StageOccurrenceId owner, const core::AssetId& asset,
                         core::LayoutClockDomain clock, double gain, double pan);
     void retire_controller(core::StageOccurrenceId owner) noexcept;
+    // Moves every bound voice to the final poses of the frame about to be drawn.
+    void present_acoustics(core::StageAcousticFrame frame, const std::optional<core::RoomId>& room);
+    // Resolves the sources of newly admitted cues against the revision that admitted them, before
+    // their audio is ready. Never advances a clock.
+    void admit_acoustics(std::shared_ptr<const core::StageSnapshot> stages,
+                         const std::optional<core::RoomId>& room);
+    [[nodiscard]] bool acoustics_admission_pending() const noexcept;
     void cancel_owner(const core::PresentationOwner& owner) noexcept;
     void cancel_inactive_owners(std::span<const core::PresentationOwner> owners) noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics>
@@ -138,6 +147,17 @@ private:
     };
     std::vector<ControllerVoice> m_controller_voices;
     std::uint64_t m_next_controller_voice = 1;
+    struct SpatialVoice {
+        std::optional<core::StageAcousticTarget> target;
+        core::StereoGains gains{0, 0};
+        float pan = 0;
+        bool tracks = false;
+        // A gated revision admits a cue before its Stage is drawn, so absence only counts as an
+        // ending once the mount or source has been drawn.
+        bool mount_seen = false;
+        bool source_seen = false;
+        bool detached = false;
+    };
     struct ActiveTrack {
         core::AudioOperationId operation;
         core::compiled::AudioPurpose purpose;
@@ -155,6 +175,7 @@ private:
         std::optional<core::CharacterId> speaker;
         bool speech_sync = true;
         bool duck = true;
+        std::optional<SpatialVoice> spatial = std::nullopt;
     };
 
     struct RealizedDesiredTrack {
@@ -202,6 +223,9 @@ private:
         std::optional<assets::AssetLease<assets::AudioAsset>> ready_lease;
         bool delivery_observed = false;
         bool covered_by_gate = false;
+        std::optional<SpatialVoice> spatial = std::nullopt;
+        // A disposable cue without a target completes silently on delivery.
+        bool dropped = false;
     };
 
     struct PendingLocaleReplacement {
@@ -218,7 +242,16 @@ private:
     resolve_request(const core::AudioOperation& operation) const;
     [[nodiscard]] core::Result<TypedRuntimeOperationDisposition, core::Diagnostic>
     start_playback(const core::AudioOperation& operation,
-                   const assets::AssetLease<assets::AudioAsset>& lease);
+                   const assets::AssetLease<assets::AudioAsset>& lease,
+                   std::optional<SpatialVoice> spatial);
+    void admit_spatial_cue(PendingPreparation& preparation);
+    void evaluate_voice(SpatialVoice& voice) const;
+    void follow_voice(SpatialVoice& voice) const;
+    [[nodiscard]] std::optional<core::StereoGains>
+    desired_gains(const core::PresentationDesiredAudio& desired) const;
+    core::StageAcousticFrame m_acoustics;
+    std::optional<core::RoomId> m_acoustic_room;
+    std::set<core::StageMountKey> m_silent_listeners;
     [[nodiscard]] PendingPreparation* find_preparation(core::AudioOperationId operation) noexcept;
     [[nodiscard]] const PendingPreparation*
     find_preparation(core::AudioOperationId operation) const noexcept;

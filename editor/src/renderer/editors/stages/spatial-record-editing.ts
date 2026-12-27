@@ -483,6 +483,38 @@ export function commitStageSpringWind(
   });
 }
 
+export function commitStageAudioListener(
+  stageId: string,
+  before: StageData['audioListener'],
+  after: StageData['audioListener'],
+) {
+  const projectId = useProjectStore.getState().projectInstanceId;
+  return projectEdits.execute(() => {
+    const latest = useProjectStore.getState();
+    const owner = spatialEditOwner(latest.admittedProject, 'stages', stageId);
+    if (
+      latest.projectInstanceId !== projectId ||
+      !owner ||
+      owner.record.data.kind !== 'stage' ||
+      JSON.stringify(owner.record.data.audioListener) !== JSON.stringify(before)
+    )
+      throw new Error('Stage Audio Listener changed before this edit was applied.');
+    const path = buildJsonPointer([...owner.dataPath, 'audioListener']);
+    if (after === undefined)
+      return {
+        type: 'project.removeAtPath',
+        label: 'Clear Stage Audio Listener',
+        payload: { path },
+        originSaveUnitId: owner.saveUnitId,
+        persistencePolicy: 'manual-save' as const,
+      };
+    return defaultProjectFieldCommand(
+      { path, saveUnitId: owner.saveUnitId, label: 'Set Stage Audio Listener' },
+      toJsonValue(after),
+    );
+  });
+}
+
 /** Sparse overrides belong to the mount's authored Stage, never its definition. */
 export function commitMountedCompositionInput(
   stageId: string,

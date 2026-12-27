@@ -2431,10 +2431,20 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (fast_forward &&
                         value.skip_behavior != core::compiled::AudioSkipBehavior::Play)
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
-                    auto resolved_pan = m_state.resolve_audio_pan(m_project, owner, value.pan,
-                                                                  value.spatial_binding);
-                    if (!resolved_pan)
-                        return fault(std::move(resolved_pan).error());
+                    if (value.spatial_binding &&
+                        !m_state.audio_spatial_target_present(m_project, owner,
+                                                              value.spatial_binding->target)) {
+                        auto missing = execution_error(
+                            "runtime.audio_spatial_binding_unavailable",
+                            "Audio Spatial Binding target is not presented by its Owner");
+                        if (value.causality != core::compiled::AudioCausality::Disposable)
+                            return fault(std::move(missing));
+                        for (auto& item : missing) {
+                            item.severity = core::ErrorSeverity::Warning;
+                            m_flow_diagnostics.push_back(std::move(item));
+                        }
+                        return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                    }
                     core::WaitSpec wait = std::visit(
                         [](const auto& item) -> core::WaitSpec { return item; }, value.wait);
                     auto waiting = begin(wait);
@@ -2454,8 +2464,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     }
                     m_pending_audio_operations.push_back(PendingAudioOperation{
                         value.action, value.purpose, value.pause_policy, owner, value.asset,
-                        std::chrono::milliseconds{value.fade_ms}, value.gain,
-                        *resolved_pan.value_if(), value.spatial_binding, completion,
+                        std::chrono::milliseconds{value.fade_ms}, value.gain, value.pan,
+                        value.spatial_binding, completion,
                         core::AudioOperationTarget{core::NewAudioPlaybackTarget{}}, value.causality,
                         value.synchronized, value.skip_behavior,
                         PendingAudioOperation::SceneSource{frame->frame_id, frame->scene, step},

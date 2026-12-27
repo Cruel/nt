@@ -3614,7 +3614,8 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
             [&](const Json& value, const std::string& path) -> std::optional<Stage> {
                 if (!decoder.object(value, path,
                                     {"id", "space", "nodes", "outputs", "motionTracks",
-                                     "continuity", "cast", "toneMapping", "springWind"}))
+                                     "continuity", "cast", "toneMapping", "springWind",
+                                     "audioListener"}))
                     return std::nullopt;
                 const auto* id_value = decoder.member(value, "id", path);
                 const auto* space_value = decoder.member(value, "space", path);
@@ -3650,6 +3651,17 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
                     if (*space == StageSpace::Canvas2D)
                         decoder.error(k_code_variant, "Spring wind requires World3D.", p);
                     stage.spring_wind = vector3(decoder, *wind, p);
+                }
+                if (const auto* listener = field(value, "audioListener")) {
+                    const auto p = pointer_child(path, "audioListener");
+                    auto address = stage_address(decoder, *listener, p);
+                    if (!address)
+                        return std::nullopt;
+                    if (!address->composition_instances.empty() ||
+                        !find_stage_slot(stage, address->terminal))
+                        decoder.error(k_code_variant,
+                                      "Audio Listener requires a Node owned by this Stage.", p);
+                    stage.audio_listener = std::move(*address);
                 }
                 stage.motion_tracks = motion_tracks(decoder, value, path);
                 if (const auto* entries = field(value, "cast")) {

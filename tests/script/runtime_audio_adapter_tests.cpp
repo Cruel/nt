@@ -169,6 +169,8 @@ public:
         normalized_positions[voice.id] = desc.start_normalized_position.value_or(0.0);
         if (desc.bus == AudioBus::Voice && desc.speech_sync)
             speech_levels[voice.id] = 0;
+        if (desc.stereo_gains)
+            stereo_gains[voice.id] = *desc.stereo_gains;
         last_playback = desc;
         seekable_voices[voice.id] =
             desc.loop || desc.start_ms || desc.start_normalized_position || desc.seekable;
@@ -181,6 +183,10 @@ public:
         paused_voices[voice.id] = paused;
     }
     void set_pan(AudioVoiceHandle voice, float pan) override { pans[voice.id] = pan; }
+    void set_stereo_gains(AudioVoiceHandle voice, core::StereoGains gains) override
+    {
+        stereo_gains[voice.id] = gains;
+    }
     bool set_voice_loop_range(AudioVoiceHandle voice,
                               std::optional<core::compiled::AudioLoopRange> range) override
     {
@@ -206,6 +212,7 @@ public:
         std::uint64_t time;
         std::uint64_t generation;
     };
+    std::unordered_map<std::uint32_t, core::StereoGains> stereo_gains;
     std::vector<SeekRequest> seek_requests;
     std::unordered_map<std::uint32_t, bool> seekable_voices;
     std::vector<AudioSeekOutcome> seek_outcomes;
@@ -4496,4 +4503,297 @@ TEST_CASE("placeholder cinematic matches authored timing and upgrades mid-playba
     host.reset();
     executor.begin_shutdown();
     (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
+}
+
+namespace {
+
+template<class T> T spatial_id(const char* text) { return T::create(text).value(); }
+
+// One Canvas Stage with an actor, driven the way a host drives the adapter: admit against the
+// committed revision, then present the final frame.
+class SpatialAudioHarness {
+public:
+    // Desired loops need a clip that is already published. Cues load theirs.
+    explicit SpatialAudioHarness(bool published = false)
+    {
+        assets.mount("project", source);
+        auto owned = std::make_unique<FakeAudioBackend>();
+        backend = owned.get();
+        audio = std::make_unique<AudioSystem>(std::move(owned));
+        REQUIRE(audio->initialize(assets));
+        assets.bind_audio_loader(audio.get());
+        if (published)
+            publication.emplace(assets);
+        else
+            REQUIRE(assets.configure_async_requests(
+                executor, std::make_shared<assets::AssetResidencyManager>(
+                              assets::ResidencyBudget{.source_bytes = 1024,
+                                                      .prepared_cpu_bytes = 1024,
+                                                      .gpu_bytes = 1024,
+                                                      .audio_bytes = 1024,
+                                                      .temporary_bytes = 1024})));
+        resolver.install(project);
+        adapter = std::make_unique<RuntimeAudioAdapter>(*audio, resolver, assets);
+
+        core::StageNode camera{.id = spatial_id<core::StageNodeId>("camera")};
+        camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
+        core::StageNode guide{.id = spatial_id<core::StageNodeId>("guide")};
+        core::StageNode ear{.id = spatial_id<core::StageNodeId>("ear")};
+        ear.transform.position = {960, 540, 0};
+        core::Stage stage{spatial_id<core::StageId>("street"),
+                          core::StageSpace::Canvas2D,
+                          {camera, guide, ear},
+                          {{address("camera"), core::ViewportOutput{}}}};
+        REQUIRE(occurrences.recompose(
+            {.stages = {{stage.id, stage}}, .compositions = {}},
+            std::vector<core::StageMount>{{key, spatial_id<core::StageId>("street")}}));
+        std::map<core::StageNodeKey, core::StageSemanticBinding> bindings;
+        bindings.emplace(core::StageNodeKey{key, address("guide")},
+                         core::StageCharacterBinding{
+                             core::SceneActorKey{std::get<core::ScenePresentationOwner>(owner),
+                                                 spatial_id<core::ActorSlotId>("guide")},
+                             spatial_id<core::CharacterId>("hero"),
+                             spatial_id<core::CharacterPresentationProfileId>("stage")});
+        occurrences.bind_semantic_bindings(std::move(bindings));
+        stages = occurrences.snapshot();
+        move("guide", 1440);
+    }
+    ~SpatialAudioHarness()
+    {
+        adapter.reset();
+        executor.begin_shutdown();
+        (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
+    }
+
+    static core::StageNodeAddress address(const char* name)
+    {
+        return {{}, {spatial_id<core::StageNodeId>(name)}};
+    }
+    void move(const char* name, float x)
+    {
+        stages.desired[{key, address(name)}].position = Vec3{x, 540, 0};
+    }
+    void remove(const char* name)
+    {
+        std::erase_if(stages.stages.front().nodes,
+                      [&](const auto& node) { return node.key.address == address(name); });
+    }
+    void admit()
+    {
+        adapter->admit_acoustics(std::make_shared<core::StageSnapshot>(stages), std::nullopt);
+    }
+    void present()
+    {
+        adapter->present_acoustics(
+            core::refresh_stage_acoustics({}, std::make_shared<core::StageSnapshot>(stages)),
+            std::nullopt);
+    }
+    core::AudioOperation
+    cue(std::uint64_t number,
+        std::optional<core::compiled::AudioSpatialSampling> sampling = {}) const
+    {
+        return {.id = core::AudioOperationId::from_number(number),
+                .action = core::compiled::AudioAction::Play,
+                .purpose = core::compiled::AudioPurpose::SoundEffect,
+                .audio_owner = owner,
+                .asset = spatial_id<core::AssetId>("audio-voice"),
+                .gain = 1,
+                .spatial_binding = core::compiled::AudioSpatialBinding{
+                    core::compiled::SceneActorAudioSpatialBinding{
+                        spatial_id<core::ActorSlotId>("guide")},
+                    sampling}};
+    }
+    // Accepts a cue, admits it, lets the clip load, then starts it.
+    std::uint32_t play(const core::AudioOperation& operation)
+    {
+        REQUIRE(adapter->prepare(operation));
+        admit();
+        REQUIRE(executor.run_until_idle(32));
+        adapter->poll_preparations();
+        REQUIRE(adapter->apply(operation));
+        return backend->next_voice - 1;
+    }
+    // Positive to the right, negative to the left, absent when silent.
+    std::optional<double> pan(std::uint32_t voice) const
+    {
+        const auto gains = backend->stereo_gains.at(voice);
+        if (gains == core::StereoGains{0, 0})
+            return std::nullopt;
+        return gains.right - gains.left;
+    }
+
+    core::CompiledProject project = load_project();
+    core::SessionState state = core::SessionState::create(project).value();
+    const core::FlowFrameId frame = core::flow_frame_id(state.flow_stack().back());
+    const core::PresentationOwner owner =
+        core::ScenePresentationOwner{frame, spatial_id<core::SceneId>("opening")};
+    const core::StageMountKey key{owner, spatial_id<core::StageMountSlotId>("main")};
+    std::shared_ptr<assets::MemoryAssetSource> source =
+        std::make_shared<assets::MemoryAssetSource>();
+    jobs::InlineJobExecutor executor;
+    assets::AssetManager assets;
+    FakeAudioBackend* backend = nullptr;
+    std::unique_ptr<AudioSystem> audio;
+    ProjectAudioAssetResolver resolver;
+    std::unique_ptr<RuntimeAudioAdapter> adapter;
+    std::optional<PublishedAudioAssets> publication;
+    core::StageOccurrences occurrences;
+    core::StageSnapshot stages;
+};
+
+} // namespace
+
+TEST_CASE("Spatial cues start at the pose their revision committed and then hold or follow",
+          "[spatial-audio]")
+{
+    SpatialAudioHarness host;
+    using enum core::compiled::AudioSpatialSampling;
+    host.present();
+    // The move and the cues belong to one revision. Nothing has drawn it yet.
+    host.move("guide", 480);
+    const auto held = host.cue(1), followed = host.cue(2, Track);
+    REQUIRE(host.adapter->prepare(held));
+    REQUIRE(host.adapter->prepare(followed));
+    CHECK(host.adapter->acoustics_admission_pending());
+    host.admit();
+    CHECK_FALSE(host.adapter->acoustics_admission_pending());
+    CHECK(host.backend->active_voice_count() == 0);
+
+    // The clip arrives after the source has moved on and the Camera has panned.
+    host.move("guide", 1440);
+    host.stages.desired[{host.key, host.address("camera")}].position = Vec3{-480, 0, 0};
+    host.present();
+    REQUIRE(host.executor.run_until_idle(32));
+    host.adapter->poll_preparations();
+    REQUIRE(host.adapter->apply(held));
+    const auto held_voice = host.backend->next_voice - 1;
+    REQUIRE(host.adapter->apply(followed));
+    const auto followed_voice = host.backend->next_voice - 1;
+    CHECK(host.pan(held_voice) == Catch::Approx(0).margin(1e-5));
+    CHECK(host.pan(followed_voice) == Catch::Approx(1));
+
+    host.stages.desired.erase({host.key, host.address("camera")});
+    host.present();
+    CHECK(host.pan(held_voice) == Catch::Approx(-0.5));
+    CHECK(host.pan(followed_voice) == Catch::Approx(0.5));
+}
+
+TEST_CASE("A playing spatial cue outlives its source and its Stage", "[spatial-audio]")
+{
+    SpatialAudioHarness host;
+    const auto voice = host.play(host.cue(1, core::compiled::AudioSpatialSampling::Track));
+    host.present();
+    CHECK(host.pan(voice) == Catch::Approx(0.5));
+
+    host.remove("guide");
+    host.stages.desired[{host.key, host.address("camera")}].position = Vec3{480, 0, 0};
+    host.present();
+    CHECK(host.pan(voice) == Catch::Approx(0));
+
+    const auto mounted = host.stages;
+    host.stages.stages.clear();
+    host.present();
+    CHECK(host.pan(voice) == Catch::Approx(0));
+    // The same slot may hold a Stage again, but this voice no longer listens to it.
+    host.stages = mounted;
+    host.stages.desired.erase({host.key, host.address("camera")});
+    host.present();
+    CHECK(host.pan(voice) == Catch::Approx(0));
+    CHECK(host.backend->active_voice_count() == 1);
+
+    host.backend->finish_all();
+    host.audio->update(0.0F);
+    (void)host.adapter->take_completions();
+    CHECK(host.adapter->take_async_diagnostics().empty());
+}
+
+TEST_CASE("A Stage without a listener silences playback that keeps running", "[spatial-audio]")
+{
+    SpatialAudioHarness host;
+    auto operation = host.cue(1);
+    operation.pause_policy = core::compiled::AudioPausePolicy::Unscaled;
+    operation.completion_owner = host.frame;
+    operation.completion =
+        core::AudioCompletionHandle{core::ScriptInvocationHandle::create(17).value()};
+    const auto unscaled = host.play(operation);
+    const auto paused = host.play(host.cue(2));
+    host.stages.stages.front().audio_listener = host.address("ear");
+    host.present();
+    CHECK(host.pan(unscaled) == Catch::Approx(0.5));
+
+    host.remove("ear");
+    for (int frame = 0; frame < 3; ++frame)
+        host.present();
+    CHECK_FALSE(host.pan(unscaled));
+    const auto diagnostics = host.adapter->take_async_diagnostics();
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics.front().code == "runtime_audio.listener_unavailable");
+    CHECK(diagnostics.front().severity == core::ErrorSeverity::Warning);
+
+    host.adapter->set_gameplay_paused(true);
+    CHECK_FALSE(host.backend->paused_voices.at(unscaled));
+    CHECK(host.backend->paused_voices.at(paused));
+    CHECK(host.backend->active_voice_count() == 2);
+    // The listener stays live while gameplay is paused.
+    host.stages.stages.front().audio_listener.reset();
+    host.present();
+    CHECK(host.pan(paused) == Catch::Approx(0.5));
+
+    host.stages.outputs.clear();
+    host.present();
+    CHECK_FALSE(host.pan(unscaled));
+    host.backend->finish_all();
+    host.audio->update(0.0F);
+    CHECK(host.adapter->take_completions().size() == 1);
+}
+
+TEST_CASE("A cue whose target left before admission is dropped or completes silently",
+          "[spatial-audio]")
+{
+    SpatialAudioHarness host;
+    host.remove("guide");
+    auto disposable = host.cue(1);
+    disposable.causality = core::compiled::AudioCausality::Disposable;
+    REQUIRE(host.adapter->prepare(disposable));
+    host.admit();
+    auto diagnostics = host.adapter->take_async_diagnostics();
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics.front().code == "runtime.audio_spatial_binding_unavailable");
+    REQUIRE(host.executor.run_until_idle(32));
+    host.adapter->poll_preparations();
+    CHECK(host.adapter->apply(disposable));
+    CHECK(host.backend->active_voice_count() == 0);
+
+    const auto causal = host.play(host.cue(2));
+    CHECK(host.backend->active_voice_count() == 1);
+    CHECK_FALSE(host.pan(causal));
+}
+
+TEST_CASE("Spatial desired loops follow whichever occurrence presents their target",
+          "[spatial-audio]")
+{
+    SpatialAudioHarness host(true);
+    host.admit();
+    core::PresentationDesiredAudio loop{.instance = spatial_id<core::DesiredAudioInstanceId>("hum"),
+                                        .owner = host.owner,
+                                        .purpose = core::compiled::AudioPurpose::Ambience,
+                                        .asset = spatial_id<core::AssetId>("audio-voice"),
+                                        .gain = 1};
+    loop.spatial_binding = host.cue(1).spatial_binding;
+    loop.spatial_binding->sampling.reset();
+    REQUIRE(host.adapter->reconcile_desired({loop}));
+    const auto voice = host.backend->next_voice - 1;
+    CHECK(host.pan(voice) == Catch::Approx(0.5));
+
+    host.move("guide", 480);
+    host.present();
+    CHECK(host.pan(voice) == Catch::Approx(-0.5));
+    const auto mounted = host.stages;
+    host.remove("guide");
+    host.present();
+    CHECK_FALSE(host.pan(voice));
+    host.stages = mounted;
+    host.present();
+    CHECK(host.pan(voice) == Catch::Approx(-0.5));
+    CHECK(host.backend->next_voice - 1 == voice);
 }

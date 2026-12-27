@@ -548,12 +548,11 @@ TEST_CASE("session state validates actors and shared Scene presentation state")
     REQUIRE(state.set_actor(compiled_project, actor));
     REQUIRE(state.actor(actor_key, owner) != nullptr);
     CHECK(state.actor(actor_key, owner)->character == id<CharacterId>("hero"));
-    auto actor_pan = state.resolve_audio_pan(
-        compiled_project, owner, 0.1,
-        compiled::AudioSpatialBinding{
-            compiled::SceneActorAudioSpatialBinding{id<ActorSlotId>("hero-slot")}});
-    REQUIRE(actor_pan);
-    CHECK(actor_pan.value() == Catch::Approx(0.6));
+    const compiled::AudioSpatialTarget hero =
+        compiled::SceneActorAudioSpatialBinding{id<ActorSlotId>("hero-slot")};
+    CHECK(state.audio_spatial_target_present(compiled_project, owner, hero));
+    CHECK_FALSE(state.audio_spatial_target_present(compiled_project,
+                                                   state.session_presentation_owner(), hero));
     REQUIRE(state.set_actor_presentation_complete(compiled_project, actor_key, owner, true));
     CHECK(state.actor(actor_key, owner)->presentation_complete);
 
@@ -628,7 +627,7 @@ TEST_CASE("session state validates actors and shared Scene presentation state")
     CHECK_FALSE(state.remove_actor(compiled_project, actor_key, owner));
 }
 
-TEST_CASE("audio Room Anchor Spatial Binding resolves from effective Room geometry")
+TEST_CASE("Audio Spatial Bindings reach only Anchors of the current Room")
 {
     std::ifstream input(
         std::string(NOVELTEA_SOURCE_DIR) +
@@ -654,12 +653,26 @@ TEST_CASE("audio Room Anchor Spatial Binding resolves from effective Room geomet
     REQUIRE(created);
     auto state = std::move(created).value();
     const auto owner = state.session_presentation_owner();
-    auto pan = state.resolve_audio_pan(
-        project, owner, -0.1,
-        compiled::AudioSpatialBinding{compiled::RoomAnchorAudioSpatialBinding{
-            id<RoomId>("start"), id<RoomAnchorId>("door")}});
-    REQUIRE(pan);
-    CHECK(pan.value() == Catch::Approx(0.5));
+    const auto anchor = [](const char* room, const char* name) {
+        return compiled::AudioSpatialTarget{
+            compiled::RoomAnchorAudioSpatialBinding{id<RoomId>(room), id<RoomAnchorId>(name)}};
+    };
+    CHECK_FALSE(state.audio_spatial_target_present(project, owner, anchor("start", "door")));
+    REQUIRE(state.commit_room_entry(project, id<RoomId>("start"), std::nullopt, false));
+    CHECK(state.audio_spatial_target_present(project, owner, anchor("start", "door")));
+    CHECK_FALSE(state.audio_spatial_target_present(project, owner, anchor("start", "missing")));
+    CHECK_FALSE(state.audio_spatial_target_present(project, owner, anchor("missing", "door")));
+
+    DesiredAudioInstance loop{.instance = id<DesiredAudioInstanceId>("hum"),
+                              .owner = owner,
+                              .purpose = compiled::AudioPurpose::Ambience,
+                              .asset = id<AssetId>("audio-voice"),
+                              .spatial_binding = compiled::AudioSpatialBinding{
+                                  anchor("start", "door"), compiled::AudioSpatialSampling::Track}};
+    REQUIRE(state.upsert_desired_audio(project, loop));
+    CHECK_FALSE(state.desired_audio().front().spatial_binding->sampling);
+    loop.spatial_binding->sampling = compiled::AudioSpatialSampling::Snapshot;
+    CHECK_FALSE(state.upsert_desired_audio(project, loop));
 }
 
 TEST_CASE("desired audio supports layered ambience and explicit replacement policy")

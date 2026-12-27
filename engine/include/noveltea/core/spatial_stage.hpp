@@ -1022,6 +1022,8 @@ struct Stage {
     std::vector<StageCastEntry> cast = {};
     ToneMapping tone_mapping = default_stage_tone_mapping(space);
     Vec3 spring_wind = {};
+    // Absent elects the first visible viewport Camera.
+    std::optional<StageNodeAddress> audio_listener = std::nullopt;
     // Synthetic host of one previewed Composition, whose own Stage outputs do not exist here.
     bool preview_host = false;
 };
@@ -1157,6 +1159,7 @@ struct MountedStage {
     std::optional<RoomVisitInstanceId> reset = std::nullopt;
     ToneMapping tone_mapping = default_stage_tone_mapping(space);
     Vec3 spring_wind = {};
+    std::optional<StageNodeAddress> audio_listener = std::nullopt;
     bool operator==(const MountedStage&) const = default;
 };
 
@@ -1696,6 +1699,16 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
 canonical_interactable_visible(const StageSnapshot& snapshot,
                                const InteractableInstanceId& instance, Size reference,
                                const StageEvaluationSamples& logical_samples);
+
+struct SampledCameraLens {
+    CameraProjection projection;
+    Mat4 world;
+};
+// The output's authored lens with live Controller zoom, and its world pose after containment.
+[[nodiscard]] std::optional<SampledCameraLens>
+sample_camera_lens(const MountedStage& stage, const StageOutputSnapshot& output,
+                   const StageEvaluationSamples& samples, const Mat4& camera_world);
+[[nodiscard]] Rect viewport_output_rect(const ViewportOutput& output, Rect target) noexcept;
 
 // The target viewport is in logical pixels; a ViewportOutput maps its normalized
 // rectangle into it. A surface output uses the supplied surface extent directly.

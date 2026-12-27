@@ -7,12 +7,25 @@ import {
   stageHasHdrOutput,
   type CompositionData,
   type StageData,
+  type StageNodeData,
 } from '../../../shared/project-schema/authoring-spatial';
 import { SpringWindFields } from './HumanoidModelFields';
 import { StageOwnershipPanel } from './StageOwnershipPanel';
 import type { StageOutputInspectionControl } from './inspector/StageOutputInspection';
 import { StageOutputsPanel } from './inspector/StageOutputsPanel';
-import { commitStageSpringWind, commitStageToneMapping } from './spatial-record-editing';
+import {
+  commitStageAudioListener,
+  commitStageSpringWind,
+  commitStageToneMapping,
+} from './spatial-record-editing';
+
+// Composition content is private, so only the Stage's own Nodes can listen.
+function stageNodePaths(nodes: readonly StageNodeData[], parent: string[] = []): string[][] {
+  return nodes.flatMap((node) => {
+    const path = [...parent, node.id];
+    return [path, ...stageNodePaths(node.children ?? [], path)];
+  });
+}
 
 export function StageRootInspector({
   project,
@@ -47,6 +60,22 @@ export function StageRootInspector({
   const setToneMapping = (curve: StageData['toneMapping']) => {
     if (!isStage) return;
     void commitStageToneMapping(stageId, space, data.toneMapping, curve)
+      .then((result) =>
+        onError(
+          result.ok ? null : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
+        ),
+      )
+      .catch((reason: unknown) =>
+        onError(reason instanceof Error ? reason.message : String(reason)),
+      );
+  };
+  const setAudioListener = (path: string) => {
+    if (!isStage) return;
+    void commitStageAudioListener(
+      stageId,
+      data.audioListener,
+      path ? { compositionInstances: [], terminal: path.split('/') } : undefined,
+    )
       .then((result) =>
         onError(
           result.ok ? null : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
@@ -106,6 +135,34 @@ export function StageRootInspector({
           onError={onError}
           inspection={edit ? inspection : undefined}
         />
+      )}
+
+      {isStage && (
+        <div className="space-y-1">
+          <label className="flex items-center justify-between gap-2">
+            <span>{t('stageShell.audioListener')}</span>
+            <select
+              className="h-7 min-w-0 rounded border border-input bg-background px-1.5 text-xs"
+              disabled={!edit}
+              value={data.audioListener?.terminal.join('/') ?? ''}
+              onChange={(event) => setAudioListener(event.currentTarget.value)}
+            >
+              <option value="">{t('stageShell.audioListenerCamera')}</option>
+              {stageNodePaths(data.nodes)
+                .map((path) => path.join('/'))
+                .map((path) => (
+                  <option key={path} value={path}>
+                    {path}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <p className="text-muted-foreground">
+            {data.audioListener
+              ? t('stageShell.audioListenerNodeHint')
+              : t('stageShell.audioListenerCameraHint')}
+          </p>
+        </div>
       )}
 
       {isStandaloneStage && (

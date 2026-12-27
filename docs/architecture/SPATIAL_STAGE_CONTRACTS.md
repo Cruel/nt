@@ -622,6 +622,9 @@ Material), or cut themselves out with `compositing.mask.output`.
   camera cut, remount or changed source needs a new image before publication.
 - **Input:** feeds are display-only. A consumer may have an ordinary Input Region, but a hit on it is never
   passed on to the feed's camera.
+- **Sound:** a feed never supplies the Stage's Audio Listener. See
+  [Stereo position](../runtime/AUDIO_PLAYBACK.md#stereo-position) for `audioListener`, which must name a Node
+  the Stage itself owns.
 
 ### Sibling mounts
 

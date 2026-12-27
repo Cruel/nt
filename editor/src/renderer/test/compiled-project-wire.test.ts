@@ -1002,6 +1002,7 @@ it('accepts only the current Audio Spatial Binding shape', () => {
     { panSource: actor, spatialBinding: undefined },
     { spatialBinding: { ...actor, anchorId: 'door' } },
     { spatialBinding: { ...actor, kind: 'stage-node' } },
+    { spatialBinding: { ...actor, sampling: 'follow' } },
   ])
     expect(compiledProjectWireSchema.safeParse(spatialBindingWire(fields)).success).toBe(false);
 });

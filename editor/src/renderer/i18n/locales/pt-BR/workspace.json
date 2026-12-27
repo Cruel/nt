@@ -377,6 +377,10 @@
     "animation": "Sequências de sprites e clipes de vídeo."
   },
   "stageShell": {
+    "audioListener": "Ouvinte de áudio",
+    "audioListenerCamera": "Primeira câmera visível",
+    "audioListenerCameraHint": "Sem uma câmera de viewport visível, este Stage fica em silêncio.",
+    "audioListenerNodeHint": "Os sons são ouvidos a partir deste nó. Se ele ficar indisponível, este Stage fica em silêncio.",
     "preparingPreview": "Preparando a pré-visualização…",
     "videoPreparationFailed": "Não foi possível preparar {{assets}}. Abra o recurso de vídeo para verificar ou substituir a origem.",
     "videoPreparationHint": "Os vídeos podem levar alguns minutos para ficar prontos. Você pode continuar editando.",

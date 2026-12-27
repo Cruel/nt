@@ -2624,16 +2624,10 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         }
         validate_asset(project, std::optional<AssetId>{audio.asset}, compiled::AssetKind::Audio,
                        "desired audio asset", diagnostics);
-        auto resolved_pan =
-            state.resolve_audio_pan(project, audio.owner, audio.pan, audio.spatial_binding);
-        if (!resolved_pan) {
-            append_diagnostics(diagnostics, std::move(resolved_pan).error());
-            continue;
-        }
         result.publication.desired_audio.push_back(
             {audio.instance, audio.owner, audio.purpose, audio.pause_policy, audio.asset,
-             audio.gain, *resolved_pan.value_if(), audio.spatial_binding, audio.fade_in,
-             audio.fade_out, audio.replacement_key, audio.loop_range, audio.start_ms});
+             audio.gain, audio.pan, audio.spatial_binding, audio.fade_in, audio.fade_out,
+             audio.replacement_key, audio.loop_range, audio.start_ms});
     }
 
     result.publication.desired_audio_filters = state.desired_audio_filters();

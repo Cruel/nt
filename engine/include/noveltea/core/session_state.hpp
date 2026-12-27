@@ -659,10 +659,11 @@ public:
     [[nodiscard]] Result<void, Diagnostics>
     apply_audio_filter_mutation(const CompiledProject& project, const PresentationOwner& owner,
                                 const compiled::AudioFilterMutation& mutation, bool skipping);
-    [[nodiscard]] Result<double, Diagnostics>
-    resolve_audio_pan(const CompiledProject& project, const PresentationOwner& owner,
-                      double fixed_pan,
-                      const std::optional<compiled::AudioSpatialBinding>& source) const;
+    // Whether the committed state presents this target now. Poses are resolved from the Stages
+    // projected out of the same state.
+    [[nodiscard]] bool
+    audio_spatial_target_present(const CompiledProject& project, const PresentationOwner& owner,
+                                 const compiled::AudioSpatialTarget& target) const;
     [[nodiscard]] Result<void, Diagnostics>
     apply_presentation_target(const CompiledProject& project,
                               const PresentationTargetDraft& target);

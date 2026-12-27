@@ -112,6 +112,9 @@ void RuntimeAudioAdapter::swap_session_state(RuntimeAudioAdapter& other) noexcep
     swap(m_live_seeks, other.m_live_seeks);
     swap(m_speech_resets, other.m_speech_resets);
     swap(m_preparations, other.m_preparations);
+    swap(m_acoustics, other.m_acoustics);
+    swap(m_acoustic_room, other.m_acoustic_room);
+    swap(m_silent_listeners, other.m_silent_listeners);
     swap(m_locale_replacements, other.m_locale_replacements);
     swap(m_preparation_failures, other.m_preparation_failures);
     swap(m_async_diagnostics, other.m_async_diagnostics);
@@ -505,6 +508,135 @@ RuntimeAudioAdapter::find_preparation(core::AudioOperationId operation) noexcept
     return found == m_preparations.end() ? nullptr : &*found;
 }
 
+void RuntimeAudioAdapter::evaluate_voice(SpatialVoice& voice) const
+{
+    const auto* mount =
+        voice.target ? core::find_acoustic_mount(m_acoustics, *voice.target) : nullptr;
+    if (!mount)
+        return;
+    const auto result = core::evaluate_acoustics({.pose = voice.target->pose,
+                                                  .mode = core::AcousticMode::Pan,
+                                                  .numeric_pan = voice.pan,
+                                                  .canvas = voice.target->canvas},
+                                                 mount->listener);
+    // An invalid live lens keeps the last mix.
+    if (result)
+        voice.gains = result->gains;
+}
+
+void RuntimeAudioAdapter::follow_voice(SpatialVoice& voice) const
+{
+    if (!voice.target || voice.detached)
+        return;
+    if (!core::find_acoustic_mount(m_acoustics, *voice.target)) {
+        voice.detached = voice.mount_seen;
+        return;
+    }
+    voice.mount_seen = true;
+    if (voice.tracks) {
+        if (core::track_stage_acoustic_target(m_acoustics, *voice.target))
+            voice.source_seen = true;
+        else if (voice.source_seen)
+            voice.tracks = false;
+    }
+    evaluate_voice(voice);
+}
+
+std::optional<core::StereoGains>
+RuntimeAudioAdapter::desired_gains(const core::PresentationDesiredAudio& desired) const
+{
+    if (!desired.spatial_binding)
+        return std::nullopt;
+    // A loop is durable, so it follows whatever occurrence presents its target now.
+    SpatialVoice voice{
+        .target = core::resolve_stage_acoustic_target(m_acoustics, m_acoustic_room, desired.owner,
+                                                      desired.spatial_binding->target),
+        .pan = static_cast<float>(desired.pan)};
+    evaluate_voice(voice);
+    return voice.gains;
+}
+
+void RuntimeAudioAdapter::present_acoustics(core::StageAcousticFrame frame,
+                                            const std::optional<core::RoomId>& room)
+{
+    m_acoustics = std::move(frame);
+    m_acoustic_room = room;
+    std::erase_if(m_silent_listeners, [&](const auto& key) {
+        const auto mount =
+            std::ranges::find(m_acoustics.mounts, key, &core::StageAcousticMount::key);
+        return mount == m_acoustics.mounts.end() || !mount->listener_unavailable;
+    });
+    for (const auto& mount : m_acoustics.mounts)
+        if (mount.listener_unavailable && m_silent_listeners.insert(mount.key).second) {
+            auto diagnostic =
+                audio_error("runtime_audio.listener_unavailable",
+                            "The Audio Listener of Stage slot '" + mount.key.slot.text() +
+                                "' is unavailable, so the Stage is silent");
+            diagnostic.severity = core::ErrorSeverity::Warning;
+            m_async_diagnostics.push_back(std::move(diagnostic));
+        }
+    for (auto& active : m_active)
+        if (active.spatial) {
+            follow_voice(*active.spatial);
+            m_audio.set_track_stereo_gains(active.track, active.spatial->gains);
+        }
+    for (auto& preparation : m_preparations)
+        if (preparation.spatial)
+            follow_voice(*preparation.spatial);
+    for (const auto& desired : m_desired)
+        if (const auto gains = desired_gains(desired.desired))
+            m_audio.set_track_stereo_gains(desired.track, *gains);
+}
+
+bool RuntimeAudioAdapter::acoustics_admission_pending() const noexcept
+{
+    return std::ranges::any_of(m_preparations, [](const auto& preparation) {
+        return preparation.operation.spatial_binding && !preparation.spatial &&
+               !preparation.dropped;
+    });
+}
+
+void RuntimeAudioAdapter::admit_acoustics(std::shared_ptr<const core::StageSnapshot> stages,
+                                          const std::optional<core::RoomId>& room)
+{
+    if (stages != m_acoustics.snapshot)
+        m_acoustics = core::refresh_stage_acoustics(m_acoustics, std::move(stages));
+    m_acoustic_room = room;
+    for (auto& preparation : m_preparations)
+        admit_spatial_cue(preparation);
+}
+
+void RuntimeAudioAdapter::admit_spatial_cue(PendingPreparation& preparation)
+{
+    const auto& operation = preparation.operation;
+    if (!operation.spatial_binding || !operation.audio_owner || preparation.spatial ||
+        preparation.dropped)
+        return;
+    SpatialVoice voice{.target = core::resolve_stage_acoustic_target(
+                           m_acoustics, m_acoustic_room, *operation.audio_owner,
+                           operation.spatial_binding->target),
+                       .pan = static_cast<float>(operation.pan),
+                       .tracks = core::compiled::one_shot_spatial_sampling(
+                                     *operation.spatial_binding, operation.purpose) ==
+                                 core::compiled::AudioSpatialSampling::Track};
+    if (!voice.target) {
+        auto diagnostic = audio_error("runtime.audio_spatial_binding_unavailable",
+                                      "Audio Spatial Binding target is not mounted");
+        diagnostic.severity = core::ErrorSeverity::Warning;
+        m_async_diagnostics.push_back(std::move(diagnostic));
+        // The wait of a causal cue already exists by now, so it plays silently to completion.
+        if (operation.causality == core::compiled::AudioCausality::Disposable) {
+            preparation.dropped = true;
+            preparation.ready_lease.reset();
+            if (preparation.handle)
+                preparation.handle.cancel();
+            return;
+        }
+    }
+    evaluate_voice(voice);
+    preparation.spatial = std::move(voice);
+}
+
 const RuntimeAudioAdapter::PendingPreparation*
 RuntimeAudioAdapter::find_preparation(core::AudioOperationId operation) const noexcept
 {
@@ -584,7 +716,8 @@ void RuntimeAudioAdapter::discard_preparation(core::AudioOperationId operation) 
 
 core::Result<TypedRuntimeOperationDisposition, core::Diagnostic>
 RuntimeAudioAdapter::start_playback(const core::AudioOperation& operation,
-                                    const assets::AssetLease<assets::AudioAsset>& lease)
+                                    const assets::AssetLease<assets::AudioAsset>& lease,
+                                    std::optional<SpatialVoice> spatial)
 {
     using Result = core::Result<TypedRuntimeOperationDisposition, core::Diagnostic>;
     if (!operation.audio_owner)
@@ -596,6 +729,7 @@ RuntimeAudioAdapter::start_playback(const core::AudioOperation& operation,
                         .volume = effective_gain(operation.purpose, operation.gain),
                         .pitch = 1.0F,
                         .pan = static_cast<float>(operation.pan),
+                        .stereo_gains = spatial ? std::optional{spatial->gains} : std::nullopt,
                         .loop = false,
                         .fade_in_seconds = operation.action == core::compiled::AudioAction::FadeIn
                                                ? seconds(operation.fade)
@@ -620,7 +754,8 @@ RuntimeAudioAdapter::start_playback(const core::AudioOperation& operation,
         operation.id, operation.purpose, operation.pause_policy, *operation.audio_owner,
         operation.causality, *operation.asset, operation.gain, operation.pan, track, lease->path,
         report_termination ? std::optional<core::AudioOperationId>{operation.id} : std::nullopt,
-        false, false, operation.speaker, operation.speech_sync, operation.duck});
+        false, false, operation.speaker, operation.speech_sync, operation.duck,
+        std::move(spatial)});
     m_audio.set_track_paused(track, should_pause(operation.pause_policy, *operation.audio_owner));
     refresh_mix_and_pause();
 
@@ -777,6 +912,22 @@ RuntimeAudioAdapter::apply(const core::AudioOperation& operation)
             m_typed_assets.leased_audio_on_owner(*request.value_if());
         std::optional<assets::AssetLease<assets::AudioAsset>> prepared_lease;
         auto* preparation = find_preparation(operation.id);
+        if (preparation == nullptr && operation.spatial_binding) {
+            auto prepared = prepare(operation);
+            if (!prepared)
+                return Result::failure(std::move(prepared).error());
+            poll_preparations();
+            preparation = find_preparation(operation.id);
+            if (preparation == nullptr)
+                return Result::failure(audio_error("runtime_audio.asset_preparation_failed",
+                                                   "Spatial audio could not be prepared"));
+        }
+        if (preparation != nullptr)
+            admit_spatial_cue(*preparation);
+        if (preparation != nullptr && preparation->dropped) {
+            discard_preparation(operation.id);
+            return Result::success(TypedRuntimeOperationDisposition::Completed);
+        }
         if (lease == nullptr && preparation != nullptr && preparation->ready_lease) {
             prepared_lease = *preparation->ready_lease;
             lease = &*prepared_lease;
@@ -802,7 +953,8 @@ RuntimeAudioAdapter::apply(const core::AudioOperation& operation)
                 "Causal audio operation was delivered before its demand lease became ready"));
         }
 
-        auto started = start_playback(preparation ? preparation->operation : operation, *lease);
+        auto started = start_playback(preparation ? preparation->operation : operation, *lease,
+                                      preparation ? preparation->spatial : std::nullopt);
         std::erase_if(m_preparations,
                       [&](const auto& value) { return value.operation.id == operation.id; });
         return started;
@@ -896,7 +1048,7 @@ void RuntimeAudioAdapter::poll_preparations()
 {
     poll_seek_outcomes();
     for (auto current = m_preparations.begin(); current != m_preparations.end();) {
-        if (current->covered_by_gate) {
+        if (current->covered_by_gate || current->dropped) {
             ++current;
             continue;
         }
@@ -941,7 +1093,8 @@ void RuntimeAudioAdapter::poll_preparations()
 
         if (current->operation.causality == core::compiled::AudioCausality::Disposable &&
             current->delivery_observed && current->ready_lease) {
-            auto started = start_playback(current->operation, *current->ready_lease);
+            auto started =
+                start_playback(current->operation, *current->ready_lease, current->spatial);
             if (!started) {
                 auto diagnostic = std::move(started).error();
                 diagnostic.message = "Cosmetic audio was dropped: " + diagnostic.message;
@@ -1075,21 +1228,23 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                            value.locale_suspended;
                 });
             if (active != m_active.end()) {
-                AudioTrackDesc desc{.track_id = active->track,
-                                    .bus = audio_bus(active->purpose),
-                                    .volume = effective_gain(active->purpose, active->gain),
-                                    .pitch = 1.0F,
-                                    .pan = static_cast<float>(active->pan),
-                                    .loop = false,
-                                    .fade_in_seconds = 0.0F,
-                                    .fade_out_seconds = 0.0F,
-                                    .replace_mode = AudioTrackReplaceMode::Replace,
-                                    .start_normalized_position = current->normalized_progress,
-                                    .start_paused =
-                                        should_pause(active->pause_policy, active->owner),
-                                    .seekable = true,
-                                    .speech_sync = active->speech_sync,
-                                    .duck = active->duck};
+                AudioTrackDesc desc{
+                    .track_id = active->track,
+                    .bus = audio_bus(active->purpose),
+                    .volume = effective_gain(active->purpose, active->gain),
+                    .pitch = 1.0F,
+                    .pan = static_cast<float>(active->pan),
+                    .stereo_gains =
+                        active->spatial ? std::optional{active->spatial->gains} : std::nullopt,
+                    .loop = false,
+                    .fade_in_seconds = 0.0F,
+                    .fade_out_seconds = 0.0F,
+                    .replace_mode = AudioTrackReplaceMode::Replace,
+                    .start_normalized_position = current->normalized_progress,
+                    .start_paused = should_pause(active->pause_policy, active->owner),
+                    .seekable = true,
+                    .speech_sync = active->speech_sync,
+                    .duck = active->duck};
                 started = static_cast<bool>(m_audio.play_track(active->track, *lease, desc));
                 if (started) {
                     active->physical_path = current->request.path;
@@ -1109,6 +1264,7 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                     .volume = effective_gain(desired->desired.purpose, desired->desired.gain),
                     .pitch = 1.0F,
                     .pan = static_cast<float>(desired->desired.pan),
+                    .stereo_gains = desired_gains(desired->desired),
                     .loop = true,
                     .fade_in_seconds = 0.0F,
                     .fade_out_seconds = 0.0F,
@@ -1451,6 +1607,7 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
                             .volume = effective_gain(start.desired.purpose, start.desired.gain),
                             .pitch = 1.0F,
                             .pan = static_cast<float>(start.desired.pan),
+                            .stereo_gains = desired_gains(start.desired),
                             .loop = true,
                             .fade_in_seconds = seconds(start.desired.fade_in),
                             .fade_out_seconds = seconds(start.desired.fade_out),
@@ -1613,7 +1770,10 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::commit_prepared_desir
     m_effective_filters = std::move(prepared.filters);
     m_has_filter_state = m_has_filter_state || !m_effective_filters.empty();
     for (const auto& track : m_desired)
-        m_audio.set_track_pan(track.track, static_cast<float>(track.desired.pan));
+        if (const auto gains = desired_gains(track.desired))
+            m_audio.set_track_stereo_gains(track.track, *gains);
+        else
+            m_audio.set_track_pan(track.track, static_cast<float>(track.desired.pan));
     refresh_mix_and_pause();
     return Result::success();
 }
@@ -1777,6 +1937,9 @@ void RuntimeAudioAdapter::reset(
             preparation.handle.cancel();
     }
     m_preparations.clear();
+    m_acoustics = {};
+    m_acoustic_room.reset();
+    m_silent_listeners.clear();
     for (const auto& seek : m_live_seeks)
         m_audio.cancel_voice_seek(seek.voice, seek.generation);
     m_live_seeks.clear();
