@@ -208,7 +208,7 @@
       ]
     },
     "guides/project-model.md": {
-      "reviewed": "2026-12-24",
+      "reviewed": "2026-12-27",
       "strategy": "Invariant-first guide for Project ownership, stable identity, Definitions/Instances/occurrences, file-backed Script Modules, Archetypes/Traits/Properties, four-way state separation (Profile vs. Save vs. Rollback vs. Disposable), and distribution notices.",
       "sources": [
         {
@@ -236,12 +236,12 @@
         },
         {
           "input": "editor/src/shared/project-workspace/sparse-record-yaml-source.ts",
-          "sha256": "64b9f9200058e6a631e3ecd83287b3347996a399331713d0de3c3a17826cd763"
+          "sha256": "ce9b54436c10715bcb54142d0c0807ca039ce37f99bf210b857bf3525985c22d"
         }
       ]
     },
     "guides/spatial-and-3d.md": {
-      "reviewed": "2026-12-26",
+      "reviewed": "2026-12-27",
       "strategy": "Invariant-first guide for Rooms, Stages, Stage Node attachment exclusivity, World3D lighting/shadows, Materials, prepared Models, skinning/morphs/layers, and VRM 1.0/VRMA 1.0/MToon/SpringBones/IK.",
       "sources": [
         {
@@ -290,7 +290,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-spatial.ts",
-          "sha256": "ec0b84032576b35ae4dc48cd89774cbb0d54b2f189c3ec114be24acefc91c10e"
+          "sha256": "6cdcc79de20d74bd3855de49b4c4592c32bacf810e78c969b1fefba15f3b28d1"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.models",
@@ -326,7 +326,7 @@
         },
         {
           "input": "engine/contracts/stage-node-attachments.json",
-          "sha256": "b93e4de2b5af81c1be9359a0fd89771f28dbf6a1a938c2aa91a5bf35665733b8"
+          "sha256": "72336a32311c87a6a0f88d9fa7492f710521329af7b0d966526a329d22a65363"
         }
       ]
     },
@@ -358,7 +358,7 @@
       ]
     },
     "guides/story-and-vn.md": {
-      "reviewed": "2026-12-26",
+      "reviewed": "2026-12-27",
       "strategy": "Invariant-first guide for Characters, Dialogues, retained Dialogue Windows, Scenes, Player Profiles, Rollback/Rollforward, VN playback loop, voiceLocale, and Input Actions.",
       "sources": [
         {
@@ -388,7 +388,7 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-scenes.ts",
-          "sha256": "63d08c8404324017298586e16a7450c16e4eeb179f3b7c36f16715e175bab804"
+          "sha256": "006de4dcafefe0c57afebde715649bb7d3b5c8aeed66730e6342498296309115"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.profile",
@@ -842,7 +842,7 @@
       ]
     },
     "workflows/AUTHORING.md": {
-      "reviewed": "2026-12-24",
+      "reviewed": "2026-12-27",
       "strategy": "Concise coding-agent operating procedure for file-first editing, typography.yaml, CLI/transaction routing, validation, spatial verification, and localization workflows.",
       "sources": [
         {
@@ -856,7 +856,7 @@
       "watches": [
         {
           "input": "editor/src/shared/project-workspace/",
-          "sha256": "e9182c3fc8d38c936f85b10fb118052a902e45571bdb696f21d5ad653d014f97"
+          "sha256": "56b4389b733dd6abd1b2cb35c162a52430f25622ea7e5b4d965755dfe0095e22"
         },
         {
           "input": "tools/editor_tool/native_cli_help.txt",

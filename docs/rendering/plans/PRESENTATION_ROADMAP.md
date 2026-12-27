@@ -79,7 +79,7 @@ flowchart LR
 | Spec | Dependencies | Readiness | Core Focus |
 |---|---|---|---|
 | **[1. Visual Compositing & Grid Deformation](COMPOSITING_AND_GRID_DEFORMATION.md)** | None | **Delivered (#906–#923); [V2 #924](https://github.com/Cruel/nt/issues/924)** | Registered Compositing and Deformation attachments, explicit Canvas isolation, live Stage Outputs, shared grids, typed numeric control, native inspection overlays and a dedicated reference Project. |
-| **2. Internal HDR Color Pipeline & Stage-Output Postprocess** | Coordinate shared contracts with Spec 1 | **[Spec #957 published](https://github.com/Cruel/nt/issues/957)** | Per-output Canvas and World HDR, Compositing emission, visible-brightness bloom, one SDR resolve, ordered Stage Output Postprocess Chains and strict SDR parity. |
+| **2. Internal HDR Color Pipeline & Stage-Output Postprocess** | Coordinate shared contracts with Spec 1 | **Delivered (#958–#974); [V2 #975](https://github.com/Cruel/nt/issues/975)** | Per-output Canvas and World HDR, Compositing emission, visible-brightness bloom, one SDR resolve, ordered Stage Output Postprocess Chains and strict SDR parity. |
 | **3. Stateful GPU Runtime (Field Simulations, Particles, Curves & Impulses)** | Soft dependency on **Spec 1** (`BlendMode`, linear masks) & **Spec 2** (`RenderHost` float target capabilities) | Grill once Specs 1 & 2 `RenderHost` contracts settle | **Wave 1:** Multi-substep ping-pong MRT float pool, data-output Material contract, occurrence-scoped `Simulation Surface`s, pointer-UV & spatial impulse queue, `ReactiveSpring` impulses. **Wave 2:** `particle-process` role, `Particle Emitter`, particle-compatible draw contract, standard configurable preset, inline 1D LUT curve/gradient Material params, stateful Material previewer. |
 | **4. Parameter Coordination, Unified Binding & Integrated Reference Witness** | After **Specs 1–3** land their attachments | Queue as final integration spec *(numeric `Composition` input tracks can split earlier if desired)* | Motion Track channels for numeric `Composition` inputs & new attachment params, unified Editor binding control with full Authoritative/Finite/Controller/Disposable precedence, and the capstone **integrated illustrated-environment reference project** (V2 witness + reusable diorama `Composition`s). |
 | **5. 3D Positional Audio (`AudioSource`)** | None | **[Spec #988 published](https://github.com/Cruel/nt/issues/988)** | Audio Source attachments, one logical Audio Listener per mounted Stage and Audio Spatial Bindings for cues. |
@@ -110,7 +110,7 @@ flowchart LR
 
 ### 2. Internal HDR Color Pipeline & Stage-Output Postprocess
 
-[Parent specification #957](https://github.com/Cruel/nt/issues/957) owns delivery and acceptance. [ADR 0024](../../adr/0024-stage-output-color-and-postprocessing.md) records the agreed Stage Output boundary, unlit color policy and distinction between authored chains and saved Postprocess Effects. Implementation is pending.
+[Parent specification #957](https://github.com/Cruel/nt/issues/957) owns delivery and acceptance. [ADR 0024](../../adr/0024-stage-output-color-and-postprocessing.md) records the agreed Stage Output boundary, unlit color policy and distinction between authored chains and saved Postprocess Effects. Implementation is delivered; [#975](https://github.com/Cruel/nt/issues/975) records integrated certification.
 
 #### Output boundary
 

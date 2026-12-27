@@ -1,6 +1,6 @@
 # Resolve HDR within each Stage Output
 
-Status: accepted design for [Internal HDR and Stage-Output Postprocess](../rendering/plans/PRESENTATION_ROADMAP.md#2-internal-hdr-color-pipeline--stage-output-postprocess), pending implementation.
+Status: accepted design for [Internal HDR and Stage-Output Postprocess](../rendering/plans/PRESENTATION_ROADMAP.md#2-internal-hdr-color-pipeline--stage-output-postprocess), implemented by #958–#974.
 
 One Camera can supply a luminous main view and an inexpensive monitor feed. Each
 Stage Output therefore opts into HDR independently, on both Canvas and World.

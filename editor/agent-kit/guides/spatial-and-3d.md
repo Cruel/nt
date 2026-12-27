@@ -134,6 +134,36 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   Tint tracks blend in linear light and need `blend: replace`. Reactive Drivers and `oscillate` cannot write
   tint; use them on strength. Declare `emission: {strength: 0}` for a light that starts off.
 
+## HDR outputs, bloom, and output postprocessing
+
+These belong to one entry of a Stage's `outputs`, not to the Stage or a Material:
+
+```yaml
+outputs:
+  - camera: { compositionInstances: [], terminal: [camera] }
+    target: { kind: viewport }
+    colorPipeline: hdr
+    bloom: {}
+    postprocess:
+      - { material: warm-tint, parameters: {}, textures: {} }
+```
+
+- `colorPipeline: hdr` (default `sdr`) draws that output in linear light, then applies bloom, the
+  Stage `toneMapping` and sRGB once to the whole picture, unlit art and in-world Layouts included.
+  Keep color-critical art, such as portraits, on a separate SDR output. Screen UI is never affected.
+- `compositing.emission` and `bloom` need HDR. `bloom` on an SDR output is rejected. Its fields are
+  `threshold`, `softKnee`, `intensity` and `scatter`; `{}` uses the defaults.
+- `postprocess` runs up to 4 `postprocess`-role Materials in order, on SDR or HDR outputs, after tone
+  mapping. Parameters take literals, Property bindings and standard facets. `clock: unscaled` keeps a
+  pass's `occurrence-time` running while the game is paused. This chain is authored and never saved,
+  unlike the saved World and Screen Postprocess Effects.
+- Custom scene fragments on an HDR output need `shaderOutput: sdr-and-linear-hdr` (see
+  [`../technical/SHADERS.md`](../technical/SHADERS.md)).
+- A device without HDR support draws the output as SDR, without bloom or `compositing.emission`.
+  Engine3D emission and the `postprocess` chain stay. Check that the art still reads that way.
+- Too many large HDR outputs fail at render time with `stage.effect_memory_capacity`; `validate`
+  alone does not catch it. Run `noveltea render room <id>`.
+
 ## Visuals, Input Regions, and picking
 
 - Canvas draws sort by plane (`background`, `content`, `overlay`) then `painterOrder`. Bounds are
@@ -155,10 +185,10 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
 - Per-Stage caps: **8 direct lights** (`directional`, `point`, `spot`) and **1 `directional` + 2
   `spot` shadow casters** (max 3 total; overflow ranks deterministically by `(castShadows desc,
 directional first, authored tree order)` and demotes excess casters rather than failing).
-- Unlit surfaces (`engine-3d-unlit`, `Visual`, `Text`, `LayoutSurface`) bypass lights and tone
-  mapping. Lit surfaces with zero active lights render emissive-only.
-- Stage `toneMapping` defaults to `aces` on `world-3d`, which also accepts `reinhard` and
-  `none`. SDR `canvas-2d` defaults to `none` and accepts an explicit `none`.
+- Unlit surfaces (`engine-3d-unlit`, `Visual`, `Text`, `LayoutSurface`) bypass lights, and on SDR
+  outputs also tone mapping. Lit surfaces with zero active lights render emissive-only.
+- Stage `toneMapping` (`aces | reinhard | none`) defaults to `aces` on `world-3d` and `none` on
+  `canvas-2d`. A Canvas accepts a curve only when one of its outputs uses HDR.
 - `Engine3D` Materials support `engine-3d-unlit`, `engine-3d-pbr`, `engine-3d-toon`, `engine-3d-mtoon`,
   and custom `.sc` overrides. `alphaMode` (`opaque | mask | blend`, `alphaCutoff`) and `doubleSided`
   are `Engine3D`-only. Per-slot Model overrides use unified `MaterialApplication`. Custom scene
