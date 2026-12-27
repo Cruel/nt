@@ -265,6 +265,12 @@ public:
     // Samples requested for World scratch targets. Other scratch is single-sampled.
     [[nodiscard]] static std::uint16_t world_scratch_samples();
     [[nodiscard]] HdrCapabilityDiagnostics probe_hdr_capability() const;
+    // Memory the driver offers this application, or no limit when it does not report one.
+    [[nodiscard]] std::uint64_t effect_memory_limit() const noexcept;
+    void set_effect_memory_limit_for_test(std::optional<std::uint64_t> limit) noexcept
+    {
+        m_effect_memory_limit_for_test = limit;
+    }
     void set_force_hdr_unsupported_for_test(std::optional<std::string> reason)
     {
         m_force_hdr_unsupported_reason = std::move(reason);
@@ -327,6 +333,7 @@ private:
     std::array<std::optional<RenderSurface>, 1024> m_view_targets{};
     bool m_initialized = false;
     std::optional<std::string> m_force_hdr_unsupported_reason = std::nullopt;
+    std::optional<std::uint64_t> m_effect_memory_limit_for_test = std::nullopt;
     bool m_windowless = false;
     RenderSurface m_windowless_target{};
     RenderSurfaceExtent m_windowless_extent{};

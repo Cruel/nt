@@ -307,6 +307,8 @@ struct RealizedStageFrame {
     // admission or complete frame preparation. Never stores transient slices.
     mutable std::shared_ptr<const StageDirectReplay> direct_replay = nullptr;
     mutable std::shared_ptr<const RealizedStageFrame> direct_input_sample = nullptr;
+    // The last plan drawn together with the images now in this frame's surfaces.
+    mutable std::shared_ptr<const StageDirectReplay> complete_sample = nullptr;
     // Only immutable replay resource snapshots populate these. The normal
     // realized frame continues to own the stream's speculative current page.
     std::vector<std::shared_ptr<const assets::VideoTextureReplayPin>> replay_video_pages = {};

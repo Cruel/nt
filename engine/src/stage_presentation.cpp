@@ -2281,6 +2281,7 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
         source.snapshot = std::move(snapshot);
         source.direct_replay.reset();
         source.direct_input_sample.reset();
+        source.complete_sample.reset();
         for (const auto& [key, playback] : source.snapshot->model_playback) {
             const auto old = previous->snapshot->model_playback.find(key);
             if (old != previous->snapshot->model_playback.end() && old->second == playback)
@@ -2548,6 +2549,7 @@ core::Result<void, core::Diagnostics> StagePresentationBackend::apply_focused_tr
     source.snapshot = std::move(snapshot);
     source.direct_replay.reset();
     source.direct_input_sample.reset();
+    source.complete_sample.reset();
     auto sampled = sample_disposable(source, {}, {});
     if (!sampled)
         return Result::failure(std::move(sampled).error());
@@ -3644,6 +3646,7 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
     sampled.outputs = neutral;
     sampled.direct_replay.reset();
     sampled.direct_input_sample.reset();
+    sampled.complete_sample.reset();
     // A driver advances once per mounted occurrence, not once per output.
     std::map<std::pair<core::StageOccurrenceId, std::size_t>, core::ReactiveValue> offsets;
     std::set<core::StageOccurrenceId> sampled_panels;

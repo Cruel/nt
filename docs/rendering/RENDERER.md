@@ -80,7 +80,11 @@ During a whole-world transition, each side gets its own scene with its own overl
 blended. Fades need only one scene; camera transitions need none.
 
 If a live sample fails, the last complete image and its matching input sample are used again. Never show
-part of a surface.
+part of a surface. Each frame keeps its last complete draw plan in `RealizedStageFrame::complete_sample`,
+because a Canvas also moves the feeds, masks and groups it samples. `restore_complete_stage_sample()`
+(`engine/src/host/stage_draw_plan.hpp`) draws that plan again. A remount, Camera change, new dependency
+context or resize publishes a new frame with new surfaces, so an older image can never stand in for it.
+Without a complete sample the frame is rejected.
 
 ### World order
 
@@ -269,11 +273,15 @@ and drawing alike:
 
 - An ordinary producer takes two views: scratch, then promotion. A filtered one sets
   `StageSurfacePass::effect` and adds one view for every filter, downsample or upsample step.
+- A fully processed output takes 14 views: scene, four reductions, three upsamples, resolve, four chain
+  passes and promotion. A blurred group takes four, or five with a Material, Color Matrix or emission.
+  Two endpoints with a full World, a full Canvas and four shaded groups each take exactly 96.
 - The whole graph is reserved before anything is published. Asking for a surface again in the same frame
   reuses its interval. The scratch slot belongs to the producer and is not derived from its views.
 - `validate_stage_surface_passes()` charges every pass, including both transition endpoints. Preflight
   declares images that are already complete at view 663, at no cost.
-- `EffectWorkingSet` limits surfaces with an `effect` to 768 MiB (subject to lower device limits),
+- `EffectWorkingSet` limits surfaces with an `effect` to 768 MiB, or to the GPU memory the driver
+  reports when that is lower (Vulkan, Direct3D 12 and NVIDIA Direct3D 11; OpenGL and Metal report none),
   using checked arithmetic to count RGBA8 (4 B/px), RGBA16F (8 B/px), depth separately, MSAA and
   resolve storage, intermediates, simultaneous endpoints and revisions that are still leased. Ordinary
   surfaces, assets and idle targets are not counted. Rejections report demand, limit and contributors.

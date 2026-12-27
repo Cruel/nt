@@ -1590,6 +1590,8 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                                 admit ? admit() : core::Result<void, core::Diagnostics>::success();
                             if (accepted && !candidate.direct_replay)
                                 install_stage_replay(candidate, std::move(replay).value());
+                            if (accepted)
+                                seed_complete_stage_sample(candidate, *admission_sample);
                             return accepted;
                         };
                         if (!operation)
@@ -4881,8 +4883,10 @@ Engine::Impl::admit_focused_stage(const RealizedStageFrame& frame, bool candidat
             return Result::success();
         },
         true);
-    if (submitted)
+    if (submitted) {
         install_stage_replay(frame, std::move(replay).value());
+        seed_complete_stage_sample(frame, presented.outputs);
+    }
     return submitted;
 }
 
@@ -4949,6 +4953,8 @@ void Engine::Impl::resize_stage_presentation()
                     return Result::success();
                 },
                 true);
+            if (submitted)
+                seed_complete_stage_sample(candidate, sampled.value());
             if (submitted && current && current->snapshot == candidate.snapshot)
                 admission_sample = std::move(sampled).value();
             if (submitted)
@@ -5354,7 +5360,7 @@ void Engine::Impl::render()
         };
         const auto pin_sample = [&](StageDrawPlan& plan,
                                     std::span<const RealizedStageOutput> outputs) {
-            if (!plan.has_direct || !draw_frame)
+            if (!(plan.has_direct || plan.composes_canvas) || !draw_frame)
                 return;
             plan.input_frame = snapshot_stage_draw_resources(*draw_frame, outputs);
             if (live_stage)
@@ -5461,6 +5467,7 @@ void Engine::Impl::render()
             const auto* source_frame =
                 source_stage_plan ? stage_backend.frame(transition->source) : nullptr;
             core::Diagnostics direct_diagnostics;
+            const auto direct_mark = m_renderer.mark_direct_canvas();
             auto direct =
                 prepare_stage_direct_or_replay(m_renderer, current_stage_plan, target_frame,
                                                source_stage_plan ? &*source_stage_plan : nullptr,
@@ -5540,12 +5547,20 @@ void Engine::Impl::render()
                 editor_overlay.overlapped_2d_overlays.clear();
 #endif
             }
+            if (admitted && stage_passes_ready && m_renderer.retained_stage_sample())
+                admitted = restore_complete_stage_sample(
+                    m_renderer, direct_mark, current_stage_plan, target_frame,
+                    source_stage_plan ? &*source_stage_plan : nullptr, source_frame);
             if (!admitted) {
                 stage_passes_ready = false;
                 if (rendering_full_world_transition && !admitted.error().empty())
                     m_stage_transitions.fail_active(admitted.error().front());
                 append_runtime_diagnostics(std::move(admitted).error());
             } else if (stage_passes_ready && !m_renderer.retained_stage_sample()) {
+                if (target_frame)
+                    install_complete_stage_sample(*target_frame, current_stage_plan);
+                if (source_frame)
+                    install_complete_stage_sample(*source_frame, *source_stage_plan);
                 if (target_frame && !tooling_stage_frame && !direct.value())
                     install_stage_replay(*target_frame, retain_stage_replay(current_stage_plan));
                 else if (target_frame && tooling_stage_frame && !direct.value() &&

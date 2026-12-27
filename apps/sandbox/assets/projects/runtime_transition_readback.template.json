@@ -208,6 +208,36 @@
       }
     ]
   },
+  "stages": [
+    {
+      "id": "processed-sign",
+      "space": "canvas-2d",
+      "nodes": [
+        {
+          "id": "camera",
+          "camera": { "projection": "canvas-2d", "referenceSize": [1920, 1080], "zoom": 1 }
+        },
+        {
+          "id": "bright",
+          "bounds": { "x": 800, "y": 200, "width": 160, "height": 160 },
+          "visualColor": "#ffff00"
+        },
+        {
+          "id": "dim",
+          "bounds": { "x": 800, "y": 700, "width": 160, "height": 160 },
+          "visualColor": "#404000"
+        }
+      ],
+      "outputs": [
+        {
+          "camera": { "compositionInstances": [], "terminal": ["camera"] },
+          "target": { "kind": "viewport" },
+          "colorPipeline": "hdr",
+          "bloom": { "threshold": 0.5 }
+        }
+      ]
+    }
+  ],
   "definitions": {
     "characters": [],
     "dialogues": [],
@@ -240,6 +270,7 @@
             { "id": "game-ui-layout", "completionDependencies": [], "instruction": { "id": "game-ui-layout", "kind": "set-layout", "action": "swap", "layout": { "kind": "layout", "id": "game-ui-marker" }, "owner": "invocation", "slot": "hud", "transition": "none", "durationMs": 0, "skippable": true, "waitForCompletion": false }, "timeline": { "trackId": "main", "startMs": 0, "durationMs": 0 } },
             { "id": "source-background", "completionDependencies": [], "instruction": { "id": "source-background", "kind": "set-background", "asset": null, "material": null, "color": "#ff0000", "fit": "cover", "owner": "invocation", "transition": "cut", "durationMs": 0, "skippable": true, "waitForCompletion": false }, "timeline": { "trackId": "main", "startMs": 0, "durationMs": 0 } },
             { "id": "source-layout", "completionDependencies": [], "instruction": { "id": "source-layout", "kind": "set-layout", "action": "swap", "layout": { "kind": "layout", "id": "source-overlay" }, "owner": "invocation", "slot": "overlay", "transition": "none", "durationMs": 0, "skippable": true, "waitForCompletion": false }, "timeline": { "trackId": "main", "startMs": 0, "durationMs": 0 } },
+            { "id": "processed-sign", "completionDependencies": [], "instruction": { "id": "processed-sign", "kind": "mount-stage", "owner": "invocation", "slotId": "sign", "stage": { "kind": "stage", "id": "processed-sign" }, "order": 10, "admitsInput": false }, "timeline": { "trackId": "main", "startMs": 0, "durationMs": 0 } },
             { "id": "source-publication-boundary", "completionDependencies": [], "instruction": { "id": "source-publication-boundary", "kind": "wait-duration", "durationMs": 1, "skippable": true }, "timeline": { "trackId": "main", "startMs": 0, "durationMs": 1 } },
             { "id": "transition", "completionDependencies": [], "instruction": { "id": "transition", "kind": "transition-group", "owner": "invocation", "transitionKind": "@TRANSITION_KIND@", "durationMs": @DURATION_MS@, "color": @TRANSITION_COLOR@, "skippable": true, "waitForCompletion": @WAIT_FOR_COMPLETION@, "children": [ { "id": "background", "kind": "set-background", "asset": null, "material": null, "color": "#0000ff", "fit": "cover" }, { "id": "layout", "kind": "set-layout", "action": "swap", "layout": { "kind": "layout", "id": "target-overlay" }, "plane": "world-overlay", "slot": "overlay" } ] }, "timeline": { "trackId": "main", "startMs": 1, "durationMs": @DURATION_MS@ } },
             { "id": "wait", "completionDependencies": [], "instruction": { "id": "wait", "kind": "wait-input", "skippable": false }, "timeline": { "trackId": "main", "startMs": @DURATION_MS@, "durationMs": 0 } }

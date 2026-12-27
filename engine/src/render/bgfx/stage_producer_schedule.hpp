@@ -173,6 +173,12 @@ public:
     {
     }
 
+    // Existing allocations stay charged when a lower limit arrives.
+    void set_device_limit(std::uint64_t device_limit) noexcept
+    {
+        m_limit = std::min(device_limit, capacity);
+    }
+
     // A failure charges nothing and reports demand, limit and contributors.
     [[nodiscard]] core::DiagnosticResult<void> charge(const EffectSurfaceAllocation& allocation)
     {

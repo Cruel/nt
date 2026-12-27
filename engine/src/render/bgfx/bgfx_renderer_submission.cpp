@@ -276,6 +276,16 @@ void Renderer::set_direct_canvas_next_budget(std::size_t quads, std::size_t text
     m_geometry->set_direct_canvas_next_budget(quads, text_quads, std::move(grids));
 }
 
+DirectCanvasMark Renderer::mark_direct_canvas() const noexcept
+{
+    return m_geometry->mark_direct_canvas();
+}
+
+void Renderer::rewind_direct_canvas(const DirectCanvasMark& mark) noexcept
+{
+    m_geometry->rewind_direct_canvas(mark);
+}
+
 void Renderer::draw_direct_canvas(const PreparedDirectCanvasBatch& batch, Rect viewport,
                                   WorldCompositionPass pass)
 {
@@ -340,6 +350,12 @@ HdrCapabilityDiagnostics Renderer::hdr_capability() const
     return m_render_host ? m_render_host->probe_hdr_capability()
                          : HdrCapabilityDiagnostics{
                                .supported = false, .reason = "Graphics device is not initialized."};
+}
+
+void Renderer::set_effect_memory_limit_for_test(std::optional<std::uint64_t> limit)
+{
+    if (m_render_host)
+        m_render_host->set_effect_memory_limit_for_test(limit);
 }
 
 void Renderer::set_force_hdr_unsupported_for_test(std::optional<std::string> reason)

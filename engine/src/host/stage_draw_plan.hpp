@@ -5,12 +5,14 @@
 #include "noveltea/stage_presentation.hpp"
 
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
 #include <set>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace noveltea {
@@ -43,6 +45,8 @@ struct StageDrawPlan {
     std::shared_ptr<RealizedStageFrame> input_frame = nullptr;
     std::vector<std::shared_ptr<const RealizedStageFrame>> resource_frames = {};
     bool has_direct = false;
+    // A screen Canvas draws images from this plan's surfaces, such as feeds and flattened groups.
+    bool composes_canvas = false;
     bool media_pinned = false;
 };
 
@@ -144,6 +148,7 @@ make_stage_draw_plan(std::span<const RealizedStageOutput> outputs, Size referenc
                 draw.world.draw(commands[index]);
             }
         }
+        plan.composes_canvas |= !draw.direct;
         plan.outputs.push_back(std::move(draw));
     }
     return plan;
@@ -181,6 +186,7 @@ snapshot_stage_draw_resources(const RealizedStageFrame& frame,
     auto sample = std::make_shared<RealizedStageFrame>(frame);
     sample->direct_replay.reset();
     sample->direct_input_sample.reset();
+    sample->complete_sample.reset();
     sample->replay_video_pages.clear();
     sample->replay_video_alpha.clear();
     sample->outputs.assign(outputs.begin(), outputs.end());
@@ -418,14 +424,43 @@ prepare_stage_direct_plans(Renderer& renderer, StageDrawPlan& target,
 // The cache contains CPU geometry/bindings and exact resource owners. Never
 // retain transient allocations past the bgfx frame boundary.
 [[nodiscard]] inline std::shared_ptr<const StageDirectReplay>
-retain_stage_replay(const StageDrawPlan& plan)
+retain_stage_sample(const StageDrawPlan& plan)
 {
-    if (!plan.has_direct)
-        return {};
     auto replay = std::make_shared<StageDirectReplay>(StageDirectReplay{plan});
     visit_direct_batches(replay->plan,
                          [](const auto&, auto&, auto& prepared) { prepared.reset(); });
     return replay;
+}
+
+[[nodiscard]] inline std::shared_ptr<const StageDirectReplay>
+retain_stage_replay(const StageDrawPlan& plan)
+{
+    return plan.has_direct ? retain_stage_sample(plan) : nullptr;
+}
+
+// World outputs only copy their surface to a fixed viewport, so they need no matching draw plan.
+[[nodiscard]] inline bool samples_match_surfaces(const StageDrawPlan& plan) noexcept
+{
+    return !plan.surfaces.empty() && (plan.has_direct || plan.composes_canvas);
+}
+
+inline void install_complete_stage_sample(const RealizedStageFrame& frame,
+                                          const StageDrawPlan& plan)
+{
+    frame.complete_sample = samples_match_surfaces(plan) ? retain_stage_sample(plan) : nullptr;
+}
+
+// Admission draws the surfaces from `outputs` before the first live frame.
+inline void seed_complete_stage_sample(const RealizedStageFrame& frame,
+                                       std::span<const RealizedStageOutput> outputs)
+{
+    if (frame.complete_sample)
+        return;
+    auto plan = make_stage_draw_plan(outputs, frame.viewport);
+    if (!samples_match_surfaces(plan))
+        return;
+    plan.input_frame = snapshot_stage_draw_resources(frame, outputs);
+    install_complete_stage_sample(frame, plan);
 }
 
 inline void install_stage_replay(const RealizedStageFrame& frame,
@@ -474,6 +509,26 @@ capture_admitted_stage_replay(Renderer& renderer, const RealizedStageFrame& fram
     if (!prepared)
         return Result::failure(std::move(prepared).error());
     return Result::success(true);
+}
+
+// The surfaces kept their last complete images. Draw the Canvas around them from that same
+// sample, never from the one that failed. `mark` precedes this frame's direct preparation.
+[[nodiscard]] inline core::Result<void, core::Diagnostics>
+restore_complete_stage_sample(Renderer& renderer, const DirectCanvasMark& mark,
+                              StageDrawPlan& target, const RealizedStageFrame* target_frame,
+                              StageDrawPlan* source, const RealizedStageFrame* source_frame)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    const std::array endpoints{std::pair{&target, target_frame}, std::pair{source, source_frame}};
+    for (const auto& [plan, frame] : endpoints)
+        if (plan && samples_match_surfaces(*plan) && (!frame || !frame->complete_sample))
+            return Result::failure({{.code = "stage.complete_sample_unavailable",
+                                     .message = "No complete Stage sample matches the images"}});
+    for (const auto& [plan, frame] : endpoints)
+        if (plan && samples_match_surfaces(*plan))
+            *plan = frame->complete_sample->plan;
+    renderer.rewind_direct_canvas(mark);
+    return prepare_stage_direct_plans(renderer, target, source);
 }
 
 } // namespace noveltea

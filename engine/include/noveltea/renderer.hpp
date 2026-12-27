@@ -111,6 +111,11 @@ class StageSurfaceExecutor;
 class WorldComposition;
 } // namespace bgfx_backend
 class PreparedDirectCanvasBatch;
+struct DirectCanvasMark {
+    std::size_t quads = 0;
+    std::size_t text_quads = 0;
+    std::size_t grids = 0;
+};
 using DirectCanvasBatchLease = std::shared_ptr<const PreparedDirectCanvasBatch>;
 class RetainedDirectCanvasBatch;
 using RetainedDirectCanvasBatchLease = std::shared_ptr<const RetainedDirectCanvasBatch>;
@@ -181,6 +186,9 @@ public:
     // storage belongs to a retained packet; it is materialized per frame.
     [[nodiscard]] core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
     prepare_direct_canvas(std::span<const RetainedDirectCanvasBatchLease> batches);
+    // Reclaims geometry prepared since the mark. Those packets must not have been drawn.
+    [[nodiscard]] DirectCanvasMark mark_direct_canvas() const noexcept;
+    void rewind_direct_canvas(const DirectCanvasMark& mark) noexcept;
     void draw_direct_canvas(const PreparedDirectCanvasBatch& batch, Rect logical_viewport,
                             WorldCompositionPass pass);
     // `local_target`: the view fills its own framebuffer instead of the fitted host rectangle.
@@ -211,6 +219,7 @@ public:
     [[nodiscard]] core::Diagnostics take_stage_diagnostics();
     [[nodiscard]] HdrCapabilityDiagnostics hdr_capability() const;
     void set_force_hdr_unsupported_for_test(std::optional<std::string> reason);
+    void set_effect_memory_limit_for_test(std::optional<std::uint64_t> limit);
     [[nodiscard]] std::span<const StageOutputColorPipelineDiagnostics>
     stage_output_color_pipeline_diagnostics() const noexcept;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

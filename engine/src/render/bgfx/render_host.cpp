@@ -897,6 +897,16 @@ std::uint16_t RenderHost::world_scratch_samples()
     return samples && std::string_view(samples) == "2" ? 2 : 1;
 }
 
+std::uint64_t RenderHost::effect_memory_limit() const noexcept
+{
+    if (m_effect_memory_limit_for_test)
+        return *m_effect_memory_limit_for_test;
+    const auto* stats = m_initialized ? bgfx::getStats() : nullptr;
+    // bgfx reports a negative maximum when the backend cannot tell.
+    return stats && stats->gpuMemoryMax > 0 ? static_cast<std::uint64_t>(stats->gpuMemoryMax)
+                                            : UINT64_MAX;
+}
+
 HdrCapabilityDiagnostics RenderHost::probe_hdr_capability() const
 {
     if (m_force_hdr_unsupported_reason)

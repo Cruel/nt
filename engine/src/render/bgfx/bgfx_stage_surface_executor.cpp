@@ -65,12 +65,12 @@ StageSurfaceExecutor::allocate_stage_output_surface(const core::StageSurfaceSize
                                          .format = format,
                                          .depth = with_depth};
     const auto bytes = output.checked_bytes();
+    const auto limit = std::min(m_render_host->effect_memory_limit(), EffectWorkingSet::capacity);
     const auto demand = bytes ? checked_add_u64(*m_output_surface_bytes, *bytes) : std::nullopt;
-    if (!demand || *demand > m_effect_memory.limit())
-        return Result::failure(
-            {{.code = "stage.effect_memory_capacity",
-              .message = EffectWorkingSet::format_capacity_error(
-                  demand, m_effect_memory.limit(), {}, output, bytes, *m_output_surface_bytes)}});
+    if (!demand || *demand > limit)
+        return Result::failure({{.code = "stage.effect_memory_capacity",
+                                 .message = EffectWorkingSet::format_capacity_error(
+                                     demand, limit, {}, output, bytes, *m_output_surface_bytes)}});
     return lease_stage_surface(extent, with_depth, *bytes, format);
 }
 
@@ -268,6 +268,7 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
     }
     // Retained revisions stay allocated while their replacement is admitted.
     plan.effects = m_effect_memory;
+    plan.effects.set_device_limit(m_render_host->effect_memory_limit());
     plan.effects.release_if([&](const auto& allocation) {
         return allocation.kind == EffectSurfaceAllocation::Kind::Output &&
                !m_render_host->live(allocation.surface);

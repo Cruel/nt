@@ -1894,6 +1894,20 @@ GeometrySubmission::prepare_direct_canvas(std::span<const QuadBatch* const> batc
     return prepare_direct_canvas(retained.value());
 }
 
+DirectCanvasMark GeometrySubmission::mark_direct_canvas() const noexcept
+{
+    return {.quads = m_render_host->direct_canvas.cursor(),
+            .text_quads = m_render_host->direct_stage_text.cursor(),
+            .grids = m_render_host->direct_grids.cursor()};
+}
+
+void GeometrySubmission::rewind_direct_canvas(const DirectCanvasMark& mark) noexcept
+{
+    m_render_host->direct_canvas.rewind(mark.quads);
+    m_render_host->direct_stage_text.rewind(mark.text_quads);
+    m_render_host->direct_grids.rewind(mark.grids);
+}
+
 void GeometrySubmission::renew_direct_canvas_reservation()
 {
     if (m_direct_canvas_next_budget &&

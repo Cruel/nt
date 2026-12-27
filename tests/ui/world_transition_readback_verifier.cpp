@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 
 using namespace noveltea::test::rmlui;
@@ -32,6 +33,25 @@ bool yellow_dominant(const std::array<int, 3>& color)
     return color[0] >= 80 && color[1] >= 80 && color[2] <= 20;
 }
 
+// The HDR sign Stage, drawn inside each endpoint's world. Only its bright square glows.
+constexpr int kSignX = 880;
+constexpr int kSignY = 280;
+constexpr int kDimSignY = 780;
+constexpr int kSignGlowX = 784; // 16 px left of both squares.
+
+void check_sign(const Image& image, double weight)
+{
+    const auto bright = image.pixel(kSignX, kSignY);
+    CHECK(
+        close_to(bright, {static_cast<int>(255 * weight), static_cast<int>(255 * weight), 0}, 10));
+    // Both backgrounds have no green, so green here is glow.
+    const auto glow = image.pixel(kSignGlowX, kSignY);
+    CHECK(glow[1] >= static_cast<int>(20 * weight));
+    CHECK(glow[1] < bright[1]);
+    CHECK(image.pixel(kSignGlowX, kDimSignY)[1] <= 4);
+    CHECK(std::abs(image.pixel(kSignX, kDimSignY)[1] - 64 * weight) <= 8);
+}
+
 } // namespace
 
 TEST_CASE("Cut publishes the target world and WorldOverlay synchronously")
@@ -41,6 +61,7 @@ TEST_CASE("Cut publishes the target world and WorldOverlay synchronously")
 
     CHECK(close_to(image.pixel(kBackgroundX, kBackgroundY), {0, 0, 255}, 8));
     CHECK(close_to(image.pixel(kMarkerX, kTargetMarkerY), {255, 255, 0}, 8));
+    check_sign(image, 1);
     check_game_ui_excluded(image);
 }
 
@@ -63,6 +84,7 @@ TEST_CASE("Fade uses source-color-target phases without affecting GameUi")
 
     CHECK(close_to(midpoint.pixel(kBackgroundX, kBackgroundY), {0, 0, 0}, 8));
     CHECK(close_to(midpoint.pixel(kMarkerX, kTargetMarkerY), {0, 0, 0}, 8));
+    CHECK(close_to(midpoint.pixel(kSignX, kSignY), {0, 0, 0}, 8));
 
     const auto target_background = target.pixel(kBackgroundX, kBackgroundY);
     CHECK(target_background[0] <= 12);
@@ -110,5 +132,7 @@ TEST_CASE("Dissolve directly cross-composites source and target surfaces")
     CHECK(target_marker[1] <= 145);
     CHECK(target_marker[2] <= 12);
 
+    // Both endpoints show their own finished sign, so blending equal pictures changes nothing.
+    check_sign(image, 1);
     check_game_ui_excluded(image);
 }

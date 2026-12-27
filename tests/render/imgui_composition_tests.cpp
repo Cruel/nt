@@ -3021,6 +3021,59 @@ TEST_CASE("Native ImGui remains visible after presentation clear", "[gpu][imgui]
     CHECK(visible_pixels > 1000);
 }
 
+namespace {
+// Multiplies a finished Stage image by u_tint.
+struct OutputTint {
+    const noveltea::MaterialId id{"output-tint"};
+    noveltea::ShaderMaterialProject materials;
+    noveltea::assets::AssetLease<noveltea::assets::MaterialAsset> lease;
+
+    void install(DebugCompositionFixture& fixture)
+    {
+        using namespace noveltea;
+        const std::string variant = fixture.renderer.active_shader_variant();
+        const auto binary = "system:/shaders/bgfx/" + variant + "/postprocess_tint";
+        fixture.replay_program =
+            bgfx_backend::BgfxShaderLoader(fixture.assets).load_resolved_program(binary);
+        REQUIRE(bgfx::isValid(fixture.replay_program));
+        const ShaderId shader_id("output-tint-shader");
+        materials.shaders.push_back({
+            .id = shader_id,
+            .stages = {{.stage = noveltea::ShaderStage::Vertex,
+                        .compiled = {ShaderCompiledBinaryRef::trusted_system(variant,
+                                                                             binary + ".vs.bin")}},
+                       {.stage = noveltea::ShaderStage::Fragment,
+                        .compiled = {ShaderCompiledBinaryRef::trusted_system(variant,
+                                                                             binary + ".fs.bin")}}},
+            .uniforms = {{.name = "u_tint",
+                          .type = ShaderUniformType::Color,
+                          .default_value = ShaderColor{1, 1, 1, 1}}},
+            .samplers = {{.name = "s_texColor"}},
+            .roles = {ShaderRole::Postprocess},
+        });
+        materials.materials.push_back(
+            {.id = id, .role = ShaderRole::Postprocess, .shader = shader_id});
+        const auto resolved = resolve_material_shader_program(materials, id, variant);
+        REQUIRE(resolved.program);
+        const auto generation = fixture.assets.source_generation_on_owner();
+        const assets::MaterialAssetRequest material_request{.id = id.string()};
+        const assets::ShaderProgramAssetRequest program_request{.resolution = *resolved.program};
+        auto material_pin = std::make_shared<ReplayAssetPins<assets::MaterialAsset>>();
+        material_pin->value = {.definition = &materials.materials.front(), .id = id.string()};
+        material_pin->key = assets::make_material_cache_key(material_request, generation);
+        auto program_pin = std::make_shared<ReplayAssetPins<assets::ShaderProgramAsset>>();
+        program_pin->value.handle = fixture.replay_program.idx;
+        program_pin->key = assets::make_shader_program_cache_key(program_request, generation);
+        fixture.assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(
+            {{{material_request, material_pin->key}, material_pin->lease(material_pin)},
+             {{program_request, program_pin->key}, program_pin->lease(program_pin)}}));
+        lease = material_pin->lease(material_pin);
+        fixture.renderer.set_shader_material_project(&materials);
+    }
+};
+
+} // namespace
+
 TEST_CASE("Render surface executor schedules mixed intervals and retains complete images",
           "[gpu][render][render-surface]")
 {
@@ -3179,44 +3232,9 @@ TEST_CASE("Render surface executor schedules mixed intervals and retains complet
     SECTION(
         "output postprocess uses ordered private images and retains a complete output on failure")
     {
-        const std::string variant = renderer.active_shader_variant();
-        const auto binary = "system:/shaders/bgfx/" + variant + "/postprocess_tint";
-        fixture.replay_program = BgfxShaderLoader(fixture.assets).load_resolved_program(binary);
-        REQUIRE(bgfx::isValid(fixture.replay_program));
-        const MaterialId tint("output-tint");
-        const ShaderId shader_id("output-tint-shader");
-        ShaderMaterialProject materials;
-        materials.shaders.push_back({
-            .id = shader_id,
-            .stages = {{.stage = noveltea::ShaderStage::Vertex,
-                        .compiled = {ShaderCompiledBinaryRef::trusted_system(variant,
-                                                                             binary + ".vs.bin")}},
-                       {.stage = noveltea::ShaderStage::Fragment,
-                        .compiled = {ShaderCompiledBinaryRef::trusted_system(variant,
-                                                                             binary + ".fs.bin")}}},
-            .uniforms = {{.name = "u_tint",
-                          .type = ShaderUniformType::Color,
-                          .default_value = ShaderColor{1, 1, 1, 1}}},
-            .samplers = {{.name = "s_texColor"}},
-            .roles = {ShaderRole::Postprocess},
-        });
-        materials.materials.push_back(
-            {.id = tint, .role = ShaderRole::Postprocess, .shader = shader_id});
-        const auto resolved = resolve_material_shader_program(materials, tint, variant);
-        REQUIRE(resolved.program);
-        const auto generation = fixture.assets.source_generation_on_owner();
-        const assets::MaterialAssetRequest material_request{.id = tint.string()};
-        const assets::ShaderProgramAssetRequest program_request{.resolution = *resolved.program};
-        auto material_pin = std::make_shared<ReplayAssetPins<assets::MaterialAsset>>();
-        material_pin->value = {.definition = &materials.materials.front(), .id = tint.string()};
-        material_pin->key = assets::make_material_cache_key(material_request, generation);
-        auto program_pin = std::make_shared<ReplayAssetPins<assets::ShaderProgramAsset>>();
-        program_pin->value.handle = fixture.replay_program.idx;
-        program_pin->key = assets::make_shader_program_cache_key(program_request, generation);
-        fixture.assets.set_supplemental_leases_on_owner(assets::StructuredAssetLeaseSet(
-            {{{material_request, material_pin->key}, material_pin->lease(material_pin)},
-             {{program_request, program_pin->key}, program_pin->lease(program_pin)}}));
-        renderer.set_shader_material_project(&materials);
+        OutputTint output_tint;
+        output_tint.install(fixture);
+        const auto& tint = output_tint.id;
         const auto pass = [&](float red, float green) {
             QuadCommand command;
             command.material = tint;
@@ -4687,6 +4705,56 @@ TEST_CASE("Live masks read the stored channels of a sibling Stage surface",
         }
 }
 
+namespace {
+struct FilteredResources final : noveltea::SpriteResourceResolver {
+    explicit FilteredResources(const OutputTint& tint) : m_tint(tint) {}
+    noveltea::core::Result<noveltea::PreparedSpriteVisual, noveltea::core::Diagnostics>
+    resolve(std::optional<noveltea::core::AssetId>, std::optional<noveltea::core::MaterialId>,
+            std::string_view) override
+    {
+        return noveltea::core::Result<noveltea::PreparedSpriteVisual,
+                                      noveltea::core::Diagnostics>::success({});
+    }
+    noveltea::core::Result<noveltea::PreparedSpriteVisual, noveltea::core::Diagnostics>
+    resolve_postprocess(noveltea::core::MaterialId, std::string_view) override
+    {
+        noveltea::PreparedSpriteVisual prepared;
+        prepared.material = m_tint.id;
+        prepared.material_lease = m_tint.lease;
+        return noveltea::core::Result<noveltea::PreparedSpriteVisual,
+                                      noveltea::core::Diagnostics>::success(std::move(prepared));
+    }
+
+private:
+    const OutputTint& m_tint;
+};
+
+noveltea::core::StageOutputPass tint_pass(noveltea::Color tint)
+{
+    using namespace noveltea::core;
+    return {{.material = MaterialId::create("output-tint").value(),
+             .parameters = {{"u_tint", compiled::MaterialParameterType::Color,
+                             compiled::MaterialApplicationLiteralSource{
+                                 compiled::MaterialColorValue{tint.r, tint.g, tint.b, tint.a}}}},
+             .textures = {}}};
+}
+
+noveltea::core::StageMountKey shell_mount(const char* slot)
+{
+    using namespace noveltea::core;
+    return {ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+            StageMountSlotId::create(slot).value()};
+}
+
+CanvasNode canvas_camera()
+{
+    using namespace noveltea::core;
+    auto camera = canvas_node("camera");
+    camera.attachments.emplace_back(Camera{Canvas2D{{blend_size, blend_size}, 1, 100}});
+    return camera;
+}
+} // namespace
+
 TEST_CASE("Stage transitions show each Room endpoint its own sibling feed",
           "[gpu][spatial][compositing][visual-mask]")
 {
@@ -4694,10 +4762,23 @@ TEST_CASE("Stage transitions show each Room endpoint its own sibling feed",
     using namespace noveltea::core;
     const bool masked = GENERATE(false, true);
     const bool blend = GENERATE(false, true);
-    CAPTURE(masked, blend);
+    // Processed: every image is HDR with bloom and a chain that halves red after the resolve.
+    const bool processed = GENERATE(false, true);
+    CAPTURE(masked, blend, processed);
     DebugCompositionFixture fixture;
     initialize_blend_fixture(fixture);
-    ColorResources resources;
+    OutputTint tint;
+    if (processed)
+        tint.install(fixture);
+    FilteredResources resources(tint);
+    const auto process = [&](StageOutput output, Color color) {
+        if (processed) {
+            output.postprocess = {tint_pass(color)};
+            output.color_pipeline = ColorPipeline::Hdr;
+            output.bloom = StageBloom{.threshold = 4, .soft_knee = 0}; // Nothing glows.
+        }
+        return output;
+    };
     const auto feed = RenderSurfaceId::create("feed").value();
     const auto slot = [](const char* name) { return StageMountSlotId::create(name).value(); };
     const Rect full{0, 0, blend_size, blend_size};
@@ -4718,18 +4799,20 @@ TEST_CASE("Stage transitions show each Room endpoint its own sibling feed",
                                                                        .bounds = full,
                                                                        .surface = source};
     const auto wall = StageId::create("wall").value();
-    definitions.stages.emplace(wall, Stage{wall,
-                                           StageSpace::Canvas2D,
-                                           {camera, art},
-                                           {{{{}, {camera.id}}, ViewportOutput{}}},
-                                           {},
-                                           StageContinuity::Continuous});
+    definitions.stages.emplace(wall,
+                               Stage{wall,
+                                     StageSpace::Canvas2D,
+                                     {camera, art},
+                                     {process({{{}, {camera.id}}, ViewportOutput{}}, {1, 1, 1, 1})},
+                                     {},
+                                     StageContinuity::Continuous});
     const auto producer = [&](const char* name, Color color) {
         const auto id = StageId::create(name).value();
-        definitions.stages.emplace(id, Stage{id,
-                                             StageSpace::Canvas2D,
-                                             {camera, canvas_artwork("fill", full, color)},
-                                             {{{{}, {camera.id}}, SurfaceOutput{feed}}}});
+        definitions.stages.emplace(
+            id, Stage{id,
+                      StageSpace::Canvas2D,
+                      {camera, canvas_artwork("fill", full, color)},
+                      {process({{{}, {camera.id}}, SurfaceOutput{feed}}, {.5f, 1, 1, 1})}});
         return id;
     };
     const auto red = producer("red", {1, 0, 0, 1});
@@ -4800,8 +4883,13 @@ TEST_CASE("Stage transitions show each Room endpoint its own sibling feed",
         read_blend_pixels(fixture);
         check_pixel(fixture, 30, 90, expected);
     };
-    const Rgba from = masked ? Rgba{1, 1, 1, 1} : Rgba{1, 0, 0, 1};
-    const Rgba to = masked ? Rgba{.2, .2, .2, .2} : Rgba{.2, 0, 1, 1};
+    const double red_scale = processed ? .5 : 1;
+    const auto shown = [&](double red_value, double blue_value) {
+        const double r = red_value * red_scale;
+        return masked ? Rgba{r, r, r, r} : Rgba{r, 0, blue_value, 1};
+    };
+    const Rgba from = shown(1, 0);
+    const Rgba to = shown(.2, 1);
     RuntimeClockUpdate clocks;
     for (int step = 0; step < 2; ++step) {
         CAPTURE(step);
@@ -4817,6 +4905,8 @@ TEST_CASE("Stage transitions show each Room endpoint its own sibling feed",
     CHECK(transitions.active_revisions().empty());
     stages.retain_only({});
     check_endpoint(second, to);
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
 }
 
 TEST_CASE("Canvas Sway moves gridded artwork by its weights, mask and group frame",
@@ -8104,4 +8194,432 @@ TEST_CASE("An authored HDR Canvas viewport reaches the screen with its bloom",
     draw(StageBloom{.threshold = .5f});
     CHECK(canvas_pixel(fixture, 64, 64)[0] > .9);
     CHECK(canvas_pixel(fixture, 40, 64)[3] > .05);
+}
+
+TEST_CASE("Finished Stage images are stacked, sampled and masked, and failures keep one sample",
+          "[gpu][spatial][hdr][bloom][postprocess]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    OutputTint tint;
+    tint.install(fixture);
+    FilteredResources resources(tint);
+    const Rect full{0, 0, blend_size, blend_size};
+    const auto feed = RenderSurfaceId::create("feed").value();
+    const auto allocate = [&](Rect viewport) {
+        return fixture.renderer.allocate_stage_surface(viewport);
+    };
+    const auto allocate_output = [&](const StageSurfaceSize& size, bool depth) {
+        return fixture.renderer.allocate_stage_output_surface(size, depth);
+    };
+    StagePresentationBackend backend(resources, allocate, allocate, allocate_output);
+    StageOccurrences occurrences;
+    std::uint64_t revision = 0;
+    const auto admit = [&](const RealizedStageFrame& frame) {
+        DirectCanvasDemand demand;
+        demand.add_frame(frame);
+        fixture.renderer.set_direct_canvas_next_budget(demand.quads);
+        return fixture.renderer.admit_direct_canvas(demand.batches, demand.quads);
+    };
+    const auto publish = [&](const SpatialDefinitions& definitions,
+                             const std::vector<StageMount>& mounts) {
+        REQUIRE(occurrences.recompose(definitions, mounts));
+        REQUIRE(backend.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                                  PresentationSnapshotRevision::from_number(++revision),
+                                  {blend_size, blend_size}, admit));
+    };
+    // The live path: a retained image is shown only with the Canvas and input of its own sample.
+    const auto show = [&]() -> Result<void, Diagnostics> {
+        const auto* frame = backend.frame();
+        auto plan = make_stage_draw_plan(frame->outputs, {blend_size, blend_size});
+        plan.input_frame = snapshot_stage_draw_resources(*frame, frame->outputs);
+        begin_blend_frame(fixture);
+        const auto mark = fixture.renderer.mark_direct_canvas();
+        REQUIRE(prepare_stage_direct_plans(fixture.renderer, plan));
+        auto drawn = fixture.renderer.draw_stage_surface_passes(plan.surfaces);
+        if (drawn && fixture.renderer.retained_stage_sample())
+            drawn = restore_complete_stage_sample(fixture.renderer, mark, plan, frame, nullptr,
+                                                  nullptr);
+        else if (drawn) {
+            install_complete_stage_sample(*frame, plan);
+            backend.set_input_sample(plan.input_frame->outputs, plan.input_frame);
+        }
+        if (drawn)
+            for (const auto& output : plan.outputs)
+                fixture.renderer.draw_stage_canvas(output.world, output.viewport,
+                                                   WorldCompositionPass::Ordinary);
+        if (drawn)
+            for (const auto& overlay : plan.overlays)
+                fixture.renderer.draw_stage_canvas(overlay.batch, full,
+                                                   WorldCompositionPass::Ordinary);
+        read_blend_pixels(fixture);
+        return drawn;
+    };
+
+    // Asymmetric: a sign in the top left with an emissive gray face, dark to the chain's green.
+    const auto camera = canvas_camera();
+    auto sign = canvas_artwork("sign", {24, 16, 32, 32}, {.5f, .5f, .5f, 1});
+    sign.attachments.emplace_back(Compositing{.emission = Emission{.strength = 3}});
+    const auto sign_id = StageId::create("sign").value();
+    const auto sign_stage = [&](std::variant<ViewportOutput, SurfaceOutput> target) {
+        return Stage{sign_id,
+                     StageSpace::Canvas2D,
+                     {camera, sign},
+                     {{{{}, {camera.id}},
+                       std::move(target),
+                       {tint_pass({1, .5f, 1, 1}), tint_pass({1, .5f, 1, 1})},
+                       ColorPipeline::Hdr,
+                       StageBloom{.threshold = .25f, .soft_knee = 0}}}};
+    };
+    const auto main_id = StageId::create("main").value();
+    const auto main_stage = [&](std::vector<CanvasNode> nodes,
+                                ColorPipeline pipeline = ColorPipeline::Sdr) {
+        nodes.insert(nodes.begin(), camera);
+        return Stage{main_id,
+                     StageSpace::Canvas2D,
+                     std::move(nodes),
+                     {{{{}, {camera.id}}, ViewportOutput{}, {}, pipeline}}};
+    };
+    const StageSurfaceSource source{.surface = feed,
+                                    .mount = StageMountSlotId::create("sign").value()};
+    const auto monitor = [&](const char* id, Rect bounds) {
+        auto node = canvas_node(id);
+        node.attachments.emplace_back(Visual{.source = std::nullopt,
+                                             .material = std::nullopt,
+                                             .color = std::nullopt,
+                                             .bounds = bounds,
+                                             .surface = source});
+        return node;
+    };
+    const std::vector<StageMount> mounts{{shell_mount("sign"), sign_id},
+                                         {shell_mount("main"), main_id}};
+    // Center of the sign, its glow, the mirrored empty corner.
+    const std::array<std::pair<int, int>, 3> points{{{40, 32}, {64, 32}, {120, 120}}};
+    const auto finished = [&] {
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(sign_id, sign_stage(ViewportOutput{}));
+        publish(definitions, {{shell_mount("sign"), sign_id}});
+        REQUIRE(show());
+        std::array<Rgba, 3> result;
+        for (std::size_t i = 0; i < points.size(); ++i)
+            result[i] = canvas_pixel(fixture, points[i].first, points[i].second);
+        return result;
+    };
+
+    SECTION("one finished image serves the screen, a color feed and a live mask")
+    {
+        const auto image = finished();
+        // The chain runs after the resolve, so it quarters green without changing coverage.
+        CHECK(image[0][0] > .95);
+        CHECK(std::abs(image[0][1] - image[0][0] / 4) <= 2.0 / 255);
+        CHECK(image[1][3] > .05); // Halo coverage outside the sign.
+        CHECK(image[1][3] < .95);
+        CHECK(std::abs(image[1][1] - image[1][0] / 4) <= 2.0 / 255);
+        CHECK(image[2][3] < image[1][3] / 4);
+
+        // Stacked over blue.
+        SpatialDefinitions stacked;
+        stacked.stages.emplace(sign_id, sign_stage(ViewportOutput{}));
+        stacked.stages.emplace(main_id, main_stage({canvas_artwork("wall", full, {0, 0, 1, 1})}));
+        publish(stacked, {{shell_mount("a-main"), main_id}, {shell_mount("b-sign"), sign_id}});
+        REQUIRE(show());
+        for (std::size_t i = 0; i < points.size(); ++i) {
+            auto expected = image[i];
+            expected[2] += 1 - image[i][3];
+            expected[3] = 1;
+            check_pixel(fixture, points[i].first, points[i].second, expected);
+        }
+
+        for (const auto pipeline : {ColorPipeline::Sdr, ColorPipeline::Hdr}) {
+            CAPTURE(pipeline == ColorPipeline::Hdr);
+            SpatialDefinitions shared;
+            shared.stages.emplace(sign_id, sign_stage(SurfaceOutput{feed}));
+            auto color = main_stage({monitor("monitor", full)}, pipeline);
+            shared.stages.insert_or_assign(main_id, color);
+            publish(shared, mounts);
+            REQUIRE(show());
+            for (std::size_t i = 0; i < points.size(); ++i)
+                check_pixel(fixture, points[i].first, points[i].second, image[i]);
+
+            // Alpha masks white by the finished coverage, halo included. Both consumers share
+            // one producer.
+            auto masked = canvas_artwork("masked", full, {1, 1, 1, 1});
+            masked.attachments.emplace_back(Compositing{
+                .mask = VisualMask{.source = source,
+                                   .channel = stage_node_registry::VisualMaskChannel::a}});
+            shared.stages.insert_or_assign(
+                main_id, main_stage({masked, monitor("second", {120, 0, 8, 8})}, pipeline));
+            publish(shared, mounts);
+            CHECK(make_stage_draw_plan(backend.frame()->outputs, {blend_size, blend_size})
+                      .surfaces.size() == (pipeline == ColorPipeline::Hdr ? 2 : 1));
+            REQUIRE(show());
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                const auto a = image[i][3];
+                check_pixel(fixture, points[i].first, points[i].second, {a, a, a, a});
+            }
+        }
+    }
+
+    SECTION("capability fallback drops the glow and Compositing emission but keeps the chain")
+    {
+        fixture.renderer.set_force_hdr_unsupported_for_test("forced for composition");
+        (void)fixture.renderer.take_stage_diagnostics();
+        for (int frame = 0; frame < 2; ++frame) {
+            const auto image = finished();
+            check_blend(image[0], {.5, .125, .5, 1});
+            check_blend(image[1], {});
+        }
+        const auto warnings = fixture.renderer.take_stage_diagnostics();
+        REQUIRE(warnings.size() == 1);
+        CHECK(warnings.front().code == "stage.hdr_fallback");
+    }
+
+    SECTION("a failed feed keeps the Canvas placement and input it was shown with")
+    {
+        auto moving = monitor("monitor", {0, 0, 64, 64});
+        moving.attachments.emplace_back(
+            InputRegion{.id = InputRegionId::create("hit").value(), .shape = Rect{0, 0, 64, 64}});
+        moving.ambient_motion = MotionTrack{
+            .id = MotionTrackId::create("ambient").value(),
+            .duration_ms = 1000,
+            .root = MotionSegment{1000, MotionOscillate{.target = {},
+                                                        .kind = MotionOscillationKind::Horizontal,
+                                                        .amplitude = .5,
+                                                        .period_ms = 1000,
+                                                        .space = MotionSpace::Viewport,
+                                                        .clock = LayoutClockDomain::Gameplay}},
+            .loop = MotionTrackLoop::Loop,
+            .blend = MotionBlend::Additive,
+            .clock = LayoutClockDomain::Gameplay};
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(sign_id, sign_stage(SurfaceOutput{feed}));
+        definitions.stages.emplace(main_id, main_stage({moving}));
+        publish(definitions, mounts);
+        RuntimeClockUpdate clock;
+        backend.realize(clock);
+        REQUIRE(show());
+        const auto baseline = fixture.pixels;
+        const auto hit = backend.pick({8, 8});
+        REQUIRE(hit);
+
+        clock.gameplay_time = clock.unscaled_presentation_time = std::chrono::milliseconds(250);
+        backend.realize(clock);
+        fixture.renderer.set_shader_material_project(nullptr);
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            REQUIRE(show());
+            CHECK(fixture.renderer.retained_stage_sample());
+            CHECK(fixture.pixels == baseline);
+            CHECK(backend.pick({8, 8}) == hit);
+        }
+        // A new revision owns new surfaces, so the previous image cannot stand in for it.
+        const auto generation = backend.generation();
+        publish(definitions, {{shell_mount("sign"), sign_id}, {shell_mount("other"), main_id}});
+        CHECK(backend.generation() != generation);
+        CHECK_FALSE(backend.frame()->complete_sample);
+        CHECK_FALSE(show());
+
+        fixture.renderer.set_shader_material_project(&tint.materials);
+        backend.realize(clock);
+        REQUIRE(show());
+        CHECK_FALSE(fixture.renderer.retained_stage_sample());
+    }
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
+}
+
+TEST_CASE("Two processed Room endpoints fill the Stage views and share one memory budget",
+          "[gpu][spatial][hdr][bloom][postprocess]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    OutputTint tint;
+    tint.install(fixture);
+    FilteredResources resources(tint);
+    const auto allocate = [&](Rect viewport) {
+        return fixture.renderer.allocate_stage_surface(viewport);
+    };
+    const auto allocate_depth = [&](Rect viewport) {
+        return fixture.renderer.allocate_stage_surface(viewport, true);
+    };
+    StagePresentationBackend backend(
+        resources, allocate, allocate_depth,
+        [&](const StageSurfaceSize& size, bool depth) {
+            return fixture.renderer.allocate_stage_output_surface(size, depth);
+        },
+        [&](Rect area, const StageSurfaceSize* size) {
+            return fixture.renderer.allocate_stage_group_surface(area, size);
+        });
+    const std::vector<StageOutputPass> chain(4, tint_pass({1, 1, 1, 1}));
+    const auto world_id = StageId::create("world").value();
+    const auto canvas_id = StageId::create("canvas").value();
+    const auto world_stage = [&](StageSurfaceSize size) {
+        auto camera = canvas_node("camera");
+        camera.attachments.emplace_back(Camera{Orthographic3D{2, .1f, 10}});
+        auto art = canvas_artwork("art", {-1, -1, 2, 2}, {1, 1, 1, 1});
+        art.transform.position = {0, 0, -4};
+        return Stage{world_id,
+                     StageSpace::World3D,
+                     {camera, art},
+                     {{{{}, {camera.id}},
+                       SurfaceOutput{RenderSurfaceId::create("world").value(), size},
+                       chain,
+                       ColorPipeline::Hdr,
+                       StageBloom{}}}};
+    };
+    const auto canvas_stage = [&](StageSurfaceSize size) {
+        const auto camera = canvas_camera();
+        std::vector<CanvasNode> nodes{camera};
+        for (int i = 0; i < 4; ++i) {
+            auto group = blurred_group(
+                {canvas_artwork("child", {float(30 * i), 20, 20, 60}, {1, 1, 1, 1})}, 8);
+            group.id = StageNodeId::create("group-" + std::to_string(i)).value();
+            std::get<Compositing>(group.attachments.back()).emission = Emission{.strength = 2};
+            nodes.push_back(std::move(group));
+        }
+        return Stage{canvas_id,
+                     StageSpace::Canvas2D,
+                     std::move(nodes),
+                     {{{{}, {camera.id}},
+                       SurfaceOutput{RenderSurfaceId::create("canvas").value(), size},
+                       chain,
+                       ColorPipeline::Hdr,
+                       StageBloom{}}}};
+    };
+    StageOccurrences occurrences;
+    std::uint64_t revision = 0;
+    // Each endpoint is its own revision with its own surfaces.
+    const auto endpoint = [&](std::vector<Stage> stages) {
+        SpatialDefinitions definitions;
+        std::vector<StageMount> mounts;
+        for (auto& stage : stages) {
+            mounts.push_back({shell_mount(stage.id.text().c_str()), stage.id});
+            definitions.stages.emplace(stage.id, std::move(stage));
+        }
+        REQUIRE(occurrences.recompose(definitions, mounts));
+        const auto published = backend.reconcile(
+            std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+            PresentationSnapshotRevision::from_number(++revision), {blend_size, blend_size});
+        REQUIRE(published);
+        return make_stage_draw_plan(backend.frame()->outputs, {blend_size, blend_size}).surfaces;
+    };
+    const auto join = [](std::vector<StageSurfacePass> first,
+                         const std::vector<StageSurfacePass>& second) {
+        first.insert(first.end(), second.begin(), second.end());
+        return first;
+    };
+    const auto code = [](const auto& result) {
+        return result ? std::string{} : result.error().front().code;
+    };
+    const auto bytes = [](std::span<const StageSurfacePass> passes) {
+        std::uint64_t total = 0;
+        for (const auto& pass : passes) {
+            const auto pixels = [](RenderSurfaceExtent extent) {
+                return std::uint64_t{extent.width} * extent.height;
+            };
+            const auto extent = pass.target->extent;
+            const auto& effect = pass.effect.value();
+            const std::uint64_t depth =
+                std::holds_alternative<WorldMeshBatch>(pass.content) ? 4 : 0;
+            total += pixels(extent) *
+                     (render_surface_bytes_per_pixel(pass.target->format) + 8 + 2 * depth);
+            for (std::size_t i = 0; i < effect.intermediates.size(); ++i)
+                total += pixels(effect.intermediates[i]) *
+                         render_surface_bytes_per_pixel(effect.intermediate_format(i));
+            auto level = extent;
+            for (int i = 0; effect.bloom && i < 4; ++i) {
+                level = {static_cast<std::uint16_t>((level.width + 1) / 2),
+                         static_cast<std::uint16_t>((level.height + 1) / 2)};
+                total += pixels(level) * 8;
+            }
+        }
+        return total;
+    };
+
+    SECTION("exactly 96 views, then retained endpoints that cost none")
+    {
+        const StageSurfaceScale scale{};
+        const auto source = endpoint({world_stage(scale), canvas_stage(scale)});
+        const auto target = endpoint({world_stage(scale), canvas_stage(scale)});
+        REQUIRE(source.size() == 6);
+        std::uint32_t views = 0;
+        for (const auto& pass : source)
+            views += 2 + pass.effect->filter_views + (pass.effect->bloom ? 7 : 0);
+        CHECK(views == 14 + 14 + 4 * 5);
+
+        const auto both = join(source, target);
+        CHECK(code(fixture.renderer.validate_stage_surface_passes(both)).empty());
+        // Producers and leases still have room, so only the views reject one more producer.
+        auto spare = allocate({0, 0, 8, 8});
+        REQUIRE(spare);
+        QuadBatch white;
+        white.draw_colored_quad({0, 0, 8, 8}, {1, 1, 1, 1});
+        const std::vector<StageSurfacePass> extra{{spare.value(), {0, 0, 8, 8}, white}};
+        begin_blend_frame(fixture);
+        const auto before = fixture.renderer.spatial_render_counters();
+        CHECK(code(fixture.renderer.draw_stage_surface_passes(join(both, extra), {}, true)) ==
+              "stage.surface_view_capacity");
+        CHECK(fixture.renderer.spatial_render_counters().passes == before.passes);
+        CHECK(fixture.renderer.spatial_render_counters().color_target_allocations ==
+              before.color_target_allocations);
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(both));
+        CHECK_FALSE(fixture.renderer.retained_stage_sample());
+        read_blend_pixels(fixture);
+
+        // Next frame: both endpoints are complete, so admission has every view free again.
+        begin_blend_frame(fixture);
+        CHECK(fixture.renderer.draw_stage_surface_passes(join(both, extra), {}, true));
+        read_blend_pixels(fixture);
+
+        // Resizing keeps the old revision leased until its replacement is admitted.
+        const auto resized =
+            endpoint({world_stage(StageSurfaceScale{.5}), canvas_stage(StageSurfaceScale{.5})});
+        std::uint64_t needed = bytes(resized);
+        for (const auto& pass : both)
+            needed += std::uint64_t{pass.target->extent.width} * pass.target->extent.height *
+                      (render_surface_bytes_per_pixel(pass.target->format) +
+                       (std::holds_alternative<WorldMeshBatch>(pass.content) ? 4 : 0));
+        fixture.renderer.set_effect_memory_limit_for_test(needed - 1);
+        const auto refused = fixture.renderer.validate_stage_surface_passes(resized);
+        REQUIRE_FALSE(refused);
+        CHECK(refused.error().front().code == "stage.effect_memory_capacity");
+        fixture.renderer.set_effect_memory_limit_for_test(needed);
+        CHECK(code(fixture.renderer.validate_stage_surface_passes(resized)).empty());
+    }
+
+    SECTION("a 4K World pair fits, and a lower device limit names what filled it")
+    {
+        const StageSurfaceExtent uhd{3840, 2160};
+        const auto source = endpoint({world_stage(uhd)});
+        const auto target = endpoint({world_stage(uhd)});
+        const auto pair = join(source, target);
+        // Per World: scratch 8 + 4, public 4 + 4, chain 2 * 4 bytes and four bloom levels.
+        constexpr std::uint64_t world =
+            3840ull * 2160 * 28 + 8 * (1920ull * 1080 + 960 * 540 + 480 * 270 + 240 * 135);
+        CHECK(bytes(pair) == 2 * world);
+        CHECK(code(fixture.renderer.validate_stage_surface_passes(pair)).empty());
+
+        // A 4K Canvas with padded groups does not fit beside the pair.
+        const auto feeds = endpoint({canvas_stage(uhd)});
+        CHECK(bytes(join(pair, feeds)) > 768ull * 1024 * 1024);
+        CHECK(code(fixture.renderer.validate_stage_surface_passes(join(pair, feeds))) ==
+              "stage.effect_memory_capacity");
+        CHECK(code(fixture.renderer.validate_stage_surface_passes(pair)).empty());
+
+        fixture.renderer.set_effect_memory_limit_for_test(2 * world);
+        CHECK(code(fixture.renderer.validate_stage_surface_passes(pair)).empty());
+        fixture.renderer.set_effect_memory_limit_for_test(2 * world - 1);
+        const auto refused = fixture.renderer.validate_stage_surface_passes(pair);
+        REQUIRE_FALSE(refused);
+        const auto& message = refused.error().front().message;
+        CAPTURE(message);
+        CHECK(message.find("demand " + std::to_string(2 * world)) != std::string::npos);
+        CHECK(message.find("limit " + std::to_string(2 * world - 1)) != std::string::npos);
+        CHECK(message.find("outputs=2") != std::string::npos);
+    }
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
 }

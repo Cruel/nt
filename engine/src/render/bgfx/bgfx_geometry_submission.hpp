@@ -187,6 +187,8 @@ public:
         prepare_direct_canvas(std::span<const QuadBatch* const>);
     core::Result<std::vector<DirectCanvasBatchLease>, core::Diagnostics>
         prepare_direct_canvas(std::span<const RetainedDirectCanvasBatchLease>);
+    [[nodiscard]] DirectCanvasMark mark_direct_canvas() const noexcept;
+    void rewind_direct_canvas(const DirectCanvasMark&) noexcept;
     void submit_direct_canvas(const PreparedDirectCanvasBatch&, std::uint16_t view,
                               std::optional<RasterScissor> clip, const QuadClipMap&);
     void set_direct_canvas_next_budget(std::size_t quads, std::size_t text_quads,
