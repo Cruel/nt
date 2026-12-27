@@ -2140,9 +2140,10 @@ bool GameHost::advance(GameHostAdvanceInput input)
                 },
                 m_dependencies.controller_transient_admission,
                 [this](core::StageOccurrenceId owner, const core::AssetId& asset,
-                       core::LayoutClockDomain clock, double gain, double pan) {
+                       core::LayoutClockDomain clock, double gain, double pan,
+                       const std::optional<core::ControllerSfxSpatial>& spatial) {
                     return m_runtime_audio_adapter.play_controller_sfx(owner, asset, clock, gain,
-                                                                       pan);
+                                                                       pan, spatial);
                 },
                 [this](core::StageOccurrenceId owner) {
                     m_runtime_audio_adapter.retire_controller(owner);

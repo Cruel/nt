@@ -4803,6 +4803,105 @@ TEST_CASE("Spatial desired loops follow whichever occurrence presents their targ
     CHECK(host.backend->next_voice - 1 == voice);
 }
 
+TEST_CASE("A desired loop without a presented target holds no voice and starts over on return",
+          "[spatial-audio]")
+{
+    SpatialAudioHarness host(true);
+    host.admit();
+    const auto hum = spatial_id<core::DesiredAudioInstanceId>("hum");
+    core::PresentationDesiredAudio loop{.instance = hum,
+                                        .owner = host.owner,
+                                        .purpose = core::compiled::AudioPurpose::Ambience,
+                                        .asset = spatial_id<core::AssetId>("audio-voice"),
+                                        .gain = 1,
+                                        .start_ms = 250};
+    loop.spatial = host.cue(1).spatial;
+    auto dormant = loop;
+    dormant.spatial->origin.reset();
+    const core::DesiredAudioFilter muffled{
+        host.owner, core::AudioFilterInstanceTarget{host.owner, hum},
+        core::AudioFilterKind::LowPass, core::AudioPassFilter{400}};
+    const auto publish = [&](const core::PresentationDesiredAudio& value) {
+        REQUIRE(host.adapter->prepare_desired({value}, {muffled}));
+        REQUIRE(host.adapter->commit_prepared_desired());
+        return host.backend->active_voice_count();
+    };
+    const core::AudioSeekOperation seek{1, core::DesiredAudioOperationTarget{hum, host.owner}, 100};
+
+    // Dormancy needs nothing resident, so it survives an Asset that cannot be loaded.
+    auto absent = dormant;
+    absent.asset = spatial_id<core::AssetId>("missing");
+    CHECK(publish(absent) == 0);
+    CHECK(publish(loop) == 1);
+    CHECK(host.backend->last_playback->start_ms == 250);
+    CHECK(host.backend->voice_filter_updates.back().first == host.backend->next_voice - 1);
+
+    CHECK(publish(dormant) == 0);
+    host.adapter->begin_locale_audio_transition(2);
+    CHECK(host.adapter->take_async_diagnostics().empty());
+    const auto ignored = host.adapter->seek(seek);
+    REQUIRE(ignored);
+    CHECK(ignored.value() == 0);
+
+    CHECK(publish(loop) == 1);
+    CHECK_FALSE(host.backend->last_playback->start_ms);
+    CHECK(host.backend->voice_filter_updates.back().first == host.backend->next_voice - 1);
+    CHECK(host.pan(host.backend->next_voice - 1) == Catch::Approx(0.5));
+}
+
+TEST_CASE("Controller effects start at the Node the next frame draws and obey the same limits",
+          "[spatial-audio]")
+{
+    SpatialAudioHarness host(true);
+    host.present();
+    const auto clip = spatial_id<core::AssetId>("audio-voice");
+    const auto controller = core::StageOccurrenceId::from_number(900);
+    // A Node that the Controller spawned in the callback that plays the effect.
+    auto& nodes = host.stages.stages.front().nodes;
+    const auto guide = std::ranges::find_if(
+        nodes, [&](const auto& node) { return node.key.address == host.address("guide"); });
+    REQUIRE(guide != nodes.end());
+    guide->transient = true;
+    const auto spark = guide->occurrence;
+    const auto play = [&](core::StageOccurrenceId node,
+                          std::optional<core::compiled::AudioSpatialSampling> sampling = {}) {
+        return host.adapter->play_controller_sfx(controller, clip,
+                                                 core::LayoutClockDomain::Gameplay, 1, 0,
+                                                 core::ControllerSfxSpatial{node, sampling});
+    };
+    REQUIRE(play(spark));
+    REQUIRE(play(spark, core::compiled::AudioSpatialSampling::Track));
+    CHECK(host.backend->active_voice_count() == 0);
+    CHECK(host.adapter->take_completions().empty());
+    host.move("guide", 480);
+    host.present();
+    CHECK(host.backend->active_voice_count() == 2);
+    const auto followed = host.backend->next_voice - 1, held = followed - 1;
+    CHECK(host.pan(held) == Catch::Approx(-0.5));
+    CHECK(host.pan(followed) == Catch::Approx(-0.5));
+    host.move("guide", 1440);
+    host.present();
+    CHECK(host.pan(held) == Catch::Approx(-0.5));
+    CHECK(host.pan(followed) == Catch::Approx(0.5));
+
+    // Effects that have not started count against the cap and end with their Controller.
+    for (std::size_t i = 2; i < RuntimeAudioAdapter::max_controller_voices; ++i)
+        REQUIRE(play(spark));
+    const auto over = play(spark);
+    REQUIRE_FALSE(over);
+    CHECK(over.error().code == "stage.sfx_voice_limit");
+    host.adapter->retire_controller(controller);
+    host.present();
+    CHECK(host.backend->active_voice_count() == 0);
+
+    REQUIRE(play(core::StageOccurrenceId::from_number(901)));
+    host.present();
+    CHECK(host.backend->active_voice_count() == 0);
+    const auto diagnostics = host.adapter->take_async_diagnostics();
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics.front().code == "runtime.audio_spatial_binding_unavailable");
+}
+
 TEST_CASE("World bindings attenuate and fold while a Canvas keeps panning in stereo",
           "[spatial-audio]")
 {

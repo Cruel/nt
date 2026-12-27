@@ -56,6 +56,25 @@ spatialBinding:
 - Do not combine `mode: spatial` with a nonzero `pan`, or `mode: pan` with `attenuation` or `cone`.
 - A missing target fails a causal cue or Voice. A disposable sound is dropped with a warning.
 
+Lua takes the same binding as `spatial_binding`, with snake_case fields, in `audio.play`,
+`audio.play_and_wait`, `audio.set_loop` and `audio.set_music`:
+
+```lua
+assert(audio.set_loop("fountain", "water", "ambience", {
+    spatial_binding = {
+        kind = "stage-node", owner = "active-room", slot_id = "world",
+        address = {terminal = {"fountain"}}, attenuation = {model = "linear", max_distance = 20},
+    },
+}))
+```
+
+- A loop on `active-room` belongs to the Room that is active now, not to the visit. It stops when the
+  player leaves and starts from the beginning when they return.
+- A loop may name a Room that is not active yet. It waits there, also after Load and Rollback.
+- A Session loop rejects a target that ends sooner, such as a Stage mounted only for this visit.
+- In a Stage Controller, place a disposable effect at a live Node, which may be transient:
+  `ctx:play_sfx("spark", {spatial_binding = {node = child, sampling = "track"}})`.
+
 ## Smooth Voice Ducking
 
 - `VoiceDuckingSettings` (`enabled`, `musicGain`, `ambienceGain`, `attackMs` default `80`,

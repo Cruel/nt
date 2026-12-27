@@ -25,7 +25,8 @@ inline constexpr std::chrono::milliseconds stage_controller_call_time_budget{50}
 
 using ControllerSamples = std::map<core::StageOccurrenceId, core::StageControllerSample>;
 using ControllerSfx = std::function<core::Result<void, core::Diagnostic>(
-    core::StageOccurrenceId, const core::AssetId&, core::LayoutClockDomain, double, double)>;
+    core::StageOccurrenceId, const core::AssetId&, core::LayoutClockDomain, double, double,
+    const std::optional<core::ControllerSfxSpatial>&)>;
 using ControllerSfxRetire = std::function<void(core::StageOccurrenceId)>;
 
 // One forest per presentation-side controller host. A successful admission is the
@@ -158,7 +159,7 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> destroy(core::StageOccurrenceId id);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     play_sfx(const core::AssetId& asset, std::optional<core::LayoutClockDomain> clock, double gain,
-             double pan);
+             double pan, const std::optional<core::ControllerSfxSpatial>& spatial = std::nullopt);
     void report_rejection(core::Diagnostics diagnostics);
     [[nodiscard]] bool is_preview() const noexcept { return m_preview; }
     [[nodiscard]] core::Diagnostics take_diagnostics() { return std::exchange(m_diagnostics, {}); }

@@ -765,7 +765,7 @@ core::Result<void, core::Diagnostics> RuntimeCommandGateway::apply_controller_st
                                    : state.clear_layout(item.slot);
             } else if constexpr (std::is_same_v<T, core::ControllerSetAudio>) {
                 auto valid = require_gameplay_owner(project, state, item.value.owner);
-                return valid ? state.upsert_desired_audio(project, item.value) : valid;
+                return valid ? state.admit_desired_audio(project, item.value) : valid;
             } else if constexpr (std::is_same_v<T, core::ControllerRemoveAudio>) {
                 auto valid = require_gameplay_owner(project, state, item.owner);
                 return valid ? state.remove_desired_audio(item.instance, item.owner) : valid;
@@ -816,7 +816,10 @@ RuntimeCommandGateway::validate_controller_audio(const core::CompiledProject& pr
         command.skip_behavior > core::compiled::AudioSkipBehavior::Play ||
         command.fade.count() < 0 || !std::isfinite(command.gain) || command.gain < 0 ||
         command.gain > 1 || !std::isfinite(command.pan) || command.pan < -1 || command.pan > 1 ||
-        playing != command.asset.has_value())
+        playing != command.asset.has_value() ||
+        (command.spatial_binding &&
+         (!playing || !core::compiled::valid_audio_spatial_binding(*command.spatial_binding,
+                                                                   command.purpose, command.pan))))
         return Result::failure(
             gateway_error("runtime.invalid_audio_request", "Invalid Controller audio request"));
     if (command.asset) {
@@ -2553,14 +2556,15 @@ core::Result<void, core::Diagnostics> RuntimeCommandGateway::request_audio(
     bool await_completion, core::compiled::AudioCausality causality,
     core::compiled::AudioPausePolicy pause_policy, core::compiled::AudioSkipBehavior skip_behavior,
     std::optional<std::uint64_t> start_ms, std::optional<core::CharacterId> speaker,
-    bool speech_sync, bool duck)
+    bool speech_sync, bool duck, std::optional<core::compiled::AudioSpatialBinding> spatial_binding)
 {
     auto available = require_services("Audio command");
     if (!available)
         return available;
     return m_services->request_audio(action, purpose, std::move(asset), fade, gain, pan,
                                      await_completion, causality, pause_policy, skip_behavior,
-                                     start_ms, std::move(speaker), speech_sync, duck);
+                                     start_ms, std::move(speaker), speech_sync, duck,
+                                     std::move(spatial_binding));
 }
 
 core::Result<std::size_t, core::Diagnostics>

@@ -17,7 +17,7 @@ core::Result<void, core::Diagnostics> RuntimeSession::Impl::request_audio(
     bool await_completion, core::compiled::AudioCausality causality,
     core::compiled::AudioPausePolicy pause_policy, core::compiled::AudioSkipBehavior skip_behavior,
     std::optional<std::uint64_t> start_ms, std::optional<core::CharacterId> speaker,
-    bool speech_sync, bool duck)
+    bool speech_sync, bool duck, std::optional<core::compiled::AudioSpatialBinding> spatial_binding)
 {
     if (action > core::compiled::AudioAction::FadeOut ||
         purpose > core::compiled::AudioPurpose::UiSound ||
@@ -40,6 +40,12 @@ core::Result<void, core::Diagnostics> RuntimeSession::Impl::request_audio(
     if (speaker && !m_project.find_character(*speaker))
         return core::Result<void, core::Diagnostics>::failure(core::Diagnostics{diagnostic(
             "runtime.invalid_audio_speaker", "Voice speaker must name an existing Character")});
+    if (spatial_binding &&
+        (!playing || !core::compiled::valid_audio_spatial_binding(*spatial_binding, purpose, pan)))
+        return core::Result<void, core::Diagnostics>::failure(core::Diagnostics{
+            diagnostic("runtime.invalid_audio_spatial_binding",
+                       "Audio Spatial Binding does not apply to this action, purpose, mode or pan, "
+                       "or has settings out of range")});
     if ((playing && !asset) || (!playing && asset)) {
         return core::Result<void, core::Diagnostics>::failure(core::Diagnostics{
             diagnostic("runtime.invalid_audio_request",
@@ -90,6 +96,20 @@ core::Result<void, core::Diagnostics> RuntimeSession::Impl::request_audio(
         else if (const auto* dialogue = std::get_if<core::DialogueFrame>(&top))
             owner = core::DialoguePresentationOwner{dialogue->frame_id, dialogue->dialogue};
     }
+    std::optional<core::AudioSpatialSource> spatial;
+    if (spatial_binding) {
+        spatial.emplace(m_kernel->resolve_audio_spatial_source(owner, *spatial_binding));
+        if (!spatial->origin) {
+            auto missing = diagnostic("runtime.audio_spatial_binding_unavailable",
+                                      "Audio Spatial Binding target is missing or ambiguous");
+            if (causality != core::compiled::AudioCausality::Disposable)
+                return core::Result<void, core::Diagnostics>::failure(
+                    core::Diagnostics{std::move(missing)});
+            missing.severity = core::ErrorSeverity::Warning;
+            m_kernel->report_flow_diagnostic(std::move(missing));
+            return core::Result<void, core::Diagnostics>::success();
+        }
+    }
     core::AudioOperation operation{
         .id = core::AudioOperationId::from_number(m_next_audio_id++),
         .action = action,
@@ -100,7 +120,7 @@ core::Result<void, core::Diagnostics> RuntimeSession::Impl::request_audio(
         .fade = fade,
         .gain = gain,
         .pan = pan,
-        .spatial = std::nullopt,
+        .spatial = std::move(spatial),
         .completion_owner =
             script_blocker ? std::optional<core::FlowFrameId>{script_blocker->owner} : std::nullopt,
         .completion = script_blocker

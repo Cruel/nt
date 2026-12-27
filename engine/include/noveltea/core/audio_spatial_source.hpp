@@ -26,10 +26,20 @@ using AudioSpatialOrigin =
     std::variant<StageNodeKey, ActorAudioOrigin, compiled::RoomAnchorAudioSpatialBinding>;
 
 struct AudioSpatialSource {
-    // Absent only for a desired loop whose target is not presented now. It stays silent.
+    // Absent only for a desired loop whose target is not presented now. It is dormant.
     std::optional<AudioSpatialOrigin> origin;
     compiled::AudioSpatialBinding binding;
     bool operator==(const AudioSpatialSource&) const = default;
+};
+
+// A Controller's disposable sound effect at one live Node, which may be transient.
+struct ControllerSfxSpatial {
+    StageOccurrenceId node;
+    std::optional<compiled::AudioSpatialSampling> sampling = std::nullopt;
+    std::optional<AcousticMode> mode = std::nullopt;
+    std::optional<AcousticAttenuation> attenuation = std::nullopt;
+    std::optional<AcousticCone> cone = std::nullopt;
+    bool operator==(const ControllerSfxSpatial&) const = default;
 };
 
 // The member of `target` that no Project state could satisfy, or null. A Stage slot that the Room

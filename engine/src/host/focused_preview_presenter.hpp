@@ -3,6 +3,7 @@
 #include "host/layout_realizer.hpp"
 #include "host/stage_controller_host.hpp"
 
+#include "noveltea/core/stage_acoustics.hpp"
 #include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/core/editor_preview_contracts.hpp"
 #include "noveltea/core/feature_view.hpp"
@@ -150,6 +151,8 @@ public:
                                                 const std::optional<core::SpatialHitResult>& hit);
     void update_controller_pointer(std::optional<Vec2> pointer);
     void clear_controller_input() noexcept;
+    // Positions spatial Controller effects. Nothing else in a focused preview is spatial yet.
+    void present_controller_acoustics(core::StageAcousticFrame frame);
     void reset_controller_preview();
     void update();
     void clear() noexcept;

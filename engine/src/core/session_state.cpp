@@ -2663,6 +2663,74 @@ Result<void, Diagnostics> SessionState::remove_desired_audio_filter(
     return Result<void, Diagnostics>::success();
 }
 
+Result<void, Diagnostics> SessionState::admit_desired_audio(const CompiledProject& project,
+                                                            DesiredAudioInstance value,
+                                                            const ResolvedRoomPresentation* room)
+{
+    if (!value.spatial_binding)
+        return upsert_desired_audio(project, std::move(value));
+    auto& target = value.spatial_binding->target;
+    auto* node = std::get_if<compiled::StageNodeAudioSpatialBinding>(&target);
+    // The loop may outlive this visit, so keep the Room and not the visit that is active now.
+    if (node && m_room_visit &&
+        (node->owner == compiled::AudioSpatialNodeOwner::ActiveRoom ||
+         (!node->owner && std::holds_alternative<DialoguePresentationOwner>(value.owner)))) {
+        node->owner = compiled::AudioSpatialNodeOwner::Room;
+        node->room = m_room_visit->room;
+    }
+    const auto origin = resolve_audio_spatial_origin(project, value.owner, target, room);
+    const bool durable = std::holds_alternative<SessionPresentationOwner>(value.owner) ||
+                         std::holds_alternative<RoomPresentationOwner>(value.owner);
+    const bool returns = std::visit(
+        [&](const auto& source) {
+            using T = std::decay_t<decltype(source)>;
+            if constexpr (std::is_same_v<T, compiled::RoomAnchorAudioSpatialBinding>) {
+                return true;
+            } else if constexpr (std::is_same_v<T, compiled::StageNodeAudioSpatialBinding>) {
+                const auto* owned = std::get_if<RoomPresentationOwner>(&value.owner);
+                const auto id = source.room              ? source.room
+                                : owned && !source.owner ? std::optional{owned->room}
+                                                         : std::nullopt;
+                const auto* spatial = project.spatial();
+                if (id && spatial) {
+                    const auto mounts = spatial->room_mounts.find(*id);
+                    if (mounts != spatial->room_mounts.end() &&
+                        std::ranges::find(mounts->second, source.slot, &RoomStageMount::slot) !=
+                            mounts->second.end())
+                        return true;
+                }
+                if (!origin)
+                    return false;
+                // A Stage that a command mounted for this visit never comes back.
+                const auto& mounted_by = std::get<StageNodeKey>(*origin).mount.owner;
+                return !durable ||
+                       !std::holds_alternative<CurrentRoomPresentationOwner>(mounted_by);
+            } else if constexpr (std::is_same_v<
+                                     T, compiled::CharacterPresentationAudioSpatialBinding>) {
+                const auto* scoped = std::get_if<ScopedActorKey>(&source.actor);
+                if (!scoped)
+                    return true;
+                if (!origin)
+                    return false;
+                // It resolved, so exactly one owner presents it.
+                for (const auto& actor : actors())
+                    if (actor.key == ActorPresentationKey{*scoped})
+                        return actor.owner == value.owner ||
+                               std::holds_alternative<SessionPresentationOwner>(actor.owner);
+                return false;
+            } else {
+                return origin.has_value();
+            }
+        },
+        target);
+    if (!returns)
+        return Result<void, Diagnostics>::failure(
+            feature_error("runtime.audio_spatial_binding_unavailable",
+                          "Audio Spatial Binding target is missing, ambiguous or ends before the "
+                          "loop does"));
+    return upsert_desired_audio(project, std::move(value));
+}
+
 Result<void, Diagnostics> SessionState::upsert_desired_audio(const CompiledProject& project,
                                                              DesiredAudioInstance value)
 {
@@ -2670,25 +2738,23 @@ Result<void, Diagnostics> SessionState::upsert_desired_audio(const CompiledProje
     const auto* asset = project.find_asset(value.asset);
     const bool purpose_valid = value.purpose == compiled::AudioPurpose::Music ||
                                value.purpose == compiled::AudioPurpose::Ambience;
-    if (value.spatial_binding) {
-        // The loop may outlive this visit, so keep the Room and not the visit that is active now.
-        auto* node =
-            std::get_if<compiled::StageNodeAudioSpatialBinding>(&value.spatial_binding->target);
-        if (node && node->owner == compiled::AudioSpatialNodeOwner::ActiveRoom && m_room_visit) {
-            node->owner = compiled::AudioSpatialNodeOwner::Room;
-            node->room = m_room_visit->room;
-        }
-    }
     const bool spatial_binding_valid = [&] {
         if (!value.spatial_binding)
             return true;
         const auto& target = value.spatial_binding->target;
         const auto* node = std::get_if<compiled::StageNodeAudioSpatialBinding>(&target);
+        const auto* presentation =
+            std::get_if<compiled::CharacterPresentationAudioSpatialBinding>(&target);
+        const auto* character =
+            presentation ? std::get_if<CharacterActorKey>(&presentation->actor) : nullptr;
         if (!compiled::valid_audio_spatial_binding(*value.spatial_binding, value.purpose,
                                                    value.pan) ||
             unresolved_audio_spatial_member(
                 target, project.spatial(),
                 [&](const RoomId& id) { return project.find_room(id); }) ||
+            (character && !project.find_character(character->character)) ||
+            (presentation &&
+             std::holds_alternative<compiled::DialogueSlotActor>(presentation->actor)) ||
             (node && node->owner == compiled::AudioSpatialNodeOwner::Invocation &&
              !std::holds_alternative<ScenePresentationOwner>(value.owner)) ||
             (node && node->owner == compiled::AudioSpatialNodeOwner::ActiveRoom))

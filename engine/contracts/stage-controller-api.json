@@ -1486,6 +1486,41 @@
           "name": "pan",
           "type": "number",
           "description": "Pan in [-1, 1]; default 0."
+        },
+        {
+          "name": "spatial_binding",
+          "type": "SfxSpatialBinding",
+          "description": "Places the effect at a live Node. It starts with the next drawn frame, at the pose that frame shows."
+        }
+      ]
+    },
+    "SfxSpatialBinding": {
+      "description": "Position of a `play_sfx` effect. The Node may be transient. A stale or foreign handle returns `spatial.stale_node`.",
+      "fields": [
+        {
+          "name": "node",
+          "type": "node",
+          "description": "Required live Node handle from the same controller."
+        },
+        {
+          "name": "sampling",
+          "type": "string",
+          "description": "`snapshot` (default) keeps the starting position. `track` follows the Node and holds its last position after it ends."
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "`spatial` (default) or `pan`. A nonzero `pan` excludes an explicit `spatial`."
+        },
+        {
+          "name": "attenuation",
+          "type": "table",
+          "description": "World falloff: `model` (`inverse`, `linear`, `exponential`), `min_distance`, `max_distance`, `silence_distance`, `rolloff`. Spatial mode only."
+        },
+        {
+          "name": "cone",
+          "type": "table",
+          "description": "`inner_degrees`, `outer_degrees`, `outer_gain`. Spatial mode only."
         }
       ]
     },

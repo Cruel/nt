@@ -1682,16 +1682,22 @@ struct AudioSpatialBinding {
     std::optional<AcousticCone> cone = std::nullopt;
     bool operator==(const AudioSpatialBinding&) const = default;
 };
+[[nodiscard]] constexpr AcousticMode default_spatial_mode(AudioPurpose purpose) noexcept
+{
+    return purpose == AudioPurpose::SoundEffect || purpose == AudioPurpose::Ambience
+               ? AcousticMode::Spatial
+               : AcousticMode::Pan;
+}
 [[nodiscard]] constexpr AcousticMode spatial_binding_mode(const AudioSpatialBinding& binding,
                                                           AudioPurpose purpose) noexcept
 {
-    return binding.mode.value_or(purpose == AudioPurpose::SoundEffect ||
-                                         purpose == AudioPurpose::Ambience
-                                     ? AcousticMode::Spatial
-                                     : AcousticMode::Pan);
+    return binding.mode.value_or(default_spatial_mode(purpose));
 }
 // The rules every reader shares: settings in range, no attenuation or cone in an explicit pan, no
 // numeric pan in spatial mode, and no binding on UI Sound.
+[[nodiscard]] bool valid_audio_spatial_settings(
+    std::optional<AcousticMode> mode, const std::optional<AcousticAttenuation>& attenuation,
+    const std::optional<AcousticCone>& cone, AudioPurpose purpose, double pan);
 [[nodiscard]] bool valid_audio_spatial_binding(const AudioSpatialBinding& binding,
                                                AudioPurpose purpose, double pan);
 [[nodiscard]] constexpr AudioSpatialSampling

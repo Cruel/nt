@@ -626,6 +626,11 @@ public:
     [[nodiscard]] const DesiredAudioInstance*
     desired_audio(const DesiredAudioInstanceId& instance,
                   const PresentationOwner& owner) const noexcept;
+    // Starts or replaces a loop. A spatial target must be presented now or able to return for as
+    // long as the loop lives. `active-room` becomes the Room itself.
+    [[nodiscard]] Result<void, Diagnostics>
+    admit_desired_audio(const CompiledProject& project, DesiredAudioInstance value,
+                        const ResolvedRoomPresentation* room = nullptr);
     [[nodiscard]] Result<void, Diagnostics> upsert_desired_audio(const CompiledProject& project,
                                                                  DesiredAudioInstance value);
     [[nodiscard]] Result<void, Diagnostics>

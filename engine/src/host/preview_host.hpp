@@ -240,6 +240,10 @@ public:
     {
         m_focused_presenter->clear_controller_input();
     }
+    void present_focused_controller_acoustics(core::StageAcousticFrame frame)
+    {
+        m_focused_presenter->present_controller_acoustics(std::move(frame));
+    }
     void reset_focused_controller_preview() { m_focused_presenter->reset_controller_preview(); }
     void update_focused_preview();
     void clear_focused_preview() noexcept;

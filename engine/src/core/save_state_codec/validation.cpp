@@ -1605,9 +1605,12 @@ bool valid_desired_audio_record(const CompiledProject& project, const SaveState&
                              !std::holds_alternative<SavedScenePresentationOwner>(audio.owner)))
                             return false;
                     if constexpr (std::is_same_v<
-                                      T, compiled::CharacterPresentationAudioSpatialBinding>)
-                        if (std::holds_alternative<compiled::DialogueSlotActor>(source.actor))
+                                      T, compiled::CharacterPresentationAudioSpatialBinding>) {
+                        const auto* character = std::get_if<CharacterActorKey>(&source.actor);
+                        if (std::holds_alternative<compiled::DialogueSlotActor>(source.actor) ||
+                            (character && !project.find_character(character->character)))
                             return false;
+                    }
                     return !unresolved_audio_spatial_member(
                         source, project.spatial(),
                         [&](const RoomId& id) { return project.find_room(id); });

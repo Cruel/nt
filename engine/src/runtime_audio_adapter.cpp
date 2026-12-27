@@ -105,6 +105,7 @@ void RuntimeAudioAdapter::swap_session_state(RuntimeAudioAdapter& other) noexcep
     swap(m_controller_voices, other.m_controller_voices);
     swap(m_active, other.m_active);
     swap(m_desired, other.m_desired);
+    swap(m_dormant, other.m_dormant);
     swap(m_effective_filters, other.m_effective_filters);
     swap(m_has_filter_state, other.m_has_filter_state);
     swap(m_prepared_desired, other.m_prepared_desired);
@@ -328,6 +329,8 @@ bool RuntimeAudioAdapter::should_pause(core::compiled::AudioPausePolicy policy,
 void RuntimeAudioAdapter::refresh_mix_and_pause() noexcept
 {
     for (const auto& voice : m_controller_voices) {
+        if (voice.pending)
+            continue;
         m_audio.set_track_volume(
             voice.track, effective_gain(core::compiled::AudioPurpose::SoundEffect, voice.gain));
         m_audio.set_track_paused(
@@ -371,14 +374,14 @@ void RuntimeAudioAdapter::set_controller_paused(bool paused) noexcept
 
 core::Result<void, core::Diagnostic>
 RuntimeAudioAdapter::play_controller_sfx(core::StageOccurrenceId owner, const core::AssetId& asset,
-                                         core::LayoutClockDomain clock, double gain, double pan)
+                                         core::LayoutClockDomain clock, double gain, double pan,
+                                         const std::optional<core::ControllerSfxSpatial>& spatial)
 {
     using Result = core::Result<void, core::Diagnostic>;
     if (!std::isfinite(gain) || gain < 0 || gain > 1 || !std::isfinite(pan) || pan < -1 ||
         pan > 1 || clock > core::LayoutClockDomain::UnscaledPresentation)
         return Result::failure(audio_error("stage.sfx_options", "Invalid disposable SFX options"));
-    std::erase_if(m_controller_voices,
-                  [this](const auto& voice) { return !m_audio.track_active(voice.track); });
+    prune_controller_voices();
     if (std::ranges::count(m_controller_voices, owner, &ControllerVoice::owner) >=
         static_cast<std::ptrdiff_t>(max_controller_voices))
         return Result::failure(
@@ -397,22 +400,84 @@ RuntimeAudioAdapter::play_controller_sfx(core::StageOccurrenceId owner, const co
         return Result::failure(
             audio_error("stage.sfx_voice_limit", "Controller SFX identities exhausted"));
     const auto track = m_controller_track_prefix + std::to_string(m_next_controller_voice++);
-    const AudioTrackDesc desc{.track_id = track,
-                              .bus = AudioBus::Sfx,
-                              .volume =
-                                  effective_gain(core::compiled::AudioPurpose::SoundEffect, gain),
-                              .pan = static_cast<float>(pan),
-                              .loop = false,
-                              .start_normalized_position = std::nullopt,
-                              .start_paused = bool(m_retained_predecessor)};
-    if (!m_audio.play_track(track, *lease, desc))
+    ControllerVoice voice{owner, track, clock, gain};
+    if (spatial)
+        voice.pending.emplace(PendingControllerStart{*spatial, *lease, pan});
+    else if (!start_controller_voice(voice, *lease, pan))
         return Result::failure(
             audio_error("stage.sfx_play_failed", "Audio backend rejected disposable SFX"));
-    m_controller_voices.push_back({owner, track, clock, gain});
-    m_audio.set_track_paused(track,
-                             m_retained_predecessor || m_controller_paused ||
-                                 (m_gameplay_paused && clock == core::LayoutClockDomain::Gameplay));
+    m_controller_voices.push_back(std::move(voice));
     return Result::success();
+}
+
+bool RuntimeAudioAdapter::start_controller_voice(
+    const ControllerVoice& voice, const assets::AssetLease<assets::AudioAsset>& lease, double pan)
+{
+    const AudioTrackDesc desc{
+        .track_id = voice.track,
+        .bus = AudioBus::Sfx,
+        .volume = effective_gain(core::compiled::AudioPurpose::SoundEffect, voice.gain),
+        .pan = static_cast<float>(pan),
+        .stereo_gains = voice.spatial ? std::optional{voice.spatial->gains} : std::nullopt,
+        .mono_fold = voice.spatial && voice.spatial->folds(),
+        .loop = false,
+        .start_normalized_position = std::nullopt,
+        .start_paused = bool(m_retained_predecessor)};
+    if (!m_audio.play_track(voice.track, lease, desc))
+        return false;
+    m_audio.set_track_paused(
+        voice.track, m_retained_predecessor || m_controller_paused ||
+                         (m_gameplay_paused && voice.clock == core::LayoutClockDomain::Gameplay));
+    return true;
+}
+
+void RuntimeAudioAdapter::prune_controller_voices()
+{
+    std::erase_if(m_controller_voices, [this](const auto& voice) {
+        return !voice.pending && !m_audio.track_active(voice.track);
+    });
+}
+
+void RuntimeAudioAdapter::present_controller_voices()
+{
+    std::erase_if(m_controller_voices, [&](ControllerVoice& voice) {
+        if (voice.spatial) {
+            follow_voice(*voice.spatial);
+            m_audio.set_track_stereo_gains(voice.track, voice.spatial->gains);
+        }
+        if (!voice.pending)
+            return false;
+        const auto start = *std::exchange(voice.pending, std::nullopt);
+        SpatialVoice spatial{
+            .target = core::resolve_stage_acoustic_occurrence(m_acoustics, start.spatial.node),
+            .pan = static_cast<float>(start.pan),
+            .mode = start.spatial.mode.value_or(core::AcousticMode::Spatial),
+            .attenuation = start.spatial.attenuation.value_or(core::AcousticAttenuation{}),
+            .cone = start.spatial.cone.value_or(core::AcousticCone{}),
+            .tracks = start.spatial.sampling == core::compiled::AudioSpatialSampling::Track,
+            .mount_seen = true,
+            .source_seen = true};
+        const auto warn = [&](const char* code, const char* message) {
+            auto diagnostic = audio_error(code, message);
+            diagnostic.severity = core::ErrorSeverity::Warning;
+            m_async_diagnostics.push_back(std::move(diagnostic));
+        };
+        if (!spatial.target) {
+            warn("runtime.audio_spatial_binding_unavailable",
+                 "Controller SFX Node ended before the effect started");
+            return true;
+        }
+        if (start.pan != 0 && spatial.mode == core::AcousticMode::Spatial &&
+            !spatial.target->canvas)
+            warn("runtime_audio.numeric_pan_ignored",
+                 "A Controller SFX in spatial mode ignores its numeric pan");
+        evaluate_voice(spatial);
+        voice.spatial = std::move(spatial);
+        if (start_controller_voice(voice, start.lease, start.pan))
+            return false;
+        warn("stage.sfx_play_failed", "Audio backend rejected disposable SFX");
+        return true;
+    });
 }
 
 void RuntimeAudioAdapter::retire_controller(core::StageOccurrenceId owner) noexcept
@@ -459,6 +524,7 @@ void RuntimeAudioAdapter::cancel_owner(const core::PresentationOwner& owner) noe
             m_audio.stop_track(desired.track);
         }
     }
+    std::erase_if(m_dormant, [&](const auto& loop) { return loop.owner == owner; });
     std::erase_if(m_desired, [&](const RealizedDesiredTrack& desired) {
         return desired.desired.owner == owner;
     });
@@ -603,6 +669,7 @@ void RuntimeAudioAdapter::present_acoustics(core::StageAcousticFrame frame,
             diagnostic.severity = core::ErrorSeverity::Warning;
             m_async_diagnostics.push_back(std::move(diagnostic));
         }
+    present_controller_voices();
     for (auto& active : m_active)
         if (active.spatial) {
             follow_voice(*active.spatial);
@@ -821,6 +888,10 @@ RuntimeAudioAdapter::seek(const core::AudioSeekOperation& operation)
             return track.desired.instance == target->instance &&
                    track.desired.owner == target->owner;
         });
+        if (found == m_desired.end() && std::ranges::any_of(m_dormant, [&](const auto& loop) {
+                return loop.instance == target->instance && loop.owner == target->owner;
+            }))
+            return Result::success(0); // A dormant loop has no position.
         if (found == m_desired.end())
             return Result::failure(
                 {audio_error("audio.seek_instance_missing",
@@ -1602,6 +1673,8 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
     }
     std::vector<PendingStart> starts;
     for (const auto& candidate : desired) {
+        if (candidate.dormant())
+            continue;
         const auto current = std::find_if(m_desired.begin(), m_desired.end(),
                                           [&candidate](const RealizedDesiredTrack& value) {
                                               return desired_key_equal(value.desired, candidate);
@@ -1622,10 +1695,16 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
                              "Mandatory desired-audio lease is not resident; publication must "
                              "remain pending or fail")});
         }
+        // A returning loop starts over. Its authored start belongs to the command that made it.
+        const bool returning = std::ranges::any_of(m_dormant, [&](const auto& value) {
+            return desired_key_equal(value, candidate) && value.asset == candidate.asset;
+        });
         starts.push_back(PendingStart{candidate, *published,
                                       "noveltea.runtime.desired." + candidate.instance.text() +
                                           "." + std::to_string(m_next_desired_track++),
                                       range_for(candidate)});
+        if (returning)
+            starts.back().desired.start_ms.reset();
     }
 
     m_prepared_desired.emplace();
@@ -1660,6 +1739,10 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
 
     prepared.realized.reserve(desired.size());
     for (const auto& candidate : desired) {
+        if (candidate.dormant()) {
+            prepared.dormant.push_back(candidate);
+            continue;
+        }
         const auto current =
             std::find_if(m_desired.begin(), m_desired.end(),
                          [this, &candidate](const RealizedDesiredTrack& value) {
@@ -1718,8 +1801,13 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
             return value.desired.owner == instance.instance_owner &&
                    value.desired.instance == instance.instance_id;
         });
+        // A retiring instance keeps its pre-replacement DSP. A dormant one is filtered when it
+        // starts again.
         if (track == prepared.realized.end())
-            return clearing; // A retiring instance keeps its pre-replacement DSP.
+            return clearing || std::ranges::any_of(prepared.dormant, [&](const auto& value) {
+                       return value.owner == instance.instance_owner &&
+                              value.instance == instance.instance_id;
+                   });
         const bool new_track = std::ranges::find(prepared.started_tracks, track->track) !=
                                prepared.started_tracks.end();
         if (new_track) {
@@ -1803,6 +1891,7 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::commit_prepared_desir
         }
     }
     m_desired = std::move(prepared.realized);
+    m_dormant = std::move(prepared.dormant);
     m_effective_filters = std::move(prepared.filters);
     m_has_filter_state = m_has_filter_state || !m_effective_filters.empty();
     for (const auto& track : m_desired)
@@ -1825,8 +1914,7 @@ void RuntimeAudioAdapter::discard_prepared_desired() noexcept
 
 std::vector<core::CompleteAudioInput> RuntimeAudioAdapter::take_completions()
 {
-    std::erase_if(m_controller_voices,
-                  [this](const auto& voice) { return !m_audio.track_active(voice.track); });
+    prune_controller_voices();
     std::vector<core::CompleteAudioInput> completed;
     const auto active_before = m_active.size();
     std::erase_if(m_active, [this](const ActiveTrack& active) {
@@ -1993,6 +2081,7 @@ void RuntimeAudioAdapter::reset(
     for (const auto& desired : m_desired)
         m_audio.stop_track(desired.track);
     m_desired.clear();
+    m_dormant.clear();
     if (owns_shared_bus_state())
         m_audio.reset_voice_ducking();
 }

@@ -291,7 +291,7 @@ RuntimeSession::Impl::execute_deferred_command(const DeferredRuntimeCommand& com
                 if (!changed)
                     diagnostics = std::move(changed).error();
             } else if constexpr (std::is_same_v<T, runtime::UpsertDesiredAudioCommand>) {
-                auto changed = m_kernel->state().upsert_desired_audio(m_project, payload.value);
+                auto changed = m_kernel->state().admit_desired_audio(m_project, payload.value);
                 if (!changed)
                     diagnostics = std::move(changed).error();
             } else if constexpr (std::is_same_v<T, runtime::RemoveDesiredAudioCommand>) {

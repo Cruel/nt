@@ -106,7 +106,8 @@ public:
     static constexpr std::size_t max_controller_voices = 16;
     [[nodiscard]] core::Result<void, core::Diagnostic>
     play_controller_sfx(core::StageOccurrenceId owner, const core::AssetId& asset,
-                        core::LayoutClockDomain clock, double gain, double pan);
+                        core::LayoutClockDomain clock, double gain, double pan,
+                        const std::optional<core::ControllerSfxSpatial>& spatial = std::nullopt);
     void retire_controller(core::StageOccurrenceId owner) noexcept;
     // Moves every bound voice to the final poses of the frame about to be drawn.
     void present_acoustics(core::StageAcousticFrame frame, const std::optional<core::RoomId>& room);
@@ -139,14 +140,6 @@ public:
                    core::PresentationCancellationReason::OwnerEnded) noexcept;
 
 private:
-    struct ControllerVoice {
-        core::StageOccurrenceId owner;
-        AudioTrackId track;
-        core::LayoutClockDomain clock;
-        double gain;
-    };
-    std::vector<ControllerVoice> m_controller_voices;
-    std::uint64_t m_next_controller_voice = 1;
     struct SpatialVoice {
         std::optional<core::StageAcousticTarget> target;
         core::StereoGains gains{0, 0};
@@ -166,6 +159,28 @@ private:
             return mode == core::AcousticMode::Spatial && target && !target->canvas;
         }
     };
+    // A spatial effect takes its pose from the first frame drawn after the callback, so its voice
+    // starts then. Until that frame it holds the lease and counts against the cap.
+    struct PendingControllerStart {
+        core::ControllerSfxSpatial spatial;
+        assets::AssetLease<assets::AudioAsset> lease;
+        double pan;
+    };
+    struct ControllerVoice {
+        core::StageOccurrenceId owner;
+        AudioTrackId track;
+        core::LayoutClockDomain clock;
+        double gain;
+        std::optional<SpatialVoice> spatial = std::nullopt;
+        std::optional<PendingControllerStart> pending = std::nullopt;
+    };
+    [[nodiscard]] bool start_controller_voice(const ControllerVoice& voice,
+                                              const assets::AssetLease<assets::AudioAsset>& lease,
+                                              double pan);
+    void present_controller_voices();
+    void prune_controller_voices();
+    std::vector<ControllerVoice> m_controller_voices;
+    std::uint64_t m_next_controller_voice = 1;
     struct ActiveTrack {
         core::AudioOperationId operation;
         core::compiled::AudioPurpose purpose;
@@ -201,6 +216,7 @@ private:
 
     struct PreparedDesired {
         std::vector<RealizedDesiredTrack> realized;
+        std::vector<core::PresentationDesiredAudio> dormant;
         std::vector<AudioTrackId> started_tracks;
         std::vector<core::DesiredAudioFilter> filters;
         std::vector<PreparedFilterUpdate> updates;
@@ -292,6 +308,7 @@ private:
     bool m_controller_paused = false;
     std::vector<ActiveTrack> m_active;
     std::vector<RealizedDesiredTrack> m_desired;
+    std::vector<core::PresentationDesiredAudio> m_dormant;
     std::vector<core::DesiredAudioFilter> m_effective_filters;
     bool m_has_filter_state = false;
     std::optional<PreparedDesired> m_prepared_desired;

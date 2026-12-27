@@ -896,7 +896,7 @@ void RuntimeSession::Impl::finish_controller_recording(bool accepted)
                                   .fade = command.fade,
                                   .gain = command.gain,
                                   .pan = command.pan,
-                                  .spatial = std::nullopt,
+                                  .spatial = std::move(item.spatial),
                                   .completion = std::nullopt,
                                   .target = std::move(target),
                                   .causality = command.causality,

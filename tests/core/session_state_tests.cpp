@@ -789,15 +789,45 @@ TEST_CASE("Stage Node and Character bindings resolve one exact owner's target", 
     REQUIRE(state.set_actor(project, shown));
     CHECK_FALSE(resolve(dialogue, actor(shared)));
 
+    const auto admit = [&](const PresentationOwner& owner, compiled::AudioSpatialBinding binding) {
+        return static_cast<bool>(
+            state.admit_desired_audio(project, {.instance = id<DesiredAudioInstanceId>("hum"),
+                                                .owner = owner,
+                                                .purpose = compiled::AudioPurpose::Ambience,
+                                                .asset = id<AssetId>("audio-voice"),
+                                                .spatial_binding = std::move(binding)}));
+    };
     // A loop keeps the Room, not the visit, that was active when it started.
-    REQUIRE(state.upsert_desired_audio(project, {.instance = id<DesiredAudioInstanceId>("hum"),
-                                                 .owner = session,
-                                                 .purpose = compiled::AudioPurpose::Ambience,
-                                                 .asset = id<AssetId>("audio-voice"),
-                                                 .spatial_binding = compiled::AudioSpatialBinding{
-                                                     node(Owner::ActiveRoom, radio)}}));
+    CHECK(admit(session, {node(Owner::ActiveRoom, radio)}));
     CHECK(state.desired_audio().front().spatial_binding->target ==
           node(Owner::Room, radio, "start"));
+    // A compiled target may start unmounted. Everything else has to be there and outlive the loop.
+    CHECK(admit(session, {node(Owner::Room, horn, "hall")}));
+    CHECK(admit(session, {cast("start", "host")}));
+    CHECK(admit(session, {actor(hero)}));
+    CHECK(admit(session, {node(Owner::RuntimeSession, horn)}));
+    CHECK_FALSE(admit(session, {node(Owner::Room, radio, "hall")}));
+    CHECK_FALSE(admit(session, {node(Owner::RuntimeSession, radio)}));
+    CHECK_FALSE(admit(session, {node(Owner::Invocation, horn)}));
+    CHECK_FALSE(admit(session, {actor(CharacterActorKey{id<CharacterId>("nobody")})}));
+    CHECK_FALSE(admit(session, {compiled::SceneActorAudioSpatialBinding{id<ActorSlotId>("hero")}}));
+    CHECK_FALSE(admit(
+        session, {node(Owner::Room, radio, "start"), compiled::AudioSpatialSampling::Snapshot}));
+    CHECK_FALSE(admit(session, {actor(shared)}));
+    const ScopedActorKey lone{StrongId<ScopedActorInstanceTag>::create("lone").value()};
+    shown.key = lone;
+    shown.owner = scene;
+    REQUIRE(state.set_actor(project, shown));
+    CHECK(admit(scene, {actor(lone)}));
+    CHECK_FALSE(admit(session, {actor(lone)}));
+    const auto extra = id<StageMountSlotId>("extra");
+    const compiled::AudioSpatialBinding visiting{
+        compiled::StageNodeAudioSpatialBinding{Owner::ActiveRoom, std::nullopt, extra, horn}};
+    CHECK_FALSE(admit(session, visiting));
+    REQUIRE(
+        state.upsert_mounted_stage(project, {.key = {room, extra}, .stage = id<StageId>("yard")}));
+    CHECK_FALSE(admit(session, visiting));
+    CHECK(admit(scene, visiting));
 }
 
 TEST_CASE("desired audio supports layered ambience and explicit replacement policy")

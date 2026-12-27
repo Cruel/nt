@@ -1032,7 +1032,26 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                                             owner = core::DialoguePresentationOwner{
                                                 dialogue->frame_id, dialogue->dialogue};
                                     }
-                                    audio.push_back({item, std::move(owner)});
+                                    std::optional<core::AudioSpatialSource> spatial;
+                                    if (item.spatial_binding) {
+                                        spatial.emplace(
+                                            candidate.resolve_audio_spatial_origin(
+                                                m_project, owner, item.spatial_binding->target),
+                                            *item.spatial_binding);
+                                        if (!spatial->origin) {
+                                            auto missing = diagnostic(
+                                                "runtime.audio_spatial_binding_unavailable",
+                                                "Controller Audio Spatial Binding target is "
+                                                "missing or ambiguous");
+                                            if (item.causality !=
+                                                core::compiled::AudioCausality::Disposable)
+                                                return Result::failure({std::move(missing)});
+                                            missing.severity = core::ErrorSeverity::Warning;
+                                            m_kernel->report_flow_diagnostic(std::move(missing));
+                                            return Result::success();
+                                        }
+                                    }
+                                    audio.push_back({item, std::move(owner), std::move(spatial)});
                                     return Result::success();
                                 } else if constexpr (std::is_same_v<Command,
                                                                     core::ControllerTransition>) {

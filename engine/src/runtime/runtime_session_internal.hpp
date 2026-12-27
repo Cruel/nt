@@ -184,6 +184,7 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
         struct Audio {
             core::ControllerAudioCommand command;
             core::PresentationOwner owner;
+            std::optional<core::AudioSpatialSource> spatial = std::nullopt;
         };
         std::vector<Audio> audio = {};
     };
@@ -510,7 +511,8 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
                   core::compiled::AudioPausePolicy pause_policy,
                   core::compiled::AudioSkipBehavior skip_behavior,
                   std::optional<std::uint64_t> start_ms, std::optional<core::CharacterId> speaker,
-                  bool speech_sync, bool duck) override;
+                  bool speech_sync, bool duck,
+                  std::optional<core::compiled::AudioSpatialBinding> spatial_binding) override;
     [[nodiscard]] core::Result<std::size_t, core::Diagnostics>
     seek_audio(core::AudioSeekTarget target, std::uint64_t time_ms) override;
     core::Result<StageMotionPosition, core::Diagnostics>

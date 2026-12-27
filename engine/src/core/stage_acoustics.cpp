@@ -352,6 +352,38 @@ std::optional<StageAcousticTarget> resolve_stage_acoustic_target(const StageAcou
     return result;
 }
 
+std::optional<StageAcousticTarget>
+resolve_stage_acoustic_occurrence(const StageAcousticFrame& frame, StageOccurrenceId id)
+{
+    if (!frame.snapshot)
+        return std::nullopt;
+    for (const auto& mount : frame.mounts) {
+        const auto* stage = mounted_stage(*frame.snapshot, mount.key);
+        if (!stage)
+            continue;
+        const auto node = std::ranges::find(stage->nodes, id, &MountedStageNode::occurrence);
+        if (node == stage->nodes.end())
+            continue;
+        const auto index = static_cast<std::size_t>(node - stage->nodes.begin());
+        const auto world = world_matrix(*stage, mount.final, index);
+        const auto pose = world ? source_pose(*world, source_origin(*node, mount.final[index],
+                                                                    AcousticSourcePoint::Pivot))
+                                : std::nullopt;
+        if (!pose)
+            return std::nullopt;
+        return StageAcousticTarget{
+            mount.key,
+            stage->reset,
+            id,
+            *pose,
+            stage->space == StageSpace::Canvas2D
+                ? std::optional{AcousticCanvasPlacement{node->canvas.zpos, node->canvas.zzoom}}
+                : std::nullopt,
+            AcousticSourcePoint::Pivot};
+    }
+    return std::nullopt;
+}
+
 const StageAcousticMount* find_acoustic_mount(const StageAcousticFrame& frame,
                                               const StageAcousticTarget& target)
 {

@@ -1,4 +1,5 @@
 #include "script/lua/lua_binding_helpers.hpp"
+#include "script/lua/audio_spatial_options.hpp"
 #include "script/lua/model_humanoid_options.hpp"
 #include "script/lua/script_runtime_internal.hpp"
 
@@ -1443,6 +1444,31 @@ bool filter_fields(const sol::table& table, std::initializer_list<std::string_vi
             return false;
     }
     return true;
+}
+
+using AudioSpatialOption = std::optional<core::compiled::AudioSpatialBinding>;
+
+core::Result<AudioSpatialOption, core::Diagnostics>
+parse_audio_spatial_binding(const sol::optional<sol::table>& options,
+                            core::compiled::AudioPurpose purpose, double pan, bool desired)
+{
+    using Result = core::Result<AudioSpatialOption, core::Diagnostics>;
+    if (!options)
+        return Result::success(std::nullopt);
+    const auto raw = options->raw_get<sol::object>("spatial_binding");
+    if (filter_nil(raw))
+        return Result::success(std::nullopt);
+    auto* lua = raw.lua_state();
+    const detail::humanoid_options::StackGuard guard(lua);
+    sol::stack::push(lua, raw);
+    auto parsed = detail::audio_spatial_options::binding(lua, -1);
+    if (!parsed || !core::compiled::valid_audio_spatial_binding(*parsed, purpose, pan) ||
+        (desired && parsed->sampling == core::compiled::AudioSpatialSampling::Snapshot))
+        return Result::failure(
+            invalid("runtime.invalid_audio_spatial_binding",
+                    "spatial_binding needs one target and settings that fit the purpose, mode and "
+                    "pan. A loop always tracks"));
+    return Result::success(std::move(parsed));
 }
 
 struct ParsedAudioTiming {
@@ -5360,6 +5386,11 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             if (!timing)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(timing.error()));
+            auto spatial =
+                parse_audio_spatial_binding(options, *purpose_value, option_pan(options), false);
+            if (!spatial)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(spatial.error()));
             std::optional<core::CharacterId> speaker;
             bool speech_sync = true;
             if (options) {
@@ -5410,7 +5441,7 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                         option_audio_pause_policy(options,
                                                   core::compiled::AudioPausePolicy::Gameplay),
                         option_audio_skip_behavior(options), timing.value_if()->start_ms,
-                        std::move(speaker), speech_sync, duck);
+                        std::move(speaker), speech_sync, duck, std::move(spatial).value());
                 }));
         });
     audio.set_function(
@@ -5538,6 +5569,11 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             if (!asset_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(asset.error()));
+            const auto spatial = parse_audio_spatial_binding(
+                options, core::compiled::AudioPurpose::UiSound, option_pan(options), false);
+            if (!spatial)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(spatial.error()));
             return mutation(
                 view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
                     return caps.request_audio(
@@ -5562,6 +5598,10 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
             if (!purpose_value)
                 return mutation(view,
                                 core::Result<void, core::Diagnostics>::failure(purpose.error()));
+            if (options && !filter_nil(options->raw_get<sol::object>("spatial_binding")))
+                return mutation(view, core::Result<void, core::Diagnostics>::failure(
+                                          invalid("runtime.invalid_audio_spatial_binding",
+                                                  "Stopping audio takes no spatial_binding")));
             const auto fade = option_fade(options);
             const auto action = fade.count() == 0 ? core::compiled::AudioAction::Stop
                                                   : core::compiled::AudioAction::FadeOut;
@@ -5607,6 +5647,10 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                 core::Result<void, core::Diagnostics>::failure(timing.error()));
             const double gain = option_gain(options);
             const double pan = option_pan(options);
+            auto spatial = parse_audio_spatial_binding(options, *purpose_value, pan, true);
+            if (!spatial)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(spatial.error()));
             const auto pause_policy =
                 option_audio_pause_policy(options, core::compiled::AudioPausePolicy::Gameplay);
             const auto fade_in = option_fade_in(options);
@@ -5625,18 +5669,19 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                     replacement_key = std::move(*replacement_value);
                 }
             }
-            return mutation(
-                view, with_presentation_command(
-                          binding, runtime::RuntimeCapabilityGroup::Audio, owner_value->scope,
-                          std::move(owner_value->room),
-                          [&](const runtime::RuntimeCapabilitySet& caps,
-                              core::PresentationOwner resolved_owner) {
-                              return caps.upsert_desired_audio(core::DesiredAudioInstance{
-                                  std::move(*instance_value), std::move(resolved_owner),
-                                  *purpose_value, pause_policy, std::move(*asset_value), gain, pan,
-                                  std::nullopt, fade_in, fade_out, std::move(replacement_key),
-                                  timing.value_if()->loop_range, timing.value_if()->start_ms});
-                          }));
+            return mutation(view,
+                            with_presentation_command(
+                                binding, runtime::RuntimeCapabilityGroup::Audio, owner_value->scope,
+                                std::move(owner_value->room),
+                                [&](const runtime::RuntimeCapabilitySet& caps,
+                                    core::PresentationOwner resolved_owner) {
+                                    return caps.upsert_desired_audio(core::DesiredAudioInstance{
+                                        std::move(*instance_value), std::move(resolved_owner),
+                                        *purpose_value, pause_policy, std::move(*asset_value), gain,
+                                        pan, std::move(spatial).value(), fade_in, fade_out,
+                                        std::move(replacement_key), timing.value_if()->loop_range,
+                                        timing.value_if()->start_ms});
+                                }));
         });
     audio.set_function(
         "set_music",
@@ -5662,6 +5707,11 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                 core::Result<void, core::Diagnostics>::failure(timing.error()));
             const double gain = option_gain(options);
             const double pan = option_pan(options);
+            auto spatial = parse_audio_spatial_binding(options, core::compiled::AudioPurpose::Music,
+                                                       pan, true);
+            if (!spatial)
+                return mutation(view,
+                                core::Result<void, core::Diagnostics>::failure(spatial.error()));
             const auto pause_policy =
                 option_audio_pause_policy(options, core::compiled::AudioPausePolicy::Gameplay);
             const auto fade_in = option_fade_in(options);
@@ -5675,9 +5725,9 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                               return caps.upsert_desired_audio(core::DesiredAudioInstance{
                                   *instance.value_if(), std::move(resolved_owner),
                                   core::compiled::AudioPurpose::Music, pause_policy,
-                                  std::move(*asset_value), gain, pan, std::nullopt, fade_in,
-                                  fade_out, *replacement.value_if(), timing.value_if()->loop_range,
-                                  timing.value_if()->start_ms});
+                                  std::move(*asset_value), gain, pan, std::move(spatial).value(),
+                                  fade_in, fade_out, *replacement.value_if(),
+                                  timing.value_if()->loop_range, timing.value_if()->start_ms});
                           }));
         });
     audio.set_function(

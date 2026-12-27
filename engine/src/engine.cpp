@@ -5407,13 +5407,19 @@ void Engine::Impl::render()
             return neutral;
         };
         const auto present_acoustics = [&](std::span<const RealizedStageOutput> neutral) {
-            if (live_stage && allow_disposable && draw_frame &&
-                stage_backend.revision() == revision)
-                m_game_host.present_stage_acoustics(stage_acoustic_frame(
-                    *draw_frame,
-                    reactive_frame ? std::span<const RealizedStageOutput>{reactive_frame->outputs}
-                                   : neutral,
-                    reactive_frame ? reactive_frame->reactive_poses : StageReactivePoses{}));
+            const bool focused = &stage_backend == &m_focused_stage;
+            if ((!live_stage && !focused) || !allow_disposable || !draw_frame ||
+                stage_backend.revision() != revision)
+                return;
+            auto frame = stage_acoustic_frame(
+                *draw_frame,
+                reactive_frame ? std::span<const RealizedStageOutput>{reactive_frame->outputs}
+                               : neutral,
+                reactive_frame ? reactive_frame->reactive_poses : StageReactivePoses{});
+            if (focused)
+                m_preview_host.present_focused_controller_acoustics(std::move(frame));
+            else
+                m_game_host.present_stage_acoustics(std::move(frame));
         };
         const auto append_panels = [&](StageDrawPlan plan,
                                        std::span<const RealizedStageOutput> neutral) {

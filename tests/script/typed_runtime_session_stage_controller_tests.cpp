@@ -58,12 +58,18 @@ TEST_CASE("Stage Controller public transient handles admit whole trees and isola
             return core::Result<void, core::Diagnostics>::success();
         });
     std::size_t sfx_calls = 0;
+    std::vector<core::ControllerSfxSpatial> spatial_sfx;
     auto context = std::make_shared<StageControllerContext>(
         camera.occurrence, &fixture.project, nullptr, forest,
         [&](core::StageOccurrenceId owner, const core::AssetId& asset,
-            core::LayoutClockDomain clock, double gain, double pan) {
+            core::LayoutClockDomain clock, double gain, double pan,
+            const std::optional<core::ControllerSfxSpatial>& spatial) {
             CHECK(owner == camera.occurrence);
             CHECK(asset.text() == "audio-voice");
+            if (spatial) {
+                spatial_sfx.push_back(*spatial);
+                return core::Result<void, core::Diagnostic>::success();
+            }
             CHECK(clock == core::LayoutClockDomain::UnscaledPresentation);
             CHECK(gain == 0.5);
             CHECK(pan == -0.25);
@@ -105,11 +111,33 @@ TEST_CASE("Stage Controller public transient handles admit whole trees and isola
         assert(ctx:play_sfx("audio-voice", {clock="unscaled",gain=0.5,pan=-0.25}))
         assert(not ctx:play_sfx("image-main"))
         assert(not ctx:play_sfx("binary-blob"))
+        assert(ctx:play_sfx("audio-voice", {spatial_binding={node=child, sampling="track",
+            attenuation={model="linear", max_distance=20}, cone={inner_degrees=60}}}))
+        assert(ctx:play_sfx({asset="audio-voice", pan=0.5, spatial_binding={node=root, mode="pan"}}))
+        local function refused(binding, expected, pan)
+            local ok, why = ctx:play_sfx("audio-voice", {spatial_binding=binding, pan=pan})
+            assert(ok == nil and why == expected, why)
+        end
+        refused({}, "spatial.stale_node")
+        refused({node="child"}, "spatial.stale_node")
+        refused("child", "stage.sfx_options")
+        refused({node=child, kind="stage-node"}, "stage.sfx_options")
+        refused({node=child, sampling="follow"}, "stage.sfx_options")
+        refused({node=child, mode="pan", cone={}}, "stage.sfx_options")
+        refused({node=child, mode="spatial"}, "stage.sfx_options", 0.5)
+        assert(not ctx:play_sfx("image-main", {spatial_binding={node=child}}))
     )",
                           *base);
     CHECK_FALSE((initial.batch && !initial.batch->commands.empty()));
     CHECK(admissions == 3);
     CHECK(sfx_calls == 1);
+    REQUIRE(spatial_sfx.size() == 2);
+    CHECK(spatial_sfx[0].node != camera.occurrence);
+    CHECK(spatial_sfx[0].sampling == core::compiled::AudioSpatialSampling::Track);
+    CHECK(spatial_sfx[0].attenuation ==
+          core::AcousticAttenuation{core::AcousticFalloff::Linear, 1, 20});
+    CHECK(spatial_sfx[1] ==
+          core::ControllerSfxSpatial{.node = camera.occurrence, .mode = core::AcousticMode::Pan});
     REQUIRE(published.stages.size() == base->stages.size());
     const auto& stage = published.stages.front();
     CHECK(stage.nodes.size() == base->stages.front().nodes.size() + 5);
@@ -145,6 +173,9 @@ TEST_CASE("Stage Controller public transient handles admit whole trees and isola
         assert(child:destroy())
         assert(not child:position() and not detail:position() and not region:position())
         assert(not child:destroy() and not child:commit_transform())
+        local late, stale = __nt_controller_ctx:play_sfx("audio-voice",
+            {spatial_binding={node=child}})
+        assert(late == nil and stale == "spatial.stale_node")
         sprite = assert(__nt_controller_ctx:spawn_sprite({asset="image-main"}))
         assert(sprite:set_visible(false))
         local text = assert(__nt_controller_ctx:spawn_text({text="literal [b]",

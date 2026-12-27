@@ -27,17 +27,25 @@ std::optional<std::string_view> unresolved_audio_spatial_member(
                 if (!spatial || !value.address.composition_instances.empty() ||
                     !valid_stage_node_address(value.address))
                     return "/address";
-                if (!value.room)
-                    return std::nullopt;
-                if (!find_room(*value.room))
+                if (value.room && !find_room(*value.room))
                     return "/room";
-                const auto mounts = spatial->room_mounts.find(*value.room);
-                if (mounts == spatial->room_mounts.end())
-                    return std::nullopt;
-                const auto mount =
-                    std::ranges::find(mounts->second, value.slot, &RoomStageMount::slot);
-                return mount == mounts->second.end() ||
-                               find_mounted_stage_node(*spatial, *mount, value.address)
+                const auto has_node = [&](const RoomStageMount& mount) {
+                    return find_mounted_stage_node(*spatial, mount, value.address) != nullptr;
+                };
+                const auto mounts = value.room ? spatial->room_mounts.find(*value.room)
+                                               : spatial->room_mounts.end();
+                if (mounts != spatial->room_mounts.end())
+                    if (const auto mount =
+                            std::ranges::find(mounts->second, value.slot, &RoomStageMount::slot);
+                        mount != mounts->second.end())
+                        return has_node(*mount) ? std::nullopt
+                                                : std::optional<std::string_view>{"/address"};
+                // Only a command can fill this slot, with any compiled Stage that has the Node.
+                return std::ranges::any_of(spatial->stages,
+                                           [&](const auto& stage) {
+                                               return has_node(
+                                                   RoomStageMount{value.slot, stage.first});
+                                           })
                            ? std::nullopt
                            : std::optional<std::string_view>{"/address"};
             } else if constexpr (std::is_same_v<
@@ -73,16 +81,24 @@ std::optional<std::string_view> unresolved_audio_spatial_member(
 
 namespace noveltea::core::compiled {
 
+bool valid_audio_spatial_settings(std::optional<AcousticMode> mode,
+                                  const std::optional<AcousticAttenuation>& attenuation,
+                                  const std::optional<AcousticCone>& cone, AudioPurpose purpose,
+                                  double pan)
+{
+    if (purpose == AudioPurpose::UiSound || (attenuation && !valid_attenuation(*attenuation)) ||
+        (cone && !valid_cone(*cone)))
+        return false;
+    if (mode.value_or(default_spatial_mode(purpose)) == AcousticMode::Pan)
+        return !attenuation && !cone;
+    return pan == 0 || !mode;
+}
+
 bool valid_audio_spatial_binding(const AudioSpatialBinding& binding, AudioPurpose purpose,
                                  double pan)
 {
-    if (purpose == AudioPurpose::UiSound ||
-        (binding.attenuation && !valid_attenuation(*binding.attenuation)) ||
-        (binding.cone && !valid_cone(*binding.cone)))
-        return false;
-    if (spatial_binding_mode(binding, purpose) == AcousticMode::Pan)
-        return !binding.attenuation && !binding.cone;
-    return pan == 0 || !binding.mode;
+    return valid_audio_spatial_settings(binding.mode, binding.attenuation, binding.cone, purpose,
+                                        pan);
 }
 
 } // namespace noveltea::core::compiled

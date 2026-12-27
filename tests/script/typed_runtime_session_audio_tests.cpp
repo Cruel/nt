@@ -927,4 +927,128 @@ TEST_CASE("Dialogue reveal crosses audio cues exactly once and resumes after can
     CHECK(session->current_line_voice_operations().empty());
 }
 
+TEST_CASE("A Session loop follows one Room across visits, Save, Load and Rollback",
+          "[spatial-audio][rollback]")
+{
+    // Both Rooms mount a Stage in slot "default" with a Node called "fountain".
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        document["settings"]["rollback"] =
+            jsoncons::json::object({{"allowAcrossRoomTransitions", true}});
+        for (auto& stage : document["stages"].array_range())
+            if (stage["id"] == "room:start:default" || stage["id"] == "room:hall:default")
+                stage["nodes"].push_back(jsoncons::json::object({{"id", "fountain"}}));
+    });
+    const auto water = make_id<core::DesiredAudioInstanceTag>("water");
+    const auto bell = make_id<core::DesiredAudioInstanceTag>("bell");
+    const auto origin = [&](const FakePresentationRuntime& presentation,
+                            const core::DesiredAudioInstanceId& loop) {
+        REQUIRE_FALSE(presentation.reconciled_snapshots.empty());
+        const auto& loops = presentation.reconciled_snapshots.back().desired_audio;
+        const auto found =
+            std::ranges::find(loops, loop, &core::PresentationDesiredAudio::instance);
+        REQUIRE(found != loops.end());
+        REQUIRE(found->spatial);
+        const auto& target =
+            std::get<core::compiled::StageNodeAudioSpatialBinding>(found->spatial->binding.target);
+        CHECK(target.owner == core::compiled::AudioSpatialNodeOwner::Room);
+        return found->dormant() ? std::nullopt : found->spatial->origin;
+    };
+    const auto visit = [](const std::optional<core::AudioSpatialOrigin>& source) {
+        REQUIRE(source);
+        return std::get<core::CurrentRoomPresentationOwner>(
+            std::get<core::StageNodeKey>(*source).mount.owner);
+    };
+    const auto go = [&](const char* exit) {
+        const auto moved = dispatch_settled(
+            *fixture.session, core::NavigateRoomInput{make_id<core::RoomExitIdTag>(exit)});
+        for (const auto& diagnostic : moved.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(moved.diagnostics.empty());
+    };
+    REQUIRE(dispatch_settled(*fixture.session, core::StartRuntimeInput{}).diagnostics.empty());
+    REQUIRE(execute_session_lua(fixture, R"(
+        local function node(owner, room)
+            return {kind='stage-node', owner=owner, room=room, slot_id='default',
+                    address={terminal={'fountain'}}}
+        end
+        assert(audio.set_loop('water', 'audio-voice', 'ambience',
+            {spatial_binding=node('active-room')}))
+        -- The hall is not mounted, so this loop starts dormant.
+        assert(audio.set_loop('bell', 'audio-voice', 'ambience',
+            {spatial_binding=node('room', 'hall')}))
+
+        local function refused(ok, err) assert(not ok and err ~= nil) end
+        local bound = node('active-room')
+        bound.sampling = 'snapshot'
+        refused(audio.set_loop('x', 'audio-voice', 'ambience', {spatial_binding=bound}))
+        bound = node('active-room')
+        bound.mode, bound.cone = 'pan', {inner_degrees=30}
+        refused(audio.set_music('audio-voice', {spatial_binding=bound}))
+        bound = node('active-room')
+        bound.mode = 'spatial'
+        refused(audio.play('audio-voice', 'sound-effect', {pan=0.5, spatial_binding=bound}))
+        bound = node('active-room')
+        bound.slotId = 'default'
+        refused(audio.play('audio-voice', 'sound-effect', {spatial_binding=bound}))
+        refused(audio.play('audio-voice', 'sound-effect', {spatial_binding=node('room')}))
+        refused(audio.play('audio-voice', 'sound-effect', {spatial_binding='fountain'}))
+        refused(audio.play_ui('audio-voice', {spatial_binding=node('active-room')}))
+        refused(audio.stop('sound-effect', {spatial_binding=node('active-room')}))
+
+        assert(audio.play('audio-voice', 'sound-effect', {spatial_binding=node('active-room')}))
+        -- A causal line fails before it plays. A disposable effect is only dropped.
+        refused(audio.play('audio-voice', 'voice', {spatial_binding=node('room', 'hall')}))
+        assert(audio.play('audio-voice', 'sound-effect', {spatial_binding=node('room', 'hall')}))
+    )",
+                                "spatial-options"));
+    const auto applied = dispatch_settled(*fixture.session, core::AdvanceTimeInput{});
+    REQUIRE(applied.diagnostics.size() == 1);
+    CHECK(applied.diagnostics.front().code == "runtime.audio_spatial_binding_unavailable");
+    CHECK(applied.diagnostics.front().severity == core::ErrorSeverity::Warning);
+    REQUIRE(fixture.presentation.audio_operations.size() == 1);
+    REQUIRE(fixture.presentation.audio_operations.front().spatial);
+    CHECK(fixture.presentation.audio_operations.front().spatial->origin);
+
+    const auto first = visit(origin(fixture.presentation, water));
+    CHECK_FALSE(origin(fixture.presentation, bell));
+    const auto near = core::TypedSaveSlotId::manual(1), far = core::TypedSaveSlotId::manual(2);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{near}).diagnostics.empty());
+    go("north-exit");
+    CHECK_FALSE(origin(fixture.presentation, water));
+    CHECK(origin(fixture.presentation, bell));
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{far}).diagnostics.empty());
+    go("south-exit");
+    CHECK(visit(origin(fixture.presentation, water)) != first);
+    CHECK_FALSE(origin(fixture.presentation, bell));
+
+    // Rollback reaches the dormant checkpoint in the hall and the active one before it.
+    const auto* target = fixture.session->rollback_target(core::RollbackInput{1});
+    REQUIRE(target);
+    ScriptRuntime runtime;
+    REQUIRE(runtime.initialize({&fixture.sources}));
+    prepare_project_scripts(runtime, fixture.project);
+    REQUIRE(runtime.execute("function hall_description() return 'Hall' end "
+                            "function tower_open() return true end",
+                            "room-hooks"));
+    RecordingScriptPort scripts{runtime};
+    FakePresentationRuntime presentation;
+    auto rewound = fixture.session->prepare_rollback_candidate(target->id, scripts, presentation,
+                                                               fixture.saves);
+    REQUIRE(rewound);
+    const auto published = rewound.value()->publish_initial_state();
+    for (const auto& diagnostic : published.diagnostics)
+        UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+    REQUIRE(published.diagnostics.empty());
+    CHECK_FALSE(origin(presentation, water));
+    CHECK(origin(presentation, bell));
+
+    commit_load_candidate(fixture, far);
+    CHECK_FALSE(origin(fixture.presentation, water));
+    go("south-exit");
+    CHECK(origin(fixture.presentation, water));
+    commit_load_candidate(fixture, near);
+    CHECK(origin(fixture.presentation, water));
+    CHECK_FALSE(origin(fixture.presentation, bell));
+}
+
 } // namespace noveltea::script::test

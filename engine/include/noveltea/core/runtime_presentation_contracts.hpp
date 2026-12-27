@@ -97,6 +97,8 @@ struct PresentationDesiredAudio {
     std::optional<DesiredAudioReplacementKey> replacement_key;
     compiled::AudioLoopOverride loop_range{};
     std::optional<std::uint64_t> start_ms = std::nullopt;
+    // A loop whose spatial target is not presented holds no voice and no lease until it returns.
+    [[nodiscard]] bool dormant() const noexcept { return spatial && !spatial->origin; }
     bool operator==(const PresentationDesiredAudio&) const = default;
 };
 

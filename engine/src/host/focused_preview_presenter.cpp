@@ -3634,6 +3634,12 @@ void FocusedPreviewPresenter::notify_controller_state() const
                                                 m_controller_settlement);
 }
 
+void FocusedPreviewPresenter::present_controller_acoustics(core::StageAcousticFrame frame)
+{
+    if (m_controller_audio)
+        m_controller_audio->voices().present_acoustics(std::move(frame), std::nullopt);
+}
+
 void FocusedPreviewPresenter::reset_controller_preview()
 {
     using Mode = core::editor::FocusedControllerMode;
@@ -3779,12 +3785,13 @@ bool FocusedPreviewPresenter::set_controller_mode(
                 return publish_controller_snapshot(snapshot);
             },
             [this](core::StageOccurrenceId owner, const core::AssetId& asset,
-                   core::LayoutClockDomain clock, double gain, double pan) {
+                   core::LayoutClockDomain clock, double gain, double pan,
+                   const std::optional<core::ControllerSfxSpatial>& spatial) {
                 if (!m_controller_audio)
                     return core::Result<void, core::Diagnostic>::failure(
                         error("stage.sfx_asset_unavailable", "Preview SFX is unavailable."));
                 return m_controller_audio->voices().play_controller_sfx(owner, asset, clock, gain,
-                                                                        pan);
+                                                                        pan, spatial);
             },
             [this](core::StageOccurrenceId owner) {
                 if (m_controller_audio)

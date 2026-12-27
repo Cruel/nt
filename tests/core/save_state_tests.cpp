@@ -1462,6 +1462,22 @@ TEST_CASE("desired audio Spatial Bindings survive Save round trips in their curr
     SECTION("unsupported selector") { record["spatialBinding"]["kind"] = "stage-node"; }
     SECTION("sampling on a loop") { record["spatialBinding"]["sampling"] = "track"; }
     CHECK_FALSE(decode_save_state_wire(malformed, "invalid-spatial-binding-save.json"));
+
+    // A target outside the Project never restores, even dormant.
+    const std::array<compiled::AudioSpatialTarget, 3> foreign{
+        compiled::StageNodeAudioSpatialBinding{compiled::AudioSpatialNodeOwner::RuntimeSession,
+                                               std::nullopt,
+                                               id<StageMountSlotId>("default"),
+                                               {{}, {id<StageNodeId>("nowhere")}}},
+        compiled::RoomAnchorAudioSpatialBinding{id<RoomId>("start"), id<RoomAnchorId>("nowhere")},
+        compiled::CharacterPresentationAudioSpatialBinding{
+            CharacterActorKey{id<CharacterId>("nobody")}}};
+    REQUIRE(validate_save_state(project, saved.value()));
+    for (const auto& target : foreign) {
+        auto invalid = saved.value();
+        invalid.desired_audio.front().spatial_binding = compiled::AudioSpatialBinding{target};
+        CHECK_FALSE(validate_save_state(project, invalid));
+    }
 }
 
 TEST_CASE("Audio Filter save V1 preserves declaring and target owners and rejects retired shapes")

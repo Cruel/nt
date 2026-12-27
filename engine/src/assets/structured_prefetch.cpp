@@ -1881,8 +1881,9 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                                      "current postprocess Material texture");
         }
         for (const auto& audio : snapshot->desired_audio)
-            m_index.m_impl->append_audio(current, audio.asset, audio.purpose, current_diagnostics,
-                                         "current desired audio");
+            if (!audio.dormant())
+                m_index.m_impl->append_audio(current, audio.asset, audio.purpose,
+                                             current_diagnostics, "current desired audio");
     }
     for (const auto role : context.required_system_layouts) {
         const auto found = std::find_if(

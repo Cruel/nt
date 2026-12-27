@@ -1241,6 +1241,11 @@
           "type": "\"suppress\"|\"stop\"|\"play\"",
           "description": "How skipping affects playback.",
           "optional": true
+        },
+        "spatial_binding": {
+          "type": "AudioSpatialBinding",
+          "description": "Takes the position from one exact Stage target. Not for UI Sound.",
+          "optional": true
         }
       },
       "methods": []
@@ -1301,6 +1306,71 @@
         "loop_range": {
           "type": "\"inherit\"|\"full\"|{startMs: integer, endMs: integer}",
           "description": "Use Asset markers, the full file, or explicit milliseconds with 0 <= startMs < endMs.",
+          "optional": true
+        },
+        "spatial_binding": {
+          "type": "AudioSpatialBinding",
+          "description": "Follows one exact Stage target. The loop releases its voice while the target is unmounted and starts over when it returns.",
+          "optional": true
+        }
+      },
+      "methods": []
+    },
+    "AudioSpatialBinding": {
+      "description": "Position of a sound. Each kind takes only its own target fields. Unknown fields are rejected.",
+      "fields": {
+        "kind": {
+          "type": "\"stage-node\"|\"scene-actor\"|\"room-anchor\"|\"character-presentation\"",
+          "description": "Target kind."
+        },
+        "owner": {
+          "type": "\"invocation\"|\"runtime-session\"|\"active-room\"|\"room\"",
+          "description": "stage-node: whose mounts hold the slot. Omitted, a transient sound uses its Scene's mounts, or the Active Room in a Dialogue, and a loop uses its own owner. A loop keeps the Room behind active-room, not the visit.",
+          "optional": true
+        },
+        "room": {
+          "type": "string",
+          "description": "Room ID for room-anchor, or for stage-node with owner=\"room\".",
+          "optional": true
+        },
+        "slot_id": {
+          "type": "string",
+          "description": "Stage slot for stage-node, or actor slot for scene-actor.",
+          "optional": true
+        },
+        "address": {
+          "type": "StageNodeAddress",
+          "description": "Public Node for stage-node.",
+          "optional": true
+        },
+        "anchor_id": {
+          "type": "string",
+          "description": "Room Anchor for room-anchor.",
+          "optional": true
+        },
+        "actor": {
+          "type": "{kind: \"character\", character: string}|{kind: \"room-cast\", room: string, slot_id: string, entry_id: string}|{kind: \"scoped\", instance_id: string}|{kind: \"dialogue-slot\", slot_id: string}",
+          "description": "Presentation for character-presentation.",
+          "optional": true
+        },
+        "sampling": {
+          "type": "\"snapshot\"|\"track\"",
+          "description": "Keep the starting position or follow the target. Voice defaults to track, other transient sounds to snapshot. Loops always track.",
+          "optional": true
+        },
+        "mode": {
+          "type": "\"pan\"|\"spatial\"",
+          "description": "Sound Effect and Ambience default to spatial, Voice and Music to pan. A nonzero pan excludes an explicit spatial.",
+          "optional": true
+        },
+        "attenuation": {
+          "type": "{model?: \"inverse\"|\"linear\"|\"exponential\", min_distance?: number, max_distance?: number, silence_distance?: number, rolloff?: number}",
+          "description": "World distance falloff in metres. Spatial mode only.",
+          "optional": true
+        },
+        "cone": {
+          "type": "{inner_degrees?: number, outer_degrees?: number, outer_gain?: number}",
+          "description": "Full opening angles around the target's forward direction. Spatial mode only.",
           "optional": true
         }
       },

@@ -13,8 +13,8 @@ handle or a file path.
 - Audio starts only from a loaded `AssetLease<AudioAsset>`, kept for as long as the sound plays. A
   missing lease blocks or fails the publication. It never loads the file synchronously.
 - Purpose, owner, pause policy, completion and skip behavior are independent settings.
-- A Scene audio cue, Dialogue Voice cue or Dialogue sound-effect cue may carry an **Audio Spatial Binding**
-  (`spatialBinding`). See [Stereo position](#stereo-position). It borrows only a pose: owner, waits, skip,
+- A Scene audio cue, a Dialogue Voice or sound-effect cue, and the `noveltea.audio` play and loop calls may
+  carry an **Audio Spatial Binding** (`spatialBinding`, or `spatial_binding` in Lua). See [Stereo position](#stereo-position). It borrows only a pose: owner, waits, skip,
   speech and ducking stay as they are without it. Desired loops save the binding, not the mix.
 - The `sc2:` projection still hashes the Scene field under its former name, and a Dialogue cue omits an
   absent binding, so existing identities did not change. No reader accepts the former name.
@@ -56,8 +56,7 @@ listener is silent, but its sounds keep playing. An unavailable `audioListener` 
 - `owner` says whose mounts hold the `stage-node` slot: `invocation` (the Scene, or the Scene that called the
   Dialogue), `runtime-session`, `active-room`, or `room` with a `room`. Without it, a Scene uses its own
   mounts and a Dialogue uses the Active Room.
-- A named `room` must be the current one. A desired loop on `active-room` saves the Room that was current
-  when it started.
+- A named `room` must be the current one, except for a desired loop, which waits for it.
 - A scoped instance that two owners use is ambiguous and counts as missing.
 - Visibility, opacity and culling do not matter.
 
@@ -84,7 +83,25 @@ Voice and Music default to `pan`. Cone angles are full opening angles.
 - A missing target of a causal cue is an error before any wait starts. A disposable cue is dropped with a
   warning. Both use `runtime.audio_spatial_binding_unavailable`. A Dialogue Voice counts as causal.
 - A one-shot that loses its source keeps the last pose. One that loses its mount keeps the last mix until it
-  ends. Neither moves to a replacement occurrence. A desired loop does, and is silent in between.
+  ends. Neither moves to a replacement occurrence.
+
+**Desired loops.** A bound loop follows whatever occurrence presents its target.
+
+- `SessionState::admit_desired_audio()` admits a new loop. It turns `active-room` into the Room that is
+  current, so a Node with the same name in another Room stays silent.
+- The target must be compiled (a Room Anchor, an authored Room slot, a Room cast entry or a Character), or be
+  presented now by an owner that lasts as long as the loop. A Session loop therefore rejects a Stage
+  mounted only for this visit and a scoped actor of a Scene.
+- While its target is not presented, a loop is **dormant** (`PresentationDesiredAudio::dormant()`). It has no
+  voice and no lease, and its Asset is not required. Leaving applies the fade-out. Returning applies the
+  fade-in and starts from the beginning, without `startMs`, in the current language and with its filters.
+- Leaving a Room makes its bound loops dormant even when the next Room mounts the same continuous Stage.
+- Seeking a dormant loop succeeds and matches nothing.
+
+**Controller effects.** `ctx:play_sfx` takes a live Node handle instead of a target, and the Node may be
+transient. The effect starts with the next drawn frame, because a Node spawned in the same callback has no pose
+earlier. Until then it holds its lease and counts against the 16 voices. If the Node has ended by that
+frame, the effect is dropped with a warning.
 
 Each voice runs in this order: decoded stereo, Voice meter, optional mono fold, pitch, stereo gains,
 instance filters, bus filters and ducking, player volume.
@@ -151,8 +168,8 @@ are not repeated on the backend.
 ## Tests
 
 - `noveltea_domain_tests`: `tests/core/acoustic_evaluator_tests.cpp`
-- Target resolution: `[spatial-audio]` in `tests/core/session_state_tests.cpp`; Dialogue admission in
-  `tests/script/typed_runtime_session_audio_tests.cpp`
+- Target resolution and loop admission: `[spatial-audio]` in `tests/core/session_state_tests.cpp`; Dialogue
+  cues, Lua options and Room visits in `tests/script/typed_runtime_session_audio_tests.cpp`
 - `noveltea_host_tests`: `tests/script/runtime_audio_adapter_tests.cpp`,
   `tests/host/miniaudio_build_mode_tests.cpp`
 - Preview audio and the backend: `tests/host/audio_preview_adapter_tests.cpp`,

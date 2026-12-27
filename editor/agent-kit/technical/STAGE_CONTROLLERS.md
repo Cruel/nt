@@ -47,6 +47,7 @@ Resource-creating or resource-referencing controller calls must stay within the 
 - External VRMA `clip_asset` libraries, `ctx.cursor.set_image` assets, `ctx:play_sfx` decoded Audio Assets, and `noveltea.stages.mount` destinations must each be admitted for the owning occurrence.
 - Expanded Composition nodes and included Model glTF nodes count against both the per-controller transient node budget (default 512, configurable via `maxTransientNodes`) and the global 2,048-node budget.
 - Each controller may own at most 64 live transient Models and 16 simultaneously active `play_sfx` voices. Rejected spawns or voices fail closed without modifying committed state or interrupting existing voices.
+- `play_sfx` accepts `spatial_binding = {node = handle, ...}` with a live Node handle of the same controller, authored or transient. The effect starts with the next drawn frame. A stale or foreign handle returns `nil, "spatial.stale_node"`. Unmounting the controller stops its effects.
 
 ## Remappable controls and input order
 

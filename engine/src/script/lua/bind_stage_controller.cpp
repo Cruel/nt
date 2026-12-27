@@ -1,4 +1,5 @@
 #include "bind_stage_controller.hpp"
+#include "audio_spatial_options.hpp"
 #include "model_humanoid_options.hpp"
 
 #include "noveltea/core/feature_contract_graph.hpp"
@@ -1720,7 +1721,25 @@ int play_sfx(lua_State* state)
     const auto gain = option("gain", 1), pan = option("pan", 0);
     if (!gain || !pan)
         return rejected(state, "stage.sfx_options");
-    auto result = handle->context->play_sfx(*asset, domain, *gain, *pan);
+    std::optional<core::ControllerSfxSpatial> spatial;
+    lua_pushliteral(state, "spatial_binding");
+    lua_rawget(state, 2);
+    if (!lua_isnil(state, -1)) {
+        using namespace detail::audio_spatial_options;
+        if (!fields(state, -1, {"node", "sampling", "mode", "attenuation", "cone"}))
+            return rejected(state, "stage.sfx_options");
+        lua_pushliteral(state, "node");
+        lua_rawget(state, -2);
+        const auto* node = static_cast<NodeHandle*>(luaL_testudata(state, -1, node_type));
+        if (!node || node->context != handle->context)
+            return rejected(state, "spatial.stale_node");
+        lua_pop(state, 1);
+        spatial.emplace(core::ControllerSfxSpatial{node->id});
+        if (!settings(state, -1, *spatial))
+            return rejected(state, "stage.sfx_options");
+    }
+    lua_pop(state, 1);
+    auto result = handle->context->play_sfx(*asset, domain, *gain, *pan, spatial);
     if (!result) {
         auto diagnostics = std::move(result).error();
         const auto code =
@@ -2475,10 +2494,9 @@ void StageControllerContext::report_rejection(core::Diagnostics diagnostics)
     }
 }
 
-core::Result<void, core::Diagnostics>
-StageControllerContext::play_sfx(const core::AssetId& asset,
-                                 std::optional<core::LayoutClockDomain> clock, double gain,
-                                 double pan)
+core::Result<void, core::Diagnostics> StageControllerContext::play_sfx(
+    const core::AssetId& asset, std::optional<core::LayoutClockDomain> clock, double gain,
+    double pan, const std::optional<core::ControllerSfxSpatial>& spatial)
 {
     using Result = core::Result<void, core::Diagnostics>;
     const auto* controller = attachment<core::StageControllerAttachment>(resolve(m_owner));
@@ -2493,7 +2511,17 @@ StageControllerContext::play_sfx(const core::AssetId& asset,
     const auto* resource = m_project.find_asset(asset);
     if (!resource || resource->kind != core::compiled::AssetKind::Audio)
         return transient_failure<void>("stage.sfx_asset_kind", "SFX requires an Audio Asset");
-    auto result = m_sfx(m_owner, asset, clock.value_or(controller->clock), gain, pan);
+    if (spatial) {
+        if (!resolve(spatial->node))
+            return transient_failure<void>("spatial.stale_node",
+                                           "SFX Audio Spatial Binding Node is no longer mounted");
+        if (!core::compiled::valid_audio_spatial_settings(
+                spatial->mode, spatial->attenuation, spatial->cone,
+                core::compiled::AudioPurpose::SoundEffect, pan))
+            return transient_failure<void>("stage.sfx_options",
+                                           "SFX Audio Spatial Binding settings are invalid");
+    }
+    auto result = m_sfx(m_owner, asset, clock.value_or(controller->clock), gain, pan, spatial);
     if (!result)
         return Result::failure({std::move(result).error()});
     return Result::success();

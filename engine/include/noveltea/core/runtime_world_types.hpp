@@ -296,6 +296,7 @@ struct ControllerAudioCommand {
     compiled::AudioPausePolicy pause_policy;
     compiled::AudioSkipBehavior skip_behavior;
     bool duck = true;
+    std::optional<compiled::AudioSpatialBinding> spatial_binding = std::nullopt;
     bool operator==(const ControllerAudioCommand&) const = default;
 };
 using ControllerCommand =

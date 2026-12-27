@@ -2409,23 +2409,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                     "Desired audio replacement group is invalid"));
                             replacement = *key.value_if();
                         }
-                        // A Room Anchor and a named Room Node may return with their Room. Anything
-                        // else has to be presented when the loop starts.
-                        if (value.spatial_binding) {
-                            const auto& target = value.spatial_binding->target;
-                            const auto* node =
-                                std::get_if<core::compiled::StageNodeAudioSpatialBinding>(&target);
-                            const bool returns =
-                                std::holds_alternative<
-                                    core::compiled::RoomAnchorAudioSpatialBinding>(target) ||
-                                (node && node->room);
-                            if (!returns &&
-                                !resolve_audio_spatial_source(owner, *value.spatial_binding).origin)
-                                return fault(execution_error(
-                                    "runtime.audio_spatial_binding_unavailable",
-                                    "Audio Spatial Binding target is missing or ambiguous"));
-                        }
-                        auto changed = m_state.upsert_desired_audio(
+                        auto changed = m_state.admit_desired_audio(
                             m_project,
                             core::DesiredAudioInstance{
                                 *instance.value_if(), owner, value.purpose, value.pause_policy,
@@ -2434,7 +2418,10 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                     ? std::chrono::milliseconds{value.fade_ms}
                                     : std::chrono::milliseconds{0},
                                 std::chrono::milliseconds{value.fade_ms}, std::move(replacement),
-                                value.loop_range, value.start_ms});
+                                value.loop_range, value.start_ms},
+                            m_room_presentation && !m_room_presentation_dirty
+                                ? &m_room_presentation->presentation
+                                : nullptr);
                         if (!changed)
                             return fault(changed.error());
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});

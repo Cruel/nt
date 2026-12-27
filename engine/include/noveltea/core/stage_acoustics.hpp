@@ -82,6 +82,10 @@ struct StageAcousticTarget {
 resolve_stage_acoustic_target(const StageAcousticFrame& frame, const std::optional<RoomId>& room,
                               const AudioSpatialOrigin& origin);
 
+// The pivot of one exact occurrence, which may be a transient Node.
+[[nodiscard]] std::optional<StageAcousticTarget>
+resolve_stage_acoustic_occurrence(const StageAcousticFrame& frame, StageOccurrenceId node);
+
 // The mount this target was resolved on, or null once that mount has ended. A later mount can
 // reuse its key, so callers must stop looking after the first null.
 [[nodiscard]] const StageAcousticMount* find_acoustic_mount(const StageAcousticFrame& frame,

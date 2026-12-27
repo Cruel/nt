@@ -319,6 +319,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_script_lua
     engine/src/script/lua/bind_stage_controller.cpp
     engine/src/script/lua/bind_stage_controller.hpp
     engine/src/script/lua/lua_binding_helpers.hpp
+    engine/src/script/lua/audio_spatial_options.hpp
     engine/src/script/lua/model_humanoid_options.hpp
     engine/src/script/lua/script_runtime.cpp
     engine/src/script/lua/script_runtime_internal.hpp

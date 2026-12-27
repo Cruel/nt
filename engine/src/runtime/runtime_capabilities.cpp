@@ -1516,7 +1516,8 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_audio(
     bool await_completion, core::compiled::AudioCausality causality,
     core::compiled::AudioPausePolicy pause_policy, core::compiled::AudioSkipBehavior skip_behavior,
     std::optional<std::uint64_t> start_ms, std::optional<core::CharacterId> speaker,
-    bool speech_sync, bool duck) const
+    bool speech_sync, bool duck,
+    std::optional<core::compiled::AudioSpatialBinding> spatial_binding) const
 {
     if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient) {
         using Result = core::Result<void, core::Diagnostics>;
@@ -1526,9 +1527,17 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_audio(
         auto gateway = require_query(RuntimeCapabilityGroup::Audio, "Controller audio");
         if (!gateway)
             return Result::failure(std::move(gateway).error());
-        core::ControllerAudioCommand command{action,        purpose, std::move(asset), fade,
-                                             gain,          pan,     causality,        pause_policy,
-                                             skip_behavior, duck};
+        core::ControllerAudioCommand command{action,
+                                             purpose,
+                                             std::move(asset),
+                                             fade,
+                                             gain,
+                                             pan,
+                                             causality,
+                                             pause_policy,
+                                             skip_behavior,
+                                             duck,
+                                             std::move(spatial_binding)};
         auto valid = gateway.value()->validate_controller_audio(command);
         return valid ? m_controller_batch->append(std::move(command)) : valid;
     }
@@ -1537,7 +1546,8 @@ core::Result<void, core::Diagnostics> RuntimeCapabilitySet::request_audio(
                               return gateway->request_audio(action, purpose, std::move(asset), fade,
                                                             gain, pan, await_completion, causality,
                                                             pause_policy, skip_behavior, start_ms,
-                                                            std::move(speaker), speech_sync, duck);
+                                                            std::move(speaker), speech_sync, duck,
+                                                            std::move(spatial_binding));
                           });
 }
 
