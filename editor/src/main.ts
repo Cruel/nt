@@ -1946,6 +1946,7 @@ void app.whenReady().then(async () => {
             ? videoQueue.request(job, true, videoPreviewFor(job.revision)).state
             : 'failed';
         },
+        (ids) => videoQueue.settle(ids.flatMap((id) => videoJob(projectSessionId, id) ?? [])),
       );
     },
   );

@@ -329,6 +329,10 @@ function launchElectron(rendererUrl) {
   const electronArguments = ['dist-electron/main/main.cjs'];
   if (process.env.NOVELTEA_EDITOR_DEV_DISABLE_GPU === '1') electronArguments.push('--disable-gpu');
   if (process.env.NOVELTEA_EDITOR_DEV_NO_SANDBOX === '1') electronArguments.push('--no-sandbox');
+  // Lets a developer attach a profiler to their own editor. Chromium binds it to localhost only.
+  const debugPort = Number(process.env.NOVELTEA_EDITOR_DEV_DEBUG_PORT || 0);
+  if (Number.isInteger(debugPort) && debugPort > 0 && debugPort <= 65535)
+    electronArguments.push(`--remote-debugging-port=${debugPort}`);
   const child = spawnOwned('electron', electronExecutable, electronArguments, {
     cwd: editorRoot,
     env: childEnvironment,

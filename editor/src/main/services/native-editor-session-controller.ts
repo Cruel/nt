@@ -2242,6 +2242,7 @@ export class NativeEditorSessionController {
     shaderVariant: ShaderVariant,
     previewServer: Pick<EnginePreviewServer, 'captureFocusedGeneration' | 'registerFocusedAssets'>,
     demandVideo: import('./native-focused-preview-preparation').DemandFocusedVideo,
+    settleVideos?: import('./native-focused-preview-preparation').SettleFocusedVideos,
   ): Promise<PreparedFocusedWorking> {
     if (!this.isAdmitted(projectSessionId) || this.working.workingRevision() !== expectedRevision)
       throw new Error('Stale native focused working preparation revision.');
@@ -2255,6 +2256,7 @@ export class NativeEditorSessionController {
       shaderVariant,
       previewServer,
       demandVideo,
+      settleVideos,
       captureSnapshot: () => this.working.prepareFocusedWorking(expectedRevision, request),
       isSupersededByEdit: () =>
         generation === this.generation &&

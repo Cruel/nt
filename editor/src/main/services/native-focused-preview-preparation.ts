@@ -22,6 +22,9 @@ export type DemandFocusedVideo = (
   assetId: string,
 ) => import('../../shared/prepared-media-contracts').VideoPreparationStatus['state'];
 
+/** Resolves once already-converted videos have had a chance to be confirmed. */
+export type SettleFocusedVideos = (assetIds: string[]) => Promise<void>;
+
 export interface FocusedHostPreparationRequest {
   videoPlaceholders: Record<string, 'pending' | 'failed'>;
   expectedWorkingRevision: number;
@@ -70,6 +73,7 @@ export type PreparedFocusedWorking =
 
 interface Options {
   demandVideo?: DemandFocusedVideo;
+  settleVideos?: SettleFocusedVideos;
   projectSessionId: string;
   projectRoot: string;
   expectedWorkingRevision: number;
@@ -194,7 +198,13 @@ export async function prepareNativeFocusedWorking(
     try {
       assertCurrent();
       const requestId = randomUUID();
-      const { videoPlaceholders, pendingVideos } = focusedVideos(snapshot, options);
+      let videos = focusedVideos(snapshot, options);
+      if (videos.pendingVideos.length && options.settleVideos) {
+        await options.settleVideos(videos.pendingVideos);
+        assertCurrent();
+        videos = focusedVideos(snapshot, options);
+      }
+      const { videoPlaceholders, pendingVideos } = videos;
       const abortController = new AbortController();
       const onExternalAbort = () => abortController.abort();
       if (options.signal) {

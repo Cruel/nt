@@ -116,3 +116,23 @@ else()
         message(FATAL_ERROR "Unable to patch bgfx WebGL 2 float framebuffer capability checks")
     endif()
 endif()
+
+# bgfx validates the framebuffer on every framebuffer switch. In release builds the assertion that
+# reads the result is compiled out, but the query remains. In a browser it is a blocking round trip
+# to the GPU process that costs several milliseconds per frame. Debug
+# builds keep the check, and isFrameBufferValid still rejects unsupported attachments up front.
+file(READ "${renderer_gl_file}" renderer_gl_content)
+set(framebuffer_validate_before
+    "\tstatic void frameBufferValidate()\n\t{\n\t\tGLenum complete")
+set(framebuffer_validate_after
+    "\tstatic void frameBufferValidate()\n\t{\n#if BX_PLATFORM_EMSCRIPTEN && !BX_CONFIG_DEBUG\n\t\treturn;\n#endif\n\t\tGLenum complete")
+string(FIND "${renderer_gl_content}" "${framebuffer_validate_after}" patched_validate_index)
+if(patched_validate_index EQUAL -1)
+    string(FIND "${renderer_gl_content}" "${framebuffer_validate_before}" validate_index)
+    if(validate_index EQUAL -1)
+        message(FATAL_ERROR "Unable to patch bgfx release framebuffer validation for Emscripten")
+    endif()
+    string(REPLACE "${framebuffer_validate_before}" "${framebuffer_validate_after}"
+                   renderer_gl_content "${renderer_gl_content}")
+    file(WRITE "${renderer_gl_file}" "${renderer_gl_content}")
+endif()

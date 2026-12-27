@@ -140,6 +140,35 @@ describe('focused main-owned preparation', () => {
       await rm(fixture.invoke.mock.calls[0]![0].privateRoot, { recursive: true, force: true });
     }
   });
+  it('builds once with the real video when an already-converted clip is confirmed in time', async () => {
+    const fixture = hostFixture();
+    let state: 'preparing' | 'ready' = 'preparing';
+    const settleVideos = vi.fn(async () => {
+      state = 'ready';
+    });
+    const result = await prepareNativeFocusedWorking({
+      ...fixture.options,
+      demandVideo: () => state,
+      settleVideos,
+      captureSnapshot: async () => ({
+        ...fixture.proof,
+        project: {
+          animations: {
+            loop: { data: { motions: [{ kind: 'video', video: { $ref: { id: 'clip' } } }] } },
+          },
+        },
+        localizedAssets: { clip: 'localized' },
+      }),
+    });
+    try {
+      expect(settleVideos).toHaveBeenCalledExactlyOnceWith(['localized']);
+      expect(fixture.invoke).toHaveBeenCalledOnce();
+      expect(fixture.invoke.mock.calls[0]![0].videoPlaceholders).toEqual({});
+      expect(result).toMatchObject({ status: 'prepared', pendingVideos: [] });
+    } finally {
+      await rm(fixture.invoke.mock.calls[0]![0].privateRoot, { recursive: true, force: true });
+    }
+  });
   it('uses the selected physical video while keeping logical placeholder identity', async () => {
     const fixture = hostFixture();
     const demandVideo = vi.fn(() => 'preparing' as const);

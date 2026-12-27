@@ -45,6 +45,39 @@ it('admits a batch without waiting and lets one demanded clip overtake a held en
   expect(started).toEqual(['a', 'urgent', 'bad']);
 });
 
+it('waits for a cached clip, but only until encoding starts and only once per clip', async () => {
+  const job = (sourcePath: string) => ({
+    projectRoot: '/project',
+    session: 's',
+    sourcePath,
+    revision: sourcePath,
+  });
+  let finish!: () => void;
+  let context!: VideoPreparationEncodeContext;
+  const queue = new VideoImportQueue(async (_job, next) => {
+    context = next;
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    return { sampleTimesMs: [0], endpointMs: 40 };
+  });
+  queue.request(job('cached'), true);
+  const cached = queue.settle([job('cached')], 60_000);
+  finish();
+  await cached;
+  expect(queue.status(job('cached')).state).toBe('ready');
+
+  await vi.waitFor(() => expect(queue.request(job('new'), true).state).toBe('preparing'));
+  const fresh = queue.settle([job('new')], 60_000);
+  context.onProgress({ phase: 'encoding', progress: 0 });
+  await fresh;
+  expect(queue.status(job('new')).state).toBe('preparing');
+  context.onProgress({ phase: 'probing' });
+  await queue.settle([job('new')], 60_000);
+  expect(queue.status(job('new')).state).toBe('preparing');
+  finish();
+});
+
 it('keeps source display dimensions after preview downscaling and reuses the picture', async () => {
   const encode = vi.fn(async () => ({
     sampleTimesMs: [0],

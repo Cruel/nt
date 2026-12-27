@@ -74,6 +74,7 @@ interface Entry {
   finishedElapsedMs: number;
   deliberatelyCancelled: boolean;
   shuttingDown: boolean;
+  settleOffered?: boolean;
 }
 
 function recipeKeyForJob(job: VideoPreparationJob): string {
@@ -236,6 +237,42 @@ export class VideoImportQueue {
     if (entry) entry.visibleUntil = Date.now() + 2500;
     if (!entry) return { state: 'idle' };
     return this.projectStatus(entry);
+  }
+
+  /**
+   * Give jobs that may already be converted a moment to be confirmed from the cache, so a
+   * preview is not built with placeholders and rebuilt at once. Resolves as soon as every job
+   * finishes or starts encoding. Each job is waited for only once, so a long conversion
+   * never delays later edits.
+   */
+  async settle(jobs: readonly VideoPreparationJob[], timeoutMs = 500): Promise<void> {
+    const waiting = new Set<Entry>();
+    for (const job of jobs) {
+      const entry = this.lookup(job);
+      if (!entry || entry.settleOffered) continue;
+      entry.settleOffered = true;
+      waiting.add(entry);
+    }
+    const settled = () => {
+      for (const entry of waiting) {
+        const { state, phase } = entry.status;
+        const confirming = state === 'queued' || (state === 'preparing' && phase !== 'encoding');
+        if (!confirming || entry.shuttingDown) waiting.delete(entry);
+      }
+      return waiting.size === 0 || this.preferences.paused;
+    };
+    if (settled()) return;
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        unsubscribe();
+        resolve();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      const unsubscribe = this.subscribe(() => {
+        if (settled()) finish();
+      });
+    });
   }
 
   timing(job: VideoPreparationJob) {
