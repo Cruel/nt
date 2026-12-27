@@ -432,6 +432,12 @@ The typed runtime owner whose lifetime governs an audio instance, such as the Ru
 **Audio Pause Policy**:
 The declared rule for whether an audio instance follows gameplay pause, follows its owner's policy, or continues on unscaled presentation time. It is independent of Audio Purpose and Audio Owner.
 
+**Audio Source**:
+A Stage Node attachment that plays an audio Asset from the Node's position. A cue can also use a Node as its origin without an Audio Source attached.
+
+**Audio Listener**:
+The point of view from which the player hears one mounted Stage. Its Camera normally supplies that point of view, and the Stage can designate another Node.
+
 **Audio Pan Source**:
 An optional presentation occurrence or Room Anchor whose position relative to Camera View derives an audio instance's stereo pan. It is a lightweight VN presentation binding rather than a general three-dimensional spatial-audio model.
 

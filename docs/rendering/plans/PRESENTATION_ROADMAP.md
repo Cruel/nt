@@ -1,7 +1,7 @@
 # Presentation, Visual Effects & Spatial Media Roadmap
 
 **Status:** Active — succeeds the archived [Spatial Presentation Roadmap](../../archive/plans/SPATIAL_PRESENTATION_ROADMAP.md), whose completed delivery track (Phases 1–5C and 3DA–3DD) established the unified `Stage`/`Stage Node` runtime, `MotionTrack`, `ReactiveDriver`, `Composition` contracts, SDF `TextEngine`, Room–Stage continuity, Lua `Stage Controller` / `Stage Activity`, VN player loop, `miniaudio` DSP/speech reactivity, canonical sparse YAML, and glTF/PBR/skinning/morph/VRM 1.0 support.
-**Last updated:** 2026-12-26
+**Last updated:** 2026-12-27
 **Target rendering baseline:** `bgfx` across `glsl-330` (Desktop), `essl-300` (WebGL2 & Android), and `metal` (macOS/iOS). WebGPU (`renderer_webgpu.cpp` / `emdawnwebgpu`) is tracked separately in the backlog so web compatibility stays intact while preserving a clean upgrade seam for compute-backed effects later.
 
 ---
@@ -82,7 +82,7 @@ flowchart LR
 | **2. Internal HDR Color Pipeline & Stage-Output Postprocess** | Coordinate shared contracts with Spec 1 | **[Spec #957 published](https://github.com/Cruel/nt/issues/957)** | Per-output Canvas and World HDR, Compositing emission, visible-brightness bloom, one SDR resolve, ordered Stage Output Postprocess Chains and strict SDR parity. |
 | **3. Stateful GPU Runtime (Field Simulations, Particles, Curves & Impulses)** | Soft dependency on **Spec 1** (`BlendMode`, linear masks) & **Spec 2** (`RenderHost` float target capabilities) | Grill once Specs 1 & 2 `RenderHost` contracts settle | **Wave 1:** Multi-substep ping-pong MRT float pool, data-output Material contract, occurrence-scoped `Simulation Surface`s, pointer-UV & spatial impulse queue, `ReactiveSpring` impulses. **Wave 2:** `particle-process` role, `Particle Emitter`, particle-compatible draw contract, standard configurable preset, inline 1D LUT curve/gradient Material params, stateful Material previewer. |
 | **4. Parameter Coordination, Unified Binding & Integrated Reference Witness** | After **Specs 1–3** land their attachments | Queue as final integration spec *(numeric `Composition` input tracks can split earlier if desired)* | Motion Track channels for numeric `Composition` inputs & new attachment params, unified Editor binding control with full Authoritative/Finite/Controller/Disposable precedence, and the capstone **integrated illustrated-environment reference project** (V2 witness + reusable diorama `Composition`s). |
-| **5. 3D Positional Audio (`AudioSource`)** | None *(completely independent)* | **Ready to grill anytime** | `AudioSource` `Stage Node` attachment (3D world position + active `Camera` `miniaudio` Y-up listener; stereo pan degradation on `2D Canvas`) + generalized spatial `AudioPanSource` binding on one-shots/Voice. |
+| **5. 3D Positional Audio (`AudioSource`)** | None | **[Spec #988 published](https://github.com/Cruel/nt/issues/988)** | Audio Source attachments, one logical Audio Listener per mounted Stage and Audio Spatial Bindings for cues. |
 
 > **Schema cutover coordination:** Even when specs are architecturally independent (such as **3D Positional Audio** or **Internal HDR** alongside **Visual Compositing**), serialize atomic cutovers touching `engine/contracts/stage-node-attachments.json`, `contracts.tsv`, compiled-project wire, Save File V1, or `feature-lab` under `SCHEMA_VERSION_POLICY.md`.
 
@@ -242,7 +242,7 @@ At resolve, the direct core of an Add draw over empty space is capped at scene c
 **Planned Scope:**
 - **Expanded `MotionTrack` & `Composition` Input Targets:**
   - Allow `MotionTrack` channels (and Scene cues) to animate numeric `Composition` inputs directly, propagating through `CompositionBindings` into child Materials, Compositing and Deformation parameters, `Particle Emitter` multipliers, and `Simulation Surface` parameters.
-  - Reuse the typed Compositing and Deformation targets delivered by Spec 1. Add remaining `MotionProperty` targets for emitter rate/speed multiplier, simulation parameters and `AudioSource` gain/pitch.
+  - Reuse the typed Compositing and Deformation targets delivered by Spec 1 and Audio Source gain and pitch from Spec 5. Add remaining `MotionProperty` targets for emitter rate/speed multiplier and simulation parameters.
 - **Unified Parameter Binding Control & Evaluation Precedence:**
   - Consistent per-parameter Inspector menu (`Set Value`, `Bind Composition Input`, `Bind Property`, `Add Motion Track`, `Add Reactive Driver`, `Reset Override`) showing only type- and domain-compatible sources.
   - Preserve ADR `0005`'s exact separation of saved bindings/desired values, finite operation terminal state, and `Disposable` elapsed phase across the full evaluation order:
@@ -266,30 +266,146 @@ At resolve, the direct core of an Add draw over empty space is capped at scene c
 
 ---
 
-### 5. 3D Positional Audio (`AudioSource` & Spatial Audio Binding)
+### 5. 3D Positional Audio (`AudioSource` & Audio Spatial Binding)
 
-**Primary Goals:**
-1. Attach spatialized sound sources directly to `Stage Node`s so ambience and SFX follow 3D world geometry and camera motion automatically.
-2. Generalize one-shot/Voice panning so Scene/Dialogue/Lua audio cues can track or snapshot a spatial node cleanly across `3D World` and `2D Canvas`.
+[Parent specification #988](https://github.com/Cruel/nt/issues/988) owns delivery and acceptance. [ADR 0025](../../adr/0025-stage-local-spatial-audio.md) records why each mounted Stage has its own logical Audio Listener, why live sound follows Reactive Drivers and how attached playback avoids duplicate saved ownership. Implementation is pending.
 
-**Planned Scope:**
-- **`AudioSource` `Stage Node` Attachment:**
-  - Derives 3D world position (and optional direction cone) from the owning `Stage Node`'s evaluated `Transform` (`engine/contracts/stage-node-attachments.json` entry).
-  - Uses the active `Camera` node as the default `miniaudio` right-handed Y-up listener (with optional explicit listener node override), degrading cleanly to stereo pan based on horizontal viewport position in `2D Canvas` Stages.
-  - Supports attenuation model/distances, loop/bus/filter integration with Phase 5B's `miniaudio` graph (`Audio Filter` DSP + voice ducking), and optional randomized pitch jitter for natural ambient one-shots (e.g., water drips).
-- **Generalized `AudioPanSource` Binding:**
-  - Extend one-shot and Voice audio operations with an optional snapshot-or-tracking spatial source binding (referencing a `Stage Node` or `Character` presentation occurrence) while preserving six-axis Save/Load/Rollback/Skip invariance.
+#### Authoring contract
 
-**Existing Code Seams to Read Before Grilling:**
+Use `audioSource` on a Stage Node, `audioListener` on a Stage and `spatialBinding` on a cue. Use these nested fields wherever acoustic settings occur in YAML, compiled wire, Save File V1 and documentation. Keep Lua argument names in snake_case.
+
+| Record | Fields |
+| --- | --- |
+| `audioSource` | `asset`, `playback`, `purpose`, `playing`, `gain`, `pitch`, `loopRange`, `minIntervalMs`, `maxIntervalMs`, `pitchJitter`, `pausePolicy`, `mode`, `attenuation`, `cone`, as applicable |
+| `spatialBinding` | Selector `kind` and its target fields, optional `mode`, `sampling`, `attenuation` and `cone` |
+| `attenuation` | `model`, `minDistance`, `maxDistance`, optional `silenceDistance`, `rolloff` |
+| `cone` | `innerDegrees`, `outerDegrees`, `outerGain` |
+
+A binding takes only the target's evaluated pose. Its acoustic settings are independent of any attached Audio Source. Defer acoustic preset records.
+
+| Playback | World default | Canvas | Sampling default |
+| --- | --- | --- | --- |
+| Attached source | `spatial` | `pan` | Track its own Node |
+| Bound Sound Effect | `spatial` | `pan` | Snapshot |
+| Bound Ambience | `spatial` | `pan` | Snapshot for one-shots, track for desired loops |
+| Bound Voice | `pan` | `pan` | Track |
+| Bound Music | `pan` | `pan` | Snapshot for one-shots, track for desired loops |
+
+Allow explicit World mode selection. Canvas preserves stereo and uses pan even for a reusable Composition with spatial settings. Show inactive World settings in the Inspector. Treat `pan: 0` as neutral. Reject attenuation or cones with explicit `pan` and nonzero numeric pan with `spatial`, even on Canvas. Reject spatial bindings on UI Sound and on stop or fade-out commands. Unbound audio retains its existing stereo behavior.
+
+#### Audio Sources and commands
+
+- Register one non-drawable Audio Source per eligible Node in Canvas and World. Allow primary drawables and Nodes inside Compositions. Exclude the Composition mount itself. Use child Nodes for additional sources.
+- Allow `ambience` and `sound-effect`. Default loops and intervals to Ambience and one-shots to Sound Effect. Inherit bus filters, ducking eligibility and player volume. Keep Music and Voice on existing audio paths, exclude UI Sound and defer per-Node filter targets.
+- Use `playing` for `loop` and `interval` only (default true), `loopRange` for loops only and disposable triggers for `one-shot` only. Default attachment `pausePolicy` to `gameplay` and allow `unscaled`. Awaited cues stay on the existing audio operation path.
+- For `interval`, wait one random delay on mount, enable or reconstruction, then draw the next delay after each completion. Require integer milliseconds with `1 ≤ minIntervalMs ≤ maxIntervalMs ≤ 86,400,000`. Use the attachment clock for both timing and playback. Disabling fades out the voice and discards the timer. Keep timers and occurrence-local RNG disposable, independent of gameplay RNG. Defer immediate first fire.
+- Keep `StageDesiredState` transform-only. Store `gain` and `pitch` in `StageParameterState` and discrete `playing` and `loopRange` overrides in a sibling `StageAudioState` map keyed by `StageNodeKey`. Persist the latter through `SavedStageAudioState` as an optional `audioPlayback` member on the same Save File V1 `stageNodes` row. Omit cleared fields and omit `audioPlayback` when empty. Passive Save leaves playback untouched. Load and Rollback reconstruct desired playback without cursors, one-shots or jitter.
+- Expose `audioSource.gain` [0, 1] and `audioSource.pitch` [0.25, 4], both default 1, through typed Stage Parameters, including Composition bindings, Motion Tracks, Scene and Lua commands, Stage Controllers and Reactive Drivers. Add live `AudioSystem::set_track_pitch` and `AudioBackend::set_pitch`.
+- Allow `pitchJitter` in [0, 12] semitones (default 0) on one-shots and intervals only. Sample uniformly from **[−pitchJitter, +pitchJitter]** once per firing. Hold that offset as the evaluated pitch changes and clamp `evaluatedPitch × 2^(jitter/12)` to [0.25, 4] before playback.
+
+| Scene step | Gameplay Lua | Effect |
+| --- | --- | --- |
+| `set-stage-audio-playing` | `noveltea.stages.set_audio_playing` | Durable loop or interval enablement |
+| `set-stage-audio-loop-range` | `noveltea.stages.set_audio_loop_range` | Durable loop range selection |
+| `trigger-stage-audio` | `noveltea.stages.trigger_audio` | Disposable one-shot |
+| `set-stage-parameters` | `noveltea.stages.set_parameters` | Gain and pitch |
+
+Use existing Stage command addressing and authority checks. Keep playing and loop range discrete. Allow Boolean Composition inputs for playing, numeric inputs for gain and pitch, and statically enumerable audio Asset inputs for clip selection. Controllers can trigger scoped one-shots and apply disposable parameter overrides. They cannot persist playback changes or replace clips. Preserve private Composition boundaries.
+
+#### Resolution and clearing
+
+Expose `noveltea.stage_presentation.set_audio_playing` and `set_audio_loop_range` to [pure Stage and Room resolve hooks](../../architecture/WORLD_AND_ROOM_PRESENTATION_SPEC.md#the-resolve-hook), including slot-qualified Room overloads. Admit only public Stage-owned paths within draft scope. Reject ambiguous targets, private Composition descendants and mismatched playback modes, including clearing attempts. Playing applies to loops and intervals, loop range only to loops. Hooks cannot trigger playback, acquire leases, advance timers or sample RNG.
+
+Resolve in this order.
+
+1. Authored declaration and Composition inputs.
+2. Stage draft.
+3. Room draft.
+4. Durable desired overrides.
+5. Disposable realization after successful publication.
+
+Preserve cursors and interval phase on unchanged refresh. On failure preserve the previous publication. To clear a durable override, require explicit `null` in Scene commands or `nil` in Lua and omit the cleared field from Save. Check Lua argument presence with `lua_gettop` before converting nil. Require at least two arguments for path/value and three for slot/path/value or stage ID/path/value, excluding any method receiver. Omission is an error.
+
+Clearing reveals the resolved declaration. An explicit `inherit` instead selects the physical Asset's markers, `full` selects the whole file and `{ startMs, endMs }` selects a range. Apply [ADR 0012](../../adr/0012-audio-dsp-looping-and-speech-reactivity.md) for live range changes, including post-admission priming and block-boundary replacement.
+
+#### Audio Spatial Bindings
+
+Support Scene, Dialogue, Lua audio calls and Stage Controller `ctx:play_sfx`. Select the target independently of the audio instance's lifetime owner.
+
+| Selector | Identity and origin |
+| --- | --- |
+| `stage-node` | Require `slotId` and structured `address` (`compositionInstances`, `terminal`). Use the optional `owner` rules below. Use the transformed pivot. Respect public paths. Controllers may use scoped generation-checked handles, including eligible transient Nodes, for disposable cues. |
+| `scene-actor` | Owning Scene occurrence and actor `slotId`. Use the evaluated placement origin. |
+| `character-presentation` | Exact `ActorPresentationKey`, including Room cast and scoped occurrences. Use the evaluated placement origin. Reject ambiguous Character searches. |
+| `room-anchor` | `room` and `anchorId`. Use the transformed bounds center in the owning mount, including continuous Room aliases. |
+
+For both `DialogueVoiceCue` and `DialogueSoundEffectCue`, an omitted `owner` on a `stage-node` binding defaults to `active-room`. Dialogue retains ownership of playback. Resolve the target in the Room active at admission without searching other scopes.
+
+For other Stage Node bindings, omitted `owner` uses the declaration's applicable presentation owner. Select the Scene invocation with `invocation`, a Session mount with `runtime-session`, the Room at admission with `active-room`, or a named Room with `owner: room` and an explicit `room` reference. Never search unrelated scopes. Normalize continuous mount aliases. For a Session-owned desired loop, capture `active-room` as the durable `RoomId`, never the visit instance. Leaving that Room makes the binding dormant until a later visit to the same Room. Reject bindings whose target identity cannot survive for the desired loop's lifetime. Scene-owned loops can still track their own actor slots.
+
+- Resolve against the latest committed presentation revision at admission, including earlier same-frame commands. Reuse a matching live sample or refresh poses without advancing clocks, Controllers or Reactive Drivers again. Capture before asynchronous preparation. Test same-frame movement with delayed audio preparation.
+- Fail a missing causal target before creating a wait. Drop a missing disposable cue with a diagnostic. A valid target on an inaudible Stage proceeds silently. Preserve completion, waits, Speech Signal and ducking.
+- A `snapshot` freezes the Stage-space source pose. A `track` binding follows that occurrence. Both keep the listener live. If the source disappears, hold its last pose. If the Stage unmounts, hold the last listener-relative mix until the admitted transient ends. Never rebind a transient.
+- Independently owned Music and Ambience loops persist only `track` bindings to reconstructible targets. Allow creation and restoration directly into dormancy when a valid target in the compiled closure is unmounted. Release the voice and lease while dormant and reconstruct on remount. Reject invalid, ambiguous or out-of-closure references.
+
+#### Listening and acoustic calculation
+
+Choose the first visible viewport Camera in authored order. A Render Surface Camera never implicitly listens. An explicit listener must be a permanent, addressable Stage-owned Node outside private Composition internals. Borrow the first visible viewport lens or the Stage default for projected pan. Reject invalid declarations. If the explicit listener becomes unavailable, silence the mount and deduplicate the diagnostic.
+
+With no listener, advance mounted playback at zero spatial gain, including loop phase, interval timing and one-shot completion. Gameplay pause still freezes gameplay-clock playback. Node visibility, opacity and culling do not mute audio. Release attached realization on unmount subject to transition retention.
+
+Sample final live poses after Reactive Drivers once, with no effect on picking, Replay, Save or static scrub. Use right-handed Y-up metres and local −Z forward. Ignore scale and visual billboarding for acoustic orientation and keep ranges in metres.
+
+Compute both target gains in one pure C++ evaluator in `noveltea_domain`. Let x be listener-relative horizontal displacement, d the source distance and z the forward depth, positive in front.
+
+- **Pan** uses the full [−1, 1] range. Canvas projects with live zoom and parallax. Orthographic Cameras always project. For perspective let `R = max(nearClip, 0.25 m)` and `directionalX = x / max(d, R)`. At `z ≤ 0` use directionalX without projecting. At `z ≥ nearClip` use clamped projected X. In between use `lerp(directionalX, clamp(projectedX, −1, 1), smoothstep(0, nearClip, z))`. Clamp **before** blending. Add numeric pan and clamp the sum to [−1, 1].
+- **Spatial** uses `pan = 0.8 × x / max(d, minDistance)` in [−0.8, 0.8]. Only this mode applies distance, cone and cutoff gains.
+- **Balance** uses `leftGain = min(1, 1 − pan)` and `rightGain = min(1, 1 + pan)`. Multiply both by distance gain × tapered cone gain × cutoff gain × Stage audibility × transition gain. Center balance is unity in both channels.
+
+Require `0 < minDistance < maxDistance ≤ 100,000 m` (defaults 1 and 100 m) and rolloff [0, 16] (default 1). Let `D = clamp(d, minDistance, maxDistance)` and `r = D / minDistance`.
+
+| Distance model | Gain |
+| --- | --- |
+| `inverse` (default) | `1 / (1 + rolloff × (r − 1))` |
+| `linear` | `clamp(1 − rolloff × (D − minDistance) / (maxDistance − minDistance), 0, 1)` |
+| `exponential` | `r ^ (−rolloff)` |
+
+Rolloff 0 preserves cone processing without distance loss. Optional finite `silenceDistance > maxDistance` adds the multiplier `1 − t²(3 − 2t)` with `t = clamp((d − maxDistance) / (silenceDistance − maxDistance), 0, 1)`. Warn for redundant cutoffs with linear rolloff ≥ 1.
+
+Label cones as **full opening angles** with `0° ≤ innerDegrees ≤ outerDegrees ≤ 360°` (both default 360°, omnidirectional) and `outerGain` in [0, 1] (default 0). Spot Lights use **half-angles** below 90°. Compare the angle from source forward to the listener against half each opening. Use unity inside, outer gain outside and linear interpolation in angle between them. Equal angles give a hard boundary. At coincidence return unity without normalizing a zero vector. Otherwise use `lerp(1, angularGain, smoothstep(0, minDistance, d))`.
+
+#### Realization and residency
+
+- Set `engine_config.channels = 2` everywhere and let miniaudio convert to device output. Keep `MA_SOUND_FLAG_NO_SPATIALIZATION`. Exclude Doppler and defer HRTF, occlusion and acoustic zones.
+- Route prepared stereo through the optional Voice RMS meter, then the allocation-free `(L + R) × 0.5` data source wrapper for spatial playback only, pitch resampling, stereo gain ramp, instance filters, purpose bus filters, ducking, player volume and master output. Share stereo preparation, streaming and leases.
+- Initialize both gains before sample zero, including numeric pan. Publish the pair atomically without audio-thread locks or allocations. Ramp linearly over 5 ms of actual mixer frames (240 frames at 48 kHz), independent of pitch. Retarget from instantaneous gains without restarting unchanged ramps. Preserve the ramp when attaching or clearing instance filters.
+- Introduce no new `compiledFeatures` flag. Pure Canvas2D audio usage must not derive `spatial-3d`, including when a reusable Composition carries inactive World acoustic settings. World Stages retain their existing `spatial-3d` requirement.
+- Include all statically enumerable choices and purpose-aware locale variants in `FeatureContractGraph`. Prepare effective mounted clips, including triggerable one-shots and intervals, through `MandatoryAssetGate`. Keep unselected alternatives out of mandatory residency. Preserve Controller allowlists. Account for decoded and streamed memory, including overlap. Exclude arbitrary runtime Asset swaps.
+- Prepare a changed Composition selection before publication. Restart a loop with a de-click crossfade, give an interval a fresh delay and let an admitted one-shot finish on its original clip. Preserve phase for unchanged logical Assets. Apply [ADR 0012](../../adr/0012-audio-dsp-looping-and-speech-reactivity.md) for locale replacement and loop marker validation.
+
+#### Transitions and budgets
+
+- Use eased visual progress p. For Dissolve and Material, weight outgoing and incoming by `cos(πp/2)` and `sin(πp/2)`. A shared continuous source keeps one cursor at transition gain 1. For Fade through color use `max(1 − 2p, 0)` and `max(2p − 1, 0)`, or `abs(1 − 2p)` on the shared source. If a frame crosses the midpoint, ramp to zero before rising. This silence applies to the transitioning dry signal. Preserve independent tracks and reverb tails.
+- Cut and Skip settle immediately with de-click protection. Camera blend and track follow one continuous mix. Preserve independent Music and Ambience command fades. Only after Room commit retain outgoing voices, leases and snapshot poses including the listener. Never rerun outgoing Controllers. Release retention at transition end. Keep it separate from `begin_replacement` and `finish_replacement(false)` so failed candidates leave live playback untouched.
+- Limit active attached voices to 32 across mounts and 64 during transition overlap. Count muted playback and count shared continuous sources once. Exclude retiring de-click tails, independent operations and causal Voice. Preserve the separate limit of 16 SFX per Controller owner. Test mandatory demand first and reject over-budget mandatory loops atomically. Disposable occupancy must never veto admission. At publication retire the minimum necessary disposable voices, oldest admission first with durable occurrence identity breaking ties. Reschedule interrupted intervals normally. Drop excess disposable firings with a deduplicated diagnostic and reschedule intervals without backlog. Never steal by distance.
+- Retrigger a one-shot in a single slot with a 5 ms crossfade. Bound retirement to one tail per slot and coalesce further triggers to the latest pending request during that window. Budget physical resources for tails separately.
+
+During Semantic Skip apply durable commands to their final state, suppress intermediate realization and attachment triggers, and discard pending timers and jitter. On settlement keep surviving unchanged continuous loops, reconstruct newly required loops, schedule fresh interval delays and settle transitions with de-click protection. Preserve independent causal audio Skip policies. Static scrub remains silent and deterministic.
+
+#### Cutover and verification
+
+- Replace Audio Pan Source with Audio Spatial Binding atomically across the glossary, authoring, compiled wire, Save File V1, fixtures, readers and tests. Rename both `panSource` fields in [Sound Desk](../../../tests/projects/feature-lab/records/scenes/sound-desk.yaml). Verify unchanged bindings retain their `sc2:` hashes in native and TypeScript unit tests.
+- Add the authored spatial listening station directly to [Feature Lab](../../../tests/projects/feature-lab/README.md), including its catalog entry and semantic Test. Demonstrate a moving fountain, directional radio, randomized drips, listener crossing, speaking character, viewport and explicit listeners, silent feed-only Stage, shared Room transitions and Canvas comparison. Keep [#653 parity](../../build/SPATIAL_QUALIFICATION.md) on its pinned baseline tree and the integrated illustrated diorama in Spec 4.
+- Offer **Audition Audio** in focused native previews with authored or workspace Camera, per-source audition and solo, one-shot trigger, interval restart and read-only distance, effective mode, pan, target gains, cone attenuation and playback state. Silence on close, loss of audition ownership, scrub or return to Edit. Keep audition isolated from gameplay and saved authoring data. Edit and CLI capture default to silence. Defer a standalone mixer, waveform editor and acoustic simulation workspace.
+- Use CMake-gated `ViewportEditOverlay` for World range rings, cones, source markers, listener orientation and Canvas pan and framing indicators. Exclude these tools from players.
+- Preserve six-axis runtime invariance. Use domain tests and deterministic `noDevice` 48 kHz stereo PCM to verify initial numeric pan (currently missed in `MiniaudioBackend::play()`), motion, smoothing at different pitches, filter rewiring, transitions, retrigger bounds, 32/64 budgets, restoration and failed replacement. Include manual listening and V2 Web/WASM smoke, streaming memory and CPU checks at the voice limits.
+
+**Delivery order.** [#991](https://github.com/Cruel/nt/issues/991) (mixer) and [#992](https://github.com/Cruel/nt/issues/992) (binding cutover) can start together. [#993](https://github.com/Cruel/nt/issues/993) adds listeners, then [#994](https://github.com/Cruel/nt/issues/994) adds Scene and Dialogue selectors. [#995](https://github.com/Cruel/nt/issues/995) covers desired loops and Lua in parallel with [#996](https://github.com/Cruel/nt/issues/996)–[#998](https://github.com/Cruel/nt/issues/998) for attached playback. [#999](https://github.com/Cruel/nt/issues/999) brings both paths together for transitions and Skip, followed by [#1001](https://github.com/Cruel/nt/issues/1001) in Feature Lab. [#1000](https://github.com/Cruel/nt/issues/1000) can start preview work after #998. [#1002](https://github.com/Cruel/nt/issues/1002) owns V2 certification across all eleven tickets.
+
+**Implementation entry points**
 - `engine/include/noveltea/audio/audio_system.hpp`, `engine/include/noveltea/audio/audio_backend.hpp`, `engine/include/noveltea/audio/audio_types.hpp`
 - `docs/adr/0012-audio-dsp-looping-and-speech-reactivity.md`
 - `engine/contracts/stage-node-attachments.json`, `engine/include/noveltea/core/spatial_stage.hpp`
-
-**Pre-Grilling Decision Frontier:**
-1. **Multi-Stage / multi-output listener arbitration:** When multiple `3D World` or `2D Canvas` Stages are mounted simultaneously, which Camera owns the `miniaudio` listener (primary viewport Stage, explicit listener override, or per-Stage spatial-to-stereo projection)?
-2. **Authoritative vs. Disposable audio source state:** Which `AudioSource` properties (playing, gain, loop, clip) persist in Save File V1 vs. remain `Disposable` (like Stage Controller SFX or transient pitch jitter)?
-3. **Interactive parallax panning in `2D Canvas`:** Should `AudioSource` sample the post-`ReactiveDriver` visual camera pose (so mouse parallax subtly shifts stereo pan in 2.5D dioramas) while keeping gameplay/Save state strictly decoupled?
-4. **Headless / `noDevice` test parity:** Confirm deterministic spatial attenuation/panning verification through Phase 5B's existing `noDevice` PCM render test seam.
 
 ---
 
