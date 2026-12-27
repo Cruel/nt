@@ -3842,7 +3842,7 @@ TEST_CASE("One grid mesh subdivides a Canvas Visual, group result or World plane
             host->grid_mesh = grid;
             CHECK(validate_stage_node(*host, space));
             CHECK(validate_stage_node(*host));
-            CHECK_FALSE(validate_stage_node(*host, other));
+            CHECK(bool(validate_stage_node(*host, other)) == (host == &visual));
         }
         for (const auto grid : {GridMesh{255, 255}, GridMesh{256, 1}, GridMesh{1, 256},
                                 GridMesh{0, 1}, GridMesh{1, 0}}) {
@@ -4066,7 +4066,7 @@ TEST_CASE("Deformation needs a grid, a stable group rectangle and values inside 
     };
     const auto unchanged = [](auto&) {};
     CHECK(code(swaying(unchanged)).empty());
-    CHECK(code(swaying(unchanged), StageSpace::World3D) == "spatial.grid_mesh_ineligible");
+    CHECK(code(swaying(unchanged), StageSpace::World3D).empty());
     auto plane = swaying(unchanged);
     plane.attachments.front() = Mesh{.primitive = MeshPrimitive::Plane};
     CHECK(code(plane, StageSpace::World3D).empty());
@@ -5002,7 +5002,13 @@ TEST_CASE("World plane Sway follows saved and animated parameters",
     camera.attachments.emplace_back(Camera{Perspective3D{}});
     auto banner = node("banner");
     banner.transform.position.z = -5;
-    banner.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane});
+    SECTION("plane") { banner.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane}); }
+    SECTION("emitting billboard")
+    {
+        banner.transform.billboard = Billboard::Full;
+        banner.attachments.emplace_back(filled({0, 0, 1, 1}));
+        banner.attachments.emplace_back(Compositing{.emission = Emission{}});
+    }
     banner.attachments.emplace_back(Deformation{.behavior = SwayDeformation{.amplitude = 2}});
     banner.grid_mesh = GridMesh{.columns = 4, .rows = 4};
     SpatialDefinitions source;
@@ -5023,6 +5029,9 @@ TEST_CASE("World plane Sway follows saved and animated parameters",
         REQUIRE(frame);
         REQUIRE(frame.value().draws.size() == 1);
         REQUIRE(frame.value().draws.front().deformation);
+        CHECK(frame.value().draws.front().grid_mesh == banner.grid_mesh);
+        CHECK(frame.value().draws.front().emission.has_value() ==
+              (banner.transform.billboard == Billboard::Full));
         return std::get<SwayDeformation>(frame.value().draws.front().deformation->behavior)
             .amplitude;
     };

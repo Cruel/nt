@@ -3673,7 +3673,8 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
 
 Json lower_spatial_authoring_project(const Json& project, const NativeMessageProjection& messages,
                                      bool include_archetype_stacks,
-                                     const ModelAttachmentLowerer& lower_model)
+                                     const ModelAttachmentLowerer& lower_model,
+                                     core::Diagnostics* warnings)
 {
     const auto lower_composition_value = [](Json& value) {
         value = lower_spatial_composition_value(std::move(value));
@@ -3806,13 +3807,24 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             node.contains("compositing") && node.at("compositing").contains("colorMatrix") &&
             !authoring::is_identity_color_matrix(node.at("compositing").at("colorMatrix"));
         const bool masked = node.contains("compositing") && node.at("compositing").contains("mask");
-        if (graded || masked) {
+        const bool emits =
+            node.contains("compositing") && node.at("compositing").contains("emission");
+        if (emits && node.at("compositing").at("emission").contains("mask")) {
+            auto& mask = node["compositing"]["emission"]["mask"];
+            mask["image"] = reference(mask.at("image"), "asset");
+        }
+        if (graded || masked || emits) {
             const bool flattened = node.contains("flatten") && node.at("flatten").as<bool>();
             const auto& owner = !flattened && node.contains("mesh") ? node.at("mesh") : node;
             const auto* field = flattened ? "flattenMaterialApplication" : "materialApplication";
             if (owner.contains(field)) {
                 const auto pipeline = authored_material_pipeline(
                     project, owner.at(field).at("material").at("id").as<std::string>());
+                if (emits && (pipeline.custom_output || pipeline.engine_3d))
+                    throw NativeCompileDiagnostic(
+                        path + "/compositing/emission", "spatial.emission_material",
+                        "Emission cannot process a custom fragment or Engine3D Material. "
+                        "On Canvas, apply emission to a flattened parent instead.");
                 if (pipeline.custom_output && graded)
                     throw NativeCompileDiagnostic(
                         path + "/compositing/colorMatrix", "spatial.color_matrix_custom_fragment",
@@ -3833,6 +3845,12 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
         // Opaque and masked Engine3D pipelines own their depth and coverage policy.
         if (node.contains("compositing") && node.at("compositing").contains("blendMode")) {
             const auto mode = string(node.at("compositing"), "blendMode");
+            if (warnings && emits && (mode == "screen" || mode == "multiply"))
+                warnings->push_back({.code = "spatial.emission_limited",
+                                     .message = "Screen and Multiply limit emission by clamping "
+                                                "source highlights before blending.",
+                                     .severity = core::ErrorSeverity::Warning,
+                                     .json_pointer = path + "/compositing/blendMode"});
             const auto rule =
                 std::ranges::find_if(stage_node_registry::blend_modes,
                                      [&](const auto& candidate) { return candidate.id == mode; });

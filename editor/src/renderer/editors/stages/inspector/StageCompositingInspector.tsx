@@ -1,12 +1,23 @@
 import { useTranslation } from 'react-i18next';
 import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
+import {
+  resolveMaterialData,
+  resolvedMaterialUsesCustomShader,
+} from '../../../../shared/project-schema/authoring-materials';
+import { ColorField } from '@/components/ui/color-field';
+import { Switch } from '@/components/ui/switch';
+import { ScrubNumberField } from './ScrubNumberField';
+import { StageImageSelect } from './StageImageSelect';
 import { Button } from '@/components/ui/button';
 import {
   attachmentTargetMissing,
   blendModeAllowed,
   childClipAllowed,
   defaultStageBlendMode,
+  emissionAllowed,
+  emissionRules,
+  visualMaskRules,
   stageBlendModes,
   type StageBlendMode,
 } from '../../../../shared/project-schema/stage-node-attachments';
@@ -87,6 +98,13 @@ export function StageCompositingInspector({
               const { colorMatrix: _old, ...rest } = compositing;
               return onCommit(colorMatrix ? { ...rest, colorMatrix } : rest);
             }}
+          />
+          <EmissionFields
+            node={node}
+            project={project}
+            compositing={compositing}
+            disabled={outputDisabled}
+            onCommit={onCommit}
           />
           {node.flatten || compositing.blurRadius ? (
             <div className="space-y-1">
@@ -172,6 +190,128 @@ export function StageCompositingInspector({
           ) : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function EmissionFields({
+  node,
+  project,
+  compositing,
+  disabled,
+  onCommit,
+}: Omit<StageCompositingInspectorProps, 'space'>) {
+  const { t } = useTranslation('workspace');
+  const { emission, ...rest } = compositing;
+  const material = (node.flatten ? node.flattenMaterialApplication : node.materialApplication)
+    ?.material.$ref.id;
+  const resolved = project && material ? resolveMaterialData(project, material).data : null;
+  const allowed =
+    emissionAllowed(node) &&
+    (!resolved || (resolved.role === 'engine-2d' && !resolvedMaterialUsesCustomShader(resolved)));
+  const { mask, ...withoutMask } = emission ?? {};
+  const commit = (next: NonNullable<CompositingData['emission']>) =>
+    onCommit({ ...rest, emission: next });
+  const { tint: _tint, ...withoutTint } = emission ?? {};
+  const { strength: _strength, ...withoutStrength } = emission ?? {};
+  const label = t('stageInspector.compositing.emission.strength');
+  return (
+    <div className="space-y-1" data-workbench-anchor="compositing.emission">
+      <label className="flex items-center justify-between text-[11px] text-muted-foreground">
+        {t('stageInspector.compositing.emission.title')}
+        <Switch
+          checked={!!emission}
+          disabled={disabled || (!allowed && !emission)}
+          onCheckedChange={(enabled) => void onCommit(enabled ? { ...rest, emission: {} } : rest)}
+        />
+      </label>
+      {!allowed && (
+        <p className="text-[11px] text-muted-foreground">
+          {t('stageInspector.compositing.emission.requiresEngine')}
+        </p>
+      )}
+      {emission && (
+        <>
+          <p className="text-[11px] text-muted-foreground">
+            {t('stageInspector.compositing.emission.hint')}
+          </p>
+          {(compositing.blendMode === 'screen' || compositing.blendMode === 'multiply') && (
+            <p className="text-[11px] text-amber-500">
+              {t('stageInspector.compositing.emission.limited')}
+            </p>
+          )}
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+            {t('stageInspector.compositing.emission.tint')}
+            <ColorField
+              compact
+              clearable={false}
+              ariaLabel={t('stageInspector.compositing.emission.tint')}
+              value={emission.tint ?? emissionRules.defaultTint}
+              disabled={disabled}
+              onValueChange={(value) => {
+                const tint = value?.slice(0, 7).toLowerCase();
+                void commit(
+                  !tint || tint === emissionRules.defaultTint
+                    ? withoutTint
+                    : { ...withoutTint, tint },
+                );
+              }}
+            />
+          </div>
+          <ScrubNumberField
+            label={label}
+            ariaLabel={label}
+            value={emission.strength ?? emissionRules.defaultStrength}
+            min={0}
+            max={emissionRules.maximumStrength}
+            step={0.1}
+            disabled={disabled}
+            onCommit={(strength) =>
+              commit(
+                strength === emissionRules.defaultStrength
+                  ? withoutStrength
+                  : { ...withoutStrength, strength },
+              )
+            }
+          />
+          <StageImageSelect
+            label={t('stageInspector.compositing.emission.image')}
+            emptyLabel={t('stageInspector.compositing.mask.none')}
+            project={project}
+            value={mask?.image}
+            disabled={disabled}
+            onChange={(image) =>
+              void commit(image ? { ...emission, mask: { ...mask, image } } : withoutMask)
+            }
+          />
+          {mask && (
+            <label className="flex items-center justify-between text-[11px] text-muted-foreground">
+              {t('stageInspector.compositing.emission.channel')}
+              <select
+                className="h-6 rounded border border-input bg-background px-1.5 text-xs"
+                disabled={disabled}
+                value={mask.channel ?? emissionRules.defaultChannel}
+                onChange={(event) => {
+                  const channel = event.target.value as NonNullable<typeof mask.channel>;
+                  void commit({
+                    ...emission,
+                    mask:
+                      channel === emissionRules.defaultChannel
+                        ? { image: mask.image }
+                        : { ...mask, channel },
+                  });
+                }}
+              >
+                {visualMaskRules.channels.map((channel) => (
+                  <option key={channel} value={channel}>
+                    {t(`stageInspector.compositing.mask.options.${channel}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </>
+      )}
     </div>
   );
 }

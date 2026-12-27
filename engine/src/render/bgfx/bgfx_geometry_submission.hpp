@@ -29,6 +29,13 @@ struct EffectRejection {
     const char* code;
     const char* message;
 };
+inline constexpr EffectRejection emission_custom_fragment{
+    "stage.emission_material",
+    "Emission requires an engine fragment and a Mesh without a Material"};
+inline constexpr EffectRejection emission_mask_missing{"stage.emission_mask_missing",
+                                                       "Emission Mask image is not resident"};
+inline constexpr EffectRejection effect_sampler_limit{
+    "stage.effect_sampler_limit", "Quad effects require a device with 14 texture samplers"};
 inline constexpr EffectRejection visual_mask_custom_fragment{
     "stage.visual_mask_custom_fragment",
     "Visual Mask cannot process a custom fragment shader. Flatten the node and mask the group."};
@@ -111,7 +118,8 @@ public:
     bool submit_world_mesh(std::uint16_t view, const WorldMeshCommand&, const WorldMeshBatch&,
                            bool outline, MaterialOutputPipeline output);
     // Automatic grading runs only inside an engine fragment.
-    [[nodiscard]] static bool supports_visual_mask() noexcept;
+    [[nodiscard]] static const EffectRejection*
+    reject_quad_effects(const QuadCommand& command) noexcept;
     [[nodiscard]] static bool supports_deformation_weights(const bgfx::Caps& caps) noexcept;
     // Null when the command's deformation, if any, can be drawn.
     [[nodiscard]] const EffectRejection* reject_deformation(const QuadCommand&) const;
@@ -222,6 +230,8 @@ private:
                                                  ShaderProgramResolution resolution) const;
     [[nodiscard]] std::uint16_t effect_quad_program(const QuadCommand&,
                                                     std::uint16_t ordinary) const;
+    void set_emission(const std::optional<EmissionDraw>& emission, Rect uv,
+                      PreparedMaterialBindings* prepared = nullptr) const;
     void set_color_grade(const std::optional<core::ColorMatrix>&, bool keep_alpha,
                          bool premultiplied_source) const;
     void set_output_pipeline(
@@ -278,6 +288,8 @@ private:
     uint16_t m_premultiplied_quad_program = UINT16_MAX;
     uint16_t m_graded_quad_program = UINT16_MAX;
     uint16_t m_graded_world_mesh_program = UINT16_MAX;
+    uint16_t m_emission_uniform = UINT16_MAX;
+    uint16_t m_emission_sampler = UINT16_MAX;
     uint16_t m_color_grade_uniform = UINT16_MAX;
     uint16_t m_masked_quad_program = UINT16_MAX;
     uint16_t m_stage_blur_program = UINT16_MAX;

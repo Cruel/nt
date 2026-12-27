@@ -586,8 +586,6 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
         bind_layout_surface(command, draw, sprite, panels, materials, clock, motion, readback);
         if (const auto* mesh = std::get_if<core::Mesh>(&draw.attachment)) {
             command.primitive_mesh = !draw.layout_surface;
-            if (draw.grid_mesh)
-                command.grid = GridSize{draw.grid_mesh->columns, draw.grid_mesh->rows};
             command.shadows = draw.shadows;
             if (mesh->material && !draw.layout_surface) {
                 auto& binding = command.material_binding.emplace();
@@ -626,10 +624,14 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                            : mesh ? mesh->surface
                                   : std::nullopt,
                            output);
+        if (draw.grid_mesh)
+            command.grid = GridSize{draw.grid_mesh->columns, draw.grid_mesh->rows};
         if (draw.deformation && command.grid)
             if (const auto* plane = std::get_if<Rect>(&shape))
                 command.deformation = deformation_draw(output, draw.node, *draw.deformation,
                                                        {plane->width, plane->height}, true, motion);
+        if (draw.emission)
+            command.emission = emission_draw(output, draw.node, *draw.emission);
         if (draw.visual_mask)
             mask_world_draw(command, output, draw.node, *draw.visual_mask, shape);
         commands.push_back(std::move(command));

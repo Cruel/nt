@@ -28,7 +28,9 @@ if (!(compositing.maximumLocalEdge > 0) || !compositing.childClip?.spaces.length
   throw new Error('Invalid compositing clip contract');
 if (compositing.blur?.requires !== 'flatten' || !(compositing.blur.maximumRadius > 0))
   throw new Error('Invalid blur contract');
-const { visualMask } = compositing;
+const { visualMask, emission } = compositing;
+if (!visualMask.channels.includes(emission.defaultChannel))
+  throw new Error('Invalid emission channel');
 for (const [values, fallback] of [
   ['channels', 'defaultChannel'],
   ['coordinates', 'defaultCoordinates'],
@@ -183,6 +185,10 @@ inline constexpr bool world_allows_child_clip = ${compositing.childClip.spaces.i
 ${maskEnum('VisualMaskChannel', 'visual_mask_channel', visualMask.channels, visualMask.defaultChannel)}
 ${maskEnum('VisualMaskCoordinates', 'visual_mask_coordinates', visualMask.coordinates, visualMask.defaultCoordinates)}
 ${maskEnum('VisualMaskCoverage', 'visual_mask_coverage', visualMask.coverage, visualMask.defaultCoverage)}
+inline constexpr auto default_emission_channel = VisualMaskChannel::${emission.defaultChannel};
+inline constexpr float maximum_emission_strength = ${emission.maximumStrength}.0f;
+inline constexpr float default_emission_strength = ${emission.defaultStrength}.0f;
+inline constexpr bool emission_requires_unmaterialed_mesh = ${emission.requiresUnmaterialedMesh};
 inline constexpr bool visual_mask_requires_transparent_mesh = ${Boolean(visualMask.requiresTransparentMesh)};
 ${maskEnum('DeformationBehavior', 'deformation_behavior', deformation.behaviors, deformation.behaviors[0])}
 ${maskEnum('InfluenceChannel', 'influence_channel', deformation.influence.channels, deformation.influence.defaultChannel)}

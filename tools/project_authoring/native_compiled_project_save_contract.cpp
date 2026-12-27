@@ -355,6 +355,25 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                     compositing.erase("colorMatrix");
                 if (compositing.contains("blurRadius") && compositing.at("blurRadius") == Json(0))
                     compositing.erase("blurRadius");
+                if (compositing.contains("emission")) {
+                    auto& emission = compositing.at("emission");
+                    if (emission.contains("strength") &&
+                        emission.at("strength") ==
+                            Json(stage_node_registry::default_emission_strength))
+                        emission.erase("strength");
+                    if (emission.contains("tint") &&
+                        core::parse_light_color(emission.at("tint").as<std::string>()) ==
+                            Color{1, 1, 1, 1})
+                        emission.erase("tint");
+                    if (emission.contains("mask")) {
+                        auto& mask = emission.at("mask");
+                        if (mask.contains("channel") &&
+                            mask.at("channel") ==
+                                stage_node_registry::visual_mask_channel[static_cast<std::size_t>(
+                                    stage_node_registry::default_emission_channel)])
+                            mask.erase("channel");
+                    }
+                }
                 if (compositing.contains("mask")) {
                     auto& mask = compositing.at("mask");
                     const auto omit = [&](const char* name, const auto& neutral) {

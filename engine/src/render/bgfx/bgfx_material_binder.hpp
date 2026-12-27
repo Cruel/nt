@@ -110,6 +110,10 @@ pack_shader_standard_input(ShaderInputSemantic semantic, const ShaderStandardInp
 [[nodiscard]] std::array<float, 24> pack_color_grade(const std::optional<core::ColorMatrix>& matrix,
                                                      bool keep_alpha, float opacity,
                                                      bool premultiplied_source) noexcept;
+[[nodiscard]] std::array<float, 12> pack_emission(const std::optional<EmissionDraw>& emission,
+                                                  Rect uv) noexcept;
+inline constexpr std::uint8_t emission_mask_stage = 12;
+inline constexpr std::uint8_t effect_video_alpha_stage = 13;
 inline constexpr std::uint8_t canvas_visual_mask_stage = 14;
 inline constexpr std::uint8_t canvas_deform_weights_stage = 15;
 inline constexpr std::uint8_t world_visual_mask_stage = 11;

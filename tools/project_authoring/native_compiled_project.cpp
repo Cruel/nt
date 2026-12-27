@@ -702,7 +702,7 @@ Json compile_native_compiled_project(const Json& project, const Json* source_rev
     wire["schemaVersion"] = 1;
     check();
     wire.merge_or_update(static_cast<const Json&>(
-        lower_spatial_authoring_project(project, messages, true, lower_model)));
+        lower_spatial_authoring_project(project, messages, true, lower_model, warnings)));
     check();
     if (shader_compiler_result && json_access::value_or(*shader_compiler_result, "ok", false) &&
         json_access::value_or(*shader_compiler_result, "success", false)) {

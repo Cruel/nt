@@ -11,7 +11,7 @@ uniform vec4 u_emissiveFactor;
 
 void main()
 {
-    vec2 uv = noveltea_3d_uv(v_texcoord0);
+    vec2 uv = u_alphaParams.z > 0.5 ? v_texcoord0 : noveltea_3d_uv(v_texcoord0);
     vec4 base = texture2D(s_baseColor, uv) * v_color0 * u_baseColorFactor;
     if (u_alphaParams.z > 0.5)
     {
@@ -20,8 +20,17 @@ void main()
         if (noveltea_output_is_linear_hdr(u_outputPipeline))
             rgb = noveltea_srgb_to_linear(texture2D(s_baseColor, uv).rgb) *
                 noveltea_srgb_to_linear(v_color0.rgb) * u_baseColorFactor.rgb;
-        gl_FragColor = noveltea_3d_graded(rgb, base.a) *
-        noveltea_visual_mask(v_texcoord0, v_worldPos);
+        // The artwork branch reuses the Material UV uniforms for its mask.
+        vec3 emission = vec3_splat(0.0);
+        if (noveltea_output_is_linear_hdr(u_outputPipeline) && u_emissiveFactor.a > 0.0)
+        {
+            highp vec2 artwork = uv * u_uvTransform.xy + u_uvTransform.zw;
+            float mask = dot(texture2D(s_emissive, artwork), u_uvRotation);
+            emission = noveltea_srgb_to_linear(u_emissiveFactor.rgb) * (u_emissiveFactor.a * mask);
+        }
+        vec4 result = noveltea_color_grade(vec4(rgb, base.a), emission);
+        gl_FragColor = noveltea_limit_blend_source(result, u_outputPipeline) *
+            u_colorGrade[5].z * noveltea_visual_mask(v_texcoord0, v_worldPos);
         return;
     }
     vec3 emissive = texture2D(s_emissive, uv).rgb * u_emissiveFactor.rgb * u_emissiveFactor.a;

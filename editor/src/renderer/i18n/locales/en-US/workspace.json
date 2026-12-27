@@ -617,6 +617,16 @@
       "material": "Material"
     },
     "compositing": {
+      "emission": {
+        "title": "Emission",
+        "strength": "Emission Strength",
+        "tint": "Emission Tint",
+        "image": "Emission Mask",
+        "channel": "Emission Channel",
+        "hint": "Adds light on HDR outputs. Without a mask, all artwork emits.",
+        "limited": "Screen and Multiply limit emission by clamping highlights.",
+        "requiresEngine": "Use a Mesh without a Material or apply emission to a flattened parent with an engine fragment shader."
+      },
       "blendMode": "Blend Mode",
       "requiresTransparentMesh": "Add, Screen and Multiply need a transparent Mesh.",
       "modes": {

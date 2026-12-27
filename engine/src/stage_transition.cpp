@@ -626,6 +626,8 @@ std::vector<Draw> rebuild_canvas_items(const RealizedStageFrame& frame,
         auto command = stage_detail::canvas_sprite(draw, sprite, geometry, frame.viewport, clock,
                                                    ignored, false, &samples, readback);
         stage_detail::bind_stage_surface(command, draw.visual.surface, output);
+        if (draw.emission)
+            command.emission = stage_detail::emission_draw(output, draw.node, *draw.emission);
         if (draw.visual_mask)
             stage_detail::mask_canvas_draw(
                 command, output, draw.node, *draw.visual_mask, draw.visual.bounds,

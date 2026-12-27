@@ -166,7 +166,7 @@ Without `flattenBounds`, the group draws in Stage output coordinates, so its ima
 ## Compositing
 
 `compositing` changes how a finished drawable reaches the screen, never its Material. The color matrix
-applies first, then blur, the mask, opacity, and the Blend Mode.
+applies first, followed by emission, blur, the Visual Mask, opacity and the Blend Mode.
 
 ### Blend Mode
 
@@ -180,7 +180,7 @@ or `multiply`.
   `alphaMode: blend`. Otherwise validation reports a Blend Mode error. World Visuals with an Engine3D
   Material follow the same Material rule.
 - `multiply` keeps the coverage underneath, so it leaves empty pixels empty.
-- Colors combine as drawn (display-referred SDR, premultiplied), with no gamma conversion.
+- Colors combine premultiplied in the output’s drawing space, display-referred for SDR and linear for HDR.
 - An absent, empty or `normal` value does not change the Save Contract.
 
 ### Child clip
@@ -202,8 +202,8 @@ Node's descendants. Canvas only.
 `colorMatrix` holds 20 numbers: rows R, G, B, A over `(r, g, b, a, 1)`. The Inspector's brightness,
 contrast, saturation, hue and tint controls only calculate this matrix; it is all that is stored.
 
-- It works on straight display-referred SDR color and clamps every channel to 0–1. Fully transparent
-  pixels stay empty.
+- The matrix works on straight RGBA. SDR clamps each channel to 0–1. HDR keeps linear highlights,
+  floors negative RGB at zero and clamps alpha to 0–1. Transparent input stays empty.
 - Targets are the Blend Mode targets. A flattened group is graded once, after its children.
 - Drawable opacity, including the alpha of a flat color, applies after the matrix. Opaque and masked
   World draws keep their alpha.
@@ -212,6 +212,23 @@ contrast, saturation, hue and tint controls only calculate this matrix; it is al
   (`spatial.color_matrix_custom_fragment`). On Canvas a custom vertex or varying stage counts too. Grade
   a flattened parent instead.
 - The identity matrix does nothing and does not change the Save Contract.
+
+### Emission
+
+`compositing.emission` adds light on HDR outputs. For example,
+`emission: {tint: "#ffcc80", strength: 3, mask: {image: sign, channel: g}}` lights the green
+channel’s region. The optional mask reads an Image Asset numerically in artwork UVs, following
+deformation. Without a mask every pixel receives weight 1.
+
+- Use a Canvas or World Visual, a World Mesh without a Material, or a flattened Canvas group.
+  A group emits once on its sharp result, including Stage Text. For a custom fragment, including
+  one on the group itself, put emission on a parent with engine-controlled shading.
+- For post-matrix straight linear RGB `C`, the result is `C + C × mask × linearTint × strength`.
+  Alpha stays unchanged. Black stays black. Screen and Multiply limit source highlights.
+  SDR and HDR fallback skip this contribution. Engine3D Materials keep their own emission.
+- An empty block selects white opaque sRGB tint, strength 1 and full coverage. Strength ranges
+  from 0 to 64. Mask channels are `r` (default), `g`, `b` and `a`. The Save Contract distinguishes
+  absence, defaults and explicit zero. Zero still reserves group shading and the declared image.
 
 ### Visual Mask
 
@@ -267,8 +284,8 @@ Eligibility, the mode list, the mask options and the blur limit come from
 
 `deformation` bends what a Node draws, and leaves its Material alone. It moves the vertices of the
 Node's [grid mesh](#grid-mesh), so a `gridMesh` is required (`spatial.deformation_requires_grid`). The
-target is the grid's target: a Canvas Visual, the finished image of a flattened group, or a World
-`plane` Mesh. Boxes, World Visuals, Models and Layout Surfaces cannot deform.
+target is a Canvas or World Visual, the finished image of a flattened group, or a World
+`plane` Mesh. Boxes, Models and Layout Surfaces cannot deform.
 
 One Node has one behavior. `sway` swings the drawable along one direction and grows away from an
 anchor. The others are [Weighted transform](#weighted-transform),
@@ -470,7 +487,7 @@ never in the middle of a tween.
 
 The single `gridMesh` field subdivides what a Node draws, without changing how it looks:
 
-- **Canvas Visual:** the artwork itself. No isolation or extra surface.
+- **Canvas or World Visual:** the artwork itself, including billboards. No isolation or extra surface.
 - **Canvas Node with `flatten`:** the group's result, even when the Node also has a Visual.
 - **World plane:** a `plane` Mesh, with or without a Material or Layout panel.
 

@@ -1474,6 +1474,9 @@ private:
                                       target_path + "/exit");
                         }
                     } else if (const auto* compositing = std::get_if<Compositing>(&attachment)) {
+                        if (compositing->emission && compositing->emission->mask)
+                            image(compositing->emission->mask->image,
+                                  location + "/compositing/emission/mask/image");
                         if (compositing->mask && compositing->mask->image())
                             image(*compositing->mask->image(),
                                   location + "/compositing/mask/image");

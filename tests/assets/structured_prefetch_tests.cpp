@@ -2745,7 +2745,8 @@ TEST_CASE("mandatory readiness includes Stage-only Visual and Input Region depen
         }));
 }
 
-TEST_CASE("Deformation influence images participate in readiness, prefetch and residency",
+TEST_CASE("Deformation and zero-strength emission images participate in readiness, prefetch and "
+          "residency",
           "[assets][structured-prefetch][spatial][deformation]")
 {
     auto document = read_comprehensive_project();
@@ -2771,6 +2772,16 @@ TEST_CASE("Deformation influence images participate in readiness, prefetch and r
                         "influence":{"image":{"kind":"asset","id":"weights"},"channel":"g"}}}]}
     ])")
                              .value();
+    SECTION("Emission reserves its own mask at zero")
+    {
+        auto& node = document["stages"][0]["nodes"][1];
+        node.erase("deformation");
+        node["compositing"] =
+            noveltea::core::json_access::parse(
+                R"({"emission":{"strength":0,"mask":{"image":{"kind":"asset","id":"weights"}}}})")
+                .value();
+    }
+    SECTION("Deformation uses the same residency path") {}
     auto package = package_from_document(std::move(document), "deformation-influence.json");
     const auto index = assets::StructuredAssetDependencyIndex::build(package, "glsl-330", {42});
     const assets::MandatoryAssetDependencyCollector collector(index);

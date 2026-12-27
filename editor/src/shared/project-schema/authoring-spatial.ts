@@ -15,6 +15,8 @@ import {
   stageParameterAccepts,
   stageParameters,
   stageParameterPaths,
+  emissionAllowed,
+  emissionRules,
   visualMaskRules,
   visualMaskViolation,
 } from './stage-node-attachments';
@@ -394,6 +396,23 @@ export const compositingSchemaFor = <T extends z.ZodType>(asset: T) =>
       blendMode: z.enum(stageBlendModes).optional(),
       clip: rect.optional(),
       colorMatrix: z.array(finite).length(20).optional(),
+      emission: z
+        .object({
+          tint: z
+            .string()
+            .regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}(?:[fF]{2})?)$/u)
+            .optional(),
+          strength: finite.min(0).max(emissionRules.maximumStrength).optional(),
+          mask: z
+            .object({
+              image: asset,
+              channel: z.enum(visualMaskRules.channels).optional(),
+            })
+            .strict()
+            .optional(),
+        })
+        .strict()
+        .optional(),
       blurRadius: finite.min(0).max(maximumBlurRadius).optional(),
       mask: z
         .object({
@@ -1198,6 +1217,7 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
     schema.superRefine((raw, ctx) => {
       type Node = {
         controller?: { activityContract?: unknown };
+        compositing?: { emission?: unknown };
         light?: unknown;
         visual?: unknown;
         visualOutput?: unknown;
@@ -1268,6 +1288,12 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
               code: 'custom',
               path: [...nodePath, 'compositing', 'blendMode'],
               message: 'Blend Mode on a Mesh requires a transparent Mesh.',
+            });
+          if (node.compositing?.emission && !emissionAllowed(node))
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, 'compositing', 'emission'],
+              message: 'Emission requires a Mesh without a Material.',
             });
           const maskViolation = visualMaskViolation(node);
           if (maskViolation)

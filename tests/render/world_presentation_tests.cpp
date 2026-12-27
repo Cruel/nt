@@ -8034,6 +8034,7 @@ TEST_CASE("Viewport inspection transforms, wireframes, conservative bounds, and 
     hair_cmd.blend_mode = stage_node_registry::BlendMode::multiply;
     hair_cmd.clip = Rect{110, 60, 80, 60};
     hair_cmd.grid = noveltea::GridSize{4, 2};
+    hair_cmd.emission.emplace();
     hair_cmd.visual_mask = noveltea::VisualMaskDraw{.texture = noveltea::Texture{9}};
     hair_cmd.deformation = noveltea::DeformationDraw{
         .weighted = true,
@@ -8068,6 +8069,7 @@ TEST_CASE("Viewport inspection transforms, wireframes, conservative bounds, and 
         .blur_range = {.minimum = 0.0f, .maximum = 6.0f},
     };
     group.composite.surface_source = group_lease->surface;
+    group.composite.emission.reset();
     output.groups.push_back(group);
     output.sprite_groups.emplace(hair_node->occurrence, group.node);
     output.geometry.groups[group.node].bounds = hair_cmd.rect;
@@ -8144,6 +8146,8 @@ TEST_CASE("Viewport inspection transforms, wireframes, conservative bounds, and 
         REQUIRE(copy[0].batch.commands().size() == 3);
         CHECK_FALSE(copy[0].batch.commands()[0].visual_mask.has_value());
         CHECK(copy[0].batch.commands()[1].visual_mask.has_value());
+        CHECK_FALSE(copy[0].batch.commands()[0].emission);
+        CHECK_FALSE(copy[0].batch.commands()[1].emission);
         CHECK(copy[0].batch.commands()[1].color.r == Approx(1.0f));
         CHECK(copy[0].groups[0].blur_radius == Approx(0.0f));
     }
@@ -8156,6 +8160,7 @@ TEST_CASE("Viewport inspection transforms, wireframes, conservative bounds, and 
         weights_req.weight_channel = StageViewportWeightChannel::G;
         apply_focused_stage_inspection(copy, *snapshot_ptr, weights_req, false);
         CHECK(copy[0].batch.commands()[0].texture.handle == 11);
+        CHECK_FALSE(copy[0].batch.commands()[0].emission);
         REQUIRE(copy[0].batch.commands()[0].color_matrix.has_value());
         CHECK((*copy[0].batch.commands()[0].color_matrix)[1] == Approx(1.0f));
     }
@@ -8174,12 +8179,16 @@ TEST_CASE("Viewport inspection transforms, wireframes, conservative bounds, and 
     // 6. Compositing bypass resets blend, mask, matrix, and group blur locally.
     {
         auto copy = frame.outputs;
+        copy[0].groups[0].composite.emission.emplace();
         auto bypass_req = req;
         bypass_req.mode = StageViewportInspectionMode::CompositingBypass;
         apply_focused_stage_inspection(copy, *snapshot_ptr, bypass_req, false);
         CHECK(copy[0].batch.commands()[0].blend_mode == stage_node_registry::default_blend_mode);
         CHECK_FALSE(copy[0].batch.commands()[0].visual_mask.has_value());
         CHECK_FALSE(copy[0].batch.commands()[0].color_matrix.has_value());
+        CHECK_FALSE(copy[0].batch.commands()[0].emission);
+        CHECK_FALSE(copy[0].groups[0].composite.emission);
+        CHECK(frame.outputs[0].batch.commands()[0].emission);
         CHECK(copy[0].groups[0].blur_radius == Approx(0.0f));
     }
 

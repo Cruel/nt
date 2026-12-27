@@ -1,6 +1,7 @@
 #pragma once
 
 #include <jsoncons/json.hpp>
+#include <noveltea/core/diagnostic.hpp>
 #include <noveltea/core/model_binding.hpp>
 #include "model_preparation.hpp"
 #include <filesystem>
@@ -58,7 +59,8 @@ lower_focused_character_definition(const jsoncons::json& admitted_project,
 [[nodiscard]] jsoncons::json lower_subject_selector(const jsoncons::json& selector);
 [[nodiscard]] jsoncons::json lower_spatial_authoring_project(
     const jsoncons::json& project, const NativeMessageProjection& messages,
-    bool include_archetype_stacks = true, const ModelAttachmentLowerer& lower_model = {});
+    bool include_archetype_stacks = true, const ModelAttachmentLowerer& lower_model = {},
+    core::Diagnostics* warnings = nullptr);
 [[nodiscard]] jsoncons::json lower_typography(const jsoncons::json& typography);
 [[nodiscard]] jsoncons::json lower_spatial_composition_value(jsoncons::json value);
 // Layout resource contracts without gameplay/message rewriting, for focused

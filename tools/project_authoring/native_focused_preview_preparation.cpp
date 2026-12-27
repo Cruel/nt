@@ -1755,7 +1755,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
             }
             return lowered;
         };
-        auto spatial = lower_spatial_authoring_project(project, messages, false, model_lowerer);
+        auto spatial = lower_spatial_authoring_project(project, messages, false, model_lowerer,
+                                                       &result.diagnostics);
         // Focused documents carry no gameplay state, so output bindings show authored defaults.
         if (spatial.contains("stages"))
             for (auto& stage : spatial["stages"].array_range()) {

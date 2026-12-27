@@ -232,6 +232,42 @@ describe('Stage Node attachment registry', () => {
     expect(parse({ compositing: { clip, blurRadius: 1 } })).toBe(false);
   });
 
+  it('admits emission on artwork and flattened groups with opaque tint and numeric masks', () => {
+    const parse = (node: object, emission: object, space = 'canvas-2d') =>
+      stageDataSchema.safeParse({
+        kind: 'stage',
+        space,
+        nodes: [{ id: 'node', ...node, compositing: { emission } }],
+      }).success;
+    const image = { $ref: { collection: 'assets', id: 'mask' } };
+    const visual = { visualColor: '#fff' };
+    expect(parse(visual, {})).toBe(true);
+    expect(parse({ flatten: true }, { strength: 0, mask: { image } })).toBe(true);
+    expect(parse({ mesh: { primitive: 'box' } }, { strength: 64 }, 'world-3d')).toBe(true);
+    expect(
+      parse(
+        {
+          mesh: {
+            primitive: 'box',
+            materialApplication: { material: { $ref: { collection: 'materials', id: 'lit' } } },
+          },
+        },
+        {},
+        'world-3d',
+      ),
+    ).toBe(false);
+    for (const channel of ['r', 'g', 'b', 'a'])
+      expect(parse(visual, { tint: '#ffa040', mask: { image, channel } }, 'world-3d')).toBe(true);
+    for (const invalid of [
+      { strength: -1 },
+      { strength: 65 },
+      { tint: '#ff000080' },
+      { mask: {} },
+      { mask: { image, channel: 'rgb' } },
+    ])
+      expect(parse(visual, invalid)).toBe(false);
+  });
+
   it('admits Visual Masks on transparent drawables and bounded local-space groups', () => {
     const parse = (node: object, space = 'canvas-2d') =>
       stageDataSchema.safeParse({ kind: 'stage', space, nodes: [{ id: 'node', ...node }] }).success;
@@ -348,7 +384,7 @@ describe('Stage Node attachment registry', () => {
     const visual = { visualColor: '#ffffff', gridMesh };
     const deformation = { kind: 'sway', amplitude: 4 };
     expect(parse({ ...visual, deformation })).toBe(true);
-    expect(parse({ ...visual, deformation }, 'world-3d')).toBe(false);
+    expect(parse({ ...visual, deformation }, 'world-3d')).toBe(true);
     expect(parse({ visualColor: '#ffffff', deformation })).toBe(false);
     expect(parse({ flatten: true, gridMesh, deformation })).toBe(false);
     expect(parse({ flatten: true, flattenBounds, gridMesh, deformation })).toBe(true);
@@ -437,7 +473,7 @@ describe('Stage Node attachment registry', () => {
     for (const value of refused) expect(parse({ ...visual, deformation: value })).toBe(false);
   });
 
-  it('admits deformation on gridded World planes only', () => {
+  it('admits deformation on gridded World planes and Visuals', () => {
     const parse = (node: object) =>
       stageDataSchema.safeParse({
         kind: 'stage',
@@ -449,6 +485,9 @@ describe('Stage Node attachment registry', () => {
     const plane = { mesh: { primitive: 'plane', size: [1, 1, 1] } };
     const box = { mesh: { primitive: 'box', size: [1, 1, 1] } };
     expect(parse({ ...plane, gridMesh, deformation })).toBe(true);
+    expect(
+      parse({ visualColor: '#fff', gridMesh, deformation, compositing: { emission: {} } }),
+    ).toBe(true);
     expect(parse({ ...plane, deformation })).toBe(false);
     expect(parse({ ...box, gridMesh, deformation })).toBe(false);
     const layoutSurface = { layout: { $ref: { collection: 'layouts', id: 'panel' } } };
@@ -565,7 +604,7 @@ describe('Stage Node attachment registry', () => {
     expect(gridMeshEligible('canvas-2d', { flatten: true })).toBe(true);
     expect(gridMeshEligible('world-3d', plane)).toBe(true);
     expect(gridMeshEligible('world-3d', { ...plane, layoutSurface: {} })).toBe(true);
-    expect(gridMeshEligible('world-3d', { visual: {} })).toBe(false);
+    expect(gridMeshEligible('world-3d', { visual: {} })).toBe(true);
     expect(gridMeshEligible('world-3d', { mesh: { primitive: 'box' } })).toBe(false);
     for (const node of [{}, { flatten: false }, { text: {} }, { canvasLayout: {} }])
       expect(gridMeshEligible('canvas-2d', node)).toBe(false);

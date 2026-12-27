@@ -979,9 +979,11 @@
       "onValueChange": 1
     },
     "stages/inspector/StageCompositingInspector.tsx": {
-      "onChange": 1,
+      "onChange": 3,
+      "onCheckedChange": 1,
       "onClick": 1,
-      "onCommit": 4
+      "onCommit": 6,
+      "onValueChange": 1
     },
     "stages/inspector/StageGridMeshField.tsx": {
       "onClick": 2,

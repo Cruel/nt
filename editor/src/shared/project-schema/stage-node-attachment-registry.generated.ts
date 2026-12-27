@@ -22,6 +22,10 @@ export const stageNodeGridMeshRules = {
       space: 'canvas-2d',
     },
     {
+      attachment: 'visual',
+      space: 'world-3d',
+    },
+    {
       attachment: 'mesh',
       space: 'world-3d',
       meshPrimitive: 'plane',
@@ -1123,6 +1127,13 @@ export const stageNodeAttachmentRegistry = [
     blur: {
       requires: 'flatten',
       maximumRadius: 64,
+    },
+    emission: {
+      defaultTint: '#ffffff',
+      defaultStrength: 1,
+      maximumStrength: 64,
+      defaultChannel: 'r',
+      requiresUnmaterialedMesh: true,
     },
     visualMask: {
       channels: ['r', 'g', 'b', 'a'],

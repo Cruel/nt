@@ -763,6 +763,16 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
       fireEvent.blur(field);
     };
 
+    const toggle = screen.getByRole('switch', { name: 'Emission' });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(node()?.compositing).toEqual({ clip, emission: {} }));
+    edit('Emission Strength', '0');
+    await waitFor(() => expect(node()?.compositing?.emission).toEqual({ strength: 0 }));
+    edit('Emission Strength', '1');
+    await waitFor(() => expect(node()?.compositing?.emission).toEqual({}));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(node()?.compositing).toEqual({ clip }));
+
     edit('Brightness', '0.5');
     const half = [0.5, 0, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0, 1, 0];
     await waitFor(() => expect(node()?.compositing).toEqual({ clip, colorMatrix: half }));

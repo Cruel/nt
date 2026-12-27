@@ -2659,6 +2659,18 @@ nativeIt('round-trips group bounds, child clips and Color Matrices in the Save C
   const clipped = contract({ compositing: { clip: rect } });
   expect(contract({})).toBe(baseline);
   expect(contract({ compositing: {} })).toBe(baseline);
+  const emitted = contract({ compositing: { emission: {} } });
+  expect(emitted).toBe('sc2:b41962c051a0250234fe3890954b1a86');
+  expect(contract({ compositing: { emission: { strength: 1, tint: '#ffffff' } } })).toBe(emitted);
+  expect(contract({ compositing: { emission: { strength: 0 } } })).toBe(
+    'sc2:521608b35ee63e8967265e836eb4cbd5',
+  );
+  const image = { kind: 'asset', id: 'mask' };
+  const emissionMask = (channel?: string) =>
+    contract({ compositing: { emission: { mask: { image, ...(channel && { channel }) } } } });
+  expect(emissionMask()).toBe('sc2:75e40e2cd7ba9fa6a90c00fcd7903afa');
+  expect(emissionMask('r')).toBe(emissionMask());
+  expect(emissionMask('g')).not.toBe(emissionMask());
   expect(contract({ compositing: { blendMode: 'normal', colorMatrix: identity } })).toBe(baseline);
   expect(contract({ compositing: { clip: rect, colorMatrix: identity } })).toBe(clipped);
   const contracts = [

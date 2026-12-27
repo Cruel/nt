@@ -4155,6 +4155,7 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
         command.material = bindings->second.material;
         command.blend_mode = stage_node_registry::default_blend_mode;
         command.color_matrix.reset();
+        command.emission.reset();
         command.visual_mask.reset();
         // A highlight marks the shape that picking uses.
         command.deformation.reset();

@@ -617,6 +617,16 @@
       "material": "Material"
     },
     "compositing": {
+      "emission": {
+        "title": "Emissão",
+        "strength": "Intensidade da emissão",
+        "tint": "Cor da emissão",
+        "image": "Máscara de emissão",
+        "channel": "Canal de emissão",
+        "hint": "Adiciona luz em saídas HDR. Sem máscara, toda a arte emite luz.",
+        "limited": "Tela e Multiplicação limitam a emissão ao restringir os realces.",
+        "requiresEngine": "Use uma malha sem material ou aplique a emissão a um grupo pai achatado com um shader de fragmento do motor."
+      },
       "blendMode": "Modo de mesclagem",
       "requiresTransparentMesh": "Adicionar, Tela e Multiplicar exigem uma malha transparente.",
       "modes": {

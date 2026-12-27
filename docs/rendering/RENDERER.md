@@ -111,6 +111,13 @@ always use `normal`.
   pixels, rounded to the nearest edge. bgfx scissors are top-left on every backend: do not flip again.
 - Canvas grading uses separate programs (`graded_quad`, `graded_world_mesh`), so ordinary draws pay
   nothing. Engine3D fragments grade in their shared output through `u_colorGrade`.
+- Engine-controlled quad effects use `s_emissionMask` at 12, video alpha at 13, Visual Mask at 14
+  and deformation weights at 15. Emission alone selects the graded program. This includes World
+  Visuals and surface-backed Meshes. Custom Engine2D fragments keep sampler 12.
+- Primitive Meshes without a Material or surface use the artwork branch of `engine_3d_unlit`.
+  Bind the numeric Emission Mask or neutral white at 4 on every draw. The Material branch keeps
+  its own sRGB emissive texture. Quad and primitive artwork add Compositing light to graded
+  straight linear RGB before premultiplication.
 - A Visual Mask on Canvas uses `masked_quad`, which also grades. Unlit World draws use
   `masked_world_mesh`. Engine3D fragments test `u_visualMask` first, so unmasked draws never fetch.
 - `pack_visual_mask()` maps the UVs the vertices carry, after surface orientation, to mask UVs. Local
@@ -120,7 +127,9 @@ always use `normal`.
   counts as an input of the draw for ordering.
 - A color matrix or mask on a program with a custom fragment fails with
   `stage.color_matrix_custom_fragment` or `stage.visual_mask_custom_fragment` before anything is drawn.
-  A mask without a resident image fails with `stage.visual_mask_missing`.
+  A mask without a resident image fails with `stage.visual_mask_missing`. Emission reports
+  `stage.emission_material` for incompatible Materials and `stage.emission_mask_missing` for
+  missing mask textures.
 
 ### Blur
 
@@ -128,7 +137,7 @@ always use `normal`.
 `filter_stage_surface()` (`bgfx_stage_surface_executor.cpp`) runs it with `stage_blur`.
 
 - Views: scratch render, horizontal, vertical, promotion. Resampling is part of the horizontal step. A
-  group with a Material or color matrix adds one full-size view before the filter, so that it is shaded
+  group with a Material, color matrix or emission adds one full-size view before the filter, so that it is shaded
   once and sharp.
 - Two intermediates per blur. The shading and vertical steps share the first; no step samples its own
   target, and the public image changes only at promotion.
@@ -155,8 +164,8 @@ always use `normal`.
 - `reject_deformation()` runs before anything is drawn. Codes: `stage.deformation_custom_vertex`,
   `stage.deformation_grid_missing`, `stage.deformation_weights_missing` and
   `stage.deformation_weights_unsupported`.
-- A World plane carries the same data in `WorldMeshCommand::deformation`. `pack_world_deformation()` turns
-  it into local metres. The camera, MToon outline, shadow and editor selection passes all bind it through
+- World Visuals and planes carry the same data in `WorldMeshCommand::deformation`.
+  `pack_world_deformation()` turns it into local metres. The camera, MToon outline, shadow and editor selection passes all bind it through
   `deformed_*` vertex programs, which share `noveltea_displacement()` with Canvas. World programs
   always sample the influence, so an unweighted draw binds white.
 - Engine3D stage 15 holds `s_skinMatrices` or `s_deformWeights`, never both. A deformed draw must not

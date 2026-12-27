@@ -1,10 +1,11 @@
 $input v_texcoord0, v_color0
 
 #include "bgfx_shader.sh"
+#define NOVELTEA_QUAD_EMISSION
 #include "noveltea_color_grade.sc"
 
 SAMPLER2D(s_texColor, 0);
-SAMPLER2D(s_videoAlpha, 1);
+SAMPLER2D(s_videoAlpha, 13);
 
 void main()
 {
@@ -17,6 +18,6 @@ void main()
             noveltea_srgb_to_linear(v_color0.rgb)
         : texel.rgb * v_color0.rgb;
     // Vertex alpha is output opacity, which follows the Color Matrix.
-    gl_FragColor = noveltea_limit_blend_source(noveltea_color_grade(vec4(rgb, texel.a)),
-                                               u_outputPipeline) * v_color0.a;
+    vec4 graded = noveltea_color_grade(vec4(rgb, texel.a), noveltea_quad_emission(v_texcoord0));
+    gl_FragColor = noveltea_limit_blend_source(graded, u_outputPipeline) * v_color0.a;
 }

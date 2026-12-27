@@ -624,6 +624,7 @@ data:
     - id: visual
       visual: {kind: image, image: mask}
       bounds: {x: 0, "y": 0, width: 100, height: 100}
+      compositing: {emission: {strength: 0, mask: {image: mask, channel: g}}}
       inputRegions:
         - id: masked
           shape: bounds
@@ -632,6 +633,9 @@ data:
           maskIndex: 2
           hitTolerance: 4
           highlight: {kind: material, materialApplication: {material: overlay}}
+    - id: label
+      flatten: true
+      compositing: {emission: {}}
 `,
       ),
     );
@@ -642,6 +646,11 @@ data:
       ),
     ).toEqual(stage);
     const result = compileNativeFixture(project);
+    expect(result.stages?.[0]?.nodes[1]?.compositing?.emission).toEqual({
+      strength: 0,
+      mask: { image: { kind: 'asset', id: 'mask' }, channel: 'g' },
+    });
+    expect(result.stages?.[0]?.nodes[2]?.compositing?.emission).toEqual({});
     expect(result.stages?.[0]?.nodes[1]?.inputRegions?.[0]).toMatchObject({
       id: 'masked',
       maskMode: 'indexed',

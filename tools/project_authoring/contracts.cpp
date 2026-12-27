@@ -1460,13 +1460,20 @@ class Validator {
                                   "A child clip requires a Canvas Stage.");
                         local_bounds(compositing, "clip", location + "/compositing/clip");
                         // A clip alone needs no drawable. Output effects always do.
-                        if (!compositing.contains("mask") && !blurred(compositing) &&
+                        if (!compositing.contains("emission") && !compositing.contains("mask") &&
+                            !blurred(compositing) &&
                             (!compositing.contains("blendMode") ||
                              compositing.at("blendMode") == "normal") &&
                             (!compositing.contains("colorMatrix") ||
                              is_identity_color_matrix(compositing.at("colorMatrix"))))
                             counts[static_cast<unsigned>(A::compositing)] = 0;
                     }
+                    if (node.contains("compositing") && node.at("compositing").is_object() &&
+                        registry::emission_requires_unmaterialed_mesh &&
+                        node.at("compositing").contains("emission") && node.contains("mesh") &&
+                        node.at("mesh").contains("materialApplication"))
+                        issue(errors, location + "/compositing/emission", "semantic." + id,
+                              "Emission requires a Mesh without a Material.");
                     if (node.contains("compositing") && node.at("compositing").is_object() &&
                         node.at("compositing").contains("mask") &&
                         node.at("compositing").at("mask").is_object()) {
@@ -1597,7 +1604,7 @@ class Validator {
                             primitive = node.at("mesh").at("primitive").as<std::string>();
                         if (!registry::grid_mesh_eligible(counts, canvas, world, primitive))
                             issue(errors, location + "/gridMesh", "semantic." + id,
-                                  "Grid mesh requires a Canvas Visual, a flattened group, or a "
+                                  "Grid mesh requires a Visual, a flattened group, or a "
                                   "World plane.");
                         else if (!registry::valid_grid_mesh(axis("columns"), axis("rows")))
                             issue(errors, location + "/gridMesh", "semantic." + id,

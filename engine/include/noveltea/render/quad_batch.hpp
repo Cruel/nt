@@ -65,6 +65,13 @@ struct MaterialTextureOverride {
     auto operator<=>(const MaterialTextureOverride&) const = default;
 };
 
+struct EmissionDraw {
+    Color tint{};
+    float strength = 1;
+    std::optional<Texture> mask = std::nullopt;
+    stage_node_registry::VisualMaskChannel channel = stage_node_registry::default_emission_channel;
+};
+
 // A Visual Mask ready to bind. An invalid texture rejects the draw, so content never shows
 // unmasked.
 struct VisualMaskDraw {
@@ -143,6 +150,7 @@ struct QuadCommand {
     stage_node_registry::BlendMode blend_mode = stage_node_registry::default_blend_mode;
     // Rows R, G, B, A over straight (r, g, b, a, 1). `color.a` applies after it.
     std::optional<std::array<float, 20>> color_matrix = std::nullopt;
+    std::optional<EmissionDraw> emission = std::nullopt;
     std::optional<VisualMaskDraw> visual_mask = std::nullopt;
     // `texture` is a finished premultiplied renderer image, oriented like a surface.
     bool premultiplied_texture = false;

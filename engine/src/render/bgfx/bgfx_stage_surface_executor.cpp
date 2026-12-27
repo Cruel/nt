@@ -571,16 +571,17 @@ StageSurfaceExecutor::validate_stage_surface_passes(std::span<const StageSurface
     for (const auto& pass : passes) {
         const EffectRejection* rejected = nullptr;
         const auto check = [&](const auto& command, const MaterialId* material, bool world) {
-            if (rejected || (!command.color_matrix && !command.visual_mask))
+            if (rejected || (!command.color_matrix && !command.visual_mask && !command.emission))
                 return;
             if (material && !m_geometry.accepts_fragment_effects(*material, world))
-                rejected = command.color_matrix ? &color_matrix_custom_fragment
-                                                : &visual_mask_custom_fragment;
+                rejected = command.emission       ? &emission_custom_fragment
+                           : command.color_matrix ? &color_matrix_custom_fragment
+                                                  : &visual_mask_custom_fragment;
             else if (command.visual_mask && !command.visual_mask->texture.valid() &&
                      !command.visual_mask->surface)
                 rejected = &visual_mask_missing;
-            else if (command.visual_mask && !GeometrySubmission::supports_visual_mask())
-                rejected = &visual_mask_sampler_limit;
+            else if constexpr (std::is_same_v<std::decay_t<decltype(command)>, QuadCommand>)
+                rejected = GeometrySubmission::reject_quad_effects(command);
         };
         if (const auto* quads = std::get_if<QuadBatch>(&pass.content))
             for (const auto& command : quads->commands()) {

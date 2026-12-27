@@ -602,6 +602,19 @@ struct VisualMask {
     bool operator==(const VisualMask&) const = default;
 };
 
+struct EmissionMask {
+    AssetId image;
+    stage_node_registry::VisualMaskChannel channel = stage_node_registry::default_emission_channel;
+    bool operator==(const EmissionMask&) const = default;
+};
+
+struct Emission {
+    Color tint{1, 1, 1, 1};
+    float strength = stage_node_registry::default_emission_strength;
+    std::optional<EmissionMask> mask = std::nullopt;
+    bool operator==(const Emission&) const = default;
+};
+
 // On a flattened Node this targets the completed group, never the Node's own drawable.
 struct Compositing {
     StageBlendMode blend_mode = stage_node_registry::default_blend_mode;
@@ -611,6 +624,7 @@ struct Compositing {
     std::optional<VisualMask> mask = std::nullopt;
     // Logical pixels of the group's drawing frame. Flattened groups only.
     float blur_radius = 0;
+    std::optional<Emission> emission = std::nullopt;
     bool operator==(const Compositing&) const = default;
 };
 
@@ -1388,6 +1402,7 @@ struct CanvasSpriteDraw {
     std::optional<GridMesh> grid_mesh = std::nullopt;
     std::optional<ColorMatrix> color_matrix = std::nullopt;
     std::optional<VisualMask> visual_mask = std::nullopt;
+    std::optional<Emission> emission = std::nullopt;
     std::optional<Deformation> deformation = std::nullopt;
     // Intersected ancestor clips in the coordinates of the enclosing group frame.
     std::optional<Rect> clip = std::nullopt;
@@ -1406,6 +1421,7 @@ struct CanvasGroupFrame {
     // Sampled Compositing and Deformation of the finished group.
     float blur_radius = 0;
     std::optional<VisualMask> visual_mask = std::nullopt;
+    std::optional<Emission> emission = std::nullopt;
     std::optional<Deformation> deformation = std::nullopt;
 };
 
@@ -1715,6 +1731,7 @@ struct WorldDraw {
     std::optional<ColorMatrix> color_matrix = std::nullopt;
     std::optional<GridMesh> grid_mesh = std::nullopt;
     std::optional<VisualMask> visual_mask = std::nullopt;
+    std::optional<Emission> emission = std::nullopt;
     // Planes only. `shape` stays undeformed for picking and gameplay visibility.
     std::optional<Deformation> deformation = std::nullopt;
 };

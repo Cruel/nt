@@ -262,6 +262,8 @@ std::array<float, 24> pack_color_grade(const std::optional<core::ColorMatrix>& m
                                        bool premultiplied_source) noexcept
 {
     std::array<float, 24> result{};
+    // Without a matrix the vertex color already carries opacity.
+    result[22] = matrix ? opacity : 1.f;
     result[23] = premultiplied_source ? 1.f : 0.f;
     if (!matrix)
         return result;
@@ -272,7 +274,20 @@ std::array<float, 24> pack_color_grade(const std::optional<core::ColorMatrix>& m
     }
     result[20] = 1;
     result[21] = keep_alpha ? 1.f : 0.f;
-    result[22] = opacity;
+    return result;
+}
+
+std::array<float, 12> pack_emission(const std::optional<EmissionDraw>& emission, Rect uv) noexcept
+{
+    if (!emission)
+        return {};
+    const auto& tint = emission->tint;
+    std::array<float, 12> result{tint.r, tint.g, tint.b, emission->strength};
+    result[4 + static_cast<std::size_t>(emission->channel)] = 1;
+    result[8] = uv.width ? 1 / uv.width : 1;
+    result[9] = uv.height ? 1 / uv.height : 1;
+    result[10] = -uv.x * result[8];
+    result[11] = -uv.y * result[9];
     return result;
 }
 
@@ -365,6 +380,11 @@ std::uint32_t required_world_samplers(const WorldMeshCommand& command,
         return world_vertex_data_stage + 1;
     if (command.hotspot_overlay || command.text)
         return 1;
+    if (!command.material_binding) {
+        if (command.visual_mask)
+            return canvas_visual_mask_stage + 1;
+        return command.emission || command.color_matrix ? effect_video_alpha_stage + 1 : 1;
+    }
     std::uint32_t required = command.visual_mask ? world_visual_mask_stage + 1 : 1;
     if (command.material_binding && project) {
         const auto resolved =
@@ -819,17 +839,24 @@ bool BgfxMaterialBinder::bind_unmaterialed_world_mesh(const WorldMeshCommand& co
         !bgfx::isValid(emissive_sampler))
         return false;
     const auto normal_matrix = engine_3d_normal_matrix(command.world);
-    const float one[]{1, 1, 1, 1}, zero[]{0, 0, 0, 0};
-    const float identity_uv[]{0, 0, 1, 1}, identity_rotation[]{1, 0, 0, 0};
+    const float one[]{1, 1, 1, 1};
+    // In the artwork branch the base texture already has final UVs. The three unused
+    // Material uniforms carry tint/strength, channel and artwork UV transform.
+    const auto emission = pack_emission(command.emission, command.uv);
+    const auto emission_texture = command.emission && command.emission->mask
+                                      ? bgfx::TextureHandle{command.emission->mask->handle}
+                                      : m_neutral_draw_texture;
+    if (!bgfx::isValid(emission_texture))
+        return false;
     // z selects the display-space pass-through; preserve source alpha even
     // when the legacy opaque primitive writes depth without blending.
     const float alpha_mode[]{2, 0, 1, 0};
     bgfx::setUniform(world, command.world.data());
     bgfx::setUniform(normal, normal_matrix.data());
     bgfx::setUniform(base, one);
-    bgfx::setUniform(emissive, zero);
-    bgfx::setUniform(uv, identity_uv);
-    bgfx::setUniform(rotation, identity_rotation);
+    bgfx::setUniform(emissive, emission.data());
+    bgfx::setUniform(rotation, emission.data() + 4);
+    bgfx::setUniform(uv, emission.data() + 8);
     bgfx::setUniform(alpha, alpha_mode);
     const auto grading = pack_world_color_grade(command);
     bgfx::setUniform(grade, grading.data(), 6);
@@ -838,7 +865,7 @@ bool BgfxMaterialBinder::bind_unmaterialed_world_mesh(const WorldMeshCommand& co
     bgfx::setTexture(world_visual_mask_stage, mask_sampler, mask_texture,
                      bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
     bgfx::setTexture(0, base_sampler, texture, bgfx_sampler_flags(command.texture_sampler));
-    bgfx::setTexture(4, emissive_sampler, m_neutral_draw_texture,
+    bgfx::setTexture(4, emissive_sampler, emission_texture,
                      bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
     return true;
 }
@@ -1062,8 +1089,11 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             bgfx::setUniform(handle, value.data());
         return true;
     };
+    const auto* caps = bgfx::getCaps();
     const auto bind_texture = [&](std::uint8_t stage, std::string_view name,
                                   bgfx::TextureHandle texture, std::uint32_t flags) {
+        if (!caps || stage >= caps->limits.maxTextureSamplers)
+            return false;
         const auto handle = sampler_handle(name);
         if (!bgfx::isValid(handle) || !bgfx::isValid(texture))
             return false;

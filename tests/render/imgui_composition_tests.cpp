@@ -4223,6 +4223,16 @@ TEST_CASE("Canvas effects accept engine shader stages and reject custom ones",
     CHECK(direct(command(true, true)) == expected);
     CHECK(offscreen(command(true, true)) == expected);
     CHECK(offscreen(command(true, false)).empty());
+    auto emitting = command(true, false);
+    emitting.emission.emplace();
+    const std::string emission_expected = custom ? "stage.emission_material" : "";
+    fixture.renderer.end_frame();
+    begin_blend_frame(fixture);
+    CHECK(direct(emitting) == emission_expected);
+    CHECK(offscreen(emitting) == emission_expected);
+    emitting.emission->strength = 0;
+    emitting.emission->mask.emplace();
+    CHECK(offscreen(emitting) == (custom ? emission_expected : "stage.emission_mask_missing"));
     auto masked = command(true, false);
     fixture.sprite_texture = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
                                                    bgfx::copy("\xff\xff\xff\xff", 4));
@@ -5875,9 +5885,11 @@ TEST_CASE("World draws ask for the samplers their programs declare", "[render][d
     using namespace noveltea;
     using bgfx_backend::required_world_samplers;
     WorldMeshCommand plane{.shape = Rect{0, 0, 1, 1}, .surface_source = std::nullopt};
-    CHECK(required_world_samplers(plane, nullptr, "glsl-330") < 15);
+    CHECK(required_world_samplers(plane, nullptr, "glsl-330") == 1);
+    plane.emission.emplace();
+    CHECK(required_world_samplers(plane, nullptr, "glsl-330") == 14);
     plane.visual_mask.emplace();
-    CHECK(required_world_samplers(plane, nullptr, "glsl-330") == 12);
+    CHECK(required_world_samplers(plane, nullptr, "glsl-330") == 15);
     // No shadow is involved in any of these.
     auto swaying = plane;
     swaying.deformation.emplace();
@@ -5885,6 +5897,8 @@ TEST_CASE("World draws ask for the samplers their programs declare", "[render][d
     auto shaded = plane;
     shaded.primitive_mesh = true;
     CHECK(required_world_samplers(shaded, nullptr, "glsl-330") == 16);
+    shaded.surface_source.emplace();
+    CHECK(required_world_samplers(shaded, nullptr, "glsl-330") == 15);
     auto model = plane;
     model.model = ModelDrawBuffers{};
     CHECK(required_world_samplers(model, nullptr, "glsl-330") == 16);
@@ -6886,6 +6900,63 @@ Rgba hdr_graded(const noveltea::Color& color)
 }
 } // namespace
 
+TEST_CASE("Canvas emission follows deformed artwork and shades sharp groups once",
+          "[gpu][spatial][compositing][hdr][emission]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using Channel = stage_node_registry::VisualMaskChannel;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    const MaskTexture packed;
+    CanvasRender render{fixture};
+    render.resources.image = {packed.handle.idx};
+    render.hdr = ToneMapping::Reinhard;
+    const Color color{.25f, .4f, .6f, .8f};
+    const auto id = AssetId::create("mask").value();
+    for (std::size_t channel = 0; channel < 4; ++channel) {
+        CAPTURE(channel);
+        auto art = canvas_artwork("art", {0, 0, 96, 128}, color);
+        art.grid_mesh = GridMesh{4, 32};
+        art.attachments.emplace_back(
+            Deformation{.behavior = SwayDeformation{.amplitude = 32, .frequency = 0, .phase = 90}});
+        art.attachments.emplace_back(Compositing{
+            .color_matrix = hdr_gain,
+            .emission = Emission{.tint = {.5f, 1, 1, 1},
+                                 .strength = 4,
+                                 .mask = EmissionMask{id, static_cast<Channel>(channel)}}});
+        render({art});
+        for (int q = 0; q < 4; ++q) {
+            // The lower left sample has moved across the original vertical seam.
+            const double mask = mask_channels[channel][q] / 255.;
+            auto expected = hdr_graded(color);
+            expected[0] *= 1 + 4 * decode_srgb(.5) * mask;
+            expected[1] *= 1 + 4 * mask;
+            check_near(fixture, (q % 2 ? 72 : 36) + (q >= 2 ? 18 : 2), q >= 2 ? 96 : 32,
+                       resolved_reinhard(expected), .012);
+        }
+    }
+    for (const float strength : {0.f, 2.f}) {
+        auto group = blurred_group({canvas_artwork("label", {0, 0, 128, 128}, color)}, 8);
+        auto& composite = std::get<Compositing>(group.attachments.back());
+        composite.emission = Emission{.strength = strength};
+        render.inspect = [](CanvasOutputComposition& composed) {
+            REQUIRE_FALSE(composed.passes.empty());
+            const auto& effect = composed.passes.front().effect;
+            REQUIRE(effect);
+            REQUIRE(effect->blur);
+            REQUIRE(effect->blur->shade);
+            CHECK(effect->blur->shade->emission.has_value());
+        };
+        render({group});
+        const auto gain = color.a * (1 + strength);
+        check_near(fixture, 64, 64,
+                   resolved_reinhard({decode_srgb(color.r) * gain, decode_srgb(color.g) * gain,
+                                      decode_srgb(color.b) * gain, color.a}),
+                   .012);
+    }
+}
+
 TEST_CASE("HDR Canvas groups blend graded highlights in linear light",
           "[gpu][spatial][compositing][hdr]")
 {
@@ -7094,6 +7165,17 @@ TEST_CASE("HDR Canvas groups shade once, blur, mask and deform in linear light",
         CHECK(worst <= 3);
         check_near(fixture, 64, 96, scaled({200 / 255.0, 100 / 255.0, 50 / 255.0, 1}, 128 / 255.0),
                    .01);
+        group.attachments.emplace_back(Compositing{.emission = Emission{}});
+        render({group});
+        int brighter = 0;
+        for (std::size_t i = 0; i < control.size(); ++i)
+            if (control[i][3] > 150 && fixture.pixels[i][1] > control[i][1] + 10 &&
+                std::abs(int(control[i][3]) - int(fixture.pixels[i][3])) <= 2)
+                ++brighter;
+        CHECK(brighter > 100);
+        fixture.renderer.set_force_hdr_unsupported_for_test("no float targets");
+        render({group});
+        CHECK(fixture.pixels == control);
         bgfx::destroy(frame);
         bgfx::destroy(alpha);
     }
@@ -7524,6 +7606,46 @@ TEST_CASE("World Visual and Mesh artwork decodes once for HDR and leaves SDR sib
             const Rgba color{shade[0] * wash[0], shade[1] * wash[1], shade[2] * wash[2], 1};
             const Rgba empty{};
 
+            // Emission alone, after grading, with a Visual Mask, and on both effects together.
+            for (const bool deformed : {false, true}) {
+                WorldMeshBatch emitting{*camera, {}};
+                for (std::size_t row = 0; row < 4; ++row)
+                    for (std::size_t column = 0; column < 4; ++column) {
+                        auto draw = artwork(column == 0   ? Source::Visual
+                                            : column == 2 ? Source::Surface
+                                                          : Source::Primitive);
+                        if (column == 2)
+                            draw.primitive_mesh = true;
+                        if (column != 3)
+                            draw.emission =
+                                EmissionDraw{.strength = 5,
+                                             .mask = image,
+                                             .channel = stage_node_registry::VisualMaskChannel::g};
+                        if (row % 2)
+                            draw.color_matrix = hdr_gain;
+                        if (row >= 2)
+                            draw.visual_mask = VisualMaskDraw{
+                                .texture = image,
+                                .channel = stage_node_registry::VisualMaskChannel::r};
+                        if (deformed) {
+                            draw.grid = GridSize{4, 4};
+                            draw.deformation.emplace();
+                        }
+                        emitting.commands.push_back(place(draw, column, row, -3));
+                    }
+                render(emitting);
+                for (std::size_t row = 0; row < 4; ++row) {
+                    auto shown = row % 2 ? grade(color) : color;
+                    shown[3] *= tint.a * (row >= 2 ? .8 : 1.);
+                    check(3, row, over(shown, empty));
+                    if (hdr)
+                        for (std::size_t i = 0; i < 3; ++i)
+                            shown[i] *= 1 + 5 * .4;
+                    for (std::size_t col = 0; col < 3; ++col)
+                        check(col, row, over(shown, empty));
+                }
+            }
+
             // Columns: Visual, primitive Mesh, live feed, opaque feed backed by black.
             // Rows: plain, graded, masked by stored red, graded and masked by alpha.
             for (const bool deformed : {false, true}) {
@@ -7620,6 +7742,13 @@ TEST_CASE("World Visual and Mesh artwork decodes once for HDR and leaves SDR sib
             overlay.hotspot_image_dimensions = {1, 1};
             overlay.hotspot_hovered = true;
             add(1, 2, {0, 0, 0, 1}, highlight);
+            // Cross the stage 4 boundary in both directions within one pass.
+            auto sign = artwork(Source::Primitive);
+            sign.emission = EmissionDraw{.strength = 2, .mask = image};
+            add(0, 3, gray, sign);
+            add(1, 3, gray, emissive);
+            sign.emission.reset();
+            add(2, 3, gray, sign);
             render(batch);
 
             const auto backdrop = light({1, .5, .1, 1});
@@ -7634,6 +7763,15 @@ TEST_CASE("World Visual and Mesh artwork decodes once for HDR and leaves SDR sib
                     result[i] += std::min(source[i], 1.0) * source[3] * (1 - dim[i]);
                 return result;
             };
+            auto glowing = color;
+            glowing[3] = tint.a;
+            check(2, 3, over(glowing, dim));
+            if (hdr) {
+                check(1, 3, screen({4, 4, 4, .5}));
+                for (std::size_t i = 0; i < 3; ++i)
+                    glowing[i] *= 1 + 2 * .8;
+            }
+            check(0, 3, over(glowing, dim));
             auto graded = grade(color);
             graded[3] *= tint.a;
             for (std::size_t column = 0; column < 3; ++column)

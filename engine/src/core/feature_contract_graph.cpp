@@ -248,6 +248,8 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                     if (feature.influence)
                         entry.edges.insert(feature.influence->image);
                 } else if constexpr (std::is_same_v<T, Compositing>) {
+                    if (feature.emission && feature.emission->mask)
+                        entry.edges.insert(feature.emission->mask->image);
                     if (feature.mask && feature.mask->image())
                         entry.edges.insert(*feature.mask->image());
                 } else if constexpr (std::is_same_v<T, StageText>) {

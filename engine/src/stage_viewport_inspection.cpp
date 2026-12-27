@@ -264,6 +264,7 @@ void apply_focused_stage_inspection(std::vector<RealizedStageOutput>& outputs,
                                 ? compose_color_matrices(*solo_matrix, *cmd.color_matrix)
                                 : *solo_matrix;
                     } else if (request.mode == Mode::VisualMask && cmd.visual_mask) {
+                        cmd.emission.reset();
                         QuadCommand backing = cmd;
                         backing.texture = {};
                         backing.surface_source.reset();
@@ -283,6 +284,7 @@ void apply_focused_stage_inspection(std::vector<RealizedStageOutput>& outputs,
                         cmd.premultiplied_texture = false;
                         cmd.color = {1.0f, 1.0f, 1.0f, 1.0f};
                     } else if (request.mode == Mode::DeformationWeights && cmd.deformation) {
+                        cmd.emission.reset();
                         cmd.surface_source.reset();
                         cmd.material = {};
                         cmd.visual_mask.reset();
@@ -298,6 +300,7 @@ void apply_focused_stage_inspection(std::vector<RealizedStageOutput>& outputs,
                             cmd.color_matrix.reset();
                         }
                     } else if (request.mode == Mode::CompositingBypass) {
+                        cmd.emission.reset();
                         cmd.visual_mask.reset();
                         cmd.color_matrix.reset();
                         cmd.blend_mode = stage_node_registry::default_blend_mode;
@@ -323,6 +326,7 @@ void apply_focused_stage_inspection(std::vector<RealizedStageOutput>& outputs,
                         ? compose_color_matrices(*solo_matrix, *group.composite.color_matrix)
                         : *solo_matrix;
             } else if (request.mode == Mode::VisualMask && group.composite.visual_mask) {
+                group.composite.emission.reset();
                 group.blur_radius = 0.0f;
                 group.composite.surface_source.reset();
                 group.composite.texture = {};
@@ -332,6 +336,7 @@ void apply_focused_stage_inspection(std::vector<RealizedStageOutput>& outputs,
                 group.composite.premultiplied_texture = false;
                 group.composite.color = {1.0f, 1.0f, 1.0f, 1.0f};
             } else if (request.mode == Mode::DeformationWeights && group.composite.deformation) {
+                group.composite.emission.reset();
                 group.blur_radius = 0.0f;
                 group.composite.surface_source.reset();
                 group.composite.material = {};
@@ -350,6 +355,7 @@ void apply_focused_stage_inspection(std::vector<RealizedStageOutput>& outputs,
                     group.composite.color_matrix.reset();
                 }
             } else if (request.mode == Mode::CompositingBypass) {
+                group.composite.emission.reset();
                 group.blur_radius = 0.0f;
                 group.composite.visual_mask.reset();
                 group.composite.color_matrix.reset();
@@ -370,6 +376,7 @@ void apply_focused_stage_inspection(std::vector<RealizedStageOutput>& outputs,
                                 ? compose_color_matrices(*solo_matrix, *cmd.color_matrix)
                                 : *solo_matrix;
                     } else if (request.mode == Mode::VisualMask && cmd.visual_mask) {
+                        cmd.emission.reset();
                         cmd.texture = {};
                         cmd.surface_source.reset();
                         cmd.material_binding.reset();
@@ -378,6 +385,7 @@ void apply_focused_stage_inspection(std::vector<RealizedStageOutput>& outputs,
                         cmd.color = {1.0f, 1.0f, 1.0f, 1.0f};
                         cmd.primitive_mesh = false;
                     } else if (request.mode == Mode::DeformationWeights && cmd.deformation) {
+                        cmd.emission.reset();
                         cmd.surface_source.reset();
                         cmd.material_binding.reset();
                         cmd.visual_mask.reset();
@@ -393,6 +401,7 @@ void apply_focused_stage_inspection(std::vector<RealizedStageOutput>& outputs,
                             cmd.color_matrix.reset();
                         }
                     } else if (request.mode == Mode::CompositingBypass) {
+                        cmd.emission.reset();
                         cmd.visual_mask.reset();
                         cmd.color_matrix.reset();
                         cmd.blend_mode = stage_node_registry::default_blend_mode;

@@ -66,6 +66,12 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
 - `compositing.colorMatrix` (same targets) is 20 numbers: rows R, G, B, A over `(r, g, b, a, 1)`.
   It cannot grade a Material with a custom fragment shader; put that Node in a `flatten` parent and
   grade the parent.
+- `compositing.emission: {tint: "#ffffff", strength: 2, mask: {image: sign, channel: r}}` adds
+  light to graded art on HDR outputs. Use a Visual, a Mesh without a Material, or a flattened
+  Canvas parent for text or custom-shaded children. An empty block defaults to white and strength 1.
+  Strength accepts 0–64. The optional image follows the artwork and supplies a numeric channel
+  (`r` by default, also `g`, `b`, `a`). Omit the mask for full strength. Black stays black and alpha
+  stays unchanged. Screen and Multiply limit highlights.
 - `compositing.mask: {image: mask-asset, channel: r}` (same targets) hides artwork with one image
   channel (`a` by default). Optional: `coordinates: artwork|local`, `offset`, `scale`, `rotation`,
   `invert`, and `coverage: threshold` with `cutoff` and `feather`. `invert: true` with an offset and a
@@ -81,12 +87,12 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   `flatten: true` and `flattenBounds`, or validation at load fails.
 - `flattenBounds` gives a `flatten` group a fixed local rectangle, so its image does not depend on the
   camera. Content outside it is cut off.
-- `gridMesh: {columns, rows}` subdivides one drawable without changing its look: a `canvas-2d`
-  Visual, a `flatten` result (which wins when the Node has both), or a `world-3d` `plane` `mesh`.
+- `gridMesh: {columns, rows}` subdivides one drawable without changing its look. Use a Canvas or
+  World Visual, a `flatten` result (which wins when the Node has both), or a `world-3d` `plane` `mesh`.
   Each axis takes 1–255 cells with `(columns + 1) × (rows + 1) ≤ 65535`, so 255 × 255 is invalid.
   Start at 4 × 4 or 8 × 8. Picking still uses the flat shape.
 - `deformation: {kind: sway, amplitude: 12}` swings the `gridMesh` drawable without changing its
-  Material: a `canvas-2d` drawable, or a `world-3d` `plane` `mesh`, where `amplitude` is in metres (try `0.1`),
+  Material. For a World Visual or plane Mesh, `amplitude` is in metres (try `0.1`),
   y points up and shadows follow. `gridMesh` is required, and so is `flattenBounds` on a `flatten` Node. Optional:
   `direction`, `frequency` (swings per second), `phase` (degrees), `tilt` (degrees toward +Z in World3D),
   `anchor` (resting point,

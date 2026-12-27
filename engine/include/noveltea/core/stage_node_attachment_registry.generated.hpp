@@ -70,6 +70,10 @@ inline constexpr VisualMaskCoordinates default_visual_mask_coordinates = VisualM
 enum class VisualMaskCoverage : std::uint8_t { continuous, threshold };
 inline constexpr std::array<std::string_view, 2> visual_mask_coverage{{"continuous", "threshold"}};
 inline constexpr VisualMaskCoverage default_visual_mask_coverage = VisualMaskCoverage::continuous;
+inline constexpr auto default_emission_channel = VisualMaskChannel::r;
+inline constexpr float maximum_emission_strength = 64.0f;
+inline constexpr float default_emission_strength = 1.0f;
+inline constexpr bool emission_requires_unmaterialed_mesh = true;
 inline constexpr bool visual_mask_requires_transparent_mesh = true;
 enum class DeformationBehavior : std::uint8_t { sway, weightedTransform, bend, wave, expand, displacementMap, interactiveRipple };
 inline constexpr std::array<std::string_view, 7> deformation_behavior{{"sway", "weightedTransform", "bend", "wave", "expand", "displacementMap", "interactiveRipple"}};
@@ -230,9 +234,10 @@ struct GridMeshHost {
 };
 inline constexpr std::uint32_t grid_mesh_max_cells = 255;
 inline constexpr std::uint32_t grid_mesh_max_vertices = 65535;
-inline constexpr std::array<GridMeshHost, 3> grid_mesh_hosts{{
+inline constexpr std::array<GridMeshHost, 4> grid_mesh_hosts{{
     {Attachment::flatten, true, false, ""},
     {Attachment::visual, true, false, ""},
+    {Attachment::visual, false, true, ""},
     {Attachment::mesh, false, true, "plane"},
 }};
 inline constexpr bool valid_grid_mesh(std::uint64_t columns, std::uint64_t rows) noexcept

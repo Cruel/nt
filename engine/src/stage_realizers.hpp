@@ -131,6 +131,8 @@ prepare_effect_images(RealizedStageOutput& output, const core::MountedStage& sta
                                                const core::Deformation& deformation, Vec2 size,
                                                bool y_up, const StageMotionNodeSamples* motion);
 // `bounds` is the Node-local base rectangle and `fit` the part of it that the artwork covers.
+EmissionDraw emission_draw(const RealizedStageOutput& output, core::StageOccurrenceId node,
+                           const core::Emission& emission);
 void mask_canvas_draw(QuadCommand& command, const RealizedStageOutput& output,
                       core::StageOccurrenceId node, const core::VisualMask& mask, Rect bounds,
                       Rect fit = {0, 0, 1, 1});

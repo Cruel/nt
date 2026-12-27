@@ -125,6 +125,7 @@ struct RealizedStageOutput {
     // Samples Stage surfaces, so it must be drawn after their views.
     bool samples_surfaces = false;
     // Resident mask images of every masked Node, including hidden ones.
+    std::map<core::StageOccurrenceId, PreparedSpriteVisual> emission_masks = {};
     std::map<core::StageOccurrenceId, PreparedSpriteVisual> visual_masks = {};
     // The same for deformation influences.
     std::map<core::StageOccurrenceId, PreparedSpriteVisual> deformation_weights = {};

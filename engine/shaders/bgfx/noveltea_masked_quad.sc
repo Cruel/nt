@@ -1,9 +1,10 @@
 #include "bgfx_shader.sh"
+#define NOVELTEA_QUAD_EMISSION
 #include "noveltea_color_grade.sc"
 #include "noveltea_visual_mask.sc"
 
 SAMPLER2D(s_texColor, 0);
-SAMPLER2D(s_videoAlpha, 1);
+SAMPLER2D(s_videoAlpha, 13);
 
 vec4 noveltea_masked_quad(vec2 texcoord, vec4 color, vec3 position)
 {
@@ -20,7 +21,7 @@ vec4 noveltea_masked_quad(vec2 texcoord, vec4 color, vec3 position)
         vec3 rgb = noveltea_draw_texture_to_linear(texel.rgb, u_outputPipeline) *
             noveltea_srgb_to_linear(color.rgb);
         vec4 straight = vec4(rgb, texel.a * coverage);
-        result = graded ? noveltea_color_grade(straight) : noveltea_premultiply_alpha(straight);
+        result = noveltea_color_grade(straight, noveltea_quad_emission(texcoord));
     }
     else if (graded)
         result = noveltea_color_grade(vec4(texel.rgb * color.rgb, texel.a * coverage));

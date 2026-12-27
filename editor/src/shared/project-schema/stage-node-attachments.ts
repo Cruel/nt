@@ -13,6 +13,11 @@ const compositingRule = stageNodeAttachmentRegistry.find((rule) => rule.id === '
 export const stageBlendModes = compositingRule.blendModes.values;
 export type StageBlendMode = (typeof stageBlendModes)[number];
 export const defaultStageBlendMode: StageBlendMode = compositingRule.blendModes.default;
+export const emissionRules = compositingRule.emission;
+export function emissionAllowed(node: Node): boolean {
+  const { mesh } = node as { mesh?: { materialApplication?: unknown } };
+  return !emissionRules.requiresUnmaterialedMesh || mesh?.materialApplication === undefined;
+}
 export const visualMaskRules = compositingRule.visualMask;
 export const maximumBlurRadius = compositingRule.blur.maximumRadius;
 export const maximumLocalEdge = compositingRule.maximumLocalEdge;
@@ -184,6 +189,7 @@ function clipOnly(node: Node): boolean {
       blendMode?: string;
       clip?: unknown;
       colorMatrix?: readonly number[];
+      emission?: unknown;
       mask?: unknown;
       blurRadius?: number;
     };
@@ -191,6 +197,7 @@ function clipOnly(node: Node): boolean {
   return (
     compositing?.clip !== undefined &&
     compositing.mask === undefined &&
+    compositing.emission === undefined &&
     !compositing.blurRadius &&
     (compositing.blendMode ?? defaultStageBlendMode) === defaultStageBlendMode &&
     isIdentityColorMatrix(compositing.colorMatrix)
@@ -443,7 +450,7 @@ export function gridMeshViolation(space: string | undefined, node: Node): string
   const grid = (node as { gridMesh?: { columns: number; rows: number } }).gridMesh;
   if (grid === undefined) return null;
   if (!gridMeshEligible(space, node))
-    return 'Grid mesh requires a Canvas Visual, a flattened group, or a World plane.';
+    return 'Grid mesh requires a Visual, a flattened group, or a World plane.';
   if (!gridMeshFits(grid))
     return `Grid mesh allows at most ${stageNodeGridMeshRules.maxVertices} vertices.`;
   return null;

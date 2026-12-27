@@ -711,6 +711,15 @@ TEST_CASE("Group bounds, child clips and Color Matrices enter the Save Contract 
     const std::string baseline = "sc2:d0d5caf125eb7ba38d7306e19ead163f";
     const auto clipped = contract(R"(,"compositing":{"clip":)" + rect + "}");
     CHECK(contract("") == baseline);
+    const auto emitted = contract(R"(,"compositing":{"emission":{}})");
+    CHECK(emitted == "sc2:b41962c051a0250234fe3890954b1a86");
+    CHECK(contract(R"(,"compositing":{"emission":{"strength":1,"tint":"#fff"}})") == emitted);
+    const auto dark = contract(R"(,"compositing":{"emission":{"strength":0}})");
+    CHECK(dark == "sc2:521608b35ee63e8967265e836eb4cbd5");
+    CHECK(
+        contract(
+            R"(,"compositing":{"emission":{"mask":{"image":{"kind":"asset","id":"mask"},"channel":"r"}}})") ==
+        "sc2:75e40e2cd7ba9fa6a90c00fcd7903afa");
     CHECK(contract(R"(,"compositing":{"blendMode":"normal","colorMatrix":)" + identity + "}") ==
           baseline);
     CHECK(contract(R"(,"compositing":{"colorMatrix":)" + identity + R"(,"clip":)" + rect + "}") ==
@@ -796,7 +805,8 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
                                                   {"finalizeSourceGenerationProof", true}})));
         INFO(result);
         for (const auto* code :
-             {"spatial.color_matrix_custom_fragment", "spatial.visual_mask_custom_fragment",
+             {"spatial.emission_limited", "spatial.emission_material",
+              "spatial.color_matrix_custom_fragment", "spatial.visual_mask_custom_fragment",
               "spatial.visual_mask_requires_transparency", "spatial.deformation_custom_vertex",
               "Deformation requires gridMesh", "requires flattenBounds", "is outside its domain",
               "Visual Mask on a Mesh requires a transparent Mesh", "Local bounds must stay within",
@@ -837,6 +847,18 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
                                project.root / "records/assets/cursor-marked.yaml");
     const std::string mask = "mask: {image: cursor-marked, channel: r, invert: true}";
     const std::string local = "mask: {image: cursor-marked, coordinates: local}";
+    const std::string emission =
+        "emission: {strength: 0, mask: {image: cursor-marked, channel: b}}";
+    CHECK(validate(draw("plain", emission)) == "valid");
+    CHECK(validate(draw("plain", "emission: {}, blendMode: screen")) == "spatial.emission_limited");
+    CHECK(validate(draw("plain", "emission: {}, blendMode: multiply")) ==
+          "spatial.emission_limited");
+    CHECK(validate(draw("plain", "emission: {strength: 0, mask: {image: absent}}")) != "valid");
+    CHECK(validate(draw("derived", emission)) == "spatial.emission_material");
+    CHECK(validate("flatten: true, flattenMaterialApplication: {material: custom}, compositing: "
+                   "{emission: {}}") == "spatial.emission_material");
+    CHECK(validate("flatten: true, compositing: {" + emission + "}, children: [{id: child, " +
+                   draw("custom", "") + "}]") == "valid");
     CHECK(validate(draw("plain", mask)) == "valid");
     CHECK(validate(draw("plain", "mask: {image: absent}")) != "valid");
     CHECK(validate(draw("custom", mask)) == "spatial.visual_mask_custom_fragment");
@@ -924,6 +946,10 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
         return validate("mesh: {" + std::string(fields) + "}, " + sway(", amplitude: 0.1"),
                         "world-3d");
     };
+    CHECK(validate(visual + sway("") + ", compositing: {" + emission + "}", "world-3d") == "valid");
+    CHECK(validate("mesh: {primitive: plane, materialApplication: {material: bent-world}}, "
+                   "compositing: {emission: {}}",
+                   "world-3d") != "valid");
     CHECK(swaying_mesh("primitive: plane") == "valid");
     CHECK(swaying_mesh("primitive: box") != "valid");
     CHECK(swaying_mesh("primitive: plane, materialApplication: {material: bent-world}") ==

@@ -73,7 +73,7 @@ core::Result<void, core::Diagnostics> prepare_effect_images(RealizedStageOutput&
     const auto prepare = [&](const core::MountedStageNode& node, const core::AssetId& image,
                              std::string_view context, auto& prepared, const char* code,
                              const char* message) -> Result {
-        // The Engine2D request keeps stored bytes: both are linear data, never sRGB color.
+        // The Engine2D request keeps stored bytes: effect maps are linear data, never sRGB color.
         auto resource = resources.resolve(
             image, std::nullopt, std::string(context) + std::to_string(node.occurrence.number()));
         if (!resource)
@@ -84,6 +84,13 @@ core::Result<void, core::Diagnostics> prepare_effect_images(RealizedStageOutput&
         return Result::success();
     };
     for (const auto& node : stage.nodes) {
+        if (const auto* effects = core::stage_compositing(node.attachments);
+            effects && effects->emission && effects->emission->mask)
+            if (auto result = prepare(node, effects->emission->mask->image, "stage/emission/",
+                                      output.emission_masks, "stage.emission_mask_missing",
+                                      "Emission Mask image is not resident");
+                !result)
+                return result;
         if (const auto* mask = core::stage_visual_mask(node.attachments); mask && mask->image())
             if (auto result =
                     prepare(node, *mask->image(), "stage/mask/", output.visual_masks,
@@ -130,6 +137,23 @@ DeformationDraw deformation_draw(const RealizedStageOutput& output, core::StageO
         if (const auto found = output.deformation_weights.find(node);
             found != output.deformation_weights.end() && found->second.texture) {
             draw.weights = Texture{found->second.texture->handle};
+            if (found->second.texture_lease)
+                found->second.texture_lease->mark_used_on_owner();
+        }
+    }
+    return draw;
+}
+
+EmissionDraw emission_draw(const RealizedStageOutput& output, core::StageOccurrenceId node,
+                           const core::Emission& emission)
+{
+    EmissionDraw draw{emission.tint, emission.strength};
+    if (emission.mask) {
+        draw.channel = emission.mask->channel;
+        draw.mask.emplace();
+        if (const auto found = output.emission_masks.find(node);
+            found != output.emission_masks.end() && found->second.texture) {
+            draw.mask = Texture{found->second.texture->handle};
             if (found->second.texture_lease)
                 found->second.texture_lease->mark_used_on_owner();
         }
@@ -248,6 +272,7 @@ void mask_world_draw(WorldMeshCommand& command, const RealizedStageOutput& outpu
     command.material_binding.reset();
     command.surface_source.reset();
     command.color_matrix.reset();
+    command.emission.reset();
     command.texture = {};
     command.color = missing_mask_color;
     command.blend_mode = stage_node_registry::default_blend_mode;
@@ -327,6 +352,10 @@ prepare_canvas(RealizedStageOutput& realized, const core::MountedStage& stage,
             composite.surface_source = surface.value()->surface;
             composite.blend_mode = core::stage_blend_mode(node.attachments);
             composite.color_matrix = core::stage_color_matrix(node.attachments);
+            if (const auto found = realized.geometry.groups.find(node.occurrence);
+                found != realized.geometry.groups.end() && found->second.emission)
+                composite.emission =
+                    emission_draw(realized, node.occurrence, *found->second.emission);
             if (const auto* mask = core::stage_visual_mask(node.attachments))
                 mask_canvas_draw(composite, realized, node.occurrence, *mask,
                                  node.flatten_bounds.value_or(realized.geometry.viewport));
@@ -597,6 +626,8 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTe
         auto command = canvas_sprite(draw, sprite, output.geometry, viewport, clock, diagnostics,
                                      sample_media, motion, readback);
         bind_stage_surface(command, draw.visual.surface, output);
+        if (draw.emission)
+            command.emission = emission_draw(output, draw.node, *draw.emission);
         if (draw.visual_mask)
             mask_canvas_draw(command, output, draw.node, *draw.visual_mask, draw.visual.bounds,
                              sprite.resource.video_content_rect.value_or(Rect{0, 0, 1, 1}));
@@ -912,12 +943,13 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
             continue;
         // Explicit bounds are used verbatim, so the mapping never depends on this frame's camera.
         const Rect bounds = frame.bounds ? *frame.bounds : drawn;
-        const bool shaded = group->application || group->composite.color_matrix;
+        const bool shaded =
+            group->application || group->composite.color_matrix || group->composite.emission;
         const auto blur =
             group->blur_radius > 0 ? blur_layout(*group, frame, local, bounds) : std::nullopt;
-        // An authored Material expects the group across its whole texture. Everything else draws at
-        // raster density, which keeps clips and edges on the filtered texels.
-        const bool stretched = group->application.has_value();
+        // Material and emission UVs span the sharp artwork, excluding the blur padding.
+        const bool stretched =
+            group->application || (group->composite.emission && group->composite.emission->mask);
         auto pass_effect = effect;
         if (group->blur_range.maximum > 0) {
             // Poses and Cameras can rescale a bounded frame at any time, so nothing proves a
@@ -998,6 +1030,7 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
                 composite.material_uniform_overrides.clear();
                 composite.material_texture_overrides.clear();
                 composite.color_matrix.reset();
+                composite.emission.reset();
             }
             pass_effect->blur = std::move(filter);
             const auto area = blur->footprint;

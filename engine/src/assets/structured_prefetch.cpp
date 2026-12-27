@@ -1798,6 +1798,11 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                 append_application(*layout->material, authored);
                         } else if (const auto* compositing =
                                        std::get_if<core::Compositing>(&attachment)) {
+                            if (compositing->emission && compositing->emission->mask)
+                                m_index.m_impl->append_asset(
+                                    current, compositing->emission->mask->image,
+                                    core::compiled::AssetKind::Image, current_diagnostics,
+                                    "mounted Stage Emission Mask");
                             if (compositing->mask && compositing->mask->image())
                                 m_index.m_impl->append_asset(current, *compositing->mask->image(),
                                                              core::compiled::AssetKind::Image,

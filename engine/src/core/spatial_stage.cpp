@@ -2502,6 +2502,25 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                      [](float value) { return std::isfinite(value); }))
                 return fail<void>("spatial.invalid_color_matrix",
                                   "Color Matrix requires finite values");
+            if (const auto& emission = compositing->emission) {
+                const auto& tint = emission->tint;
+                const auto unit = [](float v) { return v >= 0 && v <= 1; };
+                if (!(emission->strength >= 0 &&
+                      emission->strength <= registry::maximum_emission_strength) ||
+                    !unit(tint.r) || !unit(tint.g) || !unit(tint.b) || tint.a != 1 ||
+                    (emission->mask && (emission->mask->image.text().empty() ||
+                                        emission->mask->channel > registry::VisualMaskChannel::a)))
+                    return fail<void>(
+                        "spatial.invalid_emission",
+                        "Emission requires opaque RGB, strength from 0 to 64 and a valid mask");
+                if (registry::emission_requires_unmaterialed_mesh &&
+                    std::ranges::any_of(node.attachments, [](const auto& item) {
+                        const auto* mesh = std::get_if<Mesh>(&item);
+                        return mesh && mesh->material;
+                    }))
+                    return fail<void>("spatial.emission_material",
+                                      "Emission requires a Mesh without a Material");
+            }
             if (compositing->mask) {
                 if (!valid_visual_mask(*compositing->mask))
                     return fail<void>("spatial.invalid_visual_mask",
@@ -2521,7 +2540,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             // A clip alone needs no drawable. Output effects always do.
             if (!compositing->clip || compositing->blend_mode != registry::default_blend_mode ||
                 stage_color_matrix(node.attachments) || compositing->mask ||
-                compositing->blur_radius > 0)
+                compositing->emission || compositing->blur_radius > 0)
                 add_count(A::compositing);
         } else if (const auto* deformation = std::get_if<Deformation>(&attachment)) {
             add_count(A::deformation);
@@ -2908,7 +2927,7 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                                       panel_mesh ? primitive_name(panel_mesh->primitive)
                                                  : std::string_view{}))
         return fail<void>("spatial.grid_mesh_ineligible",
-                          "Grid mesh requires a Canvas Visual, a flattened group, or a World "
+                          "Grid mesh requires a Visual, a flattened group, or a World "
                           "plane: " +
                               node.id.text());
     if (layout_count &&
@@ -5074,6 +5093,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
         group.blur_radius = blur == parameters.end()
                                 ? stage_blur_radius(node.attachments)
                                 : static_cast<float>(std::get<double>(blur->second));
+        if (const auto* effects = stage_compositing(node.attachments))
+            group.emission = effects->emission;
         if (const auto* mask = stage_visual_mask(node.attachments))
             apply_stage_parameters(group.visual_mask.emplace(*mask), parameters);
         if (const auto* deformation = stage_deformation(node.attachments))
@@ -5114,6 +5135,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                 if (!node.flatten) {
                     frame.sprites.back().blend_mode = stage_blend_mode(node.attachments);
                     frame.sprites.back().color_matrix = stage_color_matrix(node.attachments);
+                    if (const auto* effects = stage_compositing(node.attachments))
+                        frame.sprites.back().emission = effects->emission;
                     const auto parameters = evaluate_stage_parameters(node, samples);
                     if (const auto* mask = stage_visual_mask(node.attachments))
                         apply_stage_parameters(frame.sprites.back().visual_mask.emplace(*mask),
@@ -5401,6 +5424,8 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 {node.occurrence, attachment_index, std::move(attachment), *world, shape, blended});
             frame.draws.back().blend_mode = stage_blend_mode(node.attachments);
             frame.draws.back().color_matrix = stage_color_matrix(node.attachments);
+            if (const auto* effects = stage_compositing(node.attachments))
+                frame.draws.back().emission = effects->emission;
             if (mask)
                 apply_stage_parameters(frame.draws.back().visual_mask.emplace(*mask),
                                        evaluate_stage_parameters(node, samples));
@@ -5413,6 +5438,10 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                     const auto& b = visual->bounds;
                     append_draw(i, *visual, b, visual->transparent,
                                 {b.x + b.width / 2, b.y + b.height / 2, 0});
+                    frame.draws.back().grid_mesh = node.grid_mesh;
+                    if (const auto* deformation = stage_deformation(node.attachments))
+                        apply_stage_parameters(frame.draws.back().deformation.emplace(*deformation),
+                                               evaluate_stage_parameters(node, samples));
                 }
             } else if (const auto* model = std::get_if<Model>(&attachment)) {
                 const auto parts = samples.models.find(node.occurrence);
