@@ -104,7 +104,8 @@ separated node paths with colon-separated Composition instance boundaries. The
 native compiler remains authoritative for retargeting and occurrence binding validity.
 
 The compiled validator checks selectors against the prepared Model catalog, and Model Profiles
-require a World3D Stage. The feature graph includes their Model and Material dependencies.
+require a World3D Stage. The feature graph includes their Model and Material dependencies, and every
+Visual, Material, texture and Gesture audio that a layered-2D Profile can select.
 Stage cast and direct desired actor lowering resolve the selected Model Profile into a
 single Model-bearing occurrence with the Profile's local alignment, shadow flags and composed
 slot applications. The semantic compositor reserves clip layers 1–4 for Pose, Idle, Expression
@@ -225,6 +226,11 @@ overrides, a condition and visibility. Scene actor cues support the same visual
 axes. Stage cast, Scene, persistent Character, and scoped actor occurrences all resolve through the same
 typed actor target while retaining independent stable presentation identity and sharing the semantic
 Character's gameplay state.
+
+A layered-2D cast member stands with its feet at the anchor Node's transform origin and keeps its
+artwork size. The anchor's `bounds` do not move or scale it, so give the anchor a
+`transform.position`. An anchor with only `bounds` puts a Canvas Character at the Stage's top left,
+usually out of view.
 
 Conditional Stage cast appearances are independent of the Character's tracked Location. Moving a
 Character to another Room or to Unplaced does not remove an otherwise admitted cast appearance;

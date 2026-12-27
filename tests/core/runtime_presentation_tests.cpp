@@ -2660,3 +2660,107 @@ TEST_CASE("Stage publication preparation preserves occurrence identity and is fa
     CHECK_FALSE(rejected.candidate);
     CHECK(occurrences.snapshot() == before);
 }
+
+TEST_CASE("2D Stage cast profiles admit every selectable resource",
+          "[runtime-presentation][feature-contract]")
+{
+    std::ifstream input(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
+    REQUIRE(input.good());
+    const std::string source((std::istreambuf_iterator<char>(input)), {});
+    auto document = json_access::parse(source).value();
+    auto& assets = document["resources"]["assets"];
+    const auto* main = noveltea::test_support::json_object_by_id(assets, "image-main");
+    REQUIRE(main);
+    const auto image = *main;
+    const std::array admitted{"pose-image",       "pose-texture", "clip-image",
+                              "expression-image", "alt-image",    "appearance-image"};
+    for (const auto* name : admitted) {
+        auto asset = image;
+        asset["id"] = name;
+        asset["aliases"] = jsoncons::json::array();
+        asset["path"] = std::string("assets/images/") + name + ".png";
+        assets.push_back(std::move(asset));
+    }
+    auto* hero =
+        noveltea::test_support::json_object_by_id(document["definitions"]["characters"], "hero");
+    REQUIRE(hero);
+    const auto set_image = [](jsoncons::json& layer, const char* name) {
+        layer["visual"]["image"]["id"] = name;
+    };
+    auto& profile = (*hero)["profiles"][0];
+    auto& base = profile["poses"][0]["layers"][0];
+    set_image(base, "pose-image");
+    base["materialTextures"] = json_access::parse(R"([
+      {"name":"s_overlay","source":{"kind":"asset","id":"pose-texture"}}])")
+                                   .value();
+    profile["animationClips"] = json_access::parse(R"([
+      {"id":"wave","clock":"gameplay","frames":[{"durationMs":100,"layers":[
+        {"layerId":"body","visual":{"kind":"image","image":{"kind":"asset","id":"clip-image"}}}]}]}])")
+                                    .value();
+    (*hero)["gestures"] = json_access::parse(R"([
+      {"id":"greet","profiles":[{"profileId":"stage","clipId":"wave","cues":[
+        {"id":"voice","kind":"audio","atMs":0,"asset":{"kind":"asset","id":"audio-voice"},
+         "gain":1,"pan":0}]}]}])")
+                              .value();
+    auto unused = profile;
+    unused["id"] = "alt";
+    set_image(unused["poses"][0]["layers"][0], "alt-image");
+    (*hero)["profiles"].push_back(std::move(unused));
+    auto& expression = (*hero)["expressions"][0];
+    // The neutral Expression leaves the Pose artwork showing.
+    expression["profiles"] = jsoncons::json::array();
+    auto smile = json_access::parse(R"({"id":"smile","profiles":[{"profileId":"stage","layers":[
+      {"layerId":"body","visual":{"kind":"image","image":{"kind":"asset","id":"expression-image"}}}]}]})")
+                     .value();
+    auto coat = smile;
+    coat["id"] = "coat";
+    set_image(coat["profiles"][0]["layers"][0], "appearance-image");
+    (*hero)["expressions"].push_back(std::move(smile));
+    (*hero)["appearances"].push_back(std::move(coat));
+    auto* stage =
+        noveltea::test_support::json_object_by_id(document["stages"], "room:start:default");
+    REQUIRE(stage);
+    (*stage)["cast"] = json_access::parse(R"([
+      {"id":"hero-cast","node":["key-placement"],"character":{"kind":"character","id":"hero"},
+       "condition":{"kind":"always"}}])")
+                           .value();
+    const auto decoded = decode_compiled_project(document, "cast-2d.json");
+    if (!decoded)
+        for (const auto& diagnostic : decoded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(decoded);
+    const auto& project = decoded.value();
+    REQUIRE(project.feature_contract());
+
+    const std::array roots{
+        FeatureDependency{StageId::create_inline_stage("start", "default").value()}};
+    const auto closure = project.feature_contract()->runtime_demand(roots);
+    REQUIRE(closure);
+    for (const auto* name : admitted) {
+        INFO(name);
+        // Only the selected Profile belongs to the Stage.
+        CHECK(closure.value().resources.contains(id<AssetId>(name)) ==
+              (std::string_view(name) != "alt-image"));
+    }
+    CHECK(closure.value().resources.contains(id<AssetId>("audio-voice")));
+    CHECK(closure.value().resources.contains(id<MaterialId>("sprite-material")));
+
+    auto created = SessionState::create(project);
+    REQUIRE(created);
+    auto state = std::move(created).value();
+    REQUIRE(state.commit_room_entry(project, id<RoomId>("start"), std::nullopt));
+    RuntimeWorld world(project, state);
+    const auto resolved = resolve_room(project, state);
+    const auto runtime = project_snapshot(project, state, &resolved);
+    REQUIRE(runtime);
+    const auto stages = mount_resolved_room(project, world, state, resolved, runtime.value());
+    REQUIRE(stages);
+    const auto readiness = project.feature_contract()->mounted_readiness(stages.value().snapshot());
+    if (!readiness)
+        for (const auto& diagnostic : readiness.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(readiness);
+    CHECK(readiness.value().resources.contains(id<AssetId>("pose-image")));
+}

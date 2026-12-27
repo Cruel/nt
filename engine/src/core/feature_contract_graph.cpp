@@ -100,6 +100,24 @@ void append_controller_dependencies(std::set<FeatureDependency>& edges,
             append(type.allowed_styles);
 }
 
+void append_visual_source(std::set<FeatureDependency>& edges, const compiled::Visual& source)
+{
+    std::visit(
+        [&](const auto& visual) {
+            using V = std::decay_t<decltype(visual)>;
+            if constexpr (std::is_same_v<V, compiled::ImageVisual>)
+                edges.insert(visual.image);
+            else if constexpr (std::is_same_v<V, compiled::VideoVisual>) {
+                edges.insert(visual.video);
+                if (visual.transparency.mode == compiled::VideoTransparencyMode::ExternalMask &&
+                    visual.transparency.mask)
+                    edges.insert(*visual.transparency.mask);
+            } else
+                edges.insert(visual.animation);
+        },
+        source);
+}
+
 template<class Entry, class StageNodeType>
 void collect_node(Entry& entry, const StageNodeType& node, const Transform& transform,
                   const std::map<AnimationId, std::set<AssetId>>& animation_mask_images,
@@ -126,23 +144,8 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
             [&](const auto& feature) {
                 using T = std::decay_t<decltype(feature)>;
                 if constexpr (std::is_same_v<T, Visual>) {
-                    if (feature.source) {
-                        std::visit(
-                            [&](const auto& visual) {
-                                using V = std::decay_t<decltype(visual)>;
-                                if constexpr (std::is_same_v<V, compiled::ImageVisual>)
-                                    entry.edges.insert(visual.image);
-                                else if constexpr (std::is_same_v<V, compiled::VideoVisual>) {
-                                    entry.edges.insert(visual.video);
-                                    if (visual.transparency.mode ==
-                                            compiled::VideoTransparencyMode::ExternalMask &&
-                                        visual.transparency.mask)
-                                        entry.edges.insert(*visual.transparency.mask);
-                                } else
-                                    entry.edges.insert(visual.animation);
-                            },
-                            *feature.source);
-                    }
+                    if (feature.source)
+                        append_visual_source(entry.edges, *feature.source);
                     material_edges(feature.material);
                 } else if constexpr (std::is_same_v<T, Mesh>) {
                     entry.requires_spatial_3d = true;
@@ -672,8 +675,52 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
     const auto character_profile_edges = [](const compiled::CharacterDefinition& character,
                                             const compiled::CharacterPresentationProfile& profile) {
         std::set<FeatureDependency> edges;
-        if (!profile.model)
+        const auto append_gesture_audio = [&](const auto& mapping) {
+            for (const auto& cue : mapping.cues)
+                if (const auto* audio = std::get_if<compiled::CharacterAudioGestureCue>(&cue))
+                    edges.emplace(audio->asset);
+        };
+        if (!profile.model) {
+            // Pose, Expression, Appearance and clip can all change after mounting,
+            // so admit every layer source the profile can select.
+            const auto append_textures = [&](const auto& textures) {
+                for (const auto& texture : textures)
+                    edges.emplace(texture.source);
+            };
+            const auto append_patches = [&](const auto& layers) {
+                for (const auto& layer : layers) {
+                    if (layer.visual.specified && layer.visual.value)
+                        append_visual_source(edges, *layer.visual.value);
+                    if (layer.material.specified && layer.material.value)
+                        edges.emplace(*layer.material.value);
+                    append_textures(layer.material_textures);
+                }
+            };
+            for (const auto& pose : profile.poses)
+                for (const auto& layer : pose.layers) {
+                    if (layer.visual)
+                        append_visual_source(edges, *layer.visual);
+                    if (layer.material)
+                        edges.emplace(*layer.material);
+                    append_textures(layer.material_textures);
+                }
+            for (const auto& clip : profile.animation_clips)
+                for (const auto& frame : clip.frames)
+                    append_patches(frame.layers);
+            const auto append_semantics = [&](const auto& semantics) {
+                for (const auto& semantic : semantics)
+                    for (const auto& mapping : semantic.profiles)
+                        if (mapping.profile_id == profile.id)
+                            append_patches(mapping.layers);
+            };
+            append_semantics(character.expressions);
+            append_semantics(character.appearances);
+            for (const auto& gesture : character.gestures)
+                for (const auto& mapping : gesture.profiles)
+                    if (mapping.profile_id == profile.id)
+                        append_gesture_audio(mapping);
             return edges;
+        }
         edges.emplace(profile.model->asset);
         for (const auto& pose : profile.poses)
             if (pose.model && pose.model->clip_asset)
@@ -708,10 +755,7 @@ Result<FeatureContractGraph, Diagnostics> FeatureContractGraph::compile(
                 if (mapping.profile_id == profile.id) {
                     if (mapping.model_clip && mapping.model_clip->clip_asset)
                         edges.emplace(*mapping.model_clip->clip_asset);
-                    for (const auto& cue : mapping.cues)
-                        if (const auto* audio =
-                                std::get_if<compiled::CharacterAudioGestureCue>(&cue))
-                            edges.emplace(audio->asset);
+                    append_gesture_audio(mapping);
                 }
         return edges;
     };
