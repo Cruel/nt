@@ -36,6 +36,7 @@ export interface NodeInspectorHeaderProps {
   project: AuthoringProject | null | undefined;
   readOnly: boolean;
   onRenamed: (newPath: string[]) => void;
+  onPreviewVisibility?: (path: readonly string[], visible: boolean) => () => void;
   onError: (message: string | null) => void;
 }
 
@@ -48,6 +49,7 @@ export function NodeInspectorHeader({
   project,
   readOnly,
   onRenamed,
+  onPreviewVisibility,
   onError,
 }: NodeInspectorHeaderProps) {
   const { t } = useTranslation('workspace');
@@ -137,6 +139,7 @@ export function NodeInspectorHeader({
 
   const handleToggleVisible = (nextVisible: boolean) => {
     if (readOnly) return;
+    const restorePreview = onPreviewVisibility?.(nodePath, nextVisible);
     void commitSpatialNodeVisibility(
       collection,
       recordId,
@@ -144,14 +147,16 @@ export function NodeInspectorHeader({
       nextVisible,
       t('stageTree.command.toggleVisibility'),
     )
-      .then((result) =>
+      .then((result) => {
+        if (!result.ok) restorePreview?.();
         onError(
           result.ok ? null : (result.diagnostics[0]?.message ?? t('stageAttachments.rejected')),
-        ),
-      )
-      .catch((reason: unknown) =>
-        onError(reason instanceof Error ? reason.message : String(reason)),
-      );
+        );
+      })
+      .catch((reason: unknown) => {
+        restorePreview?.();
+        onError(reason instanceof Error ? reason.message : String(reason));
+      });
   };
 
   const handleToggleAnchor = () => {

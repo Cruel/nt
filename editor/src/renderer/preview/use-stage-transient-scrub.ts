@@ -22,6 +22,44 @@ export interface StageTransientScrubController {
   markCommitted: (changed: boolean) => void;
 }
 
+/**
+ * Show a visibility change at once, before the edit is saved. The saved document then replaces it.
+ * This is only a shortcut: if the host cannot show it, the saved document still arrives.
+ * Returns a function that restores the previous picture if the edit is rejected.
+ */
+export function previewStageVisibility(
+  lease: PreviewHostLease,
+  identity: StageTransientScrubIdentity,
+  nodePath: readonly string[],
+  visible: boolean,
+): () => void {
+  const base = {
+    projectInstanceId: identity.projectInstanceId,
+    recordId: identity.recordId,
+    baseRevision: identity.revision,
+    generation: identity.generation,
+  };
+  const patch = { ...base, requestSeq: ++nextTransientRequestSeq };
+  // Mark it committed so the host does not replay it over a later document, such as an Undo.
+  const committed = { ...base, requestSeq: ++nextTransientRequestSeq };
+  void lease
+    .send(async (controller) => {
+      await controller.applyStageTransientPatch({
+        ...patch,
+        nodePath: [...nodePath],
+        ops: [{ op: 'add', path: '/visible', value: visible }],
+      });
+      await controller.markStageTransientCommitted(committed);
+    })
+    .catch(() => undefined);
+  return () => {
+    const clear = { ...base, requestSeq: ++nextTransientRequestSeq };
+    void lease
+      .send((controller) => controller.clearStageTransientPatch(clear))
+      .catch(() => undefined);
+  };
+}
+
 interface ActiveTransientTarget {
   lease: PreviewHostLease;
   projectInstanceId: string;

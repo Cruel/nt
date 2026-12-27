@@ -54,6 +54,23 @@ focused_controller_attachments(const core::StageSnapshot& snapshot)
     return result;
 }
 
+// Mounted Layout documents are keyed by occurrence. They survive an in-place Stage update only
+// while the same occurrences show the same Layouts. The definitions themselves are covered by the
+// Stage resource signature.
+bool same_layout_mounts(const core::StageSnapshot& left, const core::StageSnapshot& right)
+{
+    const auto mounts = [](const core::StageSnapshot& snapshot) {
+        std::map<core::StageOccurrenceId, std::pair<core::LayoutId, core::RenderSurfaceId>> result;
+        for (const auto& stage : snapshot.stages)
+            for (const auto& node : stage.nodes)
+                for (const auto& attachment : node.attachments)
+                    if (const auto* panel = std::get_if<core::LayoutSurface>(&attachment))
+                        result.emplace(node.occurrence, std::pair{panel->layout, panel->surface});
+        return result;
+    };
+    return mounts(left) == mounts(right);
+}
+
 core::Result<std::shared_ptr<const FocusedStageTextFonts>, core::Diagnostics>
 prepare_focused_text_fonts(const core::editor::FocusedEditorDocumentRequest& request,
                            const core::editor::TypedEditorStagePreviewDocument& document)
@@ -3452,7 +3469,7 @@ bool FocusedPreviewPresenter::apply_stage_transient_patch(
     if (state.static_only || owner.kind != FocusedContentKind::Stage || owner.room_adapter ||
         std::ranges::any_of(state.adapter_flags, [](bool flag) { return flag; }) || m_candidate ||
         m_non_room_candidate || !state.snapshot || !state.snapshot->stages ||
-        state.has_mounted_layouts || state.committed_stage_data_json.empty() ||
+        state.committed_stage_data_json.empty() ||
         owner.project_instance_id != request.project_instance_id ||
         owner.record_id != request.record_id || owner.revision != request.base_revision ||
         request.generation == 0 || request.generation != state.sample_generation ||
@@ -3485,8 +3502,8 @@ bool FocusedPreviewPresenter::apply_stage_transient_patch(
     if (!prepared)
         return false;
     auto prepared_state = std::move(*prepared.value_if());
-    if (!mounted_layouts.empty() || !prepared_state.materials || !prepared_state.snapshot ||
-        !prepared_state.snapshot->stages) {
+    if (!prepared_state.materials || !prepared_state.snapshot || !prepared_state.snapshot->stages ||
+        !same_layout_mounts(*state.snapshot->stages, *prepared_state.snapshot->stages)) {
         release_state(prepared_state);
         return false;
     }
@@ -4469,7 +4486,6 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
     prepared_state.manifest_resource_revision = request.resource_revision;
     prepared_state.adapter_flags = {request.model_adapter, request.character_adapter,
                                     request.text_style_adapter, request.material_adapter};
-    prepared_state.has_mounted_layouts = !mounted_layouts.empty();
     if (prepared_state.snapshot && prepared_state.snapshot->stages)
         prepared_state.controller_attachments =
             focused_controller_attachments(*prepared_state.snapshot->stages);
@@ -4481,9 +4497,9 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
 #endif
 
     prepared_state.leased_source_generation = source_generation.value;
-    if (compatible_resources && !prepared_state.has_mounted_layouts &&
-        !m_committed.has_mounted_layouts && prepared_state.snapshot &&
-        m_committed.snapshot->stages && prepared_state.snapshot->stages &&
+    if (compatible_resources && prepared_state.snapshot && m_committed.snapshot->stages &&
+        prepared_state.snapshot->stages &&
+        same_layout_mounts(*m_committed.snapshot->stages, *prepared_state.snapshot->stages) &&
         std::ranges::equal(
             m_committed.snapshot->stages->stages, prepared_state.snapshot->stages->stages,
             [](const core::MountedStage& old_stage, const core::MountedStage& new_stage) {
@@ -4504,43 +4520,47 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
             publication.stages = m_controller_host->compose_transients(publication.stages);
         auto reconciled = m_dependencies.stage.reconcile_focused_in_place(
             publication, frame->viewport, m_dependencies.admit_live_stage);
-        if (!reconciled) {
+        if (reconciled) {
+            auto occurrences = std::move(prepared_state.occurrences);
+            auto snapshot = std::move(prepared_state.snapshot);
+            auto owner = std::move(prepared_state.owner);
+            // The resource signature already matches the authored sampleTimeMs.
+            // Retain any independent playhead seek made since publication.
+            m_committed.occurrences = std::move(occurrences);
+            m_committed.snapshot = std::move(snapshot);
+            m_committed.owner = std::move(owner);
+            if (const auto generation =
+                    runtime::CapabilityGeneration::from_number(request.apply_sequence)) {
+                if (m_committed.query_provider)
+                    static_cast<FocusedRoomQueryProvider*>(m_committed.query_provider.get())
+                        ->set_generation(*generation);
+                if (m_controller_queries)
+                    static_cast<FocusedRoomQueryProvider*>(m_controller_queries.get())
+                        ->set_generation(*generation);
+            }
+            m_committed.sample_generation = request.apply_sequence;
+            m_committed.sample_request_seq = 0;
+            m_committed.controller_request_seq = 0;
+#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
+            m_committed.committed_stage_data_json =
+                std::move(prepared_state.committed_stage_data_json);
+            m_committed.has_transient_patch = false;
+            m_committed.transient_snapshot.reset();
+            m_committed.transient_request_seq = 0;
+#endif
+            if (m_dependencies.world_presentation_changed)
+                m_dependencies.world_presentation_changed();
+            notify_controller_state();
+            release_state(prepared_state);
+            m_dependencies.complete(request, "applied", {});
+            return true;
+        }
+        // A Layout image can still be queued for this GPU frame. A full replacement always works.
+        if (mounted_layouts.empty()) {
             auto diagnostics = std::move(reconciled).error();
             release_state(prepared_state);
             return reject(std::move(diagnostics));
         }
-        auto occurrences = std::move(prepared_state.occurrences);
-        auto snapshot = std::move(prepared_state.snapshot);
-        auto owner = std::move(prepared_state.owner);
-        // The resource signature already matches the authored sampleTimeMs.
-        // Retain any independent playhead seek made since publication.
-        m_committed.occurrences = std::move(occurrences);
-        m_committed.snapshot = std::move(snapshot);
-        m_committed.owner = std::move(owner);
-        if (const auto generation =
-                runtime::CapabilityGeneration::from_number(request.apply_sequence)) {
-            if (m_committed.query_provider)
-                static_cast<FocusedRoomQueryProvider*>(m_committed.query_provider.get())
-                    ->set_generation(*generation);
-            if (m_controller_queries)
-                static_cast<FocusedRoomQueryProvider*>(m_controller_queries.get())
-                    ->set_generation(*generation);
-        }
-        m_committed.sample_generation = request.apply_sequence;
-        m_committed.sample_request_seq = 0;
-        m_committed.controller_request_seq = 0;
-#if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
-        m_committed.committed_stage_data_json = std::move(prepared_state.committed_stage_data_json);
-        m_committed.has_transient_patch = false;
-        m_committed.transient_snapshot.reset();
-        m_committed.transient_request_seq = 0;
-#endif
-        if (m_dependencies.world_presentation_changed)
-            m_dependencies.world_presentation_changed();
-        notify_controller_state();
-        release_state(prepared_state);
-        m_dependencies.complete(request, "applied", {});
-        return true;
     }
     if (compatible_resources) {
         reset_controller_preview();

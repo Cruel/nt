@@ -54,6 +54,7 @@ const host = vi.hoisted(() => ({
   transientPatch: vi
     .fn<(patch: StageTransientPatch) => Promise<void>>()
     .mockResolvedValue(undefined),
+  transientCommitted: vi.fn().mockResolvedValue(undefined),
   transientClear: vi
     .fn<(clear: StageTransientClear) => Promise<void>>()
     .mockResolvedValue(undefined),
@@ -86,6 +87,7 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
         setFocusedControllerMode: host.controller,
         applyStageTransientPatch: host.transientPatch,
         clearStageTransientPatch: host.transientClear,
+        markStageTransientCommitted: host.transientCommitted,
         isFocusedControllerActive: (generation: number) =>
           committed?.sampleGeneration === generation &&
           host.controller.mock.calls.at(-1)?.[2] === 'play',
@@ -485,6 +487,7 @@ describe('Stage editor viewport command boundary', () => {
     host.controller.mockClear();
     host.transientPatch.mockClear();
     host.transientClear.mockClear();
+    host.transientCommitted.mockClear();
     host.deferApply = false;
     host.publish = null;
     host.fail = null;
@@ -638,6 +641,32 @@ describe('Stage editor viewport command boundary', () => {
       ...event,
     });
   }
+
+  it('shows a visibility toggle at once and restores the picture when the edit is rejected', async () => {
+    render(<StageEditor tab={tab} />);
+    await waitFor(() => expect(host.configure).toHaveBeenCalled());
+    const commit = window.noveltea.nativeProjectPatch as ReturnType<typeof vi.fn>;
+    let reject = (_error: Error) => {};
+    commit.mockImplementationOnce(() => new Promise((_resolve, fail) => (reject = fail)));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide other' }));
+    // The picture changes while the edit is still being saved.
+    await waitFor(() => expect(host.transientPatch).toHaveBeenCalledTimes(1));
+    expect(host.transientPatch.mock.lastCall?.[0]).toMatchObject({
+      recordId: 'hall',
+      nodePath: ['other'],
+      ops: [{ op: 'add', path: '/visible', value: false }],
+    });
+    await waitFor(() => expect(host.transientCommitted).toHaveBeenCalledTimes(1));
+    expect(host.transientClear).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(commit).toHaveBeenCalled());
+    await act(async () => reject(new Error('rejected')));
+    await waitFor(() => expect(host.transientClear).toHaveBeenCalledTimes(1));
+    expect(host.transientClear.mock.lastCall![0].requestSeq).toBeGreaterThan(
+      host.transientPatch.mock.lastCall![0].requestSeq,
+    );
+  });
 
   it('authors speech-reactive transform drivers through native history', async () => {
     const project = structuredClone(useProjectStore.getState().admittedProject!);

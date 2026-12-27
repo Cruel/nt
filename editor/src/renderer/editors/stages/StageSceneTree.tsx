@@ -232,6 +232,7 @@ export function StageSceneTree({
   canEditRegions,
   onEditRegions,
   onCreateAnimationFromVideo,
+  onPreviewVisibility,
   onError,
 }: {
   collection: 'stages' | 'compositions';
@@ -248,6 +249,7 @@ export function StageSceneTree({
   canEditRegions?: (path: string[]) => boolean;
   onEditRegions?: (path: string[]) => void;
   onCreateAnimationFromVideo?: (path: string[]) => void;
+  onPreviewVisibility?: (path: readonly string[], visible: boolean) => () => void;
   onError: (message: string | null) => void;
 }) {
   const { t } = useTranslation('workspace');
@@ -568,19 +570,24 @@ export function StageSceneTree({
       if (mutationsDisabled || entry.compositionId) return;
       const currentlyVisible = entry.node.visible !== false;
       void runMutation(async () => {
+        const restorePreview = onPreviewVisibility?.(entry.path, !currentlyVisible);
         const result = await commitSpatialNodeVisibility(
           collection,
           recordId,
           entry.path,
           !currentlyVisible,
           t('stageTree.command.toggleVisibility'),
-        );
+        ).catch((error: unknown) => {
+          restorePreview?.();
+          throw error;
+        });
         if (!result.ok) {
+          restorePreview?.();
           onError(result.diagnostics[0]?.message ?? t('stageTree.error.visibilityRejected'));
         }
       });
     },
-    [mutationsDisabled, runMutation, collection, recordId, onError, t],
+    [mutationsDisabled, runMutation, collection, recordId, onPreviewVisibility, onError, t],
   );
 
   const handleMove = useCallback(

@@ -60,8 +60,16 @@ document.
 
 ### Full replacements
 
-Any other edit sends the whole document. A Stage with mounted Layouts is always rebuilt rather than updated in
-place. While a Stage is being edited, its replacement is prepared with the full-workspace framing. Do not
+Any other edit sends the whole document. The engine updates the Stage in place when the resources, space and
+mounted Layouts (same occurrences, Layouts and surfaces) are unchanged, and keeps the live Layout documents.
+Otherwise it builds a replacement. If a live Layout cannot be admitted during an in-place update, the engine
+also falls back to a replacement.
+
+A visibility toggle also sends a temporary patch, so the picture changes before the edit is saved. A rejected
+edit restores it. A second toggle made before the first is applied waits for the saved document, because a new
+temporary patch replaces the previous one.
+
+While a Stage is being edited, its replacement is prepared with the full-workspace framing. Do not
 publish the authored framing and restore the workspace afterwards: the restore can wait a frame, and the
 picture flashes with letterbox bars.
 

@@ -4122,7 +4122,76 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
     drain_async();
     INFO(last_diagnostic);
     REQUIRE(completions.back() == std::pair<std::string, std::string>{"layout-add", "applied"});
-    CHECK(world_backend.generation() > after_mat_gen);
+    const auto after_layout_gen = world_backend.generation();
+    CHECK(after_layout_gen > after_mat_gen);
+
+    // Edits that keep the same mounted Layouts update in place and keep the live documents.
+    const auto hud_occurrence = world_backend.frame()->snapshot->stages.front().nodes[2].occurrence;
+    const auto hud_document = layouts.focused_surface_document(hud_occurrence);
+    REQUIRE(hud_document);
+    const auto hud_unloads = std::ranges::count(backend.calls, "unload:" + *hud_document);
+    document["stages"][0]["nodes"][1]["visible"] = false;
+    REQUIRE(
+        presenter.apply(make_stage_request("layout-keep", 10, "rev-10", expanded_resources, 2)));
+    CHECK(completions.back() == std::pair<std::string, std::string>{"layout-keep", "applied"});
+    CHECK(world_backend.generation() == after_layout_gen);
+    CHECK_FALSE(world_backend.frame()->snapshot->stages.front().nodes[1].visible);
+    // The panel itself can be hidden and shown again.
+    for (const bool visible : {false, true}) {
+        const auto sequence = visible ? 12u : 11u;
+        document["stages"][0]["nodes"][2]["visible"] = visible;
+        REQUIRE(presenter.apply(make_stage_request(
+            "layout-toggle", sequence, "rev-" + std::to_string(sequence), expanded_resources, 2)));
+        CHECK(completions.back() ==
+              std::pair<std::string, std::string>{"layout-toggle", "applied"});
+        CHECK(world_backend.generation() == after_layout_gen);
+        CHECK(world_backend.frame()->layout_surfaces.contains(hud_occurrence) == visible);
+        CHECK(layouts.focused_surface_document(hud_occurrence) == hud_document);
+    }
+    // A temporary change, such as an Inspector drag, also works with the Layout mounted.
+    core::editor::StageTransientPatchRequest show_node{
+        .project_instance_id = "project",
+        .record_id = "world",
+        .base_revision = "rev-12",
+        .generation = 12,
+        .request_seq = 1,
+        .node_path = {core::StageNodeId::create(
+                          document["stages"][0]["nodes"][1]["id"].as<std::string>())
+                          .value()},
+        .ops = {{core::editor::StageTransientPatchOpKind::Add, "/visible", jsoncons::json(true)}},
+    };
+    REQUIRE(presenter.apply_stage_transient_patch(show_node));
+    CHECK(world_backend.frame()->snapshot->stages.front().nodes[1].visible);
+    CHECK(world_backend.generation() == after_layout_gen);
+    CHECK(world_backend.frame()->layout_surfaces.contains(hud_occurrence));
+    CHECK(layouts.focused_surface_document(hud_occurrence) == hud_document);
+    REQUIRE(presenter.clear_stage_transient_patch({.project_instance_id = "project",
+                                                   .record_id = "world",
+                                                   .base_revision = "rev-12",
+                                                   .generation = 12,
+                                                   .request_seq = 2}));
+    CHECK_FALSE(world_backend.frame()->snapshot->stages.front().nodes[1].visible);
+    CHECK(std::ranges::count(backend.calls, "unload:" + *hud_document) == hud_unloads);
+
+    // If the live Layout cannot be admitted this frame, the edit falls back to a replacement.
+    live_stage_admission_succeeds = false;
+    document["stages"][0]["nodes"][1]["visible"] = true;
+    REQUIRE(
+        presenter.apply(make_stage_request("layout-busy", 13, "rev-13", expanded_resources, 2)));
+    CHECK(completions.back().first == "layout-toggle");
+    drain_async();
+    live_stage_admission_succeeds = true;
+    REQUIRE(completions.back() == std::pair<std::string, std::string>{"layout-busy", "applied"});
+    CHECK(world_backend.generation() > after_layout_gen);
+
+    // Showing the Layout on another surface needs a replacement.
+    const auto before_surface_gen = world_backend.generation();
+    document["stages"][0]["nodes"][2]["layoutSurface"]["surface"] = "other-surface";
+    REQUIRE(
+        presenter.apply(make_stage_request("layout-surface", 14, "rev-14", expanded_resources, 2)));
+    drain_async();
+    REQUIRE(completions.back() == std::pair<std::string, std::string>{"layout-surface", "applied"});
+    CHECK(world_backend.generation() > before_surface_gen);
 
     // 8. A same-manifest Stage space change (starting from a committed Stage with no mounted
     // layouts and an unchanged resource signature) must bypass in-place reconciliation via the
@@ -4130,7 +4199,7 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
     document["layouts"] = jsoncons::json::array();
     document["stages"][0]["nodes"] = jsoncons::json::array();
     REQUIRE(
-        presenter.apply(make_stage_request("layout-clear", 10, "rev-10", expanded_resources, 2)));
+        presenter.apply(make_stage_request("layout-clear", 15, "rev-15", expanded_resources, 2)));
     drain_async();
     INFO(last_diagnostic);
     REQUIRE(completions.back() == std::pair<std::string, std::string>{"layout-clear", "applied"});
@@ -4138,7 +4207,7 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
     const auto completions_before_space = completions.size();
     document["stages"][0]["space"] = "canvas-2d";
     REQUIRE(
-        presenter.apply(make_stage_request("space-change", 11, "rev-11", expanded_resources, 2)));
+        presenter.apply(make_stage_request("space-change", 16, "rev-16", expanded_resources, 2)));
     CHECK(completions.size() == completions_before_space);
     drain_async();
     INFO(last_diagnostic);
@@ -4152,7 +4221,7 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
     workspace_viewport = Size{150, 100};
     document["stages"][0]["space"] = "world-3d";
     REQUIRE(presenter.apply(
-        make_stage_request("workspace-replacement", 12, "rev-12", expanded_resources, 2)));
+        make_stage_request("workspace-replacement", 17, "rev-17", expanded_resources, 2)));
     drain_async();
     INFO(last_diagnostic);
     REQUIRE(completions.back() ==

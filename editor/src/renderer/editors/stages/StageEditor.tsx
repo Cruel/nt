@@ -44,6 +44,7 @@ import { useTranslation } from 'react-i18next';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import type { PreviewHostLease } from '@/preview/preview-host-pool';
 import {
+  previewStageVisibility,
   useStageTransientScrub,
   type StageTransientScrubIdentity,
 } from '@/preview/use-stage-transient-scrub';
@@ -1107,6 +1108,27 @@ export function StageEditor({
       generation: residentGeneration,
     };
   }, [proof, residentGeneration]);
+  const visibilityPreviewGeneration = useRef<number | null>(null);
+  const previewVisibility = useCallback(
+    (path: readonly string[], visible: boolean) => {
+      // A temporary change replaces the previous one. A second toggle before the first is applied would
+      // undo the first on screen, so it waits for the saved document instead.
+      if (
+        !edit ||
+        !lease ||
+        !transientScrubIdentity ||
+        visibilityPreviewGeneration.current === transientScrubIdentity.generation
+      )
+        return () => undefined;
+      visibilityPreviewGeneration.current = transientScrubIdentity.generation;
+      const restore = previewStageVisibility(lease, transientScrubIdentity, path, visible);
+      return () => {
+        visibilityPreviewGeneration.current = null;
+        restore();
+      };
+    },
+    [edit, lease, transientScrubIdentity],
+  );
   const transientNodePath = useMemo<string[] | null>(() => {
     if (!edit || selectedKeys.length !== 1 || !selection || selection.compositionId) return null;
     return JSON.parse(selection.key) as string[];
@@ -1163,6 +1185,7 @@ export function StageEditor({
             selectedKeys={selectedKeys}
             onSelectNode={selectNode}
             onSelectNodes={selectNodes}
+            onPreviewVisibility={previewVisibility}
             onFrameNode={() => {
               const configuration = configRef.current;
               if (lease && configuration)
@@ -1748,6 +1771,7 @@ export function StageEditor({
                     project={project}
                     readOnly={nodeReadOnly}
                     onRenamed={(newPath) => selectNode(JSON.stringify(newPath))}
+                    onPreviewVisibility={previewVisibility}
                     onError={setError}
                   />
 

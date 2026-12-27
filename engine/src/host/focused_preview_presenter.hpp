@@ -206,7 +206,6 @@ private:
         std::vector<core::editor::FocusedEditorManifestProjection> manifest_resources;
         std::string manifest_resource_revision;
         std::uint64_t leased_source_generation = 0;
-        bool has_mounted_layouts = false;
         std::array<bool, 4> adapter_flags{};
         std::map<core::StageNodeKey, std::vector<core::StageControllerAttachment>>
             controller_attachments;
