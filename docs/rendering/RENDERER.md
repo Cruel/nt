@@ -226,8 +226,12 @@ always use `normal`.
   decodes. Color Matrix, tint and blending then work in linear light, and Visual Masks always read the
   stored channels. `Engine3DMaterialInputs::blend_mode` and `set_output_pipeline()` pass the Blend Mode
   only for a draw that blends, so Screen and Multiply bound their source and opaque draws keep values
-  above one. A preset highlight uses its `_linear` fragment; an authored hotspot fragment writes display
-  color and is not converted.
+  above one.
+- Both Canvas and World bind highlights as HotspotOverlay draws. Presets use their `_linear`
+  fragments in HDR. Authored hotspot fragments retain their display-color contract.
+- HDR grading and emission use high precision. The renderer limits premultiplied light to 65504
+  per channel at half-float storage boundaries. It also bounds samples before processing a group,
+  extracting bloom or resolving the scene because additive blending can exceed that limit.
 - MToon fill, matcap, rim, emission and outline color follow the same rule. The primary and hull draws
   of one Material take the pipeline of the output they are drawn for. Vertex programs do not read it,
   so skinned, morphed and deformed silhouettes match in camera, depth and shadow passes of both
@@ -251,6 +255,9 @@ always use `normal`.
   indexed blending, float32 blending or HDR MSAA. Unsupported devices fall back to SDR with a
   deduplicated `stage.hdr_fallback` warning and visible requested/effective diagnostics, while still
   rejecting incompatible reachable custom fragments (`stage.hdr_incompatible_material`).
+  The renderer loads the required resolve and bloom programs on first use. Missing programs fail
+  admission. SDR fallback skips bloom and the extra resolve view before a chain, so a single pass
+  needs only one private RGBA8 intermediate.
 - A surface must be produced in an earlier view than the one that samples it. Feedback, undeclared and
   out-of-order reads are errors. Stage Output postprocess chains reserve one view per pass and
   alternate between up to two private RGBA8 targets before the single output promotion. Empty chains

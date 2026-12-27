@@ -53,7 +53,9 @@ public:
         bool preflight);
     [[nodiscard]] bool retained_stage_sample() const noexcept { return m_retained_stage_sample; }
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-    [[nodiscard]] StageOutputCost stage_output_cost(const StageSurfacePass& pass) const;
+    [[nodiscard]] static StageOutputCost
+    stage_output_cost(const StageSurfacePass& pass, const HdrCapabilityDiagnostics& capability,
+                      bool depth);
     core::Result<void, core::Diagnostics> draw_stage_output_inspection(StageSurfacePass pass,
                                                                        RenderSurfaceLease& target);
     void set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs,
@@ -119,6 +121,9 @@ private:
     [[nodiscard]] EffectivePipeline resolve_effective_pipeline(const StageSurfacePass& pass,
                                                                bool record_diagnostics);
     [[nodiscard]] EffectivePipeline probe_effective_pipeline(const StageSurfacePass& pass) const;
+    [[nodiscard]] static EffectivePipeline
+    effective_pipeline_for(const StageSurfacePass& pass,
+                           const HdrCapabilityDiagnostics& capability);
     [[nodiscard]] core::Result<void, core::Diagnostics>
     validate_hdr_materials(std::span<const StageSurfacePass> passes) const;
     // Every private target the producer in `scratch_slot` draws through.
@@ -155,7 +160,6 @@ private:
     lease_stage_surface(RenderSurfaceExtent extent, bool with_depth, std::uint64_t output_bytes,
                         RenderSurfaceFormat format);
     [[nodiscard]] RenderSurfaceFormat storable_format(RenderSurfaceFormat format) const;
-    [[nodiscard]] bool linear_hdr_ready() const;
     core::Result<void, core::Diagnostics>
     append_shadow_passes(std::vector<StageSurfacePass>& passes, bool preflight);
     RenderHost* m_render_host;

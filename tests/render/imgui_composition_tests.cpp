@@ -7162,6 +7162,27 @@ TEST_CASE("HDR Canvas groups shade once, blur, mask and deform in linear light",
         return art;
     };
 
+    SECTION("nested maximum emission saturates at the half-float storage boundary")
+    {
+        auto light = canvas_artwork("light", {0, 0, 128, 128}, {1, 1, 1, 1});
+        const Compositing glow{.emission = Emission{.strength = 64}};
+        light.attachments.emplace_back(glow);
+        for (const auto* name : {"inner", "outer", "meter"}) {
+            auto parent = canvas_node(name);
+            parent.flatten = true;
+            parent.children = {std::move(light)};
+            parent.attachments.emplace_back(glow);
+            light = std::move(parent);
+        }
+        // 65 cubed overflows half. Bring the stored value back down before tone mapping.
+        constexpr float scale = 1.f / 65504.f;
+        std::get<Compositing>(light.attachments.back()) =
+            Compositing{.color_matrix = ColorMatrix{scale, 0, 0,     0, 0, 0, scale, 0, 0, 0,
+                                                    0,     0, scale, 0, 0, 0, 0,     0, 1, 0}};
+        render({light});
+        check_near(fixture, 64, 64, resolved_reinhard({1, 1, 1, 1}), .012);
+    }
+
     SECTION("nested blur keeps the mask on the artwork and leaks nothing past it")
     {
         enum class Shade {
@@ -8567,6 +8588,32 @@ TEST_CASE("Two processed Room endpoints fill the Stage views and share one memor
         }
         return total;
     };
+
+    SECTION("one fallback pass needs only one RGBA8 intermediate and no resolve view")
+    {
+        fixture.renderer.set_force_hdr_unsupported_for_test("No float targets");
+        auto canvas = canvas_stage(StageSurfaceExtent{128, 128});
+        canvas.nodes.erase(canvas.nodes.begin() + 1, canvas.nodes.end());
+        canvas.outputs.front().postprocess = {chain.front()};
+        const auto passes = endpoint({canvas});
+        REQUIRE(passes.size() == 1);
+        constexpr std::uint64_t needed = 3u * 128 * 128 * 4;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        const auto cost = fixture.renderer.stage_output_cost(passes.front());
+        CHECK(cost.pipeline.effective == "sdr");
+        CHECK(cost.passes == 3);
+        CHECK(cost.bytes == needed);
+#endif
+        fixture.renderer.set_effect_memory_limit_for_test(needed - 1);
+        CHECK(code(fixture.renderer.validate_stage_surface_passes(passes)) ==
+              "stage.effect_memory_capacity");
+        fixture.renderer.set_effect_memory_limit_for_test(needed);
+        REQUIRE(fixture.renderer.validate_stage_surface_passes(passes));
+        begin_blend_frame(fixture);
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+        CHECK_FALSE(fixture.renderer.retained_stage_sample());
+        read_blend_pixels(fixture);
+    }
 
     SECTION("exactly 96 views, then retained endpoints that cost none")
     {

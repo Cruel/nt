@@ -76,14 +76,9 @@ StageSurfaceExecutor::allocate_stage_output_surface(const core::StageSurfaceSize
 
 RenderSurfaceFormat StageSurfaceExecutor::storable_format(RenderSurfaceFormat format) const
 {
-    return format == RenderSurfaceFormat::Rgba16f && linear_hdr_ready()
+    return format == RenderSurfaceFormat::Rgba16f && m_render_host->probe_hdr_capability().supported
                ? format
                : RenderSurfaceFormat::Rgba8;
-}
-
-bool StageSurfaceExecutor::linear_hdr_ready() const
-{
-    return m_render_host->probe_hdr_capability().supported && m_geometry.hdr_resolve_ready();
 }
 
 core::Result<RenderSurfaceLease, core::Diagnostics>
@@ -194,16 +189,23 @@ StageSurfaceExecutor::probe_effective_pipeline(const StageSurfacePass& pass) con
 {
     if (!pass.effect || pass.effect->requested_pipeline != core::ColorPipeline::Hdr)
         return {};
+    return effective_pipeline_for(pass, m_render_host->probe_hdr_capability());
+}
+
+StageSurfaceExecutor::EffectivePipeline
+StageSurfaceExecutor::effective_pipeline_for(const StageSurfacePass& pass,
+                                             const HdrCapabilityDiagnostics& capability)
+{
+    if (!pass.effect || pass.effect->requested_pipeline != core::ColorPipeline::Hdr)
+        return {};
     // A group whose surface fell back to RGBA8 composites in display color for this frame.
     const bool storable = !pass.effect->keep_linear ||
                           (pass.target && pass.target->format == RenderSurfaceFormat::Rgba16f);
-    if (storable && linear_hdr_ready())
+    if (storable && capability.supported)
         return {core::ColorPipeline::Hdr, core::ColorPipeline::Hdr, {}};
-    const auto capability = m_render_host->probe_hdr_capability();
     return {core::ColorPipeline::Hdr, core::ColorPipeline::Sdr,
             !capability.supported ? capability.reason
-            : !storable           ? "Canvas group surface has no linear storage."
-                                  : "Built-in HDR resolve shader is unavailable."};
+                                  : "Canvas group surface has no linear storage."};
 }
 
 StageSurfaceExecutor::EffectivePipeline
@@ -234,7 +236,8 @@ StageSurfaceExecutor::validate_hdr_materials(std::span<const StageSurfacePass> p
             continue;
         if (const auto* quads = std::get_if<QuadBatch>(&pass.content)) {
             for (const auto& command : quads->commands()) {
-                if (command.material.valid() && !m_geometry.accepts_hdr_output(command.material))
+                if (command.material.valid() && !command.is_hotspot_overlay() &&
+                    !m_geometry.accepts_hdr_output(command.material))
                     return Result::failure({{.code = hdr_incompatible_material.code,
                                              .message = hdr_incompatible_material.message}});
             }
@@ -274,7 +277,9 @@ std::vector<EffectSurfaceAllocation> StageSurfaceExecutor::producer_allocations(
          .depth = world}};
     if (!pass.effect)
         return result;
-    for (std::uint16_t index = 0; index < pass.effect->intermediates.size(); ++index)
+    const auto count = std::min(pass.effect->intermediates.size(),
+                                pass.effect->intermediate_count(pipeline.effective));
+    for (std::uint16_t index = 0; index < count; ++index)
         result.push_back({.kind = EffectSurfaceAllocation::Kind::Intermediate,
                           .scratch_slot = scratch_slot,
                           .index = index,
@@ -412,8 +417,15 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
             const auto effective_pipeline = probe_effective_pipeline(pass);
             const bool blooms =
                 active_bloom(pass, effective_pipeline.effective == core::ColorPipeline::Hdr);
-            const std::uint32_t filters =
-                (pass.effect ? pass.effect->filter_views : 0) + (blooms ? stage_bloom_views : 0);
+            if (effective_pipeline.effective == core::ColorPipeline::Hdr &&
+                !pass.effect->keep_linear && !m_geometry.ensure_hdr_resolve(blooms))
+                return Result::failure(
+                    {{.code = blooms ? "stage.bloom_program_unavailable"
+                                     : "stage.hdr_resolve_unavailable",
+                      .message = "Required HDR output shaders are unavailable"}});
+            const auto filters = static_cast<std::uint32_t>(
+                (pass.effect ? pass.effect->filter_count(effective_pipeline.effective) : 0) +
+                (blooms ? stage_bloom_views : 0));
             const auto reserved = plan.producers.reserve(2 + filters, device_views);
             if (!reserved)
                 return Result::failure({reserved.error()});
@@ -765,9 +777,6 @@ StageSurfaceExecutor::bloom_stage_surface(const core::StageBloom& bloom, std::ui
 {
     using Result = core::DiagnosticResult<std::uint16_t>;
     using Step = GeometrySubmission::BloomStep;
-    if (!m_geometry.bloom_ready())
-        return Result::failure(
-            {"stage.bloom_program_unavailable", "Stage bloom programs are unavailable"});
     std::array<RenderSurfaceResource, stage_bloom_levels> levels{};
     for (std::uint16_t level = 0; level < stage_bloom_levels; ++level) {
         auto target = m_render_host->stage_surface_intermediate(
@@ -833,9 +842,9 @@ StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
     if (!effect.postprocess.empty()) {
         const auto count = effect.postprocess.size();
         const bool hdr_resolve_step = effective_hdr;
-        const bool hdr_requested = effect.requested_pipeline == core::ColorPipeline::Hdr;
-        const std::size_t expected_views = count + (hdr_requested ? 1u : 0u);
-        const std::size_t expected_intermediates = std::min<std::size_t>(2, expected_views);
+        const auto expected_views = effect.filter_count(effect.requested_pipeline);
+        const auto expected_intermediates = effect.intermediate_count(effect.requested_pipeline);
+        const auto target_count = effect.intermediate_count(pipeline.effective);
         if (count > core::max_stage_output_postprocess_passes || effect.blur ||
             effect.filter_views != expected_views ||
             effect.intermediates.size() != expected_intermediates)
@@ -847,6 +856,8 @@ StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
                 effect.intermediate_format(index) != RenderSurfaceFormat::Rgba8)
                 return Result::failure(
                     {"stage.postprocess_reservation", "Expected full-size RGBA8 intermediates"});
+            if (index >= target_count)
+                continue;
             auto target = m_render_host->stage_surface_intermediate(scratch_slot, index, extent);
             if (!target)
                 return Result::failure(target.error());
@@ -877,7 +888,7 @@ StageSurfaceExecutor::filter_stage_surface(const StageSurfaceEffect& effect,
         const Rect viewport{0, 0, static_cast<float>(extent.width),
                             static_cast<float>(extent.height)};
         for (std::size_t index = 0; index < count; ++index, ++view) {
-            const auto& target = targets[(index + target_offset) % targets.size()];
+            const auto& target = targets[(index + target_offset) % target_count];
             if (source == target.texture)
                 return Result::failure(
                     {"stage.surface_aliasing", "Stage postprocess cannot sample its target"});
@@ -1499,9 +1510,11 @@ void submit_editor_gizmo_meshes(RenderHost& render_host, bgfx::ViewId view,
                              BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
 }
 
-StageOutputCost StageSurfaceExecutor::stage_output_cost(const StageSurfacePass& pass) const
+StageOutputCost StageSurfaceExecutor::stage_output_cost(const StageSurfacePass& pass,
+                                                        const HdrCapabilityDiagnostics& capability,
+                                                        bool depth)
 {
-    const auto pipeline = probe_effective_pipeline(pass);
+    const auto pipeline = effective_pipeline_for(pass, capability);
     const auto name = [](core::ColorPipeline value) {
         return value == core::ColorPipeline::Hdr ? "hdr" : "sdr";
     };
@@ -1511,12 +1524,13 @@ StageOutputCost StageSurfaceExecutor::stage_output_cost(const StageSurfacePass& 
     if (!pass.target)
         return result;
     const bool hdr = pipeline.effective == core::ColorPipeline::Hdr;
-    result.passes = static_cast<std::uint16_t>(2 + (pass.effect ? pass.effect->filter_views : 0) +
-                                               (active_bloom(pass, hdr) ? stage_bloom_views : 0));
+    result.passes = static_cast<std::uint16_t>(
+        2 + (pass.effect ? pass.effect->filter_count(pipeline.effective) : 0) +
+        (active_bloom(pass, hdr) ? stage_bloom_views : 0));
     result.bytes = EffectSurfaceAllocation{.kind = EffectSurfaceAllocation::Kind::Output,
                                            .extent = pass.target->extent,
                                            .format = pass.target->format,
-                                           .depth = m_render_host->has_depth(pass.target->surface)}
+                                           .depth = depth}
                        .bytes();
     for (const auto& allocation : producer_allocations(pass, pipeline, 0))
         result.bytes += allocation.bytes();
@@ -1532,7 +1546,7 @@ StageSurfaceExecutor::draw_stage_output_inspection(StageSurfacePass pass,
         return Result::failure({{.code = "stage.inspection_unavailable",
                                  .message = "The inspected output has no finished image"}});
     if (pass.effect && pass.effect->inspection == StageOutputInspection::HdrIntensity &&
-        !m_geometry.hdr_intensity_ready())
+        !m_geometry.ensure_hdr_intensity())
         return Result::failure({{.code = "stage.inspection_unavailable",
                                  .message = "The HDR intensity program is unavailable"}});
     const auto source = pass.target;

@@ -3,6 +3,7 @@
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 
 #include "host/stage_draw_plan.hpp"
+#include "render/bgfx/bgfx_stage_surface_executor.hpp"
 #include "render/bgfx/render_host.hpp"
 #include "render/bgfx/stage_producer_schedule.hpp"
 #include "noveltea/core/editor_runtime_protocol.hpp"
@@ -550,7 +551,7 @@ void isolate_inspected_output(StageDrawPlan& plan, const RealizedStageFrame& fra
 [[nodiscard]] core::editor::StageViewportInspectionSnapshot
 build_stage_viewport_inspection_snapshot(
     const RealizedStageFrame& frame, const core::editor::StageViewportInspectionRequest& request,
-    bool standalone_composition)
+    bool standalone_composition, const HdrCapabilityDiagnostics& capability)
 {
     core::editor::StageViewportInspectionSnapshot snap;
     snap.project_instance_id = request.project_instance_id;
@@ -576,9 +577,11 @@ build_stage_viewport_inspection_snapshot(
         const bool world = std::holds_alternative<WorldMeshBatch>(pass.content);
         const auto bytes = EffectSurfaceAllocation{.kind = EffectSurfaceAllocation::Kind::Output,
                                                    .extent = lease->extent,
+                                                   .format = lease->format,
                                                    .depth = world}
                                .bytes();
-        const std::uint16_t filters = pass.effect ? pass.effect->filter_views : 0;
+        const auto cost = StageSurfaceExecutor::stage_output_cost(pass, capability, world);
+        const auto filters = static_cast<std::uint16_t>(cost.passes - 2);
         snap.surfaces.push_back({kind, std::move(label), lease->extent.width, lease->extent.height,
                                  bytes, filters, world});
         ++snap.surface_pool_used;
@@ -586,26 +589,9 @@ build_stage_viewport_inspection_snapshot(
             std::holds_alternative<LayoutSurfaceMaterialBatch>(pass.content))
             return;
         ++snap.producer_used;
-        snap.view_used = static_cast<std::uint16_t>(snap.view_used + 2u + filters);
-        if (!pass.effect)
-            return;
-        const auto& effect = *pass.effect;
-        const auto samples = world && effect.scratch_format == RenderSurfaceFormat::Rgba8
-                                 ? RenderHost::world_scratch_samples()
-                                 : std::uint16_t{1};
-        snap.effect_working_set_bytes +=
-            bytes + EffectSurfaceAllocation{.kind = EffectSurfaceAllocation::Kind::Scratch,
-                                            .extent = lease->extent,
-                                            .format = effect.scratch_format,
-                                            .samples = samples,
-                                            .depth = world}
-                        .bytes();
-        for (std::size_t i = 0; i < effect.intermediates.size(); ++i)
-            snap.effect_working_set_bytes +=
-                EffectSurfaceAllocation{.kind = EffectSurfaceAllocation::Kind::Intermediate,
-                                        .extent = effect.intermediates[i],
-                                        .format = effect.intermediate_format(i)}
-                    .bytes();
+        snap.view_used = static_cast<std::uint16_t>(snap.view_used + cost.passes);
+        if (pass.effect)
+            snap.effect_working_set_bytes += cost.bytes;
     };
 
     for (const auto& output : frame.outputs) {

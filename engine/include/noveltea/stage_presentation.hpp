@@ -473,7 +473,8 @@ public:
         const RealizedStageFrame& source, const core::StageTransformSamples& transforms,
         const core::StageViewOverrides& views, const core::StageBoundsSamples& bounds = {},
         std::optional<Size> camera_preview_viewport = std::nullopt,
-        const std::function<RenderSurfaceLease(Rect, bool)>& camera_preview_surface = {},
+        const std::function<RenderSurfaceLease(Rect, bool, RenderSurfaceFormat)>&
+            camera_preview_surface = {},
         const core::StageEvaluationSamples::ModelMotionSamples& models = {});
     [[nodiscard]] const RealizedStageFrame*
     frame(core::PresentationSnapshotRevision revision) const noexcept;

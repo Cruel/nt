@@ -1045,6 +1045,15 @@ TEST_CASE("shader compiler compiles dual-mode SDR and linear HDR scene fragments
         "    gl_FragColor = noveltea_premultiply_alpha(c);\n"
         "}\n");
 
+    write_text(options.project_root / "shaders" / "singleton_pipeline_2d.fs.sc",
+               "$input v_texcoord0, v_color0\n"
+               "#include <bgfx_shader.sh>\n"
+               "SAMPLER2D(s_texColor, 0);\n"
+               "#define PIPELINE_SIZE 1\n"
+               "uniform vec4 u_outputPipeline [PIPELINE_SIZE];\n"
+               "void main() { gl_FragColor = texture2D(s_texColor, v_texcoord0) * v_color0 * "
+               "u_outputPipeline[0].x; }\n");
+
     // Array declaration u_outputPipeline[2].
     write_text(options.project_root / "shaders" / "array_pipeline_2d.fs.sc",
                "$input v_texcoord0, v_color0\n"
@@ -1153,6 +1162,13 @@ TEST_CASE("shader compiler compiles dual-mode SDR and linear HDR scene fragments
     auto array_req = dual_2d_req;
     array_req.fragment_source = "project:/shaders/array_pipeline_2d.fs.sc";
     CHECK_FALSE(compiler.compile_source_program(array_req, options).success());
+    array_req.fragment_source = "project:/shaders/singleton_pipeline_2d.fs.sc";
+    const auto singleton = compiler.compile_source_program(array_req, options);
+    CHECK_FALSE(singleton.success());
+    CHECK(std::count_if(
+              singleton.diagnostics.begin(), singleton.diagnostics.end(), [](const auto& item) {
+                  return item.message.find("non-array vec4 u_outputPipeline") != std::string::npos;
+              }) == 3);
 
     // 8. Non-scene role (postprocess) rejects dual-mode shaderOutput.
     const noveltea::ShaderSourceProgramRequest post_req{

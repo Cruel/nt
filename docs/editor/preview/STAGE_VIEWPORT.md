@@ -145,7 +145,8 @@ The request's `output` holds its position in `outputs` and a mode, or null.
 - Any new camera movement, framing or reset stops the smooth zoom that is still running.
 - Edit fills the whole viewport and draws the camera's frame as a guide. Preview uses the normal game fit.
 - The camera inset shows the authored camera while editing. The engine draws it and handles its dragging; the
-  editor stores only its visibility, size and edge. Do not add an HTML version.
+  editor stores only its visibility, size and edge. The inset keeps HDR groups linear until the
+  camera resolves to RGBA8. Its surface cache distinguishes storage requests even at the same size.
 
 ## Settings demo
 

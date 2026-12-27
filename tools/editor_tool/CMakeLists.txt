@@ -123,6 +123,10 @@ list(LENGTH NOVELTEA_SHADER_PROGRAMS _worker_program_fields)
 math(EXPR _worker_program_last "${_worker_program_fields} - 1")
 foreach(_index RANGE 0 ${_worker_program_last} 3)
     list(GET NOVELTEA_SHADER_PROGRAMS ${_index} _program)
+    # The renderer loads these only for effective HDR draws and reports missing programs then.
+    if(_program MATCHES "^(hdr_resolve|bloom_.*|hotspot_.*_linear)$")
+        continue()
+    endif()
     string(APPEND _worker_programs "\"${_program}\",\n")
 endforeach()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/engine_worker_shader_programs.inc"

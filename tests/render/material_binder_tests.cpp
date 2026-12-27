@@ -767,10 +767,14 @@ TEST_CASE(
                                    .surface_samplers = detail_sampler,
                                    .prepared = &draw1_sdr},
             &diagnostics);
+        QuadCommand linear_group;
+        linear_group.linear_texture = true;
+        linear_group.blend_mode = stage_node_registry::BlendMode::screen;
         const auto r2 = binder.bind_system_material(
             project, mat_2d_dual.id, prog_2d,
             BgfxMaterialBindInputs{.role = ShaderRole::Engine2D,
                                    .output_pipeline = MaterialOutputPipeline::LinearHdr,
+                                   .quad_command = &linear_group,
                                    .surface_samplers = detail_sampler,
                                    .prepared = &draw2_hdr},
             &diagnostics);
@@ -788,7 +792,7 @@ TEST_CASE(
         CHECK(r1.program.idx == r2.program.idx);
         CHECK(r2.program.idx == r3.program.idx);
         CHECK(find_uniform_2d(draw1_sdr) == std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
-        CHECK(find_uniform_2d(draw2_hdr) == std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f});
+        CHECK(find_uniform_2d(draw2_hdr) == std::array<float, 4>{1.0f, 1.0f, 1.0f, 0.0f});
         CHECK(find_uniform_2d(draw3_sdr) == std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
         CHECK(std::any_of(draw2_hdr.samplers.begin(), draw2_hdr.samplers.end(),
                           [](const auto& s) { return s.stage == 12; }));

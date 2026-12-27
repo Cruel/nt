@@ -2200,6 +2200,8 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
     identity_input << "video-alpha-wrapper=engine-2d-stage-13:" << wrap_video_alpha << '\n';
     identity_input << "interface=" << request.interface_contract << '\n';
     identity_input << "interface_fingerprint=" << request.interface_fingerprint << '\n';
+    if (request.shader_output == MaterialShaderOutput::SdrAndLinearHdr)
+        identity_input << "output-pipeline=scalar-vec4\n";
     identity_input << "shader_output=" << to_string(request.shader_output) << '\n';
     identity_input << "varying=" << effective_varying.identity << '\n'
                    << effective_varying_text << '\n';
@@ -2385,6 +2387,21 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                             "shaderc preprocessing failed while reflecting sampler stages.\n" +
                                 preprocessed.output);
                         return AppendStatus::ReflectionFailed;
+                    }
+                    // Binary reflection reports one element for both a scalar and an array[1].
+                    // Inspect the active declaration before caching a successful variant.
+                    if (stage.stage == ShaderStage::Fragment &&
+                        request.shader_output == MaterialShaderOutput::SdrAndLinearHdr) {
+                        static const std::regex array_declaration{
+                            R"(\buniform\b[^;{}]*\bu_outputPipeline\s*\[)"};
+                        if (std::regex_search(preprocessed.payload, array_declaration)) {
+                            add_contract_diagnostic(
+                                result.diagnostics, stage.stage, stage.source.path,
+                                "Dual-mode fragment shader for target '" + variant.name +
+                                    "' requires a non-array vec4 u_outputPipeline uniform.",
+                                variant.name);
+                            return AppendStatus::ContractFailed;
+                        }
                     }
                     sampler_stages =
                         sampler_stage_declarations(preprocessed.payload, "NOVELTEA_SAMPLER_STAGE(");

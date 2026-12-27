@@ -233,17 +233,28 @@ struct StageSurfaceEffect {
     std::optional<core::StageBloom> bloom = std::nullopt;
     StageOutputInspection inspection = StageOutputInspection::Final;
 
+    [[nodiscard]] std::size_t filter_count(core::ColorPipeline pipeline) const noexcept
+    {
+        // Only a chain following an actual HDR resolve needs a separate resolve view.
+        return postprocess.empty()
+                   ? filter_views
+                   : postprocess.size() + (pipeline == core::ColorPipeline::Hdr ? 1u : 0u);
+    }
+
+    [[nodiscard]] std::size_t intermediate_count(core::ColorPipeline pipeline) const noexcept
+    {
+        return postprocess.empty() ? intermediates.size()
+                                   : std::min<std::size_t>(2, filter_count(pipeline));
+    }
+
     void reserve_postprocess(RenderSurfaceExtent extent)
     {
-        const bool hdr_with_postprocess =
-            requested_pipeline == core::ColorPipeline::Hdr && !postprocess.empty();
-        // When an HDR output also has SDR postprocess passes, resolve into an RGBA8
-        // intermediate first (1 extra view), then run the SDR postprocess chain before promotion.
-        filter_views =
-            static_cast<std::uint16_t>(postprocess.size() + (hdr_with_postprocess ? 1u : 0u));
-        intermediates.assign(
-            std::min<std::size_t>(2, postprocess.size() + (hdr_with_postprocess ? 1u : 0u)),
-            extent);
+        filter_views = 0;
+        intermediates.clear();
+        if (postprocess.empty())
+            return;
+        filter_views = static_cast<std::uint16_t>(filter_count(requested_pipeline));
+        intermediates.assign(intermediate_count(requested_pipeline), extent);
     }
 
     [[nodiscard]] RenderSurfaceFormat intermediate_format(std::size_t index) const noexcept

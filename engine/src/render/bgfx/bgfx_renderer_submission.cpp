@@ -374,7 +374,10 @@ Renderer::stage_output_color_pipeline_diagnostics() const noexcept
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 StageOutputCost Renderer::stage_output_cost(const StageSurfacePass& pass) const
 {
-    return m_stage_surfaces ? m_stage_surfaces->stage_output_cost(pass) : StageOutputCost{};
+    if (!m_stage_surfaces)
+        return {};
+    return bgfx_backend::StageSurfaceExecutor::stage_output_cost(
+        pass, hdr_capability(), pass.target && m_render_host->has_depth(pass.target->surface));
 }
 
 core::Result<void, core::Diagnostics>

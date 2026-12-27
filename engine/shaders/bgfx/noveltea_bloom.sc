@@ -1,19 +1,19 @@
 #ifndef NOVELTEA_BLOOM_SC
 #define NOVELTEA_BLOOM_SC
 
+#include "noveltea_shader.sc"
+
 // [0]: source texel size, source size in texels.
 // [1]: threshold, threshold * softKnee, scatter, unused.
 uniform highp vec4 u_bloom[2];
 
-// Largest finite half float, and the share of it one level may hold: four levels accumulate
-// at scatter 1 without overflowing their half-float targets.
-#define NOVELTEA_BLOOM_MAX 65504.0
+// Four levels can accumulate at scatter 1 without overflowing a half-float target.
 #define NOVELTEA_BLOOM_LEVEL_MAX 16376.0
 
 // Soft-knee highlight extraction from one premultiplied linear texel.
 highp vec3 noveltea_bloom_extract(highp vec3 premultiplied_rgb)
 {
-    highp vec3 rgb = min(max(premultiplied_rgb, vec3_splat(0.0)), vec3_splat(NOVELTEA_BLOOM_MAX));
+    highp vec3 rgb = noveltea_half_rgb(premultiplied_rgb);
     highp float b = max(rgb.r, max(rgb.g, rgb.b));
     highp float t = u_bloom[1].x;
     highp float k = u_bloom[1].y;

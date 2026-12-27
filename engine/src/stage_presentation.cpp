@@ -2407,7 +2407,8 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
     const RealizedStageFrame& source, const core::StageTransformSamples& transforms,
     const core::StageViewOverrides& views, const core::StageBoundsSamples& bounds,
     std::optional<Size> camera_preview_viewport,
-    const std::function<RenderSurfaceLease(Rect, bool)>& camera_preview_surface,
+    const std::function<RenderSurfaceLease(Rect, bool, RenderSurfaceFormat)>&
+        camera_preview_surface,
     const core::StageEvaluationSamples::ModelMotionSamples& models)
 {
     using Result = core::Result<RealizedStageFrame, core::Diagnostics>;
@@ -2519,7 +2520,8 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
             if (output.world) {
                 output.geometry.viewport = output.world->geometry.viewport;
                 output.world->pass.viewport = output.geometry.viewport;
-                output.world->pass.target = camera_preview_surface(output.geometry.viewport, true);
+                output.world->pass.target = camera_preview_surface(output.geometry.viewport, true,
+                                                                   RenderSurfaceFormat::Rgba8);
                 if (!output.world->pass.target)
                     return failure<RealizedStageFrame>("stage.camera_preview_surface",
                                                        "Camera preview surface unavailable");
@@ -2527,15 +2529,16 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
                     effect && !effect->postprocess.empty())
                     effect->reserve_postprocess(output.world->pass.target->extent);
             } else if (output.surface) {
-                output.surface = camera_preview_surface(output.geometry.viewport, false);
+                output.surface = camera_preview_surface(output.geometry.viewport, false,
+                                                        RenderSurfaceFormat::Rgba8);
                 if (!output.surface)
                     return failure<RealizedStageFrame>("stage.camera_preview_surface",
                                                        "Camera preview Canvas surface unavailable");
                 if (output.output_effect && !output.output_effect->postprocess.empty())
                     output.output_effect->reserve_postprocess(output.surface->extent);
             } else if (output.filtered_canvas_viewport) {
-                output.filtered_canvas_viewport =
-                    camera_preview_surface(output.geometry.viewport, false);
+                output.filtered_canvas_viewport = camera_preview_surface(
+                    output.geometry.viewport, false, RenderSurfaceFormat::Rgba8);
                 if (!output.filtered_canvas_viewport)
                     return failure<RealizedStageFrame>(
                         "stage.camera_preview_surface",
@@ -2545,7 +2548,11 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
                         output.filtered_canvas_viewport->extent);
             }
             for (auto& group : output.groups) {
-                group.surface = camera_preview_surface(output.geometry.viewport, false);
+                group.surface =
+                    camera_preview_surface(output.geometry.viewport, false,
+                                           definition->color_pipeline == core::ColorPipeline::Hdr
+                                               ? RenderSurfaceFormat::Rgba16f
+                                               : RenderSurfaceFormat::Rgba8);
                 if (!group.surface)
                     return failure<RealizedStageFrame>("stage.camera_preview_surface",
                                                        "Camera preview group surface unavailable");

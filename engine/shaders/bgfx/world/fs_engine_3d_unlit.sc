@@ -28,9 +28,9 @@ void main()
             float mask = dot(texture2D(s_emissive, artwork), u_uvRotation);
             emission = noveltea_srgb_to_linear(u_emissiveFactor.rgb) * (u_emissiveFactor.a * mask);
         }
-        vec4 result = noveltea_color_grade(vec4(rgb, base.a), emission);
-        gl_FragColor = noveltea_limit_blend_source(result, u_outputPipeline) *
-            u_colorGrade[5].z * noveltea_visual_mask(v_texcoord0, v_worldPos);
+        highp vec4 result = noveltea_color_grade(vec4(rgb, base.a), emission);
+        result *= u_colorGrade[5].z * noveltea_visual_mask(v_texcoord0, v_worldPos);
+        gl_FragColor = noveltea_limit_blend_source(result, u_outputPipeline);
         return;
     }
     vec3 emissive = texture2D(s_emissive, uv).rgb * u_emissiveFactor.rgb * u_emissiveFactor.a;

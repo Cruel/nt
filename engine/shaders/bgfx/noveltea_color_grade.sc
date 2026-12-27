@@ -10,11 +10,11 @@ uniform vec4 u_outputPipeline;
 
 // Straight RGBA in, premultiplied RGBA out. Transparent input stays empty.
 // In HDR, straight linear RGB retains values above 1 while negative channels floor at 0.
-vec4 noveltea_color_grade(vec4 straight_rgba, vec3 emission)
+highp vec4 noveltea_color_grade(highp vec4 straight_rgba, vec3 emission)
 {
     if (straight_rgba.a <= 0.000001)
         return vec4_splat(0.0);
-    vec4 graded = straight_rgba;
+    highp vec4 graded = straight_rgba;
     if (u_colorGrade[5].x > 0.5)
         graded = vec4(dot(u_colorGrade[0], straight_rgba), dot(u_colorGrade[1], straight_rgba),
                       dot(u_colorGrade[2], straight_rgba), dot(u_colorGrade[3], straight_rgba)) +
@@ -33,7 +33,7 @@ vec4 noveltea_color_grade(vec4 straight_rgba, vec3 emission)
     return noveltea_premultiply_alpha(graded);
 }
 
-vec4 noveltea_color_grade(vec4 straight_rgba)
+highp vec4 noveltea_color_grade(highp vec4 straight_rgba)
 {
     return noveltea_color_grade(straight_rgba, vec3_splat(0.0));
 }

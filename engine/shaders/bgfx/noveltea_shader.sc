@@ -1,12 +1,12 @@
 #ifndef NOVELTEA_SHADER_SC
 #define NOVELTEA_SHADER_SC
 
-vec4 noveltea_premultiply_alpha(vec4 straight_rgba)
+highp vec4 noveltea_premultiply_alpha(highp vec4 straight_rgba)
 {
     return vec4(straight_rgba.rgb * straight_rgba.a, straight_rgba.a);
 }
 
-vec4 noveltea_unpremultiply_alpha(vec4 premultiplied_rgba)
+highp vec4 noveltea_unpremultiply_alpha(highp vec4 premultiplied_rgba)
 {
     if (premultiplied_rgba.a <= 0.000001)
         return vec4_splat(0.0);
@@ -36,6 +36,25 @@ bool noveltea_output_is_linear_hdr(vec4 output_pipeline)
     return output_pipeline.x > 0.5;
 }
 
+// Saturate only at a half-float boundary. Add blending can overflow even finite draws.
+highp float noveltea_half_channel(highp float value)
+{
+    return value > 0.0 ? min(value, 65504.0) : 0.0;
+}
+
+highp vec3 noveltea_half_rgb(highp vec3 rgb)
+{
+    return vec3(noveltea_half_channel(rgb.r), noveltea_half_channel(rgb.g),
+                noveltea_half_channel(rgb.b));
+}
+
+highp vec4 noveltea_draw_texel(highp vec4 texel, vec4 output_pipeline)
+{
+    if (output_pipeline.y > 0.5)
+        texel.rgb = noveltea_half_rgb(texel.rgb);
+    return texel;
+}
+
 // Shared Stage tone mapping curves: 0 = ACES, 1 = Reinhard, 2 = None.
 // Squaring a bright input overflows mediump, so the curve needs highp.
 highp vec3 noveltea_stage_tone_map(highp vec3 linear_rgb, float mode)
@@ -51,25 +70,28 @@ highp vec3 noveltea_stage_tone_map(highp vec3 linear_rgb, float mode)
 
 // Linear light from straight s_texColor RGB, decoding only display-referred sources. HDR only.
 // A source whose RGB exceeds its alpha recovers huge straight values, so bound them before decoding.
-vec3 noveltea_draw_texture_to_linear(vec3 straight_rgb, vec4 output_pipeline)
+highp vec3 noveltea_draw_texture_to_linear(highp vec3 straight_rgb, vec4 output_pipeline)
 {
     return output_pipeline.y > 0.5 ? max(straight_rgb, vec3_splat(0.0))
                                    : noveltea_srgb_to_linear(min(straight_rgb, vec3_splat(1.0)));
 }
 
 // Bounding premultiplied RGB by alpha is the same as clamping straight RGB to 1.
-vec4 noveltea_limit_blend_source(vec4 premultiplied, vec4 output_pipeline)
+highp vec4 noveltea_limit_blend_source(highp vec4 premultiplied, vec4 output_pipeline)
 {
-    return output_pipeline.z > 0.5
-        ? vec4(min(premultiplied.rgb, vec3_splat(premultiplied.a)), premultiplied.a)
-        : premultiplied;
+    if (!noveltea_output_is_linear_hdr(output_pipeline))
+        return premultiplied;
+    highp vec3 rgb = noveltea_half_rgb(premultiplied.rgb);
+    if (output_pipeline.z > 0.5)
+        rgb = min(rgb, vec3_splat(premultiplied.a));
+    return vec4(rgb, premultiplied.a);
 }
 
 // Converts straight-alpha linear RGB to premultiplied output for the active output pipeline.
-vec4 noveltea_output_from_linear(vec4 straight_linear_rgba, vec4 output_pipeline)
+highp vec4 noveltea_output_from_linear(highp vec4 straight_linear_rgba, vec4 output_pipeline)
 {
     float alpha = clamp(straight_linear_rgba.a, 0.0, 1.0);
-    vec3 rgb = noveltea_output_is_linear_hdr(output_pipeline)
+    highp vec3 rgb = noveltea_output_is_linear_hdr(output_pipeline)
         ? max(straight_linear_rgba.rgb, vec3_splat(0.0))
         : noveltea_linear_to_srgb(straight_linear_rgba.rgb);
     return noveltea_limit_blend_source(noveltea_premultiply_alpha(vec4(rgb, alpha)), output_pipeline);
@@ -79,7 +101,7 @@ vec4 noveltea_output_from_linear(vec4 straight_linear_rgba, vec4 output_pipeline
 vec4 noveltea_output_from_srgb(vec4 straight_srgb_rgba, vec4 output_pipeline)
 {
     float alpha = clamp(straight_srgb_rgba.a, 0.0, 1.0);
-    vec3 rgb = noveltea_output_is_linear_hdr(output_pipeline)
+    highp vec3 rgb = noveltea_output_is_linear_hdr(output_pipeline)
         ? noveltea_srgb_to_linear(straight_srgb_rgba.rgb)
         : clamp(straight_srgb_rgba.rgb, vec3_splat(0.0), vec3_splat(1.0));
     return noveltea_limit_blend_source(noveltea_premultiply_alpha(vec4(rgb, alpha)), output_pipeline);

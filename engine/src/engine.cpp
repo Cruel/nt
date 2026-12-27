@@ -3248,21 +3248,25 @@ void Engine::Impl::draw_focused_camera_preview()
         m_camera_preview_raster_extent.value_or(Size{inset.width, inset.height});
     const auto& workspace = m_presentation.reference.size;
     std::size_t slot = 0;
-    const auto allocate = [&](Rect rect, bool depth) -> RenderSurfaceLease {
+    const auto allocate = [&](Rect rect, bool depth,
+                              RenderSurfaceFormat format) -> RenderSurfaceLease {
         const Size size{rect.width / authored.width * raster_extent.width * workspace.width,
                         rect.height / authored.height * raster_extent.height * workspace.height};
         if (slot < m_camera_preview_surfaces.size()) {
             const auto& entry = m_camera_preview_surfaces[slot];
-            if (entry.size == size && entry.depth == depth) {
+            if (entry.size == size && entry.depth == depth && entry.requested_format == format) {
                 ++slot;
                 return entry.lease;
             }
             m_camera_preview_surfaces.resize(slot);
         }
-        auto surface = m_renderer.allocate_stage_surface({0, 0, size.width, size.height}, depth);
+        const Rect area{0, 0, size.width, size.height};
+        auto surface = format == RenderSurfaceFormat::Rgba16f
+                           ? m_renderer.allocate_stage_group_surface(area)
+                           : m_renderer.allocate_stage_surface(area, depth);
         if (!surface)
             return {};
-        m_camera_preview_surfaces.push_back({size, depth, surface.value()});
+        m_camera_preview_surfaces.push_back({size, depth, format, surface.value()});
         ++slot;
         return surface.value();
     };

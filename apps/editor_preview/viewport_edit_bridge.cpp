@@ -6,6 +6,7 @@
 #include "noveltea/core/json_access.hpp"
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "noveltea/engine_tooling.hpp"
+#include "noveltea/renderer.hpp"
 #include "noveltea/stage_presentation.hpp"
 #include "noveltea/stage_viewport_inspection.hpp"
 
@@ -3192,7 +3193,8 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_inspection_set(const char* en
     inspection_request = req;
     last_inspection_seq = req.request_seq;
     auto snapshot = editor_inspection::build_stage_viewport_inspection_snapshot(
-        *view->frame, *inspection_request, view->composition_owner.has_value());
+        *view->frame, *inspection_request, view->composition_owner.has_value(),
+        EngineTooling::renderer(*g_engine).hdr_capability());
     snapshot.output = EngineTooling::focused_stage_output_report(*g_engine, *inspection_request);
     result_json = core::editor::encode_stage_viewport_inspection_snapshot_text(snapshot);
     return result_json.c_str();
@@ -3225,7 +3227,8 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_inspection_snapshot()
         effective.request_seq = last_inspection_seq;
     }
     auto snapshot = editor_inspection::build_stage_viewport_inspection_snapshot(
-        *view->frame, effective, view->composition_owner.has_value());
+        *view->frame, effective, view->composition_owner.has_value(),
+        EngineTooling::renderer(*g_engine).hdr_capability());
     snapshot.output = EngineTooling::focused_stage_output_report(*g_engine, effective);
     result_json = core::editor::encode_stage_viewport_inspection_snapshot_text(snapshot);
     return result_json.c_str();

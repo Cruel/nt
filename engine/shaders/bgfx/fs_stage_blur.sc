@@ -10,11 +10,11 @@ SAMPLER2D(s_texColor, 0);
 // [2]: UV limits of the filled source area.
 uniform highp vec4 u_stageBlur[3];
 
-vec4 blur_tap(highp vec2 uv)
+highp vec4 blur_tap(highp vec2 uv)
 {
-    vec4 color = texture2DLod(s_texColor, clamp(uv + u_stageBlur[0].zw, u_stageBlur[2].xy, u_stageBlur[2].zw), 0.0);
+    highp vec4 color = texture2DLod(s_texColor, clamp(uv + u_stageBlur[0].zw, u_stageBlur[2].xy, u_stageBlur[2].zw), 0.0);
     color += texture2DLod(s_texColor, clamp(uv - u_stageBlur[0].zw, u_stageBlur[2].xy, u_stageBlur[2].zw), 0.0);
-    return color * 0.5;
+    return min(color * 0.5, vec4_splat(65504.0));
 }
 
 // Gaussian with sigma = radius / 3, cut off at the radius.

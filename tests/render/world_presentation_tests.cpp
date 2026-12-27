@@ -11,6 +11,7 @@
 #include "noveltea/assets/prepared_video_texture.hpp"
 #include "noveltea/render/stage_text_resources.hpp"
 #include "noveltea/render/material.hpp"
+#include "noveltea/render_diagnostics.hpp"
 #include "noveltea/core/flow_executor.hpp"
 #include "noveltea/core/session_state.hpp"
 #include "noveltea/presentation/room_presentation.hpp"
@@ -1203,6 +1204,31 @@ TEST_CASE("A focused replacement keeps linear storage for HDR groups",
     CHECK(linear == 1);
     // Only the output itself may use display storage.
     CHECK(ordinary <= 1);
+
+    std::uint64_t generation = 0;
+    const auto surface = [&](RenderSurfaceFormat format) {
+        return std::make_shared<RetainedRenderSurface>(
+            RetainedRenderSurface{{1, ++generation}, {50, 50}, format});
+    };
+    StagePresentationBackend preview(
+        resources, [&](Rect) { return Lease::success(surface(RenderSurfaceFormat::Rgba8)); }, {},
+        {},
+        [&](Rect, const core::StageSurfaceSize*) {
+            return Lease::success(surface(RenderSurfaceFormat::Rgba16f));
+        });
+    REQUIRE(preview.reconcile(snapshot, {100, 100}));
+    const auto inset = preview.sample_disposable(*preview.frame(), {}, {}, {}, Size{100, 100},
+                                                 [&](Rect, bool depth, RenderSurfaceFormat format) {
+                                                     CHECK_FALSE(depth);
+                                                     return surface(format);
+                                                 });
+    REQUIRE(inset);
+    const auto& output = inset.value().outputs.front();
+    REQUIRE(output.filtered_canvas_viewport);
+    CHECK(output.filtered_canvas_viewport->format == RenderSurfaceFormat::Rgba8);
+    REQUIRE(output.groups.size() == 1);
+    CHECK(output.groups.front().surface->format == RenderSurfaceFormat::Rgba16f);
+    CHECK(output.groups.front().composite.surface_source == output.groups.front().surface->surface);
 }
 
 TEST_CASE("Committed Drop occurrences realize as independent Stage roots",
@@ -8206,7 +8232,8 @@ TEST_CASE("Viewport inspection transforms, wireframes, conservative bounds, and 
     req.show_conservative_bounds = true;
     req.show_render_surface_preview = true;
 
-    const auto snap = build_stage_viewport_inspection_snapshot(frame, req, false);
+    const auto snap =
+        build_stage_viewport_inspection_snapshot(frame, req, false, {.supported = true});
     CHECK(snap.selection_resolved);
     CHECK(snap.has_compositing);
     CHECK(snap.has_visual_mask);
@@ -8234,7 +8261,8 @@ TEST_CASE("Viewport inspection transforms, wireframes, conservative bounds, and 
         container.groups.front().composite.color_matrix = ColorMatrix{};
         container.groups.front().blur_radius = 18;
         container.groups.front().blur_range = {18, 18};
-        const auto costs = build_stage_viewport_inspection_snapshot(graded, req, false);
+        const auto costs =
+            build_stage_viewport_inspection_snapshot(graded, req, false, {.supported = true});
         CHECK(costs.view_used == 5);
         CHECK(costs.effect_working_set_bytes == 4u * (3u * 256u * 128u + 64u * 32u));
     }

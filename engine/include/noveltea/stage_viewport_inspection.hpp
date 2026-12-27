@@ -18,6 +18,7 @@ struct RealizedStageFrame;
 struct EditorWorldOverlayOutput;
 struct StageSurfacePass;
 struct StageOutputCost;
+struct HdrCapabilityDiagnostics;
 struct StageDrawPlan;
 namespace core {
 struct StageSnapshot;
@@ -39,7 +40,7 @@ void apply_focused_stage_inspection(std::vector<RealizedStageOutput>& outputs,
 [[nodiscard]] core::editor::StageViewportInspectionSnapshot
 build_stage_viewport_inspection_snapshot(
     const RealizedStageFrame& frame, const core::editor::StageViewportInspectionRequest& request,
-    bool standalone_composition);
+    bool standalone_composition, const HdrCapabilityDiagnostics& capability);
 
 // Null when the previewed Stage has no such output.
 [[nodiscard]] const RealizedStageOutput*

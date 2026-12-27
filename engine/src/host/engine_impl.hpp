@@ -124,6 +124,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     struct CameraPreviewSurface {
         Size size;
         bool depth;
+        RenderSurfaceFormat requested_format;
         RenderSurfaceLease lease;
     };
     std::vector<CameraPreviewSurface> m_camera_preview_surfaces;

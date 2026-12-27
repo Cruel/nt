@@ -59,6 +59,8 @@ For `shaderOutput: sdr-and-linear-hdr`, the shader compiler certifies **each com
 variant independently** (before merging reflection across stages or variants) and requires a live,
 non-array fragment `vec4 u_outputPipeline`. Missing, optimized-out, vertex-stage, array, or
 wrongly typed declarations fail certification and identify the affected target variant.
+The compiler checks the active declaration after preprocessing because binary reflection reports
+one element for both a single vector and an array of length one.
 
 `noveltea_shader.sc` provides shared transfer, alpha, and output helpers:
 
@@ -71,8 +73,8 @@ wrongly typed declarations fail certification and identify the affected target v
 - `noveltea_output_from_linear(vec4 straight_linear_rgba, vec4 output_pipeline)`
 - `noveltea_output_from_srgb(vec4 straight_srgb_rgba, vec4 output_pipeline)`
 
-Certification checks only the shader interface (`vec4 u_outputPipeline` reflection and role
-contract). The shader author remains responsible for correct color-space conversions, blending
+Certification checks only the shader interface (declaration, reflection and role contract).
+The shader author remains responsible for correct color-space conversions, blending
 assumptions, and linear-light arithmetic in both SDR and linear HDR modes.
 
 Custom `engine-2d` fragments continue to have sampler stages 1–12 available (including stage 12),

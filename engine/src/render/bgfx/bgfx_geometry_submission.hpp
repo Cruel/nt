@@ -127,8 +127,7 @@ public:
     [[nodiscard]] const EffectRejection* reject_world_draw(const WorldMeshCommand&) const;
     [[nodiscard]] bool accepts_fragment_effects(const MaterialId&, bool world) const;
     [[nodiscard]] bool accepts_hdr_output(const MaterialId&) const;
-    [[nodiscard]] bool hdr_resolve_ready() const noexcept;
-    [[nodiscard]] bool bloom_ready() const noexcept;
+    [[nodiscard]] bool ensure_hdr_resolve(bool bloom);
     bool shadow_ready() const noexcept;
     bool submit_shadow_caster(std::uint16_t view, const WorldMeshCommand&,
                               const core::CameraMatrices& light);
@@ -166,7 +165,7 @@ public:
     bool submit_bloom_step(std::uint16_t view, std::uint16_t texture, RenderSurfaceExtent source,
                            BloomStep step, const core::StageBloom& bloom);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-    [[nodiscard]] bool hdr_intensity_ready() const noexcept;
+    [[nodiscard]] bool ensure_hdr_intensity();
     void submit_hdr_intensity(std::uint16_t view, std::uint16_t texture,
                               const PreparedQuadGeometry& geometry);
 #endif
@@ -250,6 +249,7 @@ private:
                             std::uint16_t& program, PreparedMaterialBindings* prepared);
 
     RenderHost* m_render_host;
+    const assets::AssetManager* m_assets = nullptr;
     const bool& m_initialized;
     const ShaderMaterialProject* const& m_shader_materials;
     const ShaderStandardInputs& m_shader_standard_inputs;

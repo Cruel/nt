@@ -1064,15 +1064,31 @@ bool GeometrySubmission::accepts_hdr_output(const MaterialId& material) const
     return definition && definition->shader_output == MaterialShaderOutput::SdrAndLinearHdr;
 }
 
-bool GeometrySubmission::hdr_resolve_ready() const noexcept
+bool GeometrySubmission::ensure_hdr_resolve(bool bloom)
 {
-    return bgfx::isValid(bgfx::ProgramHandle{m_hdr_resolve_program}) &&
-           bgfx::isValid(bgfx::UniformHandle{m_hdr_resolve_uniform}) &&
-           bgfx::isValid(bgfx::UniformHandle{m_output_pipeline_uniform});
-}
-
-bool GeometrySubmission::bloom_ready() const noexcept
-{
+    if (!m_assets || !bgfx::isValid(bgfx::UniformHandle{m_output_pipeline_uniform}))
+        return false;
+    const BgfxShaderLoader loader(*m_assets);
+    const auto load = [&](std::uint16_t& program, SystemShader shader) {
+        if (program == UINT16_MAX)
+            program = loader.load_program(shader).idx;
+    };
+    if (m_hdr_resolve_uniform == UINT16_MAX)
+        m_hdr_resolve_uniform = bgfx::createUniform("u_hdrResolve", bgfx::UniformType::Vec4).idx;
+    if (m_hdr_resolve_uniform == UINT16_MAX)
+        return false;
+    if (!bloom) {
+        load(m_hdr_resolve_program, SystemShader::HdrResolve);
+        return bgfx::isValid(bgfx::ProgramHandle{m_hdr_resolve_program});
+    }
+    load(m_bloom_extract_program, SystemShader::BloomExtract);
+    load(m_bloom_down_program, SystemShader::BloomDown);
+    load(m_bloom_up_program, SystemShader::BloomUp);
+    load(m_bloom_resolve_program, SystemShader::BloomResolve);
+    if (m_bloom_uniform == UINT16_MAX)
+        m_bloom_uniform = bgfx::createUniform("u_bloom", bgfx::UniformType::Vec4, 2).idx;
+    if (m_bloom_sampler == UINT16_MAX)
+        m_bloom_sampler = bgfx::createUniform("s_bloom", bgfx::UniformType::Sampler).idx;
     return std::ranges::all_of(
                std::array{m_bloom_extract_program, m_bloom_down_program, m_bloom_up_program,
                           m_bloom_resolve_program},
@@ -1532,8 +1548,17 @@ void GeometrySubmission::submit_hdr_resolve(std::uint16_t view, std::uint16_t te
 }
 
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-bool GeometrySubmission::hdr_intensity_ready() const noexcept
+bool GeometrySubmission::ensure_hdr_intensity()
 {
+    if (m_editor_hdr_intensity_program == UINT16_MAX && m_assets) {
+        const BgfxShaderLoader loader(*m_assets);
+        m_editor_hdr_intensity_program =
+            loader
+                .load_resolved_program("system:/editor-viewport/shaders/bgfx/" +
+                                       std::string(loader.shader_variant()) +
+                                       "/editor_hdr_intensity")
+                .idx;
+    }
     return bgfx::isValid(bgfx::ProgramHandle{m_editor_hdr_intensity_program});
 }
 
@@ -2009,6 +2034,7 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
         return;
     }
 
+    m_assets = assets;
     const BgfxShaderLoader shader_loader(*assets);
     m_quad_program = shader_loader.load_program(SystemShader::Quad).idx;
 #if NOVELTEA_ENABLE_MODEL_3D
@@ -2046,8 +2072,6 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_editor_bounds_sampler = bgfx::createUniform("s_editorBounds", bgfx::UniformType::Sampler).idx;
     m_editor_outline_colors =
         bgfx::createUniform("u_editorOutlineColors", bgfx::UniformType::Vec4, 2).idx;
-    m_editor_hdr_intensity_program =
-        shader_loader.load_resolved_program(editor_base + "editor_hdr_intensity").idx;
     m_editor_grid_program = shader_loader.load_resolved_program(editor_base + "editor_grid").idx;
     m_editor_grid_rotation =
         bgfx::createUniform("u_editorGridRotation", bgfx::UniformType::Mat4).idx;
@@ -2061,14 +2085,6 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_masked_quad_program = shader_loader.load_program(SystemShader::MaskedQuad).idx;
     m_stage_blur_program = shader_loader.load_program(SystemShader::StageBlur).idx;
     m_stage_blur_uniform = bgfx::createUniform("u_stageBlur", bgfx::UniformType::Vec4, 3).idx;
-    m_hdr_resolve_program = shader_loader.load_program(SystemShader::HdrResolve).idx;
-    m_hdr_resolve_uniform = bgfx::createUniform("u_hdrResolve", bgfx::UniformType::Vec4).idx;
-    m_bloom_extract_program = shader_loader.load_program(SystemShader::BloomExtract).idx;
-    m_bloom_down_program = shader_loader.load_program(SystemShader::BloomDown).idx;
-    m_bloom_up_program = shader_loader.load_program(SystemShader::BloomUp).idx;
-    m_bloom_resolve_program = shader_loader.load_program(SystemShader::BloomResolve).idx;
-    m_bloom_uniform = bgfx::createUniform("u_bloom", bgfx::UniformType::Vec4, 2).idx;
-    m_bloom_sampler = bgfx::createUniform("s_bloom", bgfx::UniformType::Sampler).idx;
     m_output_pipeline_uniform =
         bgfx::createUniform("u_outputPipeline", bgfx::UniformType::Vec4).idx;
     m_masked_world_mesh_program = shader_loader.load_program(SystemShader::MaskedWorldMesh).idx;
@@ -2136,6 +2152,7 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
 
 void GeometrySubmission::shutdown(const assets::AssetManager* assets)
 {
+    m_assets = nullptr;
     if (assets) {
         assets->bind_texture_loader(nullptr);
         assets->bind_model_loader(nullptr);
@@ -2343,8 +2360,7 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
                                        command.hotspot_image_dimensions.height};
     inputs.hotspot_mask_dimensions = {command.hotspot_mask_dimensions.width,
                                       command.hotspot_mask_dimensions.height};
-    const bool hotspot_overlay = command.hotspot_image_dimensions.width > 0.0f &&
-                                 command.hotspot_image_dimensions.height > 0.0f;
+    const bool hotspot_overlay = command.is_hotspot_overlay();
     bgfx::TextureHandle hotspot_image = BGFX_INVALID_HANDLE;
     if (hotspot_overlay && command.texture.valid())
         hotspot_image = bgfx::TextureHandle{command.texture.handle};
@@ -2397,6 +2413,11 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
     }
     if (!bound.ok || !bgfx::isValid(bound.program) || (prepared && !diagnostics.empty()))
         return false;
+    if (hotspot_overlay && m_active_output_pipeline == MaterialOutputPipeline::LinearHdr) {
+        bound.program.idx = linear_hotspot_program(command, bound.program.idx);
+        if (!bgfx::isValid(bound.program))
+            return false;
+    }
     const bool effects =
         (command.color_matrix || command.emission || command.visual_mask) && !hotspot_overlay;
     if (effects && !accepts_fragment_effects(command.material, false)) {

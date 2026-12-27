@@ -13,7 +13,7 @@ highp vec3 noveltea_hdr_resolve_display(highp vec3 linear_rgb, float mode)
 vec4 noveltea_hdr_resolve(highp vec4 scene, highp vec3 bloom, float mode)
 {
     highp float a = clamp(scene.a, 0.0, 1.0);
-    highp vec3 S = max(scene.rgb, vec3_splat(0.0));
+    highp vec3 S = noveltea_half_rgb(scene.rgb);
     highp vec3 C = a > 0.000001 ? (S / a) : vec3_splat(0.0);
     highp vec3 H = noveltea_hdr_resolve_display(bloom, mode);
     highp float h = max(H.r, max(H.g, H.b));

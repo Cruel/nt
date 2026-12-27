@@ -163,6 +163,11 @@ struct QuadCommand {
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     bool editor_wireframe = false;
 #endif
+
+    [[nodiscard]] bool is_hotspot_overlay() const noexcept
+    {
+        return hotspot_image_dimensions.width > 0.0f && hotspot_image_dimensions.height > 0.0f;
+    }
 };
 
 // Maps a batch's logical coordinates to top-left raster pixels of its target.

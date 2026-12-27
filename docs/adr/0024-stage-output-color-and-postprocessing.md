@@ -33,6 +33,20 @@ clock advances. Rebuild disposable realization from the authored chain and
 its inputs. Include non-default declarations in the Save Contract and omit
 defaults by coordinate space so unchanged Projects keep their existing hashes.
 
+## Per-draw shader inputs
+
+The Canvas implementation in [#964](https://github.com/Cruel/nt/issues/964)
+amends the original reservation of `u_outputPipeline.yzw` in
+[#957](https://github.com/Cruel/nt/issues/957) and [#959](https://github.com/Cruel/nt/issues/959).
+The same shader can read either a display image or a linear group and draw it
+with different Blend Modes. The pipeline alone cannot tell the shader whether
+to decode the texture or limit the source before blending.
+
+For HDR draws, `x` selects linear output, `y` marks an already linear source and
+`z` requests the Screen or Multiply limit. Only `w` remains reserved at zero.
+Every component is zero for SDR. The [shader contract](../engine/SHADER.md)
+applies to built-in and authored scene fragments alike.
+
 ## Why bloom follows visible brightness
 
 Extract bright regions after the scene has blended. This gives occlusion,
