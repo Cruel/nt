@@ -105,6 +105,10 @@ TEST_CASE("Audio Source playback commands clear only on nil and survive Rollback
           "id":"sound-world","space":"canvas-2d","nodes":[
             {"id":"radio","audioSource":{"asset":{"kind":"asset","id":"hum"},"playback":"loop",
              "playing":false}},
+            {"id":"bell","audioSource":{"asset":{"kind":"asset","id":"hum"},"playback":"one-shot",
+             "pitchJitter":2}},
+            {"id":"drip","audioSource":{"asset":{"kind":"asset","id":"hum"},"playback":"interval",
+             "minIntervalMs":1000,"maxIntervalMs":2000}},
             {"id":"plain"}
           ]
         })")
@@ -131,9 +135,13 @@ TEST_CASE("Audio Source playback commands clear only on nil and survive Rollback
             result["id"] = id;
             return result;
         };
+        auto ring = noveltea::core::json_access::parse(R"({
+          "id":"ring","kind":"trigger-stage-audio","owner":"runtime-session",
+          "target":{"slotId":"sound","address":{"compositionInstances":[],"terminal":["bell"]}}})")
+                        .value();
         auto& opening = document["definitions"]["scenes"][1];
         opening["program"]["events"] = scene_events(jsoncons::json::array(
-            {cue("on", "set-stage-audio-playing", "playing", "true"),
+            {ring, cue("on", "set-stage-audio-playing", "playing", "true"),
              cue("range", "set-stage-audio-loop-range", "loopRange",
                  R"({"startMs":100,"endMs":200})"),
              line("first"), cue("off", "set-stage-audio-playing", "playing", "null"),
@@ -157,12 +165,20 @@ TEST_CASE("Audio Source playback commands clear only on nil and survive Rollback
             check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
         REQUIRE(history.find(id));
     };
+    const auto trigger = [](const TypedRuntimeSession& session) {
+        const auto& triggers = session.presentation_state().stage_audio_triggers();
+        return triggers.empty() ? std::uint64_t{0} : triggers.begin()->second;
+    };
     const core::StageAudioOverride first{.playing = true,
                                          .loop_range = core::compiled::AudioLoopRange{100, 200}};
     const core::StageAudioOverride second{.loop_range = core::compiled::AudioLoopOverride{}};
     check(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
     settle(1);
     CHECK(audio(*fixture.session) == first);
+    const auto rung = trigger(*fixture.session);
+    CHECK(rung != 0);
+    CHECK(stage_node_named(*fixture.presentation.reconciled_snapshots.back().stages, "bell")
+              .audio_trigger == rung);
     check(dispatch_settled(*fixture.session, core::ContinueInput{}));
     settle(2);
     CHECK(audio(*fixture.session) == second);
@@ -181,6 +197,7 @@ TEST_CASE("Audio Source playback commands clear only on nil and survive Rollback
         REQUIRE(rewound);
         check(rewound.value()->publish_initial_state());
         CHECK(audio(*rewound.value()) == first);
+        CHECK(trigger(*rewound.value()) == 0);
     }
 
     REQUIRE(execute_session_lua(fixture, R"(
@@ -198,12 +215,25 @@ TEST_CASE("Audio Source playback commands clear only on nil and survive Rollback
         assert(not stages.set_audio_loop_range('sound-world', 'radio', {startMs=5, endMs=5}))
         assert(not stages.set_audio_loop_range('sound-world', 'radio', {startMs=0.5, endMs=5}))
         assert(not noveltea.stage_presentation.set_audio_playing('sound', 'radio', true))
+        for _, value in ipairs({true, false}) do
+            assert(not stages.set_audio_playing('sound-world', 'bell', value))
+        end
+        assert(not stages.set_audio_playing('sound-world', 'bell', nil))
+        for _, node in ipairs({'bell', 'drip'}) do
+            assert(not stages.set_audio_loop_range('sound-world', node, 'full'))
+            assert(not stages.set_audio_loop_range('sound-world', node, nil))
+        end
+        for _, node in ipairs({'radio', 'drip', 'plain', 'missing'}) do
+            assert(not stages.trigger_audio('sound-world', node))
+        end
+        assert(stages.trigger_audio('sound-world', 'bell'))
     )",
                                 "stage-audio-write"));
     check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
     const core::StageAudioOverride written{.playing = false,
                                            .loop_range = core::compiled::FullAudioLoop{}};
     CHECK(audio(*fixture.session) == written);
+    CHECK(trigger(*fixture.session) > rung);
     const auto slot = core::TypedSaveSlotId::manual(1);
     check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
     REQUIRE(execute_session_lua(fixture, R"(
@@ -215,6 +245,7 @@ TEST_CASE("Audio Source playback commands clear only on nil and survive Rollback
     CHECK(fixture.session->presentation_state().stage_audio_state().empty());
     commit_load_candidate(fixture, slot);
     CHECK(audio(*fixture.session) == written);
+    CHECK(trigger(*fixture.session) == 0);
 }
 
 TEST_CASE("Runtime Lua Light writes merge in order and survive Save Load", "[lighting]")
@@ -813,6 +844,8 @@ TEST_CASE("Controller Stage Parameter emission writes stay disposable until comm
               {"id":"left","flatten":true,"flattenBounds":{"x":0,"y":0,"width":10,"height":10},
                "audioSource":{"asset":{"kind":"asset","id":"hum"},"playback":"loop","gain":0.5},
                "compositing":{"emission":{"strength":0}}},
+              {"id":"bell","audioSource":{"asset":{"kind":"asset","id":"hum"},
+               "playback":"one-shot"}},
               {"id":"right","flatten":true,"flattenBounds":{"x":0,"y":0,"width":10,"height":10},
                "compositing":{"emission":{"strength":0}}}]}
           ]
@@ -836,6 +869,8 @@ TEST_CASE("Controller Stage Parameter emission writes stay disposable until comm
     const auto& left = stage_node_named(*snapshot, "left");
     const auto& right = stage_node_named(*snapshot, "right");
     auto context = std::make_shared<StageControllerContext>(root.occurrence, &fixture.project);
+    std::vector<core::StageOccurrenceId> rung;
+    context->set_audio_trigger([&](core::StageOccurrenceId source) { rung.push_back(source); });
     core::StageEvaluationSamples samples;
     ScriptRuntime controllers;
     REQUIRE(controllers.initialize({&fixture.sources}));
@@ -872,6 +907,11 @@ TEST_CASE("Controller Stage Parameter emission writes stay disposable until comm
             assert(left:set_parameters({['audioSource.gain']=0}))
             assert(not left:set_parameters({['audioSource.pitch']=5}))
             assert(not assert(__nt_controller_ctx:node('right')):set_parameters({['audioSource.gain']=0}))
+            assert(assert(__nt_controller_ctx:node('bell')):trigger_audio())
+            for _, name in ipairs({'left', 'right'}) do
+                local ok, why = assert(__nt_controller_ctx:node(name)):trigger_audio()
+                assert(ok == nil and why == 'spatial.invalid_audio_target')
+            end
         )",
          .chunk_name = "sign-controller"},
         issuer, core::ControllerCommandBatchInput{root.occurrence, root.key, {}}, context,
@@ -879,6 +919,7 @@ TEST_CASE("Controller Stage Parameter emission writes stay disposable until comm
     if (!invoked)
         UNSCOPED_INFO(invoked.error().message);
     REQUIRE(invoked);
+    CHECK(rung == std::vector{stage_node_named(*snapshot, "bell").occurrence});
     REQUIRE(invoked.value().batch);
     REQUIRE(invoked.value().batch->commands.size() == 2);
     REQUIRE(dispatch_settled(*fixture.session, *invoked.value().batch).diagnostics.empty());

@@ -102,6 +102,7 @@ export const sceneStepTypeValues = [
   'set-stage-parameters',
   'set-stage-audio-playing',
   'set-stage-audio-loop-range',
+  'trigger-stage-audio',
   'stage-playback',
   'video-playback',
   'model-playback',
@@ -729,6 +730,12 @@ const setStageAudioLoopRangeStepSchema = strict({
     .nullable()
     .describe("inherit uses the Asset's markers. null clears the saved override."),
 });
+const triggerStageAudioStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('trigger-stage-audio'),
+  owner: z.enum(scenePresentationOwnerValues),
+  target: stageMotionTargetSchema,
+});
 const stageMotionStepSchema = z.discriminatedUnion('mode', [
   strict({
     ...commonRuntimeStep,
@@ -865,6 +872,7 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   setStageParametersStepSchema,
   setStageAudioPlayingStepSchema,
   setStageAudioLoopRangeStepSchema,
+  triggerStageAudioStepSchema,
   strict({
     ...commonRuntimeStep,
     type: z.literal('stage-playback'),
@@ -1228,6 +1236,13 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         owner: 'active-room',
         target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
         loopRange: 'inherit',
+      };
+    case 'trigger-stage-audio':
+      return {
+        ...common,
+        type,
+        owner: 'active-room',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
       };
     case 'stage-playback':
       return {

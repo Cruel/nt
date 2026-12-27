@@ -2913,6 +2913,7 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         if (!desired_audio)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(
                 std::move(desired_audio).error());
+        candidate.value_if()->bind_audio_triggers(state.stage_audio_triggers());
         candidate.value_if()->bind_blur_reservations(state.stage_blur_reservations());
         if (!desired_motion)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(

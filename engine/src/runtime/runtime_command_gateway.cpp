@@ -243,7 +243,8 @@ RoomCompositionDraftAccess::set_stage_node_audio(const std::optional<core::Stage
     auto* node = m_active && selected && (!m_stage_slot || *m_stage_slot == *selected)
                      ? resolve_draft_node(m_draft, *selected, path)
                      : nullptr;
-    if (!node || !node->audio_source ||
+    // A hook only edits its draft, so it cannot fire anything.
+    if (!node || !node->audio_source || std::holds_alternative<core::StageAudioTrigger>(write) ||
         !core::accepts_stage_audio_write(*node->audio_source, write))
         return Result::failure(
             gateway_error("stage_resolve.invalid_audio",

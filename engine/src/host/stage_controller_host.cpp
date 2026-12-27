@@ -440,6 +440,7 @@ StageControllerHost::advance(const core::StageSnapshot& snapshot,
                                             {},
                                             !environment})
                         .first;
+            found->second.context->set_audio_trigger(m_audio_trigger);
             if (m_preview_activity == node.occurrence)
                 found->second.context->set_preview_activity_inputs(m_preview_inputs);
             if (!environment) {

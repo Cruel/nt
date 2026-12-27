@@ -2088,6 +2088,9 @@ bool GameHost::advance(GameHostAdvanceInput input)
         return true;
     }
 
+    m_runtime_audio_adapter.advance_audio_sources(input.frame_clock.gameplay_delta,
+                                                  input.frame_clock.unscaled_presentation_delta);
+
     // Dispatch may retire the currently realized frame, so retain its logical
     // motion sample before advancing the runtime.
     const auto has_controllers = [](const core::StageSnapshot& snapshot) {
@@ -2151,6 +2154,9 @@ bool GameHost::advance(GameHostAdvanceInput input)
             if (initialized)
                 m_stage_controllers->set_model_pose_lookup(
                     m_dependencies.controller_model_pose_lookup);
+            m_stage_controllers->set_audio_trigger([this](core::StageOccurrenceId source) {
+                m_runtime_audio_adapter.trigger_audio_source(source);
+            });
             if (!initialized) {
                 report_runtime_diagnostics(HostFrameStage::AdvanceRuntime,
                                            one({.code = "stage.controller_vm_initialization",

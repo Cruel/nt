@@ -903,6 +903,22 @@ int set_region_admission(lua_State* state)
     return 1;
 }
 
+int trigger_audio(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    if (!handle)
+        return rejected(state, "spatial.stale_node");
+    auto result = handle->context->trigger_audio(handle->id);
+    if (!result) {
+        auto diagnostics = std::move(result).error();
+        const auto code = diagnostics.front().code;
+        handle->context->report_rejection(std::move(diagnostics));
+        return rejected(state, code.c_str());
+    }
+    lua_pushboolean(state, true);
+    return 1;
+}
+
 int commit_transform(lua_State* state)
 {
     auto* handle = node_handle(state);
@@ -2527,6 +2543,23 @@ core::Result<void, core::Diagnostics> StageControllerContext::play_sfx(
     return Result::success();
 }
 
+core::Result<void, core::Diagnostics>
+StageControllerContext::trigger_audio(core::StageOccurrenceId id)
+{
+    const auto* node = resolve(id);
+    if (!node)
+        return transient_failure<void>("spatial.stale_node", "Audio Source is no longer mounted");
+    const auto* source = core::stage_audio_source(node->attachments);
+    // Transient Nodes are not part of the published Stages, so they have no playback to fire.
+    if (!source || node->transient ||
+        !core::accepts_stage_audio_write(*source, core::StageAudioTrigger{}))
+        return transient_failure<void>("spatial.invalid_audio_target",
+                                       "Only a mounted one-shot Audio Source can be triggered");
+    if (m_audio_trigger)
+        m_audio_trigger(id);
+    return core::Result<void, core::Diagnostics>::success();
+}
+
 void StageControllerContext::begin(const core::StageSnapshot& snapshot,
                                    const core::StageEvaluationSamples& samples,
                                    std::shared_ptr<runtime::ControllerCommandBatch> batch) noexcept
@@ -3808,6 +3841,7 @@ void bind_stage_controller_context(lua_State* state, int environment,
         {"commit_model_clip", model_clip_command<true>},
         {"model_clip", model_clip_command<false>},
         {"set_wind", set_model_wind},
+        {"trigger_audio", trigger_audio},
         {nullptr, nullptr}};
     static const luaL_Reg model_node_methods[] = {
         {"local_matrix", model_matrix<&core::PreparedModelNodePose::local>},

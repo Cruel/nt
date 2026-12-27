@@ -70,6 +70,11 @@ public:
     [[nodiscard]] std::shared_ptr<const core::StageSnapshot>
     compose_transients(std::shared_ptr<const core::StageSnapshot> base) const;
     void reset() noexcept;
+    // Set before the first Controller runs. A preview leaves it out and stays silent.
+    void set_audio_trigger(script::ControllerAudioTrigger trigger)
+    {
+        m_audio_trigger = std::move(trigger);
+    }
     void set_model_pose_lookup(script::StageControllerTransientForest::ModelPoseLookup lookup)
     {
         if (m_transients)
@@ -170,6 +175,7 @@ private:
     script::StageControllerTransientForest::Admission m_transient_admission;
     script::ControllerSfx m_sfx;
     script::ControllerSfxRetire m_retire_sfx;
+    script::ControllerAudioTrigger m_audio_trigger;
     // Borrowed engine-lifetime totals survive disposable Controller host replacement.
     std::pair<std::uint32_t, std::uint32_t>* m_counters;
 };

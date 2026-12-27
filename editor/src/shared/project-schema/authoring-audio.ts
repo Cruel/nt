@@ -281,7 +281,24 @@ export type AudioSpatialBinding = z.infer<typeof audioSpatialBindingSchema>;
 export const audioSourcePurposeValues = ['ambience', 'sound-effect'] as const;
 export const audioSourcePausePolicyValues = ['gameplay', 'unscaled'] as const;
 
-/** The continuous sound of one Stage Node. Its gain and pitch also accept runtime writers. */
+export const audioSourcePlaybackValues = ['loop', 'one-shot', 'interval'] as const;
+export type AudioSourcePlayback = (typeof audioSourcePlaybackValues)[number];
+export const audioSourceBounds = { intervalMs: [1, 86_400_000], pitchJitter: [0, 12] } as const;
+export const defaultAudioSourcePurpose = (playback: AudioSourcePlayback) =>
+  playback === 'one-shot' ? 'sound-effect' : 'ambience';
+/** Fields that only some playback modes take. */
+export const audioSourceModeFields: Readonly<Record<AudioSourcePlayback, readonly string[]>> = {
+  loop: ['playing', 'loopRange'],
+  'one-shot': ['pitchJitter'],
+  interval: ['playing', 'pitchJitter', 'minIntervalMs', 'maxIntervalMs'],
+};
+const intervalMs = z
+  .number()
+  .int()
+  .min(audioSourceBounds.intervalMs[0])
+  .max(audioSourceBounds.intervalMs[1]);
+
+/** The sound of one Stage Node. Its gain and pitch also accept runtime writers. */
 export function audioSourceSchemaFor<A extends z.ZodType>(
   asset: A,
   gain: z.ZodNumber,
@@ -291,9 +308,29 @@ export function audioSourceSchemaFor<A extends z.ZodType>(
     'audio.stage-source',
     strict({
       asset,
-      playback: z.literal('loop').describe('Repeats for as long as its Stage is mounted.'),
-      purpose: z.enum(audioSourcePurposeValues).optional().describe('Defaults to ambience.'),
-      playing: z.boolean().optional().describe('Defaults to true.'),
+      playback: z
+        .enum(audioSourcePlaybackValues)
+        .describe(
+          'loop repeats while its Stage is mounted. one-shot plays when triggered. interval plays after each random delay.',
+        ),
+      purpose: z
+        .enum(audioSourcePurposeValues)
+        .optional()
+        .describe('Defaults to sound-effect for one-shot and to ambience otherwise.'),
+      playing: z.boolean().optional().describe('Defaults to true. Not for one-shot.'),
+      minIntervalMs: intervalMs
+        .optional()
+        .describe('Shortest delay before each firing. Required for interval.'),
+      maxIntervalMs: intervalMs
+        .optional()
+        .describe('Longest delay before each firing. Required for interval.'),
+      pitchJitter: z
+        .number()
+        .finite()
+        .min(audioSourceBounds.pitchJitter[0])
+        .max(audioSourceBounds.pitchJitter[1])
+        .optional()
+        .describe('Random pitch change of each firing, in semitones either way. Not for loop.'),
       gain: gain.optional(),
       pitch: pitch.optional().describe('Playback speed ratio. Also changes the speed.'),
       loopRange: audioLoopOverrideSchema
@@ -319,6 +356,21 @@ export function audioSourceSchemaFor<A extends z.ZodType>(
       if (value.mode === 'pan')
         for (const field of ['attenuation', 'cone'] as const)
           if (value[field]) issue([field], `Pan mode cannot use ${field}. Set mode to spatial.`);
+      const taken = audioSourceModeFields[source.playback];
+      for (const field of [
+        'playing',
+        'loopRange',
+        'pitchJitter',
+        'minIntervalMs',
+        'maxIntervalMs',
+      ] as const) {
+        if (source[field] !== undefined && !taken.includes(field))
+          issue([field], `Playback ${source.playback} cannot use ${field}.`);
+        if (source[field] === undefined && field.endsWith('IntervalMs') && taken.includes(field))
+          issue([field], `Playback interval requires ${field}.`);
+      }
+      if ((source.maxIntervalMs ?? Infinity) < (source.minIntervalMs ?? 0))
+        issue(['maxIntervalMs'], 'The longest interval cannot be below the shortest.');
     }),
   );
 }

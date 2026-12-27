@@ -75,9 +75,9 @@ assert(audio.set_loop("fountain", "water", "ambience", {
 - In a Stage Controller, place a disposable effect at a live Node, which may be transient:
   `ctx:play_sfx("spark", {spatial_binding = {node = child, sampling = "track"}})`.
 
-## Continuous sound from a Stage Node
+## Sound from a Stage Node
 
-For a sound that belongs to a place, such as a fan or a stream, put an `audioSource` on the Node instead of
+For a sound that belongs to a place, such as a fan, a door or dripping water, put an `audioSource` on the Node instead of
 starting a cue:
 
 ```yaml
@@ -88,8 +88,14 @@ audioSource:
   attenuation: { minDistance: 2, maxDistance: 12 }
 ```
 
-- It loops while the Stage is mounted. `purpose` is `ambience` (default) or `sound-effect`. Use cues for Voice,
-  Music, UI Sound and one-shots.
+- `playback: loop` loops while the Stage is mounted. `purpose` is `ambience` or `sound-effect`. Use cues for Voice,
+  Music, UI Sound and any sound a Scene must wait for.
+- `playback: one-shot` plays only when triggered, by a `trigger-stage-audio` step,
+  `noveltea.stages.trigger_audio(stage_id, path)` or `node:trigger_audio()` in a Stage Controller. A retrigger
+  restarts it. It takes no `playing` and no `loopRange`.
+- `playback: interval` repeats with a random delay from `minIntervalMs` to `maxIntervalMs` (both required), also
+  before the first play. It takes no `loopRange`.
+- `pitchJitter` (0 to 12 semitones, not on loops) varies the pitch of each play.
 - Change `audioSource.gain` (0 to 1) and `audioSource.pitch` (0.25 to 4) at run time with any Stage Parameter
   writer. See `spatial-and-3d.md`. Gain 0 mutes the loop and keeps its position.
 - Set `loopRange` to `full` or `{startMs, endMs}` to replace the Asset's `audioLoop` markers.
@@ -98,7 +104,9 @@ audioSource:
   `null` in a step or an explicit `nil` in Lua to go back to the authored value. `inherit` selects the Asset's markers.
 - To let a Property decide, call `noveltea.stage_presentation.set_audio_playing(path, value)` in a `resolve` hook. It is
   not saved, and a saved override wins over it. A Composition can bind a Boolean input to `audioSource.playing`.
-- At most 32 playing sources may be mounted at once, muted ones included.
+- To choose the clip per mount, bind an Asset input with `allowedKinds: [audio]` to `audioSource.asset`.
+- At most 32 playing loops may be mounted at once, muted ones included. One-shots and intervals use the voices that
+  loops leave free, and are dropped when there are none.
 - `audio.stop` and `audio.seek` do not reach it. A Node that mounts a Composition cannot have one; put it on a
   Node inside.
 

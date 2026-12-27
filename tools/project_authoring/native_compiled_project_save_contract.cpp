@@ -348,11 +348,14 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
             }
             if (node.contains("audioSource")) {
                 auto& source = node.at("audioSource");
-                for (const auto& [key, neutral] : {std::pair{"purpose", Json("ambience")},
-                                                   {"playing", Json(true)},
-                                                   {"loopRange", Json("inherit")},
-                                                   {"pausePolicy", Json("gameplay")},
-                                                   {"mode", Json("spatial")}})
+                const bool one_shot = field_or(source, "playback", "loop") == "one-shot";
+                for (const auto& [key, neutral] :
+                     {std::pair{"purpose", Json(one_shot ? "sound-effect" : "ambience")},
+                      {"pitchJitter", Json(0)},
+                      {"playing", Json(true)},
+                      {"loopRange", Json("inherit")},
+                      {"pausePolicy", Json("gameplay")},
+                      {"mode", Json("spatial")}})
                     if (source.contains(key) && source.at(key) == neutral)
                         source.erase(key);
             }

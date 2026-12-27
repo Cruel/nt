@@ -176,15 +176,46 @@ std::optional<AudioSource> decode_audio_source(Decoder& decoder, const Json& val
                                                const std::string& path)
 {
     if (!decoder.object(value, path,
-                        {"asset", "playback", "purpose", "playing", "gain", "pitch", "loopRange",
-                         "pausePolicy", "mode", "attenuation", "cone"}))
+                        {"asset", "playback", "purpose", "playing", "gain", "pitch", "pitchJitter",
+                         "minIntervalMs", "maxIntervalMs", "loopRange", "pausePolicy", "mode",
+                         "attenuation", "cone"}))
         return std::nullopt;
     auto asset = reference_field<AssetId>(decoder, value, path, "asset", "asset", true);
-    const auto* playback = decoder.member(value, "playback", path);
-    if (!asset || !playback ||
-        !decoder.enumeration<bool>(*playback, pointer_child(path, "playback"), {{"loop", true}}))
+    const auto* playback_value = decoder.member(value, "playback", path);
+    const auto playback = playback_value ? decoder.enumeration<AudioSourcePlayback>(
+                                               *playback_value, pointer_child(path, "playback"),
+                                               {{"loop", AudioSourcePlayback::Loop},
+                                                {"one-shot", AudioSourcePlayback::OneShot},
+                                                {"interval", AudioSourcePlayback::Interval}})
+                                         : std::nullopt;
+    if (!asset || !playback)
         return std::nullopt;
-    AudioSource source{std::move(*asset)};
+    const bool loop = *playback == AudioSourcePlayback::Loop;
+    const bool interval = *playback == AudioSourcePlayback::Interval;
+    for (const auto& [key, allowed] : {std::pair{"playing", loop || interval},
+                                       {"loopRange", loop},
+                                       {"pitchJitter", !loop},
+                                       {"minIntervalMs", interval},
+                                       {"maxIntervalMs", interval}})
+        if (!allowed && field(value, key)) {
+            decoder.error(k_code_variant, "The playback mode does not take this field.",
+                          pointer_child(path, key));
+            return std::nullopt;
+        }
+    AudioSource source{std::move(*asset), *playback, default_audio_source_purpose(*playback)};
+    source.pitch_jitter = number_field(decoder, value, path, "pitchJitter", 0);
+    if (interval)
+        for (const auto& [key, target] : {std::pair{"minIntervalMs", &source.min_interval_ms},
+                                          {"maxIntervalMs", &source.max_interval_ms}}) {
+            const auto* item = decoder.member(value, key, path);
+            const auto delay =
+                item ? decoder.unsigned_integer<std::uint32_t>(*item, pointer_child(path, key))
+                     : std::nullopt;
+            if (!delay || *delay > max_audio_interval_ms)
+                // Zero is outside the valid range, so the check below rejects it.
+                continue;
+            *target = *delay;
+        }
     if (const auto* item = field(value, "purpose")) {
         const auto purpose = decoder.enumeration<compiled::AudioPurpose>(
             *item, pointer_child(path, "purpose"),

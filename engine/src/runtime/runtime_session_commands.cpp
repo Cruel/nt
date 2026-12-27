@@ -484,7 +484,9 @@ RuntimeSession::Impl::execute_deferred_command(const DeferredRuntimeCommand& com
                           source_state.stage_parameter_state() !=
                               m_kernel->state().stage_parameter_state() ||
                           source_state.stage_audio_state() !=
-                              m_kernel->state().stage_audio_state()))
+                              m_kernel->state().stage_audio_state() ||
+                          source_state.stage_audio_triggers() !=
+                              m_kernel->state().stage_audio_triggers()))
                     stage_spatial_cut(std::move(source_state));
             } else if constexpr (std::is_same_v<T, runtime::SetStageNodeTransformCommand>) {
                 const auto* node = m_stage_occurrences.resolve(payload.occurrence);

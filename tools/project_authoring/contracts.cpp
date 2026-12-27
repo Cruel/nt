@@ -984,6 +984,26 @@ class Validator {
                         if (value->contains(field))
                             report("/" + field,
                                    "Pan mode cannot use " + field + ". Set mode to spatial.");
+                const auto playback = value->at("playback").as<std::string>();
+                const bool interval = playback == "interval";
+                for (const auto& [field, allowed] :
+                     {std::pair<std::string, bool>{"playing", playback != "one-shot"},
+                      {"loopRange", playback == "loop"},
+                      {"pitchJitter", playback != "loop"},
+                      {"minIntervalMs", interval},
+                      {"maxIntervalMs", interval}})
+                    if (!allowed && value->contains(field))
+                        report("/" + field, "Playback " + playback + " cannot use " + field + ".");
+                if (interval) {
+                    for (const std::string field : {"minIntervalMs", "maxIntervalMs"})
+                        if (!value->contains(field))
+                            report("/" + field, "Playback interval requires " + field + ".");
+                    if (value->contains("minIntervalMs") && value->contains("maxIntervalMs") &&
+                        value->at("maxIntervalMs").as<double>() <
+                            value->at("minIntervalMs").as<double>())
+                        report("/maxIntervalMs",
+                               "The longest interval cannot be below the shortest.");
+                }
             }
         } else if (id == "audio.dialogue-binding") {
             if (value && value->is_object())

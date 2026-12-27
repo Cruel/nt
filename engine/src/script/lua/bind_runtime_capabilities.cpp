@@ -3162,6 +3162,25 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                         return caps.set_stage_audio(*stage.value_if(), std::move(*path), write);
                     }));
             });
+    stages.set_function(
+        "trigger_audio",
+        [binding](std::string stage_id, std::string node_path,
+                  sol::this_state state) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            auto stage = parse_id<core::StageId>(std::move(stage_id));
+            if (!stage)
+                return mutation(view, Result::failure(stage.error()));
+            auto path = parse_stage_node_path(node_path);
+            if (!path)
+                return mutation(view, Result::failure(invalid("spatial.invalid_audio_target",
+                                                              "Invalid node path")));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.set_stage_audio(*stage.value_if(), std::move(*path),
+                                                core::StageAudioTrigger{});
+                }));
+        });
     noveltea["stages"] = stages;
 
     sol::table models = lua.create_table();

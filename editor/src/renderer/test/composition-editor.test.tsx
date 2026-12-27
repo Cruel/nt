@@ -905,20 +905,27 @@ data:
     expect(targets('color', {})).toEqual([]);
   });
 
-  it('binds a Boolean input to the playing state of an Audio Source', () => {
-    const targets = (type: 'boolean' | 'number') =>
+  it('binds the playing state and clip of an Audio Source to matching inputs', () => {
+    const targets = (
+      type: 'boolean' | 'number' | 'asset',
+      playback: 'loop' | 'one-shot' = 'loop',
+      allowedKinds?: string[],
+    ) =>
       bindingTargets(
         {
           id: 'radio',
           audioSource: {
             asset: { $ref: { collection: 'assets', id: 'hum' } },
-            playback: 'loop',
+            playback,
           },
         },
-        { type } as Parameters<typeof bindingTargets>[1],
+        { type, allowedKinds } as Parameters<typeof bindingTargets>[1],
         createAuthoringProject(),
       ).filter((path) => path.startsWith('audioSource.'));
     expect(targets('boolean')).toEqual(['audioSource.playing']);
+    expect(targets('boolean', 'one-shot')).toEqual([]);
+    expect(targets('asset', 'one-shot', ['audio'])).toEqual(['audioSource.asset']);
+    expect(targets('asset', 'loop', ['audio', 'image'])).toEqual([]);
     expect(targets('number')).toEqual(['audioSource.gain', 'audioSource.pitch']);
   });
 

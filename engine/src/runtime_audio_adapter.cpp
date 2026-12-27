@@ -91,6 +91,19 @@ float seconds(std::chrono::milliseconds duration) noexcept
     return static_cast<float>(duration.count()) / 1000.0F;
 }
 
+// A stopped or replaced attached voice leaves over one short fade instead of clicking. Its stereo
+// gains reach zero within the 5 ms mixer ramp, so this only keeps the voice until that has run.
+constexpr std::chrono::milliseconds attached_declick{20};
+
+// SplitMix64. Disposable playback must not draw from the saved gameplay random state.
+std::uint64_t next_random(std::uint64_t& state) noexcept
+{
+    auto value = state += 0x9E3779B97F4A7C15ULL;
+    value = (value ^ (value >> 30U)) * 0xBF58476D1CE4E5B9ULL;
+    value = (value ^ (value >> 27U)) * 0x94D049BB133111EBULL;
+    return value ^ (value >> 31U);
+}
+
 } // namespace
 
 RuntimeAudioAdapter::~RuntimeAudioAdapter()
@@ -106,6 +119,8 @@ void RuntimeAudioAdapter::swap_session_state(RuntimeAudioAdapter& other) noexcep
     swap(m_active, other.m_active);
     swap(m_desired, other.m_desired);
     swap(m_dormant, other.m_dormant);
+    swap(m_sources, other.m_sources);
+    swap(m_fired_trigger, other.m_fired_trigger);
     swap(m_effective_filters, other.m_effective_filters);
     swap(m_has_filter_state, other.m_has_filter_state);
     swap(m_prepared_desired, other.m_prepared_desired);
@@ -141,6 +156,7 @@ void RuntimeAudioAdapter::begin_replacement()
     m_mix_settings = predecessor->m_mix_settings;
     m_gameplay_paused = predecessor->m_gameplay_paused;
     m_controller_paused = predecessor->m_controller_paused;
+    m_fired_trigger = predecessor->m_fired_trigger;
     ++m_track_generation;
     m_retained_predecessor = std::move(predecessor);
 }
@@ -338,6 +354,13 @@ void RuntimeAudioAdapter::refresh_mix_and_pause() noexcept
             m_retained_predecessor || m_controller_paused ||
                 (m_gameplay_paused && voice.clock == core::LayoutClockDomain::Gameplay));
     }
+    for (const auto& slot : m_sources)
+        if (slot.voice) {
+            const auto& desired = slot.voice->intent.desired;
+            m_audio.set_track_volume(slot.voice->track,
+                                     effective_gain(desired.purpose, desired.gain));
+            m_audio.set_track_paused(slot.voice->track, attached_paused(desired));
+        }
     const bool paused_by_cinematic = cinematic_music_ambience_paused();
     const auto suppressed_by_cinematic =
         [paused_by_cinematic](core::compiled::AudioPurpose purpose) noexcept {
@@ -634,46 +657,341 @@ RuntimeAudioAdapter::loop_intents(const std::vector<core::PresentationDesiredAud
         result.push_back({value});
     if (!stages)
         return result;
-    // A stopped or replaced loop leaves over one short fade instead of clicking.
-    constexpr std::chrono::milliseconds declick{20};
-    const auto instance = core::DesiredAudioInstanceId::create("audio-source");
+    for (const auto& stage : stages->stages)
+        for (const auto& node : stage.nodes)
+            if (const auto* source = core::stage_audio_source(node.attachments);
+                source && source->playback == core::AudioSourcePlayback::Loop && source->playing)
+                result.push_back(attached_intent(node, *source));
+    return result;
+}
+
+RuntimeAudioAdapter::LoopIntent
+RuntimeAudioAdapter::attached_intent(const core::MountedStageNode& node,
+                                     const core::AudioSource& source)
+{
+    static const auto instance = core::DesiredAudioInstanceId::create("audio-source");
+    const auto level = [&](std::string_view path, float authored) {
+        const auto found = node.desired_parameters.find(path);
+        return found == node.desired_parameters.end()
+                   ? authored
+                   : static_cast<float>(std::get<double>(found->second));
+    };
+    return {.desired = {.instance = *instance.value_if(),
+                        .owner = node.key.mount.owner,
+                        .purpose = source.purpose,
+                        .pause_policy = source.pause_policy,
+                        .asset = source.asset,
+                        .spatial =
+                            core::AudioSpatialSource{
+                                .origin = node.key,
+                                .binding = {.target =
+                                                core::compiled::StageNodeAudioSpatialBinding{
+                                                    .owner = std::nullopt,
+                                                    .room = std::nullopt,
+                                                    .slot = node.key.mount.slot,
+                                                    .address = node.key.address},
+                                            .mode = source.mode,
+                                            .attenuation = source.attenuation,
+                                            .cone = source.cone}},
+                        .fade_out = attached_declick,
+                        .replacement_key = std::nullopt,
+                        .loop_range = source.loop_range},
+            .attached = node.occurrence,
+            .levels = {level("audioSource.gain", source.gain),
+                       level("audioSource.pitch", source.pitch)}};
+}
+
+core::Result<std::vector<RuntimeAudioAdapter::SourceIntent>, core::Diagnostics>
+RuntimeAudioAdapter::prepare_sources(const core::StageSnapshot* stages) const
+{
+    using Result = core::Result<std::vector<SourceIntent>, core::Diagnostics>;
+    std::vector<SourceIntent> result;
+    if (!stages)
+        return Result::success(std::move(result));
     for (const auto& stage : stages->stages)
         for (const auto& node : stage.nodes) {
             const auto* source = core::stage_audio_source(node.attachments);
-            if (!source || !source->playing)
+            if (!source || source->playback == core::AudioSourcePlayback::Loop || !source->playing)
                 continue;
-            const auto level = [&](std::string_view path, float authored) {
-                const auto found = node.desired_parameters.find(path);
-                return found == node.desired_parameters.end()
-                           ? authored
-                           : static_cast<float>(std::get<double>(found->second));
-            };
-            result.push_back(
-                {.desired = {.instance = *instance.value_if(),
-                             .owner = node.key.mount.owner,
-                             .purpose = source->purpose,
-                             .pause_policy = source->pause_policy,
-                             .asset = source->asset,
-                             .spatial =
-                                 core::AudioSpatialSource{
-                                     .origin = node.key,
-                                     .binding = {.target =
-                                                     core::compiled::StageNodeAudioSpatialBinding{
-                                                         .owner = std::nullopt,
-                                                         .room = std::nullopt,
-                                                         .slot = node.key.mount.slot,
-                                                         .address = node.key.address},
-                                                 .mode = source->mode,
-                                                 .attenuation = source->attenuation,
-                                                 .cone = source->cone}},
-                             .fade_out = declick,
-                             .replacement_key = std::nullopt,
-                             .loop_range = source->loop_range},
-                 .attached = node.occurrence,
-                 .levels = {level("audioSource.gain", source->gain),
-                            level("audioSource.pitch", source->pitch)}});
+            SourceIntent next{attached_intent(node, *source), node.key, *source,
+                              node.audio_trigger};
+            const auto current = std::ranges::find_if(m_sources, [&](const SourceSlot& slot) {
+                return slot.intent.attached == next.intent.attached &&
+                       slot.source.playback == source->playback &&
+                       slot.source.asset == source->asset && slot.source.purpose == source->purpose;
+            });
+            if (current == m_sources.end()) {
+                const auto path = m_assets.resolve(source->asset, source->purpose);
+                const auto* lease = path ? m_typed_assets.leased_audio_on_owner(
+                                               {.path = *path,
+                                                .mode = AudioLoadMode::Auto,
+                                                .kind = audio_kind(source->purpose)})
+                                         : nullptr;
+                if (!lease)
+                    return Result::failure({audio_error("runtime_audio.source_lease_missing",
+                                                        "Audio Source clip is not resident")});
+                next.lease = *lease;
+            }
+            result.push_back(std::move(next));
         }
-    return result;
+    std::ranges::sort(result, {}, &SourceIntent::key);
+    return Result::success(std::move(result));
+}
+
+void RuntimeAudioAdapter::commit_sources(std::vector<SourceIntent> sources)
+{
+    std::vector<SourceSlot> next;
+    next.reserve(sources.size());
+    auto fired = m_fired_trigger;
+    for (auto& wanted : sources) {
+        const auto current = std::ranges::find_if(m_sources, [&](const SourceSlot& slot) {
+            return slot.intent.attached == wanted.intent.attached &&
+                   slot.source.playback == wanted.source.playback;
+        });
+        const bool interval = wanted.source.playback == core::AudioSourcePlayback::Interval;
+        if (current == m_sources.end()) {
+            next.push_back({.intent = std::move(wanted.intent),
+                            .key = std::move(wanted.key),
+                            .source = std::move(wanted.source),
+                            .lease = std::move(*wanted.lease)});
+            next.back().random = m_next_source_seed++;
+            if (interval)
+                schedule_source(next.back());
+        } else {
+            auto& slot = next.emplace_back(std::move(*current));
+            m_sources.erase(current);
+            slot.intent = std::move(wanted.intent);
+            slot.key = std::move(wanted.key);
+            slot.source = std::move(wanted.source);
+            if (slot.voice)
+                slot.voice->intent.levels = slot.intent.levels;
+            if (wanted.lease) {
+                slot.lease = std::move(*wanted.lease);
+                if (slot.locale_request)
+                    slot.locale_request->cancel();
+                slot.locale_request.reset();
+                if (interval) {
+                    retire_source_voice(slot);
+                    schedule_source(slot);
+                }
+            }
+        }
+        if (wanted.trigger > m_fired_trigger && !interval) {
+            next.back().requested = true;
+            fired = std::max(fired, wanted.trigger);
+        }
+    }
+    for (auto& ended : m_sources) {
+        retire_source_voice(ended);
+        if (ended.locale_request)
+            ended.locale_request->cancel();
+    }
+    m_sources = std::move(next);
+    m_fired_trigger = fired;
+    // Loops were admitted without looking at these voices, so these make room.
+    while (attached_voice_count() > core::max_attached_audio_voices) {
+        SourceSlot* oldest = nullptr;
+        for (auto& slot : m_sources)
+            if (slot.voice && (!oldest || slot.voice->admission < oldest->voice->admission))
+                oldest = &slot;
+        if (!oldest)
+            break;
+        retire_source_voice(*oldest);
+        if (oldest->source.playback == core::AudioSourcePlayback::Interval)
+            schedule_source(*oldest);
+    }
+    service_sources();
+}
+
+void RuntimeAudioAdapter::trigger_audio_source(core::StageOccurrenceId source) noexcept
+{
+    for (auto& slot : m_sources)
+        if (slot.intent.attached == source &&
+            slot.source.playback == core::AudioSourcePlayback::OneShot)
+            slot.requested = true;
+}
+
+void RuntimeAudioAdapter::advance_audio_sources(std::chrono::microseconds gameplay,
+                                                std::chrono::microseconds unscaled)
+{
+    if (m_retained_predecessor)
+        return;
+    for (auto& slot : m_sources)
+        if (slot.delay) {
+            if (slot.source.pause_policy == core::compiled::AudioPausePolicy::Unscaled)
+                *slot.delay -= unscaled;
+            else if (!m_gameplay_paused)
+                *slot.delay -= gameplay;
+        }
+    service_sources();
+}
+
+std::size_t RuntimeAudioAdapter::attached_voice_count() const noexcept
+{
+    return static_cast<std::size_t>(
+        std::ranges::count_if(m_desired,
+                              [](const auto& loop) { return loop.attached.has_value(); }) +
+        std::ranges::count_if(m_sources, [](const auto& slot) { return slot.voice.has_value(); }));
+}
+
+std::size_t RuntimeAudioAdapter::source_tail_count() const noexcept
+{
+    return static_cast<std::size_t>(
+        std::ranges::count_if(m_sources, [](const auto& slot) { return slot.tail.has_value(); }));
+}
+
+void RuntimeAudioAdapter::service_sources()
+{
+    ++m_source_admission;
+    for (auto& slot : m_sources) {
+        if (slot.locale_request)
+            poll_source_locale(slot);
+        if (slot.tail && !m_audio.track_active(*slot.tail))
+            slot.tail.reset();
+        const bool interval = slot.source.playback == core::AudioSourcePlayback::Interval;
+        if (slot.voice && !m_audio.track_active(slot.voice->track)) {
+            slot.voice.reset();
+            if (interval)
+                schedule_source(slot);
+        }
+        const bool due =
+            interval ? slot.delay && *slot.delay <= std::chrono::microseconds{0} : slot.requested;
+        if (!due || slot.tail || slot.locale_request ||
+            (slot.voice && source_tail_count() >= max_source_tails))
+            continue;
+        slot.requested = false;
+        slot.delay.reset();
+        if (!fire_source(slot) && interval)
+            schedule_source(slot);
+    }
+}
+
+bool RuntimeAudioAdapter::fire_source(SourceSlot& slot)
+{
+    const auto drop = [&](const char* code, std::string message) {
+        if (!std::exchange(slot.drop_reported, true)) {
+            auto diagnostic = audio_error(code, std::move(message));
+            diagnostic.severity = core::ErrorSeverity::Warning;
+            m_async_diagnostics.push_back(std::move(diagnostic));
+        }
+        return false;
+    };
+    // A retrigger reuses the voice it replaces.
+    if (!slot.voice && attached_voice_count() >= core::max_attached_audio_voices)
+        return drop("runtime_audio.source_voice_limit",
+                    "An Audio Source did not play because " +
+                        std::to_string(core::max_attached_audio_voices) +
+                        " Audio Sources are already playing");
+    SourceVoice voice{slot.intent,
+                      "noveltea.runtime.source." + std::to_string(m_next_desired_track++), 1.0,
+                      m_source_admission};
+    if (slot.source.pitch_jitter > 0) {
+        const double unit = static_cast<double>(next_random(slot.random) >> 11U) /
+                            static_cast<double>((std::uint64_t{1} << 53U) - 1U);
+        voice.jitter_ratio = std::exp2((2.0 * unit - 1.0) * slot.source.pitch_jitter / 12.0);
+    }
+    const auto& desired = voice.intent.desired;
+    const auto gains = desired_gains(voice.intent);
+    const AudioTrackDesc desc{
+        .track_id = voice.track,
+        .bus = audio_bus(desired.purpose),
+        .volume = effective_gain(desired.purpose, desired.gain),
+        .pitch = source_pitch(voice),
+        // A retrigger rises through the same mixer ramp that silences the voice it replaces.
+        .stereo_gains = slot.voice ? std::optional{core::StereoGains{0, 0}} : gains,
+        .mono_fold = desired_folds(desired),
+        .loop = false,
+        .start_normalized_position = std::nullopt,
+        .start_paused = true};
+    if (!m_audio.play_track(voice.track, slot.lease, desc))
+        return drop("runtime_audio.source_play_failed",
+                    "Audio backend could not start an Audio Source");
+    retire_source_voice(slot);
+    slot.voice = std::move(voice);
+    present_source(*slot.voice);
+    m_audio.set_track_paused(slot.voice->track, attached_paused(slot.voice->intent.desired));
+    return true;
+}
+
+void RuntimeAudioAdapter::retire_source_voice(SourceSlot& slot) noexcept
+{
+    slot.delay.reset();
+    if (!slot.voice)
+        return;
+    // Only a forced retirement can meet an older tail, which is already silent by now.
+    if (slot.tail)
+        m_audio.stop_track(*slot.tail);
+    slot.tail = std::move(slot.voice->track);
+    slot.voice.reset();
+    m_audio.set_track_stereo_gains(*slot.tail, {0, 0});
+    m_audio.stop_track(*slot.tail, seconds(attached_declick));
+}
+
+void RuntimeAudioAdapter::schedule_source(SourceSlot& slot) noexcept
+{
+    const auto span = std::uint64_t{slot.source.max_interval_ms} - slot.source.min_interval_ms + 1U;
+    slot.delay =
+        std::chrono::milliseconds{slot.source.min_interval_ms + next_random(slot.random) % span};
+}
+
+void RuntimeAudioAdapter::poll_source_locale(SourceSlot& slot)
+{
+    const auto state = slot.locale_request->state();
+    if (state == assets::AssetRequestState::Pending)
+        return;
+    auto request = std::move(*slot.locale_request);
+    slot.locale_request.reset();
+    auto lease =
+        state == assets::AssetRequestState::Ready ? std::move(request).take_ready() : std::nullopt;
+    if (!lease) {
+        m_async_diagnostics.push_back(
+            audio_error("runtime_audio.locale_replacement_preparation_failed",
+                        "A localized Audio Source clip could not be prepared, so the previous "
+                        "language stays"));
+        return;
+    }
+    slot.lease = std::move(*lease);
+    // A voice that outlived its clip has no translation to move to.
+    if (!slot.voice || slot.voice->intent.desired.asset != slot.source.asset ||
+        !m_audio.track_active(slot.voice->track))
+        return;
+    const auto& desired = slot.voice->intent.desired;
+    const AudioTrackDesc desc{.track_id = slot.voice->track,
+                              .bus = audio_bus(desired.purpose),
+                              .volume = effective_gain(desired.purpose, desired.gain),
+                              .pitch = source_pitch(*slot.voice),
+                              .stereo_gains = desired_gains(slot.voice->intent),
+                              .mono_fold = desired_folds(desired),
+                              .loop = false,
+                              .replace_mode = AudioTrackReplaceMode::Replace,
+                              .start_normalized_position =
+                                  m_audio.track_normalized_position(slot.voice->track),
+                              .start_paused = attached_paused(desired)};
+    if (!m_audio.play_track(slot.voice->track, slot.lease, desc))
+        m_async_diagnostics.push_back(
+            audio_error("runtime_audio.locale_replacement_play_failed",
+                        "Audio backend could not realize localized replacement playback"));
+}
+
+float RuntimeAudioAdapter::source_pitch(const SourceVoice& voice) const
+{
+    return static_cast<float>(
+        std::clamp(attached_levels(voice.intent).pitch * voice.jitter_ratio, 0.25, 4.0));
+}
+
+void RuntimeAudioAdapter::present_source(const SourceVoice& voice)
+{
+    if (const auto gains = desired_gains(voice.intent))
+        m_audio.set_track_stereo_gains(voice.track, *gains);
+    m_audio.set_track_pitch(voice.track, source_pitch(voice));
+}
+
+bool RuntimeAudioAdapter::attached_paused(
+    const core::PresentationDesiredAudio& desired) const noexcept
+{
+    return should_pause(desired.pause_policy, desired.owner) ||
+           (desired.purpose == core::compiled::AudioPurpose::Ambience &&
+            cinematic_music_ambience_paused());
 }
 
 bool RuntimeAudioAdapter::same_loop(const LoopIntent& left, const LoopIntent& right) noexcept
@@ -756,6 +1074,12 @@ void RuntimeAudioAdapter::present_acoustics(core::StageAcousticFrame frame,
         if (desired.attached)
             m_audio.set_track_pitch(desired.track, attached_levels(desired).pitch);
     }
+    for (const auto& slot : m_sources)
+        if (slot.voice)
+            present_source(*slot.voice);
+    // A Controller may have triggered a source while this frame was prepared.
+    if (std::ranges::any_of(m_sources, &SourceSlot::requested))
+        service_sources();
 }
 
 bool RuntimeAudioAdapter::acoustics_admission_pending() const noexcept
@@ -1614,6 +1938,28 @@ void RuntimeAudioAdapter::begin_locale_audio_transition(std::uint64_t generation
         });
     }
 
+    for (auto& slot : m_sources) {
+        if (slot.locale_request)
+            slot.locale_request->cancel();
+        slot.locale_request.reset();
+        const auto path = m_assets.resolve(slot.source.asset, slot.source.purpose);
+        if (path && *path == slot.lease->path)
+            continue;
+        auto submitted =
+            path ? m_typed_assets.request_audio({.path = *path,
+                                                 .mode = AudioLoadMode::Auto,
+                                                 .kind = audio_kind(slot.source.purpose)},
+                                                assets::AssetRequestReason::Demand,
+                                                assets::AssetRequestUrgency::Background)
+                 : core::Result<assets::AssetRequestHandle<assets::AudioAsset>, core::Diagnostic>::
+                       failure(audio_error("runtime_audio.locale_replacement_asset_unavailable",
+                                           "Localized Audio Source clip cannot be resolved"));
+        if (submitted)
+            slot.locale_request = std::move(*submitted.value_if());
+        else
+            m_async_diagnostics.push_back(std::move(submitted).error());
+    }
+
     std::vector<AudioTrackId> failed_desired;
     for (auto& desired : m_desired) {
         const auto target_path = m_assets.resolve(desired.desired.asset, desired.desired.purpose);
@@ -1751,6 +2097,9 @@ RuntimeAudioAdapter::prepare_desired(const std::vector<core::PresentationDesired
                                  "Effective Audio Filter has no desired instance")});
         }
     }
+    auto sources = prepare_sources(stages);
+    if (!sources)
+        return Result::failure(std::move(sources).error());
     std::vector<PendingStart> starts;
     for (const auto& intent : intents) {
         const auto& candidate = intent.desired;
@@ -1788,11 +2137,15 @@ RuntimeAudioAdapter::prepare_desired(const std::vector<core::PresentationDesired
             range_for(candidate)});
         if (returning)
             starts.back().desired.start_ms.reset();
+        // The old clip fades as this one rises.
+        if (intent.attached && current != m_desired.end())
+            starts.back().desired.fade_in = attached_declick;
     }
 
     m_prepared_desired.emplace();
     auto& prepared = *m_prepared_desired;
     prepared.filters = effective_filters;
+    prepared.sources = std::move(*sources.value_if());
     const auto fail = [&](std::string code, std::string message) {
         discard_prepared_desired();
         return Result::failure({audio_error(std::move(code), std::move(message))});
@@ -1985,6 +2338,7 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::commit_prepared_desir
         if (track.attached)
             m_audio.set_track_pitch(track.track, attached_levels(track).pitch);
     }
+    commit_sources(std::move(prepared.sources));
     refresh_mix_and_pause();
     return Result::success();
 }
@@ -2170,6 +2524,15 @@ void RuntimeAudioAdapter::reset(
         m_audio.stop_track(desired.track);
     m_desired.clear();
     m_dormant.clear();
+    for (auto& slot : m_sources) {
+        if (slot.voice)
+            m_audio.stop_track(slot.voice->track);
+        if (slot.tail)
+            m_audio.stop_track(*slot.tail);
+        if (slot.locale_request)
+            slot.locale_request->cancel();
+    }
+    m_sources.clear();
     if (owns_shared_bus_state())
         m_audio.reset_voice_ducking();
 }

@@ -2607,10 +2607,14 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
     }
     const bool stage_parameters = *kind == "set-stage-parameters";
     const bool stage_audio_playing = *kind == "set-stage-audio-playing";
-    const bool stage_audio = stage_audio_playing || *kind == "set-stage-audio-loop-range";
+    const bool stage_audio_trigger = *kind == "trigger-stage-audio";
+    const bool stage_audio =
+        stage_audio_playing || stage_audio_trigger || *kind == "set-stage-audio-loop-range";
     if (*kind == "set-stage-light" || stage_parameters || stage_audio) {
         if (stage_audio_playing) {
             SCENE_FIELDS("owner", "target", "playing");
+        } else if (stage_audio_trigger) {
+            SCENE_FIELDS("owner", "target");
         } else if (stage_audio) {
             SCENE_FIELDS("owner", "target", "loopRange");
         } else {
@@ -2621,7 +2625,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         const char* const patch_name = stage_audio_playing ? "playing"
                                        : stage_audio       ? "loopRange"
                                                            : "patch";
-        const auto* patch = decoder.member(value, patch_name, pointer);
+        const auto* patch =
+            stage_audio_trigger ? target : decoder.member(value, patch_name, pointer);
         auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
                                                                    pointer_child(pointer, "owner"))
                                  : std::nullopt;
@@ -2665,7 +2670,9 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         }
         if (stage_audio) {
             StageAudioWrite write;
-            if (stage_audio_playing) {
+            if (stage_audio_trigger) {
+                write = StageAudioTrigger{};
+            } else if (stage_audio_playing) {
                 StageAudioPlayingWrite playing;
                 if (!patch->is_null() && !(playing.value = decoder.boolean(*patch, patch_path)))
                     return std::nullopt;

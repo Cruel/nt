@@ -703,6 +703,13 @@
           "description": "Writes disposable visibility."
         },
         {
+          "name": "trigger_audio",
+          "params": [],
+          "returnConvention": "mutation",
+          "authority": "any",
+          "description": "Fires the one-shot Audio Source of a mounted, non-transient Node. Disposable: it is never saved, replayed or awaited."
+        },
+        {
           "name": "opacity",
           "params": [],
           "returnConvention": "query",

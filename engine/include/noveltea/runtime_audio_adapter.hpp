@@ -9,6 +9,7 @@
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_acoustics.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -109,6 +110,14 @@ public:
                         core::LayoutClockDomain clock, double gain, double pan,
                         const std::optional<core::ControllerSfxSpatial>& spatial = std::nullopt);
     void retire_controller(core::StageOccurrenceId owner) noexcept;
+    // Fires a mounted one-shot Audio Source with the next frame. An occurrence without one is
+    // ignored.
+    void trigger_audio_source(core::StageOccurrenceId source) noexcept;
+    // Runs interval delays and starts due one-shots and intervals.
+    void advance_audio_sources(std::chrono::microseconds gameplay,
+                               std::chrono::microseconds unscaled);
+    // Voices of Audio Sources, without fading tails.
+    [[nodiscard]] std::size_t attached_voice_count() const noexcept;
     // Moves every bound voice to the final poses of the frame about to be drawn.
     void present_acoustics(core::StageAcousticFrame frame, const std::optional<core::RoomId>& room);
     // Resolves the sources of newly admitted cues against the revision that admitted them, before
@@ -218,6 +227,39 @@ private:
         std::optional<core::compiled::AudioLoopRange> physical_loop_range = std::nullopt;
     };
 
+    struct SourceVoice {
+        LoopIntent intent; // As admitted, so a one-shot can finish on a replaced clip.
+        AudioTrackId track;
+        double jitter_ratio = 1;
+        std::uint64_t admission = 0;
+    };
+    // What a revision asks of one one-shot or enabled interval.
+    struct SourceIntent {
+        LoopIntent intent;
+        core::StageNodeKey key;
+        core::AudioSource source;
+        std::uint64_t trigger = 0;
+        // Absent when the published slot already holds this clip.
+        std::optional<assets::AssetLease<assets::AudioAsset>> lease = std::nullopt;
+    };
+    // Playback of one mounted one-shot or enabled interval. Nothing here is saved.
+    struct SourceSlot {
+        LoopIntent intent;
+        core::StageNodeKey key;
+        core::AudioSource source;
+        assets::AssetLease<assets::AudioAsset> lease;
+        std::uint64_t random = 0;
+        std::optional<SourceVoice> voice = std::nullopt;
+        // At most one replaced voice fades at a time. Triggers meanwhile collapse into `requested`.
+        std::optional<AudioTrackId> tail = std::nullopt;
+        bool requested = false;
+        std::optional<std::chrono::microseconds> delay = std::nullopt;
+        std::optional<assets::AssetRequestHandle<assets::AudioAsset>> locale_request = std::nullopt;
+        bool drop_reported = false;
+    };
+    // Bounds the physical voices that retriggers add to the logical ones.
+    static constexpr std::size_t max_source_tails = 32;
+
     struct PreparedFilterUpdate {
         std::variant<AudioBus, AudioTrackId> target;
         AudioFilterUpdate update;
@@ -229,6 +271,7 @@ private:
         std::vector<AudioTrackId> started_tracks;
         std::vector<core::DesiredAudioFilter> filters;
         std::vector<PreparedFilterUpdate> updates;
+        std::vector<SourceIntent> sources;
     };
 
     struct LiveSeek {
@@ -285,6 +328,22 @@ private:
     [[nodiscard]] static std::vector<LoopIntent>
     loop_intents(const std::vector<core::PresentationDesiredAudio>& desired,
                  const core::StageSnapshot* stages);
+    [[nodiscard]] static LoopIntent attached_intent(const core::MountedStageNode& node,
+                                                    const core::AudioSource& source);
+    [[nodiscard]] core::Result<std::vector<SourceIntent>, core::Diagnostics>
+    prepare_sources(const core::StageSnapshot* stages) const;
+    void commit_sources(std::vector<SourceIntent> sources);
+    void service_sources();
+    // False when the firing was dropped.
+    bool fire_source(SourceSlot& slot);
+    void retire_source_voice(SourceSlot& slot) noexcept;
+    void schedule_source(SourceSlot& slot) noexcept;
+    void poll_source_locale(SourceSlot& slot);
+    void present_source(const SourceVoice& voice);
+    [[nodiscard]] float source_pitch(const SourceVoice& voice) const;
+    [[nodiscard]] bool
+    attached_paused(const core::PresentationDesiredAudio& desired) const noexcept;
+    [[nodiscard]] std::size_t source_tail_count() const noexcept;
     [[nodiscard]] static bool same_loop(const LoopIntent& left, const LoopIntent& right) noexcept;
     [[nodiscard]] core::StageAudioLevels attached_levels(const LoopIntent& intent) const;
     [[nodiscard]] std::optional<core::StereoGains> desired_gains(const LoopIntent& intent) const;
@@ -322,6 +381,8 @@ private:
     std::vector<ActiveTrack> m_active;
     std::vector<RealizedDesiredTrack> m_desired;
     std::vector<core::PresentationDesiredAudio> m_dormant;
+    std::vector<SourceSlot> m_sources; // In Stage Node key order.
+    std::uint64_t m_fired_trigger = 0;
     std::vector<core::DesiredAudioFilter> m_effective_filters;
     bool m_has_filter_state = false;
     std::optional<PreparedDesired> m_prepared_desired;
@@ -344,6 +405,8 @@ private:
     std::uint64_t m_locale_transition_generation = 0;
     std::uint64_t m_next_desired_track = 1;
     std::uint64_t m_track_generation = 0;
+    std::uint64_t m_next_source_seed = 1;
+    std::uint64_t m_source_admission = 0;
     bool m_detached = false;
     std::unique_ptr<RuntimeAudioAdapter> m_retained_predecessor;
 };

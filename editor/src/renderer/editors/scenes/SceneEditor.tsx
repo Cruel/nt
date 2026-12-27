@@ -192,6 +192,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
       | 'set-stage-parameters'
       | 'set-stage-audio-playing'
       | 'set-stage-audio-loop-range'
+      | 'trigger-stage-audio'
       | 'model-playback'
       | 'play-video'
       | 'transition-group';
@@ -212,6 +213,7 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
     step.type === 'set-stage-parameters' ||
     step.type === 'set-stage-audio-playing' ||
     step.type === 'set-stage-audio-loop-range' ||
+    step.type === 'trigger-stage-audio' ||
     step.type === 'model-playback' ||
     step.type === 'play-video' ||
     step.type === 'transition-group'
@@ -486,9 +488,13 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
       }
       return step;
     }
-    if (step.type === 'set-stage-audio-playing' || step.type === 'set-stage-audio-loop-range') {
+    if (
+      step.type === 'set-stage-audio-playing' ||
+      step.type === 'set-stage-audio-loop-range' ||
+      step.type === 'trigger-stage-audio'
+    ) {
       for (const owner of ['active-room', 'invocation', 'runtime-session'] as const) {
-        const target = audioSourceTargets(project, data, owner).values().next().value;
+        const target = audioSourceTargets(project, data, owner, step.type).values().next().value;
         if (target) return { ...step, owner, target };
       }
       return step;
@@ -1495,7 +1501,8 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
               />
             )}
             {(selected.type === 'set-stage-audio-playing' ||
-              selected.type === 'set-stage-audio-loop-range') && (
+              selected.type === 'set-stage-audio-loop-range' ||
+              selected.type === 'trigger-stage-audio') && (
               <StageAudioFields
                 project={project}
                 scene={data}

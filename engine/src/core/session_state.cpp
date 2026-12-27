@@ -1286,6 +1286,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_audio,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_stage_audio_triggers,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_blur_reservations,
                   [&owner](const auto& value) { return value.mount.owner == owner; });
     std::erase_if(m_stage_motion,
@@ -1363,6 +1365,9 @@ Result<void, Diagnostics> SessionState::remove_mounted_stage(const StageMountKey
     std::erase_if(m_stage_desired, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_lights, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_parameters, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_audio, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_audio_triggers,
+                  [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_blur_reservations, [&](const auto& entry) { return entry.mount == key; });
     std::erase_if(m_stage_motion, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_controlled_playback,
@@ -1401,6 +1406,10 @@ Result<void, Diagnostics> SessionState::upsert_mounted_stage(const CompiledProje
             std::erase_if(m_stage_lights,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_parameters,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_audio,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_audio_triggers,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_blur_reservations,
                           [&](const auto& entry) { return entry.mount == key; });
@@ -1681,6 +1690,12 @@ Result<void, Diagnostics> SessionState::set_stage_node_audio(const CompiledProje
     if (!source || !accepts_stage_audio_write(*source, write))
         return Result<void, Diagnostics>::failure(feature_error(
             "spatial.invalid_desired_audio", "Invalid Audio Source override target or value"));
+    if (std::holds_alternative<StageAudioTrigger>(write)) {
+        // Playback remembers the last serial it fired across Sessions, so serials never repeat.
+        static std::atomic<std::uint64_t> next_serial{0};
+        m_stage_audio_triggers.insert_or_assign(std::move(key), ++next_serial);
+        return Result<void, Diagnostics>::success();
+    }
     auto combined = StageAudioOverride{};
     if (const auto found = m_stage_audio.find(key); found != m_stage_audio.end())
         combined = found->second;

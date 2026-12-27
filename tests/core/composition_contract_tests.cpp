@@ -367,6 +367,91 @@ TEST_CASE("Audio Source bindings are occurrence-local and mounted voices are cap
         node.bindings.clear();
         std::get<AudioSource>(node.attachments.front()).purpose = compiled::AudioPurpose::Music;
     }));
+    // Neither mode takes a loop range, and a one-shot takes no playing value.
+    const auto mode = [&](AudioSource source, std::map<std::string, std::string> bindings) {
+        return !rejected([&](StageNode& node) {
+            node.bindings = std::move(bindings);
+            node.attachments = {std::move(source)};
+        });
+    };
+    const AudioSource shot{.asset = id<AssetId>("loop"), .playback = AudioSourcePlayback::OneShot};
+    AudioSource drip{.asset = id<AssetId>("loop"),
+                     .playback = AudioSourcePlayback::Interval,
+                     .pitch_jitter = 12,
+                     .min_interval_ms = 1,
+                     .max_interval_ms = max_audio_interval_ms};
+    CHECK(mode(shot, {}));
+    CHECK_FALSE(mode(shot, {{"audioSource.playing", "on"}}));
+    CHECK(mode(drip, {{"audioSource.playing", "on"}}));
+    drip.loop_range = compiled::FullAudioLoop{};
+    CHECK_FALSE(mode(drip, {}));
+    drip.loop_range = {};
+    drip.max_interval_ms = 0;
+    CHECK_FALSE(mode(drip, {}));
+    CHECK_FALSE(mode({.asset = id<AssetId>("loop"), .pitch_jitter = 1}, {}));
+}
+
+TEST_CASE("Audio Source clip inputs are packaged as choices and mounted one at a time",
+          "[composition][spatial-audio]")
+{
+    const auto component = id<CompositionId>("prop");
+    const auto stage = id<StageId>("room");
+    const auto first = id<AssetId>("creak"), second = id<AssetId>("bell"),
+               outside = id<AssetId>("outside"), picture = id<AssetId>("picture");
+    const CompositionAssetKinds kinds{{first, compiled::AssetKind::Audio},
+                                      {second, compiled::AssetKind::Audio},
+                                      {outside, compiled::AssetKind::Audio},
+                                      {picture, compiled::AssetKind::Image}};
+    StageNode prop{.id = id<StageNodeId>("prop")};
+    // Distance settings of a reusable Composition stay unused on a Canvas.
+    prop.attachments.emplace_back(AudioSource{.asset = first,
+                                              .playback = AudioSourcePlayback::OneShot,
+                                              .attenuation = AcousticAttenuation{},
+                                              .cone = AcousticCone{}});
+    prop.bindings = {{"audioSource.asset", "clip"}};
+    Composition composition{component, {prop}};
+    composition.contract.inputs.emplace(
+        "clip", CompositionInput{{.kind = CompositionInputKind::Asset,
+                                  .allowed_kinds = {compiled::AssetKind::Audio}},
+                                 first});
+    SpatialDefinitions definitions;
+    definitions.compositions.emplace(component, composition);
+    definitions.stages.emplace(stage, Stage{stage,
+                                            StageSpace::Canvas2D,
+                                            {{.id = id<StageNodeId>("a"),
+                                              .composition = component,
+                                              .inputs = {{"clip", second}}}},
+                                            {}});
+    const StageMount mount{{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                            id<StageMountSlotId>("main")},
+                           stage};
+    FeatureResources catalog;
+    for (const auto& [asset, kind] : kinds)
+        catalog.emplace(asset, std::vector<FeatureResource>{});
+    const auto graph = FeatureContractGraph::compile(definitions, catalog, {}, {}, &kinds);
+    REQUIRE(graph);
+    CHECK(graph.value().package_inclusion().resources == std::set<FeatureResource>{first, second});
+    CHECK(graph.value().required_features().empty());
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount}));
+    const auto& nodes = occurrences.snapshot().stages.front().nodes;
+    const auto ready = graph.value().mounted_readiness(occurrences.snapshot());
+    REQUIRE(ready);
+    CHECK(ready.value().resources == std::set<FeatureResource>{second});
+    for (const auto& refused : {outside, picture}) {
+        const auto swapped = occurrences.prepare_with_composition_inputs(
+            definitions, {mount}, {}, {{nodes.front().key, {{"clip", refused}}}});
+        REQUIRE(swapped);
+        CHECK_FALSE(graph.value().mounted_readiness(swapped.value().snapshot()));
+    }
+    CHECK(stage_audio_source(nodes[1].attachments)->asset == second);
+    CHECK(stage_audio_source(nodes[1].attachments)->playback == AudioSourcePlayback::OneShot);
+
+    auto wrong = definitions;
+    wrong.compositions.at(component).contract.inputs.at("clip").type.allowed_kinds.push_back(
+        compiled::AssetKind::Image);
+    StageOccurrences fresh;
+    CHECK_FALSE(fresh.recompose(wrong, {mount}));
 }
 
 TEST_CASE("Composition Stage parameter bindings are occurrence-local and descriptor-checked",

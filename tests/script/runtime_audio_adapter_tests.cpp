@@ -4607,6 +4607,51 @@ public:
         return std::get<core::AudioSource>(node(name).attachments.emplace_back(
             core::AudioSource{spatial_id<core::AssetId>("audio-voice")}));
     }
+    // Mounts another Node beside the authored ones, with one Audio Source.
+    core::AudioSource& mount_source(std::uint64_t number, core::AudioSource value)
+    {
+        auto copy = node("guide");
+        const auto name = "source" + std::to_string(number);
+        copy.key.address = address(name.c_str());
+        copy.occurrence = core::StageOccurrenceId::from_number(1000 + number);
+        copy.attachments = {std::move(value)};
+        stages.stages.front().nodes.push_back(std::move(copy));
+        return source_of(name.c_str());
+    }
+    core::AudioSource& source_of(const char* name)
+    {
+        return std::get<core::AudioSource>(node(name).attachments.back());
+    }
+    static core::AudioSource one_shot(float jitter = 0)
+    {
+        return {.asset = spatial_id<core::AssetId>("audio-voice"),
+                .playback = core::AudioSourcePlayback::OneShot,
+                .purpose = core::compiled::AudioPurpose::SoundEffect,
+                .pitch_jitter = jitter};
+    }
+    static core::AudioSource drip(std::uint32_t shortest, std::uint32_t longest)
+    {
+        return {.asset = spatial_id<core::AssetId>("audio-voice"),
+                .playback = core::AudioSourcePlayback::Interval,
+                .min_interval_ms = shortest,
+                .max_interval_ms = longest};
+    }
+    void trigger(const char* name) { node(name).audio_trigger = ++last_trigger; }
+    void finish(std::uint32_t voice)
+    {
+        backend->active[voice] = false;
+        audio->update(0);
+    }
+    // Returns whether anything started.
+    bool advance(std::int64_t gameplay_ms, std::int64_t unscaled_ms)
+    {
+        const auto before = backend->next_voice;
+        adapter->advance_audio_sources(std::chrono::milliseconds{gameplay_ms},
+                                       std::chrono::milliseconds{unscaled_ms});
+        return backend->next_voice != before;
+    }
+    std::uint64_t last_trigger = 0;
+
     // Publishes one revision: its loops, then its first frame.
     void publish(const std::vector<core::PresentationDesiredAudio>& desired = {})
     {
@@ -5058,6 +5103,245 @@ TEST_CASE("Audio Source loop range changes keep the voice and playing restarts i
     host.publish();
     CHECK(host.backend->next_voice - 1 == voice + 1);
     CHECK(host.backend->last_playback->loop_range == std::nullopt);
+}
+
+TEST_CASE("One-shot Audio Sources retrigger through one tail and hold their jitter",
+          "[spatial-audio]")
+{
+    SpatialAudioHarness host(true);
+    host.node("guide").attachments.emplace_back(host.one_shot(12));
+    host.publish();
+    CHECK(host.backend->active_voice_count() == 0);
+
+    host.trigger("guide");
+    host.publish();
+    const auto first = host.backend->next_voice - 1;
+    CHECK_FALSE(host.backend->last_playback->loop);
+    CHECK(host.backend->active_voice_count() == 1);
+    // Publishing the same trigger again, even after a backend reset, fires nothing.
+    host.publish();
+    CHECK(host.backend->next_voice - 1 == first);
+
+    const auto id = host.node("guide").occurrence;
+    host.adapter->trigger_audio_source(id);
+    host.present();
+    const auto second = host.backend->next_voice - 1;
+    CHECK(second == first + 1);
+    CHECK(host.backend->stereo_gains.at(first) == core::StereoGains{0, 0});
+    // Triggers during the fade collapse into one start after it.
+    for (int i = 0; i < 5; ++i) {
+        host.adapter->trigger_audio_source(id);
+        host.present();
+    }
+    CHECK(host.backend->next_voice - 1 == second);
+    CHECK(host.backend->active_voice_count() == 2);
+    CHECK(host.adapter->attached_voice_count() == 1);
+    host.audio->update(1);
+    CHECK(host.advance(0, 0));
+    CHECK_FALSE(host.advance(0, 0));
+    host.audio->update(1);
+    CHECK(host.backend->active_voice_count() == 1);
+
+    // A replaced clip lets the admitted voice finish. The next trigger uses the new one.
+    const auto held = host.backend->next_voice - 1;
+    host.source_of("guide").purpose = core::compiled::AudioPurpose::Ambience;
+    host.publish();
+    CHECK(host.backend->active.at(held));
+    CHECK(host.backend->next_voice - 1 == held);
+
+    // Each firing samples once, on both sides of the authored pitch, and keeps its offset.
+    int raised = 0, lowered = 0;
+    for (int i = 0; i < 32; ++i) {
+        host.audio->update(1);
+        host.trigger("guide");
+        host.publish();
+        const auto voice = host.backend->next_voice - 1;
+        const auto pitch = host.backend->pitches.at(voice);
+        CHECK(pitch >= 0.5F);
+        CHECK(pitch <= 2.0F);
+        raised += pitch > 1;
+        lowered += pitch < 1;
+        host.source_of("guide").pitch = 2;
+        host.publish();
+        CHECK(host.backend->pitches.at(voice) == Catch::Approx(2 * pitch));
+        host.source_of("guide").pitch = 4;
+        host.publish();
+        CHECK(host.backend->pitches.at(voice) == Catch::Approx(std::min(4 * pitch, 4.0F)));
+        host.source_of("guide").pitch = 1;
+        host.publish();
+    }
+    CHECK(raised > 0);
+    CHECK(lowered > 0);
+
+    host.remove("guide");
+    host.publish();
+    host.audio->update(1);
+    CHECK(host.backend->active_voice_count() == 0);
+}
+
+TEST_CASE("Interval Audio Sources wait on their clock and never catch up", "[spatial-audio]")
+{
+    SpatialAudioHarness host(true);
+    host.mount_source(1, host.drip(100, 200));
+    host.mount_source(2, host.drip(100, 200)).pause_policy =
+        core::compiled::AudioPausePolicy::Unscaled;
+    host.publish();
+    CHECK_FALSE(host.advance(99, 99));
+    // Gameplay pause holds only the gameplay clock, whatever delta arrives.
+    host.adapter->set_gameplay_paused(true);
+    CHECK(host.advance(500, 101));
+    CHECK(host.adapter->attached_voice_count() == 1);
+    const auto unscaled = host.backend->next_voice - 1;
+    CHECK_FALSE(host.backend->paused_voices.at(unscaled));
+    host.adapter->set_gameplay_paused(false);
+    // An unchanged revision keeps the phase.
+    host.publish();
+    CHECK(host.advance(101, 0));
+    const auto drip = host.backend->next_voice - 1;
+    CHECK(host.adapter->attached_voice_count() == 2);
+    // A long frame owes nothing, because the next delay starts when the clip ends.
+    CHECK_FALSE(host.advance(100'000, 100'000));
+    host.finish(drip);
+    CHECK_FALSE(host.advance(100'000, 0));
+    CHECK_FALSE(host.advance(99, 0));
+    CHECK(host.advance(101, 0));
+
+    // Disabling fades the voice and forgets the delay.
+    const auto stopped = host.backend->next_voice - 1;
+    host.source_of("source1").playing = false;
+    host.publish();
+    CHECK(host.backend->stereo_gains.at(stopped) == core::StereoGains{0, 0});
+    host.audio->update(1);
+    CHECK_FALSE(host.backend->active.at(stopped));
+    CHECK_FALSE(host.advance(1000, 0));
+    host.source_of("source1").playing = true;
+    host.publish();
+    CHECK_FALSE(host.advance(99, 0));
+    CHECK(host.advance(101, 0));
+
+    // A replaced clip starts a fresh delay, and a silent Stage still fires.
+    const auto replaced = host.backend->next_voice - 1;
+    host.source_of("source1").purpose = core::compiled::AudioPurpose::SoundEffect;
+    host.remove("camera");
+    host.publish();
+    host.audio->update(1);
+    CHECK_FALSE(host.backend->active.at(replaced));
+    CHECK_FALSE(host.advance(99, 0));
+    CHECK(host.advance(101, 0));
+    CHECK(host.backend->stereo_gains.at(host.backend->next_voice - 1) == core::StereoGains{0, 0});
+}
+
+TEST_CASE("Mandatory Audio Source loops displace only the oldest disposable voices",
+          "[spatial-audio]")
+{
+    for (const std::uint64_t playing : {0U, 8U, 32U}) {
+        CAPTURE(playing);
+        SpatialAudioHarness host(true);
+        for (std::uint64_t i = 0; i < 40; ++i)
+            host.mount_source(i, host.one_shot());
+        host.mount_source(40, host.drip(1, 1));
+        host.publish();
+        // The highest keys start first, so age decides before identity does.
+        std::vector<std::uint32_t> voices;
+        for (std::uint64_t i = playing; i-- > 0;) {
+            host.trigger(("source" + std::to_string(i)).c_str());
+            host.publish();
+            voices.push_back(host.backend->next_voice - 1);
+        }
+        CHECK(host.adapter->attached_voice_count() == playing);
+        if (playing == 32) {
+            // The cap drops new firings once per source and the interval waits again.
+            const auto before = host.backend->next_voice;
+            for (int i = 0; i < 3; ++i) {
+                host.trigger("source39");
+                host.publish();
+                CHECK_FALSE(host.advance(1, 0));
+            }
+            CHECK(host.backend->next_voice == before);
+            const auto dropped = host.adapter->take_async_diagnostics();
+            CHECK(std::ranges::count(dropped, "runtime_audio.source_voice_limit",
+                                     &core::Diagnostic::code) == 2);
+        }
+
+        const auto published = host.stages;
+        for (std::uint64_t i = 0; i < 30; ++i)
+            host.mount_source(100 + i, {.asset = spatial_id<core::AssetId>("audio-voice")});
+        // A rejected candidate displaces nothing.
+        host.mount_source(200, {.asset = spatial_id<core::AssetId>("missing")});
+        CHECK_FALSE(host.adapter->prepare_desired({}, {}, false, {}, false, &host.stages));
+        CHECK(host.adapter->attached_voice_count() == playing);
+        host.remove("source200");
+
+        // A replacement Session admits the same demand without counting its predecessor.
+        host.adapter->begin_replacement();
+        REQUIRE(host.adapter->prepare_desired({}, {}, true, {}, false, &host.stages));
+        host.adapter->discard_prepared_desired();
+        host.adapter->finish_replacement(false);
+        CHECK(host.adapter->attached_voice_count() == playing);
+
+        host.publish();
+        const auto kept = std::min<std::uint64_t>(playing, 2);
+        CHECK(host.adapter->attached_voice_count() == 30 + kept);
+        host.audio->update(1);
+        for (std::size_t i = 0; i < voices.size(); ++i) {
+            CAPTURE(i);
+            CHECK(host.backend->active.at(voices[i]) == (i + kept >= voices.size()));
+        }
+    }
+}
+
+TEST_CASE("A one-shot retrigger crosses over within the mixer ramp", "[spatial-audio]")
+{
+    const auto wav = [] {
+        std::vector<std::uint8_t> bytes{'R', 'I', 'F',  'F',  36,  0x77, 1,   0,    'W',  'A', 'V',
+                                        'E', 'f', 'm',  't',  ' ', 16,   0,   0,    0,    1,   0,
+                                        1,   0,   0x80, 0xBB, 0,   0,    0,   0x77, 1,    0,   2,
+                                        0,   16,  0,    'd',  'a', 't',  'a', 0,    0x77, 1,   0};
+        for (int frame = 0; frame < 48'000; ++frame)
+            bytes.insert(bytes.end(), {0, 0x40}); // Constant 0.5.
+        return bytes;
+    }();
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    source->add("project:/assets/audio/voice.ogg", wav);
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    auto* mixer = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(
+        audio.initialize(assets, {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+    ProjectAudioAssetResolver resolver;
+    resolver.install(load_project());
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+
+    SpatialAudioHarness scene(true);
+    scene.move("guide", 960);
+    scene.node("guide").attachments.emplace_back(scene.one_shot());
+    const auto present = [&] {
+        adapter.present_acoustics(
+            core::refresh_stage_acoustics({}, std::make_shared<core::StageSnapshot>(scene.stages)),
+            std::nullopt);
+    };
+    scene.trigger("guide");
+    present();
+    REQUIRE(adapter.prepare_desired({}, {}, false, {}, false, &scene.stages));
+    REQUIRE(adapter.commit_prepared_desired());
+    std::vector<float> pcm(512 * 2);
+    REQUIRE(mixer->read_headless_pcm(pcm));
+    // The resampler of a voice starts with one zero frame.
+    CHECK(pcm[2] == Catch::Approx(0.5));
+
+    adapter.trigger_audio_source(scene.node("guide").occurrence);
+    present();
+    REQUIRE(mixer->read_headless_pcm(pcm));
+    // Equal opposite ramps of the same constant always sum to it.
+    for (const auto sample : pcm)
+        REQUIRE(sample == Catch::Approx(0.5).margin(0.005));
+    audio.update(1);
+    REQUIRE(mixer->read_headless_pcm(pcm));
+    CHECK(pcm.back() == Catch::Approx(0.5));
 }
 
 TEST_CASE("A failed Audio Source start keeps the published loops", "[spatial-audio]")

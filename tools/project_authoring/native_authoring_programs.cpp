@@ -548,6 +548,8 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "set-stage-light" || type == "set-stage-parameters") {
         result.merge_or_update(
             static_cast<const Json&>(fields(step, {"owner", "target", "patch"})));
+    } else if (type == "trigger-stage-audio") {
+        result.merge_or_update(static_cast<const Json&>(fields(step, {"owner", "target"})));
     } else if (type == "set-stage-audio-playing") {
         result.merge_or_update(
             static_cast<const Json&>(fields(step, {"owner", "target", "playing"})));

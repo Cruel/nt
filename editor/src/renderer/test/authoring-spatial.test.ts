@@ -213,6 +213,37 @@ it('validates Audio Source cues, where null clears and inherit does not', () => 
     expect(accepts({ ...range, loopRange: value })).toBe(true);
   for (const value of [undefined, 'none', true, { startMs: 1, endMs: 1 }, { startMs: 0 }])
     expect(accepts({ ...range, loopRange: value })).toBe(false);
+  expect(accepts(defaultSceneStep('trigger-stage-audio'))).toBe(true);
+});
+
+it('lets each Audio Source playback mode take only its own fields', () => {
+  const asset = { $ref: { collection: 'assets', id: 'hum' } };
+  const accepts = (source: object) => {
+    const stage = defaultStageData();
+    const node = { id: 'bell', audioSource: { asset, ...source } };
+    return stageDataSchema.safeParse({ ...stage, nodes: [...stage.nodes, node] }).success;
+  };
+  const interval = { playback: 'interval', minIntervalMs: 1, maxIntervalMs: 86_400_000 };
+  for (const source of [
+    { playback: 'loop', playing: false, loopRange: 'full' },
+    { playback: 'one-shot', pitchJitter: 12 },
+    { ...interval, playing: false, pitchJitter: 0 },
+  ])
+    expect(accepts(source)).toBe(true);
+  for (const source of [
+    { playback: 'loop', pitchJitter: 0 },
+    { playback: 'loop', minIntervalMs: 1 },
+    { playback: 'one-shot', playing: true },
+    { playback: 'one-shot', loopRange: 'inherit' },
+    { playback: 'one-shot', pitchJitter: 12.1 },
+    { playback: 'interval', minIntervalMs: 1 },
+    { ...interval, loopRange: 'full' },
+    { ...interval, minIntervalMs: 0 },
+    { ...interval, minIntervalMs: 1.5 },
+    { ...interval, maxIntervalMs: 86_400_001 },
+    { ...interval, minIntervalMs: 3, maxIntervalMs: 2 },
+  ])
+    expect(accepts(source), JSON.stringify(source)).toBe(false);
 });
 
 it('seeds new World3D templates without changing Canvas or opt-out templates', () => {

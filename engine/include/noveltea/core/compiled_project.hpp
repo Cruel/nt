@@ -2073,7 +2073,7 @@ struct SetStageParametersInstruction {
     StageMotionInstructionTarget target;
     StageParameterOverride patch;
 };
-// Writes or clears one discrete playback override of an Audio Source.
+// Writes or clears one discrete playback override of an Audio Source, or triggers a one-shot.
 struct SetStageAudioInstruction {
     SceneStepId id;
     std::optional<Condition> condition;

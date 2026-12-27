@@ -319,7 +319,7 @@ TEST_CASE("Stage tone mapping round-trips through native disk compilation", "[li
     }
 }
 
-TEST_CASE("Audio Source records compile on a pure Canvas and reject unsupported playback",
+TEST_CASE("Audio Source records compile on a pure Canvas and reject unsupported fields",
           "[spatial-audio]")
 {
     Copy project(kMinimalProject);
@@ -333,12 +333,13 @@ TEST_CASE("Audio Source records compile on a pure Canvas and reject unsupported 
     std::filesystem::copy_file(media, project.root / "assets/audio/music_loop.mp3");
     std::filesystem::copy_file(feature_lab / "records/assets/music-loop.yaml",
                                project.root / "records/assets/music-loop.yaml");
-    const auto compile = [&](std::string_view fields) -> std::optional<Json> {
+    const auto compile = [&](std::string_view fields,
+                             std::string_view playback = "loop") -> std::optional<Json> {
         // The World settings stay inactive on a Canvas.
         write(project.root / "records/compositions/machine.yaml",
               "id: machine\nlabel: Machine\ndata:\n  nodes:\n    - id: hum\n"
-              "      audioSource:\n        asset: music-loop\n        playback: loop\n" +
-                  std::string(fields));
+              "      audioSource:\n        asset: music-loop\n        playback: " +
+                  std::string(playback) + "\n" + std::string(fields));
         write(project.root / "records/stages/street.yaml",
               "id: street\nlabel: Street\ndata:\n  space: canvas-2d\n  nodes:\n"
               "    - id: first\n"
@@ -374,6 +375,31 @@ TEST_CASE("Audio Source records compile on a pure Canvas and reject unsupported 
     CHECK(contract("        pitch: 2\n") != neutral->at("saveContract").as<std::string>());
     CHECK(contract("        loopRange: {startMs: 0, endMs: 1}\n") !=
           neutral->at("saveContract").as<std::string>());
+    const std::string interval = "        minIntervalMs: 1\n        maxIntervalMs: 86400000\n";
+    const auto one_shot = compile("", "one-shot");
+    const auto explicit_one_shot =
+        compile("        purpose: sound-effect\n        pitchJitter: 0\n", "one-shot");
+    REQUIRE(one_shot);
+    REQUIRE(explicit_one_shot);
+    CHECK(one_shot->at("saveContract").as<std::string>() ==
+          explicit_one_shot->at("saveContract").as<std::string>());
+    CHECK(compile(interval + "        playing: false\n        pitchJitter: 12\n", "interval"));
+    for (const auto& [playback, rejected] :
+         std::initializer_list<std::pair<const char*, std::string>>{
+             {"one-shot", "        playing: true\n"},
+             {"one-shot", "        loopRange: full\n"},
+             {"one-shot", "        pitchJitter: 12.5\n"},
+             {"one-shot", interval},
+             {"interval", ""},
+             {"interval", interval + "        loopRange: full\n"},
+             {"interval", "        minIntervalMs: 2\n        maxIntervalMs: 1\n"},
+             {"interval", "        minIntervalMs: 0\n        maxIntervalMs: 1\n"},
+             {"interval", "        minIntervalMs: 1\n        maxIntervalMs: 1.5\n"},
+             {"loop", "        pitchJitter: 1\n"},
+             {"loop", interval}}) {
+        CAPTURE(playback, rejected);
+        CHECK_FALSE(compile(rejected, playback));
+    }
     for (const auto* rejected :
          {"        purpose: music\n", "        purpose: voice\n", "        purpose: ui-sound\n",
           "        gain: 1.5\n", "        pitch: 0.2\n",

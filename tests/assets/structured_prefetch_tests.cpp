@@ -3,6 +3,7 @@
 #include "noveltea/stage_transition.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
@@ -7980,6 +7981,14 @@ TEST_CASE("prefetch planner counts deduplicated prediction confidence before sub
 TEST_CASE("mandatory gate leases the clips of playing Audio Sources on hidden Stages",
           "[assets][mandatory-assets][spatial-audio]")
 {
+    using enum core::AudioSourcePlayback;
+    const auto playback = GENERATE(Loop, OneShot, Interval);
+    const std::uint32_t interval = playback == Interval ? 5 : 0;
+    const core::AudioSource muted{.asset = id<core::AssetId>("audio-voice"),
+                                  .playback = playback,
+                                  .gain = 0,
+                                  .min_interval_ms = interval,
+                                  .max_interval_ms = interval};
     PlannerFixture fixture;
     auto package = collector_package();
     assets::MandatoryAssetGate gate(fixture.manager);
@@ -7997,10 +8006,13 @@ TEST_CASE("mandatory gate leases the clips of playing Audio Sources on hidden St
         {.stages = {{stage,
                      {stage,
                       core::StageSpace::Canvas2D,
-                      {source("muted", {.asset = asset, .gain = 0}),
+                      {source("muted", muted),
                        source("stopped", {.asset = asset,
+                                          .playback = core::AudioSourcePlayback::Interval,
                                           .purpose = core::compiled::AudioPurpose::SoundEffect,
-                                          .playing = false})},
+                                          .playing = false,
+                                          .min_interval_ms = 1,
+                                          .max_interval_ms = 1})},
                       {}}}},
          .compositions = {}},
         std::vector<core::StageMount>{

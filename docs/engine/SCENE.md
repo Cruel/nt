@@ -23,7 +23,7 @@ A Scene is an ordered sequence of stable semantic Events. `sceneStepTypeValues` 
   `postprocess-effect`, `transition-group`
 - Stages: `mount-stage`, `unmount-stage`, `run-stage-activity`, `stage-motion`, `stage-playback`,
   `set-composition-inputs`, `set-stage-light`, `set-stage-parameters`,
-  `set-stage-audio-playing`, `set-stage-audio-loop-range`, `model-playback`
+  `set-stage-audio-playing`, `set-stage-audio-loop-range`, `trigger-stage-audio`, `model-playback`
 - Text, audio and video: `show-text`, `audio-cue`, `audio-filter`, `play-video`, `video-playback`
 - Gameplay: `set-variable`, `gameplay-effect-batch`, `runtime-world-transaction`,
   `directed-room-change`, `navigation-attempt`, `call-interaction`, `run-lua`

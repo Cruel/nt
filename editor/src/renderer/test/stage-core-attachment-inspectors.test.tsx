@@ -556,6 +556,27 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     );
     await chooseLoop('Inherit asset loop');
     await waitFor(() => expect(node()?.audioSource).not.toHaveProperty('loopRange'));
+    await chooseLoop('Full asset');
+    const mode = screen.getByLabelText('Playback');
+    fireEvent.change(mode, { target: { value: 'interval' } });
+    await waitFor(() =>
+      expect(node()?.audioSource).toMatchObject({
+        playback: 'interval',
+        minIntervalMs: 2000,
+        maxIntervalMs: 8000,
+      }),
+    );
+    expect(node()?.audioSource).not.toHaveProperty('loopRange');
+    const variation = screen.getByLabelText(/^Pitch variation/);
+    fireEvent.focus(variation);
+    fireEvent.change(variation, { target: { value: '3' } });
+    fireEvent.blur(variation);
+    await waitFor(() => expect(node()?.audioSource?.pitchJitter).toBe(3));
+    fireEvent.change(mode, { target: { value: 'one-shot' } });
+    await waitFor(() => expect(node()?.audioSource?.playback).toBe('one-shot'));
+    expect(node()?.audioSource).not.toHaveProperty('minIntervalMs');
+    expect(node()?.audioSource?.pitchJitter).toBe(3);
+    expect(screen.queryByLabelText('Playing')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Remove Audio Source' }));
     await waitFor(() => expect(node()).not.toHaveProperty('audioSource'));
   });

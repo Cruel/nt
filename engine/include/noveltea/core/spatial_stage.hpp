@@ -735,9 +735,16 @@ struct Deformation {
     bool operator==(const Deformation&) const = default;
 };
 
-// A continuous sound that follows its Node. Not drawable, and never part of saved desired audio.
+enum class AudioSourcePlayback : std::uint8_t {
+    Loop,
+    OneShot,  // Silent until triggered.
+    Interval, // Waits a random delay before each firing.
+};
+
+// A sound that follows its Node. Not drawable, and never part of saved desired audio.
 struct AudioSource {
     AssetId asset;
+    AudioSourcePlayback playback = AudioSourcePlayback::Loop;
     compiled::AudioPurpose purpose = compiled::AudioPurpose::Ambience;
     bool playing = true;
     float gain = 1;
@@ -748,10 +755,23 @@ struct AudioSource {
     AcousticMode mode = AcousticMode::Spatial;
     std::optional<AcousticAttenuation> attenuation = std::nullopt;
     std::optional<AcousticCone> cone = std::nullopt;
+    // Semitones either way, drawn once per firing. Loops have none.
+    float pitch_jitter = 0;
+    std::uint32_t min_interval_ms = 0;
+    std::uint32_t max_interval_ms = 0;
     bool operator==(const AudioSource&) const = default;
 };
 [[nodiscard]] bool valid_audio_source(const AudioSource& source);
-// Mandatory loops across every mounted Stage. Silent and muted ones count.
+[[nodiscard]] constexpr compiled::AudioPurpose
+default_audio_source_purpose(AudioSourcePlayback playback) noexcept
+{
+    return playback == AudioSourcePlayback::OneShot ? compiled::AudioPurpose::SoundEffect
+                                                    : compiled::AudioPurpose::Ambience;
+}
+inline constexpr float max_audio_pitch_jitter = 12;
+inline constexpr std::uint32_t max_audio_interval_ms = 86'400'000;
+// Voices of Audio Sources across every mounted Stage, silent and muted ones included. Loops are
+// mandatory, so only they can reject a revision. One-shots and intervals share what is left.
 inline constexpr std::size_t max_attached_audio_voices = 32;
 
 using StageAttachment =
@@ -1160,6 +1180,8 @@ struct MountedStageNode {
     // A runtime writer may raise the blur later, so its whole legal range stays reserved.
     bool reserve_blur = false;
     bool anchor = false;
+    // Latest one-shot trigger, or 0. Playback fires each serial once.
+    std::uint64_t audio_trigger = 0;
 };
 
 struct MountedStage {
@@ -2070,6 +2092,7 @@ public:
     bind_desired_parameters(const StageParameterState& desired);
     // Writes the overrides into the Audio Sources, so readers see one effective value.
     [[nodiscard]] Result<void, Diagnostics> bind_desired_audio(const StageAudioState& desired);
+    void bind_audio_triggers(const StageAudioTriggers& triggers);
     // Groups that a running finite operation may blur.
     void bind_blur_reservations(const std::set<StageNodeKey>& nodes);
     void bind_mesh_material_parameter(const StageNodeKey& key, const MaterialId& material,

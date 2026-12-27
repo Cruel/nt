@@ -5316,6 +5316,42 @@
           ],
           "description": "Queues a saved loop range override on the Audio Source of a unique active Stage node path. `inherit` uses the Asset's markers, `full` the whole file and `{ startMs, endMs }` a range. An explicit nil clears it. Leaving the value out is an error.",
           "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.trigger_audio",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "command",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "stage_id",
+              "type": "string"
+            },
+            {
+              "name": "node_path",
+              "type": "string"
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript",
+            "GameplayLayoutEvent",
+            "Tooling"
+          ],
+          "description": "Queues one firing of the one-shot Audio Source of a unique active Stage node path. It is disposable: it cannot be awaited and is not saved. A loop or interval is an error.",
+          "capabilityGroup": "Presentation"
         }
       ]
     },

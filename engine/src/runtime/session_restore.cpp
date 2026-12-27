@@ -703,6 +703,7 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }
     state->m_stage_audio.clear();
+    state->m_stage_audio_triggers.clear();
     for (const auto& [key, value] : save.stage_audio) {
         auto owner = restore_presentation_owner(key.owner, frame_ids, *state);
         if (!owner)

@@ -3239,7 +3239,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     }
                     if (source_state.stage_light_state() == m_state.stage_light_state() &&
                         source_state.stage_parameter_state() == m_state.stage_parameter_state() &&
-                        source_state.stage_audio_state() == m_state.stage_audio_state())
+                        source_state.stage_audio_state() == m_state.stage_audio_state() &&
+                        source_state.stage_audio_triggers() == m_state.stage_audio_triggers())
                         return std::nullopt;
                     stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
                                                source_room);

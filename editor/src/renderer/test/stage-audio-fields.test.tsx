@@ -12,7 +12,7 @@ import { defaultStageData } from '../../shared/project-schema/authoring-spatial'
 
 type Step = Extract<
   SceneStepData,
-  { type: 'set-stage-audio-playing' | 'set-stage-audio-loop-range' }
+  { type: 'set-stage-audio-playing' | 'set-stage-audio-loop-range' | 'trigger-stage-audio' }
 >;
 
 it('targets Audio Sources and tells clearing apart from stopping and inheriting', async () => {
@@ -24,14 +24,32 @@ it('targets Audio Sources and tells clearing apart from stopping and inheriting'
       id: 'radio',
       audioSource: { asset: { $ref: { collection: 'assets', id: 'hum' } }, playback: 'loop' },
     },
+    {
+      id: 'bell',
+      audioSource: { asset: { $ref: { collection: 'assets', id: 'hum' } }, playback: 'one-shot' },
+    },
+    {
+      id: 'drip',
+      audioSource: {
+        asset: { $ref: { collection: 'assets', id: 'hum' } },
+        playback: 'interval',
+        minIntervalMs: 1,
+        maxIntervalMs: 2,
+      },
+    },
     { id: 'plain' },
   );
   project.stages.wall = { id: 'wall', label: 'Wall', data: stage };
   project.sessionStages = [
     { slotId: 'main', stage: { $ref: { collection: 'stages', id: 'wall' } } },
   ];
-  const targets = audioSourceTargets(project, scene, 'runtime-session');
-  expect([...targets.keys()]).toEqual(['main / radio']);
+  const names = (type: Step['type']) => [
+    ...audioSourceTargets(project, scene, 'runtime-session', type).keys(),
+  ];
+  expect(names('trigger-stage-audio')).toEqual(['main / bell']);
+  expect(names('set-stage-audio-loop-range')).toEqual(['main / radio']);
+  expect(names('set-stage-audio-playing')).toEqual(['main / radio', 'main / drip']);
+  const targets = audioSourceTargets(project, scene, 'runtime-session', 'set-stage-audio-playing');
   const show = (type: Step['type'], fields: object) => {
     const replace = vi.fn();
     const step = {

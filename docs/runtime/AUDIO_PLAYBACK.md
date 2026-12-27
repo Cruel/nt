@@ -29,7 +29,7 @@ pause and cannot block gameplay.
 the reserved instance `background-music`. Saves keep the asset, volume, fade policy, replacement key
 and `loopRange`, but not `startMs` or the current position.
 
-**Attached** loops come from an **Audio Source** on a Stage Node. See [Audio Sources](#audio-sources).
+**Attached** loops, one-shots and intervals come from an **Audio Source** on a Stage Node. See [Audio Sources](#audio-sources).
 
 Ending an owner stops its transient sounds and removes its loops and filters.
 
@@ -118,16 +118,19 @@ instance filters, bus filters and ducking, player volume.
 
 ## Audio Sources
 
-`audioSource` on a Node loops one clip at the Node's pivot. It works in Canvas and World Stages, beside a
+`audioSource` on a Node plays one clip at the Node's pivot. It works in Canvas and World Stages, beside a
 drawable and inside a Composition, but not on the Composition mount itself.
 
 | Field | Values |
 | --- | --- |
-| `asset`, `playback` | An audio Asset, and `loop`, the only mode |
-| `purpose` | `ambience` (default) or `sound-effect` |
-| `playing` | `true` by default |
+| `asset` | An audio Asset |
+| `playback` | `loop`, `one-shot` (plays when triggered) or `interval` (plays again and again with a random delay) |
+| `purpose` | `ambience` or `sound-effect`. A one-shot defaults to `sound-effect`, the others to `ambience`. |
+| `playing` | `true` by default. Not on a one-shot. |
 | `gain`, `pitch` | 0 to 1 and 0.25 to 4, both 1 by default |
-| `loopRange` | `inherit` (default) for the Asset's `audioLoop` markers, `full`, or `{ startMs, endMs }` |
+| `loopRange` | Loops only. `inherit` (default) for the Asset's `audioLoop` markers, `full`, or `{ startMs, endMs }` |
+| `minIntervalMs`, `maxIntervalMs` | Intervals only, both required. Whole numbers from 1 to 86,400,000, ascending. |
+| `pitchJitter` | One-shots and intervals only. 0 (default) to 12 semitones. |
 | `pausePolicy` | `gameplay` (default) or `unscaled` |
 | `mode`, `attenuation`, `cone` | As for a binding. `mode` defaults to `spatial`. |
 
@@ -140,12 +143,12 @@ drawable and inside a Composition, but not on the Composition mount itself.
   [attachment parameters](../architecture/SPATIAL_STAGE_CONTRACTS.md#attachment-parameters). Gain joins the
   evaluated stereo gains, pitch goes to the live voice, and both use the final values of the drawn frame.
 - A muted source keeps its voice, so its phase keeps advancing.
-- The clip of every playing source is a mandatory lease, also on a hidden Stage. At most 32 playing sources may
-  be mounted, muted ones included. More reject the revision (`spatial.audio_source_limit`), and the previous one
+- The clip of every playing source is a mandatory lease, also on a hidden Stage, so a trigger or an interval never
+  waits for a load. At most 32 playing loops may be mounted, muted ones included. More reject the revision (`spatial.audio_source_limit`), and the previous one
   keeps playing.
 - A source with `playing: false` loads nothing and takes no voice. Playing again starts the clip from its beginning.
 - `playing` and `loopRange` are discrete, so they are not attachment parameters. A Boolean Composition input
-  may bind `audioSource.playing`. The value is resolved in this order, last wins: declaration and inputs, Stage
+  may bind `audioSource.playing`, except on a one-shot. The value is resolved in this order, last wins: declaration and inputs, Stage
   resolve hook, Room resolve hook, saved override. The result is written into the published `AudioSource`.
 - A hook only edits its draft (`noveltea.stage_presentation.set_audio_playing` and `set_audio_loop_range`).
   Nothing sounds until the revision commits. Clearing a value in the Room hook shows the Stage hook's value.
@@ -157,8 +160,32 @@ drawable and inside a Composition, but not on the Composition mount itself.
 - A new range primes only after the revision commits. The old range plays until it is ready, then the bounds swap
   at a block boundary. A range outside the decoded clip reports `audio.loop_range_out_of_bounds` and loops the
   whole file. An unchanged range keeps the phase.
+- An Asset input whose `allowedKinds` is exactly `[audio]` may bind `audioSource.asset`. Export packages every clip
+  such an input can select, but only the effective one is loaded. A new clip loads before the revision commits, and
+  a failure keeps the old playback. A loop then crossfades to the start of the new clip, an interval waits a fresh
+  delay, and a one-shot that already sounds finishes on its old clip.
 - Limitation: a source in a transient Composition that a Stage Controller spawns does not play, because such
   Compositions are not part of the published Stages.
+
+### One-shots and intervals
+
+- `trigger-stage-audio`, `noveltea.stages.trigger_audio(stage_id, path)` and a Stage Controller's
+  `node:trigger_audio()` fire a one-shot. Triggering a loop or an interval is an error. Nothing can wait for a
+  trigger: use a cue for that.
+- A one-shot has one voice. A retrigger silences the old voice over 5 ms while the new one starts. Triggers that
+  arrive before that tail ends become one.
+- An interval waits a random delay between its bounds, plays, and waits again after the clip ends. It also waits
+  first after mounting, enabling, Load and Rollback. The delay runs on gameplay or unscaled time, as `pausePolicy`
+  says, and goes on while the source is muted. `playing: false` fades the clip out and drops the delay.
+- `pitchJitter` picks one offset between minus and plus its value for each firing. The offset stays while
+  `audioSource.pitch` changes, and the result stays within 0.25 to 4. Delays and offsets use a generator of their
+  own for each occurrence, so they never change gameplay random numbers.
+- Loops, one-shots and intervals share 32 voices, and loops go first. A new loop retires the one-shot or interval
+  voice that started earliest, with the Node key breaking ties. Without a free voice a one-shot is dropped and an
+  interval waits again. Each source reports `runtime_audio.source_voice_limit` once. Cues, Controller effects and
+  fading tails do not count.
+- None of this is saved. A trigger travels to the adapter as a serial on the mounted Node
+  (`SessionState::stage_audio_triggers`), so refreshing a Stage does not fire it again.
 
 ## Volume and ducking
 

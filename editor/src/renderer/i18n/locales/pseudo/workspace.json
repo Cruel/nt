@@ -887,6 +887,13 @@
       "flipY": "⟦Mirror Vertically⟧"
     },
     "audioSource": {
+      "playback": "⟦Playback⟧",
+      "loop": "⟦Loop⟧",
+      "oneShot": "⟦One-shot⟧",
+      "interval": "⟦Random interval⟧",
+      "minInterval": "⟦Shortest delay (ms)⟧",
+      "maxInterval": "⟦Longest delay (ms)⟧",
+      "pitchJitter": "⟦Pitch variation (± semitones)⟧",
       "asset": "⟦Audio Asset⟧",
       "missing": "⟦Missing Asset: {{id}}⟧",
       "purpose": "⟦Purpose⟧",

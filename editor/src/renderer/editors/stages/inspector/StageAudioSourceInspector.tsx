@@ -3,11 +3,16 @@ import { Switch } from '@/components/ui/switch';
 import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
 import {
+  audioSourceBounds,
   audioSourcePausePolicyValues,
+  audioSourcePlaybackValues,
   audioSourcePurposeValues,
+  defaultAudioSourcePurpose,
 } from '../../../../shared/project-schema/authoring-audio';
 import { AcousticSettingsFields } from '../../AudioSpatialBindingFields';
+import { Label } from '@/components/ui/label';
 import { AudioLoopRangeFields } from '../../AudioLoopRangeFields';
+import { SemanticNumberInput } from '../../scene-dialogue-fields';
 import { StageAssetSelect } from './StageAssetSelect';
 import { StageParameterField } from './StageParameterField';
 
@@ -64,6 +69,30 @@ export function StageAudioSourceInspector({
       </select>
     </label>
   );
+  const numeric = (
+    field: 'minIntervalMs' | 'maxIntervalMs' | 'pitchJitter',
+    label: string,
+    value: number,
+    [min, max]: readonly [number, number],
+  ) => (
+    <Label>
+      {label}
+      <SemanticNumberInput
+        {...scope}
+        pathParts={[...scope.pathParts, field]}
+        mode={field === 'pitchJitter' ? 'decimal' : 'integer'}
+        min={min}
+        max={max}
+        aria-label={label}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => void patch({ [field]: Number(event.currentTarget.value) })}
+      />
+    </Label>
+  );
+  const [shortest, longest] = audioSourceBounds.intervalMs;
+  const minIntervalMs = source.minIntervalMs ?? shortest;
+  const maxIntervalMs = source.maxIntervalMs ?? longest;
   const assetId = source.asset.$ref.id;
   return (
     <div className="space-y-1.5">
@@ -82,20 +111,64 @@ export function StageAudioSourceInspector({
           {t('stageInspector.audioSource.missing', { id: assetId })}
         </p>
       ) : null}
-      <label className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-muted-foreground">
-          {t('stageInspector.audioSource.playing')}
-        </span>
-        <Switch
-          aria-label={t('stageInspector.audioSource.playing')}
-          checked={source.playing ?? true}
-          disabled={disabled}
-          onCheckedChange={(playing) => void patch({ playing })}
-        />
-      </label>
+      {choice(
+        t('stageInspector.audioSource.playback'),
+        source.playback,
+        audioSourcePlaybackValues.map((value) => ({
+          value,
+          label: t(
+            value === 'loop'
+              ? 'stageInspector.audioSource.loop'
+              : value === 'one-shot'
+                ? 'stageInspector.audioSource.oneShot'
+                : 'stageInspector.audioSource.interval',
+          ),
+        })),
+        (playback) => {
+          // Keep only what the new mode takes.
+          const { playing, loopRange, pitchJitter, minIntervalMs, maxIntervalMs, ...rest } = source;
+          void onCommit({
+            ...rest,
+            playback,
+            ...(playback === 'loop'
+              ? loopRange !== undefined && { loopRange }
+              : pitchJitter !== undefined && { pitchJitter }),
+            ...(playback !== 'one-shot' && playing !== undefined && { playing }),
+            ...(playback === 'interval' && {
+              minIntervalMs: minIntervalMs ?? 2000,
+              maxIntervalMs: maxIntervalMs ?? 8000,
+            }),
+          });
+        },
+      )}
+      {source.playback === 'one-shot' ? null : (
+        <label className="flex items-center justify-between gap-2">
+          <span className="text-[11px] text-muted-foreground">
+            {t('stageInspector.audioSource.playing')}
+          </span>
+          <Switch
+            aria-label={t('stageInspector.audioSource.playing')}
+            checked={source.playing ?? true}
+            disabled={disabled}
+            onCheckedChange={(playing) => void patch({ playing })}
+          />
+        </label>
+      )}
+      {source.playback === 'interval' ? (
+        <>
+          {numeric('minIntervalMs', t('stageInspector.audioSource.minInterval'), minIntervalMs, [
+            shortest,
+            maxIntervalMs,
+          ])}
+          {numeric('maxIntervalMs', t('stageInspector.audioSource.maxInterval'), maxIntervalMs, [
+            minIntervalMs,
+            longest,
+          ])}
+        </>
+      ) : null}
       {choice(
         t('stageInspector.audioSource.purpose'),
-        source.purpose ?? 'ambience',
+        source.purpose ?? defaultAudioSourcePurpose(source.playback),
         audioSourcePurposeValues.map((value) => ({
           value,
           label: t(
@@ -122,18 +195,27 @@ export function StageAudioSourceInspector({
           }}
         />
       ))}
-      <AudioLoopRangeFields
-        {...scope}
-        pathParts={[...scope.pathParts, 'loopRange']}
-        value={source.loopRange ?? 'inherit'}
-        disabled={disabled}
-        onChange={(loopRange) => {
-          const { loopRange: _removed, ...rest } = source;
-          void onCommit(
-            loopRange === null || loopRange === 'inherit' ? rest : { ...rest, loopRange },
-          );
-        }}
-      />
+      {source.playback === 'loop' ? (
+        <AudioLoopRangeFields
+          {...scope}
+          pathParts={[...scope.pathParts, 'loopRange']}
+          value={source.loopRange ?? 'inherit'}
+          disabled={disabled}
+          onChange={(loopRange) => {
+            const { loopRange: _removed, ...rest } = source;
+            void onCommit(
+              loopRange === null || loopRange === 'inherit' ? rest : { ...rest, loopRange },
+            );
+          }}
+        />
+      ) : (
+        numeric(
+          'pitchJitter',
+          t('stageInspector.audioSource.pitchJitter'),
+          source.pitchJitter ?? 0,
+          audioSourceBounds.pitchJitter,
+        )
+      )}
       {choice(
         t('stageInspector.audioSource.pausePolicy'),
         source.pausePolicy ?? 'gameplay',

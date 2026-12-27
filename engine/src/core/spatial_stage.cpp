@@ -659,7 +659,19 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
             const auto* playing = std::get_if<bool>(&value);
             if (type.kind != K::Boolean || !playing || it == node.attachments.end() ||
                 !apply_stage_audio(std::get<AudioSource>(*it), {.playing = *playing}))
-                return reject("Playing binding requires a Boolean input and a local Audio Source");
+                return reject(
+                    "Playing binding requires a Boolean input and a local loop or interval "
+                    "Audio Source");
+        } else if (target == "audioSource.asset") {
+            const auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<AudioSource>(attachment);
+            });
+            if (type.kind != K::Asset ||
+                type.allowed_kinds != std::vector{compiled::AssetKind::Audio} ||
+                it == node.attachments.end())
+                return reject(
+                    "Clip binding requires an audio Asset input and a local Audio Source");
+            std::get<AudioSource>(*it).asset = std::get<AssetId>(value);
         } else if (target.starts_with("compositing.") || target.starts_with("deformation.") ||
                    target.starts_with("audioSource.")) {
             std::optional<StageParameterValue> parameter;
@@ -1792,19 +1804,23 @@ const AudioSource* stage_audio_source(std::span<const StageAttachment> attachmen
     return nullptr;
 }
 
-bool accepts_stage_audio_write(const AudioSource&, const StageAudioWrite& write) noexcept
+bool accepts_stage_audio_write(const AudioSource& source, const StageAudioWrite& write) noexcept
 {
-    // Every Audio Source loops, so both fields apply.
-    const auto* range = std::get_if<StageAudioLoopRangeWrite>(&write);
-    return !range || !range->value || compiled::valid_audio_loop_override(*range->value);
+    if (std::holds_alternative<StageAudioTrigger>(write))
+        return source.playback == AudioSourcePlayback::OneShot;
+    if (std::holds_alternative<StageAudioPlayingWrite>(write))
+        return source.playback != AudioSourcePlayback::OneShot;
+    const auto& range = std::get<StageAudioLoopRangeWrite>(write).value;
+    return source.playback == AudioSourcePlayback::Loop &&
+           (!range || compiled::valid_audio_loop_override(*range));
 }
 
 void merge_stage_audio(StageAudioOverride& target, const StageAudioWrite& write)
 {
     if (const auto* playing = std::get_if<StageAudioPlayingWrite>(&write))
         target.playing = playing->value;
-    else
-        target.loop_range = std::get<StageAudioLoopRangeWrite>(write).value;
+    else if (const auto* range = std::get_if<StageAudioLoopRangeWrite>(&write))
+        target.loop_range = range->value;
 }
 
 bool apply_stage_audio(AudioSource& source, const StageAudioOverride& value)
@@ -1827,7 +1843,17 @@ bool valid_audio_source(const AudioSource& source)
         return valid_stage_parameter(path, double{value},
                                      stage_node_registry::ParameterWriter::authored);
     };
-    return !source.asset.text().empty() &&
+    const bool interval = source.playback == AudioSourcePlayback::Interval;
+    const bool loop = source.playback == AudioSourcePlayback::Loop;
+    return !source.asset.text().empty() && source.playback <= AudioSourcePlayback::Interval &&
+           (source.playing || source.playback != AudioSourcePlayback::OneShot) &&
+           (loop || std::holds_alternative<std::monostate>(source.loop_range)) &&
+           source.pitch_jitter >= 0 &&
+           source.pitch_jitter <= (loop ? 0.0F : max_audio_pitch_jitter) &&
+           (interval
+                ? source.min_interval_ms >= 1 && source.min_interval_ms <= source.max_interval_ms &&
+                      source.max_interval_ms <= max_audio_interval_ms
+                : source.min_interval_ms == 0 && source.max_interval_ms == 0) &&
            (source.purpose == compiled::AudioPurpose::Ambience ||
             source.purpose == compiled::AudioPurpose::SoundEffect) &&
            (source.pause_policy == compiled::AudioPausePolicy::Gameplay ||
@@ -3979,13 +4005,14 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
     for (const auto& stage : next.stages)
         for (const auto& node : stage.nodes)
             if (const auto* source = stage_audio_source(node.attachments);
-                source && source->playing)
+                source && source->playback == AudioSourcePlayback::Loop && source->playing)
                 ++attached_voices;
     if (attached_voices > max_attached_audio_voices)
-        return fail<StageOccurrences>(
-            "spatial.audio_source_limit",
-            "Mounted Stages play " + std::to_string(attached_voices) + " Audio Sources; at most " +
-                std::to_string(max_attached_audio_voices) + " can play at once");
+        return fail<StageOccurrences>("spatial.audio_source_limit",
+                                      "Mounted Stages play " + std::to_string(attached_voices) +
+                                          " looping Audio Sources; at most " +
+                                          std::to_string(max_attached_audio_voices) +
+                                          " can play at once");
     next.motion_tracks = definitions.motion_tracks;
     for (const auto& [key, inputs] : desired) {
         (void)inputs;
@@ -4296,6 +4323,24 @@ Result<void, Diagnostics> StageOccurrences::bind_desired_audio(const StageAudioS
                     if (auto* source = std::get_if<AudioSource>(&attachment))
                         static_cast<void>(apply_stage_audio(*source, found->second));
     return Result<void, Diagnostics>::success();
+}
+
+void StageOccurrences::bind_audio_triggers(const StageAudioTriggers& triggers)
+{
+    std::map<StageOccurrenceId, std::uint64_t> latest;
+    for (const auto& [key, serial] : triggers) {
+        const auto alias = m_snapshot.operation_aliases.find(key);
+        const auto* node =
+            alias == m_snapshot.operation_aliases.end() ? nullptr : resolve(alias->second);
+        if (!node)
+            node = resolve(key);
+        if (node)
+            latest[node->occurrence] = std::max(latest[node->occurrence], serial);
+    }
+    for (auto& stage : m_snapshot.stages)
+        for (auto& node : stage.nodes)
+            if (const auto found = latest.find(node.occurrence); found != latest.end())
+                node.audio_trigger = found->second;
 }
 
 Result<std::set<StageOccurrenceId>, Diagnostics> stage_blur_writers(const StageSnapshot& snapshot,

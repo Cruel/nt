@@ -887,6 +887,13 @@
       "flipY": "Espelhar na vertical"
     },
     "audioSource": {
+      "playback": "Reprodução",
+      "loop": "Repetição contínua",
+      "oneShot": "Disparo único",
+      "interval": "Intervalo aleatório",
+      "minInterval": "Menor atraso (ms)",
+      "maxInterval": "Maior atraso (ms)",
+      "pitchJitter": "Variação de tom (± semitons)",
       "asset": "Asset de áudio",
       "missing": "Asset ausente: {{id}}",
       "purpose": "Finalidade",

@@ -380,7 +380,16 @@ export function bindingTargets(
       if (kind === 'spot') targets.push('light.innerConeAngleDeg', 'light.outerConeAngleDeg');
     }
   }
-  if (node.audioSource && input.type === 'boolean') targets.push('audioSource.playing');
+  if (node.audioSource) {
+    if (input.type === 'boolean' && node.audioSource.playback !== 'one-shot')
+      targets.push('audioSource.playing');
+    if (
+      input.type === 'asset' &&
+      input.allowedKinds?.length === 1 &&
+      input.allowedKinds[0] === 'audio'
+    )
+      targets.push('audioSource.asset');
+  }
   const parameterType = { number: 'number', vec2: 'vector2', color: 'rgb' }[input.type as string];
   if (parameterType)
     targets.push(

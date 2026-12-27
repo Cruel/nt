@@ -1026,7 +1026,8 @@ void analyze_lua(SourceAnalysis& output, std::string_view source, std::size_t ba
                           "noveltea.gameplay-identity");
             recognize(i, {"noveltea", ".", "presentation", ".", "cursor", ".", "set", "("},
                       "cursor", "noveltea.presentation.cursor.set");
-            for (const auto* setter : {"set_light", "set_audio_playing", "set_audio_loop_range"})
+            for (const auto* setter :
+                 {"set_light", "set_audio_playing", "set_audio_loop_range", "trigger_audio"})
                 recognize(i, {"noveltea", ".", "stages", ".", setter, "("}, "stages",
                           std::string("noveltea.stages.") + setter);
             // The Stage ID is the second argument; the slot may be a computed expression.

@@ -28,6 +28,7 @@ using ControllerSfx = std::function<core::Result<void, core::Diagnostic>(
     core::StageOccurrenceId, const core::AssetId&, core::LayoutClockDomain, double, double,
     const std::optional<core::ControllerSfxSpatial>&)>;
 using ControllerSfxRetire = std::function<void(core::StageOccurrenceId)>;
+using ControllerAudioTrigger = std::function<void(core::StageOccurrenceId)>;
 
 // One forest per presentation-side controller host. A successful admission is the
 // only operation allowed to change the live forest or its aggregate accounting.
@@ -186,6 +187,9 @@ public:
     [[nodiscard]] std::optional<bool> visible(core::StageOccurrenceId id) const;
     [[nodiscard]] bool write(core::StageOccurrenceId id, const core::TransformOverride& value);
     [[nodiscard]] bool set_visible(core::StageOccurrenceId id, bool value);
+    // Without a trigger, as in a silent preview, a valid request does nothing.
+    void set_audio_trigger(ControllerAudioTrigger trigger) { m_audio_trigger = std::move(trigger); }
+    [[nodiscard]] core::Result<void, core::Diagnostics> trigger_audio(core::StageOccurrenceId id);
     [[nodiscard]] std::optional<double> opacity(core::StageOccurrenceId id) const;
     [[nodiscard]] bool set_opacity(core::StageOccurrenceId id, double value);
     [[nodiscard]] std::optional<double> text_reveal(core::StageOccurrenceId id) const;
@@ -312,6 +316,7 @@ private:
     std::shared_ptr<StageControllerTransientForest> m_transients;
     ControllerSfx m_sfx;
     ControllerSfxRetire m_retire_sfx;
+    ControllerAudioTrigger m_audio_trigger;
     core::Diagnostics m_diagnostics;
     bool m_preview = false;
     std::optional<core::CompositionInputs> m_preview_inputs;

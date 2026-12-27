@@ -8,14 +8,22 @@ import { StageTargetSelect, stageNodeTargets } from './StagePlaybackFields';
 
 type Step = Extract<
   SceneStepData,
-  { type: 'set-stage-audio-playing' | 'set-stage-audio-loop-range' }
+  { type: 'set-stage-audio-playing' | 'set-stage-audio-loop-range' | 'trigger-stage-audio' }
 >;
 
+/** The Audio Sources whose playback mode accepts the step. */
 export const audioSourceTargets = (
   project: AuthoringProject,
   scene: SceneData,
   owner: Step['owner'],
-) => stageNodeTargets(project, scene, owner, (node) => node.audioSource !== undefined);
+  type: Step['type'],
+) =>
+  stageNodeTargets(project, scene, owner, ({ audioSource }) => {
+    if (!audioSource) return false;
+    if (type === 'trigger-stage-audio') return audioSource.playback === 'one-shot';
+    if (type === 'set-stage-audio-loop-range') return audioSource.playback === 'loop';
+    return audioSource.playback !== 'one-shot';
+  });
 
 export function StageAudioFields({
   project,
@@ -36,7 +44,7 @@ export function StageAudioFields({
     <>
       <StageTargetSelect
         label={t('stageAudio.target')}
-        choices={audioSourceTargets(project, scene, step.owner)}
+        choices={audioSourceTargets(project, scene, step.owner, step.type)}
         target={step.target}
         onChange={(target) => replace({ ...step, target })}
       />
@@ -55,7 +63,7 @@ export function StageAudioFields({
             <SelectItem value="clear">{clear}</SelectItem>
           </Select>
         </Label>
-      ) : (
+      ) : step.type === 'trigger-stage-audio' ? null : (
         <AudioLoopRangeFields
           collection="scenes"
           recordId={sceneId}
