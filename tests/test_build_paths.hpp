@@ -37,9 +37,6 @@ const char* texture_sampling_ppm() noexcept;
 #ifndef NOVELTEA_TEST_RUNTIME_ASSET_ROOT
 #define NOVELTEA_TEST_RUNTIME_ASSET_ROOT (::noveltea::test_paths::runtime_asset_root())
 #endif
-#if defined(NOVELTEA_HAS_DOC_EXAMPLES) && !defined(NOVELTEA_DOC_EXAMPLES)
-#define NOVELTEA_DOC_EXAMPLES (::noveltea::test_paths::doc_examples())
-#endif
 #ifndef NOVELTEA_VRM_FIXTURE_DIR
 #define NOVELTEA_VRM_FIXTURE_DIR (::noveltea::test_paths::vrm_fixture_dir())
 #endif

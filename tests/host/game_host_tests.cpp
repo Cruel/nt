@@ -4226,7 +4226,7 @@ struct ExecutorShutdown {
     ~ExecutorShutdown() { exec.begin_shutdown(); }
 };
 
-#ifdef NOVELTEA_DOC_EXAMPLES
+#ifdef NOVELTEA_HAS_DOC_EXAMPLES
 TEST_CASE("GameHost executes documentation Projects with live Lua", "[doc-examples]")
 {
     const std::string example =
@@ -4237,7 +4237,7 @@ TEST_CASE("GameHost executes documentation Projects with live Lua", "[doc-exampl
     assets::AssetManager assets;
     assets.mount_directory("project", std::filesystem::path(NOVELTEA_SOURCE_DIR) /
                                           "tests/doc-examples" / example);
-    assets.mount_directory("project", std::filesystem::path(NOVELTEA_DOC_EXAMPLES) / example);
+    assets.mount_directory("project", std::filesystem::path(test_paths::doc_examples()) / example);
     auto backend = make_miniaudio_backend({.enable_device = false});
     auto* mixer = backend.get();
     AudioSystem audio(std::move(backend));
