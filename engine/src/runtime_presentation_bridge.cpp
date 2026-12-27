@@ -451,7 +451,7 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
                             .fade = std::chrono::milliseconds{0},
                             .gain = cue.gain,
                             .pan = cue.pan,
-                            .pan_source = std::nullopt,
+                            .spatial_binding = std::nullopt,
                             .completion_owner = std::nullopt,
                             .completion = std::nullopt,
                             .target = core::NewAudioPlaybackTarget{},

@@ -662,7 +662,7 @@ public:
     [[nodiscard]] Result<double, Diagnostics>
     resolve_audio_pan(const CompiledProject& project, const PresentationOwner& owner,
                       double fixed_pan,
-                      const std::optional<compiled::AudioPanSource>& source) const;
+                      const std::optional<compiled::AudioSpatialBinding>& source) const;
     [[nodiscard]] Result<void, Diagnostics>
     apply_presentation_target(const CompiledProject& project,
                               const PresentationTargetDraft& target);

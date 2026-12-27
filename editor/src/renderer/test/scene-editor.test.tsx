@@ -5,6 +5,7 @@ import {
 } from '../../shared/project-schema/authoring-spatial';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { SceneEditor } from '@/editors/scenes/SceneEditor';
 import { projectEdits } from '@/commands/project-editing';
 import { saveActiveSaveUnit } from '@/project/project-save-coordinator';
@@ -245,6 +246,52 @@ describe('SceneEditor', () => {
     expect(cue()).not.toHaveProperty('startMs');
     await act(async () => expect((await projectEdits.redo()).ok).toBe(true));
     expect(cue()).toMatchObject({ startMs: 250 });
+  });
+
+  it('authors both Audio Spatial Binding selectors and returns to fixed pan', async () => {
+    const project = createAuthoringProject();
+    const room = defaultRoomData('Hall');
+    room.stages = [
+      {
+        inline: {
+          id: 'main',
+          space: 'canvas-2d',
+          nodes: [{ id: 'left', anchor: true, bounds: { x: 0, y: 0, width: 192, height: 108 } }],
+        },
+      },
+    ];
+    project.rooms.hall = { id: 'hall', label: 'Hall', data: room };
+    const data = defaultSceneData('Opening');
+    data.events = [
+      defaultSceneStep('audio-cue', 'Bark'),
+      { ...defaultSceneStep('actor-cue', 'Guide enters'), slotId: 'guide' },
+    ];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    const cue = () =>
+      (useProjectStore.getState().document as typeof project).scenes.opening!.data.events[0];
+    const user = userEvent.setup();
+    const choose = async (name: string) => {
+      await user.click(screen.getByLabelText('Spatial Binding'));
+      await user.click(await screen.findByRole('option', { name }));
+    };
+    await choose('Scene Actor');
+    await waitFor(() =>
+      expect(cue()).toMatchObject({ spatialBinding: { kind: 'scene-actor', slotId: 'guide' } }),
+    );
+    await choose('Room Anchor');
+    await waitFor(() =>
+      expect(cue()).toMatchObject({
+        spatialBinding: {
+          kind: 'room-anchor',
+          room: { $ref: { collection: 'rooms', id: 'hall' } },
+          anchorId: 'left',
+        },
+      }),
+    );
+    await choose('Fixed pan only');
+    await waitFor(() => expect(cue()).toMatchObject({ spatialBinding: null }));
   });
 
   it('edits Audio Filter parameters through the native Scene event field', async () => {

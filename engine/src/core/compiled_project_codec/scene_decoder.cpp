@@ -1537,7 +1537,7 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
     }
     if (*kind == "audio-cue") {
         SCENE_FIELDS("action", "asset", "causality", "fadeMs", "gain", "instanceId", "lifetime",
-                     "owner", "pan", "panSource", "pausePolicy", "purpose", "replacementGroup",
+                     "owner", "pan", "spatialBinding", "pausePolicy", "purpose", "replacementGroup",
                      "skipBehavior", "synchronized", "waitForCompletion", "loopRange", "startMs",
                      "speaker", "speechSync", "duck");
         const auto* action_value = decoder.member(value, "action", pointer);
@@ -1548,7 +1548,7 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         const auto* pause_value = decoder.member(value, "pausePolicy", pointer);
         const auto* gain_value = decoder.member(value, "gain", pointer);
         const auto* pan_value = decoder.member(value, "pan", pointer);
-        const auto* pan_source_value = decoder.member(value, "panSource", pointer);
+        const auto* spatial_binding_value = decoder.member(value, "spatialBinding", pointer);
         const auto* fade_value = decoder.member(value, "fadeMs", pointer);
         const auto* wait_value = decoder.member(value, "waitForCompletion", pointer);
         const auto* causality_value = decoder.member(value, "causality", pointer);
@@ -1607,51 +1607,55 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                           pointer_child(pointer, "pan"));
             pan.reset();
         }
-        std::optional<AudioPanSource> pan_source;
-        bool pan_source_ok = pan_source_value != nullptr;
-        if (pan_source_value && !pan_source_value->is_null()) {
-            const auto pan_pointer = pointer_child(pointer, "panSource");
-            if (decoder.object(*pan_source_value, pan_pointer,
+        std::optional<AudioSpatialBinding> spatial_binding;
+        bool spatial_binding_ok = spatial_binding_value != nullptr;
+        if (spatial_binding_value && !spatial_binding_value->is_null()) {
+            const auto binding_pointer = pointer_child(pointer, "spatialBinding");
+            if (decoder.object(*spatial_binding_value, binding_pointer,
                                {"anchorId", "kind", "room", "slotId"})) {
                 const auto* source_kind_value =
-                    decoder.member(*pan_source_value, "kind", pan_pointer);
+                    decoder.member(*spatial_binding_value, "kind", binding_pointer);
                 auto source_kind =
                     source_kind_value
-                        ? decoder.string(*source_kind_value, pointer_child(pan_pointer, "kind"))
+                        ? decoder.string(*source_kind_value, pointer_child(binding_pointer, "kind"))
                         : std::nullopt;
                 if (source_kind && *source_kind == "scene-actor") {
-                    decoder.object(*pan_source_value, pan_pointer, {"kind", "slotId"});
+                    decoder.object(*spatial_binding_value, binding_pointer, {"kind", "slotId"});
                     const auto* slot_value =
-                        decoder.member(*pan_source_value, "slotId", pan_pointer);
-                    auto slot = slot_value ? decoder.id<ActorSlotId>(
-                                                 *slot_value, pointer_child(pan_pointer, "slotId"))
-                                           : std::nullopt;
+                        decoder.member(*spatial_binding_value, "slotId", binding_pointer);
+                    auto slot = slot_value
+                                    ? decoder.id<ActorSlotId>(
+                                          *slot_value, pointer_child(binding_pointer, "slotId"))
+                                    : std::nullopt;
                     if (slot)
-                        pan_source = SceneActorAudioPanSource{std::move(*slot)};
+                        spatial_binding = SceneActorAudioSpatialBinding{std::move(*slot)};
                 } else if (source_kind && *source_kind == "room-anchor") {
-                    decoder.object(*pan_source_value, pan_pointer, {"anchorId", "kind", "room"});
-                    const auto* room_value = decoder.member(*pan_source_value, "room", pan_pointer);
+                    decoder.object(*spatial_binding_value, binding_pointer,
+                                   {"anchorId", "kind", "room"});
+                    const auto* room_value =
+                        decoder.member(*spatial_binding_value, "room", binding_pointer);
                     const auto* anchor_value =
-                        decoder.member(*pan_source_value, "anchorId", pan_pointer);
-                    auto room =
-                        room_value
-                            ? decode_reference<RoomId>(decoder, *room_value,
-                                                       pointer_child(pan_pointer, "room"), "room")
+                        decoder.member(*spatial_binding_value, "anchorId", binding_pointer);
+                    auto room = room_value ? decode_reference<RoomId>(
+                                                 decoder, *room_value,
+                                                 pointer_child(binding_pointer, "room"), "room")
+                                           : std::nullopt;
+                    auto anchor =
+                        anchor_value
+                            ? decoder.id<RoomAnchorId>(*anchor_value,
+                                                       pointer_child(binding_pointer, "anchorId"))
                             : std::nullopt;
-                    auto anchor = anchor_value
-                                      ? decoder.id<RoomAnchorId>(
-                                            *anchor_value, pointer_child(pan_pointer, "anchorId"))
-                                      : std::nullopt;
                     if (room && anchor)
-                        pan_source = RoomAnchorAudioPanSource{std::move(*room), std::move(*anchor)};
+                        spatial_binding =
+                            RoomAnchorAudioSpatialBinding{std::move(*room), std::move(*anchor)};
                 } else if (source_kind) {
                     decoder.error(k_code_enum,
-                                  "Unknown audio Pan Source kind '" + *source_kind + "'.",
-                                  pointer_child(pan_pointer, "kind"));
+                                  "Unknown audio Spatial Binding kind '" + *source_kind + "'.",
+                                  pointer_child(binding_pointer, "kind"));
                 }
-                pan_source_ok = pan_source.has_value();
+                spatial_binding_ok = spatial_binding.has_value();
             } else {
-                pan_source_ok = false;
+                spatial_binding_ok = false;
             }
         }
         auto fade = fade_value ? decoder.unsigned_integer<std::uint64_t>(
@@ -1700,8 +1704,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
             }
         }
         if (!action || !asset_ok || !purpose || !lifetime || !owner || !pause_policy || !gain ||
-            !pan || !pan_source_ok || !fade || !waits || !causality || !synchronized || !skip ||
-            !instance_ok || !replacement_ok || !duck)
+            !pan || !spatial_binding_ok || !fade || !waits || !causality || !synchronized ||
+            !skip || !instance_ok || !replacement_ok || !duck)
             return std::nullopt;
         AudioLoopOverride loop_range{};
         if (const auto* range_value = json_access::member(value, "loopRange")) {
@@ -1754,7 +1758,7 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                                    *pause_policy,
                                    *gain,
                                    *pan,
-                                   std::move(pan_source),
+                                   std::move(spatial_binding),
                                    *fade,
                                    std::move(wait),
                                    *causality,

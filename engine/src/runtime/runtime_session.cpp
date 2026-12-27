@@ -698,7 +698,7 @@ void RuntimeSession::Impl::collect_runtime_actions(core::Diagnostics& diagnostic
             .fade = pending.fade,
             .gain = pending.gain,
             .pan = pending.pan,
-            .pan_source = std::move(pending.pan_source),
+            .spatial_binding = std::move(pending.spatial_binding),
             .completion_owner = pending.completion
                                     ? std::optional<core::FlowFrameId>{pending.completion->owner}
                                     : std::nullopt,
@@ -896,7 +896,7 @@ void RuntimeSession::Impl::finish_controller_recording(bool accepted)
                                   .fade = command.fade,
                                   .gain = command.gain,
                                   .pan = command.pan,
-                                  .pan_source = std::nullopt,
+                                  .spatial_binding = std::nullopt,
                                   .completion = std::nullopt,
                                   .target = std::move(target),
                                   .causality = command.causality,

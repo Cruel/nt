@@ -2420,11 +2420,11 @@
                 "lifetime": "one-shot",
                 "owner": "active-room",
                 "pan": 0,
-                "panSource": null,
                 "pausePolicy": "gameplay",
                 "purpose": "sound-effect",
                 "replacementGroup": null,
                 "skipBehavior": "suppress",
+                "spatialBinding": null,
                 "synchronized": false,
                 "waitForCompletion": false
               },

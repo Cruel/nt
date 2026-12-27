@@ -438,8 +438,9 @@ A Stage Node attachment that plays an audio Asset from the Node's position. A cu
 **Audio Listener**:
 The point of view from which the player hears one mounted Stage. Its Camera normally supplies that point of view, and the Stage can designate another Node.
 
-**Audio Pan Source**:
-An optional presentation occurrence or Room Anchor whose position relative to Camera View derives an audio instance's stereo pan. It is a lightweight VN presentation binding rather than a general three-dimensional spatial-audio model.
+**Audio Spatial Binding**:
+An optional presentation occurrence or Room Anchor that gives an audio instance its position. A Scene Actor slot or Room Anchor binding derives stereo pan from its position relative to Camera View.
+_Avoid_: Audio Pan Source
 
 **Audio Filter**:
 An owner-scoped Desired Presentation State audio DSP effect (such as high-pass, low-pass, or reverb) targeting an Audio Purpose bus or a specific desired audio instance. Its declared target parameters reconstruct across Save/Load and Rollback under owner precedence, while DSP delay lines, filter history, and parameter transition ramps remain strictly Disposable.

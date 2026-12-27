@@ -1625,16 +1625,17 @@ enum class AudioSkipBehavior : std::uint8_t {
     Suppress,
     Play
 };
-struct SceneActorAudioPanSource {
+struct SceneActorAudioSpatialBinding {
     ActorSlotId slot;
-    bool operator==(const SceneActorAudioPanSource&) const = default;
+    bool operator==(const SceneActorAudioSpatialBinding&) const = default;
 };
-struct RoomAnchorAudioPanSource {
+struct RoomAnchorAudioSpatialBinding {
     RoomId room;
     RoomAnchorId anchor;
-    bool operator==(const RoomAnchorAudioPanSource&) const = default;
+    bool operator==(const RoomAnchorAudioSpatialBinding&) const = default;
 };
-using AudioPanSource = std::variant<SceneActorAudioPanSource, RoomAnchorAudioPanSource>;
+using AudioSpatialBinding =
+    std::variant<SceneActorAudioSpatialBinding, RoomAnchorAudioSpatialBinding>;
 struct AudioCueInstruction {
     SceneStepId id;
     std::optional<Condition> condition;
@@ -1646,7 +1647,7 @@ struct AudioCueInstruction {
     AudioPausePolicy pause_policy = AudioPausePolicy::Gameplay;
     double gain = 1.0;
     double pan = 0.0;
-    std::optional<AudioPanSource> pan_source;
+    std::optional<AudioSpatialBinding> spatial_binding;
     std::uint64_t fade_ms = 0;
     AudioInstructionWait wait = ImmediateWait{};
     AudioCausality causality = AudioCausality::Causal;

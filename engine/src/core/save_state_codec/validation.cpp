@@ -1581,12 +1581,12 @@ bool valid_desired_audio_record(const CompiledProject& project, const SaveState&
                                 const SavedDesiredAudio& audio) noexcept
 {
     const auto* asset = project.find_asset(audio.asset);
-    const bool pan_source_valid =
-        !audio.pan_source ||
+    const bool spatial_binding_valid =
+        !audio.spatial_binding ||
         std::visit(
             [&](const auto& source) {
                 using T = std::decay_t<decltype(source)>;
-                if constexpr (std::is_same_v<T, compiled::SceneActorAudioPanSource>) {
+                if constexpr (std::is_same_v<T, compiled::SceneActorAudioSpatialBinding>) {
                     const auto* scene_owner =
                         std::get_if<SavedScenePresentationOwner>(&audio.owner);
                     return scene_owner &&
@@ -1605,14 +1605,14 @@ bool valid_desired_audio_record(const CompiledProject& project, const SaveState&
                                                        });
                 }
             },
-            *audio.pan_source);
+            *audio.spatial_binding);
     return valid_saved_owner(project, save, audio.owner) &&
            (audio.purpose == compiled::AudioPurpose::Music ||
             audio.purpose == compiled::AudioPurpose::Ambience) &&
            audio.pause_policy <= compiled::AudioPausePolicy::Unscaled && asset != nullptr &&
            asset->kind == compiled::AssetKind::Audio && std::isfinite(audio.gain) &&
            audio.gain >= 0.0 && audio.gain <= 1.0 && std::isfinite(audio.pan) &&
-           audio.pan >= -1.0 && audio.pan <= 1.0 && pan_source_valid &&
+           audio.pan >= -1.0 && audio.pan <= 1.0 && spatial_binding_valid &&
            audio.fade_in.count() >= 0 && audio.fade_out.count() >= 0 &&
            compiled::valid_audio_loop_override(audio.loop_range);
 }

@@ -550,7 +550,8 @@ TEST_CASE("session state validates actors and shared Scene presentation state")
     CHECK(state.actor(actor_key, owner)->character == id<CharacterId>("hero"));
     auto actor_pan = state.resolve_audio_pan(
         compiled_project, owner, 0.1,
-        compiled::AudioPanSource{compiled::SceneActorAudioPanSource{id<ActorSlotId>("hero-slot")}});
+        compiled::AudioSpatialBinding{
+            compiled::SceneActorAudioSpatialBinding{id<ActorSlotId>("hero-slot")}});
     REQUIRE(actor_pan);
     CHECK(actor_pan.value() == Catch::Approx(0.6));
     REQUIRE(state.set_actor_presentation_complete(compiled_project, actor_key, owner, true));
@@ -627,7 +628,7 @@ TEST_CASE("session state validates actors and shared Scene presentation state")
     CHECK_FALSE(state.remove_actor(compiled_project, actor_key, owner));
 }
 
-TEST_CASE("audio Room Anchor Pan Source resolves from effective Room geometry")
+TEST_CASE("audio Room Anchor Spatial Binding resolves from effective Room geometry")
 {
     std::ifstream input(
         std::string(NOVELTEA_SOURCE_DIR) +
@@ -653,9 +654,10 @@ TEST_CASE("audio Room Anchor Pan Source resolves from effective Room geometry")
     REQUIRE(created);
     auto state = std::move(created).value();
     const auto owner = state.session_presentation_owner();
-    auto pan = state.resolve_audio_pan(project, owner, -0.1,
-                                       compiled::AudioPanSource{compiled::RoomAnchorAudioPanSource{
-                                           id<RoomId>("start"), id<RoomAnchorId>("door")}});
+    auto pan = state.resolve_audio_pan(
+        project, owner, -0.1,
+        compiled::AudioSpatialBinding{compiled::RoomAnchorAudioSpatialBinding{
+            id<RoomId>("start"), id<RoomAnchorId>("door")}});
     REQUIRE(pan);
     CHECK(pan.value() == Catch::Approx(0.5));
 }

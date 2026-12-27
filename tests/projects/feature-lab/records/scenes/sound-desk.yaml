@@ -147,7 +147,7 @@ data:
       autosaveSafePoint: true
       type: show-text
       text:
-        text: Continue to compare Room Anchor pan at left with a moving actor pan source. Use stereo headphones; camera framing is zoomed. Explicit numeric pan earlier is not semantic Location.
+        text: Continue to compare Room Anchor pan at left with a moving Scene Actor binding. Use stereo headphones; camera framing is zoomed. Explicit numeric pan earlier is not semantic Location.
         markup: active-text
     - id: pan-actor
       type: actor-cue
@@ -170,7 +170,7 @@ data:
       action: play
       lifetime: one-shot
       gain: 0.5
-      panSource:
+      spatialBinding:
         kind: room-anchor
         room: sound-desk
         anchorId: left
@@ -185,7 +185,7 @@ data:
       action: play
       lifetime: one-shot
       gain: 0.5
-      panSource:
+      spatialBinding:
         kind: scene-actor
         slotId: guide
       causality: causal

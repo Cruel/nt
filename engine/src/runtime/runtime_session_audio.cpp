@@ -100,7 +100,7 @@ core::Result<void, core::Diagnostics> RuntimeSession::Impl::request_audio(
         .fade = fade,
         .gain = gain,
         .pan = pan,
-        .pan_source = std::nullopt,
+        .spatial_binding = std::nullopt,
         .completion_owner =
             script_blocker ? std::optional<core::FlowFrameId>{script_blocker->owner} : std::nullopt,
         .completion = script_blocker

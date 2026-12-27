@@ -1315,7 +1315,7 @@ TEST_CASE("desired audio save restore persists loop policy without backend playb
         CHECK(record.contains("asset"));
         CHECK(record.contains("gain"));
         CHECK(record.contains("pan"));
-        CHECK(record.contains("panSource"));
+        CHECK(record.contains("spatialBinding"));
         CHECK(record.contains("fadeInMs"));
         CHECK(record.contains("fadeOutMs"));
         CHECK(record.contains("replacementKey"));
@@ -1380,6 +1380,75 @@ TEST_CASE("desired audio save restore persists loop policy without backend playb
             jsoncons::json::object({{"startMs", 125}, {"endMs", 1500}, {"extra", true}});
     }
     CHECK_FALSE(decode_save_state_wire(malformed, "invalid-audio-save.json"));
+}
+
+TEST_CASE("desired audio Spatial Bindings survive Save round trips in their current shape only")
+{
+    std::ifstream input(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
+    REQUIRE(input.good());
+    auto document = noveltea::core::json_access::parse(input).value();
+    for (auto& stage : document["stages"].array_range())
+        if (stage["id"] == "room:start:default")
+            stage["nodes"].push_back(noveltea::core::json_access::parse(R"({
+                "id":"door","anchor":true,"bounds":{"x":0,"y":0,"width":384,"height":432}
+            })")
+                                         .value());
+    auto compiled_document = decode_compiled_project(document, "spatial-binding.json");
+    REQUIRE(compiled_document);
+    const auto project = std::move(compiled_document).value();
+    auto state = make_state(project);
+    const auto scene = std::get<SceneFrame>(state.flow_stack().back());
+    const PresentationOwner owner = ScenePresentationOwner{scene.frame_id, scene.scene};
+    REQUIRE(state.set_actor(
+        project,
+        DesiredActorPresentation{.key = SceneActorKey{std::get<ScenePresentationOwner>(owner),
+                                                      id<ActorSlotId>("hero-slot")},
+                                 .owner = owner,
+                                 .character = id<CharacterId>("hero"),
+                                 .profile = id<CharacterPresentationProfileId>("stage"),
+                                 .pose = id<CharacterPoseId>("default"),
+                                 .expression = id<CharacterExpressionId>("neutral"),
+                                 .placement = {compiled::ActorPosition::Center, {0.0, 0.0}, 1.0},
+                                 .visible = true,
+                                 .presentation_complete = true}));
+    const std::array<std::pair<std::string, compiled::AudioSpatialBinding>, 2> bindings{
+        {{"actor-loop", compiled::SceneActorAudioSpatialBinding{id<ActorSlotId>("hero-slot")}},
+         {"anchor-loop",
+          compiled::RoomAnchorAudioSpatialBinding{id<RoomId>("start"), id<RoomAnchorId>("door")}}}};
+    for (const auto& [name, binding] : bindings)
+        REQUIRE(state.upsert_desired_audio(
+            project, DesiredAudioInstance{.instance = id<DesiredAudioInstanceId>(name.c_str()),
+                                          .owner = owner,
+                                          .purpose = compiled::AudioPurpose::Ambience,
+                                          .asset = id<AssetId>("audio-voice"),
+                                          .spatial_binding = binding}));
+    auto saved = make_save_state(project, state);
+    REQUIRE(saved);
+    auto encoded = encode_save_state(project, saved.value());
+    REQUIRE(encoded);
+    auto decoded = decode_save_state_wire(encoded.value(), "spatial-binding-save.json");
+    REQUIRE(decoded);
+    auto restored = test_support::restore_session(project, decoded.value());
+    REQUIRE(restored);
+    REQUIRE(restored.value().desired_audio().size() == bindings.size());
+    for (const auto& [name, binding] : bindings)
+        CHECK(std::ranges::any_of(restored.value().desired_audio(), [&](const auto& audio) {
+            return audio.instance == id<DesiredAudioInstanceId>(name.c_str()) &&
+                   audio.spatial_binding == binding;
+        }));
+
+    auto malformed = encoded.value();
+    auto& record = malformed["presentation"]["desiredAudio"][0];
+    SECTION("obsolete spelling")
+    {
+        record["panSource"] = record["spatialBinding"];
+        record.erase("spatialBinding");
+    }
+    SECTION("obsolete spelling alongside the current field") { record["panSource"] = nullptr; }
+    SECTION("unsupported selector") { record["spatialBinding"]["kind"] = "stage-node"; }
+    CHECK_FALSE(decode_save_state_wire(malformed, "invalid-spatial-binding-save.json"));
 }
 
 TEST_CASE("Audio Filter save V1 preserves declaring and target owners and rejects retired shapes")

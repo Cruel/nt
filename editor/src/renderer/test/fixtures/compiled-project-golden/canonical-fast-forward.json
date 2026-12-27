@@ -922,11 +922,11 @@
                 "lifetime": "one-shot",
                 "owner": "invocation",
                 "pan": 0,
-                "panSource": null,
                 "pausePolicy": "gameplay",
                 "purpose": "sound-effect",
                 "replacementGroup": null,
                 "skipBehavior": "stop",
+                "spatialBinding": null,
                 "synchronized": false,
                 "waitForCompletion": true
               },

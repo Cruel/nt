@@ -8360,11 +8360,6 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/scenes/*/data/events/*/outcomes/*/targetStepId',
   '/scenes/*/data/events/*/owner',
   '/scenes/*/data/events/*/pan',
-  '/scenes/*/data/events/*/panSource/anchorId',
-  '/scenes/*/data/events/*/panSource/kind',
-  '/scenes/*/data/events/*/panSource/room/$ref/collection',
-  '/scenes/*/data/events/*/panSource/room/$ref/id',
-  '/scenes/*/data/events/*/panSource/slotId',
   '/scenes/*/data/events/*/parameter',
   '/scenes/*/data/events/*/params',
   '/scenes/*/data/events/*/params/cutoffHz',
@@ -8485,6 +8480,11 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/scenes/*/data/events/*/slot',
   '/scenes/*/data/events/*/slotId',
   '/scenes/*/data/events/*/source',
+  '/scenes/*/data/events/*/spatialBinding/anchorId',
+  '/scenes/*/data/events/*/spatialBinding/kind',
+  '/scenes/*/data/events/*/spatialBinding/room/$ref/collection',
+  '/scenes/*/data/events/*/spatialBinding/room/$ref/id',
+  '/scenes/*/data/events/*/spatialBinding/slotId',
   '/scenes/*/data/events/*/speaker/$ref/collection',
   '/scenes/*/data/events/*/speaker/$ref/id',
   '/scenes/*/data/events/*/speechSync',
@@ -11023,7 +11023,7 @@ export const GRAPH_FIELD_EFFECT_CODES =
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooo' +
   'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooso' +
   'ooooooooooooooooooooooooooooooooooooooooooooooooooooooosssssssssovsnnnoonooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooonooonnnnnoyopnnnonooooooovsooooooooooooooonyonnnooonoooooooooooooooooooooooonnnnnn' +
+  'ooooooooooooooooooooooooooooooooonooonnnnnoyopnnnonooooooovsooooooooooooooonyonooooonnooonoooooooooooooooooooooooonnnnnn' +
   'nnnnnnnnnoooooooooonnnnooooonnoooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'ooooooosooooooooooooooonnoooooonooooonnnooooooooooooonnoooooooooonnnnnooooooooonnsnnnnooooooooooonnnnnnnnnnnnnnnnnnnnnnn' +
   'nnnnnnnnnnnnnnoooooooooooooooooooooooooooooooooooooonnnnnnoooonnonooonoooooooooonnnnnnoooooooooooooooooooooooooooooooooo' +
@@ -11070,7 +11070,7 @@ export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>
   profiles: '1bd1be66',
   project: 'da3be83d',
   rooms: '8eb9b764',
-  scenes: '3d9a0d07',
+  scenes: '344a7888',
   schema: '63fb9bb9',
   scripts: 'ed763f32',
   sessionStages: '664fb502',
@@ -11109,7 +11109,7 @@ export const REVIEWED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>>
   profiles: '1bd1be66',
   project: 'da3be83d',
   rooms: '8eb9b764',
-  scenes: '3d9a0d07',
+  scenes: '344a7888',
   schema: '63fb9bb9',
   scripts: 'ed763f32',
   sessionStages: '664fb502',

@@ -58,11 +58,11 @@ export type AudioCausality = (typeof audioCausalityValues)[number];
 export const audioSkipBehaviorValues = ['stop', 'suppress', 'play'] as const;
 export type AudioSkipBehavior = (typeof audioSkipBehaviorValues)[number];
 
-export const audioPanSourceSchema = z.discriminatedUnion('kind', [
+export const audioSpatialBindingSchema = z.discriminatedUnion('kind', [
   strict({ kind: z.literal('scene-actor'), slotId: entityIdSchema }),
   strict({ kind: z.literal('room-anchor'), room: roomRefSchema, anchorId: entityIdSchema }),
 ]);
-export type AudioPanSource = z.infer<typeof audioPanSourceSchema>;
+export type AudioSpatialBinding = z.infer<typeof audioSpatialBindingSchema>;
 
 export const audioFilterKindValues = ['high-pass', 'low-pass', 'reverb'] as const;
 export const audioFilterOwnerValues = ['scene', 'dialogue', 'current-room', 'session'] as const;

@@ -13,6 +13,10 @@ handle or a file path.
 - Audio starts only from a loaded `AssetLease<AudioAsset>`, kept for as long as the sound plays. A
   missing lease blocks or fails the publication. It never loads the file synchronously.
 - Purpose, owner, pause policy, completion and skip behavior are independent settings.
+- A Scene audio cue may carry an **Audio Spatial Binding** (`spatialBinding`): a `scene-actor` slot or a
+  `room-anchor`. `SessionState::resolve_audio_pan` turns its position relative to Camera View into stereo
+  pan. Desired loops save the binding, not the resolved pan. The `sc2:` projection still hashes the field
+  under its former name, so identities did not change; no reader accepts that name.
 
 ## Two kinds of audio
 

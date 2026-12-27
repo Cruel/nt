@@ -106,6 +106,28 @@ TEST_CASE("Voice ducking default timings retain the native Save Contract")
     CHECK(noveltea::cli::compiled_project_save_contract(document) != baseline);
 }
 
+TEST_CASE("Audio Spatial Bindings retain their pre-cutover Save Contract identities", "[audio]")
+{
+    auto document =
+        noveltea::core::json_access::parse(
+            read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                 "editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json"))
+            .value();
+    // Captured before the field rename. Same fixture and oracle in compiled-project-wire.test.ts.
+    CHECK(noveltea::cli::compiled_project_save_contract(document) ==
+          "sc2:f298de3ea861a0702d71186ef23d1b54");
+    auto& event = document["definitions"]["scenes"][1]["program"]["events"][6]["instruction"];
+    REQUIRE(event["kind"] == "audio-cue");
+    for (const auto& [binding, expected] : std::array<std::pair<const char*, const char*>, 2>{
+             {{R"({"kind":"scene-actor","slotId":"hero-slot"})",
+               "sc2:9fe09321ebd02f0ffaa684912a7ed3ab"},
+              {R"({"kind":"room-anchor","room":{"id":"start","kind":"room"},"anchorId":"door"})",
+               "sc2:ea3c1137247717f9703af4e758f61a6d"}}}) {
+        event["spatialBinding"] = noveltea::core::json_access::parse(binding).value();
+        CHECK(noveltea::cli::compiled_project_save_contract(document) == expected);
+    }
+}
+
 TEST_CASE("World3D lighting defaults preserve the native and editor Save Contract", "[lighting]")
 {
     auto document =

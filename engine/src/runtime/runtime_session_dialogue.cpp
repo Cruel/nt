@@ -324,7 +324,7 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
                 .fade = std::chrono::milliseconds{0},
                 .gain = voice->gain,
                 .pan = voice->pan,
-                .pan_source = std::nullopt,
+                .spatial_binding = std::nullopt,
                 .completion_owner = completion ? std::optional{frame->frame_id} : std::nullopt,
                 .completion = completion ? std::optional<core::AudioCompletionHandle>{*completion}
                                          : std::nullopt,
@@ -369,7 +369,7 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
                 .fade = std::chrono::milliseconds{0},
                 .gain = effect->gain,
                 .pan = effect->pan,
-                .pan_source = std::nullopt,
+                .spatial_binding = std::nullopt,
                 .completion_owner = completion ? std::optional{frame->frame_id} : std::nullopt,
                 .completion = completion ? std::optional<core::AudioCompletionHandle>{*completion}
                                          : std::nullopt,

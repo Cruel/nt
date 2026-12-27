@@ -169,7 +169,7 @@ struct PendingAudioOperation {
     std::chrono::milliseconds fade{0};
     double gain = 1.0;
     double pan = 0.0;
-    std::optional<core::compiled::AudioPanSource> pan_source;
+    std::optional<core::compiled::AudioSpatialBinding> spatial_binding;
     std::optional<core::AudioFlowCompletion> completion;
     core::AudioOperationTarget target = core::NewAudioPlaybackTarget{};
     core::compiled::AudioCausality causality = core::compiled::AudioCausality::Causal;

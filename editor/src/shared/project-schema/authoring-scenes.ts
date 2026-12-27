@@ -18,7 +18,7 @@ import {
   audioLoopOverrideSchema,
   audioStartMsSchema,
   validateAudioCueTiming,
-  audioPanSourceSchema,
+  audioSpatialBindingSchema,
   audioPausePolicyValues,
   audioPurposeValues,
   audioSkipBehaviorValues,
@@ -336,7 +336,7 @@ const audioCueStepSchema = nativeOperation(
     pausePolicy: z.enum(audioPausePolicyValues),
     gain: z.number().finite().min(0).max(1),
     pan: z.number().finite().min(-1).max(1),
-    panSource: audioPanSourceSchema.nullable(),
+    spatialBinding: audioSpatialBindingSchema.nullable(),
     fadeMs: z.number().int().nonnegative(),
     waitForCompletion: z.boolean(),
     causality: z.enum(audioCausalityValues),
@@ -1027,7 +1027,7 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         pausePolicy: 'gameplay',
         gain: 1,
         pan: 0,
-        panSource: null,
+        spatialBinding: null,
         fadeMs: 0,
         waitForCompletion: false,
         causality: 'disposable',
@@ -2084,30 +2084,33 @@ export function validateSceneData(
             );
         }
       }
-      if (step.panSource?.kind === 'room-anchor') {
-        const panSource = step.panSource;
-        requireRecord('rooms', panSource.room.$ref.id, `${path}/panSource/room`);
-        const room = project.rooms[panSource.room.$ref.id];
+      if (step.spatialBinding?.kind === 'room-anchor') {
+        const spatialBinding = step.spatialBinding;
+        requireRecord('rooms', spatialBinding.room.$ref.id, `${path}/spatialBinding/room`);
+        const room = project.rooms[spatialBinding.room.$ref.id];
         if (
           room &&
-          !roomStageAnchorIds(project, panSource.room.$ref.id).includes(panSource.anchorId)
+          !roomStageAnchorIds(project, spatialBinding.room.$ref.id).includes(
+            spatialBinding.anchorId,
+          )
         )
           diagnostics.push(
             diagnostic(
-              `${path}/panSource/anchorId`,
-              `Room Anchor '${panSource.anchorId}' does not exist.`,
+              `${path}/spatialBinding/anchorId`,
+              `Room Anchor '${spatialBinding.anchorId}' does not exist.`,
             ),
           );
-      } else if (step.panSource?.kind === 'scene-actor') {
-        const panSource = step.panSource;
+      } else if (step.spatialBinding?.kind === 'scene-actor') {
+        const spatialBinding = step.spatialBinding;
         const slotExists = data.events.some(
-          (candidate) => candidate.type === 'actor-cue' && candidate.slotId === panSource.slotId,
+          (candidate) =>
+            candidate.type === 'actor-cue' && candidate.slotId === spatialBinding.slotId,
         );
         if (!slotExists)
           diagnostics.push(
             diagnostic(
-              `${path}/panSource/slotId`,
-              `Scene Actor slot '${panSource.slotId}' does not exist.`,
+              `${path}/spatialBinding/slotId`,
+              `Scene Actor slot '${spatialBinding.slotId}' does not exist.`,
             ),
           );
       }

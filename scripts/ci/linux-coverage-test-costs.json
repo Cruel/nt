@@ -568,7 +568,7 @@
     "animated WebP alpha rejects corrupt inputs and mismatched timelines": 0.02,
     "animated visual-alpha follows the realized frame without a new snapshot": 0.02,
     "atomic TransitionGroup publishes once and installs its causal barrier before settlement": 0.05,
-    "audio Room Anchor Pan Source resolves from effective Room geometry": 0.03,
+    "audio Room Anchor Spatial Binding resolves from effective Room geometry": 0.03,
     "audio skip behavior distinguishes running stop from suppress and play-on-skip": 0.02,
     "authored Layout Signal survives restore and resumes its exact mounted Layout wait": 0.07,
     "authored fast-forward commits semantic work suppresses one-shots and stops at input": 0.07,

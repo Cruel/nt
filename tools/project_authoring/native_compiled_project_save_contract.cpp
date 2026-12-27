@@ -657,9 +657,20 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
             (action == "play" || action == "pause" || action == "resume" || action == "seek"))
             command.erase("layer");
     };
+    // Frozen hash spelling: the sc2: projection predates spatialBinding. Nothing reads this key.
+    const auto project_audio_binding = [](Json& instruction) {
+        if (field_or(instruction, "kind", "") != "audio-cue" ||
+            !instruction.contains("spatialBinding"))
+            return;
+        Json binding = instruction.at("spatialBinding");
+        instruction.erase("spatialBinding");
+        instruction["panSource"] = std::move(binding);
+    };
     for (auto& scene : projection["definitions"]["scenes"].array_range())
-        for (auto& event : scene.at("program").at("events").array_range())
+        for (auto& event : scene.at("program").at("events").array_range()) {
             normalize_model_command(event.at("instruction"));
+            project_audio_binding(event.at("instruction"));
+        }
     for (auto& dialogue : projection["definitions"]["dialogues"].array_range())
         for (auto& block : dialogue.at("program").at("blocks").array_range())
             if (field_or(block, "kind", "") == "sequence")

@@ -2413,7 +2413,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                             m_project,
                             core::DesiredAudioInstance{
                                 *instance.value_if(), owner, value.purpose, value.pause_policy,
-                                *value.asset, value.gain, value.pan, value.pan_source,
+                                *value.asset, value.gain, value.pan, value.spatial_binding,
                                 value.action == core::compiled::AudioAction::FadeIn
                                     ? std::chrono::milliseconds{value.fade_ms}
                                     : std::chrono::milliseconds{0},
@@ -2431,8 +2431,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (fast_forward &&
                         value.skip_behavior != core::compiled::AudioSkipBehavior::Play)
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
-                    auto resolved_pan =
-                        m_state.resolve_audio_pan(m_project, owner, value.pan, value.pan_source);
+                    auto resolved_pan = m_state.resolve_audio_pan(m_project, owner, value.pan,
+                                                                  value.spatial_binding);
                     if (!resolved_pan)
                         return fault(std::move(resolved_pan).error());
                     core::WaitSpec wait = std::visit(
@@ -2455,7 +2455,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     m_pending_audio_operations.push_back(PendingAudioOperation{
                         value.action, value.purpose, value.pause_policy, owner, value.asset,
                         std::chrono::milliseconds{value.fade_ms}, value.gain,
-                        *resolved_pan.value_if(), value.pan_source, completion,
+                        *resolved_pan.value_if(), value.spatial_binding, completion,
                         core::AudioOperationTarget{core::NewAudioPlaybackTarget{}}, value.causality,
                         value.synchronized, value.skip_behavior,
                         PendingAudioOperation::SceneSource{frame->frame_id, frame->scene, step},

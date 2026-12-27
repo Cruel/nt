@@ -1949,7 +1949,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     pausePolicy: z.enum(['gameplay', 'owner', 'unscaled']),
     gain: finiteNumber.min(0).max(1),
     pan: finiteNumber.min(-1).max(1),
-    panSource: z
+    spatialBinding: z
       .discriminatedUnion('kind', [
         strict({ kind: z.literal('scene-actor'), slotId: id }),
         strict({ kind: z.literal('room-anchor'), room: roomReferenceSchema, anchorId: id }),

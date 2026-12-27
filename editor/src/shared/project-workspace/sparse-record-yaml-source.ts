@@ -350,7 +350,7 @@ const defaults: Record<ConversionFamily, Readonly<Record<string, unknown>>> = {
     [`${eventDefaults}.expressionId`]: null,
     [`${eventDefaults}.gain`]: 1,
     [`${eventDefaults}.pan`]: 0,
-    [`${eventDefaults}.panSource`]: null,
+    [`${eventDefaults}.spatialBinding`]: null,
     [`${eventDefaults}.pausePolicy`]: 'gameplay',
     [`${eventDefaults}.fadeMs`]: 0,
     [`${eventDefaults}.causality`]: 'disposable',

@@ -468,14 +468,15 @@ std::optional<SavedActorPresentationKey> decode_actor_key(Decoder& d, const json
     return std::nullopt;
 }
 
-jsoncons::json encode_audio_pan_source(const std::optional<compiled::AudioPanSource>& source)
+jsoncons::json
+encode_audio_spatial_binding(const std::optional<compiled::AudioSpatialBinding>& source)
 {
     if (!source)
         return jsoncons::json::null();
     return std::visit(
         [](const auto& value) -> jsoncons::json {
             using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, compiled::SceneActorAudioPanSource>)
+            if constexpr (std::is_same_v<T, compiled::SceneActorAudioSpatialBinding>)
                 return jsoncons::json::object(
                     {{"kind", "scene-actor"}, {"slotId", value.slot.text()}});
             else
@@ -486,13 +487,13 @@ jsoncons::json encode_audio_pan_source(const std::optional<compiled::AudioPanSou
         *source);
 }
 
-std::optional<std::optional<compiled::AudioPanSource>>
-decode_audio_pan_source(Decoder& d, const jsoncons::json& value, std::string_view pointer)
+std::optional<std::optional<compiled::AudioSpatialBinding>>
+decode_audio_spatial_binding(Decoder& d, const jsoncons::json& value, std::string_view pointer)
 {
     if (value.is_null())
-        return std::optional<compiled::AudioPanSource>{};
+        return std::optional<compiled::AudioSpatialBinding>{};
     if (!value.is_object()) {
-        d.error(k_type, "Expected an Audio Pan Source object or null.", std::string(pointer));
+        d.error(k_type, "Expected an Audio Spatial Binding object or null.", std::string(pointer));
         return std::nullopt;
     }
     const auto* kind_value = d.member(value, "kind", pointer);
@@ -505,9 +506,9 @@ decode_audio_pan_source(Decoder& d, const jsoncons::json& value, std::string_vie
         const auto* slot_value = d.member(value, "slotId", pointer);
         auto slot =
             slot_value ? d.id<ActorSlotId>(*slot_value, child(pointer, "slotId")) : std::nullopt;
-        return slot ? std::optional<
-                          std::optional<compiled::AudioPanSource>>{compiled::AudioPanSource{
-                          compiled::SceneActorAudioPanSource{std::move(*slot)}}}
+        return slot ? std::optional<std::optional<
+                          compiled::AudioSpatialBinding>>{compiled::AudioSpatialBinding{
+                          compiled::SceneActorAudioSpatialBinding{std::move(*slot)}}}
                     : std::nullopt;
     }
     if (*kind == "room-anchor") {
@@ -518,13 +519,14 @@ decode_audio_pan_source(Decoder& d, const jsoncons::json& value, std::string_vie
         auto room = room_value ? d.id<RoomId>(*room_value, child(pointer, "room")) : std::nullopt;
         auto anchor = anchor_value ? d.id<RoomAnchorId>(*anchor_value, child(pointer, "anchorId"))
                                    : std::nullopt;
-        return room && anchor
-                   ? std::optional<
-                         std::optional<compiled::AudioPanSource>>{compiled::AudioPanSource{
-                         compiled::RoomAnchorAudioPanSource{std::move(*room), std::move(*anchor)}}}
-                   : std::nullopt;
+        return room && anchor ? std::optional<std::optional<
+                                    compiled::AudioSpatialBinding>>{compiled::AudioSpatialBinding{
+                                    compiled::RoomAnchorAudioSpatialBinding{std::move(*room),
+                                                                            std::move(*anchor)}}}
+                              : std::nullopt;
     }
-    d.error(k_variant, "Unknown Audio Pan Source kind '" + *kind + "'.", child(pointer, "kind"));
+    d.error(k_variant, "Unknown Audio Spatial Binding kind '" + *kind + "'.",
+            child(pointer, "kind"));
     return std::nullopt;
 }
 
@@ -3601,7 +3603,7 @@ jsoncons::json encode_presentation_records(const CompiledProject& project, const
              {"asset", value.asset.text()},
              {"gain", value.gain},
              {"pan", value.pan},
-             {"panSource", encode_audio_pan_source(value.pan_source)},
+             {"spatialBinding", encode_audio_spatial_binding(value.spatial_binding)},
              {"fadeInMs", static_cast<std::int64_t>(value.fade_in.count())},
              {"fadeOutMs", static_cast<std::int64_t>(value.fade_out.count())},
              {"replacementKey", encode_optional_id(value.replacement_key)},
@@ -4139,8 +4141,8 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                        const std::string& entry_pointer) -> std::optional<SavedDesiredAudio> {
                       if (!d.object(entry, entry_pointer,
                                     {"instance", "owner", "purpose", "pausePolicy", "asset", "gain",
-                                     "pan", "panSource", "fadeInMs", "fadeOutMs", "replacementKey",
-                                     "loopRange"}))
+                                     "pan", "spatialBinding", "fadeInMs", "fadeOutMs",
+                                     "replacementKey", "loopRange"}))
                           return std::nullopt;
                       const auto* instance_value = d.member(entry, "instance", entry_pointer);
                       const auto* owner_value = d.member(entry, "owner", entry_pointer);
@@ -4149,7 +4151,8 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                       const auto* asset_value = d.member(entry, "asset", entry_pointer);
                       const auto* gain_value = d.member(entry, "gain", entry_pointer);
                       const auto* pan_value = d.member(entry, "pan", entry_pointer);
-                      const auto* pan_source_value = d.member(entry, "panSource", entry_pointer);
+                      const auto* spatial_binding_value =
+                          d.member(entry, "spatialBinding", entry_pointer);
                       const auto* fade_in_value = d.member(entry, "fadeInMs", entry_pointer);
                       const auto* fade_out_value = d.member(entry, "fadeOutMs", entry_pointer);
                       const auto* replacement_value =
@@ -4179,10 +4182,10 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                       auto pan = pan_value
                                      ? decode_number(d, *pan_value, child(entry_pointer, "pan"))
                                      : std::nullopt;
-                      auto pan_source =
-                          pan_source_value
-                              ? decode_audio_pan_source(d, *pan_source_value,
-                                                        child(entry_pointer, "panSource"))
+                      auto spatial_binding =
+                          spatial_binding_value
+                              ? decode_audio_spatial_binding(d, *spatial_binding_value,
+                                                             child(entry_pointer, "spatialBinding"))
                               : std::nullopt;
                       auto fade_in = fade_in_value
                                          ? d.unsigned_integer<std::uint64_t>(
@@ -4204,7 +4207,7 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                                                   child(entry_pointer, "loopRange"), k_value, true)
                                             : std::nullopt;
                       if (!loop_range || !instance || !owner || !purpose || !pause_policy ||
-                          !asset || !gain || !pan || !pan_source || !fade_in || !fade_out ||
+                          !asset || !gain || !pan || !spatial_binding || !fade_in || !fade_out ||
                           !replacement ||
                           *fade_in > static_cast<std::uint64_t>(
                                          std::numeric_limits<std::int64_t>::max()) ||
@@ -4219,7 +4222,7 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                           std::move(*asset),
                           *gain,
                           *pan,
-                          std::move(*pan_source),
+                          std::move(*spatial_binding),
                           std::chrono::milliseconds{static_cast<std::int64_t>(*fade_in)},
                           std::chrono::milliseconds{static_cast<std::int64_t>(*fade_out)},
                           std::move(*replacement),

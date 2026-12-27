@@ -420,7 +420,7 @@ struct SavedDesiredAudio {
     AssetId asset;
     double gain = 1.0;
     double pan = 0.0;
-    std::optional<compiled::AudioPanSource> pan_source;
+    std::optional<compiled::AudioSpatialBinding> spatial_binding;
     std::chrono::milliseconds fade_in{0};
     std::chrono::milliseconds fade_out{0};
     std::optional<DesiredAudioReplacementKey> replacement_key;

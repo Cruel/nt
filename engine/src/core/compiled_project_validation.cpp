@@ -5764,13 +5764,14 @@ private:
                                       "UI Sound is disposable, unscaled, and cannot control "
                                       "gameplay.",
                                       instruction_path + "/purpose");
-                            if (instruction.pan_source) {
+                            if (instruction.spatial_binding) {
                                 std::visit(
                                     [&](const auto& source) {
                                         using S = std::decay_t<decltype(source)>;
-                                        if constexpr (std::is_same_v<S, RoomAnchorAudioPanSource>) {
+                                        if constexpr (std::is_same_v<
+                                                          S, RoomAnchorAudioSpatialBinding>) {
                                             require(m_rooms, source.room, "room",
-                                                    instruction_path + "/panSource/room");
+                                                    instruction_path + "/spatialBinding/room");
                                             const auto found = m_rooms.find(source.room);
                                             if (found != m_rooms.end()) {
                                                 const auto& room = m_input.rooms[found->second];
@@ -5779,15 +5780,16 @@ private:
                                                         [&](const RoomAnchor& anchor) {
                                                             return anchor.id == source.anchor;
                                                         }))
-                                                    error(
-                                                        "compiled_project.unresolved_nested_"
-                                                        "reference",
-                                                        "Audio Pan Source Room Anchor is missing.",
-                                                        instruction_path + "/panSource/anchorId");
+                                                    error("compiled_project.unresolved_nested_"
+                                                          "reference",
+                                                          "Audio Spatial Binding Room Anchor is "
+                                                          "missing.",
+                                                          instruction_path +
+                                                              "/spatialBinding/anchorId");
                                             }
                                         }
                                     },
-                                    *instruction.pan_source);
+                                    *instruction.spatial_binding);
                             }
                         } else if constexpr (std::is_same_v<T,
                                                             GameplayEffectBatchSceneInstruction>) {

@@ -256,7 +256,7 @@ TEST_CASE("headless audio expectations resolve owner-qualified loops and localiz
       "id":"session-loop","kind":"audio-cue","action":"play","purpose":"ambience",
       "lifetime":"desired-loop","owner":"runtime-session","instanceId":"radio",
       "replacementGroup":null,"asset":{"kind":"asset","id":"radio"},"fadeMs":0,
-      "gain":1.0,"pan":0.0,"panSource":null,"pausePolicy":"gameplay","causality":"causal",
+      "gain":1.0,"pan":0.0,"spatialBinding":null,"pausePolicy":"gameplay","causality":"causal",
       "synchronized":false,"skipBehavior":"stop","waitForCompletion":false
     })json")
                     .value();
@@ -929,7 +929,7 @@ TEST_CASE("headless set-voice-locale drives purpose-aware Voice asset resolution
           "id":"say","kind":"audio-cue","action":"play","purpose":"voice",
           "lifetime":"one-shot","owner":"invocation","instanceId":null,"replacementGroup":null,
           "asset":{"kind":"asset","id":"voice-line"},"fadeMs":0,"gain":1.0,"pan":0.0,
-          "panSource":null,"pausePolicy":"gameplay","causality":"causal","synchronized":false,
+          "spatialBinding":null,"pausePolicy":"gameplay","causality":"causal","synchronized":false,
           "skipBehavior":"suppress","waitForCompletion":false}},
         {"id":"hold","timeline":{"trackId":"main","startMs":0,"durationMs":0},
          "completionDependencies":[],"instruction":{

@@ -370,7 +370,7 @@ const EXPLICIT_FIELD_EFFECTS: readonly [RegExp, AuthoringFieldGraphEffect][] = O
   // #769: authored filter parameters and kind change the owning Scene program.
   [/^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:filterKind|params)(?:\/|$)/, OWNER],
   [
-    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:pausePolicy|pan|panSource|causality|synchronized|skipBehavior|instanceId|replacementGroup|startMs|loopRange)(?:\/|$)/,
+    /^\/scenes\/\*\/data\/(?:steps|events)\/\*\/(?:pausePolicy|pan|spatialBinding|causality|synchronized|skipBehavior|instanceId|replacementGroup|startMs|loopRange)(?:\/|$)/,
     OWNER,
   ],
   // #90 adds occurrence-local Material Parameters and bounded postprocess effects without changing
@@ -1966,7 +1966,7 @@ export const EXPECTED_AUTHORING_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string
     profiles: '1bd1be66',
     project: 'da3be83d',
     rooms: '8eb9b764',
-    scenes: '3d9a0d07',
+    scenes: '344a7888',
     schema: '63fb9bb9',
     scripts: 'ed763f32',
     sessionStages: '664fb502',

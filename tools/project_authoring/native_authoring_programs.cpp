@@ -398,7 +398,7 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "audio-cue") {
         result.merge_or_update(static_cast<const Json&>(fields(
             step, {"owner", "asset", "purpose", "action", "lifetime", "pausePolicy", "gain", "pan",
-                   "panSource", "fadeMs", "waitForCompletion", "causality", "synchronized",
+                   "spatialBinding", "fadeMs", "waitForCompletion", "causality", "synchronized",
                    "skipBehavior", "instanceId", "replacementGroup", "startMs", "loopRange"})));
         if (step.contains("speaker") && !step.at("speaker").is_null())
             result.merge_or_update(static_cast<const Json&>(fields(step, {"speaker"})));

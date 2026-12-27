@@ -2550,12 +2550,12 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   />
                 </Label>
                 <Label>
-                  Pan Source
+                  Spatial Binding
                   <Select
-                    value={selected.panSource?.kind ?? '__none__'}
+                    value={selected.spatialBinding?.kind ?? '__none__'}
                     onValueChange={(kind) => {
                       if (kind === '__none__') {
-                        replaceStep({ ...selected, panSource: null });
+                        replaceStep({ ...selected, spatialBinding: null });
                         return;
                       }
                       if (kind === 'scene-actor') {
@@ -2563,7 +2563,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                         if (slotId)
                           replaceStep({
                             ...selected,
-                            panSource: { kind: 'scene-actor', slotId },
+                            spatialBinding: { kind: 'scene-actor', slotId },
                           });
                         return;
                       }
@@ -2571,7 +2571,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                       if (anchor)
                         replaceStep({
                           ...selected,
-                          panSource: {
+                          spatialBinding: {
                             kind: 'room-anchor',
                             room: sceneRoomRef(anchor.roomId),
                             anchorId: anchor.anchorId,
@@ -2588,16 +2588,16 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                     ) : null}
                   </Select>
                 </Label>
-                {selected.panSource?.kind === 'scene-actor' ? (
+                {selected.spatialBinding?.kind === 'scene-actor' ? (
                   <Label>
                     Scene Actor slot
                     <Select
-                      value={selected.panSource.slotId}
+                      value={selected.spatialBinding.slotId}
                       onValueChange={(slotId) => {
                         if (slotId)
                           replaceStep({
                             ...selected,
-                            panSource: { kind: 'scene-actor', slotId },
+                            spatialBinding: { kind: 'scene-actor', slotId },
                           });
                       }}
                     >
@@ -2609,11 +2609,11 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                     </Select>
                   </Label>
                 ) : null}
-                {selected.panSource?.kind === 'room-anchor' ? (
+                {selected.spatialBinding?.kind === 'room-anchor' ? (
                   <Label>
                     Room Anchor
                     <Select
-                      value={`${selected.panSource.room.$ref.id}\t${selected.panSource.anchorId}`}
+                      value={`${selected.spatialBinding.room.$ref.id}\t${selected.spatialBinding.anchorId}`}
                       onValueChange={(value) => {
                         const anchor = roomAnchorOptions.find(
                           (candidate) => `${candidate.roomId}\t${candidate.anchorId}` === value,
@@ -2621,7 +2621,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                         if (anchor)
                           replaceStep({
                             ...selected,
-                            panSource: {
+                            spatialBinding: {
                               kind: 'room-anchor',
                               room: sceneRoomRef(anchor.roomId),
                               anchorId: anchor.anchorId,

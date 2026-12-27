@@ -436,7 +436,7 @@ struct AudioOperation {
     std::chrono::milliseconds fade{0};
     double gain = 1.0;
     double pan = 0.0;
-    std::optional<compiled::AudioPanSource> pan_source;
+    std::optional<compiled::AudioSpatialBinding> spatial_binding;
     std::optional<FlowFrameId> completion_owner;
     std::optional<AudioCompletionHandle> completion;
     AudioOperationTarget target = NewAudioPlaybackTarget{};

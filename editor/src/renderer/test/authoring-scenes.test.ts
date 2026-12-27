@@ -97,6 +97,32 @@ describe('authoring scenes', () => {
       ]),
     );
   });
+  it('round-trips sparse Audio Spatial Bindings and rejects the obsolete field', () => {
+    const cue = { ...defaultSceneStep('audio-cue'), id: 'cue' };
+    const encode = (event: unknown) =>
+      encodeSparseRecordYaml('scenes', {
+        id: 'cue-scene',
+        label: 'Cue',
+        data: { ...defaultSceneData('Cue'), events: [event] },
+      });
+    const decode = (source: string) =>
+      sceneRecordSchema.safeParse(decodeSparseRecordYaml('scenes', source));
+    expect(encode(cue)).not.toContain('spatialBinding');
+    expect(decode(encode(cue)).data?.data.events[0]).toMatchObject({ spatialBinding: null });
+    const bindings = [
+      { kind: 'scene-actor', slotId: 'guide' },
+      {
+        kind: 'room-anchor',
+        room: { $ref: { collection: 'rooms', id: 'hall' } },
+        anchorId: 'left',
+      },
+    ];
+    for (const spatialBinding of bindings) {
+      const source = encode({ ...cue, spatialBinding });
+      expect(decode(source).data?.data.events[0]).toMatchObject({ spatialBinding });
+      expect(decode(source.replace('spatialBinding:', 'panSource:')).success).toBe(false);
+    }
+  });
   it('validates owner-qualified audio filters and canonical transition parameters', () => {
     const step = defaultSceneStep('audio-filter');
     const filter = { ...step, params: { cutoffHz: 800 }, fadeMs: 120 };

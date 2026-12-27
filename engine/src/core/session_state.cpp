@@ -2670,12 +2670,12 @@ Result<void, Diagnostics> SessionState::upsert_desired_audio(const CompiledProje
     const auto* asset = project.find_asset(value.asset);
     const bool purpose_valid = value.purpose == compiled::AudioPurpose::Music ||
                                value.purpose == compiled::AudioPurpose::Ambience;
-    const bool pan_source_valid =
-        !value.pan_source ||
+    const bool spatial_binding_valid =
+        !value.spatial_binding ||
         std::visit(
             [&](const auto& source) {
                 using T = std::decay_t<decltype(source)>;
-                if constexpr (std::is_same_v<T, compiled::SceneActorAudioPanSource>) {
+                if constexpr (std::is_same_v<T, compiled::SceneActorAudioSpatialBinding>) {
                     const auto* scene_owner = std::get_if<ScenePresentationOwner>(&value.owner);
                     return scene_owner && std::ranges::any_of(
                                               actors(), [&](const DesiredActorPresentation& actor) {
@@ -2692,17 +2692,18 @@ Result<void, Diagnostics> SessionState::upsert_desired_audio(const CompiledProje
                                                        });
                 }
             },
-            *value.pan_source);
+            *value.spatial_binding);
     if (!owner || !purpose_valid || asset == nullptr || asset->kind != compiled::AssetKind::Audio ||
         !std::isfinite(value.gain) || value.gain < 0.0 || value.gain > 1.0 ||
-        !std::isfinite(value.pan) || value.pan < -1.0 || value.pan > 1.0 || !pan_source_valid ||
-        value.pause_policy > compiled::AudioPausePolicy::Unscaled || value.fade_in.count() < 0 ||
-        value.fade_out.count() < 0 || !compiled::valid_audio_loop_override(value.loop_range) ||
+        !std::isfinite(value.pan) || value.pan < -1.0 || value.pan > 1.0 ||
+        !spatial_binding_valid || value.pause_policy > compiled::AudioPausePolicy::Unscaled ||
+        value.fade_in.count() < 0 || value.fade_out.count() < 0 ||
+        !compiled::valid_audio_loop_override(value.loop_range) ||
         (value.start_ms && *value.start_ms > compiled::max_audio_time_ms))
         return Result<void, Diagnostics>::failure(feature_error(
             "runtime.invalid_desired_audio",
             "Desired audio requires an active owner, Music or Ambience Purpose, Audio Asset, valid "
-            "Pause Policy/gain/pan/Pan Source, and nonnegative fade policy"));
+            "Pause Policy/gain/pan/Spatial Binding, and nonnegative fade policy"));
 
     if (value.replacement_key) {
         std::erase_if(m_desired_audio, [&value](const DesiredAudioInstance& current) {
@@ -2748,7 +2749,7 @@ Result<void, Diagnostics> SessionState::remove_desired_audio_purpose(compiled::A
 Result<double, Diagnostics>
 SessionState::resolve_audio_pan(const CompiledProject& project, const PresentationOwner& owner,
                                 double fixed_pan,
-                                const std::optional<compiled::AudioPanSource>& source) const
+                                const std::optional<compiled::AudioSpatialBinding>& source) const
 {
     if (!std::isfinite(fixed_pan) || fixed_pan < -1.0 || fixed_pan > 1.0)
         return Result<double, Diagnostics>::failure(feature_error(
@@ -2759,7 +2760,7 @@ SessionState::resolve_audio_pan(const CompiledProject& project, const Presentati
     const auto source_pan = std::visit(
         [&](const auto& value) -> std::optional<double> {
             using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, compiled::SceneActorAudioPanSource>) {
+            if constexpr (std::is_same_v<T, compiled::SceneActorAudioSpatialBinding>) {
                 const auto* scene_owner = std::get_if<ScenePresentationOwner>(&owner);
                 if (scene_owner == nullptr)
                     return std::nullopt;
@@ -2806,8 +2807,8 @@ SessionState::resolve_audio_pan(const CompiledProject& project, const Presentati
         *source);
     if (!source_pan)
         return Result<double, Diagnostics>::failure(feature_error(
-            "runtime.audio_pan_source_unavailable",
-            "Audio Pan Source is stale, unavailable, or incompatible with its Owner"));
+            "runtime.audio_spatial_binding_unavailable",
+            "Audio Spatial Binding is stale, unavailable, or incompatible with its Owner"));
     return Result<double, Diagnostics>::success(std::clamp(fixed_pan + *source_pan, -1.0, 1.0));
 }
 

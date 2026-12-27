@@ -972,6 +972,47 @@ nativeIt('preserves absent Audio Asset loop metadata and hashes explicit markers
   expect(() => projectWith({ ...audio, audioLoop: { startMs: 1500, endMs: 1500 } })).toThrow();
 });
 
+const spatialBindings = {
+  // Captured before the field rename. Same fixture and oracle in
+  // native_disk_project_validation_tests.cpp.
+  'sc2:f298de3ea861a0702d71186ef23d1b54': null,
+  'sc2:9fe09321ebd02f0ffaa684912a7ed3ab': { kind: 'scene-actor', slotId: 'hero-slot' },
+  'sc2:ea3c1137247717f9703af4e758f61a6d': {
+    kind: 'room-anchor',
+    room: { kind: 'room', id: 'start' },
+    anchorId: 'door',
+  },
+};
+
+function spatialBindingWire(fields: Record<string, unknown>) {
+  const wire = structuredClone(sceneGolden);
+  Object.assign(wire.definitions.scenes[1]!.program.events[6]!.instruction, fields);
+  return wire;
+}
+
+it('accepts only the current Audio Spatial Binding shape', () => {
+  for (const spatialBinding of Object.values(spatialBindings))
+    expect(
+      parseCompiledProjectWire(spatialBindingWire({ spatialBinding })).definitions.scenes[1]!
+        .program.events[6]!.instruction,
+    ).toMatchObject({ kind: 'audio-cue', spatialBinding });
+  const { 'sc2:9fe09321ebd02f0ffaa684912a7ed3ab': actor } = spatialBindings;
+  for (const fields of [
+    { panSource: null },
+    { panSource: actor, spatialBinding: undefined },
+    { spatialBinding: { ...actor, anchorId: 'door' } },
+    { spatialBinding: { ...actor, kind: 'stage-node' } },
+  ])
+    expect(compiledProjectWireSchema.safeParse(spatialBindingWire(fields)).success).toBe(false);
+});
+
+nativeIt('preserves pre-cutover identities for Audio Spatial Bindings', () => {
+  for (const [expected, spatialBinding] of Object.entries(spatialBindings))
+    expect(
+      nativeSaveContract(parseCompiledProjectWire(spatialBindingWire({ spatialBinding }))),
+    ).toBe(expected);
+});
+
 it('round-trips optional Scene audio timing and rejects mismatched policies', () => {
   const wire = structuredClone(sceneGolden);
   const event = wire.definitions.scenes[1]!.program.events[6]!.instruction;

@@ -153,6 +153,40 @@ TEST_CASE("compiled Scene audio timing fields decode strictly", "[audio]")
     }
 }
 
+TEST_CASE("compiled Audio Spatial Bindings decode only their current shape", "[audio]")
+{
+    auto document = fixture("scene-program");
+    auto& event = document["definitions"]["scenes"][1]["program"]["events"][6]["instruction"];
+    REQUIRE(event["kind"] == "audio-cue");
+    const auto room = jsoncons::json::object({{"id", "start"}, {"kind", "room"}});
+    const auto anchor =
+        jsoncons::json::object({{"kind", "room-anchor"}, {"room", room}, {"anchorId", "door"}});
+    const auto binding = [&]() {
+        auto decoded = decode_shared_project(document, "spatial-binding.json");
+        REQUIRE(decoded);
+        return std::get<AudioCueInstruction>(decoded.value().scenes[1].program.instructions[6])
+            .spatial_binding;
+    };
+    event["spatialBinding"] = anchor;
+    CHECK(
+        (binding() == AudioSpatialBinding{RoomAnchorAudioSpatialBinding{
+                          RoomId::create("start").value(), RoomAnchorId::create("door").value()}}));
+    event["spatialBinding"] =
+        jsoncons::json::object({{"kind", "scene-actor"}, {"slotId", "hero-slot"}});
+    CHECK((binding() == AudioSpatialBinding{SceneActorAudioSpatialBinding{
+                            ActorSlotId::create("hero-slot").value()}}));
+
+    SECTION("obsolete spelling alongside the current field") { event["panSource"] = nullptr; }
+    SECTION("obsolete spelling instead of the current field")
+    {
+        event["panSource"] = event["spatialBinding"];
+        event.erase("spatialBinding");
+    }
+    SECTION("mixed selector fields") { event["spatialBinding"]["anchorId"] = "door"; }
+    SECTION("unsupported selector") { event["spatialBinding"]["kind"] = "stage-node"; }
+    CHECK_FALSE(decode_shared_project(document, "spatial-binding.json"));
+}
+
 TEST_CASE("compiled Dialogue Voice initial offset is accepted only on Voice", "[audio]")
 {
     auto document = fixture("canonical-vocabulary");
