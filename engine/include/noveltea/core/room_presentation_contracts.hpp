@@ -6,6 +6,7 @@
 #include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/spatial_math.hpp"
+#include "noveltea/core/stage_audio.hpp"
 #include "noveltea/core/stage_light.hpp"
 
 #include <functional>
@@ -35,6 +36,10 @@ struct StageNodeResolveFields {
     std::optional<bool> visible;
     std::optional<Vec3> position;
     std::optional<Light> light = std::nullopt;
+    // The declaration, and one layer per hook, so clearing a Room value shows the Stage value.
+    std::shared_ptr<const AudioSource> audio_source = {};
+    StageAudioOverride stage_audio = {};
+    StageAudioOverride room_audio = {};
     // Immutable copy-on-write standalone Model draft; never saved.
     std::shared_ptr<const Model> model = {};
 };

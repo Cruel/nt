@@ -955,6 +955,20 @@ RuntimeCapabilitySet::set_stage_parameters(const core::StageId& stage, core::Sta
 }
 
 core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::set_stage_audio(const core::StageId& stage, core::StageNodePath path,
+                                      core::StageAudioWrite write) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<void, core::Diagnostics>::failure(
+            {{"spatial.controller_audio_unavailable",
+              "A Stage Controller cannot change saved Audio Source playback."}});
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Stage audio"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->set_stage_audio(stage, std::move(path), write);
+                          });
+}
+
+core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::set_stage_light(const core::StageId& stage, core::StageNodePath path,
                                       core::LightOverride patch) const
 {

@@ -454,7 +454,8 @@ RuntimeSession::Impl::execute_deferred_command(const DeferredRuntimeCommand& com
                              m_kernel->state().model_playback_state())
                     stage_spatial_cut(std::move(source_state));
             } else if constexpr (std::is_same_v<T, runtime::SetStageLightCommand> ||
-                                 std::is_same_v<T, runtime::SetStageParametersCommand>) {
+                                 std::is_same_v<T, runtime::SetStageParametersCommand> ||
+                                 std::is_same_v<T, runtime::SetStageAudioCommand>) {
                 const auto& pending = m_kernel->pending_presentation_operation();
                 const auto* node = m_stage_occurrences.resolve(payload.occurrence);
                 if (!node || node->key != payload.key || node->transient ||
@@ -468,6 +469,9 @@ RuntimeSession::Impl::execute_deferred_command(const DeferredRuntimeCommand& com
                     if constexpr (std::is_same_v<T, runtime::SetStageLightCommand>)
                         return m_kernel->state().set_stage_node_light(m_project, payload.key,
                                                                       payload.patch);
+                    else if constexpr (std::is_same_v<T, runtime::SetStageAudioCommand>)
+                        return m_kernel->state().set_stage_node_audio(m_project, payload.key,
+                                                                      payload.write);
                     else
                         return m_kernel->state().set_stage_node_parameters(m_project, payload.key,
                                                                            payload.patch);
@@ -478,7 +482,9 @@ RuntimeSession::Impl::execute_deferred_command(const DeferredRuntimeCommand& com
                          (source_state.stage_light_state() !=
                               m_kernel->state().stage_light_state() ||
                           source_state.stage_parameter_state() !=
-                              m_kernel->state().stage_parameter_state()))
+                              m_kernel->state().stage_parameter_state() ||
+                          source_state.stage_audio_state() !=
+                              m_kernel->state().stage_audio_state()))
                     stage_spatial_cut(std::move(source_state));
             } else if constexpr (std::is_same_v<T, runtime::SetStageNodeTransformCommand>) {
                 const auto* node = m_stage_occurrences.resolve(payload.occurrence);

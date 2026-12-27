@@ -201,6 +201,20 @@ it('validates sparse Stage parameter cue patches against their descriptors', () 
     expect(accepts({ 'compositing.emission.tint': tint })).toBe(false);
 });
 
+it('validates Audio Source cues, where null clears and inherit does not', () => {
+  const accepts = (cue: object) => sceneStepDataSchema.safeParse(cue).success;
+  const playing = defaultSceneStep('set-stage-audio-playing');
+  const range = defaultSceneStep('set-stage-audio-loop-range');
+  for (const value of [true, false, null])
+    expect(accepts({ ...playing, playing: value })).toBe(true);
+  for (const value of [undefined, 1, 'inherit'])
+    expect(accepts({ ...playing, playing: value })).toBe(false);
+  for (const value of [null, 'inherit', 'full', { startMs: 0, endMs: 1 }])
+    expect(accepts({ ...range, loopRange: value })).toBe(true);
+  for (const value of [undefined, 'none', true, { startMs: 1, endMs: 1 }, { startMs: 0 }])
+    expect(accepts({ ...range, loopRange: value })).toBe(false);
+});
+
 it('seeds new World3D templates without changing Canvas or opt-out templates', () => {
   const seeded = stageDataSchema.parse(defaultStageData('world-3d'));
   expect(seeded.nodes.map((node) => node.id)).toEqual([

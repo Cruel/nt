@@ -223,6 +223,35 @@ RoomCompositionDraftAccess::set_stage_node_light(const std::optional<core::Stage
     return core::Result<void, core::Diagnostics>::success();
 }
 
+core::Result<void, core::Diagnostics>
+RoomCompositionDraftAccess::set_stage_node_audio(const std::optional<core::StageMountSlotId>& slot,
+                                                 std::string_view path,
+                                                 const core::StageAudioWrite& write)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    auto selected = slot ? slot : m_stage_slot;
+    if (!selected && m_active && m_draft) {
+        for (const auto& stage : m_draft->stage_drafts)
+            if (const auto* node = resolve_draft_node(m_draft, stage.slot, path);
+                node && node->audio_source) {
+                if (selected)
+                    return Result::failure(gateway_error("stage_resolve.ambiguous_audio",
+                                                         "Audio path matches more than one Stage"));
+                selected = stage.slot;
+            }
+    }
+    auto* node = m_active && selected && (!m_stage_slot || *m_stage_slot == *selected)
+                     ? resolve_draft_node(m_draft, *selected, path)
+                     : nullptr;
+    if (!node || !node->audio_source ||
+        !core::accepts_stage_audio_write(*node->audio_source, write))
+        return Result::failure(
+            gateway_error("stage_resolve.invalid_audio",
+                          "Audio playback requires an admitted Audio Source and a valid value"));
+    core::merge_stage_audio(m_stage_slot ? node->stage_audio : node->room_audio, write);
+    return Result::success();
+}
+
 core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_stage_node_humanoid(
     const std::optional<core::StageMountSlotId>& slot, std::string_view path,
     core::compiled::ModelPlaybackAction action, std::optional<core::ModelGazeIntent> gaze,
@@ -2048,6 +2077,23 @@ RuntimeCommandGateway::set_stage_parameters(const core::StageId& stage, core::St
     if (!checked)
         return checked;
     return enqueue(SetStageParametersCommand{target->occurrence, target->key, std::move(patch)});
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::set_stage_audio(const core::StageId& stage, core::StageNodePath path,
+                                       core::StageAudioWrite write)
+{
+    const auto* target = unique_gameplay_stage_node(stage, {{}, std::move(path)}, std::nullopt);
+    if (!target)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("spatial.invalid_audio_target",
+                          "Audio target must be a unique mounted gameplay Stage Node"));
+    // Fields are independent, so earlier pending writes cannot change this check.
+    auto candidate = m_state;
+    auto checked = candidate.set_stage_node_audio(m_project, target->key, write);
+    if (!checked)
+        return checked;
+    return enqueue(SetStageAudioCommand{target->occurrence, target->key, write});
 }
 
 core::Result<void, core::Diagnostics>

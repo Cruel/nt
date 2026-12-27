@@ -2658,6 +2658,13 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
                 "save_codec.invalid_presentation_record",
                 "Compositing or Deformation override has a stale owner, target or invalid value.");
     }
+    for (const auto& [key, value] : save.stage_audio) {
+        auto source = saved_attachment.operator()<AudioSource>(key);
+        if (!source || value.empty() || !valid_saved_stage_key(project, save, key) ||
+            !apply_stage_audio(*source, value))
+            error("save_codec.invalid_presentation_record",
+                  "Audio playback override has a stale owner, target or invalid value.");
+    }
     const auto aliases_phase_mount = [&](const SavedStageNodeKey& alias,
                                          const SavedStageNodeKey& physical,
                                          const StageId& stage_id) {

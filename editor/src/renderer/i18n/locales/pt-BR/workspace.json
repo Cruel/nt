@@ -1554,6 +1554,12 @@
     "startMs": "Início da repetição (ms)",
     "endMs": "Fim da repetição (ms)"
   },
+  "stageAudio": {
+    "target": "Fonte de áudio",
+    "play": "Tocar",
+    "stop": "Parar",
+    "clear": "Limpar substituição"
+  },
   "audioPlayback": {
     "startMs": "Início da reprodução (ms)",
     "loopRange": "Intervalo de repetição",

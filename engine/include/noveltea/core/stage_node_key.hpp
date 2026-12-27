@@ -6,6 +6,7 @@
 #include "noveltea/core/composition_value.hpp"
 #include "noveltea/core/presentation_keys.hpp"
 #include "noveltea/core/spatial_math.hpp"
+#include "noveltea/core/stage_audio.hpp"
 #include "noveltea/core/stage_light.hpp"
 #include "noveltea/core/stage_parameter.hpp"
 #include "noveltea/core/stage_playback.hpp"
@@ -61,6 +62,7 @@ struct MountedCompositionSignal {
 using StageDesiredState = std::map<StageNodeKey, TransformOverride>;
 using StageLightState = std::map<StageNodeKey, LightOverride>;
 using StageParameterState = std::map<StageNodeKey, StageParameterOverride>;
+using StageAudioState = std::map<StageNodeKey, StageAudioOverride>;
 using ControlledStagePlaybackState = std::map<StageNodeKey, ControlledStagePlayback>;
 using StageMotionState = std::map<StageNodeKey, DesiredStageNodeMotion>;
 // Only gameplay-clock Model-targeted bound tracks carry durable elapsed phase.

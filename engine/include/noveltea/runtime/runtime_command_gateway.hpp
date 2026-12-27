@@ -432,6 +432,9 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_parameters(const core::StageId& stage, core::StageNodePath path,
                          core::StageParameterOverride patch);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_audio(const core::StageId& stage, core::StageNodePath path,
+                    core::StageAudioWrite write);
     // The only mounted gameplay Node at this path, or null when it is absent or ambiguous.
     [[nodiscard]] const core::MountedStageNode*
     unique_gameplay_stage_node(const core::StageId& stage, const core::StageNodeAddress& address,

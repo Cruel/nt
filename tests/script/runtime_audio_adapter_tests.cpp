@@ -4995,6 +4995,8 @@ TEST_CASE("A language change keeps the phase and levels of an Audio Source", "[s
     host.resolver.install(localized, "en");
     host.attach("guide");
     host.node("guide").desired_parameters["audioSource.pitch"] = 2.;
+    std::get<core::AudioSource>(host.node("guide").attachments.back()).loop_range =
+        core::compiled::AudioLoopRange{100, 200};
     host.publish();
     const auto voice = host.backend->next_voice - 1;
     host.backend->normalized_positions[voice] = 0.6;
@@ -5011,10 +5013,51 @@ TEST_CASE("A language change keeps the phase and levels of an Audio Source", "[s
     CHECK(host.backend->last_playback->start_normalized_position == 0.6);
     CHECK(host.backend->last_playback->loop);
     CHECK(host.backend->pitches.at(replacement) == 2);
+    CHECK((host.backend->last_playback->loop_range == core::compiled::AudioLoopRange{100, 200}));
     CHECK(host.pan(replacement) == Catch::Approx(0.5));
     host.publish();
     CHECK(host.backend->next_voice - 1 == replacement);
     CHECK(host.backend->active_voice_count() == 1);
+}
+
+TEST_CASE("Audio Source loop range changes keep the voice and playing restarts it",
+          "[spatial-audio]")
+{
+    SpatialAudioHarness host(true);
+    host.attach("guide");
+    host.publish();
+    const auto voice = host.backend->next_voice - 1;
+    const auto source = [&]() -> core::AudioSource& {
+        return std::get<core::AudioSource>(host.node("guide").attachments.back());
+    };
+    const auto updates = host.backend->loop_updates.size();
+
+    source().loop_range = core::compiled::AudioLoopRange{100, 200};
+    // A rejected candidate leaves the running loop alone.
+    host.admit();
+    REQUIRE(host.adapter->prepare_desired({}, {}, false, {}, false, &host.stages));
+    CHECK(host.backend->loop_updates.size() == updates);
+    host.adapter->discard_prepared_desired();
+    CHECK(host.backend->loop_updates.size() == updates);
+
+    host.publish();
+    CHECK(host.backend->loop_updates.size() == updates + 1);
+    CHECK(host.backend->loop_updates.back().first == voice);
+    CHECK((host.backend->loop_updates.back().second == core::compiled::AudioLoopRange{100, 200}));
+    host.publish();
+    CHECK(host.backend->loop_updates.size() == updates + 1);
+    source().loop_range = core::compiled::FullAudioLoop{};
+    host.publish();
+    CHECK(host.backend->loop_updates.back().second == std::nullopt);
+    CHECK(host.backend->next_voice - 1 == voice);
+    CHECK(host.backend->active_voice_count() == 1);
+
+    source().playing = false;
+    host.publish();
+    source().playing = true;
+    host.publish();
+    CHECK(host.backend->next_voice - 1 == voice + 1);
+    CHECK(host.backend->last_playback->loop_range == std::nullopt);
 }
 
 TEST_CASE("A failed Audio Source start keeps the published loops", "[spatial-audio]")

@@ -742,6 +742,7 @@ struct AudioSource {
     bool playing = true;
     float gain = 1;
     float pitch = 1;
+    compiled::AudioLoopOverride loop_range = {};
     compiled::AudioPausePolicy pause_policy = compiled::AudioPausePolicy::Gameplay;
     // A Canvas always pans and keeps the World settings unused.
     AcousticMode mode = AcousticMode::Spatial;
@@ -2067,6 +2068,8 @@ public:
     [[nodiscard]] Result<void, Diagnostics> bind_desired_lights(const StageLightState& desired);
     [[nodiscard]] Result<void, Diagnostics>
     bind_desired_parameters(const StageParameterState& desired);
+    // Writes the overrides into the Audio Sources, so readers see one effective value.
+    [[nodiscard]] Result<void, Diagnostics> bind_desired_audio(const StageAudioState& desired);
     // Groups that a running finite operation may blur.
     void bind_blur_reservations(const std::set<StageNodeKey>& nodes);
     void bind_mesh_material_parameter(const StageNodeKey& key, const MaterialId& material,

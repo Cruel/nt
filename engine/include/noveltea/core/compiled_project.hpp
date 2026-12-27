@@ -17,6 +17,7 @@
 #include "noveltea/core/motion_loop.hpp"
 #include "noveltea/core/motion_policy.hpp"
 #include "noveltea/core/spatial_math.hpp"
+#include "noveltea/core/stage_audio.hpp"
 #include "noveltea/core/stage_light.hpp"
 #include "noveltea/core/stage_parameter.hpp"
 #include "noveltea/core/audio_filter_parameters.hpp"
@@ -2072,6 +2073,14 @@ struct SetStageParametersInstruction {
     StageMotionInstructionTarget target;
     StageParameterOverride patch;
 };
+// Writes or clears one discrete playback override of an Audio Source.
+struct SetStageAudioInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::ActiveRoom;
+    StageMotionInstructionTarget target;
+    StageAudioWrite write;
+};
 enum class ModelPlaybackAction : std::uint8_t {
     Play,
     Pause,
@@ -2268,7 +2277,7 @@ using SceneInstruction =
                  MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
                  AudioFilterInstruction, StagePlaybackInstruction, VideoPlaybackInstruction,
                  WaitPlaybackInstruction, ModelPlaybackInstruction, SetStageLightInstruction,
-                 SetStageParametersInstruction, PlayVideoInstruction>;
+                 SetStageParametersInstruction, SetStageAudioInstruction, PlayVideoInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

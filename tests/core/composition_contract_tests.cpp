@@ -280,12 +280,16 @@ TEST_CASE("Audio Source bindings are occurrence-local and mounted voices are cap
     const auto component = id<CompositionId>("machine");
     StageNode hum{.id = id<StageNodeId>("hum")};
     hum.attachments.emplace_back(AudioSource{.asset = id<AssetId>("loop")});
-    hum.bindings = {{"audioSource.gain", "level"}, {"audioSource.pitch", "speed"}};
+    hum.bindings = {{"audioSource.gain", "level"},
+                    {"audioSource.pitch", "speed"},
+                    {"audioSource.playing", "on"}};
     Composition composition{component, {hum}};
     composition.contract.inputs.emplace("level",
                                         CompositionInput{{CompositionInputKind::Number}, .5});
     composition.contract.inputs.emplace("speed",
                                         CompositionInput{{CompositionInputKind::Number}, 1.});
+    composition.contract.inputs.emplace("on",
+                                        CompositionInput{{CompositionInputKind::Boolean}, true});
     definitions.compositions.emplace(component, composition);
     const auto mounted = [&](std::size_t count, const char* slot) {
         std::vector<StageNode> nodes;
@@ -310,6 +314,34 @@ TEST_CASE("Audio Source bindings are occurrence-local and mounted voices are cap
     CHECK(stage_audio_source(nodes[1].attachments)->gain == 0);
     CHECK(stage_audio_source(nodes[1].attachments)->pitch == 2);
     CHECK(stage_audio_source(nodes[3].attachments)->gain == .5f);
+    CHECK(stage_audio_source(nodes[3].attachments)->playing);
+
+    // The bound input is the base. A saved override wins until it is cleared.
+    {
+        auto silent = definitions;
+        silent.stages.at(id<StageId>("third")).nodes.front().inputs = {{"on", false}};
+        StageOccurrences live;
+        const auto bind = [&](const StageAudioOverride& value) {
+            REQUIRE(live.recompose(silent, {third}));
+            const auto key = live.snapshot().stages.front().nodes[1].key;
+            const auto bound = live.bind_desired_audio(
+                value.empty() ? StageAudioState{} : StageAudioState{{key, value}});
+            return std::pair{bool(bound), *stage_audio_source(
+                                              live.snapshot().stages.front().nodes[1].attachments)};
+        };
+        CHECK_FALSE(bind({}).second.playing);
+        const auto occurrence = live.snapshot().stages.front().nodes[1].occurrence;
+        const auto overridden =
+            bind({.playing = true, .loop_range = compiled::AudioLoopRange{10, 20}});
+        CHECK(overridden.first);
+        CHECK(overridden.second.playing);
+        CHECK(overridden.second.loop_range ==
+              compiled::AudioLoopOverride{compiled::AudioLoopRange{10, 20}});
+        CHECK_FALSE(bind({.loop_range = compiled::AudioLoopRange{20, 10}}).first);
+        CHECK(bind({}).second.loop_range == compiled::AudioLoopOverride{});
+        CHECK_FALSE(bind({}).second.playing);
+        CHECK(live.snapshot().stages.front().nodes[1].occurrence == occurrence);
+    }
     const auto excess = occurrences.recompose(definitions, {first, second, third});
     REQUIRE_FALSE(excess);
     CHECK(excess.error().front().code == "spatial.audio_source_limit");

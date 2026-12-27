@@ -350,6 +350,7 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                 auto& source = node.at("audioSource");
                 for (const auto& [key, neutral] : {std::pair{"purpose", Json("ambience")},
                                                    {"playing", Json(true)},
+                                                   {"loopRange", Json("inherit")},
                                                    {"pausePolicy", Json("gameplay")},
                                                    {"mode", Json("spatial")}})
                     if (source.contains(key) && source.at(key) == neutral)

@@ -222,6 +222,7 @@ struct SavedStageNodeKey {
 using SavedStageDesiredState = std::map<SavedStageNodeKey, TransformOverride>;
 using SavedStageLightState = std::map<SavedStageNodeKey, LightOverride>;
 using SavedStageParameterState = std::map<SavedStageNodeKey, StageParameterOverride>;
+using SavedStageAudioState = std::map<SavedStageNodeKey, StageAudioOverride>;
 using SavedControlledStagePlayback = std::map<SavedStageNodeKey, ControlledStagePlayback>;
 using SavedStageMotionState = std::map<SavedStageNodeKey, DesiredStageNodeMotion>;
 using SavedModelMotionPhases = std::map<SavedStageNodeKey, ModelMotionPhase>;
@@ -515,6 +516,7 @@ struct SaveState {
     std::vector<SavedExecutionProvenance> execution_provenance;
     SavedStageLightState stage_lights = {};
     SavedStageParameterState stage_parameters = {};
+    SavedStageAudioState stage_audio = {};
     SavedControlledStagePlayback controlled_playback = {};
     // Every live cinematic, in stacking order.
     std::vector<SavedCinematic> cinematics = {};

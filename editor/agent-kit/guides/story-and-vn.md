@@ -50,7 +50,8 @@ shapes live in [`../reference/records/characters.md`](../reference/records/chara
 - A **Scene** is an ordered story/presentation program. Its Stage policy can inherit current
   presentation, visually stage a Room (presentation only—never sets Current Room or enables Room
   interactions), or start blank. Authoritative Stage mutation steps include `set-stage-light`,
-  `set-stage-parameters` (typed Compositing and Deformation number, vector and color patches), `set-composition-inputs`,
+  `set-stage-parameters` (typed Compositing and Deformation number, vector and color patches), `set-stage-audio-playing`,
+  `set-stage-audio-loop-range`, `set-composition-inputs`,
   `stage-playback`, `video-playback`, and `wait` (`waitKind: playback`).
 - `call-interaction` binds exact live subject identities (Interactable **Instances**, never
   Definitions).

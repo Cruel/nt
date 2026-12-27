@@ -3197,17 +3197,21 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                      core::FlowPresentationBoundaryOutcome{}};
                 } else if constexpr (std::is_same_v<T, core::compiled::SetStageLightInstruction> ||
                                      std::is_same_v<
-                                         T, core::compiled::SetStageParametersInstruction>) {
+                                         T, core::compiled::SetStageParametersInstruction> ||
+                                     std::is_same_v<T, core::compiled::SetStageAudioInstruction>) {
                     constexpr bool light =
                         std::is_same_v<T, core::compiled::SetStageLightInstruction>;
+                    constexpr bool audio =
+                        std::is_same_v<T, core::compiled::SetStageAudioInstruction>;
                     auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
                     if (!owner)
                         return fault(owner.error());
                     const auto mount = resolve_model_playback_mount(
                         m_project, m_state, *owner.value_if(), value.target.slot);
                     if (!mount)
-                        return fault(execution_error(light ? "spatial.invalid_light_target"
-                                                           : "spatial.invalid_parameter_target",
+                        return fault(execution_error(light   ? "spatial.invalid_light_target"
+                                                     : audio ? "spatial.invalid_audio_target"
+                                                             : "spatial.invalid_parameter_target",
                                                      "Target Stage mount is unavailable."));
                     if (enclosing_isolated_scene(m_project, m_state) &&
                         std::holds_alternative<core::ContinuousStagePresentationOwner>(
@@ -3221,6 +3225,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     auto changed = [&] {
                         if constexpr (light)
                             return m_state.set_stage_node_light(m_project, key, value.patch);
+                        else if constexpr (audio)
+                            return m_state.set_stage_node_audio(m_project, key, value.write);
                         else
                             return m_state.set_stage_node_parameters(m_project, key, value.patch);
                     }();
@@ -3232,7 +3238,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                         return advanced;
                     }
                     if (source_state.stage_light_state() == m_state.stage_light_state() &&
-                        source_state.stage_parameter_state() == m_state.stage_parameter_state())
+                        source_state.stage_parameter_state() == m_state.stage_parameter_state() &&
+                        source_state.stage_audio_state() == m_state.stage_audio_state())
                         return std::nullopt;
                     stage_pending_presentation(PendingSpatialCutOperation{}, source_state,
                                                source_room);

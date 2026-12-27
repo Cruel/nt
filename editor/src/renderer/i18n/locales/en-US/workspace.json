@@ -1554,6 +1554,12 @@
     "startMs": "Loop start (ms)",
     "endMs": "Loop end (ms)"
   },
+  "stageAudio": {
+    "target": "Audio Source",
+    "play": "Play",
+    "stop": "Stop",
+    "clear": "Clear Override"
+  },
   "audioPlayback": {
     "startMs": "Playback start (ms)",
     "loopRange": "Loop range",

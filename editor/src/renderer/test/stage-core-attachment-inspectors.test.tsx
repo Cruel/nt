@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { useEffect } from 'react';
 import { bakeColorAdjustments, neutralColorAdjustments } from '@/editors/stages/color-adjustments';
@@ -544,6 +545,17 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     await waitFor(() => expect(node()?.audioSource?.pitch).toBe(2));
     fireEvent.change(screen.getByLabelText('Purpose'), { target: { value: 'sound-effect' } });
     await waitFor(() => expect(node()?.audioSource?.purpose).toBe('sound-effect'));
+    const chooseLoop = async (name: string) => {
+      screen.getByRole('combobox', { name: 'Loop range' }).focus();
+      await userEvent.keyboard('{ArrowDown}');
+      await userEvent.click(await screen.findByRole('option', { name }));
+    };
+    await chooseLoop('Custom range');
+    await waitFor(() =>
+      expect(node()?.audioSource?.loopRange).toEqual({ startMs: 0, endMs: 1000 }),
+    );
+    await chooseLoop('Inherit asset loop');
+    await waitFor(() => expect(node()?.audioSource).not.toHaveProperty('loopRange'));
     fireEvent.click(screen.getByRole('button', { name: 'Remove Audio Source' }));
     await waitFor(() => expect(node()).not.toHaveProperty('audioSource'));
   });

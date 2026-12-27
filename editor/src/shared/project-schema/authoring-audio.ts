@@ -296,6 +296,9 @@ export function audioSourceSchemaFor<A extends z.ZodType>(
       playing: z.boolean().optional().describe('Defaults to true.'),
       gain: gain.optional(),
       pitch: pitch.optional().describe('Playback speed ratio. Also changes the speed.'),
+      loopRange: audioLoopOverrideSchema
+        .optional()
+        .describe("inherit, the default, repeats between the Asset's audioLoop markers."),
       pausePolicy: z
         .enum(audioSourcePausePolicyValues)
         .optional()

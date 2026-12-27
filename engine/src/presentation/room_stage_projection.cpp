@@ -1170,6 +1170,13 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                                         for (auto& attachment : node.attachments)
                                             if (auto* light = std::get_if<Light>(&attachment))
                                                 *light = *fields->second.light;
+                                    for (auto& attachment : node.attachments)
+                                        if (auto* source = std::get_if<AudioSource>(&attachment)) {
+                                            static_cast<void>(apply_stage_audio(
+                                                *source, fields->second.stage_audio));
+                                            static_cast<void>(apply_stage_audio(
+                                                *source, fields->second.room_audio));
+                                        }
                                     if (fields->second.model)
                                         for (auto& attachment : node.attachments)
                                             if (auto* model = std::get_if<Model>(&attachment);

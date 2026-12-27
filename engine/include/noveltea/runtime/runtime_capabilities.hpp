@@ -97,6 +97,10 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_node_light(const std::optional<core::StageMountSlotId>& slot, std::string_view path,
                          const core::LightOverride& patch);
+    // Without a slot, the path must match one Audio Source Node of the draft.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_node_audio(const std::optional<core::StageMountSlotId>& slot, std::string_view path,
+                         const core::StageAudioWrite& write);
     [[nodiscard]] core::Result<void, core::Diagnostics> set_stage_node_humanoid(
         const std::optional<core::StageMountSlotId>& slot, std::string_view path,
         core::compiled::ModelPlaybackAction action, std::optional<core::ModelGazeIntent> gaze,
@@ -417,6 +421,9 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_parameters(const core::StageId& stage, core::StageNodePath path,
                          core::StageParameterOverride patch) const;
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_stage_audio(const core::StageId& stage, core::StageNodePath path,
+                    core::StageAudioWrite write) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_light(const core::StageId& stage, core::StageNodePath path,
                     core::LightOverride patch) const;

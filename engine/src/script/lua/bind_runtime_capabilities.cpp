@@ -1471,6 +1471,90 @@ parse_audio_spatial_binding(const sol::optional<sol::table>& options,
     return Result::success(std::move(parsed));
 }
 
+std::optional<std::uint64_t> audio_time_ms(const sol::object& value)
+{
+    if (value.get_type() != sol::type::number)
+        return std::nullopt;
+    const auto number = value.as<double>();
+    if (!std::isfinite(number) || number < 0 ||
+        number > static_cast<double>(core::compiled::max_audio_time_ms) ||
+        std::floor(number) != number)
+        return std::nullopt;
+    return static_cast<std::uint64_t>(number);
+}
+
+std::optional<core::compiled::AudioLoopOverride> parse_audio_loop_override(const sol::object& range)
+{
+    if (range.get_type() == sol::type::string) {
+        const auto name = range.as<std::string>();
+        if (name == "inherit")
+            return core::compiled::AudioLoopOverride{};
+        if (name == "full")
+            return core::compiled::FullAudioLoop{};
+        return std::nullopt;
+    }
+    if (range.get_type() != sol::type::table)
+        return std::nullopt;
+    const auto table = range.as<sol::table>();
+    if (!filter_fields(table, {"startMs", "endMs"}))
+        return std::nullopt;
+    const auto first = audio_time_ms(table.raw_get<sol::object>("startMs"));
+    const auto last = audio_time_ms(table.raw_get<sol::object>("endMs"));
+    if (!first || !last || *first >= *last)
+        return std::nullopt;
+    return core::compiled::AudioLoopRange{*first, *last};
+}
+
+enum class StageAudioField {
+    Playing,
+    LoopRange
+};
+
+struct StageAudioArguments {
+    std::vector<std::string> names; // Slot or Stage ID when present, then the Node path.
+    core::StageAudioWrite write;
+};
+
+// An omitted value and an explicit nil read alike once converted, so the argument count decides.
+core::Result<StageAudioArguments, core::Diagnostics>
+parse_stage_audio_arguments(sol::variadic_args args, StageAudioField field, std::size_t least_names,
+                            std::string_view code)
+{
+    using Result = core::Result<StageAudioArguments, core::Diagnostics>;
+    const int count = lua_gettop(args.lua_state()) - args.stack_index() + 1;
+    const int receiver = count > 0 && args.get_type(0) == sol::type::table ? 1 : 0;
+    const auto names = static_cast<std::size_t>(std::max(0, count - receiver - 1));
+    if (names < least_names || names > 2)
+        return Result::failure(invalid(std::string(code),
+                                       "Audio playback needs a target and a value. Pass nil "
+                                       "explicitly to clear the override"));
+    StageAudioArguments result;
+    for (std::size_t i = 0; i < names; ++i) {
+        const sol::object name = args.get<sol::object>(receiver + static_cast<int>(i));
+        if (name.get_type() != sol::type::string)
+            return Result::failure(
+                invalid(std::string(code), "Audio playback targets are strings"));
+        result.names.push_back(name.as<std::string>());
+    }
+    const sol::object value = args.get<sol::object>(count - 1);
+    const bool clear = filter_nil(value);
+    if (field == StageAudioField::Playing) {
+        if (!clear && value.get_type() != sol::type::boolean)
+            return Result::failure(
+                invalid(std::string(code), "Audio playing must be a Boolean or nil"));
+        result.write =
+            core::StageAudioPlayingWrite{clear ? std::nullopt : std::optional{value.as<bool>()}};
+        return Result::success(std::move(result));
+    }
+    const auto range = clear ? std::nullopt : parse_audio_loop_override(value);
+    if (!clear && !range)
+        return Result::failure(invalid(std::string(code),
+                                       "Audio loop range must be inherit, full, ordered integer "
+                                       "startMs/endMs markers or nil"));
+    result.write = core::StageAudioLoopRangeWrite{range};
+    return Result::success(std::move(result));
+}
+
 struct ParsedAudioTiming {
     std::optional<std::uint64_t> start_ms;
     core::compiled::AudioLoopOverride loop_range;
@@ -1483,19 +1567,9 @@ parse_audio_timing(const sol::optional<sol::table>& options, bool desired)
     ParsedAudioTiming result{};
     if (!options)
         return Result::success(result);
-    const auto time_ms = [](const sol::object& value) -> std::optional<std::uint64_t> {
-        if (value.get_type() != sol::type::number)
-            return std::nullopt;
-        const auto number = value.as<double>();
-        if (!std::isfinite(number) || number < 0 ||
-            number > static_cast<double>(core::compiled::max_audio_time_ms) ||
-            std::floor(number) != number)
-            return std::nullopt;
-        return static_cast<std::uint64_t>(number);
-    };
     const auto start = options->raw_get<sol::object>("start_ms");
     if (!filter_nil(start)) {
-        result.start_ms = time_ms(start);
+        result.start_ms = audio_time_ms(start);
         if (!result.start_ms)
             return Result::failure(invalid("runtime.invalid_audio_start",
                                            "Audio start_ms must be a nonnegative safe integer"));
@@ -1503,34 +1577,13 @@ parse_audio_timing(const sol::optional<sol::table>& options, bool desired)
     const auto range = options->raw_get<sol::object>("loop_range");
     if (filter_nil(range))
         return Result::success(result);
-    const auto fail = [] {
+    const auto parsed = desired ? parse_audio_loop_override(range) : std::nullopt;
+    if (!parsed)
         return Result::failure(
             invalid("runtime.invalid_audio_loop_range",
                     "loop_range requires desired looping audio and inherit, full, "
                     "or ordered integer startMs/endMs markers"));
-    };
-    if (!desired)
-        return fail();
-    if (range.get_type() == sol::type::string) {
-        const auto name = range.as<std::string>();
-        if (name == "inherit")
-            return Result::success(result);
-        if (name == "full") {
-            result.loop_range = core::compiled::FullAudioLoop{};
-            return Result::success(result);
-        }
-        return fail();
-    }
-    if (range.get_type() != sol::type::table)
-        return fail();
-    const auto table = range.as<sol::table>();
-    if (!filter_fields(table, {"startMs", "endMs"}))
-        return fail();
-    const auto first = time_ms(table.raw_get<sol::object>("startMs"));
-    const auto last = time_ms(table.raw_get<sol::object>("endMs"));
-    if (!first || !last || *first >= *last)
-        return fail();
-    result.loop_range = core::compiled::AudioLoopRange{*first, *last};
+    result.loop_range = *parsed;
     return Result::success(result);
 }
 
@@ -2265,6 +2318,35 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
     };
     bind_draft_light(stage_presentation);
     bind_draft_light(room_presentation);
+    for (const auto& [name, field] : {std::pair{"set_audio_playing", StageAudioField::Playing},
+                                      {"set_audio_loop_range", StageAudioField::LoopRange}})
+        stage_presentation.set_function(
+            name,
+            [binding, field](sol::this_state state, sol::variadic_args args) -> MutationResult {
+                sol::state_view view(state);
+                using Result = core::Result<void, core::Diagnostics>;
+                auto parsed =
+                    parse_stage_audio_arguments(args, field, 1, "stage_resolve.invalid_audio");
+                if (!parsed)
+                    return mutation(view, Result::failure(parsed.error()));
+                auto& [names, write] = *parsed.value_if();
+                std::optional<core::StageMountSlotId> slot;
+                if (names.size() == 2) {
+                    auto id = parse_id<core::StageMountSlotId>(names.front());
+                    if (!id)
+                        return mutation(view, Result::failure(id.error()));
+                    slot = *id.value_if();
+                }
+                return mutation(
+                    view,
+                    with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                        auto* draft = caps.room_composition_draft();
+                        if (!draft)
+                            return Result::failure(invalid("stage_resolve.draft_closed",
+                                                           "Stage draft is unavailable"));
+                        return draft->set_stage_node_audio(slot, names.back(), write);
+                    }));
+            });
     const auto draft_model = [binding](std::optional<std::string> slot, std::string path,
                                        sol::table options,
                                        sol::this_state state) -> MutationResult {
@@ -3055,6 +3137,31 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                                                      std::move(*parsed.value_if()));
                 }));
         });
+    for (const auto& [name, field] : {std::pair{"set_audio_playing", StageAudioField::Playing},
+                                      {"set_audio_loop_range", StageAudioField::LoopRange}})
+        stages.set_function(
+            name,
+            [binding, field](sol::this_state state, sol::variadic_args args) -> MutationResult {
+                sol::state_view view(state);
+                using Result = core::Result<void, core::Diagnostics>;
+                auto parsed =
+                    parse_stage_audio_arguments(args, field, 2, "spatial.invalid_audio_target");
+                if (!parsed)
+                    return mutation(view, Result::failure(parsed.error()));
+                auto& [names, write] = *parsed.value_if();
+                auto stage = parse_id<core::StageId>(names.front());
+                if (!stage)
+                    return mutation(view, Result::failure(stage.error()));
+                auto path = parse_stage_node_path(names.back());
+                if (!path)
+                    return mutation(view, Result::failure(invalid("spatial.invalid_audio_target",
+                                                                  "Invalid node path")));
+                return mutation(
+                    view,
+                    with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                        return caps.set_stage_audio(*stage.value_if(), std::move(*path), write);
+                    }));
+            });
     noveltea["stages"] = stages;
 
     sol::table models = lua.create_table();

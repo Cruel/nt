@@ -586,11 +586,13 @@ style.
 The save stores desired state per Node, in `stageNodes`, keyed by the durable key:
 
 - a row has `owner`, `slot`, `address`, `transform`, `feature`, `motion` and `compositionInputs`, plus
-  optional `light`, `audioSource`, `compositing`, `deformation`, `modelPlayback`, `modelMotionPhase` and
+  optional `light`, `audioSource`, `audioPlayback`, `compositing`, `deformation`, `modelPlayback`, `modelMotionPhase` and
   `controlledPlayback`. At least one value must be set.
 - `audioSource`, `compositing` and `deformation` hold saved parameter overrides, keyed by the path inside the
   attachment, such as `{"mask.cutoff": 0.2, "emission.tint": [0.1, 0.2, 0.9]}`. Empty objects, unknown paths and Nodes that cannot carry
   the parameter are rejected.
+- `audioPlayback` holds the discrete [Audio Source](../runtime/AUDIO_PLAYBACK.md#audio-sources) overrides,
+  `playing` and `loopRange`. A cleared field is left out, and an empty object is rejected.
 - After restore, a key missing from a mounted owner is dropped with a diagnostic. Keys of an owner
   that is not mounted are kept.
 - Unknown keys and older row shapes are rejected.

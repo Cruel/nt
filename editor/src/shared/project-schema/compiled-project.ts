@@ -2304,6 +2304,32 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
   }),
   strict({
     ...sceneInstructionCommon,
+    kind: z.literal('set-stage-audio-playing'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    playing: z.boolean().nullable(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('set-stage-audio-loop-range'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    loopRange: audioLoopOverrideSchema.nullable(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
     kind: z.literal('set-composition-inputs'),
     owner: z.enum(['invocation', 'active-room']),
     target: strict({

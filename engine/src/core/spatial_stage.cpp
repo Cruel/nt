@@ -652,6 +652,14 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
                 node.inputs.contains(child))
                 return reject("Invalid or multiply authored nested Composition input binding");
             node.inputs.emplace(child, value);
+        } else if (target == "audioSource.playing") {
+            const auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<AudioSource>(attachment);
+            });
+            const auto* playing = std::get_if<bool>(&value);
+            if (type.kind != K::Boolean || !playing || it == node.attachments.end() ||
+                !apply_stage_audio(std::get<AudioSource>(*it), {.playing = *playing}))
+                return reject("Playing binding requires a Boolean input and a local Audio Source");
         } else if (target.starts_with("compositing.") || target.starts_with("deformation.") ||
                    target.starts_with("audioSource.")) {
             std::optional<StageParameterValue> parameter;
@@ -1784,6 +1792,35 @@ const AudioSource* stage_audio_source(std::span<const StageAttachment> attachmen
     return nullptr;
 }
 
+bool accepts_stage_audio_write(const AudioSource&, const StageAudioWrite& write) noexcept
+{
+    // Every Audio Source loops, so both fields apply.
+    const auto* range = std::get_if<StageAudioLoopRangeWrite>(&write);
+    return !range || !range->value || compiled::valid_audio_loop_override(*range->value);
+}
+
+void merge_stage_audio(StageAudioOverride& target, const StageAudioWrite& write)
+{
+    if (const auto* playing = std::get_if<StageAudioPlayingWrite>(&write))
+        target.playing = playing->value;
+    else
+        target.loop_range = std::get<StageAudioLoopRangeWrite>(write).value;
+}
+
+bool apply_stage_audio(AudioSource& source, const StageAudioOverride& value)
+{
+    if ((value.playing &&
+         !accepts_stage_audio_write(source, StageAudioPlayingWrite{value.playing})) ||
+        (value.loop_range &&
+         !accepts_stage_audio_write(source, StageAudioLoopRangeWrite{value.loop_range})))
+        return false;
+    if (value.playing)
+        source.playing = *value.playing;
+    if (value.loop_range)
+        source.loop_range = *value.loop_range;
+    return true;
+}
+
 bool valid_audio_source(const AudioSource& source)
 {
     const auto accepts = [](std::string_view path, float value) {
@@ -1796,6 +1833,7 @@ bool valid_audio_source(const AudioSource& source)
            (source.pause_policy == compiled::AudioPausePolicy::Gameplay ||
             source.pause_policy == compiled::AudioPausePolicy::Unscaled) &&
            accepts("audioSource.gain", source.gain) && accepts("audioSource.pitch", source.pitch) &&
+           compiled::valid_audio_loop_override(source.loop_range) &&
            source.mode <= AcousticMode::Spatial &&
            (source.mode == AcousticMode::Spatial || (!source.attenuation && !source.cone)) &&
            (!source.attenuation || valid_attenuation(*source.attenuation)) &&
@@ -4221,6 +4259,42 @@ StageOccurrences::bind_desired_parameters(const StageParameterState& desired)
             node.desired_parameters =
                 found == effective.end() ? StageParameterOverride{} : found->second;
         }
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics> StageOccurrences::bind_desired_audio(const StageAudioState& desired)
+{
+    StageAudioState effective;
+    for (const auto& [key, value] : desired)
+        if (resolve(key))
+            effective.emplace(key, value);
+    for (const auto& [key, value] : desired) {
+        const auto alias = m_snapshot.operation_aliases.find(key);
+        if (std::holds_alternative<ScenePresentationOwner>(key.mount.owner) &&
+            alias != m_snapshot.operation_aliases.end() && alias->second != key &&
+            resolve(alias->second)) {
+            auto& target = effective[alias->second];
+            if (value.playing)
+                target.playing = value.playing;
+            if (value.loop_range)
+                target.loop_range = value.loop_range;
+        }
+    }
+    // Validate the whole candidate before publishing any override.
+    for (const auto& [key, value] : effective) {
+        const auto* node = resolve(key);
+        const auto* source = stage_audio_source(node->attachments);
+        auto checked = source ? std::optional{*source} : std::nullopt;
+        if (node->transient || !checked || !apply_stage_audio(*checked, value))
+            return fail<void>("spatial.invalid_desired_audio",
+                              "Invalid Audio Source override target or value");
+    }
+    for (auto& stage : m_snapshot.stages)
+        for (auto& node : stage.nodes)
+            if (const auto found = effective.find(node.key); found != effective.end())
+                for (auto& attachment : node.attachments)
+                    if (auto* source = std::get_if<AudioSource>(&attachment))
+                        static_cast<void>(apply_stage_audio(*source, found->second));
     return Result<void, Diagnostics>::success();
 }
 

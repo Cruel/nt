@@ -100,6 +100,8 @@ export const sceneStepTypeValues = [
   'set-composition-inputs',
   'set-stage-light',
   'set-stage-parameters',
+  'set-stage-audio-playing',
+  'set-stage-audio-loop-range',
   'stage-playback',
   'video-playback',
   'model-playback',
@@ -711,6 +713,22 @@ const setStageParametersStepSchema = strict({
   target: stageMotionTargetSchema,
   patch: stageParameterPatchSchema,
 });
+const setStageAudioPlayingStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('set-stage-audio-playing'),
+  owner: z.enum(scenePresentationOwnerValues),
+  target: stageMotionTargetSchema,
+  playing: z.boolean().nullable().describe('null clears the saved override.'),
+});
+const setStageAudioLoopRangeStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('set-stage-audio-loop-range'),
+  owner: z.enum(scenePresentationOwnerValues),
+  target: stageMotionTargetSchema,
+  loopRange: audioLoopOverrideSchema
+    .nullable()
+    .describe("inherit uses the Asset's markers. null clears the saved override."),
+});
 const stageMotionStepSchema = z.discriminatedUnion('mode', [
   strict({
     ...commonRuntimeStep,
@@ -845,6 +863,8 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   setCompositionInputsStepSchema,
   setStageLightStepSchema,
   setStageParametersStepSchema,
+  setStageAudioPlayingStepSchema,
+  setStageAudioLoopRangeStepSchema,
   strict({
     ...commonRuntimeStep,
     type: z.literal('stage-playback'),
@@ -1192,6 +1212,22 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         owner: 'active-room',
         target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
         patch: {},
+      };
+    case 'set-stage-audio-playing':
+      return {
+        ...common,
+        type,
+        owner: 'active-room',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
+        playing: true,
+      };
+    case 'set-stage-audio-loop-range':
+      return {
+        ...common,
+        type,
+        owner: 'active-room',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
+        loopRange: 'inherit',
       };
     case 'stage-playback':
       return {

@@ -4294,6 +4294,82 @@
           "description": "Sets a derived Light override on the admitted Stage draft."
         },
         {
+          "name": "noveltea.stage_presentation.set_audio_playing",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "draft",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "slot_or_path",
+              "type": "string"
+            },
+            {
+              "name": "path_or_value",
+              "type": "string|boolean|nil"
+            },
+            {
+              "name": "value",
+              "type": "boolean|nil",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "RoomComposition"
+          ],
+          "description": "Sets whether an Audio Source of the admitted Room/Stage draft plays. An explicit nil shows the value from before this hook. Leaving the value out is an error."
+        },
+        {
+          "name": "noveltea.stage_presentation.set_audio_loop_range",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "draft",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "slot_or_path",
+              "type": "string"
+            },
+            {
+              "name": "path_or_value",
+              "type": "string|table|nil"
+            },
+            {
+              "name": "value",
+              "type": "string|table|nil",
+              "optional": true
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "RoomComposition"
+          ],
+          "description": "Sets the loop range of an Audio Source of the admitted Room/Stage draft. `inherit` uses the Asset's markers, `full` the whole file and `{ startMs, endMs }` a range. An explicit nil shows the value from before this hook. Leaving the value out is an error."
+        },
+        {
           "name": "noveltea.stage_presentation.model_command",
           "kind": "function",
           "vm": "runtime",
@@ -5159,6 +5235,86 @@
             "Tooling"
           ],
           "description": "Queues saved Compositing, Deformation and Audio Source overrides on a unique active Stage node path. Keys are parameter paths such as `compositing.mask.cutoff`; pairs are `{ x, y }` tables and `compositing.emission.tint` is an `{ r, g, b }` table of sRGB components from 0 to 1. An empty patch clears them.",
+          "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.set_audio_playing",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "command",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "stage_id",
+              "type": "string"
+            },
+            {
+              "name": "node_path",
+              "type": "string"
+            },
+            {
+              "name": "playing",
+              "type": "boolean|nil"
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript",
+            "GameplayLayoutEvent",
+            "Tooling"
+          ],
+          "description": "Queues a saved playing override on the Audio Source of a unique active Stage node path. An explicit nil clears it. Leaving the value out is an error.",
+          "capabilityGroup": "Presentation"
+        },
+        {
+          "name": "noveltea.stages.set_audio_loop_range",
+          "kind": "function",
+          "vm": "runtime",
+          "binding": "live",
+          "access": "command",
+          "yields": false,
+          "returnConvention": "mutation",
+          "params": [
+            {
+              "name": "stage_id",
+              "type": "string"
+            },
+            {
+              "name": "node_path",
+              "type": "string"
+            },
+            {
+              "name": "loop_range",
+              "type": "string|table|nil"
+            }
+          ],
+          "returns": [
+            {
+              "name": "ok",
+              "type": "boolean"
+            },
+            {
+              "name": "err",
+              "type": "string|nil"
+            }
+          ],
+          "profiles": [
+            "GameplayScript",
+            "GameplayLayoutEvent",
+            "Tooling"
+          ],
+          "description": "Queues a saved loop range override on the Audio Source of a unique active Stage node path. `inherit` uses the Asset's markers, `full` the whole file and `{ startMs, endMs }` a range. An explicit nil clears it. Leaving the value out is an error.",
           "capabilityGroup": "Presentation"
         }
       ]

@@ -30,7 +30,25 @@ const commands: Step['command'][] = [
   { action: 'set-range', startMs: 0, endMs: 1000 },
 ];
 
-export function playbackTargets(project: AuthoringProject, scene: SceneData, owner: Step['owner']) {
+export const playbackTargets = (
+  project: AuthoringProject,
+  scene: SceneData,
+  owner: Step['owner'],
+) =>
+  stageNodeTargets(
+    project,
+    scene,
+    owner,
+    (node) => node.visual?.kind === 'video' || node.visual?.kind === 'animation',
+  );
+
+/** Every accepted Node that a Scene step with this owner can address. */
+export function stageNodeTargets(
+  project: AuthoringProject,
+  scene: SceneData,
+  owner: Step['owner'],
+  accepts: (node: StageNodeData) => boolean,
+) {
   const choices = new Map<string, Step['target']>();
   function visit(
     slotId: string,
@@ -42,8 +60,7 @@ export function playbackTargets(project: AuthoringProject, scene: SceneData, own
     for (const node of nodes) {
       const terminal = [...parent, node.id];
       const address = { compositionInstances: instances, terminal };
-      if (node.visual?.kind === 'video' || node.visual?.kind === 'animation')
-        choices.set(slotId + ' / ' + addressLabel(address), { slotId, address });
+      if (accepts(node)) choices.set(slotId + ' / ' + addressLabel(address), { slotId, address });
       if (
         node.composition &&
         instances.length < 16 &&
@@ -95,6 +112,43 @@ export function playbackTargets(project: AuthoringProject, scene: SceneData, own
   return choices;
 }
 
+export function StageTargetSelect({
+  label,
+  choices,
+  target,
+  onChange,
+}: {
+  label: string;
+  choices: ReadonlyMap<string, Step['target']>;
+  target: Step['target'];
+  onChange: (target: Step['target']) => void;
+}) {
+  const selected = target.slotId + ' / ' + addressLabel(target.address);
+  return (
+    <Label>
+      {label}
+      <Select
+        value={selected}
+        onValueChange={(key) => {
+          const next = key && choices.get(key);
+          if (next) onChange(next);
+        }}
+      >
+        {!choices.has(selected) && (
+          <SelectItem value={selected} disabled>
+            {selected} (unavailable)
+          </SelectItem>
+        )}
+        {[...choices.keys()].map((key) => (
+          <SelectItem key={key} value={key}>
+            {key}
+          </SelectItem>
+        ))}
+      </Select>
+    </Label>
+  );
+}
+
 export function StagePlaybackFields({
   project,
   scene,
@@ -108,32 +162,15 @@ export function StagePlaybackFields({
   step: Step;
   replace: (step: Step) => void;
 }) {
-  const choices = playbackTargets(project, scene, step.owner);
-  const selected = step.target.slotId + ' / ' + addressLabel(step.target.address);
   const command = step.command;
   return (
     <>
-      <Label>
-        Stage playback target
-        <Select
-          value={selected}
-          onValueChange={(key) => {
-            const target = key && choices.get(key);
-            if (target) replace({ ...step, target });
-          }}
-        >
-          {!choices.has(selected) && (
-            <SelectItem value={selected} disabled>
-              {selected} (unavailable)
-            </SelectItem>
-          )}
-          {[...choices.keys()].map((key) => (
-            <SelectItem key={key} value={key}>
-              {key}
-            </SelectItem>
-          ))}
-        </Select>
-      </Label>
+      <StageTargetSelect
+        label="Stage playback target"
+        choices={playbackTargets(project, scene, step.owner)}
+        target={step.target}
+        onChange={(target) => replace({ ...step, target })}
+      />
       <Label>
         Playback action
         <Select

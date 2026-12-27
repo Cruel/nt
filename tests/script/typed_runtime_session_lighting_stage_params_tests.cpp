@@ -93,6 +93,130 @@ TEST_CASE("Scene Light cues reconstruct through semantic Rollback", "[lighting]"
     CHECK(intensity(*rewound.value()) == 0.5f);
 }
 
+TEST_CASE("Audio Source playback commands clear only on nil and survive Rollback and Save Load",
+          "[spatial-audio]")
+{
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        document["resources"]["assets"].push_back(noveltea::core::json_access::parse(R"({
+          "aliases":[],"id":"hum","kind":"audio","path":"assets/audio/hum.ogg"
+        })")
+                                                      .value());
+        document["stages"].push_back(noveltea::core::json_access::parse(R"({
+          "id":"sound-world","space":"canvas-2d","nodes":[
+            {"id":"radio","audioSource":{"asset":{"kind":"asset","id":"hum"},"playback":"loop",
+             "playing":false}},
+            {"id":"plain"}
+          ]
+        })")
+                                         .value());
+        document["sessionStages"] = noveltea::core::json_access::parse(R"([
+          {"slotId":"sound","stage":{"kind":"stage","id":"sound-world"}}
+        ])")
+                                        .value();
+        auto cue = [](const char* id, const char* kind, const char* field, const char* value) {
+            auto result = noveltea::core::json_access::parse(R"({
+              "owner":"runtime-session","target":{"slotId":"sound",
+                "address":{"compositionInstances":[],"terminal":["radio"]}}})")
+                              .value();
+            result["id"] = id;
+            result["kind"] = kind;
+            result[field] = noveltea::core::json_access::parse(value).value();
+            return result;
+        };
+        auto line = [](const char* id) {
+            auto result = noveltea::core::json_access::parse(R"({
+              "kind":"show-text","autosaveSafePoint":true,"speaker":null,"wait":"input",
+              "text":{"markup":"plain","source":{"kind":"inline","text":"line"}}})")
+                              .value();
+            result["id"] = id;
+            return result;
+        };
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["program"]["events"] = scene_events(jsoncons::json::array(
+            {cue("on", "set-stage-audio-playing", "playing", "true"),
+             cue("range", "set-stage-audio-loop-range", "loopRange",
+                 R"({"startMs":100,"endMs":200})"),
+             line("first"), cue("off", "set-stage-audio-playing", "playing", "null"),
+             cue("markers", "set-stage-audio-loop-range", "loopRange", "\"inherit\""),
+             line("second")}));
+        opening["terminal"] = jsoncons::json::object({{"kind", "complete-game"}});
+        document["flowPrediction"] = nullptr;
+    });
+    const auto check = [](const auto& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    const auto audio = [](const TypedRuntimeSession& session) {
+        const auto& state = session.presentation_state().stage_audio_state();
+        return state.empty() ? core::StageAudioOverride{} : state.begin()->second;
+    };
+    const auto settle = [&](std::uint64_t id) {
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        for (unsigned tick = 0; tick < 16 && !history.find(id); ++tick)
+            check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+        REQUIRE(history.find(id));
+    };
+    const core::StageAudioOverride first{.playing = true,
+                                         .loop_range = core::compiled::AudioLoopRange{100, 200}};
+    const core::StageAudioOverride second{.loop_range = core::compiled::AudioLoopOverride{}};
+    check(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
+    settle(1);
+    CHECK(audio(*fixture.session) == first);
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    settle(2);
+    CHECK(audio(*fixture.session) == second);
+    {
+        const auto* target = fixture.session->rollback_target(core::RollbackInput{1});
+        REQUIRE(target);
+        ScriptRuntime rollback_runtime;
+        REQUIRE(rollback_runtime.initialize({&fixture.sources}));
+        REQUIRE(
+            rollback_runtime.execute("function key_label() return 'Key' end", "audio-rollback"));
+        prepare_project_scripts(rollback_runtime, fixture.project);
+        RecordingScriptPort rollback_scripts{rollback_runtime};
+        FakePresentationRuntime rollback_presentation;
+        auto rewound = fixture.session->prepare_rollback_candidate(
+            target->id, rollback_scripts, rollback_presentation, fixture.saves);
+        REQUIRE(rewound);
+        check(rewound.value()->publish_initial_state());
+        CHECK(audio(*rewound.value()) == first);
+    }
+
+    REQUIRE(execute_session_lua(fixture, R"(
+        local stages = noveltea.stages
+        assert(stages.set_audio_playing('sound-world', 'radio', false))
+        assert(stages.set_audio_loop_range('sound-world', 'radio', 'full'))
+        for _, set in ipairs({stages.set_audio_playing, stages.set_audio_loop_range}) do
+            assert(not set('sound-world', 'radio'))
+            assert(not set('radio', nil))
+            assert(not set())
+            assert(not set('sound-world', 'plain', nil))
+            assert(not set('sound-world', 'missing', nil))
+            assert(not set('sound-world', 'radio', 1))
+        end
+        assert(not stages.set_audio_loop_range('sound-world', 'radio', {startMs=5, endMs=5}))
+        assert(not stages.set_audio_loop_range('sound-world', 'radio', {startMs=0.5, endMs=5}))
+        assert(not noveltea.stage_presentation.set_audio_playing('sound', 'radio', true))
+    )",
+                                "stage-audio-write"));
+    check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+    const core::StageAudioOverride written{.playing = false,
+                                           .loop_range = core::compiled::FullAudioLoop{}};
+    CHECK(audio(*fixture.session) == written);
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
+    REQUIRE(execute_session_lua(fixture, R"(
+        assert(noveltea.stages.set_audio_playing('sound-world', 'radio', nil))
+        assert(noveltea.stages.set_audio_loop_range('sound-world', 'radio', nil))
+    )",
+                                "stage-audio-clear"));
+    check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+    CHECK(fixture.session->presentation_state().stage_audio_state().empty());
+    commit_load_candidate(fixture, slot);
+    CHECK(audio(*fixture.session) == written);
+}
+
 TEST_CASE("Runtime Lua Light writes merge in order and survive Save Load", "[lighting]")
 {
     Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {

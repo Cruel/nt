@@ -1284,6 +1284,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_parameters,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_stage_audio,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_blur_reservations,
                   [&owner](const auto& value) { return value.mount.owner == owner; });
     std::erase_if(m_stage_motion,
@@ -1536,6 +1538,36 @@ const StageNode* resolve_authored_world_node(const CompiledProject& project,
                                          RoomStageMount{key.mount.slot, *stage_id}, key.address)
                : nullptr;
 }
+
+struct BoundAttachments {
+    std::vector<StageAttachment> attachments;
+    bool flatten = false;
+};
+
+// Composition bindings can differ for each occurrence, so this returns the bound attachments.
+Result<std::optional<BoundAttachments>, Diagnostics>
+resolve_bound_attachments(const CompiledProject& project, const SessionState& state,
+                          const StageNodeKey& key)
+{
+    using Result = core::Result<std::optional<BoundAttachments>, Diagnostics>;
+    const auto stage_id = resolve_authored_stage(project, state, key);
+    if (!stage_id)
+        return Result::success(std::nullopt);
+    const auto found = [](const auto* node) {
+        return Result::success(
+            node ? std::optional{BoundAttachments{node->attachments, node->flatten}}
+                 : std::nullopt);
+    };
+    if (key.address.composition_instances.empty())
+        return found(find_mounted_stage_node(
+            *project.spatial(), RoomStageMount{key.mount.slot, *stage_id}, key.address));
+    StageOccurrences empty;
+    auto expanded = empty.prepare_with_composition_inputs(
+        *project.spatial(), {{key.mount, *stage_id}}, {}, state.stage_composition_inputs());
+    if (!expanded)
+        return Result::failure(expanded.error());
+    return found(expanded.value().resolve(key));
+}
 } // namespace
 
 Result<void, Diagnostics> SessionState::set_stage_node_light(const CompiledProject& project,
@@ -1614,31 +1646,12 @@ SessionState::set_stage_node_parameters(const CompiledProject& project, StageNod
             feature_error("spatial.invalid_desired_parameters",
                           "Invalid Compositing or Deformation override target or value"));
     };
-    const auto stage_id = resolve_authored_stage(project, *this, key);
-    if (!stage_id)
+    auto target = resolve_bound_attachments(project, *this, key);
+    if (!target)
+        return Result<void, Diagnostics>::failure(target.error());
+    if (!*target.value_if())
         return invalid();
-    std::vector<StageAttachment> attachments;
-    bool flatten = false;
-    if (key.address.composition_instances.empty()) {
-        const auto* node = find_mounted_stage_node(
-            *project.spatial(), RoomStageMount{key.mount.slot, *stage_id}, key.address);
-        if (!node)
-            return invalid();
-        attachments = node->attachments;
-        flatten = node->flatten;
-    } else {
-        // Composition bindings can differ for each occurrence, so check the bound attachments.
-        StageOccurrences empty;
-        auto expanded = empty.prepare_with_composition_inputs(
-            *project.spatial(), {{key.mount, *stage_id}}, {}, m_stage_composition_inputs);
-        if (!expanded)
-            return Result<void, Diagnostics>::failure(expanded.error());
-        const auto* node = expanded.value().resolve(key);
-        if (!node)
-            return invalid();
-        attachments = node->attachments;
-        flatten = node->flatten;
-    }
+    auto& [attachments, flatten] = **target.value_if();
     if (patch.empty()) {
         m_stage_parameters.erase(key);
         return Result<void, Diagnostics>::success();
@@ -1650,6 +1663,32 @@ SessionState::set_stage_node_parameters(const CompiledProject& project, StageNod
     if (!apply_stage_parameters(attachments, flatten, combined))
         return invalid();
     m_stage_parameters.insert_or_assign(std::move(key), std::move(combined));
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics> SessionState::set_stage_node_audio(const CompiledProject& project,
+                                                             StageNodeKey key,
+                                                             const StageAudioWrite& write)
+{
+    auto owner = validate_presentation_owner(project, key.mount.owner);
+    if (!owner)
+        return owner;
+    auto target = resolve_bound_attachments(project, *this, key);
+    if (!target)
+        return Result<void, Diagnostics>::failure(target.error());
+    const auto* source =
+        *target.value_if() ? stage_audio_source((*target.value_if())->attachments) : nullptr;
+    if (!source || !accepts_stage_audio_write(*source, write))
+        return Result<void, Diagnostics>::failure(feature_error(
+            "spatial.invalid_desired_audio", "Invalid Audio Source override target or value"));
+    auto combined = StageAudioOverride{};
+    if (const auto found = m_stage_audio.find(key); found != m_stage_audio.end())
+        combined = found->second;
+    merge_stage_audio(combined, write);
+    if (combined.empty())
+        m_stage_audio.erase(key);
+    else
+        m_stage_audio.insert_or_assign(std::move(key), combined);
     return Result<void, Diagnostics>::success();
 }
 

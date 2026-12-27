@@ -92,6 +92,12 @@ audioSource:
   Music, UI Sound and one-shots.
 - Change `audioSource.gain` (0 to 1) and `audioSource.pitch` (0.25 to 4) at run time with any Stage Parameter
   writer. See `spatial-and-3d.md`. Gain 0 mutes the loop and keeps its position.
+- Set `loopRange` to `full` or `{startMs, endMs}` to replace the Asset's `audioLoop` markers.
+- Turn a source on or off with a `set-stage-audio-playing` step or `noveltea.stages.set_audio_playing(stage_id, path, value)`,
+  and change its range with `set-stage-audio-loop-range` or `noveltea.stages.set_audio_loop_range`. Both are saved. Pass
+  `null` in a step or an explicit `nil` in Lua to go back to the authored value. `inherit` selects the Asset's markers.
+- To let a Property decide, call `noveltea.stage_presentation.set_audio_playing(path, value)` in a `resolve` hook. It is
+  not saved, and a saved override wins over it. A Composition can bind a Boolean input to `audioSource.playing`.
 - At most 32 playing sources may be mounted at once, muted ones included.
 - `audio.stop` and `audio.seek` do not reach it. A Node that mounts a Composition cannot have one; put it on a
   Node inside.

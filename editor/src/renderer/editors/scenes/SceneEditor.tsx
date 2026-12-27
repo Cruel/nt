@@ -4,6 +4,8 @@ import {
   cinematicPlaybackTargets,
   playbackTargets,
 } from './StagePlaybackFields';
+import { audioSourceTargets, StageAudioFields } from './StageAudioFields';
+import { AudioLoopRangeFields } from '../AudioLoopRangeFields';
 import {
   SemanticIdInput,
   SemanticNumberInput,
@@ -188,6 +190,8 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
       | 'set-composition-inputs'
       | 'set-stage-light'
       | 'set-stage-parameters'
+      | 'set-stage-audio-playing'
+      | 'set-stage-audio-loop-range'
       | 'model-playback'
       | 'play-video'
       | 'transition-group';
@@ -206,6 +210,8 @@ function isPresentationOwnedStep(step: SceneStepData): step is Extract<
     step.type === 'set-composition-inputs' ||
     step.type === 'set-stage-light' ||
     step.type === 'set-stage-parameters' ||
+    step.type === 'set-stage-audio-playing' ||
+    step.type === 'set-stage-audio-loop-range' ||
     step.type === 'model-playback' ||
     step.type === 'play-video' ||
     step.type === 'transition-group'
@@ -476,6 +482,13 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     if (step.type === 'stage-playback') {
       for (const owner of ['active-room', 'invocation', 'runtime-session'] as const) {
         const target = playbackTargets(project, data, owner).values().next().value;
+        if (target) return { ...step, owner, target };
+      }
+      return step;
+    }
+    if (step.type === 'set-stage-audio-playing' || step.type === 'set-stage-audio-loop-range') {
+      for (const owner of ['active-room', 'invocation', 'runtime-session'] as const) {
+        const target = audioSourceTargets(project, data, owner).values().next().value;
         if (target) return { ...step, owner, target };
       }
       return step;
@@ -1481,6 +1494,16 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                 replace={replaceStep}
               />
             )}
+            {(selected.type === 'set-stage-audio-playing' ||
+              selected.type === 'set-stage-audio-loop-range') && (
+              <StageAudioFields
+                project={project}
+                scene={data}
+                sceneId={sceneId}
+                step={selected}
+                replace={replaceStep}
+              />
+            )}
             {selected.type === 'video-playback' && (
               <VideoPlaybackFields
                 scene={data}
@@ -2414,57 +2437,20 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   </Label>
                 )}
                 {selected.lifetime === 'desired-loop' && (
-                  <>
-                    <Label>
-                      {t('audioPlayback.loopRange')}
-                      <Select
-                        value={
-                          typeof selected.loopRange === 'object'
-                            ? 'custom'
-                            : (selected.loopRange ?? 'inherit')
-                        }
-                        onValueChange={(mode) => {
-                          const next = { ...selected };
-                          if (mode === 'inherit') delete next.loopRange;
-                          else if (mode === 'full') next.loopRange = 'full';
-                          else if (mode === 'custom') next.loopRange = { startMs: 0, endMs: 1000 };
-                          replaceStep(next);
-                        }}
-                      >
-                        <SelectItem value="inherit">{t('audioPlayback.inherit')}</SelectItem>
-                        <SelectItem value="full">{t('audioPlayback.full')}</SelectItem>
-                        <SelectItem value="custom">{t('audioPlayback.custom')}</SelectItem>
-                      </Select>
-                    </Label>
-                    {typeof selected.loopRange === 'object' &&
-                      (['startMs', 'endMs'] as const).map((key) => {
-                        const range = selected.loopRange as { startMs: number; endMs: number };
-                        return (
-                          <Label key={key}>
-                            {t(
-                              key === 'startMs'
-                                ? 'audioPlayback.loopStart'
-                                : 'audioPlayback.loopEnd',
-                            )}
-                            <SemanticNumberInput
-                              collection="scenes"
-                              recordId={sceneId}
-                              pathParts={['events', '@' + selected.id, 'loopRange', key]}
-                              mode="integer"
-                              min={key === 'startMs' ? 0 : range.startMs + 1}
-                              max={key === 'startMs' ? range.endMs - 1 : Number.MAX_SAFE_INTEGER}
-                              value={range[key]}
-                              onChange={(event) =>
-                                replaceStep({
-                                  ...selected,
-                                  loopRange: { ...range, [key]: Number(event.currentTarget.value) },
-                                })
-                              }
-                            />
-                          </Label>
-                        );
-                      })}
-                  </>
+                  <AudioLoopRangeFields
+                    collection="scenes"
+                    recordId={sceneId}
+                    pathParts={['events', '@' + selected.id, 'loopRange']}
+                    value={selected.loopRange ?? 'inherit'}
+                    onChange={(loopRange) => {
+                      const { loopRange: _removed, ...rest } = selected;
+                      replaceStep(
+                        loopRange === null || loopRange === 'inherit'
+                          ? rest
+                          : { ...rest, loopRange },
+                      );
+                    }}
+                  />
                 )}
                 {selected.purpose === 'voice' &&
                   (selected.action === 'play' || selected.action === 'fade-in') && (

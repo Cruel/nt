@@ -127,6 +127,7 @@ drawable and inside a Composition, but not on the Composition mount itself.
 | `purpose` | `ambience` (default) or `sound-effect` |
 | `playing` | `true` by default |
 | `gain`, `pitch` | 0 to 1 and 0.25 to 4, both 1 by default |
+| `loopRange` | `inherit` (default) for the Asset's `audioLoop` markers, `full`, or `{ startMs, endMs }` |
 | `pausePolicy` | `gameplay` (default) or `unscaled` |
 | `mode`, `attenuation`, `cone` | As for a binding. `mode` defaults to `spatial`. |
 
@@ -142,7 +143,20 @@ drawable and inside a Composition, but not on the Composition mount itself.
 - The clip of every playing source is a mandatory lease, also on a hidden Stage. At most 32 playing sources may
   be mounted, muted ones included. More reject the revision (`spatial.audio_source_limit`), and the previous one
   keeps playing.
-- A source with `playing: false` loads nothing and takes no voice.
+- A source with `playing: false` loads nothing and takes no voice. Playing again starts the clip from its beginning.
+- `playing` and `loopRange` are discrete, so they are not attachment parameters. A Boolean Composition input
+  may bind `audioSource.playing`. The value is resolved in this order, last wins: declaration and inputs, Stage
+  resolve hook, Room resolve hook, saved override. The result is written into the published `AudioSource`.
+- A hook only edits its draft (`noveltea.stage_presentation.set_audio_playing` and `set_audio_loop_range`).
+  Nothing sounds until the revision commits. Clearing a value in the Room hook shows the Stage hook's value.
+- Saved overrides come from `set-stage-audio-playing`, `set-stage-audio-loop-range` and the same two setters in
+  `noveltea.stages`. `null` or an explicit `nil` clears one. In Lua a missing argument is an error, not a clear.
+  `inherit` is an override that selects the Asset's markers, so it is not the same as clearing.
+- Overrides live in `StageAudioState` and are saved as `audioPlayback` on the Node's row. A Stage Controller
+  cannot write them.
+- A new range primes only after the revision commits. The old range plays until it is ready, then the bounds swap
+  at a block boundary. A range outside the decoded clip reports `audio.loop_range_out_of_bounds` and loops the
+  whole file. An unchanged range keeps the phase.
 - Limitation: a source in a transient Composition that a Stage Controller spawns does not play, because such
   Compositions are not part of the published Stages.
 

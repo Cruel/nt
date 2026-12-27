@@ -548,6 +548,12 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "set-stage-light" || type == "set-stage-parameters") {
         result.merge_or_update(
             static_cast<const Json&>(fields(step, {"owner", "target", "patch"})));
+    } else if (type == "set-stage-audio-playing") {
+        result.merge_or_update(
+            static_cast<const Json&>(fields(step, {"owner", "target", "playing"})));
+    } else if (type == "set-stage-audio-loop-range") {
+        result.merge_or_update(
+            static_cast<const Json&>(fields(step, {"owner", "target", "loopRange"})));
     } else if (type == "set-composition-inputs") {
         result.merge_or_update(static_cast<const Json&>(
             fields(step, {"owner", "target", "set", "clear", "resetAll"})));

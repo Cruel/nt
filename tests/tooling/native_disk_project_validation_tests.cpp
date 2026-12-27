@@ -369,12 +369,15 @@ TEST_CASE("Audio Source records compile on a pure Canvas and reject unsupported 
     };
     CHECK(contract("        purpose: ambience\n        gain: 1\n"
                    "        pitch: 1\n        playing: true\n        pausePolicy: gameplay\n"
+                   "        loopRange: inherit\n"
                    "        mode: spatial\n") == neutral->at("saveContract").as<std::string>());
     CHECK(contract("        pitch: 2\n") != neutral->at("saveContract").as<std::string>());
+    CHECK(contract("        loopRange: {startMs: 0, endMs: 1}\n") !=
+          neutral->at("saveContract").as<std::string>());
     for (const auto* rejected :
          {"        purpose: music\n", "        purpose: voice\n", "        purpose: ui-sound\n",
           "        gain: 1.5\n", "        pitch: 0.2\n",
-          "        loopRange: {startMs: 0, endMs: 1}\n",
+          "        loopRange: {startMs: 1, endMs: 1}\n", "        loopRange: none\n",
           "        mode: pan\n        attenuation: {minDistance: 2}\n"}) {
         CAPTURE(rejected);
         CHECK_FALSE(compile(rejected));

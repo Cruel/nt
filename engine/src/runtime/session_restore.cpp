@@ -702,6 +702,23 @@ Result<SessionState, Diagnostics> FlowExecutor::restore_session(const CompiledPr
         if (!restored)
             return Result<SessionState, Diagnostics>::failure(restored.error());
     }
+    state->m_stage_audio.clear();
+    for (const auto& [key, value] : save.stage_audio) {
+        auto owner = restore_presentation_owner(key.owner, frame_ids, *state);
+        if (!owner)
+            return Result<SessionState, Diagnostics>::failure(owner.error());
+        const StageNodeKey target{{std::move(owner).value(), key.slot}, key.address};
+        if (value.playing)
+            if (auto restored = state->set_stage_node_audio(project, target,
+                                                            StageAudioPlayingWrite{value.playing});
+                !restored)
+                return Result<SessionState, Diagnostics>::failure(restored.error());
+        if (value.loop_range)
+            if (auto restored = state->set_stage_node_audio(
+                    project, target, StageAudioLoopRangeWrite{value.loop_range});
+                !restored)
+                return Result<SessionState, Diagnostics>::failure(restored.error());
+    }
 
     state->m_stage_features.clear();
     state->m_motion_selections.clear();

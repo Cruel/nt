@@ -6424,6 +6424,16 @@ private:
                                 error("compiled_project.invalid_stage_parameters",
                                       "Invalid Stage parameter cue target or patch.",
                                       instruction_path);
+                        } else if constexpr (std::is_same_v<T, SetStageAudioInstruction>) {
+                            const auto* range =
+                                std::get_if<StageAudioLoopRangeWrite>(&instruction.write);
+                            if (!m_input.spatial ||
+                                !valid_stage_node_address(instruction.target.address) ||
+                                (range && range->value &&
+                                 !valid_audio_loop_override(*range->value)))
+                                error("compiled_project.invalid_stage_audio",
+                                      "Invalid Audio Source cue target or value.",
+                                      instruction_path);
                         } else if constexpr (std::is_same_v<T, StageMotionInstruction>) {
                             if (instruction.track &&
                                 instruction.track->kind == MotionTrackRefKind::Record) {

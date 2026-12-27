@@ -380,6 +380,7 @@ export function bindingTargets(
       if (kind === 'spot') targets.push('light.innerConeAngleDeg', 'light.outerConeAngleDeg');
     }
   }
+  if (node.audioSource && input.type === 'boolean') targets.push('audioSource.playing');
   const parameterType = { number: 'number', vec2: 'vector2', color: 'rgb' }[input.type as string];
   if (parameterType)
     targets.push(

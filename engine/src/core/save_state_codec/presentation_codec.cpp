@@ -3182,6 +3182,44 @@ decode_stage_parameters(Decoder& d, const jsoncons::json& record, const std::str
     return result;
 }
 
+jsoncons::json encode_stage_audio(const StageAudioOverride& value)
+{
+    auto result = jsoncons::json::object();
+    if (value.playing)
+        result.insert_or_assign("playing", *value.playing);
+    // Null means "no override" everywhere else, so an explicit inherit stays a word.
+    if (value.loop_range)
+        result.insert_or_assign("loopRange",
+                                std::holds_alternative<std::monostate>(*value.loop_range)
+                                    ? jsoncons::json("inherit")
+                                    : encode_saved_audio_loop_override(*value.loop_range));
+    return result;
+}
+
+std::optional<StageAudioOverride> decode_stage_audio(Decoder& d, const jsoncons::json& value,
+                                                     std::string_view path)
+{
+    if (!d.object(value, path, {"playing", "loopRange"}))
+        return std::nullopt;
+    StageAudioOverride result;
+    if (const auto* playing = json_access::member(value, "playing")) {
+        result.playing = d.boolean(*playing, child(path, "playing"));
+        if (!result.playing)
+            return std::nullopt;
+    }
+    if (const auto* range = json_access::member(value, "loopRange")) {
+        result.loop_range =
+            decode_audio_loop_override(d, *range, child(path, "loopRange"), k_value, false);
+        if (!result.loop_range)
+            return std::nullopt;
+    }
+    if (result.empty()) {
+        d.error(k_value, "An audio playback override needs at least one field.", std::string(path));
+        return std::nullopt;
+    }
+    return result;
+}
+
 jsoncons::json encode_light_override(const LightOverride& value)
 {
     jsoncons::json result = jsoncons::json::object();
@@ -3496,6 +3534,8 @@ jsoncons::json encode_stage_nodes(const SaveState& save)
         keys.insert(key);
     for (const auto& [key, value] : save.stage_lights)
         keys.insert(key);
+    for (const auto& [key, value] : save.stage_audio)
+        keys.insert(key);
     for (const auto& [key, value] : save.stage_features)
         keys.insert(key);
     for (const auto& [key, value] : save.stage_motion)
@@ -3540,6 +3580,8 @@ jsoncons::json encode_stage_nodes(const SaveState& save)
         if (const auto parameters = save.stage_parameters.find(key);
             parameters != save.stage_parameters.end())
             encode_stage_parameters(record, parameters->second);
+        if (const auto audio = save.stage_audio.find(key); audio != save.stage_audio.end())
+            record.insert_or_assign("audioPlayback", encode_stage_audio(audio->second));
         if (phase != save.model_motion_phases.end()) {
             jsoncons::json encoded = encode_stage_motion(
                 BoundStageNodeMotion{phase->second.track, true, phase->second.playback_rate});
@@ -3561,6 +3603,7 @@ struct SavedStageRecords {
     SavedStageCompositionInputs inputs;
     SavedStageLightState lights;
     SavedStageParameterState parameters;
+    SavedStageAudioState audio;
     SavedControlledStagePlayback controlled;
 };
 
@@ -3582,7 +3625,8 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         if (!d.object(entry, path,
                       {"owner", "slot", "address", "transform", "feature", "motion",
                        "modelPlayback", "modelMotionPhase", "compositionInputs", "light",
-                       "audioSource", "compositing", "deformation", "controlledPlayback"}))
+                       "audioSource", "audioPlayback", "compositing", "deformation",
+                       "controlledPlayback"}))
             return std::nullopt;
         const auto* owner_value = d.member(entry, "owner", path);
         const auto* slot_value = d.member(entry, "slot", path);
@@ -3594,6 +3638,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         const auto* playback_value = json_access::member(entry, "modelPlayback");
         const auto* phase_value = json_access::member(entry, "modelMotionPhase");
         const auto* light_value = json_access::member(entry, "light");
+        const auto* audio_value = json_access::member(entry, "audioPlayback");
         const bool has_parameters =
             std::ranges::any_of(k_parameter_attachments, [&](std::string_view attachment) {
                 return entry.is_object() && entry.contains(attachment);
@@ -3610,8 +3655,8 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         SavedStageNodeKey key{std::move(*owner), std::move(*slot), std::move(*address)};
         if (!keys.insert(key).second ||
             (transform_value->is_null() && feature_value->is_null() && motion_value->is_null() &&
-             !controlled && !playback_value && !phase_value && !light_value && !has_parameters &&
-             composition_inputs_value->is_null())) {
+             !controlled && !playback_value && !phase_value && !light_value && !audio_value &&
+             !has_parameters && composition_inputs_value->is_null())) {
             d.error(k_value, "Duplicate or empty saved Stage Node record.", path);
             return std::nullopt;
         }
@@ -3656,6 +3701,12 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
             if (!state)
                 return std::nullopt;
             result.controlled.emplace(key, *state);
+        }
+        if (audio_value) {
+            auto audio = decode_stage_audio(d, *audio_value, child(path, "audioPlayback"));
+            if (!audio)
+                return std::nullopt;
+            result.audio.emplace(key, *audio);
         }
         if (playback_value) {
             auto playback = decode_model_playback(d, *playback_value, child(path, "modelPlayback"));
@@ -4548,6 +4599,7 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                                     std::move(*active_choice),
                                     std::move(stage_records->lights),
                                     std::move(stage_records->parameters),
+                                    std::move(stage_records->audio),
                                     std::move(stage_records->controlled),
                                     std::move(*cinematics)};
 }

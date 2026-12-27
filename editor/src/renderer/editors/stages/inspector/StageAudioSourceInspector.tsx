@@ -7,6 +7,7 @@ import {
   audioSourcePurposeValues,
 } from '../../../../shared/project-schema/authoring-audio';
 import { AcousticSettingsFields } from '../../AudioSpatialBindingFields';
+import { AudioLoopRangeFields } from '../../AudioLoopRangeFields';
 import { StageAssetSelect } from './StageAssetSelect';
 import { StageParameterField } from './StageParameterField';
 
@@ -121,6 +122,18 @@ export function StageAudioSourceInspector({
           }}
         />
       ))}
+      <AudioLoopRangeFields
+        {...scope}
+        pathParts={[...scope.pathParts, 'loopRange']}
+        value={source.loopRange ?? 'inherit'}
+        disabled={disabled}
+        onChange={(loopRange) => {
+          const { loopRange: _removed, ...rest } = source;
+          void onCommit(
+            loopRange === null || loopRange === 'inherit' ? rest : { ...rest, loopRange },
+          );
+        }}
+      />
       {choice(
         t('stageInspector.audioSource.pausePolicy'),
         source.pausePolicy ?? 'gameplay',

@@ -1103,13 +1103,22 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
       {"id":"shared","space":"world-3d","continuity":"continuous","nodes":[
         {"id":"camera","camera":{"projection":"perspective-3d"}},
         {"id":"object","light":{"kind":"point","intensity":1}},
+        {"id":"radio","audioSource":{"asset":{"kind":"asset","id":"hum"},"playback":"loop"}},
         {"id":"avatar","model":{"asset":{"kind":"asset","id":"resolve-avatar"},"scene":0,
           "activeNodeCount":1,"ozzClipCount":0,"structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","gaze":{"kind":"none"},
           "playbackCatalog":{"nodeCount":1,"writableNodes":[0],"clips":[],
                              "vrmExpressionKeys":["happy"]}}}
+      ]},
+      {"id":"twin","space":"canvas-2d","nodes":[
+        {"id":"radio","audioSource":{"asset":{"kind":"asset","id":"hum"},"playback":"loop"}}
       ]}
     ])")
                              .value();
+    document["resources"]["assets"].push_back(
+        jsoncons::json::object({{"id", "hum"},
+                                {"kind", "audio"},
+                                {"path", "assets/audio/hum.ogg"},
+                                {"aliases", jsoncons::json::array()}}));
     document["resources"]["assets"].push_back(jsoncons::json::object(
         {{"id", "resolve-avatar"},
          {"kind", "model"},
@@ -1118,7 +1127,8 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
          {"modelVrm",
           jsoncons::json::object({{"animationOnly", false}, {"hasBoneTracks", true}})}}));
     document["roomStageMounts"] = noveltea::core::json_access::parse(R"({
-      "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"}}],
+      "start":[{"slotId":"first","stage":{"kind":"stage","id":"shared"}},
+               {"slotId":"extra","stage":{"kind":"stage","id":"twin"}}],
       "hall":[{"slotId":"second","stage":{"kind":"stage","id":"shared"}}],
       "tower":[]
     })")
@@ -1138,6 +1148,16 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
                     assert(draft:set_light('object', {intensity = 2}))
                     assert(not draft:set_light('object', {range = 0}))
                     assert(not draft:set_light('camera', {enabled = false}))
+                    assert(draft:set_audio_playing('radio', false))
+                    assert(draft.set_audio_loop_range(ctx.slot, 'radio', {startMs=100, endMs=200}))
+                    assert(not draft:set_audio_playing('radio'))
+                    assert(not draft.set_audio_playing(ctx.slot, 'radio'))
+                    assert(not draft:set_audio_loop_range('radio'))
+                    assert(not draft:set_audio_playing('radio', 1))
+                    assert(not draft:set_audio_loop_range('radio', {startMs=2, endMs=1}))
+                    assert(not draft:set_audio_playing('object', nil))
+                    assert(not draft:set_audio_loop_range('object', nil))
+                    assert(not draft.set_audio_playing('extra', 'radio', true))
                     assert(draft:model_command('avatar', {action='set-gaze', gaze={kind='activeCamera'}}))
                     assert(draft:model_command('avatar', {action='set-expression', expression='happy',
                         expression_weight=0.25}))
@@ -1152,6 +1172,13 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
                     assert(noveltea.stage_presentation.set_node_position('first', 'object', 20, 0, 0))
                     assert(noveltea.stage_presentation.set_node_visible('first', 'object', true))
                     assert(draft:set_light('first', 'object', {intensity = 3}))
+                    local audio = noveltea.stage_presentation
+                    assert(not audio.set_audio_playing('radio', true), 'two Stages match')
+                    assert(audio.set_audio_playing('extra', 'radio', false))
+                    assert(audio.set_audio_playing('first', 'radio', true))
+                    assert(audio.set_audio_loop_range('first', 'radio', 'full'))
+                    -- Clearing the Room value shows the Stage value again.
+                    assert(audio.set_audio_loop_range('first', 'radio', nil))
                     assert(draft:model_command('first', 'avatar', {action='set-expression',
                         expression='happy', expression_weight=0.75}))
                     assert(draft:model_command('first', 'avatar', {action='clear-ik'}))
@@ -1208,6 +1235,23 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
     CHECK(occurrences.resolve(key)->visible);
     CHECK(std::get<core::Light>(occurrences.resolve(key)->attachments.front()).intensity == 3);
     CHECK(kernel->state().stage_light_state().empty());
+    const core::StageNodeKey radio{key.mount, {{}, {id<core::StageNodeId>("radio")}}};
+    const auto radio_source = [&] {
+        REQUIRE(occurrences.resolve(radio));
+        return *core::stage_audio_source(occurrences.resolve(radio)->attachments);
+    };
+    CHECK(radio_source().playing);
+    CHECK((radio_source().loop_range ==
+           core::compiled::AudioLoopOverride{core::compiled::AudioLoopRange{100, 200}}));
+    CHECK(kernel->state().stage_audio_state().empty());
+    // A saved override beats both hooks, and clearing it shows their value.
+    REQUIRE(
+        kernel->state().set_stage_node_audio(project, radio, core::StageAudioPlayingWrite{false}));
+    project_stages();
+    CHECK_FALSE(radio_source().playing);
+    REQUIRE(kernel->state().set_stage_node_audio(project, radio, core::StageAudioPlayingWrite{}));
+    project_stages();
+    CHECK(radio_source().playing);
     const core::StageNodeKey avatar_key{key.mount, {{}, {id<core::StageNodeId>("avatar")}}};
     REQUIRE(occurrences.resolve(avatar_key));
     const auto& avatar =

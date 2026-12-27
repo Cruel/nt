@@ -667,7 +667,8 @@ RuntimeAudioAdapter::loop_intents(const std::vector<core::PresentationDesiredAud
                                                  .attenuation = source->attenuation,
                                                  .cone = source->cone}},
                              .fade_out = declick,
-                             .replacement_key = std::nullopt},
+                             .replacement_key = std::nullopt,
+                             .loop_range = source->loop_range},
                  .attached = node.occurrence,
                  .levels = {level("audioSource.gain", source->gain),
                             level("audioSource.pitch", source->pitch)}});

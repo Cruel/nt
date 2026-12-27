@@ -140,6 +140,7 @@ protected:
     StageDesiredState m_stage_desired;
     StageLightState m_stage_lights;
     StageParameterState m_stage_parameters;
+    StageAudioState m_stage_audio;
     // Disposable: groups a running finite operation may blur. Never saved.
     std::set<StageNodeKey> m_stage_blur_reservations;
     std::set<StageId> m_continuous_stages;
@@ -405,6 +406,13 @@ public:
     [[nodiscard]] Result<void, Diagnostics>
     set_stage_node_parameters(const CompiledProject& project, StageNodeKey key,
                               const StageParameterOverride& patch);
+    [[nodiscard]] const StageAudioState& stage_audio_state() const noexcept
+    {
+        return m_stage_audio;
+    }
+    [[nodiscard]] Result<void, Diagnostics> set_stage_node_audio(const CompiledProject& project,
+                                                                 StageNodeKey key,
+                                                                 const StageAudioWrite& write);
     [[nodiscard]] const std::set<StageNodeKey>& stage_blur_reservations() const noexcept
     {
         return m_stage_blur_reservations;

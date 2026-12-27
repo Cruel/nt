@@ -347,6 +347,16 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
                                             {{"audioSource.gain", 0.}, {"audioSource.pitch", 4.}}));
     CHECK_FALSE(state.set_stage_node_parameters(project, key, {{"audioSource.pitch", .2}}));
     CHECK_FALSE(state.set_stage_node_parameters(project, plain, {{"audioSource.gain", 1.}}));
+    using Loop = compiled::AudioLoopOverride;
+    REQUIRE(state.set_stage_node_audio(project, key, StageAudioPlayingWrite{false}));
+    REQUIRE(state.set_stage_node_audio(project, key, StageAudioLoopRangeWrite{Loop{}}));
+    CHECK_FALSE(state.set_stage_node_audio(
+        project, key, StageAudioLoopRangeWrite{Loop{compiled::AudioLoopRange{5, 5}}}));
+    // A Node without an Audio Source refuses even a clear.
+    CHECK_FALSE(state.set_stage_node_audio(project, plain, StageAudioPlayingWrite{}));
+    CHECK_FALSE(state.set_stage_node_audio(project, plain, StageAudioLoopRangeWrite{}));
+    const auto expected_audio = state.stage_audio_state();
+    REQUIRE(expected_audio.size() == 1);
     const std::string tint = "compositing.emission.tint",
                       strength = "compositing.emission.strength";
     REQUIRE(state.set_stage_node_parameters(project, key,
@@ -389,6 +399,9 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
     CHECK_FALSE(records[0].contains("light"));
     CHECK(records[0]["audioSource"] == json_access::parse(R"({"gain":0,"pitch":4})").value());
     CHECK_FALSE(records[1].contains("audioSource"));
+    CHECK(records[0]["audioPlayback"] ==
+          json_access::parse(R"({"playing":false,"loopRange":"inherit"})").value());
+    CHECK_FALSE(records[1].contains("audioPlayback"));
     CHECK(records[0]["transform"].is_null());
     // Through text, as a cold load reads it.
     auto decoded = decode_save_state(
@@ -399,6 +412,30 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
     REQUIRE(restored.value().stage_parameter_state().size() == 2);
     CHECK(restored.value().stage_parameter_state().begin()->second == expected);
     CHECK(restored.value().stage_parameter_state().rbegin()->second == expected_jaw);
+    CHECK(restored.value().stage_audio_state().begin()->second == expected_audio.begin()->second);
+
+    // Clearing one field keeps the other, on a row that only audio playback keeps alive.
+    auto discrete = make_state(project);
+    const StageNodeKey discrete_key{{discrete.session_presentation_owner(), mount.slot},
+                                    key.address};
+    const Loop range = compiled::AudioLoopRange{100, 200};
+    REQUIRE(discrete.set_stage_node_audio(project, discrete_key, StageAudioPlayingWrite{true}));
+    REQUIRE(discrete.set_stage_node_audio(project, discrete_key, StageAudioLoopRangeWrite{range}));
+    const auto saved_nodes = [&] {
+        auto save = make_save_state(project, discrete);
+        REQUIRE(save);
+        auto json = encode_save_state(project, save.value());
+        REQUIRE(json);
+        REQUIRE(decode_save_state(project, json.value(), "audio-save.json"));
+        return json.value()["presentation"]["stageNodes"];
+    };
+    REQUIRE(discrete.set_stage_node_audio(project, discrete_key, StageAudioPlayingWrite{}));
+    REQUIRE(saved_nodes().size() == 1);
+    CHECK(saved_nodes()[0]["audioPlayback"] ==
+          json_access::parse(R"({"loopRange":{"startMs":100,"endMs":200}})").value());
+    REQUIRE(discrete.set_stage_node_audio(project, discrete_key, StageAudioLoopRangeWrite{}));
+    CHECK(discrete.stage_audio_state().empty());
+    CHECK(saved_nodes().empty());
 
     const auto rejected = [&](const char* member, const char* patch) {
         auto changed = encoded.value();
@@ -409,6 +446,18 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
     CHECK(rejected("audioSource", R"({"gain":1.5})"));
     CHECK(rejected("audioSource", R"({"playing":1})"));
     CHECK_FALSE(rejected("audioSource", R"({"pitch":0.25})"));
+    for (const auto* malformed :
+         {"{}", "null", R"({"playing":null})", R"({"playing":1})", R"({"loopRange":null})",
+          R"({"loopRange":"none"})", R"({"loopRange":{"startMs":2,"endMs":1}})",
+          R"({"playing":true,"asset":"hum"})", R"({"playing":true,"gain":1})"})
+        CHECK(rejected("audioPlayback", malformed));
+    CHECK_FALSE(rejected("audioPlayback", R"({"loopRange":"full"})"));
+    {
+        auto changed = encoded.value();
+        changed["presentation"]["stageNodes"][1]["audioPlayback"] =
+            json_access::parse(R"({"playing":true})").value();
+        CHECK_FALSE(decode_save_state(project, changed, "stale-audio.json"));
+    }
     CHECK(rejected("compositing", "{}"));
     CHECK(rejected("compositing", "null"));
     CHECK(rejected("compositing", R"({"blurRadius":65})"));

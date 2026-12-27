@@ -1100,6 +1100,10 @@ resolve_focused_room(const core::editor::TypedEditorRoomPreviewDocument& documen
                         for (const auto& attachment : node.attachments)
                             if (const auto* light = std::get_if<core::Light>(&attachment))
                                 fields.light = *light;
+                            else if (const auto* source =
+                                         std::get_if<core::AudioSource>(&attachment))
+                                fields.audio_source =
+                                    std::make_shared<const core::AudioSource>(*source);
                             else if (const auto* model = std::get_if<core::Model>(&attachment);
                                      model && !model->character)
                                 fields.model = std::make_shared<const core::Model>(*model);

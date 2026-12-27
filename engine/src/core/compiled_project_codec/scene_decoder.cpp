@@ -2606,19 +2606,30 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
             ModelPlaybackInstruction{std::move(*id), std::move(condition), std::move(*cmd)}};
     }
     const bool stage_parameters = *kind == "set-stage-parameters";
-    if (*kind == "set-stage-light" || stage_parameters) {
-        SCENE_FIELDS("owner", "target", "patch");
+    const bool stage_audio_playing = *kind == "set-stage-audio-playing";
+    const bool stage_audio = stage_audio_playing || *kind == "set-stage-audio-loop-range";
+    if (*kind == "set-stage-light" || stage_parameters || stage_audio) {
+        if (stage_audio_playing) {
+            SCENE_FIELDS("owner", "target", "playing");
+        } else if (stage_audio) {
+            SCENE_FIELDS("owner", "target", "loopRange");
+        } else {
+            SCENE_FIELDS("owner", "target", "patch");
+        }
         const auto* owner_value = decoder.member(value, "owner", pointer);
         const auto* target = decoder.member(value, "target", pointer);
-        const auto* patch = decoder.member(value, "patch", pointer);
+        const char* const patch_name = stage_audio_playing ? "playing"
+                                       : stage_audio       ? "loopRange"
+                                                           : "patch";
+        const auto* patch = decoder.member(value, patch_name, pointer);
         auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
                                                                    pointer_child(pointer, "owner"))
                                  : std::nullopt;
         const auto target_path = pointer_child(pointer, "target");
-        const auto patch_path = pointer_child(pointer, "patch");
+        const auto patch_path = pointer_child(pointer, patch_name);
         if (!owner || !target || !patch ||
             !decoder.object(*target, target_path, {"slotId", "address"}) ||
-            (!stage_parameters &&
+            (!stage_parameters && !stage_audio &&
              !decoder.object(*patch, patch_path,
                              {"enabled", "color", "groundColor", "intensity", "range",
                               "innerConeAngleDeg", "outerConeAngleDeg"})))
@@ -2651,6 +2662,23 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         if (!valid_stage_node_address(address)) {
             decoder.error(k_code_type, "Invalid Stage Node target address.", address_path);
             return std::nullopt;
+        }
+        if (stage_audio) {
+            StageAudioWrite write;
+            if (stage_audio_playing) {
+                StageAudioPlayingWrite playing;
+                if (!patch->is_null() && !(playing.value = decoder.boolean(*patch, patch_path)))
+                    return std::nullopt;
+                write = playing;
+            } else {
+                StageAudioLoopRangeWrite range;
+                if (!patch->is_null() && !(range.value = decode_audio_loop_override(
+                                               decoder, *patch, patch_path, k_code_type, false)))
+                    return std::nullopt;
+                write = range;
+            }
+            return SceneInstruction{SetStageAudioInstruction{
+                std::move(*id), std::move(condition), *owner, {*slot, std::move(address)}, write}};
         }
         if (stage_parameters) {
             if (!patch->is_object()) {

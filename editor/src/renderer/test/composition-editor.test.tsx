@@ -905,6 +905,23 @@ data:
     expect(targets('color', {})).toEqual([]);
   });
 
+  it('binds a Boolean input to the playing state of an Audio Source', () => {
+    const targets = (type: 'boolean' | 'number') =>
+      bindingTargets(
+        {
+          id: 'radio',
+          audioSource: {
+            asset: { $ref: { collection: 'assets', id: 'hum' } },
+            playback: 'loop',
+          },
+        },
+        { type } as Parameters<typeof bindingTargets>[1],
+        createAuthoringProject(),
+      ).filter((path) => path.startsWith('audioSource.'));
+    expect(targets('boolean')).toEqual(['audioSource.playing']);
+    expect(targets('number')).toEqual(['audioSource.gain', 'audioSource.pitch']);
+  });
+
   it('changes preview space and typed test inputs without editing authoring state', async () => {
     const project = createAuthoringProject();
     project.compositions.panel = {

@@ -1,3 +1,4 @@
+#include "../audio_loop_codec.hpp"
 #include "internal.hpp"
 
 #include "noveltea/core/spatial_stage.hpp"
@@ -175,8 +176,8 @@ std::optional<AudioSource> decode_audio_source(Decoder& decoder, const Json& val
                                                const std::string& path)
 {
     if (!decoder.object(value, path,
-                        {"asset", "playback", "purpose", "playing", "gain", "pitch", "pausePolicy",
-                         "mode", "attenuation", "cone"}))
+                        {"asset", "playback", "purpose", "playing", "gain", "pitch", "loopRange",
+                         "pausePolicy", "mode", "attenuation", "cone"}))
         return std::nullopt;
     auto asset = reference_field<AssetId>(decoder, value, path, "asset", "asset", true);
     const auto* playback = decoder.member(value, "playback", path);
@@ -205,6 +206,13 @@ std::optional<AudioSource> decode_audio_source(Decoder& decoder, const Json& val
     source.playing = boolean_field(decoder, value, path, "playing", true);
     source.gain = number_field(decoder, value, path, "gain", 1);
     source.pitch = number_field(decoder, value, path, "pitch", 1);
+    if (const auto* item = field(value, "loopRange")) {
+        const auto range = decode_audio_loop_override(
+            decoder, *item, pointer_child(path, "loopRange"), k_code_variant, false);
+        if (!range)
+            return std::nullopt;
+        source.loop_range = *range;
+    }
     std::optional<AcousticMode> mode;
     if (!decode_acoustic_settings(decoder, value, path, mode, source.attenuation, source.cone))
         return std::nullopt;
