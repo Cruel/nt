@@ -122,6 +122,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
         const core::editor::TypedFocusedRoomPreviewEnvironment& environment) const;
     void draw_focused_camera_preview();
     void draw_focused_output_inspection(StageDrawPlan& plan, const RealizedStageFrame* frame);
+    bool m_focused_stage_resize_pending = false;
+    bool m_focused_stage_resize_edit = false;
     std::optional<Rect> m_camera_preview;
     std::optional<Size> m_camera_preview_raster_extent;
     struct CameraPreviewSurface {

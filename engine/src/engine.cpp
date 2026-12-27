@@ -3417,12 +3417,35 @@ bool Engine::Impl::sync_focused_workspace_presentation(bool edit)
         expand_to_workspace(next, m_presentation_settings);
     const auto previous = m_presentation;
     const bool metrics_changed = previous != next;
+    const Size viewport{static_cast<float>(next.reference.size.width),
+                        static_cast<float>(next.reference.size.height)};
+    const auto* current_frame = m_focused_stage.frame();
+    const bool stage_needs_resize =
+        current_frame && (metrics_changed || current_frame->viewport != viewport ||
+                          current_frame->workspace_viewport != edit);
+    if (stage_needs_resize && !current_frame->layout_surfaces.empty()) {
+        // Defer workspace re-realization to the next GPU frame when a LayoutSurface slot was
+        // already submitted this frame (e.g. during candidate admission or mid-frame resize).
+        const bool layout_surface_busy =
+            std::ranges::any_of(current_frame->layout_surfaces, [&](const auto& entry) {
+                const auto document =
+                    m_layout_realizer.focused_surface_document(entry.first, false);
+                if (!document)
+                    return false;
+                const auto slot = m_runtime_ui.layout_surface_slot(*document);
+                return slot && m_renderer.layout_surface_slot_queued(*slot);
+            });
+        if (layout_surface_busy) {
+            m_focused_stage_resize_pending = true;
+            m_focused_stage_resize_edit = edit;
+            return true;
+        }
+    }
+    m_focused_stage_resize_pending = false;
     if (metrics_changed) {
         m_presentation = next;
         m_renderer.resize(m_presentation);
     }
-    const Size viewport{static_cast<float>(next.reference.size.width),
-                        static_cast<float>(next.reference.size.height)};
     auto resized = m_focused_stage.resize(
         viewport, metrics_changed,
         [this](const RealizedStageFrame& frame) {
@@ -5258,6 +5281,10 @@ void Engine::Impl::render()
         m_game_host.runtime_user_settings().preferences(), playback);
     if (m_stage_resize_pending && !focused_stage_edit_active())
         resize_stage_presentation();
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (m_focused_stage_resize_pending)
+        (void)sync_focused_workspace_presentation(m_focused_stage_resize_edit);
+#endif
     // UI updates can enqueue presentation work before this frame chooses its render passes.
     (void)m_game_host.flush_runtime_presentation();
 
