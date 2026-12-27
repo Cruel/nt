@@ -7284,6 +7284,279 @@ TEST_CASE("World HDR Stage outputs keep lit highlights until one Stage curve",
     fixture.assets.clear_supplemental_leases_on_owner();
 }
 
+TEST_CASE("World Visual and Mesh artwork decodes once for HDR and leaves SDR siblings alone",
+          "[gpu][spatial][compositing][hdr]")
+{
+    using namespace noveltea;
+    using namespace noveltea::core;
+    using namespace noveltea::bgfx_backend;
+    using Mode = StageBlendMode;
+    DebugCompositionFixture fixture;
+    initialize_blend_fixture(fixture);
+    REQUIRE(fixture.renderer.hdr_capability().supported);
+    ShaderMaterialProject materials;
+    bind_blend_pbr(fixture, materials); // Alpha 0.5, blended.
+    materials.materials.front().shader_output = MaterialShaderOutput::SdrAndLinearHdr;
+
+    struct Resources {
+        bgfx::TextureHandle texture;
+        bgfx::VertexBufferHandle vertices;
+        bgfx::IndexBufferHandle indices;
+        ~Resources()
+        {
+            bgfx::destroy(texture);
+            bgfx::destroy(vertices);
+            bgfx::destroy(indices);
+        }
+    };
+    constexpr std::array<std::uint8_t, 4> texel{204, 102, 51, 255};
+    std::array<PreparedModelVertex, 4> vertices{};
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+        vertices[i].position = {i == 1 || i == 2 ? 1.f : 0.f, i >= 2 ? 1.f : 0.f, 0};
+        vertices[i].normal = {0, 0, 1};
+    }
+    constexpr std::array<std::uint16_t, 6> indices{0, 1, 2, 0, 2, 3};
+    const Resources gpu{bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                              bgfx::copy(texel.data(), sizeof(texel))),
+                        bgfx::createVertexBuffer(bgfx::copy(vertices.data(), sizeof(vertices)),
+                                                 engine_3d_vertex_layout()),
+                        bgfx::createIndexBuffer(bgfx::copy(indices.data(), sizeof(indices)))};
+    const Texture image{gpu.texture.idx};
+
+    const Rect viewport{0, 0, blend_size, blend_size};
+    constexpr float half = blend_size / 2.f;
+    const auto camera =
+        camera_matrices(CameraProjection{Orthographic3D{4, 0.1f, 100}}, identity_matrix, viewport);
+    REQUIRE(camera);
+    const auto feed = fixture.renderer.allocate_stage_surface(viewport);
+    const auto hdr_surface = fixture.renderer.allocate_stage_surface(viewport, true);
+    const auto sdr_surface = fixture.renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(feed);
+    REQUIRE(hdr_surface);
+    REQUIRE(sdr_surface);
+    // The live feed, by quadrant: the image's color, half-transparent white, nothing, faint red.
+    QuadBatch feed_batch;
+    feed_batch.draw({.rect = {0, 0, half, half}, .color = {.8f, .4f, .2f, 1}});
+    feed_batch.draw({.rect = {half, 0, half, half}, .color = {1, 1, 1, .5f}});
+    feed_batch.draw({.rect = {half, half, half, half}, .color = {1, 0, 0, .25f}});
+    constexpr Rect top_left{0, 0, .5f, .5f}, top_right{.5f, 0, .5f, .5f},
+        bottom_left{0, .5f, .5f, .5f};
+    constexpr noveltea::Color tint{1, .8f, .5f, .6f};
+
+    enum class Source {
+        Visual,
+        Primitive,
+        Surface
+    };
+    const auto place = [](WorldMeshCommand command, std::size_t column, std::size_t row, float z) {
+        command.world[12] = -2.f + static_cast<float>(column);
+        command.world[13] = 1.f - static_cast<float>(row);
+        command.world[14] = z;
+        return command;
+    };
+    const auto artwork = [&](Source source) {
+        WorldMeshCommand command{
+            .shape = Rect{0, 0, 1, 1}, .color = tint, .texture = image, .transparent = true};
+        command.primitive_mesh = source == Source::Primitive;
+        if (source == Source::Surface) {
+            command.texture = {};
+            command.surface_source = feed.value()->surface;
+            command.uv = top_left;
+        }
+        return command;
+    };
+    const auto solid = [](noveltea::Color color) {
+        return WorldMeshCommand{.shape = Rect{0, 0, 1, 1}, .color = color};
+    };
+
+    bool hdr = false;
+    ToneMapping curve = ToneMapping::None;
+    const auto render = [&](WorldMeshBatch batch) {
+        batch.tone_mapping = curve;
+        StageSurfaceEffect effect;
+        effect.requested_pipeline = ColorPipeline::Hdr;
+        effect.tone_mapping = curve;
+        effect.scratch_format = RenderSurfaceFormat::Rgba16f;
+        const std::vector<StageSurfacePass> passes{{feed.value(), viewport, feed_batch},
+                                                   {hdr_surface.value(), viewport, batch, effect},
+                                                   {sdr_surface.value(), viewport, batch}};
+        REQUIRE(fixture.renderer.validate_stage_surface_passes(passes));
+        begin_blend_frame(fixture);
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+        QuadBatch composite;
+        composite.draw({.rect = viewport,
+                        .surface_source = (hdr ? hdr_surface : sdr_surface).value()->surface});
+        fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        read_blend_pixels(fixture);
+    };
+    // The oracle blends straight colors in the output's own domain.
+    const auto light = [&](Rgba color) {
+        for (std::size_t i = 0; hdr && i < 3; ++i)
+            color[i] = decode_srgb(color[i]);
+        return color;
+    };
+    const auto encode = [](double c) {
+        c = std::clamp(c, 0.0, 1.0);
+        return c < 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1 / 2.4) - 0.055;
+    };
+    const auto grade = [&](Rgba color) {
+        color = {4 * color[0] + .25, 3 * color[1], 0, color[3] * .5};
+        for (std::size_t i = 0; !hdr && i < 3; ++i)
+            color[i] = std::min(color[i], 1.0);
+        return color;
+    };
+    const auto over = [](const Rgba& straight, const Rgba& backdrop) {
+        Rgba result;
+        for (std::size_t i = 0; i < 4; ++i)
+            result[i] =
+                (i < 3 ? straight[i] * straight[3] : straight[3]) + backdrop[i] * (1 - straight[3]);
+        return result;
+    };
+    const auto check = [&](std::size_t column, std::size_t row, Rgba premultiplied) {
+        CAPTURE(hdr, static_cast<int>(curve), column, row);
+        for (std::size_t i = 0; hdr && i < 3; ++i) {
+            double c = premultiplied[3] > 0 ? premultiplied[i] / premultiplied[3] : 0;
+            if (curve == ToneMapping::Reinhard)
+                c /= 1 + c;
+            premultiplied[i] = premultiplied[3] * encode(c);
+        }
+        check_pixel(fixture, static_cast<int>(column) * 32 + 16, static_cast<int>(row) * 32 + 16,
+                    premultiplied);
+    };
+
+    for (const bool linear : {true, false})
+        for (const auto mapping : {ToneMapping::None, ToneMapping::Reinhard}) {
+            hdr = linear;
+            curve = mapping;
+            const auto shade = light({.8, .4, .2, 1}), wash = light({1, .8, .5, 1});
+            const Rgba color{shade[0] * wash[0], shade[1] * wash[1], shade[2] * wash[2], 1};
+            const Rgba empty{};
+
+            // Columns: Visual, primitive Mesh, live feed, opaque feed backed by black.
+            // Rows: plain, graded, masked by stored red, graded and masked by alpha.
+            for (const bool deformed : {false, true}) {
+                CAPTURE(deformed);
+                WorldMeshBatch batch{*camera, {}};
+                for (std::size_t row = 0; row < 4; ++row)
+                    for (std::size_t column = 0; column < 4; ++column) {
+                        auto command =
+                            artwork(static_cast<Source>(std::min<std::size_t>(column, 2)));
+                        if (column == 3) {
+                            command.uv = top_right;
+                            command.color.a = 1;
+                            command.transparent = false;
+                        }
+                        if (row % 2)
+                            command.color_matrix = hdr_gain;
+                        if (row >= 2)
+                            command.visual_mask = VisualMaskDraw{
+                                .surface = feed.value()->surface,
+                                .u = {0, 0, .25f},
+                                .v = {0, 0, .25f},
+                                .channel = row == 2 ? stage_node_registry::VisualMaskChannel::r
+                                                    : stage_node_registry::VisualMaskChannel::a};
+                        if (deformed) {
+                            command.grid = GridSize{4, 4};
+                            command.deformation = DeformationDraw{};
+                        }
+                        batch.commands.push_back(place(std::move(command), column, row, -3));
+                    }
+                render(batch);
+                for (std::size_t row = 0; row < 4; ++row) {
+                    const double mask = row == 2 ? .8 : 1;
+                    auto shown = row % 2 ? grade(color) : color;
+                    shown[3] *= tint.a * mask;
+                    for (std::size_t column = 0; column < 3; ++column)
+                        check(column, row, over(shown, empty));
+                    // An opaque draw keeps the feed's coverage whatever the alpha row says.
+                    auto backed = row % 2 ? grade(wash) : wash;
+                    backed[3] = .5 * mask;
+                    check(3, row, over(backed, {0, 0, 0, mask}));
+                }
+            }
+
+            const noveltea::Color orange{1, .5f, .1f, 1}, gray{.5f, .5f, .5f, 1};
+            WorldMeshBatch batch{*camera, {}};
+            const auto add = [&](std::size_t column, std::size_t row, noveltea::Color backdrop,
+                                 WorldMeshCommand command) {
+                batch.commands.push_back(place(solid(backdrop), column, row, -5));
+                batch.commands.push_back(place(std::move(command), column, row, -3));
+            };
+            auto white = artwork(Source::Surface);
+            white.color = {1, 1, 1, 1};
+            white.uv = top_right;
+            add(0, 0, {0, 0, 0, 1}, white);
+            add(1, 0, orange, white);
+            white.uv = bottom_left;
+            add(2, 0, orange, white);
+            WorldMeshCommand model{.shape = InputBox{{0, 0, 0}, {1, 1, 0}},
+                                   .color = {.25f, 2, .05f, 1}};
+            model.model = ModelDrawBuffers{gpu.vertices.idx,
+                                           gpu.indices.idx,
+                                           ModelAlphaMode::Opaque,
+                                           .5f,
+                                           true,
+                                           {0, 0, 1, 1},
+                                           0};
+            add(3, 0, orange, model);
+            for (std::size_t column = 0; column < 3; ++column) {
+                auto command = artwork(static_cast<Source>(column));
+                command.color_matrix = hdr_gain;
+                command.blend_mode = Mode::screen;
+                add(column, 1, gray, command);
+            }
+            auto emissive = solid({1, 1, 1, 1});
+            emissive.primitive_mesh = emissive.transparent = true;
+            emissive.blend_mode = Mode::screen;
+            auto& binding = emissive.material_binding.emplace();
+            binding.material = noveltea::MaterialId("blend-pbr");
+            binding.material_uniform_overrides.push_back(
+                {"u_emissiveFactor", std::array<float, 4>{4, 4, 4, 1}});
+            add(3, 1, gray, emissive);
+            // An opaque draw ignores its mode, so nothing bounds it.
+            auto opaque = solid({.8f, .4f, .2f, 1});
+            opaque.color_matrix = hdr_gain;
+            opaque.blend_mode = Mode::screen;
+            add(0, 2, gray, opaque);
+            // A zero UV rectangle holds the highlight's sweep at one half.
+            auto highlight = artwork(Source::Visual);
+            highlight.color = {1, 1, 1, 1};
+            highlight.uv = {};
+            auto& overlay = highlight.hotspot_overlay.emplace();
+            overlay.material = noveltea::MaterialId(std::string(builtin_hotspot_alpha_material_id));
+            overlay.texture = image;
+            overlay.hotspot_image_dimensions = {1, 1};
+            overlay.hotspot_hovered = true;
+            add(1, 2, {0, 0, 0, 1}, highlight);
+            render(batch);
+
+            const auto backdrop = light({1, .5, .1, 1});
+            check(0, 0, over({1, 1, 1, .5}, {0, 0, 0, 1}));
+            check(1, 0, over({1, 1, 1, .5}, backdrop));
+            check(2, 0, backdrop);
+            check(3, 0, hdr ? Rgba{.25, 2, .05, 1} : Rgba{encode(.25), 1, encode(.05), 1});
+            const auto dim = light({.5, .5, .5, 1});
+            const auto screen = [&](const Rgba& source) {
+                auto result = dim;
+                for (std::size_t i = 0; i < 3; ++i)
+                    result[i] += std::min(source[i], 1.0) * source[3] * (1 - dim[i]);
+                return result;
+            };
+            auto graded = grade(color);
+            graded[3] *= tint.a;
+            for (std::size_t column = 0; column < 3; ++column)
+                check(column, 1, screen(graded));
+            if (hdr) // An SDR lit draw maps its own light.
+                check(3, 1, screen({4, 4, 4, .5}));
+            auto plain = grade(shade);
+            plain[3] = 1;
+            check(0, 2, plain);
+            check(1, 2, over(light({.15, .643, .934, .32}), {0, 0, 0, 1}));
+        }
+    fixture.renderer.set_shader_material_project(nullptr);
+    fixture.assets.clear_supplemental_leases_on_owner();
+}
+
 TEST_CASE("HDR Stage outputs bloom visible highlights and keep transparent halo coverage",
           "[gpu][spatial][hdr][bloom]")
 {

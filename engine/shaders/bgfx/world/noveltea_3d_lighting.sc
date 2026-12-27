@@ -164,8 +164,9 @@ vec3 noveltea_3d_display_rgb(vec3 rgb)
 vec4 noveltea_3d_graded(vec3 rgb, float alpha)
 {
     if (u_colorGrade[5].x > 0.5)
-        return noveltea_color_grade(vec4(rgb, alpha)) * u_colorGrade[5].z;
-    return vec4(rgb * alpha, alpha);
+        return noveltea_limit_blend_source(noveltea_color_grade(vec4(rgb, alpha)),
+                                           u_outputPipeline) * u_colorGrade[5].z;
+    return noveltea_limit_blend_source(vec4(rgb * alpha, alpha), u_outputPipeline);
 }
 
 vec4 noveltea_3d_output(vec3 rgb, float alpha)

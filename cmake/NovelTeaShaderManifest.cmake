@@ -35,6 +35,8 @@ set(NOVELTEA_SHADER_PROGRAMS
     deformed_engine_3d_mtoon_outline world/vs_deformed_engine_3d_mtoon_outline.sc world/fs_engine_3d_mtoon_outline.sc
     hotspot_alpha vs_quad.sc fs_hotspot_alpha.sc
     hotspot_custom vs_quad.sc fs_hotspot_custom.sc
+    hotspot_alpha_linear vs_quad.sc fs_hotspot_alpha_linear.sc
+    hotspot_custom_linear vs_quad.sc fs_hotspot_custom_linear.sc
     postprocess_tint vs_postprocess_tint.sc fs_postprocess_tint.sc
     transition_dissolve vs_postprocess_tint.sc fs_transition_dissolve.sc
     transition_rule_mask vs_postprocess_tint.sc fs_transition_rule_mask.sc

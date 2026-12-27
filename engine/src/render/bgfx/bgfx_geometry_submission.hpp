@@ -214,6 +214,9 @@ private:
     // The same with the fragment of a system program.
     [[nodiscard]] std::uint16_t deformed_system_program(std::string_view vertex,
                                                         std::string_view fragment) const;
+    // The linear-light variant of a preset highlight. An authored fragment stays as it is.
+    [[nodiscard]] std::uint16_t linear_hotspot_program(const QuadCommand& highlight,
+                                                       std::uint16_t program) const;
     // The same fragment stage behind the engine's displacing vertex stage.
     [[nodiscard]] std::uint16_t deformed_program(const DeformationDraw&,
                                                  ShaderProgramResolution resolution) const;

@@ -207,6 +207,14 @@ always use `normal`.
   white blend in linear light and the Stage curve runs once. Depth testing and transparent sorting are
   unchanged. The mode is set per draw, so an SDR sibling output shares the same Material program.
   HDR scratch stays single-sampled when World MSAA is on; the SDR fallback keeps MSAA.
+- Unlit World draws decode in the fragment for an HDR output. World Visuals, primitive Meshes without a
+  Material and live surfaces hold display-referred sRGB; imported Models and Engine3D Materials sample
+  textures that the hardware already decoded. A surface recovers straight RGB, bounded to 1, before it
+  decodes. Color Matrix, tint and blending then work in linear light, and Visual Masks always read the
+  stored channels. `Engine3DMaterialInputs::blend_mode` and `set_output_pipeline()` pass the Blend Mode
+  only for a draw that blends, so Screen and Multiply bound their source and opaque draws keep values
+  above one. A preset highlight uses its `_linear` fragment; an authored hotspot fragment writes display
+  color and is not converted.
 - `bloom` adds seven views between the HDR scene and its resolve: a fused extraction and reduction,
   three reductions, and three upsamples that add into the next larger level. The four RGBA16F levels
   start at half size, round up and occupy private intermediates 2–5; 0–1 stay with the SDR chain.

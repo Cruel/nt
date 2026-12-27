@@ -641,6 +641,8 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
         std::uint16_t program = UINT16_MAX;
         if (!bind_material_quad(*command.hotspot_overlay, view, program, nullptr))
             return false;
+        if (output == MaterialOutputPipeline::LinearHdr)
+            program = linear_hotspot_program(*command.hotspot_overlay, program);
         return submit_indexed_world_mesh(*m_render_host, view, command, program,
                                          m_world_surface_program, m_white_texture, m_sampler,
                                          output);
@@ -661,6 +663,8 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
         {
             auto world = pack_world_material_inputs(batch, command);
             world.mtoon_outline = outline;
+            if (outline || pipeline.alpha_mode == core::ModelAlphaMode::Blend)
+                world.blend_mode = command.blend_mode;
             world.neutral_normal = bgfx::TextureHandle{m_neutral_normal_texture};
             const auto& binding = *command.material_binding;
             PreparedMaterialBindings prepared;
@@ -723,6 +727,12 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
         }
         return true;
     }
+    // An opaque draw ignores its Blend Mode, so its source keeps values above one.
+    const auto set_output = [&](const WorldMeshCommand& draw) {
+        set_output_pipeline(output, false,
+                            draw.transparent ? draw.blend_mode
+                                             : stage_node_registry::default_blend_mode);
+    };
     if (command.primitive_mesh && !command.surface_source) {
         const bgfx::TextureHandle texture{command.texture.valid() ? command.texture.handle
                                                                   : m_white_texture};
@@ -732,7 +742,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
         if (command.deformation ? !set_world_deformation(command, false)
                                 : !m_render_host->bind_model_skin(nullptr, {m_white_texture}))
             return false;
-        set_output_pipeline(output);
+        set_output(command);
         const auto program = command.deformation
                                  ? deformed_system_program("deformed_engine_3d", "engine_3d_unlit")
                                  : m_engine_3d_unlit_program;
@@ -741,7 +751,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                                          output, std::nullopt, true);
     }
     const auto submit = [&](const WorldMeshCommand& draw) {
-        set_output_pipeline(output);
+        set_output(draw);
         if (draw.deformation && !set_world_deformation(draw, draw.surface_source.has_value()))
             return false;
         if (!draw.color_matrix && !draw.visual_mask)
@@ -941,6 +951,27 @@ std::uint16_t GeometrySubmission::deformed_system_program(std::string_view verte
         vertex, "system:/shaders/bgfx/" +
                     std::string(m_render_host->shader_program_cache->active_variant()) + "/" +
                     std::string(fragment) + ".fs.bin");
+}
+
+std::uint16_t GeometrySubmission::linear_hotspot_program(const QuadCommand& highlight,
+                                                         std::uint16_t program) const
+{
+    if (program == m_hotspot_alpha_program)
+        return deformed_system_program("hotspot_alpha", "hotspot_alpha_linear");
+    if (program == m_hotspot_custom_program)
+        return deformed_system_program("hotspot_custom", "hotspot_custom_linear");
+    if (!m_shader_materials || !m_render_host->shader_program_cache)
+        return program;
+    const auto resolved =
+        resolve_material_shader_program(*m_shader_materials, highlight.material,
+                                        m_render_host->shader_program_cache->active_variant());
+    if (!resolved.program || !resolved.program->fragment.path.starts_with("system:/shaders/bgfx/"))
+        return program;
+    if (resolved.program->fragment.path.ends_with("/hotspot_alpha.fs.bin"))
+        return deformed_system_program("hotspot_alpha", "hotspot_alpha_linear");
+    if (resolved.program->fragment.path.ends_with("/hotspot_custom.fs.bin"))
+        return deformed_system_program("hotspot_custom", "hotspot_custom_linear");
+    return program;
 }
 
 std::uint16_t GeometrySubmission::deformed_program(const DeformationDraw& draw,

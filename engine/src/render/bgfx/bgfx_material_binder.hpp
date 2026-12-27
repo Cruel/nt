@@ -180,6 +180,7 @@ struct Engine3DMaterialInputs {
     core::Mat4 mtoon_view = core::identity_matrix;
     float mtoon_elapsed_seconds = 0;
     bool mtoon_outline = false;
+    stage_node_registry::BlendMode blend_mode = stage_node_registry::default_blend_mode;
 };
 
 struct WorldMaterialPipeline {

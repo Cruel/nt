@@ -78,6 +78,8 @@ function(noveltea_collect_shader_inputs source_dir out_var)
         "${source_dir}/noveltea_bloom.sc"
         "${source_dir}/noveltea_color_grade.sc"
         "${source_dir}/noveltea_deformation.sc"
+        "${source_dir}/noveltea_hotspot_alpha.sc"
+        "${source_dir}/noveltea_hotspot_custom.sc"
         "${source_dir}/noveltea_masked_quad.sc"
         "${source_dir}/noveltea_visual_mask.sc"
         "${source_dir}/active_text_style.sc"

@@ -50,10 +50,11 @@ highp vec3 noveltea_stage_tone_map(highp vec3 linear_rgb, float mode)
 }
 
 // Linear light from straight s_texColor RGB, decoding only display-referred sources. HDR only.
+// A source whose RGB exceeds its alpha recovers huge straight values, so bound them before decoding.
 vec3 noveltea_draw_texture_to_linear(vec3 straight_rgb, vec4 output_pipeline)
 {
     return output_pipeline.y > 0.5 ? max(straight_rgb, vec3_splat(0.0))
-                                   : noveltea_srgb_to_linear(straight_rgb);
+                                   : noveltea_srgb_to_linear(min(straight_rgb, vec3_splat(1.0)));
 }
 
 // Bounding premultiplied RGB by alpha is the same as clamping straight RGB to 1.

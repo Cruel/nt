@@ -1005,6 +1005,7 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
     const auto output_pipeline_uniform = pack_output_pipeline(
         inputs.output_pipeline, inputs.quad_command && inputs.quad_command->linear_texture,
         inputs.quad_command ? inputs.quad_command->blend_mode
+        : inputs.engine_3d  ? inputs.engine_3d->blend_mode
                             : stage_node_registry::default_blend_mode);
     if (transition) {
         const auto reject = [&](std::string message) {
