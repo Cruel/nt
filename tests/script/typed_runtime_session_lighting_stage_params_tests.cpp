@@ -144,7 +144,7 @@ TEST_CASE("Runtime Lua Stage parameter writes merge, survive Save Load and keep 
         document["stages"].push_back(noveltea::core::json_access::parse(R"({
           "id":"effects","space":"canvas-2d","nodes":[
             {"id":"group","flatten":true,"flattenBounds":{"x":0,"y":0,"width":10,"height":10},
-             "gridMesh":{"columns":4,"rows":4},"compositing":{"blurRadius":8},
+             "gridMesh":{"columns":4,"rows":4},"compositing":{"blurRadius":8,"emission":{"strength":3}},
              "deformation":{"kind":"sway","amplitude":5}},
             {"id":"plain"}
           ]
@@ -160,6 +160,8 @@ TEST_CASE("Runtime Lua Stage parameter writes merge, survive Save Load and keep 
         local set = noveltea.stages.set_parameters
         assert(set('effects', 'group', {['compositing.blurRadius']=20}))
         assert(set('effects', 'group', {['compositing.blurRadius']=0,
+                                        ['compositing.emission.strength']=0,
+                                        ['compositing.emission.tint']={r=0.125, g=0.25, b=0.875},
                                         ['deformation.sway.anchor']={x=0.5, y=1}}))
         for _, patch in ipairs({
             {['compositing.blurRadius']=65},
@@ -167,6 +169,13 @@ TEST_CASE("Runtime Lua Stage parameter writes merge, survive Save Load and keep 
             {['compositing.mask.cutoff']=0.5},
             {['compositing.blendMode']=1},
             {['deformation.sway.anchor']={x=1}},
+            {['compositing.emission.tint']={r=1, g=1}},
+            {['compositing.emission.tint']={r=1, g=1, b=1, a=1}},
+            {['compositing.emission.tint']={r=1, g=1, b=1.5}},
+            {['compositing.emission.tint']={x=1, y=1}},
+            {['compositing.emission.tint']=1},
+            {['compositing.emission.strength']={r=1, g=1, b=1}},
+            {['compositing.emission.strength']=65},
         }) do
             local ok, err = set('effects', 'group', patch)
             assert(not ok and err ~= nil)
@@ -176,7 +185,10 @@ TEST_CASE("Runtime Lua Stage parameter writes merge, survive Save Load and keep 
                                 "stage-parameter-write"));
     REQUIRE(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}).diagnostics.empty());
     const core::StageParameterOverride expected{
-        {"compositing.blurRadius", 0.}, {"deformation.sway.anchor", std::array<double, 2>{.5, 1}}};
+        {"compositing.blurRadius", 0.},
+        {"compositing.emission.strength", 0.},
+        {"compositing.emission.tint", core::StageRgb{.125, .25, .875}},
+        {"deformation.sway.anchor", std::array<double, 2>{.5, 1}}};
     const auto& written = fixture.session->presentation_state().stage_parameter_state();
     REQUIRE(written.size() == 1);
     CHECK(written.begin()->second == expected);
@@ -191,6 +203,138 @@ TEST_CASE("Runtime Lua Stage parameter writes merge, survive Save Load and keep 
     const auto& restored = fixture.session->presentation_state().stage_parameter_state();
     REQUIRE(restored.size() == 1);
     CHECK(restored.begin()->second == expected);
+}
+
+TEST_CASE("Emission tint and strength stay per occurrence through Save Load and Rollback",
+          "[compositing][composition]")
+{
+    using jsoncons::json;
+    Fixture fixture("scene-program.json", {}, [](json& document) {
+        document["compositions"] = core::json_access::parse(R"([
+          {"id":"sign","inputs":{"glow":{"type":"number","default":2},
+                                 "hue":{"type":"color","default":"#00ff00"}},
+           "nodes":[{"id":"face","flatten":true,
+                     "flattenBounds":{"x":0,"y":0,"width":10,"height":10},
+                     "bindings":{"compositing.emission.strength":"glow",
+                                 "compositing.emission.tint":"hue"},
+                     "compositing":{"emission":{}}}]}
+        ])")
+                                       .value();
+        document["stages"].push_back(core::json_access::parse(R"({
+          "id":"signs","space":"canvas-2d","nodes":[
+            {"id":"view","camera":{"projection":"canvas-2d"}},
+            {"id":"left","composition":{"kind":"composition","id":"sign"},"inputs":{"glow":0}},
+            {"id":"right","composition":{"kind":"composition","id":"sign"}}
+          ],
+          "outputs":[{"camera":{"compositionInstances":[],"terminal":["view"]},
+                      "target":{"kind":"viewport"}}]
+        })")
+                                         .value());
+        document["roomStageMounts"]["start"].push_back(core::json_access::parse(R"(
+          {"slotId":"signs","stage":{"kind":"stage","id":"signs"}}
+        )")
+                                                           .value());
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["stage"] = json::object(
+            {{"kind", "staged-room"}, {"room", json::object({{"kind", "room"}, {"id", "start"}})}});
+        const auto cue = [](const char* id, const char* instance, const char* patch) {
+            auto value = core::json_access::parse(R"({"kind":"set-stage-parameters",
+              "owner":"invocation","target":{"slotId":"signs",
+              "address":{"compositionInstances":[],"terminal":["face"]}}})")
+                             .value();
+            value["id"] = id;
+            value["target"]["address"]["compositionInstances"].push_back(json::array({instance}));
+            value["patch"] = core::json_access::parse(patch).value();
+            return value;
+        };
+        const auto line = [](const char* id) {
+            auto value = core::json_access::parse(R"({"kind":"show-text","autosaveSafePoint":true,
+              "speaker":null,"wait":"input",
+              "text":{"markup":"plain","source":{"kind":"inline","text":"line"}}})")
+                             .value();
+            value["id"] = id;
+            return value;
+        };
+        opening["program"]["events"] = scene_events(json::array(
+            {cue("light", "left",
+                 R"({"compositing.emission.strength":4,
+                     "compositing.emission.tint":[0.125,0.25,0.875]})"),
+             line("first"), cue("dim", "left", R"({"compositing.emission.strength":1})"),
+             cue("off", "right", R"({"compositing.emission.strength":0})"), line("second")}));
+        opening["terminal"] = json::object({{"kind", "complete-game"}});
+        document["flowPrediction"] = nullptr;
+    });
+    const auto check = [](const auto& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    // What the renderer draws for each sign.
+    const auto shown = [](const FakePresentationRuntime& presentation) {
+        REQUIRE_FALSE(presentation.reconciled_snapshots.empty());
+        const auto stages = presentation.reconciled_snapshots.back().stages;
+        REQUIRE(stages);
+        std::map<std::string, core::Emission> result;
+        for (std::size_t i = 0; i < stages->stages.size(); ++i) {
+            const auto& stage = stages->stages[i];
+            if (stage.key.slot.text() != "signs")
+                continue;
+            for (const auto& output : stages->outputs) {
+                if (output.stage != stage.key)
+                    continue;
+                auto frame =
+                    core::evaluate_canvas_output(stage, output, {0, 0, 100, 100}, stages->desired);
+                REQUIRE(frame);
+                for (const auto& node : stage.nodes)
+                    if (const auto group = frame.value().groups.find(node.occurrence);
+                        group != frame.value().groups.end() && group->second.emission)
+                        result.emplace(
+                            node.key.address.composition_instances.front().front().text(),
+                            *group->second.emission);
+            }
+        }
+        REQUIRE(result.size() == 2);
+        return result;
+    };
+    const auto settle = [&](std::uint64_t id) {
+        const auto& history = fixture.session->checkpoint_service().rollback_history();
+        for (unsigned tick = 0; tick < 16 && !history.find(id); ++tick)
+            check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+        REQUIRE(history.find(id));
+    };
+    using Signs = std::map<std::string, core::Emission>;
+    const Color blue{.125f, .25f, .875f, 1}, green{0, 1, 0, 1};
+    const Signs lit{{"left", {.tint = blue, .strength = 4}},
+                    {"right", {.tint = green, .strength = 2}}};
+    const Signs dimmed{{"left", {.tint = blue, .strength = 1}},
+                       {"right", {.tint = green, .strength = 0}}};
+    check(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
+    settle(1);
+    CHECK(shown(fixture.presentation) == lit);
+    check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    settle(2);
+    CHECK(shown(fixture.presentation) == dimmed);
+
+    const auto* target = fixture.session->rollback_target(core::RollbackInput{1});
+    REQUIRE(target);
+    ScriptRuntime rollback_runtime;
+    REQUIRE(rollback_runtime.initialize({&fixture.sources}));
+    REQUIRE(rollback_runtime.execute("function key_label() return 'Key' end", "emission-rollback"));
+    prepare_project_scripts(rollback_runtime, fixture.project);
+    RecordingScriptPort rollback_scripts{rollback_runtime};
+    FakePresentationRuntime rollback_presentation;
+    auto rewound = fixture.session->prepare_rollback_candidate(
+        target->id, rollback_scripts, rollback_presentation, fixture.saves);
+    REQUIRE(rewound);
+    check(rewound.value()->publish_initial_state());
+    CHECK(shown(rollback_presentation) == lit);
+
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    const auto before = fixture.session->presentation_state().stage_parameter_state();
+    check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
+    CHECK(fixture.session->presentation_state().stage_parameter_state() == before);
+    commit_load_candidate(fixture, slot);
+    CHECK(shown(fixture.presentation) == dimmed);
 }
 
 TEST_CASE("Finite Stage parameter Motion commits clamp on semantic skip and replay",

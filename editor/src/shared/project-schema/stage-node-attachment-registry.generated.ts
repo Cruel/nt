@@ -71,6 +71,7 @@ export const stageNodeParameterContract = {
     'logical-pixels',
     'mask-coordinates',
     'ratio',
+    'srgb',
   ],
   influences: ['r', 'g', 'b', 'a'],
   descriptors: [
@@ -190,6 +191,30 @@ export const stageNodeParameterContract = {
         'reactive-driver',
         'stage-controller',
       ],
+    },
+    {
+      attachment: 'compositing',
+      parameter: 'emission.tint',
+      type: 'rgb',
+      unit: 'srgb',
+      domain: {
+        minimum: 0,
+        maximum: 1,
+      },
+      default: [1, 1, 1],
+      writers: ['authored', 'composition-input', 'scene', 'lua'],
+    },
+    {
+      attachment: 'compositing',
+      parameter: 'emission.strength',
+      type: 'number',
+      unit: 'ratio',
+      domain: {
+        minimum: 0,
+        maximum: 64,
+      },
+      default: 1,
+      writers: ['authored', 'composition-input', 'scene', 'lua'],
     },
     {
       attachment: 'deformation',

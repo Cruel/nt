@@ -13,7 +13,9 @@
 
 namespace noveltea::core {
 
-using StageParameterValue = std::variant<double, std::array<double, 2>>;
+// Opaque sRGB components from 0 to 1.
+using StageRgb = std::array<double, 3>;
+using StageParameterValue = std::variant<double, std::array<double, 2>, StageRgb>;
 // Sparse Compositing and Deformation values, keyed by canonical parameter path such as
 // "compositing.mask.cutoff" or "deformation.sway.amplitude".
 using StageParameterOverride = std::map<std::string, StageParameterValue, std::less<>>;

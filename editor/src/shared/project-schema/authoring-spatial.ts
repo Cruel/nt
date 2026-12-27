@@ -197,7 +197,7 @@ export const stageParameterPatchSchema = nativeOperation(
         stageParameterPaths('scene').map((path) => {
           const found = resolveStageParameterPath(path, 'scene');
           if (typeof found === 'string') throw new Error(`Stage parameter ${path}: ${found}`);
-          return [path, (found.type === 'number' ? finite : z.tuple([finite, finite])).optional()];
+          return [path, { number: finite, vector2: vec2, rgb: vec3 }[found.type].optional()];
         }),
       ),
     )

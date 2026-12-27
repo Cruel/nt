@@ -16,6 +16,7 @@ const UNIT_STEP: Record<StageParameterUnit, number> = {
   'logical-pixels': 1,
   'mask-coordinates': 0.01,
   ratio: 0.01,
+  srgb: 0.01,
 };
 const UNIT_SUFFIX: Partial<Record<StageParameterUnit, string>> = { degrees: '°', hertz: 'Hz' };
 

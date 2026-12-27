@@ -2917,10 +2917,10 @@ void encode_stage_parameters(jsoncons::json& record, const StageParameterOverrid
                         if constexpr (std::is_same_v<std::decay_t<decltype(v)>, double>)
                             return jsoncons::json(v);
                         else {
-                            jsoncons::json pair = jsoncons::json::array();
-                            pair.push_back(v[0]);
-                            pair.push_back(v[1]);
-                            return pair;
+                            jsoncons::json components = jsoncons::json::array();
+                            for (const double component : v)
+                                components.push_back(component);
+                            return components;
                         }
                     },
                     value));
@@ -2953,6 +2953,12 @@ decode_stage_parameters(Decoder& d, const jsoncons::json& record, const std::str
                 const auto y = d.finite_number(item.value()[1], item_path);
                 if (x && y)
                     value = std::array<double, 2>{*x, *y};
+            } else if (item.value().is_array() && item.value().size() == 3) {
+                const auto r = d.finite_number(item.value()[0], item_path);
+                const auto g = d.finite_number(item.value()[1], item_path);
+                const auto b = d.finite_number(item.value()[2], item_path);
+                if (r && g && b)
+                    value = StageRgb{*r, *g, *b};
             } else if (const auto number = d.finite_number(item.value(), item_path))
                 value = *number;
             const auto canonical = name + "." + parameter;

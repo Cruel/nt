@@ -20,6 +20,7 @@ import type { StageOverlayRetirement } from '@/preview/focused-preview-coordinat
 import { dispatchStageViewportEvent } from '@/preview/stage-viewport-events';
 import { StageViewportTransactionQueue } from '@/preview/stage-viewport-transaction';
 import {
+  bindingTargets,
   commitCompositionData,
   handleEligible,
   initialValue,
@@ -890,6 +891,18 @@ data:
         useProjectStore.getState().admittedProject!.compositions.panel!.data.nodes[0]?.bindings,
       ).toEqual({ 'compositing.blurRadius': 'softness' }),
     );
+  });
+
+  it('binds a color input to emission tint and nothing else', () => {
+    const targets = (type: 'color' | 'number', compositing: object) =>
+      bindingTargets(
+        { id: 'root', flatten: true, compositing },
+        { type } as Parameters<typeof bindingTargets>[1],
+        createAuthoringProject(),
+      ).filter((path) => path.startsWith('compositing.'));
+    expect(targets('color', { emission: {} })).toEqual(['compositing.emission.tint']);
+    expect(targets('number', { emission: {} })).toContain('compositing.emission.strength');
+    expect(targets('color', {})).toEqual([]);
   });
 
   it('changes preview space and typed test inputs without editing authoring state', async () => {

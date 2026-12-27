@@ -535,7 +535,21 @@ describe('Stage Node attachment registry', () => {
       'mask.rotation',
       'mask.cutoff',
       'mask.feather',
+      'emission.tint',
+      'emission.strength',
     ]);
+    const tint = resolveStageParameterPath('compositing.emission.tint', 'composition-input');
+    if (typeof tint === 'string') throw new Error(tint);
+    expect(tint).toMatchObject({ type: 'rgb', default: [1, 1, 1] });
+    for (const [value, accepted] of [
+      [[0.1, 0.2, 0.9], true],
+      [[0, 0], false],
+      [[0, 0, 0, 1], false],
+      [[0, 0, 1.1], false],
+      [[0, 0, NaN], false],
+      [1, false],
+    ] as const)
+      expect(stageParameterAccepts(tint, value)).toBe(accepted);
     expect(
       stageParameters('deformation', 'sway', 'reactive-driver').map(({ parameter }) => parameter),
     ).toEqual(['direction', 'amplitude', 'frequency', 'tilt', 'phase', 'anchor']);
@@ -555,8 +569,12 @@ describe('Stage Node attachment registry', () => {
       'lua',
       'reactive-driver',
       'stage-controller',
-    ] as const)
-      expect(stageParameterPaths(writer)).toEqual(paths);
+    ] as const) {
+      const timed = ['motion-track', 'reactive-driver', 'stage-controller'].includes(writer);
+      expect(stageParameterPaths(writer)).toEqual(
+        paths.filter((path) => !timed || !path.startsWith('compositing.emission.')),
+      );
+    }
     for (const path of paths)
       expect(resolveStageParameterPath(path, 'lua')).toMatchObject({ writers: expect.anything() });
     for (const path of ['compositing.blendMode', 'compositing.colorMatrix', 'sway.phase', ''])

@@ -125,8 +125,13 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   (`target: stageParameter, parameter: <path>`), in a `set-stage-parameters` Scene step, with
   `noveltea.stages.set_parameters(stage, node, patch)`, or in a Stage Controller (`node:parameter(path)`,
   disposable `node:set_parameters(patch)`, and durable Ambient `node:commit_parameters(patch)`). The
-  Node must already have the mask, deformation kind, slot or `flatten`. An animated blur counts toward the four blurred
+  Node must already have the mask, `emission`, deformation kind, slot or `flatten`. An animated blur counts toward the four blurred
   groups even at radius 0.
+
+- `compositing.emission.strength` and `compositing.emission.tint` take Composition bindings (`number` and
+  opaque `color` inputs), `set-stage-parameters` and `noveltea.stages.set_parameters` only. In a Scene step
+  write the tint as sRGB components from 0 to 1, `compositing.emission.tint: [0.1, 0.2, 0.9]`. In Lua write
+  `{r=0.1, g=0.2, b=0.9}`. Declare `emission: {strength: 0}` for a light that starts off.
 
 ## Visuals, Input Regions, and picking
 

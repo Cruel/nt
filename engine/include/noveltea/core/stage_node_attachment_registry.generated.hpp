@@ -89,15 +89,20 @@ inline constexpr std::array<std::string_view, 3> displacement_channel{{"r", "g",
 inline constexpr std::array<std::uint8_t, 3> default_displacement_channels{{0, 1, 2}};
 inline constexpr std::array<std::string_view, 2> deformation_clock{{"gameplay", "unscaled"}};
 inline constexpr std::string_view default_deformation_clock = "gameplay";
-enum class ParameterType : std::uint8_t { number, vector2 };
+enum class ParameterType : std::uint8_t { number, vector2, rgb };
 enum class ParameterWriter : std::uint8_t { authored, compositionInput, motionTrack, scene, lua, reactiveDriver, stageController };
 inline constexpr std::array<std::string_view, 4> parameter_influences{{"r", "g", "b", "a"}};
+inline constexpr unsigned parameter_components(ParameterType type) noexcept
+{
+    constexpr std::array<unsigned, 3> counts{{1, 2, 3}};
+    return counts[static_cast<unsigned>(type)];
+}
 struct ParameterDescriptor {
     // The parameter is also its path inside the attachment.
     std::string_view attachment, behavior, parameter;
     ParameterType type;
     std::string_view unit;
-    std::array<double, 2> default_value;
+    std::array<double, 3> default_value;
     double minimum, maximum;
     bool exclusive_minimum, nonzero;
     // Bits in parameter_influences order. Zero means the parameter takes no influence slot.
@@ -105,13 +110,15 @@ struct ParameterDescriptor {
     std::uint32_t writers;
 };
 inline constexpr double unbounded_parameter = std::numeric_limits<double>::max();
-inline constexpr std::array<ParameterDescriptor, 41> parameters{{
+inline constexpr std::array<ParameterDescriptor, 43> parameters{{
     {"compositing", "", "blurRadius", ParameterType::number, "logical-pixels", {0.0}, 0.0, 64.0, false, false, 0u, 127u},
     {"compositing", "", "mask.offset", ParameterType::vector2, "mask-coordinates", {0.0, 0.0}, -1048576.0, 1048576.0, false, false, 0u, 127u},
     {"compositing", "", "mask.scale", ParameterType::vector2, "ratio", {1.0, 1.0}, 0.0, 1048576.0, true, false, 0u, 127u},
     {"compositing", "", "mask.rotation", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 127u},
     {"compositing", "", "mask.cutoff", ParameterType::number, "ratio", {0.5}, 0.0, 1.0, false, false, 0u, 127u},
     {"compositing", "", "mask.feather", ParameterType::number, "ratio", {0.0}, 0.0, 1.0, false, false, 0u, 127u},
+    {"compositing", "", "emission.tint", ParameterType::rgb, "srgb", {1.0, 1.0, 1.0}, 0.0, 1.0, false, false, 0u, 27u},
+    {"compositing", "", "emission.strength", ParameterType::number, "ratio", {1.0}, 0.0, 64.0, false, false, 0u, 27u},
     {"deformation", "sway", "direction", ParameterType::vector2, "direction", {1.0, 0.0}, -1048576.0, 1048576.0, false, true, 0u, 127u},
     {"deformation", "sway", "amplitude", ParameterType::number, "local", {0.0}, 0.0, 1048576.0, false, false, 0u, 127u},
     {"deformation", "sway", "frequency", ParameterType::number, "hertz", {0.5}, 0.0, 60.0, false, false, 0u, 127u},
@@ -210,7 +217,7 @@ inline constexpr ParameterLookup resolve_parameter_path(std::string_view path,
 inline constexpr bool parameter_accepts(const ParameterDescriptor& item,
                                         std::span<const double> value) noexcept
 {
-    if (value.size() != (item.type == ParameterType::vector2 ? 2u : 1u))
+    if (value.size() != parameter_components(item.type))
         return false;
     bool zero = true;
     for (const double component : value) {

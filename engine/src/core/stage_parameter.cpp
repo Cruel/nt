@@ -13,14 +13,18 @@ std::span<const double> components(const StageParameterValue& value) noexcept
 {
     if (const auto* number = std::get_if<double>(&value))
         return {number, 1};
-    return *std::get_if<std::array<double, 2>>(&value);
+    if (const auto* pair = std::get_if<std::array<double, 2>>(&value))
+        return *pair;
+    return *std::get_if<StageRgb>(&value);
 }
 
 std::span<double> components(StageParameterValue& value) noexcept
 {
     if (auto* number = std::get_if<double>(&value))
         return {number, 1};
-    return *std::get_if<std::array<double, 2>>(&value);
+    if (auto* pair = std::get_if<std::array<double, 2>>(&value))
+        return *pair;
+    return *std::get_if<StageRgb>(&value);
 }
 } // namespace
 
@@ -37,7 +41,7 @@ bool valid_stage_parameter(std::string_view path, const StageParameterValue& val
     if (!descriptor || !registry::parameter_accepts(*descriptor, components(value)))
         return false;
     // Attachments store floats, so the rounded value must stay in the domain as well.
-    std::array<double, 2> stored{};
+    std::array<double, 3> stored{};
     const auto source = components(value);
     for (std::size_t i = 0; i < source.size(); ++i) {
         if (std::abs(source[i]) > std::numeric_limits<float>::max())

@@ -282,13 +282,20 @@ TEST_CASE("Composition Stage parameter bindings are occurrence-local and descrip
         .id = id<StageNodeId>("group"), .flatten = true, .flatten_bounds = Rect{0, 0, 10, 10}};
     leaf.attachments.emplace_back(Compositing{
         .mask = VisualMask{.source = AssetId::create("mask").value(),
-                           .coordinates = stage_node_registry::VisualMaskCoordinates::local}});
+                           .coordinates = stage_node_registry::VisualMaskCoordinates::local},
+        .emission = Emission{.strength = 3}});
     leaf.bindings = {{"compositing.blurRadius", "blur"},
+                     {"compositing.emission.strength", "glow"},
+                     {"compositing.emission.tint", "tint"},
                      {"compositing.mask.cutoff", "cut"},
                      {"compositing.mask.offset", "shift"}};
     Composition composition{component, {leaf}};
     composition.contract.inputs.emplace("blur",
                                         CompositionInput{{CompositionInputKind::Number}, 0.});
+    composition.contract.inputs.emplace("glow",
+                                        CompositionInput{{CompositionInputKind::Number}, 2.});
+    composition.contract.inputs.emplace(
+        "tint", CompositionInput{{CompositionInputKind::Color}, Color{0, .5f, .25f, 1}});
     composition.contract.inputs.emplace("cut",
                                         CompositionInput{{CompositionInputKind::Number}, .25});
     composition.contract.inputs.emplace("shift",
@@ -297,6 +304,8 @@ TEST_CASE("Composition Stage parameter bindings are occurrence-local and descrip
     StageNode first{.id = id<StageNodeId>("first"), .composition = component};
     first.inputs.emplace("blur", 12.);
     first.inputs.emplace("cut", 0.);
+    first.inputs.emplace("glow", 0.);
+    first.inputs.emplace("tint", Color{.125f, .25f, .875f, 1});
     StageNode second{.id = id<StageNodeId>("second"), .composition = component};
     const auto stage = id<StageId>("stage");
     definitions.stages.emplace(stage, Stage{stage, StageSpace::Canvas2D, {first, second}, {}});
@@ -312,6 +321,10 @@ TEST_CASE("Composition Stage parameter bindings are occurrence-local and descrip
     CHECK(stage_visual_mask(nodes[1].attachments)->cutoff == 0);
     CHECK(stage_visual_mask(nodes[3].attachments)->cutoff == .25f);
     CHECK(stage_visual_mask(nodes[3].attachments)->offset == Vec2{1, 2});
+    CHECK(stage_compositing(nodes[1].attachments)->emission ==
+          Emission{.tint = {.125f, .25f, .875f, 1}, .strength = 0});
+    CHECK(stage_compositing(nodes[3].attachments)->emission ==
+          Emission{.tint = {0, .5f, .25f, 1}, .strength = 2});
     // An input can change at run time, so even the zero occurrence keeps the capacity.
     CHECK(nodes[1].reserve_blur);
     CHECK(nodes[3].reserve_blur);
@@ -331,6 +344,16 @@ TEST_CASE("Composition Stage parameter bindings are occurrence-local and descrip
     CHECK(bind("compositing.mask.scale", "cut"));
     CHECK(bind("compositing.blendMode", "cut"));
     CHECK(bind("deformation.sway.amplitude", "cut"));
+    CHECK(bind("compositing.emission.tint", "glow"));
+    CHECK(bind("compositing.emission.strength", "tint"));
+    CHECK(rejected([](auto& changed) {
+        changed.stages.begin()->second.nodes.front().inputs.insert_or_assign("tint",
+                                                                             Color{1, 1, 1, .5f});
+    }));
+    CHECK(rejected([&](auto& changed) {
+        std::get<Compositing>(changed.compositions.at(component).nodes.front().attachments.front())
+            .emission.reset();
+    }));
     CHECK(rejected([](auto& changed) {
         auto& root = changed.stages.begin()->second.nodes.front();
         root.inputs.insert_or_assign("blur", 65.);

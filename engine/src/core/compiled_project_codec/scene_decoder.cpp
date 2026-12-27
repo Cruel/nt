@@ -2707,6 +2707,12 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
                     const auto y = decoder.finite_number(item.value()[1], p);
                     if (x && y)
                         parsed = std::array<double, 2>{*x, *y};
+                } else if (item.value().is_array() && item.value().size() == 3) {
+                    const auto r = decoder.finite_number(item.value()[0], p);
+                    const auto g = decoder.finite_number(item.value()[1], p);
+                    const auto b = decoder.finite_number(item.value()[2], p);
+                    if (r && g && b)
+                        parsed = StageRgb{*r, *g, *b};
                 } else if (const auto number = decoder.finite_number(item.value(), p))
                     parsed = *number;
                 if (!parsed || !valid_stage_parameter(

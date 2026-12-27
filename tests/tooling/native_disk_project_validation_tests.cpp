@@ -848,7 +848,7 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
     const std::string mask = "mask: {image: cursor-marked, channel: r, invert: true}";
     const std::string local = "mask: {image: cursor-marked, coordinates: local}";
     const std::string emission =
-        "emission: {strength: 0, mask: {image: cursor-marked, channel: b}}";
+        "emission: {strength: 0, tint: '#ffcc80', mask: {image: cursor-marked, channel: b}}";
     CHECK(validate(draw("plain", emission)) == "valid");
     CHECK(validate(draw("plain", "emission: {}, blendMode: screen")) == "spatial.emission_limited");
     CHECK(validate(draw("plain", "emission: {}, blendMode: multiply")) ==

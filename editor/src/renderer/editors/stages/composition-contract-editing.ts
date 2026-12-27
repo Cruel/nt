@@ -380,11 +380,12 @@ export function bindingTargets(
       if (kind === 'spot') targets.push('light.innerConeAngleDeg', 'light.outerConeAngleDeg');
     }
   }
-  if (input.type === 'number' || input.type === 'vec2')
+  const parameterType = { number: 'number', vec2: 'vector2', color: 'rgb' }[input.type as string];
+  if (parameterType)
     targets.push(
       ...stageNodeParameterPaths(node, 'composition-input').filter((path) => {
         const found = resolveStageParameterPath(path, 'composition-input');
-        return typeof found !== 'string' && (found.type === 'number') === (input.type === 'number');
+        return typeof found !== 'string' && found.type === parameterType;
       }),
     );
   const nested = node.composition && project.compositions[node.composition.$ref.id];

@@ -71,7 +71,7 @@ if (
 
 // One typed description of every numeric control. A parameter ID is its path inside the attachment.
 const parameterKey = (d) => [d.attachment, d.behavior ?? '', d.parameter].join('/');
-const components = { number: 1, vector2: 2 };
+const components = { number: 1, vector2: 2, rgb: 3 };
 const parameterValues = (d) => (Array.isArray(d.default) ? d.default : [d.default]);
 if (new Set(parameters.descriptors.map(parameterKey)).size !== parameters.descriptors.length)
   throw new Error('Duplicate Stage parameter');
@@ -109,6 +109,24 @@ if (
     ?.domain.maximum !== blurRule.maximumRadius
 )
   throw new Error('Invalid Stage parameter: blurRadius must match the blur limit');
+const emissionParameter = (id) =>
+  parameters.descriptors.find((d) => d.attachment === 'compositing' && d.parameter === id);
+const emissionStrength = emissionParameter('emission.strength');
+const emissionTint = emissionParameter('emission.tint');
+if (
+  emissionStrength?.domain.maximum !== emission.maximumStrength ||
+  emissionStrength.default !== emission.defaultStrength ||
+  '#' +
+    emissionTint?.default
+      .map((v) =>
+        Math.round(v * 255)
+          .toString(16)
+          .padStart(2, '0'),
+      )
+      .join('') !==
+    emission.defaultTint
+)
+  throw new Error('Invalid Stage parameter: emission must match the attachment rule');
 const cppName = (id) => id.replace(/-(.)/g, (_, letter) => letter.toUpperCase());
 const cppNumber = (value) => (Number.isInteger(value) ? value + '.0' : String(value));
 const cppBits = (names, all) => names.reduce((n, id) => n | (1 << all.indexOf(id)), 0) + 'u';
@@ -201,12 +219,17 @@ inline constexpr std::string_view default_deformation_clock = "${deformation.def
 enum class ParameterType : std::uint8_t { ${Object.keys(components).join(', ')} };
 enum class ParameterWriter : std::uint8_t { ${parameters.writers.map(cppName).join(', ')} };
 inline constexpr std::array<std::string_view, ${parameters.influences.length}> parameter_influences{{${parameters.influences.map((v) => `"${v}"`).join(', ')}}};
+inline constexpr unsigned parameter_components(ParameterType type) noexcept
+{
+    constexpr std::array<unsigned, ${Object.keys(components).length}> counts{{${Object.values(components).join(', ')}}};
+    return counts[static_cast<unsigned>(type)];
+}
 struct ParameterDescriptor {
     // The parameter is also its path inside the attachment.
     std::string_view attachment, behavior, parameter;
     ParameterType type;
     std::string_view unit;
-    std::array<double, 2> default_value;
+    std::array<double, 3> default_value;
     double minimum, maximum;
     bool exclusive_minimum, nonzero;
     // Bits in parameter_influences order. Zero means the parameter takes no influence slot.
@@ -285,7 +308,7 @@ inline constexpr ParameterLookup resolve_parameter_path(std::string_view path,
 inline constexpr bool parameter_accepts(const ParameterDescriptor& item,
                                         std::span<const double> value) noexcept
 {
-    if (value.size() != (item.type == ParameterType::vector2 ? 2u : 1u))
+    if (value.size() != parameter_components(item.type))
         return false;
     bool zero = true;
     for (const double component : value) {

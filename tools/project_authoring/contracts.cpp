@@ -1500,6 +1500,9 @@ class Validator {
                                   "A Visual Mask on a Mesh requires a transparent Mesh.");
                     }
                     for (const auto& item : registry::parameters) {
+                        // Authored as a hex string, which the record schema checks.
+                        if (item.type == registry::ParameterType::rgb)
+                            continue;
                         const auto attachment = std::string(item.attachment);
                         if (!node.contains(attachment) || !node.at(attachment).is_object())
                             continue;

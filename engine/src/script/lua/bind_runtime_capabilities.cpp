@@ -992,6 +992,7 @@ core::Result<core::LightOverride, core::Diagnostics> parse_light_patch(const sol
 }
 
 // Keys are canonical paths. Pairs are `{ x = ..., y = ... }`.
+// Colors are `{ r = ..., g = ..., b = ... }`.
 core::Result<core::StageParameterOverride, core::Diagnostics>
 parse_stage_parameter_patch(const sol::table& table)
 {
@@ -1009,16 +1010,21 @@ parse_stage_parameter_patch(const sol::table& table)
         if (value.get_type() == sol::type::number)
             parsed = value.as<double>();
         else if (value.get_type() == sol::type::table) {
-            const auto pair = value.as<sol::table>();
+            const auto object = value.as<sol::table>();
             std::size_t fields = 0;
-            for (const auto& entry : pair) {
+            for (const auto& entry : object) {
                 (void)entry;
                 ++fields;
             }
-            const auto x = table_option<double>(pair, "x"), y = table_option<double>(pair, "y");
-            if (!x || !y || fields != 2)
+            const auto x = table_option<double>(object, "x"), y = table_option<double>(object, "y");
+            const auto r = table_option<double>(object, "r"), g = table_option<double>(object, "g"),
+                       b = table_option<double>(object, "b");
+            if (x && y && fields == 2)
+                parsed = std::array<double, 2>{*x, *y};
+            else if (r && g && b && fields == 3)
+                parsed = core::StageRgb{*r, *g, *b};
+            else
                 return bad();
-            parsed = std::array<double, 2>{*x, *y};
         } else
             return bad();
         if (!core::valid_stage_parameter(path, parsed, stage_node_registry::ParameterWriter::lua))

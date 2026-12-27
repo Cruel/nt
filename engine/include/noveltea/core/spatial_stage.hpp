@@ -758,6 +758,7 @@ stage_parameter(std::span<const StageAttachment> attachments, bool flatten,
 [[nodiscard]] bool apply_stage_parameters(std::vector<StageAttachment>& attachments, bool flatten,
                                           const StageParameterOverride& patch);
 void apply_stage_parameters(VisualMask& mask, const StageParameterOverride& values);
+void apply_stage_parameters(Emission& emission, const StageParameterOverride& values);
 void apply_stage_parameters(Deformation& deformation, const StageParameterOverride& values);
 [[nodiscard]] const Compositing*
 stage_compositing(std::span<const StageAttachment> attachments) noexcept;

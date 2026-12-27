@@ -657,6 +657,11 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
             if (type.kind == K::Vec2) {
                 const auto v = std::get<Vec2>(value);
                 parameter = std::array<double, 2>{v.x, v.y};
+            } else if (type.kind == K::Color) {
+                // A translucent color has no opaque tint, so it is rejected below.
+                const auto v = std::get<Color>(value);
+                if (v.a == 1)
+                    parameter = StageRgb{v.r, v.g, v.b};
             } else if (type.kind == K::Number || type.kind == K::Integer)
                 parameter = std::holds_alternative<double>(value)
                                 ? std::get<double>(value)
@@ -2067,6 +2072,16 @@ bool visit_mask_parameter(MaskT& mask, std::string_view path, Visitor&& visit)
     return false;
 }
 
+template<class EmissionT, class Visitor>
+bool visit_emission_parameter(EmissionT& emission, std::string_view path, Visitor&& visit)
+{
+    if (path == "compositing.emission.tint")
+        return visit(emission.tint);
+    if (path == "compositing.emission.strength")
+        return visit(emission.strength);
+    return false;
+}
+
 template<class DeformationT, class Visitor>
 bool visit_deformation_parameter(DeformationT& deformation, std::string_view path, Visitor&& visit)
 {
@@ -2189,6 +2204,11 @@ struct ReadStageParameter {
         result = std::array<double, 2>{field.x, field.y};
         return true;
     }
+    bool operator()(const Color& field) const
+    {
+        result = StageRgb{field.r, field.g, field.b};
+        return true;
+    }
 };
 
 struct WriteStageParameter {
@@ -2206,6 +2226,14 @@ struct WriteStageParameter {
         if (pair)
             field = {static_cast<float>((*pair)[0]), static_cast<float>((*pair)[1])};
         return pair;
+    }
+    bool operator()(Color& field) const
+    {
+        const auto* rgb = std::get_if<StageRgb>(&value);
+        if (rgb)
+            field = {static_cast<float>((*rgb)[0]), static_cast<float>((*rgb)[1]),
+                     static_cast<float>((*rgb)[2]), 1};
+        return rgb;
     }
 };
 } // namespace
@@ -2230,6 +2258,12 @@ std::optional<StageParameterValue> stage_parameter(const VisualMask* mask,
 std::optional<StageParameterValue> stage_parameter(std::span<const StageAttachment> attachments,
                                                    bool flatten, std::string_view path) noexcept
 {
+    if (const auto* compositing = stage_compositing(attachments);
+        compositing && compositing->emission) {
+        std::optional<StageParameterValue> result;
+        if (visit_emission_parameter(*compositing->emission, path, ReadStageParameter{result}))
+            return result;
+    }
     return stage_parameter(stage_visual_mask(attachments), stage_deformation(attachments),
                            flatten ? std::optional{stage_blur_radius(attachments)} : std::nullopt,
                            path);
@@ -2246,6 +2280,9 @@ bool set_stage_parameter(std::vector<StageAttachment>& attachments, bool flatten
             if (path == stage_blur_parameter)
                 return flatten && write(compositing->blur_radius);
             if (compositing->mask && visit_mask_parameter(*compositing->mask, path, write))
+                return true;
+            if (compositing->emission &&
+                visit_emission_parameter(*compositing->emission, path, write))
                 return true;
         } else if (auto* deformation = std::get_if<Deformation>(&attachment);
                    deformation && visit_deformation_parameter(*deformation, path, write))
@@ -2325,6 +2362,12 @@ void apply_stage_parameters(VisualMask& mask, const StageParameterOverride& valu
 {
     for (const auto& [path, value] : values)
         visit_mask_parameter(mask, path, WriteStageParameter{value});
+}
+
+void apply_stage_parameters(Emission& emission, const StageParameterOverride& values)
+{
+    for (const auto& [path, value] : values)
+        visit_emission_parameter(emission, path, WriteStageParameter{value});
 }
 
 void apply_stage_parameters(Deformation& deformation, const StageParameterOverride& values)
@@ -5093,8 +5136,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
         group.blur_radius = blur == parameters.end()
                                 ? stage_blur_radius(node.attachments)
                                 : static_cast<float>(std::get<double>(blur->second));
-        if (const auto* effects = stage_compositing(node.attachments))
-            group.emission = effects->emission;
+        if (const auto* effects = stage_compositing(node.attachments); effects && effects->emission)
+            apply_stage_parameters(group.emission.emplace(*effects->emission), parameters);
         if (const auto* mask = stage_visual_mask(node.attachments))
             apply_stage_parameters(group.visual_mask.emplace(*mask), parameters);
         if (const auto* deformation = stage_deformation(node.attachments))
@@ -5135,9 +5178,11 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                 if (!node.flatten) {
                     frame.sprites.back().blend_mode = stage_blend_mode(node.attachments);
                     frame.sprites.back().color_matrix = stage_color_matrix(node.attachments);
-                    if (const auto* effects = stage_compositing(node.attachments))
-                        frame.sprites.back().emission = effects->emission;
                     const auto parameters = evaluate_stage_parameters(node, samples);
+                    if (const auto* effects = stage_compositing(node.attachments);
+                        effects && effects->emission)
+                        apply_stage_parameters(
+                            frame.sprites.back().emission.emplace(*effects->emission), parameters);
                     if (const auto* mask = stage_visual_mask(node.attachments))
                         apply_stage_parameters(frame.sprites.back().visual_mask.emplace(*mask),
                                                parameters);
@@ -5424,8 +5469,10 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 {node.occurrence, attachment_index, std::move(attachment), *world, shape, blended});
             frame.draws.back().blend_mode = stage_blend_mode(node.attachments);
             frame.draws.back().color_matrix = stage_color_matrix(node.attachments);
-            if (const auto* effects = stage_compositing(node.attachments))
-                frame.draws.back().emission = effects->emission;
+            if (const auto* effects = stage_compositing(node.attachments);
+                effects && effects->emission)
+                apply_stage_parameters(frame.draws.back().emission.emplace(*effects->emission),
+                                       evaluate_stage_parameters(node, samples));
             if (mask)
                 apply_stage_parameters(frame.draws.back().visual_mask.emplace(*mask),
                                        evaluate_stage_parameters(node, samples));

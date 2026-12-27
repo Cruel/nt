@@ -307,7 +307,7 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
                 {"id":"group","flatten":true,
                  "flattenBounds":{"x":0,"y":0,"width":10,"height":10},
                  "gridMesh":{"columns":4,"rows":4},
-                 "compositing":{"blurRadius":8},
+                 "compositing":{"blurRadius":8,"emission":{"strength":3}},
                  "deformation":{"kind":"sway","amplitude":5}},
                 {"id":"jaw","flatten":true,
                  "flattenBounds":{"x":0,"y":0,"width":10,"height":10},
@@ -328,6 +328,7 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
     const StageMountKey mount{state.session_presentation_owner(), id<StageMountSlotId>("effects")};
     const StageNodeKey key{mount, {{}, {id<StageNodeId>("group")}}};
     const StageNodeKey plain{mount, {{}, {id<StageNodeId>("plain")}}};
+    const StageNodeKey jaw{mount, {{}, {id<StageNodeId>("jaw")}}};
     // Zero over a nonzero authored value is an override like any other.
     REQUIRE(state.set_stage_node_parameters(project, key, {{"compositing.blurRadius", 0.}}));
     REQUIRE(state.set_stage_node_parameters(
@@ -337,9 +338,16 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
     CHECK_FALSE(state.set_stage_node_parameters(project, key, {{"compositing.blurRadius", 65.}}));
     CHECK_FALSE(state.set_stage_node_parameters(project, key, {{"compositing.mask.cutoff", .5}}));
     CHECK_FALSE(state.set_stage_node_parameters(project, plain, {{"compositing.blurRadius", 1.}}));
+    const std::string tint = "compositing.emission.tint",
+                      strength = "compositing.emission.strength";
+    REQUIRE(state.set_stage_node_parameters(project, key,
+                                            {{strength, 0.}, {tint, StageRgb{.125, .25, .875}}}));
+    CHECK_FALSE(state.set_stage_node_parameters(project, key, {{strength, 64.5}}));
+    CHECK_FALSE(state.set_stage_node_parameters(project, jaw, {{strength, 1.}}));
+    CHECK_FALSE(
+        state.set_stage_node_parameters(project, key, {{strength, 1.}, {tint, StageRgb{0, 0, 2}}}));
     const auto expected = state.stage_parameter_state().at(key);
     // Two slots keep their own values. The slots that the Node lacks take none.
-    const StageNodeKey jaw{mount, {{}, {id<StageNodeId>("jaw")}}};
     REQUIRE(state.set_stage_node_parameters(
         project, jaw,
         {{"deformation.weightedTransform.r.rotation", 0.},
@@ -351,7 +359,7 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
                                                 {{"deformation.weightedTransform.rotation", 1.}}));
     const auto expected_jaw = state.stage_parameter_state().at(jaw);
     CHECK(expected_jaw.size() == 3);
-    CHECK(expected.size() == 3);
+    CHECK(expected.size() == 5);
 
     auto snapshot = make_save_state(project, state);
     REQUIRE(snapshot);
@@ -363,12 +371,17 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
                                                           R"("weightedTransform.g.scale":[-1,1],)"
                                                           R"("weightedTransform.r.rotation":0})")
                                            .value());
-    CHECK(records[0]["compositing"] == json_access::parse(R"({"blurRadius":0})").value());
+    CHECK(records[0]["compositing"] ==
+          json_access::parse(
+              R"({"blurRadius":0,"emission.strength":0,"emission.tint":[0.125,0.25,0.875]})")
+              .value());
     CHECK(records[0]["deformation"] ==
           json_access::parse(R"({"sway.amplitude":0,"sway.anchor":[0.5,1]})").value());
     CHECK_FALSE(records[0].contains("light"));
     CHECK(records[0]["transform"].is_null());
-    auto decoded = decode_save_state(project, encoded.value(), "parameter-save.json");
+    // Through text, as a cold load reads it.
+    auto decoded = decode_save_state(
+        project, json_access::parse(encoded.value().to_string()).value(), "parameter-save.json");
     REQUIRE(decoded);
     auto restored = test_support::restore_session(project, decoded.value());
     REQUIRE(restored);
@@ -389,7 +402,18 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
     CHECK(rejected("compositing", R"({"sway.amplitude":1})"));
     // Well formed, but this Node has no mask.
     CHECK(rejected("compositing", R"({"mask.cutoff":0.5})"));
+    CHECK_FALSE(rejected("compositing", R"({"emission.tint":[0,0,1]})"));
+    for (const char* tint_value : {"[0,1]", "[0,0,1,1]", "[]", "1", "\"#0000ff\"", "[0,0,1.1]",
+                                   "[-0.1,0,0]", "[0,0,null]", "[0,0,\"1\"]"}) {
+        CAPTURE(tint_value);
+        CHECK(rejected("compositing",
+                       (std::string(R"({"emission.tint":)") + tint_value + "}").c_str()));
+    }
+    CHECK(rejected("compositing", R"({"emission.strength":[0,0,1]})"));
+    CHECK(rejected("compositing", R"({"emission.strength":65})"));
+    CHECK(rejected("compositing", R"({"emission.mask.channel":1})"));
     CHECK(rejected("deformation", R"({"sway.anchor":1})"));
+    CHECK(rejected("deformation", R"({"sway.anchor":[0,1,1]})"));
     CHECK(rejected("deformation", R"({"speed":1})"));
     CHECK(rejected("deformation", R"({"weightedTransform.r.rotation":1})"));
     CHECK(rejected("deformation", R"({"weightedTransform.x.rotation":1})"));

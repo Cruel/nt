@@ -34,11 +34,12 @@ export interface StageParameterAddress {
   influence?: string;
   parameter: string;
 }
+const parameterComponents = { number: 1, vector2: 2, rgb: 3 } as const;
 export interface StageParameterDescriptor {
   attachment: string;
   behavior?: string;
   parameter: string;
-  type: 'number' | 'vector2';
+  type: keyof typeof parameterComponents;
   unit: StageParameterUnit;
   domain: { minimum?: number; exclusiveMinimum?: number; maximum?: number; nonzero?: boolean };
   default: number | readonly number[];
@@ -119,7 +120,7 @@ export function stageParameterPaths(writer: StageParameterWriter): string[] {
 export function stageNodeParameterPaths(
   node: {
     flatten?: boolean;
-    compositing?: { mask?: unknown };
+    compositing?: { mask?: unknown; emission?: unknown };
     deformation?: { kind?: string; r?: unknown; g?: unknown; b?: unknown; a?: unknown };
   },
   writer: StageParameterWriter,
@@ -127,6 +128,7 @@ export function stageNodeParameterPaths(
   return stageParameterPaths(writer).filter((path) => {
     if (path === 'compositing.blurRadius') return node.flatten === true;
     if (path.startsWith('compositing.mask.')) return node.compositing?.mask !== undefined;
+    if (path.startsWith('compositing.emission.')) return node.compositing?.emission !== undefined;
     const { deformation } = node;
     if (!deformation || !path.startsWith(`deformation.${deformation.kind}.`)) return false;
     if (deformation.kind !== 'weightedTransform') return true;
@@ -142,7 +144,7 @@ export function stageParameterAccepts(
   const { minimum = -Infinity, exclusiveMinimum = -Infinity, maximum = Infinity } = domain;
   return (
     (typeof value === 'number') === (type === 'number') &&
-    components.length === (type === 'number' ? 1 : 2) &&
+    components.length === parameterComponents[type] &&
     components.every(
       (item) =>
         Number.isFinite(item) && item >= minimum && item > exclusiveMinimum && item <= maximum,

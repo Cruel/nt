@@ -5088,7 +5088,7 @@
             "GameplayLayoutEvent",
             "Tooling"
           ],
-          "description": "Queues saved Compositing and Deformation overrides on a unique active Stage node path. Keys are parameter paths such as `compositing.mask.cutoff`; pairs are `{ x, y }` tables. An empty patch clears them.",
+          "description": "Queues saved Compositing and Deformation overrides on a unique active Stage node path. Keys are parameter paths such as `compositing.mask.cutoff`; pairs are `{ x, y }` tables and `compositing.emission.tint` is an `{ r, g, b }` table of sRGB components from 0 to 1. An empty patch clears them.",
           "capabilityGroup": "Presentation"
         }
       ]

@@ -4484,7 +4484,8 @@ TEST_CASE("Every deformation parameter is addressable and checked against its co
             if (number)
                 CHECK(std::get<double>(*initial) == item.default_value[0]);
             else
-                CHECK(std::get<std::array<double, 2>>(*initial) == item.default_value);
+                CHECK(std::get<std::array<double, 2>>(*initial) ==
+                      std::array{item.default_value[0], item.default_value[1]});
             // Each end of the domain survives storage as a float, and nothing beyond it is taken.
             for (const double edge :
                  {std::max(item.minimum, -1000000.), std::min(item.maximum, 1000000.)}) {
@@ -4817,11 +4818,11 @@ TEST_CASE("Weighted transform slots own separate, checked addresses",
                    {"deformation", "weightedTransform", "r", parameter}, Writer::authored)
             .descriptor->default_value;
     };
-    using Pair = std::array<double, 2>;
-    CHECK(fallback("pivot") == Pair{rest.pivot.x, rest.pivot.y});
-    CHECK(fallback("translation") == Pair{rest.translation.x, rest.translation.y});
-    CHECK(fallback("scale") == Pair{rest.scale.x, rest.scale.y});
-    CHECK(fallback("rotation") == Pair{rest.rotation});
+    using Default = std::array<double, 3>;
+    CHECK(fallback("pivot") == Default{rest.pivot.x, rest.pivot.y});
+    CHECK(fallback("translation") == Default{rest.translation.x, rest.translation.y});
+    CHECK(fallback("scale") == Default{rest.scale.x, rest.scale.y});
+    CHECK(fallback("rotation") == Default{rest.rotation});
 }
 
 TEST_CASE("Stage parameters resolve one address each and refuse the rest", "[spatial][parameters]")
@@ -4851,18 +4852,25 @@ TEST_CASE("Stage parameters resolve one address each and refuse the rest", "[spa
     };
     const SwayDeformation sway;
     const VisualMask mask{.source = AssetId::create("mask").value()};
-    using Pair = std::array<double, 2>;
-    CHECK(expected("deformation", "sway", "direction") == Pair{sway.direction.x, sway.direction.y});
-    CHECK(expected("deformation", "sway", "amplitude") == Pair{sway.amplitude});
-    CHECK(expected("deformation", "sway", "frequency") == Pair{sway.frequency});
-    CHECK(expected("deformation", "sway", "tilt") == Pair{sway.tilt});
-    CHECK(expected("deformation", "sway", "phase") == Pair{sway.phase});
-    CHECK(expected("deformation", "sway", "anchor") == Pair{sway.anchor.x, sway.anchor.y});
-    CHECK(expected("compositing", {}, "mask.offset") == Pair{mask.offset.x, mask.offset.y});
-    CHECK(expected("compositing", {}, "mask.scale") == Pair{mask.scale.x, mask.scale.y});
-    CHECK(expected("compositing", {}, "mask.rotation") == Pair{mask.rotation});
-    CHECK(expected("compositing", {}, "mask.cutoff") == Pair{mask.cutoff});
-    CHECK(expected("compositing", {}, "mask.feather") == Pair{mask.feather});
+    using Default = std::array<double, 3>;
+    CHECK(expected("deformation", "sway", "direction") ==
+          Default{sway.direction.x, sway.direction.y});
+    CHECK(expected("deformation", "sway", "amplitude") == Default{sway.amplitude});
+    CHECK(expected("deformation", "sway", "frequency") == Default{sway.frequency});
+    CHECK(expected("deformation", "sway", "tilt") == Default{sway.tilt});
+    CHECK(expected("deformation", "sway", "phase") == Default{sway.phase});
+    CHECK(expected("deformation", "sway", "anchor") == Default{sway.anchor.x, sway.anchor.y});
+    CHECK(expected("compositing", {}, "mask.offset") == Default{mask.offset.x, mask.offset.y});
+    CHECK(expected("compositing", {}, "mask.scale") == Default{mask.scale.x, mask.scale.y});
+    CHECK(expected("compositing", {}, "mask.rotation") == Default{mask.rotation});
+    CHECK(expected("compositing", {}, "mask.cutoff") == Default{mask.cutoff});
+    CHECK(expected("compositing", {}, "mask.feather") == Default{mask.feather});
+    const Emission emission;
+    CHECK(expected("compositing", {}, "emission.strength") == Default{emission.strength});
+    CHECK(expected("compositing", {}, "emission.tint") ==
+          Default{emission.tint.r, emission.tint.g, emission.tint.b});
+    CHECK(error({"compositing", {}, {}, "emission.tint"}, Writer::motionTrack) ==
+          Error::unsupported_writer);
 }
 
 TEST_CASE("Visual Masks validate their target, transform and thresholds",

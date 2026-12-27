@@ -190,6 +190,12 @@ it('validates sparse Stage parameter cue patches against their descriptors', () 
   expect(accepts({ 'deformation.sway.tilt': -90 })).toBe(true);
   expect(accepts({ 'deformation.sway.anchor': 1 })).toBe(false);
   expect(accepts({ 'compositing.blendMode': 'add' })).toBe(false);
+  expect(
+    accepts({ 'compositing.emission.strength': 0, 'compositing.emission.tint': [0.1, 0.2, 0.9] }),
+  ).toBe(true);
+  expect(accepts({ 'compositing.emission.strength': 65 })).toBe(false);
+  for (const tint of [[0, 1], [0, 0, 1, 1], [0, 0, 1.1], 1, '#0000ff'])
+    expect(accepts({ 'compositing.emission.tint': tint })).toBe(false);
 });
 
 it('seeds new World3D templates without changing Canvas or opt-out templates', () => {

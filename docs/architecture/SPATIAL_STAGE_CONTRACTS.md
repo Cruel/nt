@@ -446,16 +446,18 @@ as `sway`.
 
 ### Attachment parameters
 
-Number and vector settings that may change at runtime are declared once, in the contract's
+Number, vector and color settings that may change at runtime are declared once, in the contract's
 `parameters.descriptors`: attachment, behavior, path inside the attachment, type, unit, range, default
 and permitted writers. An address is attachment, behavior, an optional influence channel, and
 parameter. The Inspector, both validators, the decoder and Save Contract defaults all read these
-descriptors. The blur radius, the mask's offset, scale, rotation, cutoff and feather, and every
-number of every deformation kind use them.
+descriptors. The blur radius, the mask's offset, scale, rotation, cutoff and feather, the emission
+tint and strength, and every number of every deformation kind use them.
 
 Run-time writers all name a parameter by its canonical path, which joins the address parts with dots:
 `compositing.blurRadius`, `compositing.mask.cutoff`, `deformation.sway.amplitude`, `deformation.weightedTransform.r.rotation`. Vectors are `[x, y]`,
-or `{x=, y=}` in Lua.
+or `{x=, y=}` in Lua. `compositing.emission.tint` is an opaque sRGB `[r, g, b]` from 0 to 1, or
+`{r=, g=, b=}` in Lua, and binds to a `color` input whose value is opaque. Bindings, Scene steps and
+Lua may write emission. Motion Tracks, Reactive Drivers and Stage Controllers may not.
 
 - **Composition binding:** the path is the binding target. Each occurrence gets its own value.
 - **Motion Track:** a `stageParameter` keyframe lane, or an `oscillate` segment of kind `parameter`.
@@ -469,7 +471,7 @@ or `{x=, y=}` in Lua.
 - **Reactive Driver:** a `stageParameter` driver applies visual-only scalar or `[x, y]` offsets after
   controller overrides, staying neutral on static scrub and out of saves and picking.
 
-A Node must already carry the setting: a mask for `mask.*`, the same deformation kind, the
+A Node must already carry the setting: a mask for `mask.*`, `emission` for `emission.*`, the same deformation kind, the
 same slot for `weightedTransform.*`, `flatten` for blur.
 Anything else is refused before publication, as is a value outside its range. Values apply in this
 order: authored or bound, saved override, replacing tracks, finite operations, additive tracks,
@@ -584,7 +586,7 @@ The save stores desired state per Node, in `stageNodes`, keyed by the durable ke
   optional `light`, `compositing`, `deformation`, `modelPlayback`, `modelMotionPhase` and
   `controlledPlayback`. At least one value must be set.
 - `compositing` and `deformation` hold saved parameter overrides, keyed by the path inside the
-  attachment, such as `{"mask.cutoff": 0.2}`. Empty objects, unknown paths and Nodes that cannot carry
+  attachment, such as `{"mask.cutoff": 0.2, "emission.tint": [0.1, 0.2, 0.9]}`. Empty objects, unknown paths and Nodes that cannot carry
   the parameter are rejected.
 - After restore, a key missing from a mounted owner is dropped with a diagnostic. Keys of an owner
   that is not mounted are kept.

@@ -357,10 +357,6 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                     compositing.erase("blurRadius");
                 if (compositing.contains("emission")) {
                     auto& emission = compositing.at("emission");
-                    if (emission.contains("strength") &&
-                        emission.at("strength") ==
-                            Json(stage_node_registry::default_emission_strength))
-                        emission.erase("strength");
                     if (emission.contains("tint") &&
                         core::parse_light_color(emission.at("tint").as<std::string>()) ==
                             Color{1, 1, 1, 1})
