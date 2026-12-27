@@ -423,6 +423,12 @@ export function StageEditor({
     projectRevision: number;
     inputs: typeof inputs;
   } | null>(null);
+  // The first picture stays hidden until workspace framing and the camera inset are drawn.
+  // It latches per lease, so later edits never hide the preview again.
+  const [presentedLeaseId, setPresentedLeaseId] = useState<string | null>(null);
+  const presentedLeaseIdRef = useRef(presentedLeaseId);
+  presentedLeaseIdRef.current = presentedLeaseId;
+  const presented = !!lease && presentedLeaseId === lease.leaseId;
   const [activeReadout, setActiveReadout] = useState<{
     key: string;
     transform?: ViewportTransform;
@@ -467,6 +473,12 @@ export function StageEditor({
   const handlePreviewFailure = useCallback((message: string) => {
     queueRef.current?.clear(message);
     setError(message);
+  }, []);
+  const handleLease = useCallback((next: PreviewHostLease | null) => {
+    // A proof belongs to the host that acknowledged it. Configuring a new host with it fails.
+    proofRef.current = null;
+    setProof(null);
+    setLease(next);
   }, []);
   const handleApplied = useCallback(
     (result: AppliedPreviewDocumentResult) => {
@@ -1013,6 +1025,19 @@ export function StageEditor({
         )
           return;
         admittedConfigRef.current = { configuration, selectionEpoch, sequence };
+        if (presentedLeaseIdRef.current === lease.leaseId) return;
+        const prefs = usePreferencesStore.getState().cameraPreview;
+        const placement = prefs[cameraPreviewVisibilityKey(space)]
+          ? { size: prefs.size, edge: prefs.edge, offset: prefs.offset }
+          : null;
+        // The host acknowledges this only after drawing it. A failed inset must not
+        // leave the Stage hidden.
+        void lease
+          .send((controller) => controller.setStageCameraPreview(placement))
+          .catch(() => undefined)
+          .then(() => {
+            if (queueRef.current === queue) setPresentedLeaseId(lease.leaseId);
+          });
       })
       .catch((reason: unknown) => {
         if (configRef.current !== configuration) return;
@@ -1031,6 +1056,7 @@ export function StageEditor({
           configuredSelectionEpoch.current = -1;
           queueRef.current?.clear();
         }
+        setPresentedLeaseId(lease.leaseId);
         setError(reason instanceof Error ? reason.message : 'Stage Edit unavailable.');
       });
   }, [
@@ -1058,6 +1084,10 @@ export function StageEditor({
     snap,
     viewportShortcuts,
   ]);
+  useEffect(() => {
+    // Without an edit session there is no workspace framing to wait for.
+    if (lease && proof && (!edit || workingRevision === null)) setPresentedLeaseId(lease.leaseId);
+  }, [edit, lease, proof, workingRevision]);
   const residentGeneration =
     proof?.result.sampleGeneration &&
     proof.inputs === inputs &&
@@ -1274,7 +1304,7 @@ export function StageEditor({
                 </>
               }
               status={
-                proof && previewLoading ? (
+                proof && presented && previewLoading ? (
                   <StagePreviewStatus
                     showVideoHint={
                       visibleVideoAssetIds.size > 0 &&
@@ -1406,8 +1436,9 @@ export function StageEditor({
               <Panel id="canvas" minSize="100px">
                 <div className="relative flex h-full min-h-0 flex-col">
                   <DerivedPreviewPane
+                    revealFocusedDocument={presented}
                     loadingIndicator={
-                      !proof ? (
+                      !proof || !presented ? (
                         <StagePreviewStatus
                           showVideoHint={
                             visibleVideoAssetIds.size > 0 &&
@@ -1436,7 +1467,7 @@ export function StageEditor({
                     className="min-h-0 flex-1 bg-zinc-950"
                     root={root}
                     inputs={inputs}
-                    onLease={setLease}
+                    onLease={handleLease}
                     onFocusedDocumentApplied={handleApplied}
                     prepareOverlayRetirement={prepareOverlayRetirement}
                     onFocusedDocumentFailure={handlePreviewFailure}

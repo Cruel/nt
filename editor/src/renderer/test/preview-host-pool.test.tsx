@@ -694,7 +694,7 @@ describe('PreviewHostPool', () => {
     expect(host).toHaveAttribute('data-preview-host-claimed', 'true');
     expect(host).not.toHaveAttribute('data-preview-host-visible');
     await waitFor(() =>
-      expect(host).toHaveStyle({ visibility: 'visible', opacity: '0', pointerEvents: 'none' }),
+      expect(host).toHaveStyle({ visibility: 'visible', opacity: '0.001', pointerEvents: 'none' }),
     );
     await waitFor(() =>
       expect(previewControllerMocks.setPreviewActivity).toHaveBeenCalledWith(true, false),

@@ -334,6 +334,8 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     [],
   );
 
+  // An applied document that is still concealed is loading to the user; a failed one is not.
+  const awaitingReveal = !revealFocusedDocument && Boolean(lease?.committedFocusedResult());
   const pane = (
     <PreviewPane
       ownerTabId={ownerTabId}
@@ -359,7 +361,7 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
   );
   return (
     <>
-      {enabled && lease && focusedLoading ? loadingIndicator : null}
+      {enabled && lease && (focusedLoading || awaitingReveal) ? loadingIndicator : null}
       {enabled && lease && failedVideos.length > 0 && (
         <div role="status" className="bg-muted px-3 py-2 text-xs text-foreground">
           {t('stageShell.videoPreparationFailed', { assets: failedVideos.join(', ') })}

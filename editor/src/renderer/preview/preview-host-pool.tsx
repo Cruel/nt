@@ -159,6 +159,10 @@ function nextPreviewLeaseId() {
   return `preview-lease:${crypto.randomUUID()}`;
 }
 
+// Chromium does not draw a surface at opacity 0, and limits an undrawn iframe to one frame per
+// second. A preview loads across many frames while concealed, so keep it drawn but imperceptible.
+const CONCEALED_HOST_OPACITY = 0.001;
+
 function hiddenHostStyle(): CSSProperties {
   return {
     position: 'absolute',
@@ -201,7 +205,7 @@ function rectHostStyle(
     // finalization from advancing while the focused candidate is preparing. Keep the iframe
     // browser-visible but visually transparent until the candidate commits.
     visibility: 'visible',
-    opacity: visible ? 1 : 0,
+    opacity: visible ? 1 : CONCEALED_HOST_OPACITY,
     pointerEvents: visible && !pointerEventsDisabled ? 'auto' : 'none',
     overflow: 'hidden',
     clipPath: `inset(${rect.clipTop}px ${rect.clipRight}px ${rect.clipBottom}px ${rect.clipLeft}px)`,
@@ -265,7 +269,7 @@ function applyMeasuredHostStyle(element: HTMLElement, rect: PreviewHostRect) {
 }
 
 function concealHostElement(element: HTMLElement) {
-  element.style.opacity = '0';
+  element.style.opacity = String(CONCEALED_HOST_OPACITY);
   element.style.pointerEvents = 'none';
   element.setAttribute('aria-hidden', 'true');
 }

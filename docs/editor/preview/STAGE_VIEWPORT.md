@@ -68,6 +68,18 @@ picture flashes with letterbox bars.
 A replacement with Layout surfaces is published one frame after it is admitted. Admission draws each Layout
 before its `onshow` handler runs, so publishing in the same frame shows a Layout that is not set up yet.
 
+### First picture
+
+A new preview has no edit session, so its first document uses the authored framing. The editor keeps the
+preview hidden, with the loading status visible, until the edit session and the camera inset are applied. The
+host replies to `set-stage-camera-preview` only after drawing them, and the editor then reveals everything at
+once. This happens once per preview lease, so later edits never hide the picture. If either step fails, the
+editor shows the preview anyway.
+
+A hidden preview must keep rendering at full speed, because loading spans many frames. Never hide a loading
+preview with `opacity: 0`, `visibility: hidden` or an opaque cover. Chromium limits an iframe it does not draw
+to about one frame per second, which adds seconds to the load.
+
 ## What can be edited
 
 - Nodes authored directly in the open record. Nodes inside a mounted Composition can be inspected but not

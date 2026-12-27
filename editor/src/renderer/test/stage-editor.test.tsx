@@ -44,6 +44,8 @@ const host = vi.hoisted(() => ({
   configure: vi
     .fn<(config: StageViewportEditConfig | null, resumePendingInput?: boolean) => Promise<void>>()
     .mockResolvedValue(undefined),
+  camera: vi.fn<(placement: unknown) => Promise<void>>().mockResolvedValue(undefined),
+  revealed: undefined as boolean | undefined,
   finish: vi.fn().mockResolvedValue(undefined),
   clear: vi.fn().mockResolvedValue(undefined),
   inspection: vi.fn().mockResolvedValue(null),
@@ -76,6 +78,7 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
     send: (command: (controller: unknown) => Promise<unknown>) =>
       command({
         setStageViewportEdit: host.configure,
+        setStageCameraPreview: host.camera,
         setStageViewportInspection: host.inspection,
         finishStageViewportDrag: host.finish,
         clearStageViewportOverlays: host.clear,
@@ -97,7 +100,9 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
       onFocusedDocumentApplied,
       onFocusedDocumentFailure,
       prepareOverlayRetirement,
+      revealFocusedDocument,
     }: {
+      revealFocusedDocument?: boolean;
       root?: { recordId: string };
       inputs?: unknown;
       onLease?: (lease: PreviewHostLease) => void;
@@ -106,6 +111,7 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
       prepareOverlayRetirement?: (revision: number) => StageOverlayRetirement | undefined;
     }) => {
       host.inputs = inputs;
+      host.revealed = revealFocusedDocument;
       const project = useProjectStore((state) => state.projectInstanceId);
       const revision = useProjectStore((state) => state.projectRevision);
       useEffect(() => {
@@ -870,6 +876,34 @@ describe('Stage editor viewport command boundary', () => {
     fireEvent.change(timeline.getByRole('spinbutton'), { target: { value: '500' } });
     await waitFor(() => expect(host.sample.mock.calls.at(-1)?.[2]).toBe(500));
   });
+
+  it.each(['acknowledged', 'rejected'] as const)(
+    'reveals the first picture once the camera inset is %s and keeps it visible afterwards',
+    async (outcome) => {
+      let settle!: () => void;
+      host.camera.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            settle = outcome === 'acknowledged' ? resolve : () => reject(new Error('rejected'));
+          }),
+      );
+      const project = createAuthoringProject();
+      project.stages.hall = {
+        id: 'hall',
+        label: 'Hall',
+        data: { kind: 'stage', space: 'canvas-2d', nodes: [] },
+      };
+      admitNativeRendererCommandFixture(project);
+      render(<StageEditor tab={tab} />);
+      await waitFor(() => expect(settle).toBeTypeOf('function'));
+      expect(host.configure.mock.calls.at(-1)?.[0]).not.toBeNull();
+      expect(host.revealed).toBe(false);
+      act(() => settle());
+      await waitFor(() => expect(host.revealed).toBe(true));
+      act(() => host.publish?.(`sha256:${'f'.repeat(64)}`));
+      expect(host.revealed).toBe(true);
+    },
+  );
 
   it('samples the resident preview without authoring changes or a history entry', async () => {
     render(<StageEditor tab={tab} />);

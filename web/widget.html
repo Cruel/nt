@@ -2549,6 +2549,11 @@ thead, tbody, tfoot {
       }
     }
 
+    function afterFrames(count, callback) {
+      if (count === 0) callback();
+      else requestAnimationFrame(() => afterFrames(count - 1, callback));
+    }
+
     function completeNativeCommand(message, exportName, returnType, argTypes, args, failureMessage) {
       const ok = invokeNativeCommand(message, exportName, returnType, argTypes, args, failureMessage);
       if (ok) send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
@@ -3107,9 +3112,13 @@ thead, tbody, tfoot {
           if (p !== null && (!p || !Number.isFinite(p.size) || p.size<15 || p.size>50 ||
               !edges.includes(p.edge) || !Number.isFinite(p.offset) || p.offset<0 || p.offset>1))
             throw new Error('Invalid camera preview preferences.');
-          completeNativeCommand(message, 'noveltea_viewport_camera_preview', 'number',
+          if (!invokeNativeCommand(message, 'noveltea_viewport_camera_preview', 'number',
             ['number','number','number','number'],
-            p ? [1,p.size,edges.indexOf(p.edge),p.offset] : [0,0,0,0], 'Camera preview rejected.');
+            p ? [1,p.size,edges.indexOf(p.edge),p.offset] : [0,0,0,0], 'Camera preview rejected.')) return;
+          // The editor reveals a new preview on this reply, so send it once the picture is drawn.
+          // Workspace framing of a Stage with Layout surfaces can take one extra frame.
+          afterFrames(3, () => send({ version: protocolVersion, type: 'command-result',
+            requestId: message.requestId, ok: true }));
         } else if (message.type === 'set-stage-viewport-style') {
           const validStyle=style=>{
             const within=(key,min,max)=>typeof style?.[key]==='number' &&
