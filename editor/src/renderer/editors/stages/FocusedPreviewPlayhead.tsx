@@ -15,6 +15,7 @@ export function FocusedPreviewPlayhead({
   autoPlay = false,
   neutralLabel = false,
   initialSampleTimeMs,
+  holdReplay = false,
 }: {
   lease: PreviewHostLease | null;
   generation: number | undefined;
@@ -25,6 +26,7 @@ export function FocusedPreviewPlayhead({
   autoPlay?: boolean;
   neutralLabel?: boolean;
   initialSampleTimeMs?: number | null;
+  holdReplay?: boolean;
 }) {
   const { t } = useTranslation('workspace');
   const [sampleTimeMs, setSampleTimeMs] = useState<number | null>(
@@ -70,6 +72,7 @@ export function FocusedPreviewPlayhead({
     onError,
     undefined,
     initialSampleTimeMs ?? null,
+    holdReplay,
   );
 
   const disabled = !lease || !generation;

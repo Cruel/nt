@@ -263,7 +263,7 @@ describe('resident timeline transport', () => {
     const sample = vi.fn().mockResolvedValue(undefined);
     const lease = {
       send: (action: (controller: unknown) => Promise<unknown>) =>
-        action({ setFocusedPreviewSampleTime: sample }),
+        action({ setFocusedPreviewSampleTime: sample, isFocusedControllerActive: () => false }),
     } as unknown as PreviewHostLease;
     const error = vi.fn();
     const view = render(
@@ -297,8 +297,24 @@ describe('resident timeline transport', () => {
       expect(sample.mock.calls).toHaveLength(pausedCount + 1);
       const seqs = sample.mock.calls.map((call) => call[1] as number);
       expect(seqs.every((seq, i) => i === 0 || seq > seqs[i - 1]!)).toBe(true);
+      // A new document repeats the sample, unless another control owns the clock.
+      const playhead = (generation: number, holdReplay: boolean) => (
+        <FocusedPreviewPlayhead
+          lease={lease}
+          generation={generation}
+          durationMs={80}
+          holdReplay={holdReplay}
+          onError={error}
+        />
+      );
+      view.rerender(playhead(8, true));
+      advance(16);
+      expect(sample.mock.calls).toHaveLength(pausedCount + 1);
+      view.rerender(playhead(9, false));
+      advance(16);
+      expect(sample.mock.calls.at(-1)).toEqual([9, expect.any(Number), 40]);
       view.unmount();
-      expect(sample.mock.calls.at(-1)).toEqual([7, expect.any(Number), null]);
+      expect(sample.mock.calls.at(-1)).toEqual([9, expect.any(Number), null]);
       expect(error).not.toHaveBeenCalled();
     } finally {
       view.unmount();

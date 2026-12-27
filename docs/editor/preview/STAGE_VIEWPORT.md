@@ -73,6 +73,10 @@ While a Stage is being edited, its replacement is prepared with the full-workspa
 publish the authored framing and restore the workspace afterwards: the restore can wait a frame, and the
 picture flashes with letterbox bars.
 
+A replacement of the same Stage continues the preview: it keeps the playhead, each parked video and the running
+video decoders. The document's `sampleTimeMs` is only the starting point, so do not restart from it when an edit
+needs new resources, such as a new mask image.
+
 A replacement with Layout surfaces is published one frame after it is admitted. Admission draws each Layout
 before its `onshow` handler runs, so publishing in the same frame shows a Layout that is not set up yet.
 

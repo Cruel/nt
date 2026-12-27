@@ -4122,6 +4122,9 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
     drain_async();
     INFO(last_diagnostic);
     REQUIRE(completions.back() == std::pair<std::string, std::string>{"layout-add", "applied"});
+    // New resources need a replacement, but the playhead must not jump back to the document's time.
+    REQUIRE(world_backend.fixed_clock());
+    CHECK(world_backend.fixed_clock()->gameplay_time == std::chrono::milliseconds{250});
     const auto after_layout_gen = world_backend.generation();
     CHECK(after_layout_gen > after_mat_gen);
 

@@ -194,6 +194,8 @@ private:
         std::optional<core::RoomPresentationResolution> room_resolution;
         std::optional<core::RuntimePresentationSnapshot> snapshot;
         core::StageOccurrences occurrences;
+        // The document's sample time selects video seed frames. The playhead can move after it.
+        std::optional<std::uint64_t> authored_sample_time_ms;
         std::optional<std::uint64_t> sample_time_ms;
         std::optional<core::FocusedModelPreviewFadePolicy> model_preview_fades;
         core::editor::FocusedSpringBonePreview spring_bone_preview =

@@ -1538,6 +1538,7 @@ export function StageEditor({
                   autoPlay={!!modelAudition && !layeredAudition}
                   liveModelAudition={!!layeredAudition}
                   initialSampleTimeMs={edit && hasVideo ? 0 : null}
+                  holdReplay={playAllVideos}
                   onPlayingChange={setTimelinePlaying}
                   onError={setError}
                 />

@@ -16,7 +16,11 @@ export function useFocusedPreviewSampleTime(
   onError: (message: string) => void,
   videoTargetNodePath?: readonly string[] | null,
   releaseSampleTimeMs: number | null = null,
+  holdReplay = false,
 ) {
+  // While another control owns the clock, a new document must not repeat this playhead's sample.
+  const latestHoldReplay = useRef(holdReplay);
+  latestHoldReplay.current = holdReplay;
   const targetKey = videoTargetNodePath?.length ? JSON.stringify(videoTargetNodePath) : '';
   const latestSample = useRef(sampleTimeMs);
   latestSample.current = sampleTimeMs;
@@ -73,6 +77,11 @@ export function useFocusedPreviewSampleTime(
           lastSent === undefined &&
           sample === previousSample.current &&
           currentTargetKey === previousTargetKey.current;
+        if (replay && latestHoldReplay.current) {
+          lastSent = sample;
+          lastSentTargetKey = currentTargetKey;
+          return;
+        }
         previousSample.current = lastSent = sample;
         previousTargetKey.current = lastSentTargetKey = currentTargetKey;
         const sequence = nextFocusedPreviewSampleSeq();

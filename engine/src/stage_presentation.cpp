@@ -1629,7 +1629,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             auto prepared = prepare_sprite(
                 candidate->sprites, previous ? &previous->sprites : nullptr,
                 previous ? &previous->dormant_motions : nullptr, key, visual, world.has_value(),
-                panel_material_keys.contains(key), m_resources, refresh_resources, m_clock,
+                panel_material_keys.contains(key), m_resources, refresh_resources,
+                !refresh_resources || m_continue_playback, m_clock,
                 playback == playback_by_sprite.end() ? nullptr : playback->second);
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
@@ -2656,6 +2657,44 @@ void seed_fixed_sample_frame(RealizedStageFrame& frame, std::uint64_t sample_tim
         highlight.gameplay_start = highlight.unscaled_start = std::chrono::microseconds{0};
 }
 
+void park_video_samples(RealizedStageFrame& frame, const core::StageSnapshot& snapshot,
+                        const std::map<std::vector<core::StageNodeId>, std::uint64_t>& samples)
+{
+    if (samples.empty())
+        return;
+    for (const auto& stage : snapshot.stages) {
+        for (const auto& node : stage.nodes) {
+            if (!node.key.address.composition_instances.empty())
+                continue;
+            const auto parked = samples.find(node.key.address.terminal);
+            if (parked == samples.end())
+                continue;
+            for (auto& [sprite_key, sprite] : frame.sprites) {
+                if (sprite_key.node != node.occurrence)
+                    continue;
+                sprite.motion_anchor_ms = static_cast<long double>(parked->second);
+                sprite.motion_paused = true;
+                sprite.playback.speed = 1.0;
+                sprite.playback.loop = false;
+            }
+        }
+    }
+}
+
+bool hide_unready_new_videos(RealizedStageFrame& frame, const RealizedStageFrame* previous,
+                             std::uint64_t sample_time_ms)
+{
+    bool hidden = false;
+    for (auto& [sprite_key, sprite] : frame.sprites) {
+        if ((!previous || !previous->sprites.contains(sprite_key)) &&
+            sprite.resource.video_stream && !sprite_fixed_sample_ready(sprite, sample_time_ms)) {
+            sprite.awaiting_initial_fixed_video_sample = true;
+            hidden = true;
+        }
+    }
+    return hidden;
+}
+
 } // namespace
 
 core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>
@@ -2664,7 +2703,7 @@ StagePresentationBackend::prepare_replacement(
     Size viewport, const Admission& admit, std::optional<std::uint64_t> sample_time_ms,
     std::optional<core::FocusedModelPreviewFadePolicy> model_preview_fades,
     std::optional<FocusedCharacterAudition> character_audition, bool live_spring_preview,
-    bool workspace_viewport)
+    bool workspace_viewport, bool continue_playback)
 {
     using Result = core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>;
     auto candidate = std::make_unique<StagePresentationBackend>(
@@ -2678,8 +2717,10 @@ StagePresentationBackend::prepare_replacement(
         candidate->m_model_preview_fades.has_value() || candidate->m_character_audition.has_value();
     candidate->m_clock = sample_time_ms ? std::optional{core::RuntimeClockUpdate{}}
                                         : (m_fixed_sample ? std::nullopt : m_clock);
-    auto prepared = candidate->prepare(snapshot.stages, viewport, snapshot.revision,
-                                       sample_time_ms || m_fixed_sample ? nullptr : frame(), true,
+    candidate->m_continue_playback = continue_playback;
+    const auto* previous =
+        continue_playback || !(sample_time_ms || m_fixed_sample) ? frame() : nullptr;
+    auto prepared = candidate->prepare(snapshot.stages, viewport, snapshot.revision, previous, true,
                                        &snapshot, workspace_viewport);
     if (!prepared)
         return Result::failure(std::move(prepared).error());
@@ -2698,11 +2739,19 @@ StagePresentationBackend::prepare_replacement(
         // Establish deterministic epochs without seeking to time zero first.
         auto& frame = *candidate->m_frames.find(snapshot.revision)->second;
         seed_fixed_sample_frame(frame, *sample_time_ms);
+        if (continue_playback) {
+            candidate->m_video_preview_samples = m_video_preview_samples;
+            park_video_samples(frame, *snapshot.stages, m_video_preview_samples);
+        }
         core::RuntimeClockUpdate clock;
         clock.gameplay_time = clock.unscaled_presentation_time =
             std::chrono::milliseconds(*sample_time_ms);
         candidate->realize(clock);
-        if (!fixed_sprite_sample_ready(frame.sprites, *sample_time_ms))
+        if (continue_playback) {
+            // Reused decoders hold their displayed frame. New videos appear when they are ready.
+            hide_unready_new_videos(frame, previous, *sample_time_ms);
+            candidate->rebuild_batches(frame, false);
+        } else if (!fixed_sprite_sample_ready(frame.sprites, *sample_time_ms))
             return failure<std::unique_ptr<StagePresentationBackend>>(
                 "stage.preview_sample_unready", "Fixed Stage video sample is not ready.");
         // A speculative candidate is not an admitted revision. Cap warnings
@@ -2904,7 +2953,7 @@ void StagePresentationBackend::adopt_replacement(StagePresentationBackend& prepa
     m_snapshots.merge(prepared.m_snapshots);
     m_revision = revision;
     m_fixed_sample = prepared.m_fixed_sample;
-    m_video_preview_samples.clear();
+    m_video_preview_samples = std::move(prepared.m_video_preview_samples);
     m_focused_model_live = prepared.m_focused_model_live;
     m_live_spring_preview = prepared.m_live_spring_preview;
     m_focused_live_mode = prepared.m_focused_live_mode;
@@ -2970,38 +3019,12 @@ core::Result<void, core::Diagnostics> StagePresentationBackend::reconcile_focuse
         sampler.m_revision = snapshot.revision;
         reset_character_speech(candidate_frame->sprites);
         seed_fixed_sample_frame(*candidate_frame, sample_time_ms);
-        if (!m_video_preview_samples.empty()) {
-            for (const auto& stage : snapshot.stages->stages) {
-                for (const auto& node : stage.nodes) {
-                    if (!node.key.address.composition_instances.empty())
-                        continue;
-                    const auto parked = m_video_preview_samples.find(node.key.address.terminal);
-                    if (parked == m_video_preview_samples.end())
-                        continue;
-                    for (auto& [sprite_key, sprite] : candidate_frame->sprites) {
-                        if (sprite_key.node != node.occurrence)
-                            continue;
-                        sprite.motion_anchor_ms = static_cast<long double>(parked->second);
-                        sprite.motion_paused = true;
-                        sprite.playback.speed = 1.0;
-                        sprite.playback.loop = false;
-                    }
-                }
-            }
-        }
+        park_video_samples(*candidate_frame, *snapshot.stages, m_video_preview_samples);
         core::RuntimeClockUpdate clock;
         clock.gameplay_time = clock.unscaled_presentation_time =
             std::chrono::milliseconds(sample_time_ms);
         sampler.realize(clock);
-        bool suppressed_unready = false;
-        for (auto& [sprite_key, sprite] : candidate_frame->sprites) {
-            if (!previous->sprites.contains(sprite_key) && sprite.resource.video_stream &&
-                !sprite_fixed_sample_ready(sprite, sample_time_ms)) {
-                sprite.awaiting_initial_fixed_video_sample = true;
-                suppressed_unready = true;
-            }
-        }
-        if (suppressed_unready)
+        if (hide_unready_new_videos(*candidate_frame, previous, sample_time_ms))
             rebuild_batches(*candidate_frame, false);
         auto diagnostics = std::exchange(sampler.m_diagnostics, {});
         if (!diagnostics.empty())

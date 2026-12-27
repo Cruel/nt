@@ -7114,6 +7114,70 @@ TEST_CASE("video visual-alpha hits use displayed WebP page and ignore decoder de
     CHECK(backend.revision().value() == snapshot.publication.revision);
 }
 
+TEST_CASE("Focused replacement continues video playback instead of showing the first frame",
+          "[stage-backend][video]")
+{
+    FakeWorldResources resources;
+    resources.add_texture("rain-a", 21, 4, 1);
+    StagePresentationBackend backend(resources);
+    StageOccurrences occurrences;
+    auto draft = room_draft();
+    draft.interactables.push_back(
+        {id<InteractableInstanceId>("video"),
+         {id<RoomId>("room"), id<RoomPlacementId>("place")},
+         {0, 0, 1, 1},
+         compiled::AnimationVisual{id<AnimationId>("alpha-video"), std::nullopt}});
+    draft.interactables.front().occurrence = id<RoomInteractableEntryId>("first");
+    auto snapshot = lower_room_test(resources, occurrences, draft, {100, 100});
+    const auto publish = [&](std::uint64_t revision, std::uint64_t time, bool continue_playback) {
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        auto candidate =
+            backend.prepare_replacement(resources, snapshot, {100, 100}, {}, time, std::nullopt,
+                                        std::nullopt, false, false, continue_playback);
+        if (candidate)
+            backend.adopt_replacement(*candidate.value());
+        return static_cast<bool>(candidate);
+    };
+    const auto displayed_stream = [&] {
+        return backend.frame()->sprites.begin()->second.resource.video_stream;
+    };
+    const auto mask = [&] {
+        return backend.frame()->outputs.front().batch.commands().front().video_alpha_mask;
+    };
+    const auto playing = resources.alpha_video;
+    // A replacement resolves a new decoder that has no frame yet.
+    const auto replace_decoder = [&] {
+        resources.alpha_video = std::make_shared<ScriptedAlphaVideoStream>();
+        resources.alpha_video->delayed = true;
+    };
+
+    REQUIRE(publish(101, 75, false));
+    REQUIRE(mask());
+    CHECK(mask()->handle == 92);
+
+    replace_decoder();
+    CHECK_FALSE(publish(102, 75, false));
+    REQUIRE(publish(103, 75, true));
+    CHECK(displayed_stream() == playing);
+    REQUIRE(mask());
+    CHECK(mask()->handle == 92);
+
+    // A video played from its own controls keeps its position while the Stage stays at zero.
+    REQUIRE(backend.set_focused_preview_sample_time(0));
+    REQUIRE(mask());
+    CHECK(mask()->handle == 91);
+    std::optional<std::vector<StageNodeId>> video_path;
+    for (const auto& node : backend.frame()->snapshot->stages.front().nodes)
+        if (node.occurrence == backend.frame()->sprites.begin()->first.node)
+            video_path = node.key.address.terminal;
+    REQUIRE(video_path);
+    REQUIRE(backend.set_focused_preview_sample_time(75, video_path));
+    CHECK(mask()->handle == 92);
+    REQUIRE(publish(104, 0, true));
+    CHECK(displayed_stream() == playing);
+    CHECK(mask()->handle == 92);
+}
+
 TEST_CASE("motion-keyed custom hotspot geometry follows animation time and inactive intervals")
 {
     FakeWorldResources resources;

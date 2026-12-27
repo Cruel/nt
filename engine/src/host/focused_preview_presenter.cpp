@@ -3068,7 +3068,7 @@ FocusedPreviewPresenter::prepare_stage_state(
         .bar_color = document.environment.project_display.bar_color,
         .accessibility = document.environment.accessibility};
     state.materials = document.shader_materials;
-    state.sample_time_ms = document.sample_time_ms;
+    state.sample_time_ms = state.authored_sample_time_ms = document.sample_time_ms;
     state.model_preview_fades = document.model_preview_fades;
     state.spring_bone_preview = document.spring_bone_preview;
     state.hotspot_focus = document.hotspot_focus;
@@ -3627,7 +3627,9 @@ bool FocusedPreviewPresenter::set_sample_time(
                    request.sample_time_ms, request.video_target_node_path))
         return false;
     state.sample_request_seq = request.request_seq;
-    state.sample_time_ms = request.sample_time_ms;
+    // Playing one video parks only that video. The Stage playhead does not move.
+    if (!request.video_target_node_path)
+        state.sample_time_ms = request.sample_time_ms;
     return true;
 }
 
@@ -4943,7 +4945,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         m_dependencies.world_resources.stage_text_shaper());
     candidate.prepared_world_resources->bind_catalog(candidate.state.world_catalog);
     candidate.prepared_world_resources->set_fixed_preview_sample_time(
-        candidate.state.sample_time_ms);
+        candidate.state.authored_sample_time_ms);
     if (!candidate.state.snapshot) {
         m_dependencies.layouts.rollback_focused_preview();
         m_dependencies.complete(candidate.request, "failed",
@@ -4963,6 +4965,21 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         m_dependencies.workspace_viewport
             ? m_dependencies.workspace_viewport(candidate.request, *candidate.state.environment)
             : std::nullopt;
+    // An edit that needs new resources must not restart the preview the user is watching.
+    const auto plain_stage = [](const FocusedState& state) {
+        return state.owner.kind == FocusedContentKind::Stage && !state.owner.room_adapter &&
+               !state.static_only && !state.model_preview_fades && !state.character_audition &&
+               std::ranges::none_of(state.adapter_flags, [](bool flag) { return flag; });
+    };
+    const bool continue_playback =
+        plain_stage(m_committed) && plain_stage(candidate.state) &&
+        m_committed.owner.project_instance_id == candidate.state.owner.project_instance_id &&
+        m_committed.owner.record_id == candidate.state.owner.record_id &&
+        m_committed.owner.composition_adapter == candidate.state.owner.composition_adapter &&
+        m_committed.authored_sample_time_ms == candidate.state.authored_sample_time_ms &&
+        m_committed.leased_source_generation == candidate.state.leased_source_generation;
+    if (continue_playback)
+        candidate.state.sample_time_ms = m_committed.sample_time_ms;
     auto world_result = m_dependencies.stage.prepare_replacement(
         *candidate.prepared_world_resources, *candidate.state.snapshot,
         workspace_viewport.value_or(
@@ -4971,7 +4988,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         {}, candidate.state.sample_time_ms, candidate.state.model_preview_fades,
         candidate.state.character_audition,
         candidate.state.spring_bone_preview == core::editor::FocusedSpringBonePreview::Live,
-        workspace_viewport.has_value());
+        workspace_viewport.has_value(), continue_playback);
     if (m_dependencies.bind_candidate_environment)
         m_dependencies.bind_candidate_environment(nullptr);
     if (world_result && m_dependencies.admit_stage) {
@@ -5061,7 +5078,8 @@ void FocusedPreviewPresenter::publish_candidate(
     m_dependencies.world_resources.set_asset_lease_lookup_scope(
         assets::AssetLeaseLookupScope::FocusedPreview);
     m_dependencies.world_resources.bind_catalog(candidate.state.world_catalog);
-    m_dependencies.world_resources.set_fixed_preview_sample_time(candidate.state.sample_time_ms);
+    m_dependencies.world_resources.set_fixed_preview_sample_time(
+        candidate.state.authored_sample_time_ms);
     m_dependencies.stage.adopt_replacement(*candidate.prepared_stage);
     if (m_dependencies.world_presentation_changed)
         m_dependencies.world_presentation_changed();

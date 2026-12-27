@@ -406,6 +406,8 @@ public:
     // Focused preview resources belong to the candidate's manifest, not the
     // currently published catalog. Prepare independently, preserving only
     // compatible playback epochs; publish after the asset transaction commits.
+    // With continue_playback, the replacement keeps the live frame's clocks, video decoders and
+    // parked videos. Only valid while the asset source generation is unchanged.
     [[nodiscard]] core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>
     prepare_replacement(
         SpriteResourceResolver& resources, const core::RuntimePresentationSnapshot& snapshot,
@@ -413,7 +415,8 @@ public:
         std::optional<std::uint64_t> sample_time_ms = std::nullopt,
         std::optional<core::FocusedModelPreviewFadePolicy> model_preview_fades = std::nullopt,
         std::optional<FocusedCharacterAudition> character_audition = std::nullopt,
-        bool live_spring_preview = false, bool workspace_viewport = false);
+        bool live_spring_preview = false, bool workspace_viewport = false,
+        bool continue_playback = false);
     void adopt_replacement(StagePresentationBackend& prepared);
     // Publish a compatible focused Stage revision using the committed leases and
     // playback clocks. Failed preparation/admission leaves the live frame intact.
@@ -594,6 +597,7 @@ private:
     bool m_resources_dirty = false;
     bool m_fixed_sample = false;
     std::map<std::vector<core::StageNodeId>, std::uint64_t> m_video_preview_samples;
+    bool m_continue_playback = false; // Only while this backend is a replacement candidate.
     bool m_focused_replacement = false;
     bool m_focused_model_live = false;
     bool m_live_spring_preview = false;

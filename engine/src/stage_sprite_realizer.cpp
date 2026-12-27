@@ -401,8 +401,8 @@ core::Result<void, core::Diagnostics> sample_track_pose(const StageSpriteResourc
 core::Result<void, core::Diagnostics>
 prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* dormant,
                StageSpriteKey key, const core::Visual& visual, bool world, bool panel_material,
-               SpriteResourceResolver& resources, bool refresh_resources, const Clock& clock,
-               const ControlledStagePlayback* playback)
+               SpriteResourceResolver& resources, bool refresh_resources, bool retain_video_stream,
+               const Clock& clock, const ControlledStagePlayback* playback)
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (sprites.contains(key))
@@ -527,7 +527,7 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
         // Keep the displayed frame and decoder only when the resource generation
         // was not invalidated. Candidate preparation must never advance that stream.
         const bool upgrading_placeholder = placeholder_upgrade_compatible(*old, sprite);
-        if (!refresh_resources && old->resource.video_stream && !upgrading_placeholder) {
+        if (retain_video_stream && old->resource.video_stream && !upgrading_placeholder) {
             sprite.resource.video_stream = old->resource.video_stream;
             sprite.displayed_lease = old->displayed_lease;
             sprite.displayed_texture = old->displayed_texture;
@@ -563,7 +563,7 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
                 sprite.motion_paused = epoch.paused;
                 if (epoch.playback.identity)
                     sprite.playback = epoch.playback;
-                if (!refresh_resources && epoch.video_stream) {
+                if (retain_video_stream && epoch.video_stream) {
                     sprite.resource.video_stream = epoch.video_stream;
                     sprite.displayed_lease = epoch.displayed_lease;
                     sprite.displayed_texture = epoch.displayed_texture;
