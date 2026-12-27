@@ -98,7 +98,10 @@ export function StageVisualInspector({
     [project],
   );
 
-  const scrubField = (field: 'bounds' | 'sourceUv' | 'scrollPerSecond', value: unknown) => {
+  const scrubField = (
+    field: 'bounds' | 'sourceUv' | 'scrollPerSecond' | 'visualColor',
+    value: unknown,
+  ) => {
     if (disabled) return;
     transientScrub?.previewOps([
       {
@@ -603,9 +606,11 @@ export function StageVisualInspector({
           disabled={disabled}
           clearable={Boolean(node.visual || node.materialApplication)}
           compact
+          onScrub={transientScrub ? (next) => scrubField('visualColor', next) : undefined}
+          onScrubCancel={cancelScrub}
           onValueChange={(next) => {
-            if (!next && !node.visual && !node.materialApplication) return;
-            void commit({ visualColor: next ?? undefined });
+            if (!next && !node.visual && !node.materialApplication) return undefined;
+            return commit({ visualColor: next ?? undefined });
           }}
         />
       </div>

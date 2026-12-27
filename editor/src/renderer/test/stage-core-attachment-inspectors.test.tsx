@@ -894,6 +894,71 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     near(apply(bake({ brightness: 0.5, tint: '#ff0000' }), [1, 1, 1]), [0.5, 0, 0, 1]);
   });
 
+  it('previews a color drag live and saves it as one undo step on release', async () => {
+    const flushRaf = stubRaf();
+    admitNativeRendererCommandFixture(createBaseProject('world-3d'));
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'spot-key' }));
+    const color = () =>
+      useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[4]?.light as
+        | { color?: string }
+        | undefined;
+    const steps = () => useCommandStore.getState().history.entries.length;
+    const before = color()?.color;
+    const stepsBefore = steps();
+
+    fireEvent.click(screen.getByRole('button', { name: /choose color/i }));
+    const area = await screen.findByLabelText(/^Color area/);
+    area.setPointerCapture = vi.fn();
+    area.hasPointerCapture = () => false;
+    area.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+    const drag = async (points: readonly [number, number][]) => {
+      const [first, ...rest] = points;
+      fireEvent.pointerDown(area, {
+        button: 0,
+        buttons: 1,
+        clientX: first![0],
+        clientY: first![1],
+      });
+      for (const [clientX, clientY] of rest)
+        fireEvent.pointerMove(area, { buttons: 1, clientX, clientY });
+      await act(async () => flushRaf());
+    };
+
+    host.transientPatch.mockClear();
+    host.transientClear.mockClear();
+    await drag([
+      [20, 20],
+      [50, 40],
+      [80, 60],
+    ]);
+    const op = host.transientPatch.mock.lastCall?.[0].ops[0];
+    expect(op).toMatchObject({ path: '/light/color', value: expect.stringMatching(/^#/) });
+    expect(steps()).toBe(stepsBefore);
+    expect(color()?.color).toBe(before);
+
+    // Escape restores the saved color.
+    fireEvent.keyDown(area, { key: 'Escape' });
+    expect(host.transientClear).toHaveBeenCalled();
+    fireEvent.pointerUp(area);
+    expect(steps()).toBe(stepsBefore);
+
+    await drag([
+      [30, 30],
+      [60, 30],
+      [90, 30],
+    ]);
+    const last = (host.transientPatch.mock.lastCall![0].ops[0] as { value: string }).value;
+    fireEvent.pointerUp(area);
+    await waitFor(() => expect(color()?.color).toBe(last));
+    expect(steps()).toBe(stepsBefore + 1);
+    await act(async () => {
+      await useCommandStore.getState().undoAsync();
+    });
+    expect(color()?.color).toBe(before);
+    flushRaf();
+  });
+
   it('edits World 3D Camera projection/FOV and Light ColorField, live-scrubs intensity/cones, and toggles nested Shadows', async () => {
     const flushRaf = stubRaf();
     admitNativeRendererCommandFixture(createBaseProject('world-3d'));

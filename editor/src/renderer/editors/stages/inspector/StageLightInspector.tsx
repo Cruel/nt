@@ -53,8 +53,11 @@ export function StageLightInspector({
       | 'shadowNear'
       | 'shadowFar'
       | 'shadowBias'
-      | 'shadowNormalBias',
-    value: number,
+      | 'shadowNormalBias'
+      | 'color'
+      | 'skyColor'
+      | 'groundColor',
+    value: number | string,
   ) => {
     if (disabled) return;
     const current = (light as Record<string, unknown>)[field];
@@ -79,6 +82,9 @@ export function StageLightInspector({
       | 'shadowBias'
       | 'shadowNormalBias',
   ) => (transientScrub ? (next: number) => scrubLightField(field, next) : undefined);
+
+  const maybeScrubColor = (field: 'color' | 'skyColor' | 'groundColor') =>
+    transientScrub ? (next: string) => scrubLightField(field, next) : undefined;
 
   const handleKindChange = (kind: string) => {
     if (!kind) {
@@ -152,9 +158,9 @@ export function StageLightInspector({
               disabled={disabled}
               clearable={false}
               compact
-              onValueChange={(next) => {
-                if (next) void patchLight({ skyColor: next });
-              }}
+              onScrub={maybeScrubColor('skyColor')}
+              onScrubCancel={cancelScrub}
+              onValueChange={(next) => (next ? patchLight({ skyColor: next }) : undefined)}
             />
           </div>
           <div className="space-y-1">
@@ -165,9 +171,9 @@ export function StageLightInspector({
               disabled={disabled}
               clearable={false}
               compact
-              onValueChange={(next) => {
-                if (next) void patchLight({ groundColor: next });
-              }}
+              onScrub={maybeScrubColor('groundColor')}
+              onScrubCancel={cancelScrub}
+              onValueChange={(next) => (next ? patchLight({ groundColor: next }) : undefined)}
             />
           </div>
         </>
@@ -180,9 +186,9 @@ export function StageLightInspector({
             disabled={disabled}
             clearable={false}
             compact
-            onValueChange={(next) => {
-              if (next) void patchLight({ color: next });
-            }}
+            onScrub={maybeScrubColor('color')}
+            onScrubCancel={cancelScrub}
+            onValueChange={(next) => (next ? patchLight({ color: next }) : undefined)}
           />
         </div>
       )}

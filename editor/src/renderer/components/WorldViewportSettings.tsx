@@ -279,6 +279,7 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
               <ColorField
                 value={style.editableColor}
                 ariaLabel={t('viewport.editableColor')}
+                onScrub={(color) => setStyle({ editableColor: color })}
                 onValueChange={(color) => setStyle({ editableColor: color ?? '' })}
               />
             </div>
@@ -287,6 +288,7 @@ export function WorldViewportSettings({ visible = true }: { visible?: boolean })
               <ColorField
                 value={style.readOnlyColor}
                 ariaLabel={t('viewport.readOnlyColor')}
+                onScrub={(color) => setStyle({ readOnlyColor: color })}
                 onValueChange={(color) => setStyle({ readOnlyColor: color ?? '' })}
               />
             </div>
