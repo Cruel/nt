@@ -2238,7 +2238,7 @@ struct WriteStageParameter {
 };
 } // namespace
 
-std::optional<StageParameterValue> stage_parameter(const VisualMask* mask,
+std::optional<StageParameterValue> stage_parameter(const Emission* emission, const VisualMask* mask,
                                                    const Deformation* deformation,
                                                    std::optional<float> blur_radius,
                                                    std::string_view path) noexcept
@@ -2248,7 +2248,8 @@ std::optional<StageParameterValue> stage_parameter(const VisualMask* mask,
     if (path == stage_blur_parameter) {
         if (blur_radius)
             result = double{*blur_radius};
-    } else if (!mask || !visit_mask_parameter(*mask, path, read)) {
+    } else if ((!emission || !visit_emission_parameter(*emission, path, read)) &&
+               (!mask || !visit_mask_parameter(*mask, path, read))) {
         if (deformation)
             visit_deformation_parameter(*deformation, path, read);
     }
@@ -2258,13 +2259,9 @@ std::optional<StageParameterValue> stage_parameter(const VisualMask* mask,
 std::optional<StageParameterValue> stage_parameter(std::span<const StageAttachment> attachments,
                                                    bool flatten, std::string_view path) noexcept
 {
-    if (const auto* compositing = stage_compositing(attachments);
-        compositing && compositing->emission) {
-        std::optional<StageParameterValue> result;
-        if (visit_emission_parameter(*compositing->emission, path, ReadStageParameter{result}))
-            return result;
-    }
-    return stage_parameter(stage_visual_mask(attachments), stage_deformation(attachments),
+    const auto* compositing = stage_compositing(attachments);
+    return stage_parameter(compositing && compositing->emission ? &*compositing->emission : nullptr,
+                           stage_visual_mask(attachments), stage_deformation(attachments),
                            flatten ? std::optional{stage_blur_radius(attachments)} : std::nullopt,
                            path);
 }

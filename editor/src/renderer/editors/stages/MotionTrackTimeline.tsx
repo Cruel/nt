@@ -86,7 +86,7 @@ function stageParameterDefault(path: string): Frame['value'] {
   if (typeof found === 'string') throw new Error('Unknown Stage parameter.');
   return typeof found.default === 'number'
     ? found.default
-    : [found.default[0] ?? 0, found.default[1] ?? 0];
+    : ([...found.default] as [number, number] | [number, number, number]);
 }
 const TimelineError = createContext<(message: string) => void>(() => undefined);
 const TimelineRange = createContext<TimelineView>({ start: 0, end: 1000, sample: null });

@@ -3760,6 +3760,7 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
             }
         };
         const auto stage_parameters = [&](const core::MountedStageNode& node, float* blur_radius,
+                                          std::optional<core::Emission>& emission,
                                           std::optional<core::VisualMask>& mask,
                                           std::optional<core::Deformation>& deformation) -> bool {
             core::StageParameterOverride pre_bases;
@@ -3772,7 +3773,8 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                 auto base_it = pre_bases.find(driver.parameter);
                 if (base_it == pre_bases.end()) {
                     const auto current = core::stage_parameter(
-                        mask ? &*mask : nullptr, deformation ? &*deformation : nullptr,
+                        emission ? &*emission : nullptr, mask ? &*mask : nullptr,
+                        deformation ? &*deformation : nullptr,
                         blur_radius ? std::optional{*blur_radius} : std::nullopt, driver.parameter);
                     if (!current)
                         continue;
@@ -3808,6 +3810,8 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                     found != accumulated.end())
                     *blur_radius = static_cast<float>(std::get<double>(found->second));
             }
+            if (emission)
+                core::apply_stage_parameters(*emission, accumulated);
             if (mask)
                 core::apply_stage_parameters(*mask, accumulated);
             if (deformation)
@@ -3858,8 +3862,11 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                 draw.world = batch.commands[i].world = resolved_matrix;
                 if (auto& binding = batch.commands[i].material_binding)
                     material(draw.node, *binding);
-                if (stage_parameters(*definition->second, nullptr, draw.visual_mask,
+                if (stage_parameters(*definition->second, nullptr, draw.emission, draw.visual_mask,
                                      draw.deformation)) {
+                    if (draw.emission)
+                        batch.commands[i].emission =
+                            emission_draw(output, draw.node, *draw.emission);
                     if (draw.deformation && batch.commands[i].grid)
                         if (const auto* plane = std::get_if<Rect>(&draw.shape))
                             batch.commands[i].deformation = deformation_draw(
@@ -3961,8 +3968,10 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                         material(draw.node, command);
                         if (const auto definition = nodes.find(draw.node);
                             definition != nodes.end() &&
-                            stage_parameters(*definition->second, nullptr, draw.visual_mask,
-                                             draw.deformation)) {
+                            stage_parameters(*definition->second, nullptr, draw.emission,
+                                             draw.visual_mask, draw.deformation)) {
+                            if (draw.emission)
+                                command.emission = emission_draw(output, draw.node, *draw.emission);
                             Rect fit{0, 0, 1, 1};
                             if (const auto sprite =
                                     source.sprites.find({draw.node, draw.attachment_index});
@@ -3991,15 +4000,21 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                     continue;
                 const auto geom = output.geometry.groups.find(group.node);
                 float blur = group.blur_radius;
+                auto emission =
+                    geom != output.geometry.groups.end() ? geom->second.emission : std::nullopt;
                 auto mask =
                     geom != output.geometry.groups.end() ? geom->second.visual_mask : std::nullopt;
-                if (stage_parameters(*definition->second, &blur, mask, group.deformation)) {
+                if (stage_parameters(*definition->second, &blur, emission, mask,
+                                     group.deformation)) {
                     group.blur_radius = std::min(blur, group.blur_range.maximum);
                     if (geom != output.geometry.groups.end()) {
                         geom->second.blur_radius = group.blur_radius;
+                        geom->second.emission = emission;
                         geom->second.visual_mask = mask;
                         geom->second.deformation = group.deformation;
                     }
+                    if (emission && group.composite.emission)
+                        group.composite.emission = emission_draw(output, group.node, *emission);
                     if (mask && group.composite.visual_mask)
                         mask_canvas_draw(group.composite, output, group.node, *mask,
                                          geom != output.geometry.groups.end() && geom->second.bounds

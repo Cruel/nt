@@ -785,6 +785,12 @@ data:
       {
         type: 'speech-reactive',
         property: 'stageParameter',
+        parameter: 'compositing.emission.strength',
+        amplitude: 3,
+      },
+      {
+        type: 'speech-reactive',
+        property: 'stageParameter',
         parameter: 'deformation.weightedTransform.r.rotation',
         amplitude: 15,
       },
@@ -811,6 +817,14 @@ data:
         type: 'pointer-parallax',
         property: 'stageParameter',
         parameter: 'compositing.mask.offset',
+        axisScale: 1,
+        maxOffset: 10,
+      },
+      // Colors take no numeric offset
+      {
+        type: 'pointer-parallax',
+        property: 'stageParameter',
+        parameter: 'compositing.emission.tint',
         axisScale: 1,
         maxOffset: 10,
       },

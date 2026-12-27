@@ -233,6 +233,59 @@ TEST_CASE("Stage parameter channels interpolate, blend and oscillate by canonica
     }
 }
 
+TEST_CASE("Emission tint channels blend in linear light and only replace",
+          "[motion-track][compositing]")
+{
+    using P = MotionProperty;
+    const MotionChannel tint{{}, P::StageParameter, "compositing.emission.tint"};
+    const auto at = [](const MotionTrack& motion, const MotionChannel& channel, double time) {
+        const auto sampled = evaluate_motion_track(motion, time);
+        REQUIRE(sampled);
+        return std::get<StageRgb>(sampled.value().channels.at(channel).value);
+    };
+    const StageRgb from{1, 0, .8}, to{0, 1, .2};
+    auto motion = track({100, MotionKeyframes{tint, {{0, from}, {100, to}}}});
+    REQUIRE(validate_motion_track(motion));
+    // Half of linear 1 encodes to 0.735357. sRGB 0.8 and 0.2 average to linear 0.318466.
+    for (const auto time : {50, 0, 50}) {
+        const auto color = at(motion, tint, time);
+        if (time == 0) {
+            CHECK(color == from);
+            continue;
+        }
+        CHECK(color[0] == Approx(.735357).margin(1e-5));
+        CHECK(color[1] == Approx(.735357).margin(1e-5));
+        CHECK(color[2] == Approx(.599931).margin(1e-5));
+    }
+    // A held or committed end is the authored color itself.
+    CHECK(at(motion, tint, 100) == to);
+    CHECK(at(motion, tint, 500) == to);
+
+    // Light colors are already linear, so the same component type blends directly.
+    const MotionChannel light{{}, P::LightColor, {}};
+    CHECK(
+        at(track({100, MotionKeyframes{light, {{0, StageRgb{0, 0, 0}}, {100, StageRgb{1, 1, 1}}}}}),
+           light, 50) == StageRgb{.5, .5, .5});
+
+    motion.blend = MotionBlend::Additive;
+    const auto additive = validate_motion_track(motion);
+    REQUIRE_FALSE(additive);
+    CHECK(additive.error().front().code == "motion.invalid_blend");
+    const auto rejected = [&](MotionValue value) {
+        return !validate_motion_track(track({100, MotionKeyframes{tint, {{0, value}}}}));
+    };
+    CHECK(rejected(1.));
+    CHECK(rejected(std::array<double, 2>{1, 1}));
+    CHECK(rejected(std::array<double, 4>{1, 1, 1, 1}));
+    CHECK(rejected(compiled::MaterialColorValue{1, 1, 1, 1}));
+    CHECK(rejected(StageRgb{1, 1, 1.5}));
+    MotionOscillate wave{{}, MotionOscillationKind::Parameter, .5, 1000};
+    wave.parameter = tint.parameter;
+    CHECK_FALSE(validate_motion_track(track({1000, wave})));
+    wave.parameter = "compositing.emission.strength";
+    CHECK(validate_motion_track(track({1000, wave})));
+}
+
 TEST_CASE("Motion stagger offsets ordered targets without changing the source channel",
           "[motion-track]")
 {

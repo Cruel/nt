@@ -11,6 +11,7 @@
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_light.hpp"
+#include "noveltea/core/stage_parameter.hpp"
 
 #include <array>
 #include <cstddef>
@@ -146,6 +147,9 @@ struct MotionChannel {
 using MotionValue =
     std::variant<Vec3, Quaternion, bool, double, std::array<double, 2>, std::array<double, 3>,
                  std::array<double, 4>, compiled::MaterialColorValue>;
+// The Stage parameter value of a StageParameter sample, or null for any other type.
+[[nodiscard]] std::optional<StageParameterValue>
+stage_parameter_value(const MotionValue& value) noexcept;
 struct MotionKeyframe {
     std::int64_t time_ms;
     MotionValue value;

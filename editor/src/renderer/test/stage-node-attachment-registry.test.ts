@@ -570,9 +570,11 @@ describe('Stage Node attachment registry', () => {
       'reactive-driver',
       'stage-controller',
     ] as const) {
-      const timed = ['motion-track', 'reactive-driver', 'stage-controller'].includes(writer);
+      // Reactive Drivers add numeric offsets, which a color does not take.
       expect(stageParameterPaths(writer)).toEqual(
-        paths.filter((path) => !timed || !path.startsWith('compositing.emission.')),
+        paths.filter(
+          (path) => writer !== 'reactive-driver' || path !== 'compositing.emission.tint',
+        ),
       );
     }
     for (const path of paths)

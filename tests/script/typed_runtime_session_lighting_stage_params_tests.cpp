@@ -344,7 +344,8 @@ TEST_CASE("Finite Stage parameter Motion commits clamp on semantic skip and repl
         document["stages"].push_back(noveltea::core::json_access::parse(R"({
           "id":"effects","space":"canvas-2d","nodes":[
             {"id":"group","flatten":true,"flattenBounds":{"x":0,"y":0,"width":10,"height":10},
-             "gridMesh":{"columns":4,"rows":4},"deformation":{"kind":"sway","amplitude":4}}
+             "gridMesh":{"columns":4,"rows":4},"deformation":{"kind":"sway","amplitude":4},
+             "compositing":{"emission":{"strength":0}}}
           ]
         })")
                                          .value());
@@ -361,7 +362,20 @@ TEST_CASE("Finite Stage parameter Motion commits clamp on semantic skip and repl
              {"type":"keyframes","durationMs":1000,"target":"self","property":"stageParameter",
               "parameter":"compositing.blurRadius",
               "frames":[{"timeMs":0,"value":0},{"timeMs":1000,"value":100}]}
-           ]}}
+           ]}},
+          {"id":"ignite","durationMs":1000,"loop":"once","blend":"replace",
+           "root":{"type":"parallel","durationMs":1000,"children":[
+             {"type":"keyframes","durationMs":1000,"target":"self","property":"stageParameter",
+              "parameter":"compositing.emission.strength",
+              "frames":[{"timeMs":0,"value":0},{"timeMs":1000,"value":4}]},
+             {"type":"keyframes","durationMs":1000,"target":"self","property":"stageParameter",
+              "parameter":"compositing.emission.tint",
+              "frames":[{"timeMs":0,"value":[1,0,0]},{"timeMs":1000,"value":[0.1,0.7,0.3]}]}
+           ]}},
+          {"id":"flash","durationMs":1000,"loop":"once","blend":"replace",
+           "root":{"type":"keyframes","durationMs":1000,"target":"self",
+             "property":"stageParameter","parameter":"compositing.emission.strength",
+             "frames":[{"timeMs":0,"value":0},{"timeMs":1000,"value":9}]}}
         ])")
                                        .value();
         auto& opening = document["definitions"]["scenes"][1];
@@ -375,6 +389,13 @@ TEST_CASE("Finite Stage parameter Motion commits clamp on semantic skip and repl
             "await":true,"skippable":true,"playbackRate":1,"clock":"gameplay"
         })")
                                 .value();
+        auto ignite = motion;
+        ignite["id"] = "ignite-group";
+        ignite["track"]["id"] = "ignite";
+        auto flash = motion;
+        flash["id"] = "flash-group";
+        flash["track"]["id"] = "flash";
+        flash["persistence"] = "transient";
         const auto line = [](const char* id) {
             return jsoncons::json(jsoncons::json::object(
                 {{"id", id},
@@ -393,7 +414,7 @@ TEST_CASE("Finite Stage parameter Motion commits clamp on semantic skip and repl
                                      {"kind", "wait-duration"},
                                      {"durationMs", 1000},
                                      {"skippable", true}}),
-             motion,
+             motion, ignite, flash,
              jsoncons::json::object(
                  {{"id", "barrier"}, {"kind", "wait-input"}, {"skippable", false}}),
              line("second")}));
@@ -423,8 +444,12 @@ TEST_CASE("Finite Stage parameter Motion commits clamp on semantic skip and repl
     check(dispatch_settled(*fixture.session, core::FastForwardInput{}));
     const auto terminal = terminal_patch(*fixture.session);
     // Skip lands on the same constrained values that the last played sample would show.
-    CHECK(terminal == core::StageParameterOverride{{"compositing.blurRadius", 64.},
-                                                   {"deformation.sway.amplitude", 0.}});
+    // The transient flash leaves nothing behind.
+    CHECK(terminal ==
+          core::StageParameterOverride{{"compositing.blurRadius", 64.},
+                                       {"compositing.emission.strength", 4.},
+                                       {"compositing.emission.tint", core::StageRgb{.1, .7, .3}},
+                                       {"deformation.sway.amplitude", 0.}});
     check(dispatch_settled(*fixture.session, core::ContinueInput{}));
     settle(2);
     const auto slot = core::TypedSaveSlotId::manual(1);
@@ -634,6 +659,101 @@ TEST_CASE("Ambient Controller Light commands commit atomically and survive Save 
     context->retire();
     commit_load_candidate(fixture, slot);
     const auto& restored = fixture.session->presentation_state().stage_light_state();
+    REQUIRE(restored.size() == 1);
+    CHECK(restored.begin()->second == expected);
+}
+
+TEST_CASE("Controller Stage Parameter emission writes stay disposable until committed",
+          "[compositing][stage-controller]")
+{
+    Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        document["stages"].push_back(noveltea::core::json_access::parse(R"({
+          "id":"signs","space":"canvas-2d","nodes":[
+            {"id":"root","controller":{"script":{"kind":"script","id":"sign-controller"}},
+             "children":[
+              {"id":"left","flatten":true,"flattenBounds":{"x":0,"y":0,"width":10,"height":10},
+               "compositing":{"emission":{"strength":0}}},
+              {"id":"right","flatten":true,"flattenBounds":{"x":0,"y":0,"width":10,"height":10},
+               "compositing":{"emission":{"strength":0}}}]}
+          ]
+        })")
+                                         .value());
+        document["sessionStages"] = noveltea::core::json_access::parse(R"([
+          {"slotId":"signs","stage":{"kind":"stage","id":"signs"}}
+        ])")
+                                        .value();
+        document["resources"]["scripts"].push_back(jsoncons::json::object(
+            {{"id", "sign-controller"},
+             {"source",
+              jsoncons::json::object({{"kind", "inline-lua"}, {"source", "return {}"}})}}));
+    });
+    const auto started = dispatch_settled(*fixture.session, core::StartRuntimeInput{});
+    REQUIRE(started.diagnostics.empty());
+    REQUIRE(started.publication);
+    REQUIRE(started.publication->stages);
+    const auto snapshot = started.publication->stages;
+    const auto& root = stage_node_named(*snapshot, "root");
+    const auto& left = stage_node_named(*snapshot, "left");
+    const auto& right = stage_node_named(*snapshot, "right");
+    auto context = std::make_shared<StageControllerContext>(root.occurrence, &fixture.project);
+    core::StageEvaluationSamples samples;
+    ScriptRuntime controllers;
+    REQUIRE(controllers.initialize({&fixture.sources}));
+    REQUIRE(controllers.prepare_project_modules(fixture.project));
+    auto environment = controllers.create_controller_environment();
+    REQUIRE(environment);
+    auto& gateway = fixture.session->gateway();
+    runtime::RuntimeCapabilityIssuer issuer(gateway, gateway.generation());
+    auto invoked = controllers.invoke_controller_callback(
+        environment.value(),
+        {.source = R"(
+            local tint, strength = 'compositing.emission.tint', 'compositing.emission.strength'
+            local left = assert(__nt_controller_ctx:node('left'))
+            assert(left:parameter(tint).g == 1)
+            assert(left:commit_parameters({[strength]=2, [tint]={r=0.25, g=0.5, b=0.75}}))
+            assert(left:set_parameters({[strength]=9, [tint]={r=1, g=0, b=0.5}}))
+            for _, patch in ipairs({
+                {[strength]=5, [tint]={r=1, g=0}},
+                {[strength]=5, [tint]={r=1, g=0, b=0, a=1}},
+                {[strength]=5, [tint]={x=1, y=0}},
+                {[strength]=5, [tint]={r=1, g=0, x=0}},
+                {[strength]=5, [tint]={r=1, g=0, b=2}},
+                {[strength]=5, [tint]=1},
+                {[strength]={r=1, g=1, b=1}},
+            }) do
+                assert(not left:set_parameters(patch))
+                assert(not left:commit_parameters(patch))
+            end
+            local color = left:parameter(tint)
+            assert(color.r == 1 and color.g == 0 and color.b == 0.5)
+            assert(left:parameter(strength) == 9)
+        )",
+         .chunk_name = "sign-controller"},
+        issuer, core::ControllerCommandBatchInput{root.occurrence, root.key, {}}, context,
+        snapshot.get(), &samples);
+    if (!invoked)
+        UNSCOPED_INFO(invoked.error().message);
+    REQUIRE(invoked);
+    REQUIRE(invoked.value().batch);
+    REQUIRE(invoked.value().batch->commands.size() == 1);
+    REQUIRE(dispatch_settled(*fixture.session, *invoked.value().batch).diagnostics.empty());
+    const core::StageParameterOverride expected{
+        {"compositing.emission.strength", 2.},
+        {"compositing.emission.tint", core::StageRgb{.25, .5, .75}}};
+    CHECK(fixture.session->presentation_state().stage_parameter_state().at(left.key) == expected);
+
+    // The live frame shows the disposable value on one sign only, and a reset drops it.
+    samples.controllers = context->samples();
+    const auto live = core::evaluate_stage_parameters(left, samples);
+    CHECK(std::get<double>(live.at("compositing.emission.strength")) == 9);
+    CHECK(std::get<core::StageRgb>(live.at("compositing.emission.tint")) ==
+          core::StageRgb{1, 0, .5});
+    CHECK(core::evaluate_stage_parameters(right, samples).empty());
+    const auto slot = core::TypedSaveSlotId::manual(1);
+    REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());
+    context->retire();
+    commit_load_candidate(fixture, slot);
+    const auto& restored = fixture.session->presentation_state().stage_parameter_state();
     REQUIRE(restored.size() == 1);
     CHECK(restored.begin()->second == expected);
 }

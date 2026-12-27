@@ -202,7 +202,14 @@ export const stageNodeParameterContract = {
         maximum: 1,
       },
       default: [1, 1, 1],
-      writers: ['authored', 'composition-input', 'scene', 'lua'],
+      writers: [
+        'authored',
+        'composition-input',
+        'motion-track',
+        'scene',
+        'lua',
+        'stage-controller',
+      ],
     },
     {
       attachment: 'compositing',
@@ -214,7 +221,15 @@ export const stageNodeParameterContract = {
         maximum: 64,
       },
       default: 1,
-      writers: ['authored', 'composition-input', 'scene', 'lua'],
+      writers: [
+        'authored',
+        'composition-input',
+        'motion-track',
+        'scene',
+        'lua',
+        'reactive-driver',
+        'stage-controller',
+      ],
     },
     {
       attachment: 'deformation',

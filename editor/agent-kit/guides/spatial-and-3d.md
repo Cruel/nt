@@ -128,10 +128,11 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   Node must already have the mask, `emission`, deformation kind, slot or `flatten`. An animated blur counts toward the four blurred
   groups even at radius 0.
 
-- `compositing.emission.strength` and `compositing.emission.tint` take Composition bindings (`number` and
-  opaque `color` inputs), `set-stage-parameters` and `noveltea.stages.set_parameters` only. In a Scene step
-  write the tint as sRGB components from 0 to 1, `compositing.emission.tint: [0.1, 0.2, 0.9]`. In Lua write
-  `{r=0.1, g=0.2, b=0.9}`. Declare `emission: {strength: 0}` for a light that starts off.
+- `compositing.emission.strength` is a number that every writer above can change. `compositing.emission.tint`
+  is an opaque color. Bind it to a `color` input. In a Scene step or Motion Track keyframe write sRGB
+  components from 0 to 1, `[0.1, 0.2, 0.9]`. In Lua, including Stage Controllers, write `{r=0.1, g=0.2, b=0.9}`.
+  Tint tracks blend in linear light and need `blend: replace`. Reactive Drivers and `oscillate` cannot write
+  tint; use them on strength. Declare `emission: {strength: 0}` for a light that starts off.
 
 ## Visuals, Input Regions, and picking
 

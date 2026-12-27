@@ -746,10 +746,9 @@ stage_blend_mode(std::span<const StageAttachment> attachments) noexcept;
 [[nodiscard]] std::optional<StageParameterValue>
 stage_parameter(std::span<const StageAttachment> attachments, bool flatten,
                 std::string_view path) noexcept;
-[[nodiscard]] std::optional<StageParameterValue> stage_parameter(const VisualMask* mask,
-                                                                 const Deformation* deformation,
-                                                                 std::optional<float> blur_radius,
-                                                                 std::string_view path) noexcept;
+[[nodiscard]] std::optional<StageParameterValue>
+stage_parameter(const Emission* emission, const VisualMask* mask, const Deformation* deformation,
+                std::optional<float> blur_radius, std::string_view path) noexcept;
 // Writes a checked value. False when the target or the value does not fit.
 [[nodiscard]] bool set_stage_parameter(std::vector<StageAttachment>& attachments, bool flatten,
                                        std::string_view path, const StageParameterValue& value);

@@ -4869,8 +4869,14 @@ TEST_CASE("Stage parameters resolve one address each and refuse the rest", "[spa
     CHECK(expected("compositing", {}, "emission.strength") == Default{emission.strength});
     CHECK(expected("compositing", {}, "emission.tint") ==
           Default{emission.tint.r, emission.tint.g, emission.tint.b});
-    CHECK(error({"compositing", {}, {}, "emission.tint"}, Writer::motionTrack) ==
+    CHECK(error({"compositing", {}, {}, "emission.tint"}, Writer::reactiveDriver) ==
           Error::unsupported_writer);
+    CHECK_FALSE(valid_reactive_driver(
+        ReactiveDriver{ReactiveProperty::StageParameter, "compositing.emission.tint",
+                       LayoutClockDomain::Gameplay, PointerParallax{Vec2{1, 1}, 1, 0}}));
+    CHECK(valid_reactive_driver(
+        ReactiveDriver{ReactiveProperty::StageParameter, "compositing.emission.strength",
+                       LayoutClockDomain::Gameplay, PointerParallax{1.0, 1, 0}}));
 }
 
 TEST_CASE("Visual Masks validate their target, transform and thresholds",
@@ -5944,7 +5950,8 @@ TEST_CASE("Stage parameter evaluation honors controller precedence, blur reserva
     group.flatten_bounds = Rect{0, 0, 100, 100};
     group.grid_mesh = GridMesh{2, 2};
     group.attachments.emplace_back(
-        Compositing{.mask = VisualMask{.source = id<AssetId>("mask"), .cutoff = 0.2f}});
+        Compositing{.mask = VisualMask{.source = id<AssetId>("mask"), .cutoff = 0.2f},
+                    .emission = Emission{.strength = 0}});
     group.attachments.emplace_back(
         Deformation{.behavior = SwayDeformation{.direction = {1, 0}, .amplitude = 4.0f}});
     controller_root.children.push_back(group);
@@ -6015,6 +6022,16 @@ TEST_CASE("Stage parameter evaluation honors controller precedence, blur reserva
     CHECK(std::get<double>(post_ctrl.at("compositing.blurRadius")) == Catch::Approx(12.0));
     CHECK(std::get<std::array<double, 2>>(post_ctrl.at("deformation.sway.direction")) ==
           std::array<double, 2>{1.0, 0.0});
+
+    // Tint follows the same order, and a deformation channel does not disturb it.
+    constexpr auto tint = "compositing.emission.tint";
+    const StageRgb red{1, 0, 0}, green{0, 1, 0}, blue{0, 0, 1};
+    CHECK_FALSE(post_ctrl.contains(tint));
+    samples.parameter_motion_replace[group_it->occurrence][tint] = red;
+    samples.parameter_motion_finite[group_it->occurrence][tint] = green;
+    CHECK(std::get<StageRgb>(evaluate_stage_parameters(*group_it, samples).at(tint)) == green);
+    samples.controllers[group_it->occurrence].stage_parameters[tint] = blue;
+    CHECK(std::get<StageRgb>(evaluate_stage_parameters(*group_it, samples).at(tint)) == blue);
 
     // Blur reservation: reserved for controller-scoped flattened group and reactive-driver group,
     // NOT for private composition interior or unisolated clip.

@@ -115,7 +115,10 @@ describe('canonical Motion Track edits', () => {
     const track = createInlineTrack('effect', ['group']);
     const root = track.root;
     if (root.type !== 'keyframes') throw new Error('Expected keyframes');
-    const lane = (parameter: string | undefined, value: number | [number, number]) => ({
+    const lane = (
+      parameter: string | undefined,
+      value: number | [number, number] | [number, number, number],
+    ) => ({
       ...track,
       root: {
         ...root,
@@ -132,6 +135,14 @@ describe('canonical Motion Track edits', () => {
     ).toMatchObject({ blend: 'additive' });
     expect(() => normalizeTrack(lane('compositing.blurRadius', [1, 1]))).toThrow();
     expect(() => normalizeTrack(lane('compositing.blendMode', 0))).toThrow();
+    const tint = lane('compositing.emission.tint', [1, 0.5, 0]);
+    expect(normalizeTrack(tint)).toBeDefined();
+    // Color lanes only replace, so an additive track falls back.
+    expect(normalizeTrack({ ...tint, blend: 'additive' })).toMatchObject({ blend: 'replace' });
+    expect(() => normalizeTrack(lane('compositing.emission.tint', 1))).toThrow();
+    expect(() => normalizeTrack(lane('compositing.emission.tint', [1, 0]))).toThrow();
+    expect(() => normalizeTrack(lane('compositing.emission.tint', [1, 0, 2]))).toThrow(/range/);
+    expect(normalizeTrack(lane('compositing.emission.strength', 64))).toBeDefined();
     expect(() => normalizeTrack(lane(undefined, 0))).toThrow();
     const wave = (parameter?: string) => ({
       ...track,
@@ -147,6 +158,7 @@ describe('canonical Motion Track edits', () => {
     });
     expect(normalizeTrack(wave('deformation.sway.amplitude'))).toBeDefined();
     expect(() => normalizeTrack(wave('deformation.sway.anchor'))).toThrow();
+    expect(() => normalizeTrack(wave('compositing.emission.tint'))).toThrow();
     expect(() => normalizeTrack(wave())).toThrow();
   });
 

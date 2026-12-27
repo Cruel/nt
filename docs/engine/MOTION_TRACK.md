@@ -56,7 +56,8 @@ define the typed domain boundary.
   all its selected meshes. Replacement and additive lanes compose before
   disposable Controller writes, with the final weight clamped to [-4, 4].
   `stageParameter` lanes name a Compositing or Deformation setting by canonical path in
-  `parameter`, such as `compositing.blurRadius`. See
+  `parameter`, such as `compositing.blurRadius`. `compositing.emission.tint` takes sRGB
+  `[r, g, b]`, interpolates in linear light and requires replace blend. See
   [Attachment parameters](../architecture/SPATIAL_STAGE_CONTRACTS.md#attachment-parameters).
   Light lanes target a local World3D Light attachment. `lightColor` and
   `lightGroundColor` take `#rrggbb` values, decoded and interpolated in linear

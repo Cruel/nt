@@ -972,6 +972,15 @@ int read_stage_parameter(lua_State* state)
         lua_pushnumber(state, *number);
         return 1;
     }
+    if (const auto* rgb = std::get_if<core::StageRgb>(&*value)) {
+        constexpr std::array names{"r", "g", "b"};
+        lua_createtable(state, 0, 3);
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            lua_pushnumber(state, (*rgb)[i]);
+            lua_setfield(state, -2, names[i]);
+        }
+        return 1;
+    }
     const auto pair = std::get<std::array<double, 2>>(*value);
     lua_createtable(state, 0, 2);
     lua_pushnumber(state, pair[0]);
@@ -999,25 +1008,28 @@ template<bool Durable> int stage_parameter_patch(lua_State* state)
         if (lua_type(state, -1) == LUA_TNUMBER) {
             parsed = lua_tonumber(state, -1);
         } else if (lua_type(state, -1) == LUA_TTABLE) {
-            std::optional<double> x, y;
+            constexpr std::string_view fields = "xyrgb";
+            std::array<std::optional<double>, fields.size()> found;
             std::size_t count = 0;
             lua_pushnil(state);
             while (lua_next(state, -2)) {
                 ++count;
                 const auto field = string_arg(state, -2);
-                if (!field || lua_type(state, -1) != LUA_TNUMBER)
+                if (!field || field->size() != 1 || lua_type(state, -1) != LUA_TNUMBER)
                     return reject();
-                if (*field == "x")
-                    x = lua_tonumber(state, -1);
-                else if (*field == "y")
-                    y = lua_tonumber(state, -1);
-                else
+                const auto index = fields.find(*field);
+                if (index == fields.npos)
                     return reject();
+                found[index] = lua_tonumber(state, -1);
                 lua_pop(state, 1);
             }
-            if (!x || !y || count != 2)
+            const auto& [x, y, r, g, b] = found;
+            if (x && y && count == 2)
+                parsed = std::array<double, 2>{*x, *y};
+            else if (r && g && b && count == 3)
+                parsed = core::StageRgb{*r, *g, *b};
+            else
                 return reject();
-            parsed = std::array<double, 2>{*x, *y};
         } else {
             return reject();
         }

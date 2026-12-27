@@ -578,6 +578,8 @@ void refresh_canvas_groups(RealizedStageOutput& output, const StageMotionNodeSam
             found != output.geometry.groups.end()) {
             const auto& sampled = found->second;
             group.blur_radius = std::min(sampled.blur_radius, group.blur_range.maximum);
+            if (sampled.emission && group.composite.emission)
+                group.composite.emission = emission_draw(output, group.node, *sampled.emission);
             // A stand-in for an absent mask keeps no mask to update.
             if (sampled.visual_mask && group.composite.visual_mask)
                 group.composite.visual_mask = canvas_visual_mask(

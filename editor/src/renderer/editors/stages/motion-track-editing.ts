@@ -105,12 +105,18 @@ export function updateMarker<T extends InlineTrack>(
   return { ...track, markers: markers.sort((a, b) => a.timeMs - b.timeMs) };
 }
 
+function isColorParameter(path: string): boolean {
+  const found = resolveStageParameterPath(path, 'motion-track');
+  return typeof found !== 'string' && found.type === 'rgb';
+}
+
 export function requiresReplace(segment: MotionSegmentData): boolean {
   if ('children' in segment) return segment.children.some(requiresReplace);
   return (
     segment.type === 'keyframes' &&
     (segment.property === 'visible' ||
       segment.property === 'pivot' ||
+      (segment.property === 'stageParameter' && isColorParameter(segment.parameter ?? '')) ||
       segment.frames.some(
         (frame) => typeof frame.value === 'object' && !Array.isArray(frame.value),
       ))
@@ -243,6 +249,8 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
       if (typeof descriptor === 'string') throw new Error('Unknown Stage parameter.');
       if (property === 'textReveal' && track.blend === 'additive')
         throw new Error('Text reveal requires replace blend.');
+      if (descriptor?.type === 'rgb' && track.blend === 'additive')
+        throw new Error('Color parameters require replace blend.');
       if (count) frames += segment.frames.length;
       if (frames > 256) throw new Error('Motion keyframe count exceeds 256.');
       let previous = -1;
@@ -257,7 +265,7 @@ function validateTimeline(track: InlineTrack, validTargets?: readonly Target[]) 
           );
         previous = frame.timeMs;
         if (descriptor) {
-          if (kind !== descriptor.type.replace('vector', 'vec'))
+          if (kind !== { number: 'number', vector2: 'vec2', rgb: 'vec3' }[descriptor.type])
             throw new Error('Keyframe value does not match its property.');
           if (
             track.blend !== 'additive' &&

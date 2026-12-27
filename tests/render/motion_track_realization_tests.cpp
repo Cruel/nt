@@ -1911,6 +1911,9 @@ TEST_CASE("Finite blur motion leaves zero only with surfaces reserved at publica
     StageNode camera{.id = id<StageNodeId>("camera")};
     camera.attachments.emplace_back(Camera{Canvas2D{{500.0f, 300.0f}, 1.0f, 100.0f}});
     StageNode group{.id = id<StageNodeId>("group"), .flatten = true};
+    group.attachments.emplace_back(
+        Compositing{.emission = Emission{.strength = 0,
+                                         .mask = EmissionMask{.image = id<AssetId>("sprite-a")}}});
     const auto stage_id = id<StageId>("blur");
     SpatialDefinitions defs;
     defs.stages.emplace(stage_id, Stage{stage_id,
@@ -1928,6 +1931,11 @@ TEST_CASE("Finite blur motion leaves zero only with surfaces reserved at publica
         occurrences.bind_blur_reservations({key});
     REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()), rev2,
                              Size{500.0f, 300.0f}));
+    const auto lane = [](std::string_view path, MotionValue from, MotionValue to) {
+        return MotionSegment{
+            100, MotionKeyframes{{{}, MotionProperty::StageParameter, std::string{path}},
+                                 {{0, from}, {100, to}}}};
+    };
     const auto accepted = coordinator.accept(StageMotionOperation{
         .common = {.id = PresentationOperationId::from_number(1),
                    .duration = std::chrono::milliseconds{100},
@@ -1940,10 +1948,11 @@ TEST_CASE("Finite blur motion leaves zero only with surfaces reserved at publica
             MotionTrack{.id = id<MotionTrackId>("soften"),
                         .duration_ms = 100,
                         .root =
-                            MotionSegment{100, MotionKeyframes{{{},
-                                                                MotionProperty::StageParameter,
-                                                                std::string{stage_blur_parameter}},
-                                                               {{0, 0.}, {100, 64.}}}}},
+                            MotionSegment{
+                                100, MotionParallel{{lane(stage_blur_parameter, 0., 64.),
+                                                     lane("compositing.emission.strength", 0., 8.),
+                                                     lane("compositing.emission.tint",
+                                                          StageRgb{1, 0, 0}, StageRgb{0, 1, 0})}}}},
         .track_kind = MotionTrackRefKind::Record,
         .persistence = compiled::StageMotionPersistence::Transient,
         .completion = std::nullopt,
@@ -1970,16 +1979,127 @@ TEST_CASE("Finite blur motion leaves zero only with surfaces reserved at publica
         CHECK(groups.front().blur_range.maximum == 64);
         return groups.front().blur_radius;
     };
+    // The mask stays bound at strength 0, so raising it needs no new resources.
+    const auto check_emission = [](const RealizedStageOutput::Group& shown, float strength,
+                                   Color tint) {
+        REQUIRE(shown.composite.emission);
+        const auto& emission = *shown.composite.emission;
+        CHECK(emission.mask);
+        CHECK(emission.strength == Catch::Approx(strength));
+        CHECK(emission.tint.r == Catch::Approx(tint.r).margin(1e-5));
+        CHECK(emission.tint.g == Catch::Approx(tint.g).margin(1e-5));
+        CHECK(emission.tint.b == Catch::Approx(tint.b).margin(1e-5));
+    };
+    const auto composed = [&] {
+        const auto frame = transitions.compose(rev2);
+        REQUIRE(frame);
+        return frame.value().front().groups.front();
+    };
     CHECK(radius() == 0);
+    check_emission(composed(), 0, {1, 0, 0, 1});
     transitions.advance(make_clock(50, 50, 50, 50));
     CHECK(radius() == Catch::Approx(32));
+    check_emission(composed(), 4, {.735357f, .735357f, 0, 1});
     // Paused gameplay holds the sample.
     transitions.advance(make_clock(50, 90, 0, 40));
     CHECK(radius() == Catch::Approx(32));
+    check_emission(composed(), 4, {.735357f, .735357f, 0, 1});
     transitions.reset(PresentationCancellationReason::CheckpointLoad);
     const auto& settled = stages.frame()->outputs.front().groups;
     REQUIRE(settled.size() == 1);
     CHECK(settled.front().blur_radius == 0);
+    check_emission(settled.front(), 0, {1, 1, 1, 1});
+    CHECK(surface == surfaces);
+}
+
+TEST_CASE("Reactive emission strength is one sample per occurrence across Cameras",
+          "[reactive-driver][stage-parameter][compositing]")
+{
+    MotionTestResources resources;
+    const auto mount =
+        StageMountKey{SessionPresentationOwner{PresentationSessionId::from_number(1)},
+                      id<StageMountSlotId>("main")};
+    const auto camera = [](const char* name) {
+        StageNode node{.id = id<StageNodeId>(name)};
+        node.attachments.emplace_back(Camera{Canvas2D{{500.0f, 300.0f}, 1.0f}});
+        return node;
+    };
+    const auto sprite = [](const char* name) {
+        StageNode node{.id = id<StageNodeId>(name)};
+        node.attachments.emplace_back(
+            Visual{.source = compiled::ImageVisual{id<AssetId>("sprite-a")},
+                   .bounds = Rect{0, 0, 200, 120}});
+        return node;
+    };
+    const auto glow = [](StageNode& node, double scale) {
+        node.attachments.emplace_back(Compositing{
+            .emission =
+                Emission{.strength = 0, .mask = EmissionMask{.image = id<AssetId>("sprite-a")}}});
+        node.reactive_drivers.push_back(
+            ReactiveDriver{ReactiveProperty::StageParameter, "compositing.emission.strength",
+                           LayoutClockDomain::Gameplay, PointerParallax{scale, 64.0, 0.0}});
+    };
+    auto direct = sprite("direct");
+    glow(direct, 4);
+    StageNode group{
+        .id = id<StageNodeId>("group"), .flatten = true, .flatten_bounds = Rect{0, 0, 200, 120}};
+    glow(group, 12);
+    group.children.push_back(sprite("child"));
+
+    SpatialDefinitions spatial;
+    spatial.stages.emplace(
+        id<StageId>("stage"),
+        Stage{id<StageId>("stage"),
+              StageSpace::Canvas2D,
+              {camera("one"), camera("two"), std::move(direct), std::move(group)},
+              {{StageNodeAddress{{}, {id<StageNodeId>("one")}}, ViewportOutput{}},
+               {StageNodeAddress{{}, {id<StageNodeId>("two")}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(spatial, {{mount, id<StageId>("stage")}}));
+    std::uint16_t surface = 0;
+    StagePresentationBackend stages(resources, [&](Rect) {
+        ++surface;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{surface, surface}, {500, 300}}));
+    });
+    REQUIRE(stages.reconcile(std::make_shared<const StageSnapshot>(occurrences.snapshot()),
+                             PresentationSnapshotRevision::from_number(1), Size{500.0f, 300.0f}));
+    stages.realize(make_clock(0, 0));
+    REQUIRE(stages.frame());
+    const auto& neutral = stages.frame()->outputs;
+    REQUIRE(neutral.size() == 2);
+    const auto surfaces = surface;
+    REQUIRE(stages.sample_reactive(*stages.frame(), neutral, make_clock(0, 0), Vec2{375, 150}));
+    // Pointer x = 375/500 is +0.5 in clip space, half of each axis scale.
+    const auto moved =
+        stages.sample_reactive(*stages.frame(), neutral, make_clock(16, 16), Vec2{375, 150});
+    REQUIRE(moved);
+    REQUIRE(moved->outputs.size() == 2);
+    const auto check = [](const RealizedStageOutput& output, float direct_strength,
+                          float group_strength) {
+        REQUIRE(output.groups.size() == 1);
+        REQUIRE(output.groups.front().composite.emission);
+        CHECK(output.groups.front().composite.emission->mask);
+        CHECK(output.groups.front().composite.emission->strength == Catch::Approx(group_strength));
+        std::size_t direct_draws = 0;
+        for (const auto& command : output.batch.commands())
+            if (command.emission) {
+                ++direct_draws;
+                CHECK(command.emission->mask);
+                CHECK(command.emission->strength == Catch::Approx(direct_strength));
+            }
+        CHECK(direct_draws == 1);
+    };
+    for (const auto& output : moved->outputs)
+        check(output, 2, 6);
+    for (std::size_t i = 0; i < neutral.size(); ++i) {
+        check(neutral[i], 0, 0);
+        REQUIRE(neutral[i].geometry.sprites.size() == moved->outputs[i].geometry.sprites.size());
+        for (std::size_t j = 0; j < neutral[i].geometry.sprites.size(); ++j)
+            CHECK(neutral[i].geometry.sprites[j].corners ==
+                  moved->outputs[i].geometry.sprites[j].corners);
+    }
     CHECK(surface == surfaces);
 }
 

@@ -371,16 +371,7 @@ void accumulate_motion_track_sample(const MountedStage& stage, StageOccurrenceId
             auto& layer = sample.blend == MotionBlend::Additive ? out.eval.parameter_motion_additive
                           : as_finite                           ? out.eval.parameter_motion_finite
                                                                 : out.eval.parameter_motion_replace;
-            auto value = std::visit(
-                [](const auto& v) -> std::optional<StageParameterValue> {
-                    using T = std::decay_t<decltype(v)>;
-                    if constexpr (std::is_same_v<T, double> ||
-                                  std::is_same_v<T, std::array<double, 2>>)
-                        return v;
-                    else
-                        return std::nullopt;
-                },
-                ch_sample.value);
+            const auto value = stage_parameter_value(ch_sample.value);
             if (!value)
                 continue;
             auto& parameters = layer[occ];

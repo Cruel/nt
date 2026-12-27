@@ -123,6 +123,12 @@ bool finite_value(const MotionValue& value)
         value);
 }
 
+// Light channels hold the same type but store linear components.
+bool is_stage_rgb(MotionProperty property, const MotionValue& value)
+{
+    return property == MotionProperty::StageParameter && std::holds_alternative<StageRgb>(value);
+}
+
 bool valid_channel_value(const MotionChannel& channel, const MotionValue& value)
 {
     if ((channel.property == MotionProperty::MaterialParameter ||
@@ -159,9 +165,17 @@ bool valid_channel_value(const MotionChannel& channel, const MotionValue& value)
     case MotionProperty::StageParameter: {
         const auto* descriptor = stage_parameter_descriptor(
             channel.parameter, stage_node_registry::ParameterWriter::motionTrack);
-        return descriptor && (descriptor->type == stage_node_registry::ParameterType::number
-                                  ? std::holds_alternative<double>(value)
-                                  : std::holds_alternative<std::array<double, 2>>(value));
+        if (!descriptor)
+            return false;
+        switch (descriptor->type) {
+        case stage_node_registry::ParameterType::number:
+            return std::holds_alternative<double>(value);
+        case stage_node_registry::ParameterType::vector2:
+            return std::holds_alternative<std::array<double, 2>>(value);
+        case stage_node_registry::ParameterType::rgb:
+            return std::holds_alternative<StageRgb>(value);
+        }
+        return false;
     }
     }
     return false;
@@ -260,16 +274,13 @@ struct Schedule {
                         if (body.channel.property == MotionProperty::StageParameter &&
                             blend == MotionBlend::Replace &&
                             !valid_stage_parameter(
-                                body.channel.parameter,
-                                std::holds_alternative<double>(frame.value)
-                                    ? StageParameterValue{std::get<double>(frame.value)}
-                                    : StageParameterValue{std::get<std::array<double, 2>>(
-                                          frame.value)},
+                                body.channel.parameter, *stage_parameter_value(frame.value),
                                 stage_node_registry::ParameterWriter::motionTrack))
                             return fail("motion.parameter_domain",
                                         "Motion Track parameter value is outside its domain");
                         if (blend == MotionBlend::Additive &&
-                            std::holds_alternative<compiled::MaterialColorValue>(frame.value))
+                            (std::holds_alternative<compiled::MaterialColorValue>(frame.value) ||
+                             is_stage_rgb(body.channel.property, frame.value)))
                             return fail("motion.invalid_blend",
                                         "Color parameters require replace blend");
                         previous = frame.time_ms;
@@ -442,6 +453,30 @@ struct MotionInterpolation {
     }
 };
 
+// Blends authored sRGB components in linear light. Endpoints stay exact, so a committed or held
+// value equals its keyframe.
+struct SrgbInterpolation {
+    StageRgb interpolate(const StageRgb& left, const StageRgb& right,
+                         double fraction) const noexcept
+    {
+        if (fraction == 0)
+            return left;
+        if (fraction == 1)
+            return right;
+        StageRgb result{};
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            const auto decode = [](double c) {
+                return c <= .04045 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4);
+            };
+            const double linear =
+                std::clamp(twink::lerp(decode(left[i]), decode(right[i]), fraction), 0., 1.);
+            result[i] =
+                linear <= .0031308 ? linear * 12.92 : 1.055 * std::pow(linear, 1 / 2.4) - .055;
+        }
+        return result;
+    }
+};
+
 using LeafDefinition = twink::TypedDefinition<MotionChannelSample>;
 using LeafSample = twink::Sample<MotionChannelSample>;
 
@@ -468,11 +503,11 @@ LeafSample checked_sample(MotionChannelSample sample, MotionProperty property,
     return LeafSample::present(std::move(sample));
 }
 
-template<class T>
+template<class T, class Interpolation = MotionInterpolation>
 twink::Result<LeafDefinition> prepare_keyframes(const ScheduledChannel& channel, MotionBlend blend)
 {
     const auto duration = authored_duration(channel.end - channel.start);
-    twink::KeyframeTrackBuilder<T, MotionInterpolation> builder;
+    twink::KeyframeTrackBuilder<T, Interpolation> builder;
     builder.set_duration(duration);
     builder.set_discrete_mode(twink::DiscreteMode::LeftContinuous);
     for (const auto& frame : channel.frames->frames)
@@ -505,6 +540,9 @@ twink::Result<LeafDefinition> prepare_keyframes(const ScheduledChannel& channel,
 
 twink::Result<LeafDefinition> prepare_leaf(const ScheduledChannel& channel, MotionBlend blend)
 {
+    if (channel.frames &&
+        is_stage_rgb(channel.channel.property, channel.frames->frames.front().value))
+        return prepare_keyframes<StageRgb, SrgbInterpolation>(channel, blend);
     if (channel.frames)
         return std::visit(
             [&](const auto& value) {
@@ -597,6 +635,20 @@ double evaluate_motion_easing(const MotionEasing& easing, double fraction)
     if (!valid_motion_easing(easing) || !std::isfinite(fraction))
         return std::numeric_limits<double>::quiet_NaN();
     return to_twink_easing(easing).evaluate(std::clamp(fraction, 0., 1.));
+}
+
+std::optional<StageParameterValue> stage_parameter_value(const MotionValue& value) noexcept
+{
+    return std::visit(
+        [](const auto& v) -> std::optional<StageParameterValue> {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, double> || std::is_same_v<T, std::array<double, 2>> ||
+                          std::is_same_v<T, StageRgb>)
+                return v;
+            else
+                return std::nullopt;
+        },
+        value);
 }
 
 Result<void, Diagnostics> validate_motion_track(const MotionTrack& track)

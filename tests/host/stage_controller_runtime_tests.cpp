@@ -93,7 +93,8 @@ TEST_CASE("StageControllerContext enforces parameter domains, privacy, transient
     target.flatten_bounds = Rect{0, 0, 100, 100};
     target.grid_mesh = core::GridMesh{2, 2};
     target.attachments.emplace_back(core::Compositing{
-        .mask = core::VisualMask{.source = core::AssetId::create("mask").value(), .cutoff = 0.4f}});
+        .mask = core::VisualMask{.source = core::AssetId::create("mask").value(), .cutoff = 0.4f},
+        .emission = core::Emission{.strength = 0}});
     core::WeightedTransformDeformation weighted;
     weighted.slots[0] = core::WeightedTransformSlot{.rotation = 10.0f};
     target.attachments.emplace_back(core::Deformation{
@@ -112,6 +113,7 @@ TEST_CASE("StageControllerContext enforces parameter domains, privacy, transient
     auto priv_inner = core::StageNode{.id = make_id("inner")};
     priv_inner.flatten = true;
     priv_inner.flatten_bounds = Rect{0, 0, 40, 40};
+    priv_inner.attachments.emplace_back(core::Compositing{.emission = core::Emission{}});
     core::Composition comp{.id = core::CompositionId::create("priv").value(),
                            .nodes = {priv_inner}};
     defs.compositions.emplace(comp.id, comp);
@@ -180,6 +182,21 @@ TEST_CASE("StageControllerContext enforces parameter domains, privacy, transient
     CHECK_FALSE(ctx.set_stage_parameters(outside_occ, {{"compositing.blurRadius", 4.0}}));
     CHECK_FALSE(ctx.set_stage_parameters(priv_occ, {{"compositing.blurRadius", 4.0}}));
     CHECK_FALSE(ctx.stage_parameter(priv_occ, "compositing.blurRadius").has_value());
+
+    // Emission needs its own block on an owned node, with a full in-range color.
+    constexpr auto tint = "compositing.emission.tint";
+    constexpr auto strength = "compositing.emission.strength";
+    const core::StageRgb amber{1, .5, 0};
+    CHECK(ctx.set_stage_parameters(target_occ, {{strength, 5.0}, {tint, amber}}));
+    CHECK(std::get<core::StageRgb>(*ctx.stage_parameter(target_occ, tint)) == amber);
+    CHECK_FALSE(ctx.set_stage_parameters(target_occ, {{strength, 9.0}, {tint, 1.0}}));
+    CHECK_FALSE(
+        ctx.set_stage_parameters(target_occ, {{strength, 9.0}, {tint, core::StageRgb{2, 0, 0}}}));
+    CHECK(std::get<double>(*ctx.stage_parameter(target_occ, strength)) == 5.0);
+    CHECK_FALSE(ctx.set_stage_parameters(clip_occ, {{strength, 1.0}}));
+    CHECK_FALSE(ctx.set_stage_parameters(priv_occ, {{tint, amber}}));
+    CHECK_FALSE(ctx.commit_stage_parameters(priv_occ, {{tint, amber}}));
+    CHECK_FALSE(ctx.set_stage_parameters(stale_occ, {{tint, amber}}));
 
     // Atomic rejection on unisolated clip: blurRadius fails and mask.cutoff is NOT committed.
     CHECK_FALSE(ctx.set_stage_parameters(

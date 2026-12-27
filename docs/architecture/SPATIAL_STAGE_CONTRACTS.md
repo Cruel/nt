@@ -456,8 +456,10 @@ tint and strength, and every number of every deformation kind use them.
 Run-time writers all name a parameter by its canonical path, which joins the address parts with dots:
 `compositing.blurRadius`, `compositing.mask.cutoff`, `deformation.sway.amplitude`, `deformation.weightedTransform.r.rotation`. Vectors are `[x, y]`,
 or `{x=, y=}` in Lua. `compositing.emission.tint` is an opaque sRGB `[r, g, b]` from 0 to 1, or
-`{r=, g=, b=}` in Lua, and binds to a `color` input whose value is opaque. Bindings, Scene steps and
-Lua may write emission. Motion Tracks, Reactive Drivers and Stage Controllers may not.
+`{r=, g=, b=}` in Lua, and binds to a `color` input whose value is opaque. Motion Tracks blend it in linear light and
+only replace it. Additive tracks, oscillation and Reactive Drivers take numbers and vectors, so they
+refuse it. `compositing.emission.strength` accepts every writer. Keep `strength: 0` to start dark: the
+mask stays loaded and the group stays shaded, so a writer can raise it later.
 
 - **Composition binding:** the path is the binding target. Each occurrence gets its own value.
 - **Motion Track:** a `stageParameter` keyframe lane, or an `oscillate` segment of kind `parameter`.
