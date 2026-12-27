@@ -309,7 +309,7 @@ export class NativeWorkingValidationWorker {
   }
 
   private createConnection(): Connection {
-    const artifactRoot = mkdtempSync(path.join(realpathSync(tmpdir()), 'noveltea-runtime-owner-'));
+    const artifactRoot = mkdtempSync(path.join(realpathSync(tmpdir()), 'nt-rt-'));
     let child: ChildProcessWithoutNullStreams;
     try {
       child = spawn(

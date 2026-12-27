@@ -438,11 +438,14 @@ with tempfile.TemporaryDirectory(
                     physical = saved["validationWork"]["endToEnd"]
                     # The broker may have one or two pending inode notifications
                     # for unchanged text sources when the resident first takes
-                    # ownership on a loaded CI host. Permit their bounded exact
-                    # byte reproof, but never additional YAML reparses, broad
-                    # directory scans, or semantic contributor invalidations.
-                    assert 1 <= physical["fileByteReads"] <= 3, (size, physical)
-                    assert physical["parsedYaml"] == 1, (size, physical)
+                    # ownership on a loaded CI host, or idle clean-cache
+                    # maintenance may have already pre-observed and parsed the
+                    # edited Room into SourceAuthority before this validate RPC
+                    # arrived (while recheckedRecords == 1 above still proves
+                    # the semantic edit was processed). Bound reads and parses
+                    # from above without forbidding pre-observation.
+                    assert physical["fileByteReads"] <= 3, (size, physical)
+                    assert physical["parsedYaml"] <= 1, (size, physical)
                     assert physical["directoryEnumerations"] == 0, (size, physical)
                 assert public(saved) == public(initial), (size, public(saved))
                 for stage in ("fontPreparations", "materialShaderPreparations",

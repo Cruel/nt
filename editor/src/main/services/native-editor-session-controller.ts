@@ -2298,14 +2298,15 @@ export class NativeEditorSessionController {
     if (result.status === 'blocked') return result;
     const artifact = result.ack.runtimeArtifact;
     if (!artifact) throw new Error('Native runtime preparation did not return an artifact result.');
-    if (artifact.status === 'blocked')
-      return {
-        status: 'blocked',
-        diagnostics: classifyProjectValidationDiagnostics(
-          [...result.diagnostics, ...artifact.diagnostics],
-          { producer: 'runtime-export' },
-        ),
-      };
+    if (artifact.status === 'blocked') {
+      const severityRank = (severity: 'error' | 'warning' | 'info') =>
+        severity === 'error' ? 0 : severity === 'warning' ? 1 : 2;
+      const diagnostics = classifyProjectValidationDiagnostics(
+        [...artifact.diagnostics, ...result.diagnostics],
+        { producer: 'runtime-export' },
+      ).sort((left, right) => severityRank(left.severity) - severityRank(right.severity));
+      return { status: 'blocked', diagnostics };
+    }
     return {
       status: 'prepared',
       lease: artifact,
@@ -2343,12 +2344,16 @@ export class NativeEditorSessionController {
       if (!current())
         throw new Error('Native runtime preparation was superseded by another edit or Project.');
     };
-    const blocked = (diagnostics: Parameters<typeof classifyProjectValidationDiagnostics>[0]) => ({
-      status: 'blocked' as const,
-      diagnostics: classifyProjectValidationDiagnostics(diagnostics, {
-        producer: 'runtime-export',
-      }),
-    });
+    const blocked = (diagnostics: Parameters<typeof classifyProjectValidationDiagnostics>[0]) => {
+      const severityRank = (severity: 'error' | 'warning' | 'info') =>
+        severity === 'error' ? 0 : severity === 'warning' ? 1 : 2;
+      return {
+        status: 'blocked' as const,
+        diagnostics: classifyProjectValidationDiagnostics(diagnostics, {
+          producer: 'runtime-export',
+        }).sort((left, right) => severityRank(left.severity) - severityRank(right.severity)),
+      };
+    };
     if (!this.working.workingValidationProjection || !this.working.locateWorkingDiagnostics)
       throw new Error('Native downstream runtime preparation is unavailable.');
     const locate = this.working.locateWorkingDiagnostics.bind(this.working);

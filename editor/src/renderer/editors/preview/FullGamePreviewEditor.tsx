@@ -562,14 +562,20 @@ async function compiledProjectDiagnosticEntries(
       };
     }
     if (shared.status === 'blocked') {
+      const blockers = shared.diagnostics.filter((diagnostic) =>
+        projectValidationBlocksBoundary(diagnostic, 'runtime-package'),
+      );
+      const blockerSet = new Set(blockers);
+      const ordered = [
+        ...blockers,
+        ...shared.diagnostics.filter((diagnostic) => !blockerSet.has(diagnostic)),
+      ];
       return {
         ok: false,
         artifactHandle: null,
         sourceFingerprint: null,
-        blockers: shared.diagnostics.filter((diagnostic) =>
-          projectValidationBlocksBoundary(diagnostic, 'runtime-package'),
-        ),
-        entries: shared.diagnostics.slice(0, 6).map((diagnostic) => ({
+        blockers,
+        entries: ordered.slice(0, 6).map((diagnostic) => ({
           label: diagnostic.message,
           detail: diagnostic.path,
           severity: diagnostic.severity,
@@ -3395,15 +3401,22 @@ export function FullGamePreviewEditor({
           runtimeLeases.current.set(lease, { sessionId: projectSessionId, references: 1 });
         setExportedCompiledProject(result);
         setCompiledProjectPreparationPending(false);
-        if (!result.ok && result.entries.length > 0) {
-          const entry = result.entries[0]!;
+        if (!result.ok && (result.blockers.length > 0 || result.entries.length > 0)) {
+          const primaryBlocker = result.blockers[0];
+          const entry = primaryBlocker
+            ? {
+                label: primaryBlocker.message,
+                detail: primaryBlocker.path,
+                severity: primaryBlocker.severity,
+              }
+            : result.entries[0]!;
           usePreviewManagerStore.getState().recordPreviewDiagnostic({
             sessionId: PRIMARY_PREVIEW_SESSION_ID,
             target: { kind: 'runtime', collection: 'project', entityId: 'project' },
             severity: entry.severity === 'info' ? 'warning' : entry.severity,
             source: 'manager',
             message: [entry.label, entry.detail].filter(Boolean).join(': '),
-            path: result.blockers[0]?.path,
+            path: primaryBlocker?.path,
           });
         }
       })
@@ -3454,11 +3467,21 @@ export function FullGamePreviewEditor({
     (!compiledProjectPreparationPending &&
       compiledProjectState.loadedSourceFingerprint === null &&
       !canReloadLatestProject);
+  const primaryPlayBlocker = exportedCompiledProject.blockers[0];
+  const primaryPlayEntry = exportedCompiledProject.entries[0];
   const playStartupFailureMessage =
     runtimeLoadError ??
-    exportedCompiledProject.entries[0]?.detail ??
-    exportedCompiledProject.entries[0]?.label ??
-    'The Project could not be prepared for Play.';
+    (primaryPlayBlocker
+      ? primaryPlayBlocker.path
+        ? `${primaryPlayBlocker.message} (${primaryPlayBlocker.path})`
+        : primaryPlayBlocker.message
+      : primaryPlayEntry
+        ? primaryPlayEntry.label === 'Runtime preparation failed' && primaryPlayEntry.detail
+          ? primaryPlayEntry.detail
+          : primaryPlayEntry.detail
+            ? `${primaryPlayEntry.label} (${primaryPlayEntry.detail})`
+            : primaryPlayEntry.label
+        : 'The Project could not be prepared for Play.');
 
   const { notifyProjectReplaced: notifyAssetProfilerProjectReplaced } = useAssetProfilerPolling({
     controls: previewControls,

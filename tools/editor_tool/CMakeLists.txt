@@ -136,6 +136,13 @@ target_link_libraries(noveltea-engine-worker PRIVATE
     noveltea_jsoncons)
 if(WIN32)
     target_link_libraries(noveltea-engine-worker PRIVATE shell32)
+    if(MSVC)
+        target_sources(noveltea-engine-worker PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/windows_long_path.manifest")
+    elseif(MINGW)
+        target_sources(noveltea-engine-worker PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/windows_long_path.rc")
+    endif()
 endif()
 if(MINGW)
     target_link_options(noveltea-engine-worker PRIVATE -static -static-libgcc -static-libstdc++)
@@ -373,6 +380,13 @@ if(MINGW)
 endif()
 if(WIN32)
     target_link_libraries(noveltea-native-cli PRIVATE winhttp advapi32 shell32)
+    if(MSVC)
+        target_sources(noveltea-native-cli PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/windows_long_path.manifest")
+    elseif(MINGW)
+        target_sources(noveltea-native-cli PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/windows_long_path.rc")
+    endif()
 endif()
 target_compile_definitions(noveltea-native-cli PRIVATE
     NOVELTEA_ENABLE_VALIDATION_COUNTERS=$<BOOL:${NOVELTEA_ENABLE_VALIDATION_COUNTERS}>

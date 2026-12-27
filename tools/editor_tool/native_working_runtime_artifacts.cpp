@@ -170,9 +170,18 @@ void WorkingRuntimeArtifacts::ensure_root()
     const auto temp =
         fs::canonical(parent && *parent ? fs::path(parent) : fs::temp_directory_path());
     std::random_device random;
+    constexpr char hex[] = "0123456789abcdef";
+    const auto short_token = [&]() {
+        const std::uint64_t bits =
+            (static_cast<std::uint64_t>(random()) << 32) ^ static_cast<std::uint64_t>(random());
+        std::string out;
+        out.reserve(12);
+        for (int shift = 44; shift >= 0; shift -= 4)
+            out.push_back(hex[(bits >> shift) & 0xfu]);
+        return out;
+    };
     for (unsigned attempt = 0; attempt < 32; ++attempt) {
-        auto candidate = temp / ("noveltea-working-runtime-" + std::to_string(random()) + "-" +
-                                 std::to_string(random()));
+        auto candidate = temp / ("w-" + short_token());
         if (!fs::create_directory(candidate))
             continue;
         root_ = std::move(candidate);
@@ -471,9 +480,9 @@ Json WorkingRuntimeArtifacts::prepare(const Inputs& inputs, const std::function<
         entry->epoch = inputs.watch_epoch;
         entry->fingerprint = fingerprint;
         const auto& artifact = prepared.at("artifact");
-        entry->has_deferred_videos =
-            artifact.contains("deferredVideos") && artifact.at("deferredVideos").is_array() &&
-            !artifact.at("deferredVideos").empty();
+        entry->has_deferred_videos = artifact.contains("deferredVideos") &&
+                                     artifact.at("deferredVideos").is_array() &&
+                                     !artifact.at("deferredVideos").empty();
         const auto& diagnostics = artifact.at("diagnostics");
         entry->diagnostic_count = diagnostics.size();
         // Play displays six normalized findings. Retain the complete native

@@ -918,6 +918,52 @@ describe('FullGamePreviewEditor', () => {
     expect(usePreviewManagerStore.getState().diagnosticOrder).toHaveLength(0);
   });
 
+  it('surfaces the blocking runtime error instead of a leading info diagnostic path when Play is blocked', async () => {
+    admitNativeRendererCommandFixture(projectWithEntrypoint());
+    vi.mocked(window.noveltea.nativeProjectPrepareRuntime).mockResolvedValueOnce({
+      status: 'blocked',
+      diagnostics: [
+        {
+          code: 'authoring.interaction.selector-conditional',
+          severity: 'info',
+          path: '/interactions/inventory-workbench/data/rules/0/slots/0/selectors',
+          message: 'Rule may match only for runtime-dependent Trait or identity facts.',
+          boundaries: ['authoring'],
+          ownerPaths: ['/interactions/inventory-workbench'],
+        },
+        {
+          code: 'runtime-artifact.shader-compiler.failed',
+          severity: 'error',
+          path: '/shaders',
+          message:
+            "Material 'board-highlight': Failed to materialize embedded NovelTea engine shader sources.",
+          boundaries: ['runtime-package'],
+          ownerPaths: ['/shaders'],
+        },
+      ],
+    });
+    await renderConnectedPreview();
+    const failure = await screen.findByRole('alert', { name: 'Play startup failed' });
+    expect(failure).toHaveTextContent(
+      "Material 'board-highlight': Failed to materialize embedded NovelTea engine shader sources. (/shaders)",
+    );
+    expect(failure).not.toHaveTextContent(
+      '/interactions/inventory-workbench/data/rules/0/slots/0/selectors',
+    );
+    expect(usePreviewManagerStore.getState().diagnosticOrder).toHaveLength(1);
+    expect(
+      usePreviewManagerStore.getState().diagnosticsById[
+        usePreviewManagerStore.getState().diagnosticOrder[0]!
+      ],
+    ).toMatchObject({
+      source: 'manager',
+      severity: 'error',
+      path: '/shaders',
+      message:
+        "Material 'board-highlight': Failed to materialize embedded NovelTea engine shader sources.: /shaders",
+    });
+  });
+
   it('does not request a runtime snapshot from an unloaded preview when clicked', async () => {
     admitNativeRendererCommandFixture(projectWithEntrypoint());
     vi.mocked(window.noveltea.nativeProjectPrepareRuntime).mockRejectedValueOnce(

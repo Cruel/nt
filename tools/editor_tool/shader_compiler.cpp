@@ -522,10 +522,11 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
             }
             if (role.id == "engine-3d" && input.register_index == 15 &&
                 (input.name != "s_skinMatrices" || stage != ShaderStage::Vertex)) {
-                add_contract_diagnostic(diagnostics, stage, source_path,
-                                        "Engine3D stage 15 is reserved for vertex skin matrices and "
-                                        "deformation weights.",
-                                        variant_name);
+                add_contract_diagnostic(
+                    diagnostics, stage, source_path,
+                    "Engine3D stage 15 is reserved for vertex skin matrices and "
+                    "deformation weights.",
+                    variant_name);
                 valid = false;
             }
             if (reserved_predefined || reserved_renderer_uniform) {
@@ -776,14 +777,19 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
 }
 
 [[nodiscard]] bool write_text_file_if_changed(const std::filesystem::path& path,
-                                              std::string_view value)
+                                              std::string_view value,
+                                              std::string* error_detail = nullptr)
 {
     if (const auto existing = read_text_file(path); existing && *existing == value)
         return true;
     std::error_code directory_error;
     std::filesystem::create_directories(path.parent_path(), directory_error);
-    if (directory_error)
+    if (directory_error) {
+        if (error_detail != nullptr)
+            *error_detail = "create_directories('" + path_utf8(path.parent_path()) +
+                            "'): " + directory_error.message();
         return false;
+    }
     auto temporary = path;
     temporary += ".tmp." + unique_file_suffix();
     bool written = false;
@@ -800,6 +806,11 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
         std::filesystem::rename(temporary, path, error);
         if (!error)
             return true;
+        if (error_detail != nullptr)
+            *error_detail = "rename('" + path_utf8(temporary) + "' -> '" + path_utf8(path) +
+                            "'): " + error.message();
+    } else if (error_detail != nullptr) {
+        *error_detail = "write('" + path_utf8(temporary) + "') failed";
     }
     std::filesystem::remove(temporary, error);
     return false;
@@ -884,49 +895,64 @@ public:
 }
 
 [[nodiscard]] std::optional<std::filesystem::path>
-materialize_embedded_engine_shader_resources(const std::filesystem::path& cache_root)
+materialize_embedded_engine_shader_resources(const std::filesystem::path& cache_root,
+                                             std::string* error_detail = nullptr)
 {
-    const auto root = cache_root / "toolchain" / "noveltea-shaders" / embedded_engine_shader_hash();
+    const auto root =
+        cache_root / "toolchain" / "noveltea-shaders" / embedded_engine_shader_hash().substr(0, 16);
     for (const auto& resource : embedded_bgfx::engine_shader_resources) {
         const auto text = std::string_view(reinterpret_cast<const char*>(resource.bytes.data()),
                                            resource.bytes.size());
         const auto path = root / resource.name;
-        if (!write_text_file_if_changed(path, text))
+        if (!write_text_file_if_changed(path, text, error_detail))
             return std::nullopt;
         const auto check = read_text_file(path);
-        if (!check)
+        if (!check) {
+            if (error_detail != nullptr)
+                *error_detail = "read-back failed for '" + path_utf8(path) + "'";
             return std::nullopt;
+        }
         const auto hash = core::sha256_hex(std::as_bytes(std::span(check->data(), check->size())));
-        if (hash != resource.sha256)
+        if (hash != resource.sha256) {
+            if (error_detail != nullptr)
+                *error_detail = "SHA-256 verification mismatch for '" + path_utf8(path) + "'";
             return std::nullopt;
+        }
     }
     return root;
 }
 
 [[nodiscard]] std::optional<std::filesystem::path>
-materialize_embedded_bgfx_resources(const std::filesystem::path& cache_root)
+materialize_embedded_bgfx_resources(const std::filesystem::path& cache_root,
+                                    std::string* error_detail = nullptr)
 {
-    const auto root = cache_root / "toolchain" / "bgfx" / embedded_toolchain_hash();
+    const auto root = cache_root / "toolchain" / "bgfx" / embedded_toolchain_hash().substr(0, 16);
     const auto shader = std::string_view(reinterpret_cast<const char*>(embedded_bgfx::shader_bytes),
                                          sizeof(embedded_bgfx::shader_bytes));
     const auto compute =
         std::string_view(reinterpret_cast<const char*>(embedded_bgfx::compute_bytes),
                          sizeof(embedded_bgfx::compute_bytes));
-    if (!write_text_file_if_changed(root / "bgfx_shader.sh", shader) ||
-        !write_text_file_if_changed(root / "bgfx_compute.sh", compute)) {
+    if (!write_text_file_if_changed(root / "bgfx_shader.sh", shader, error_detail) ||
+        !write_text_file_if_changed(root / "bgfx_compute.sh", compute, error_detail)) {
         return std::nullopt;
     }
     const auto shader_check = read_text_file(root / "bgfx_shader.sh");
     const auto compute_check = read_text_file(root / "bgfx_compute.sh");
-    if (!shader_check || !compute_check)
+    if (!shader_check || !compute_check) {
+        if (error_detail != nullptr)
+            *error_detail = "read-back failed under '" + path_utf8(root) + "'";
         return std::nullopt;
+    }
     const auto shader_hash =
         core::sha256_hex(std::as_bytes(std::span(shader_check->data(), shader_check->size())));
     const auto compute_hash =
         core::sha256_hex(std::as_bytes(std::span(compute_check->data(), compute_check->size())));
     if (shader_hash != embedded_bgfx::shader_sha256 ||
-        compute_hash != embedded_bgfx::compute_sha256)
+        compute_hash != embedded_bgfx::compute_sha256) {
+        if (error_detail != nullptr)
+            *error_detail = "SHA-256 verification mismatch under '" + path_utf8(root) + "'";
         return std::nullopt;
+    }
     return root;
 }
 
@@ -1805,11 +1831,15 @@ source_path_for_stage(const ShaderDefinition& shader, const ShaderStageDefinitio
         ok = false;
     }
 #if NOVELTEA_HAS_EMBEDDED_SHADERC
-    if (!materialize_embedded_bgfx_resources(options.cache_root)) {
+    std::string bgfx_materialize_error;
+    if (!materialize_embedded_bgfx_resources(options.cache_root, &bgfx_materialize_error)) {
+        const auto detail =
+            bgfx_materialize_error.empty() ? "" : " (" + bgfx_materialize_error + ")";
         add_diagnostic(diagnostics, ShaderCompileSeverity::Error,
                        ShaderCompileDiagnosticCode::MissingBgfxInclude, ShaderId{},
                        ShaderStage::Fragment, {}, options.cache_root, {}, {}, 0,
-                       "Embedded bgfx shader resources could not be materialized and verified.");
+                       "Embedded bgfx shader resources could not be materialized and verified." +
+                           detail);
         ok = false;
     }
 #else
@@ -1932,17 +1962,31 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
 
     ShaderCompileOptions effective_options = options;
 #if NOVELTEA_HAS_EMBEDDED_SHADERC
-    const auto embedded_include_root = materialize_embedded_bgfx_resources(options.cache_root);
-    if (!embedded_include_root)
+    std::string bgfx_materialize_error;
+    const auto embedded_include_root =
+        materialize_embedded_bgfx_resources(options.cache_root, &bgfx_materialize_error);
+    if (!embedded_include_root) {
+        const auto detail =
+            bgfx_materialize_error.empty() ? "" : " (" + bgfx_materialize_error + ")";
+        add_diagnostic(result.diagnostics, ShaderCompileSeverity::Error,
+                       ShaderCompileDiagnosticCode::MissingBgfxInclude, ShaderId{},
+                       ShaderStage::Fragment, {}, options.cache_root, {}, {}, 0,
+                       "Embedded bgfx shader resources could not be materialized and verified." +
+                           detail);
         return result;
+    }
     if (effective_options.engine_shader_root.empty()) {
-        const auto embedded_engine_root =
-            materialize_embedded_engine_shader_resources(options.cache_root);
+        std::string engine_materialize_error;
+        const auto embedded_engine_root = materialize_embedded_engine_shader_resources(
+            options.cache_root, &engine_materialize_error);
         if (!embedded_engine_root) {
+            const auto detail =
+                engine_materialize_error.empty() ? "" : " (" + engine_materialize_error + ")";
             add_diagnostic(result.diagnostics, ShaderCompileSeverity::Error,
                            ShaderCompileDiagnosticCode::SourceWriteFailed, ShaderId{},
                            ShaderStage::Fragment, {}, {}, {}, {}, 0,
-                           "Failed to materialize embedded NovelTea engine shader sources.");
+                           "Failed to materialize embedded NovelTea engine shader sources." +
+                               detail);
             return result;
         }
         effective_options.engine_shader_root = *embedded_engine_root;
@@ -2225,7 +2269,11 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
 #endif
             const auto command_line = command_line_from_args(args);
 
-            enum class AppendStatus { Added, ReflectionFailed, ContractFailed };
+            enum class AppendStatus {
+                Added,
+                ReflectionFailed,
+                ContractFailed
+            };
             auto append_output = [&](bool cache_hit) -> AppendStatus {
                 const auto metadata = compiled_binary_metadata(output_path);
                 auto reflected = reflect_shader_binary(output_path);
