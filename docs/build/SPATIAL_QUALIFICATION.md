@@ -119,7 +119,7 @@ the `*_VARIANTS` lists in the script. Reference G, the Dialogue and voice game, 
 
 HDR color, bloom and Stage Output postprocessing have their own Project,
 `tests/projects/hdr-postprocess-reference`, and their own script,
-`tests/native_cli/spatial_hdr_postprocess_reference.py`. The Project's README has the command, the expected
+`tests/native_cli/spatial_hdr_postprocess_reference.py`, with a `_wasm` companion for WebGL2. The Project's README has the commands, the expected
 picture of each Room and the steps to play it by hand.
 
 Build the CLI from a clean checkout so that it has an exact build identity, and build a **Debug** player,

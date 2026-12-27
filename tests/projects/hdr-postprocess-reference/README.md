@@ -80,6 +80,22 @@ It validates the Project, captures each Room, repeats captures with bloom, HDR o
 checks the rejections below. With `--player` it also packages the Project and plays it from cold starts.
 Leave `--player` out for the captures alone. `report.json` lists every check and capture hash.
 
+The live runs also check that Save changes no pixel, Load restores both grades, Rollback and a skipped
+transition land on a processed Room, and Replay repeats a committed emission strength.
+
+`spatial_hdr_postprocess_reference_wasm.py` compares the native CLI with the Editor's WebGL2 preview:
+
+```sh
+python3 tests/native_cli/spatial_hdr_postprocess_reference_wasm.py \
+  --cli <native-cli> --preparation <noveltea-focused-preparation-certify> \
+  --web <built-web-editor-preview> --output <new-report-directory>
+```
+
+It starts its own displays with `xvfb-run`. It compares each region within 3/255 for 99.5% of its pixels,
+shows all five inspection modes, and draws again with WebGL2's float targets hidden to force the SDR
+fallback. The Fox is reported but not enforced, because the two software renderers filter its texture
+differently with or without HDR.
+
 For a single picture, use `noveltea render room <room> --time-ms <time>`.
 
 ## Playing it by hand

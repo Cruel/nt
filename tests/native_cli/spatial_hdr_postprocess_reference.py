@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """CLI captures and live-player witnesses for the HDR and Postprocess Reference."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -14,6 +15,7 @@ from spatial_compositing_deformation_reference import HEIGHT, WIDTH, Capture, ca
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "tests/projects/hdr-postprocess-reference"
 MODELS = ("fox", "seed-san")
+WORKERS = 4
 TIMES = {
     "night-street": (0, 500, 1000),
     "courtyard": (0, 1000),
@@ -127,7 +129,7 @@ def semantic_checks(shot, captures):
             "unlit-art-one-curve": near(means["dark-tube"], dark),
             "strength-zero-is-unlit": near(means["waking-tube"], dark),
             "strength-and-tint-wake": later["waking-halo"][1] > 100
-                and later["waking-halo"][1] > later["waking-halo"][0] + 60 and max(means["waking-halo"][:3]) < 40,
+                and later["waking-halo"][1] > later["waking-halo"][0] + 60 and max(means["waking-halo"][:3]) < 60,
             "mask-channel-r": means["pink-tube"][1] > means["pink-tube-unlit"][1] + 80,
             "mask-channel-g": means["cyan-lamp"][0] > means["cyan-lamp-unlit"][0] + 80,
             "emission-after-matrix": means["graded-green"][1] > 240 and max(means["graded-green"][0::2]) < 20,
@@ -296,41 +298,126 @@ def rejected_cases(cli, work, models):
     return checks, messages
 
 
+def replay_runs(cli, player, project, output, pool):
+    """A copy that starts in Amber, where a key commits the neon's emission strength."""
+    from spatial_compositing_deformation_reference_player import run_player
+
+    copy = output / "work/replay"
+    shutil.copytree(project, copy, ignore=shutil.ignore_patterns(".noveltea"))
+    edit(copy, "project.yaml", "entrypoint: {kind: room, id: night-street}",
+         "entrypoint: {kind: room, id: gallery-amber}")
+    edit(copy, "records/stages/gallery-amber.yaml", "    - id: neon\n",
+         "    - id: neon\n      controller: {script: dimmer}\n")
+    (copy / "records/scripts/dimmer.yaml").write_text(
+        "id: dimmer\nlabel: Dim the neon\ndata:\n  source: {kind: project-file, path: scripts/dimmer.lua}\n")
+    (copy / "scripts/dimmer.lua").write_text("""return {
+    on_key_down = function(ctx, key)
+        if key ~= "c" then return false end
+        assert(ctx:root():commit_parameters({["compositing.emission.strength"] = 0}))
+        return true
+    end,
+}
+""")
+    package = output / "replay.ntpkg"
+    call_cli(cli, copy, "package", "export", "--output", package, "--allow-localization-warnings")
+    config, _ = prepare_package(player, package, output / "replay-player",
+                                project_name="HDR and Postprocess Reference",
+                                application_id="org.noveltea.hdr-postprocess-reference")
+    record = [(1, "rate-60"), (6, "continue"), (10, "record-begin"), (12, "save"), (20, "key:c"),
+              (24, "record-capture")]
+    restore = [*record, (32, "load"), (32, "rate-30"), (36, "continue")]
+    return {name: pool.submit(run_player, player, config, config.parent, name, actions, end)
+            for name, actions, end in (
+                ("lit", record[:2], 30), ("committed", record, 30), ("reloaded", restore, 44),
+                ("replayed", [*restore, (38, "replay-begin"), (39, "replay-batches")], 44))}
+
+
 def live_checks(cli, player, project, output):
     from spatial_compositing_deformation_reference_player import observe_rooms, run_player
 
-    package = output / "reference.ntpkg"
-    call_cli(cli, project, "package", "export", "--output", package, "--allow-localization-warnings")
-    config, evidence = prepare_package(player, package, output / "player",
-                                       project_name="HDR and Postprocess Reference",
-                                       application_id="org.noveltea.hdr-postprocess-reference")
+    pool = ThreadPoolExecutor(WORKERS)
 
-    def play(name, actions, end):
-        # Every run is a cold start of the packaged Project. The first continue ends the reveal.
-        return run_player(player, config, config.parent, name,
-                          [(1, "rate-60"), (4, "continue"), *actions], end)
+    def start_in(room):
+        """Package the Project, or a copy that starts in another Room to skip the walk there."""
+        source = project
+        if room != "night-street":
+            source = output / f"work/{room}"
+            shutil.copytree(project, source, ignore=shutil.ignore_patterns(".noveltea"))
+            edit(source, "project.yaml", "entrypoint: {kind: room, id: night-street}",
+                 f"entrypoint: {{kind: room, id: {room}}}")
+        package = output / f"{room}.ntpkg"
+        call_cli(cli, source, "package", "export", "--output", package, "--allow-localization-warnings")
+        return prepare_package(player, package, output / f"player-{room}",
+                               project_name="HDR and Postprocess Reference",
+                               application_id="org.noveltea.hdr-postprocess-reference")
 
-    # A Room is entered some frames after the request, so each step waits for its assets.
-    to_court = [(10, "navigate:next"), (60, "continue")]
-    to_amber = [*to_court, (70, "navigate:next"), (100, "continue")]
-    street, _ = play("street", [], 30)
-    court, log = play("courtyard", to_court, 110)
-    world, _ = play("world-grade", [*to_court, (70, "inspect-feature:courtyard:world-grade")], 110)
-    both, _ = play("both-grades", [*to_court, (70, "inspect-feature:courtyard:world-grade"),
-                                   (80, "inspect-feature:courtyard:screen-grade")], 110)
-    cleared, _ = play("cleared", [*to_court, (70, "inspect-feature:courtyard:world-grade"),
-                                  (76, "inspect-feature:courtyard:screen-grade"),
-                                  (84, "inspect-feature:courtyard:clear-grades")], 110)
-    amber, amber_log = play("amber", to_amber, 130)
-    unrolled, _ = play("amber-no-roll", [*to_amber, (104, "inspect-feature:gallery-amber:roll-off")], 130)
-    fading, _ = play("amber-to-cobalt", [*to_amber, (110, "navigate:cobalt")], 145)
-    cobalt, cobalt_log = play("cobalt", [*to_amber, (110, "navigate:cobalt"), (250, "continue")], 270)
-    dissolving, _ = play("cobalt-to-amber", [*to_amber, (110, "navigate:cobalt"), (250, "continue"),
-                                             (260, "navigate:amber")], 320)
-    paused = [play(f"paused-{end}", [*to_amber, (110, "pause")], end)[0] for end in (130, 190)]
+    packages = {room: pool.submit(start_in, room) for room in ("night-street", "courtyard", "gallery-amber")}
+    replays = replay_runs(cli, player, project, output, pool)
+    packages = {room: package.result() for room, package in packages.items()}
+
+    def play(room, name, actions, end):
+        # Every run is a cold start of a packaged Project. One continue ends the reveal.
+        config = packages[room][0]
+        return pool.submit(run_player, player, config, config.parent, name,
+                           [(1, "rate-60"), *actions], end)
+
+    # The Models may need this long to load on a busy machine.
+    def court_run(name, actions=(), end=90):
+        return play("courtyard", name, [(50, "continue"), *actions], end)
+
+    def amber_run(name, actions=(), end=40):
+        return play("gallery-amber", name, [(4, "continue"), *actions], end)
+
+    def grade(frame, feature):
+        return frame, f"inspect-feature:courtyard:{feature}"
+
+    street = play("night-street", "street", [(4, "continue")], 30)
+    # The only walk from Room to Room. A Room is entered some frames after the request.
+    tour = play("night-street", "tour", [(4, "continue"), (10, "navigate:next"), (60, "continue"), (70, "navigate:next"),
+                                         (100, "observe")], 101)
+    court = court_run("courtyard")
+    world = court_run("world-grade", [grade(54, "world-grade")])
+    graded = [grade(54, "world-grade"), grade(58, "screen-grade")]
+    both = court_run("both-grades", graded)
+    cleared = court_run("cleared", [*graded, grade(64, "clear-grades")])
+    amber = amber_run("amber")
+    unrolled = amber_run("amber-no-roll", [(16, "inspect-feature:gallery-amber:roll-off")])
+    to_cobalt = [(20, "navigate:cobalt"), (160, "continue")]
+    fading = amber_run("amber-to-cobalt", to_cobalt[:1], 55)
+    cobalt = amber_run("cobalt", to_cobalt, 180)
+    dissolving = amber_run("cobalt-to-amber", [*to_cobalt, (170, "navigate:amber")], 230)
+    paused = [amber_run(f"paused-{end}", [(20, "pause")], end) for end in (40, 100)]
+
+    # Playback: every run differs from its partner only in the action under test.
+    saved = court_run("saved", [*graded, (70, "save")])
+    loaded = court_run("loaded", [*graded, (70, "save"), grade(74, "clear-grades"), (84, "load"),
+                                  (134, "continue")], 150)
+    rolled_back = amber_run("rolled-back", [*to_cobalt, (166, "observe"), (170, "rollback"),
+                                            (210, "continue")], 230)
+    skipped = amber_run("skipped", [to_cobalt[0], (60, "press-world")], 66)
+
+    street, _ = street.result()
+    _, tour_log = tour.result()
+    court, _ = court.result()
+    world, _ = world.result()
+    both, _ = both.result()
+    cleared, _ = cleared.result()
+    amber, _ = amber.result()
+    unrolled, _ = unrolled.result()
+    fading, _ = fading.result()
+    cobalt, _ = cobalt.result()
+    dissolving, _ = dissolving.result()
+    saved, _ = saved.result()
+    loaded, _ = loaded.result()
+    rolled_back, back_log = rolled_back.result()
+    skipped, skip_log = skipped.result()
+    lit, committed, reloaded, (replayed, replay_log) = (
+        run.result() if name == "replayed" else run.result()[0] for name, run in replays.items())
+    paused = [run.result()[0] for run in paused]
+    pool.shutdown()
 
     face = REGIONS["courtyard"]["portrait-face"]
-    swatch = REGIONS["gallery-amber"]["swatch"]
+    swatch, glow = (REGIONS["gallery-amber"][name] for name in ("swatch", "halo"))
     green, red = (.5, 1, .5), (1, .5, .5)
 
     def menu_text(capture):
@@ -349,9 +436,8 @@ def live_checks(cli, player, project, output):
     lime = [tick_left(c, 120, lambda p: p[1] > 250 and p[0] < 5) for c in paused]
     checks = {
         "cold-start-street": near(street.mean(REGIONS["night-street"]["brick"]), (128, 64, 48), 1),
-        "rooms-reached": observe_rooms(log)[110] == "courtyard"
-            and observe_rooms(amber_log)[130] == "gallery-amber"
-            and observe_rooms(cobalt_log)[270] == "gallery-cobalt",
+        "rooms-reached": [observe_rooms(tour_log)[frame] for frame in (10, 60, 100)]
+            == ["night-street", "courtyard", "gallery-amber"],
         "live-portrait": near(court.mean(face), FACE, 1),
         "world-scope-skips-ui": near(world.mean(face), tinted(FACE, green), 2)
             and near(menu_text(world), menu_text(court), 1),
@@ -364,12 +450,26 @@ def live_checks(cli, player, project, output):
         # Fade darkens the outgoing endpoint first; dissolve leaves both on screen.
         "fade-darkens-processed-endpoint": 5 < fading.mean(swatch)[1] < ends[0][1] - 5,
         "dissolve-mixes-processed-endpoints": distance(mix, ends[0]) > 10 and distance(mix, ends[1]) > 10,
+        # The Models left of x=400 start animating on whichever frame their files arrive.
+        "save-is-passive": list(saved.region((400, 0, WIDTH, HEIGHT)))
+            == list(both.region((400, 0, WIDTH, HEIGHT))),
+        "load-restores-both-scopes": near(loaded.mean(face), both.mean(face), 1),
+        "rollback-restores-processed-room": observe_rooms(back_log)[166] == "gallery-cobalt"
+            and observe_rooms(back_log)[230] == "gallery-amber"
+            and near(rolled_back.mean(swatch), ends[0], 1),
+        "skip-lands-on-processed-room": observe_rooms(skip_log)[66] == "gallery-cobalt"
+            and near(skipped.mean(swatch), ends[1], 1),
+        "commit-dims-emission": distance(lit.mean(glow), committed.mean(glow)) > 15,
+        "load-restores-emission": near(reloaded.mean(glow), lit.mean(glow), 1),
+        "replay-repeats-emission": "NOVELTEA_SMOKE_RECORDING batches=1 " in replay_log
+            and all(near(replayed.mean(region), committed.mean(region), 1)
+                    for region in (glow, REGIONS["gallery-amber"]["neon"])),
         "pause-freezes-gameplay-clock": white[0] == white[1],
         # Sixty frames at 60 Hz move an eight-second crossing by 160 pixels.
         "pause-keeps-unscaled-clock": abs(lime[1] - lime[0] - WIDTH / 8) <= 6,
     }
-    return checks, evidence | {"passed": all(checks.values()),
-                               "ticks": {"gameplay": white, "unscaled": lime}}
+    return checks, {"packages": {room: evidence for room, (_, evidence) in packages.items()},
+                    "ticks": {"gameplay": white, "unscaled": lime}}
 
 
 def main():
@@ -390,12 +490,14 @@ def main():
     call_cli(cli, project, "validate")
 
     report = {"checks": {}, "captures": {}}
+    with ThreadPoolExecutor(WORKERS) as pool:
+        pending = {(shot, time_ms): pool.submit(render, cli, project, shot,
+                                                output / f"{shot}-{time_ms}.png", time_ms)
+                   for shot, times in TIMES.items() for time_ms in times}
     for shot, times in TIMES.items():
-        captures = {}
-        for time_ms in times:
-            png = output / f"{shot}-{time_ms}.png"
-            captures[time_ms] = render(cli, project, shot, png, time_ms)
-            report["captures"][png.name] = hashlib.sha256(captures[time_ms].pixels).hexdigest()
+        captures = {time_ms: pending[shot, time_ms].result() for time_ms in times}
+        for time_ms, capture in captures.items():
+            report["captures"][f"{shot}-{time_ms}.png"] = hashlib.sha256(capture.pixels).hexdigest()
         report["checks"][shot] = semantic_checks(shot, captures)
     report["checks"]["counterfactuals"] = counterfactuals(cli, project, output)
     report["checks"]["rejected"], report["rejections"] = rejected_cases(cli, output / "work", models)

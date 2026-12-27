@@ -27,6 +27,7 @@ const modelReferenceParity = process.argv.includes('--model-reference-parity');
 const animatedModelReferenceParity = process.argv.includes('--animated-model-reference-parity');
 const lightingReferenceParity = process.argv.includes('--lighting-reference-parity');
 const compositingReferenceParity = process.argv.includes('--compositing-reference-parity');
+const hdrReferenceParity = process.argv.includes('--hdr-reference-parity');
 if (fixtureRoot || outlineMode)
   protocol.registerSchemesAsPrivileged([
     {
@@ -146,6 +147,23 @@ const server = http.createServer((req, res) => {
           e.source.postMessage({type:'noveltea-preview-connect',version:1,sessionToken:'cert'},'*',[ch.port2]);
         }
       })</script><iframe src="/index.html?sessionToken=cert"></iframe>`);
+  }
+  // Hiding the extensions reaches the renderer's own capability probe, unlike a test override.
+  if (url.pathname === '/index.html' && process.argv.includes('--hide-float-targets')) {
+    res.setHeader('Content-Type', 'text/html');
+    return res.end(
+      `<script>{
+        const hidden = /^(EXT|WEBGL)_color_buffer_(half_)?float$/;
+        const context = WebGL2RenderingContext.prototype;
+        const { getExtension, getSupportedExtensions } = context;
+        context.getExtension = function (name) {
+          return hidden.test(name) ? null : getExtension.call(this, name);
+        };
+        context.getSupportedExtensions = function () {
+          return getSupportedExtensions.call(this)?.filter((name) => !hidden.test(name)) ?? null;
+        };
+      }</script>` + fs.readFileSync(path.join(root, 'index.html'), 'utf8'),
+    );
   }
   const fixtureResource = fixtureRoot && url.pathname.startsWith('/project-assets/');
   const fileRoot = fixtureResource ? fixtureRoot : root;
@@ -469,7 +487,8 @@ async function main() {
     modelReferenceParity ||
     animatedModelReferenceParity ||
     lightingReferenceParity ||
-    compositingReferenceParity;
+    compositingReferenceParity ||
+    hdrReferenceParity;
   const win = new BrowserWindow({
     width: parityResolution ? 1280 : 960,
     height: parityResolution ? 720 : 540,
@@ -483,7 +502,8 @@ async function main() {
   });
   await win.loadURL('http://127.0.0.1:' + server.address().port + '/parent');
   const wait = async (predicate, label) => {
-    for (let i = 0; i < 600; i++) {
+    // Software WebGL compiles every HDR program while several of these run side by side.
+    for (let i = 0; i < (hdrReferenceParity ? 4000 : 600); i++) {
       const messages = await evaluate('window.messages');
       const match = messages.find(predicate);
       if (match) return match;
@@ -1479,6 +1499,131 @@ async function main() {
       assert.equal(scrubbed.snapshot.stage.controllerMode, 'neutral');
       assert.ok(!scrubbed.snapshot.stage.nodes.some((node) => node.transient));
       console.log(JSON.stringify({ phase: 'focused-controller-wasm', passed: true }));
+      win.destroy();
+      return;
+    }
+    if (hdrReferenceParity) {
+      const plan = JSON.parse(fs.readFileSync(path.join(fixtureRoot, 'hdr-plan.json'), 'utf8'));
+      // Screenshots of software WebGL are slow, so wait for real frames instead of sampling often.
+      const drawn = () =>
+        evaluate(`new Promise((done) => {
+          const frame = document.querySelector('iframe').contentWindow;
+          let left = 3;
+          const next = () => (left-- ? frame.requestAnimationFrame(next) : done());
+          next();
+        })`);
+      const captureStable = async (label) => {
+        let previous = null;
+        let stable = 0;
+        for (let attempt = 0; attempt < 60; ++attempt) {
+          await drawn();
+          const image = await win.webContents.capturePage();
+          assert.deepEqual(image.getSize(), { width: 1280, height: 720 });
+          const bitmap = image.toBitmap();
+          stable = previous?.equals(bitmap) ? stable + 1 : 0;
+          previous = bitmap;
+          if (stable >= 2) return bitmap;
+        }
+        throw new Error(`HDR Reference ${document.recordId}: unstable ${label}`);
+      };
+      const samples = new Map();
+      const generation = sequence;
+      for (const [index, time] of plan.times.entries()) {
+        if (document.kind === 'room-preview') {
+          // A Room preview is live, so only its still regions are comparable.
+          let bitmap;
+          for (let attempt = 0; attempt < 60; ++attempt) {
+            await drawn();
+            bitmap = (await win.webContents.capturePage()).toBitmap();
+            if (attempt >= 5 && bitmap.some((value, i) => i % 4 < 3 && value > 100)) break;
+          }
+          fs.writeFileSync(path.join(fixtureRoot, `wasm-${time}.bgra`), bitmap);
+          continue;
+        }
+        await send({
+          type: 'set-focused-preview-sample-time',
+          generation,
+          requestSeq: index + 1,
+          sampleTimeMs: time,
+        });
+        const bitmap = await captureStable(`${time} ms`);
+        if (samples.has(time)) {
+          assert.ok(samples.get(time).equals(bitmap), `Repeated ${time} ms sample changed`);
+        } else {
+          samples.set(time, bitmap);
+          fs.writeFileSync(path.join(fixtureRoot, `wasm-${time}.bgra`), bitmap);
+        }
+      }
+      const inspections = {};
+      if (plan.modes.length) {
+        // Inspection applies only while the Stage is being edited.
+        await send({
+          type: 'set-stage-viewport-edit',
+          configuration: {
+            configurationId: 'hdr-inspection',
+            routeId: 'hdr-inspection',
+            projectInstanceId: document.projectInstanceId,
+            recordId: document.recordId,
+            revision: document.revision,
+            space: document.data.stages[0].space,
+            nodePath: [],
+            selectionPath: [],
+            tool: 'select',
+            axis: 'free',
+            hostInput: false,
+            showGrid: false,
+          },
+        });
+        const base = await captureStable('uninspected');
+        for (const [index, mode] of plan.modes.entries()) {
+          const start = await evaluate('window.messages.length');
+          const request = await send({
+            type: 'set-stage-viewport-inspection',
+            inspection: {
+              projectInstanceId: document.projectInstanceId,
+              recordId: document.recordId,
+              revision: document.revision,
+              requestSeq: index + 1,
+              selectionPath: [],
+              mode: 'final',
+              weightChannel: 'all',
+              showNeutralGrid: false,
+              showDisplacedGrid: false,
+              showConservativeBounds: false,
+              showRenderSurfacePreview: false,
+              output: { index: plan.output ?? 0, mode },
+            },
+          });
+          const bitmap = await captureStable(mode);
+          const reply = await wait(
+            (m, i) =>
+              i >= start &&
+              m.type === 'stage-viewport-inspection' &&
+              m.requestId === request.requestId,
+            `Output inspection ${mode}`,
+          );
+          inspections[mode] = reply.snapshot;
+          fs.writeFileSync(path.join(fixtureRoot, `wasm-inspect-${mode}.bgra`), bitmap);
+        }
+        await send({ type: 'set-stage-viewport-inspection', inspection: null });
+        assert.ok(
+          (await captureStable('restored')).equals(base),
+          'Inspection changed the ordinary picture',
+        );
+      }
+      fs.writeFileSync(
+        path.join(fixtureRoot, 'wasm-hdr.json'),
+        JSON.stringify(
+          {
+            inspections,
+            gpu: await app.getGPUInfo('complete'),
+            electron: process.versions.electron,
+            chrome: process.versions.chrome,
+          },
+          null,
+          2,
+        ),
+      );
       win.destroy();
       return;
     }
