@@ -637,10 +637,7 @@
     },
     "stages/inspector/StageCameraInspector.tsx": {
       "onChange": 1,
-      "onClick": 3,
-      "onCommit": 13,
-      "onScrub": 13,
-      "onScrubCancel": 13
+      "onClick": 3
     },
     "stages/inspector/StageCanvasLayoutInspector.tsx": {
       "onChange": 3,
@@ -649,7 +646,9 @@
     },
     "stages/inspector/StageDeformationInspector.tsx": {
       "onChange": 13,
-      "onCommit": 1
+      "onCommit": 1,
+      "onScrub": 4,
+      "onScrubCancel": 4
     },
     "stages/inspector/StageImageSelect.tsx": {
       "onChange": 1
@@ -662,17 +661,11 @@
       "onChange": 2,
       "onCheckedChange": 2,
       "onClick": 1,
-      "onCommit": 9,
-      "onScrub": 9,
-      "onScrubCancel": 9,
-      "onValueChange": 3
+      "onValueChange": 1
     },
     "stages/inspector/StageMeshInspector.tsx": {
       "onChange": 5,
-      "onCheckedChange": 3,
-      "onCommit": 1,
-      "onScrub": 1,
-      "onScrubCancel": 1
+      "onCheckedChange": 3
     },
     "stages/inspector/StageMultiSelectInspector.tsx": {
       "onClick": 6,
@@ -692,7 +685,9 @@
       "onValueChange": 1
     },
     "stages/inspector/StageParameterField.tsx": {
-      "onCommit": 1
+      "onCommit": 1,
+      "onScrub": 1,
+      "onScrubCancel": 1
     },
     "stages/inspector/StageSurfaceSourceFields.tsx": {
       "onChange": 1,
@@ -703,24 +698,26 @@
       "onCheckedChange": 2,
       "onClick": 3,
       "onCommit": 13,
-      "onScrub": 12,
-      "onScrubCancel": 12
+      "onScrub": 13,
+      "onScrubCancel": 13
     },
     "stages/inspector/StageVisualInspector.tsx": {
       "onBlur": 1,
       "onChange": 13,
       "onClick": 8,
-      "onCommit": 13,
+      "onCommit": 7,
       "onKeyDown": 1,
-      "onScrub": 11,
-      "onScrubCancel": 11,
+      "onScrub": 1,
+      "onScrubCancel": 1,
       "onValueChange": 1
     },
     "stages/inspector/StageVisualMaskField.tsx": {
       "onChange": 3,
       "onCheckedChange": 1,
       "onClick": 1,
-      "onCommit": 1
+      "onCommit": 1,
+      "onScrub": 1,
+      "onScrubCancel": 1
     },
     "stages/inspector/VecField.tsx": {
       "onCommit": 1,
@@ -728,17 +725,10 @@
       "onScrubCancel": 1
     },
     "stages/ModelPlaybackFields.tsx": {
-      "onBlur": 2,
-      "onChange": 11,
+      "onChange": 9,
       "onCheckedChange": 2,
       "onClick": 4,
       "onCommit": 2,
-      "onFocus": 1,
-      "onKeyDown": 2,
-      "onKeyUp": 1,
-      "onPointerCancel": 1,
-      "onPointerDown": 1,
-      "onPointerUp": 1,
       "onScrub": 1,
       "onScrubCancel": 1,
       "onValueChange": 2
@@ -797,9 +787,9 @@
       "onCreateAnimationFromVideo": 2,
       "onEditRegions": 1,
       "onError": 10,
-      "onFocusRegions": 1,
       "onFocusedDocumentApplied": 1,
       "onFocusedDocumentFailure": 1,
+      "onFocusRegions": 1,
       "onFrame": 1,
       "onFrameNode": 1,
       "onLayoutChanged": 2,
@@ -809,6 +799,7 @@
       "onPendingVideosChange": 1,
       "onPlayingChange": 1,
       "onPositionChange": 1,
+      "onPreviewVisibility": 2,
       "onRegion": 1,
       "onRemove": 16,
       "onRenamed": 1,
@@ -836,13 +827,11 @@
     },
     "stages/StageModelInspector.tsx": {
       "onBlur": 2,
-      "onChange": 21,
+      "onChange": 19,
       "onCheckedChange": 2,
       "onClick": 6,
       "onOpenChange": 1,
       "onRemove": 2,
-      "onScrub": 2,
-      "onScrubCancel": 2,
       "onValueChange": 5
     },
     "stages/StageMountFields.tsx": {
@@ -980,6 +969,8 @@
     "stages/inspector/StageColorMatrixField.tsx": {
       "onClick": 1,
       "onCommit": 3,
+      "onScrub": 4,
+      "onScrubCancel": 4,
       "onValueChange": 1
     },
     "stages/inspector/StageCompositingInspector.tsx": {
@@ -987,6 +978,8 @@
       "onCheckedChange": 1,
       "onClick": 1,
       "onCommit": 6,
+      "onScrub": 4,
+      "onScrubCancel": 4,
       "onValueChange": 1
     },
     "stages/inspector/StageGridMeshField.tsx": {
@@ -996,7 +989,19 @@
       "onScrubCancel": 1
     },
     "stages/inspector/StageRectFields.tsx": {
-      "onCommit": 1
+      "onCommit": 1,
+      "onScrub": 1,
+      "onScrubCancel": 1
+    },
+    "stages/inspector/LiveSlider.tsx": {
+      "onBlur": 2,
+      "onChange": 2,
+      "onFocus": 1,
+      "onKeyDown": 2,
+      "onKeyUp": 1,
+      "onPointerCancel": 1,
+      "onPointerDown": 1,
+      "onPointerUp": 1
     }
   }
 }

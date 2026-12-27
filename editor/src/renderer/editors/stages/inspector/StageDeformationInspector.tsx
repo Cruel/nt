@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import type { StageTransientScrubController } from '@/preview/use-stage-transient-scrub';
 import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
 import {
@@ -17,6 +18,12 @@ interface EditorProps<T extends DeformationData> {
   project: AuthoringProject | null | undefined;
   deformation: T;
   disabled: boolean;
+  onScrubParameter?: (
+    parameter: string,
+    next: number | [number, number],
+    channel?: (typeof deformationRules.influence.channels)[number],
+  ) => void;
+  onScrubCancel?: () => void;
   onCommit: (next: DeformationData) => Promise<boolean>;
 }
 
@@ -68,11 +75,74 @@ function startingDeformation(
 }
 
 export function StageDeformationInspector(
-  props: EditorProps<DeformationData> & { world: boolean },
+  props: Omit<EditorProps<DeformationData>, 'onScrubParameter' | 'onScrubCancel'> & {
+    world: boolean;
+    transientScrub?: StageTransientScrubController;
+  },
 ) {
   const { t } = useTranslation('workspace');
-  const { deformation, disabled, onCommit, world } = props;
+  const { deformation, disabled, onCommit, transientScrub, world } = props;
   const image = deformation.influence?.image;
+
+  const toCompiledDeformation = (next: DeformationData): Record<string, unknown> => {
+    const compiled: Record<string, unknown> = { ...next };
+    if (next.influence) {
+      compiled.influence = {
+        ...next.influence,
+        image: { id: next.influence.image.$ref.id, kind: 'asset' },
+      };
+    }
+    return compiled;
+  };
+
+  const hasCompiledDeformation = (() => {
+    if (deformation.kind === 'weightedTransform') {
+      return deformationRules.influence.channels.some((slot) => {
+        const entry = deformation[slot];
+        return entry !== undefined && Object.keys(entry).length > 0;
+      });
+    }
+    if (deformation.kind === 'displacementMap') {
+      return deformation.amplitude !== undefined || deformation.depth !== undefined;
+    }
+    return Object.keys(deformation).length > 1;
+  })();
+
+  const scrubDeformationParameter = (
+    parameter: string,
+    next: number | [number, number],
+    channel?: (typeof deformationRules.influence.channels)[number],
+  ) => {
+    if (disabled || !transientScrub) return;
+    if (hasCompiledDeformation) {
+      const path = channel ? `/deformation/${channel}/${parameter}` : `/deformation/${parameter}`;
+      transientScrub.previewOps([{ op: 'replace', path, value: next }]);
+      return;
+    }
+    const nextDeformation =
+      channel && deformation.kind === 'weightedTransform'
+        ? { ...deformation, [channel]: { ...deformation[channel], [parameter]: next } }
+        : ({ ...deformation, [parameter]: next } as DeformationData);
+    transientScrub.previewOps([
+      { op: 'replace', path: '/deformation', value: toCompiledDeformation(nextDeformation) },
+    ]);
+  };
+  const cancelScrub = transientScrub ? () => transientScrub.cancel() : undefined;
+  const commitDeformation = async (next: DeformationData): Promise<boolean> => {
+    if (disabled) return false;
+    transientScrub?.markCommitted(true);
+    const ok = await onCommit(next);
+    if (!ok) transientScrub?.cancel();
+    return ok;
+  };
+  const childProps = {
+    project: props.project,
+    disabled,
+    onScrubParameter: transientScrub ? scrubDeformationParameter : undefined,
+    onScrubCancel: cancelScrub,
+    onCommit: commitDeformation,
+  };
+
   return (
     <div className="space-y-1.5">
       <label className="flex items-center justify-between gap-2">
@@ -86,7 +156,7 @@ export function StageDeformationInspector(
           onChange={(event) => {
             const kind = event.currentTarget.value as DeformationData['kind'];
             const next = startingDeformation(kind, image, world);
-            if (next) void onCommit(next);
+            if (next) void commitDeformation(next);
           }}
           className={selectClass}
         >
@@ -106,11 +176,11 @@ export function StageDeformationInspector(
         </select>
       </label>
       {deformation.kind === 'weightedTransform' ? (
-        <WeightedTransformFields {...props} deformation={deformation} />
+        <WeightedTransformFields {...childProps} deformation={deformation} />
       ) : deformation.kind === 'displacementMap' ? (
-        <DisplacementMapFields {...props} deformation={deformation} />
+        <DisplacementMapFields {...childProps} deformation={deformation} />
       ) : (
-        <MovedFields {...props} deformation={deformation} />
+        <MovedFields {...childProps} deformation={deformation} />
       )}
     </div>
   );
@@ -122,12 +192,16 @@ function ParameterFields({
   influence,
   values,
   disabled,
+  onScrub,
+  onScrubCancel,
   onChange,
 }: {
   kind: DeformationData['kind'];
   influence?: string;
   values: object;
   disabled: boolean;
+  onScrub?: (parameter: string, next: number | [number, number]) => void;
+  onScrubCancel?: () => void;
   onChange: (parameter: string, next: number | [number, number]) => unknown;
 }) {
   const { t } = useTranslation('workspace');
@@ -145,6 +219,8 @@ function ParameterFields({
           label={label}
           value={(values as Record<string, number | [number, number] | undefined>)[parameter]}
           disabled={disabled}
+          onScrub={onScrub ? (next) => onScrub(parameter, next) : undefined}
+          onScrubCancel={onScrubCancel}
           onCommit={(next) => onChange(parameter, next)}
         />
       </div>
@@ -156,6 +232,8 @@ function WeightedTransformFields({
   project,
   deformation,
   disabled,
+  onScrubParameter,
+  onScrubCancel,
   onCommit,
 }: EditorProps<WeightedTransformData>) {
   const { t } = useTranslation('workspace');
@@ -193,6 +271,12 @@ function WeightedTransformFields({
                 influence={channel}
                 values={slot}
                 disabled={disabled}
+                onScrub={
+                  onScrubParameter
+                    ? (parameter, next) => onScrubParameter(parameter, next, channel)
+                    : undefined
+                }
+                onScrubCancel={onScrubCancel}
                 onChange={(parameter, next) =>
                   onCommit({ ...deformation, [channel]: { ...slot, [parameter]: next } })
                 }
@@ -209,6 +293,8 @@ function DisplacementMapFields({
   project,
   deformation,
   disabled,
+  onScrubParameter,
+  onScrubCancel,
   onCommit,
 }: EditorProps<DisplacementMapData>) {
   const { t } = useTranslation('workspace');
@@ -266,6 +352,8 @@ function DisplacementMapFields({
         kind={deformation.kind}
         values={deformation}
         disabled={disabled}
+        onScrub={onScrubParameter}
+        onScrubCancel={onScrubCancel}
         onChange={(parameter, next) => onCommit({ ...deformation, [parameter]: next })}
       />
     </>
@@ -273,7 +361,14 @@ function DisplacementMapFields({
 }
 
 /** Behaviors with an optional influence channel. */
-function MovedFields({ project, deformation, disabled, onCommit }: EditorProps<MovedData>) {
+function MovedFields({
+  project,
+  deformation,
+  disabled,
+  onScrubParameter,
+  onScrubCancel,
+  onCommit,
+}: EditorProps<MovedData>) {
   const { t } = useTranslation('workspace');
   const { influence } = deformation;
   const channels = deformationRules.influence;
@@ -309,6 +404,8 @@ function MovedFields({ project, deformation, disabled, onCommit }: EditorProps<M
         kind={deformation.kind}
         values={deformation}
         disabled={disabled}
+        onScrub={onScrubParameter}
+        onScrubCancel={onScrubCancel}
         onChange={(parameter, next) => onCommit({ ...deformation, [parameter]: next })}
       />
       {deformation.kind === 'sway' ||

@@ -16,11 +16,15 @@ export function StageRectFields({
   name,
   value,
   disabled,
+  onScrub,
+  onScrubCancel,
   onCommit,
 }: {
   name: string;
   value: Rect;
   disabled: boolean;
+  onScrub?: (next: Rect) => void;
+  onScrubCancel?: () => void;
   onCommit: (next: Rect) => Promise<unknown>;
 }) {
   return (
@@ -43,6 +47,8 @@ export function StageRectFields({
           }
           step={1}
           disabled={disabled}
+          onScrub={onScrub ? (next) => onScrub({ ...value, [key]: next }) : undefined}
+          onScrubCancel={onScrubCancel}
           onCommit={(next) => onCommit({ ...value, [key]: next })}
         />
       ))}

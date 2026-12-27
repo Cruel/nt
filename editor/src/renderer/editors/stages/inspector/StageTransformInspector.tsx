@@ -101,7 +101,7 @@ export function StageTransformInspector({
   const cancelScrub = transientScrub ? () => transientScrub.cancel() : undefined;
 
   const scrubNodeField = (
-    field: 'bounds' | 'painterOrder' | 'zpos' | 'gridMesh',
+    field: 'bounds' | 'flattenBounds' | 'painterOrder' | 'zpos' | 'gridMesh',
     value: unknown,
   ) => {
     if (disabled) return;
@@ -513,7 +513,11 @@ export function StageTransformInspector({
                   name={t('stageInspector.layering2d.flattenBounds')}
                   value={node.flattenBounds}
                   disabled={disabled}
-                  onCommit={(flattenBounds) => onCommitLayering({ flattenBounds })}
+                  onScrub={
+                    transientScrub ? (next) => scrubNodeField('flattenBounds', next) : undefined
+                  }
+                  onScrubCancel={cancelScrub}
+                  onCommit={(flattenBounds) => commitLayering({ flattenBounds })}
                 />
               ) : null}
               {project ? (

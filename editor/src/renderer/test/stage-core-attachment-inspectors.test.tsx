@@ -839,6 +839,141 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     expect(screen.getByLabelText('Blend Mode')).toBeDisabled();
   });
 
+  it('live-scrubs Compositing adjustments and restores input boxes on Reset + Undo/Redo', async () => {
+    const flushRaf = stubRaf();
+    const project = createBaseProject('canvas-2d');
+    const { id } = project.stages.hall!.data.nodes[2]!;
+    project.stages.hall!.data.nodes[2] = { id, visualColor: '#ffffff', compositing: {} };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: id }));
+    const node = () => useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2];
+
+    const brightnessInput = screen.getByLabelText('Brightness');
+    const brightnessHandle = brightnessInput.parentElement?.querySelector(
+      '[data-scrub-handle="label"]',
+    ) as HTMLElement;
+    const hueInput = screen.getByLabelText('Hue');
+    const hueHandle = hueInput.parentElement?.querySelector(
+      '[data-scrub-handle="label"]',
+    ) as HTMLElement;
+    expect(brightnessHandle).toBeTruthy();
+    expect(hueHandle).toBeTruthy();
+
+    // Drag Brightness by +200px (step 0.01, 4px/step -> +0.5 -> 1.5), then Escape cancels without commit.
+    const historyBefore = useCommandStore.getState().history.entries.length;
+    host.transientPatch.mockClear();
+    host.transientClear.mockClear();
+    fireEvent.pointerDown(brightnessHandle, { button: 0, pointerId: 40, clientX: 100 });
+    fireEvent.pointerMove(brightnessHandle, { pointerId: 40, clientX: 300 });
+    act(() => flushRaf());
+    const expectedBright = bakeColorAdjustments(identityColorMatrix, {
+      ...neutralColorAdjustments,
+      brightness: 1.5,
+    });
+    expect(host.transientPatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nodePath: [id],
+        ops: [{ op: 'replace', path: '/compositing', value: { colorMatrix: expectedBright } }],
+      }),
+    );
+    expect(useCommandStore.getState().history.entries.length).toBe(historyBefore);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(host.transientClear).toHaveBeenCalled();
+    expect(brightnessInput).toHaveValue('1');
+
+    // Drag Brightness to 1.5 and release -> commits once; then drag Hue to 30 and release.
+    host.transientPatch.mockClear();
+    fireEvent.pointerDown(brightnessHandle, { button: 0, pointerId: 41, clientX: 100 });
+    fireEvent.pointerMove(brightnessHandle, { pointerId: 41, clientX: 300 });
+    act(() => flushRaf());
+    fireEvent.pointerUp(brightnessHandle, { pointerId: 41, clientX: 300 });
+    await waitFor(() => expect(node()?.compositing?.colorMatrix).toEqual(expectedBright));
+    expect(brightnessInput).toHaveValue('1.5');
+
+    host.transientPatch.mockClear();
+    fireEvent.pointerDown(hueHandle, { button: 0, pointerId: 42, clientX: 100 });
+    fireEvent.pointerMove(hueHandle, { pointerId: 42, clientX: 220 });
+    act(() => flushRaf());
+    const expectedBrightHue = bakeColorAdjustments(identityColorMatrix, {
+      ...neutralColorAdjustments,
+      brightness: 1.5,
+      hueDeg: 30,
+    });
+    expect(host.transientPatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nodePath: [id],
+        ops: [{ op: 'replace', path: '/compositing/colorMatrix', value: expectedBrightHue }],
+      }),
+    );
+    fireEvent.pointerUp(hueHandle, { pointerId: 42, clientX: 220 });
+    await waitFor(() => expect(node()?.compositing?.colorMatrix).toEqual(expectedBrightHue));
+    expect(hueInput).toHaveValue('30');
+
+    // Click Reset -> reverts to neutral; Undo restores both matrix and input boxes; Redo returns to neutral.
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    await waitFor(() => expect(node()?.compositing).toEqual({}));
+    expect(brightnessInput).toHaveValue('1');
+    expect(hueInput).toHaveValue('0');
+
+    await act(async () => {
+      await projectEdits.undo();
+    });
+    await waitFor(() => expect(node()?.compositing?.colorMatrix).toEqual(expectedBrightHue));
+    expect(brightnessInput).toHaveValue('1.5');
+    expect(hueInput).toHaveValue('30');
+
+    await act(async () => {
+      await projectEdits.redo();
+    });
+    await waitFor(() => expect(node()?.compositing).toEqual({}));
+    expect(brightnessInput).toHaveValue('1');
+    expect(hueInput).toHaveValue('0');
+
+    // With a Visual Mask image applied, scrubbing both Color Matrix and Mask parameters patches
+    // leaf paths so the compiled mask.image reference is never overwritten with an authored $ref.
+    fireEvent.change(screen.getByLabelText('Mask Image'), { target: { value: 'poster' } });
+    await waitFor(() =>
+      expect(node()?.compositing?.mask?.image).toEqual({
+        $ref: { collection: 'assets', id: 'poster' },
+      }),
+    );
+
+    host.transientPatch.mockClear();
+    fireEvent.pointerDown(brightnessHandle, { button: 0, pointerId: 43, clientX: 100 });
+    fireEvent.pointerMove(brightnessHandle, { pointerId: 43, clientX: 300 });
+    await act(async () => {
+      flushRaf();
+    });
+    expect(host.transientPatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nodePath: [id],
+        ops: [{ op: 'replace', path: '/compositing/colorMatrix', value: expectedBright }],
+      }),
+    );
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    const maskRotationInput = screen.getByLabelText('Mask Rotation');
+    const maskRotationHandle = maskRotationInput.parentElement?.querySelector(
+      '[data-scrub-handle="label"]',
+    ) as HTMLElement;
+    expect(maskRotationHandle).toBeTruthy();
+    host.transientPatch.mockClear();
+    fireEvent.pointerDown(maskRotationHandle, { button: 0, pointerId: 44, clientX: 100 });
+    fireEvent.pointerMove(maskRotationHandle, { pointerId: 44, clientX: 160 });
+    await act(async () => {
+      flushRaf();
+    });
+    expect(host.transientPatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nodePath: [id],
+        ops: [{ op: 'replace', path: '/compositing/mask/rotation', value: 15 }],
+      }),
+    );
+    fireEvent.pointerUp(maskRotationHandle, { pointerId: 44, clientX: 160 });
+    await waitFor(() => expect(node()?.compositing?.mask?.rotation).toBe(15));
+  });
+
   it('blurs only a flattened group and drops the radius with it', async () => {
     const project = createBaseProject('canvas-2d');
     const { id } = project.stages.hall!.data.nodes[2]!;

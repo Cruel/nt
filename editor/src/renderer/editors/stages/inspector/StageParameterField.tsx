@@ -28,6 +28,8 @@ export function StageParameterField({
   value,
   step,
   disabled,
+  onScrub,
+  onScrubCancel,
   onCommit,
 }: {
   address: StageParameterAddress;
@@ -36,6 +38,8 @@ export function StageParameterField({
   value: number | readonly number[] | undefined;
   step?: number;
   disabled: boolean;
+  onScrub?: (next: number | [number, number]) => void;
+  onScrubCancel?: () => void;
   onCommit: (next: number | [number, number]) => unknown;
 }) {
   const descriptor = resolveStageParameter(address, 'authored');
@@ -58,6 +62,15 @@ export function StageParameterField({
       step={step ?? UNIT_STEP[unit]}
       suffix={UNIT_SUFFIX[unit]}
       disabled={disabled}
+      onScrub={
+        onScrub
+          ? (next) => {
+              const scrubbed = commit(next);
+              if (stageParameterAccepts(descriptor, scrubbed)) onScrub(scrubbed);
+            }
+          : undefined
+      }
+      onScrubCancel={onScrubCancel}
       onCommit={async (next) => {
         const committed = commit(next);
         if (stageParameterAccepts(descriptor, committed)) await onCommit(committed);

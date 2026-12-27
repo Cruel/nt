@@ -2315,6 +2315,7 @@ export function StageEditor({
                         surfaces={surfaceIds}
                         siblings={siblings}
                         disabled={nodeReadOnly}
+                        transientScrub={nodeReadOnly ? undefined : transientScrub}
                         onCommit={async (nextCompositing) => {
                           if (nodeReadOnly) return false;
                           try {
@@ -2366,6 +2367,7 @@ export function StageEditor({
                         project={project}
                         deformation={node.deformation}
                         disabled={nodeReadOnly}
+                        transientScrub={nodeReadOnly ? undefined : transientScrub}
                         onCommit={async (nextDeformation) => {
                           if (nodeReadOnly) return false;
                           try {

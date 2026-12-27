@@ -14,6 +14,7 @@ import { StageParameterField } from './StageParameterField';
 import { StageSurfaceSourceFields } from './StageSurfaceSourceFields';
 
 type MaskData = NonNullable<NonNullable<StageNodeData['compositing']>['mask']>;
+export type VisualMaskScrubParameter = 'offset' | 'scale' | 'rotation' | 'cutoff' | 'feather';
 
 const selectClass =
   'block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50';
@@ -26,6 +27,8 @@ export function StageVisualMaskField({
   surfaces,
   siblings,
   disabled,
+  onScrub,
+  onScrubCancel,
   onCommit,
 }: {
   node: StageNodeData;
@@ -34,6 +37,8 @@ export function StageVisualMaskField({
   surfaces: readonly string[];
   siblings: readonly SiblingOutput[];
   disabled: boolean;
+  onScrub?: (parameter: VisualMaskScrubParameter, next: number | [number, number]) => void;
+  onScrubCancel?: () => void;
   onCommit: (next: MaskData | undefined) => Promise<unknown>;
 }) {
   const { t } = useTranslation('workspace');
@@ -47,7 +52,7 @@ export function StageVisualMaskField({
   const patch = (next: Partial<MaskData>) => (value ? onCommit({ ...value, ...next }) : undefined);
 
   const number = (
-    name: 'offset' | 'scale' | 'rotation' | 'cutoff' | 'feather',
+    name: VisualMaskScrubParameter,
     options: { step?: number; componentLabels?: readonly [string, string] } = {},
   ) => (
     <StageParameterField
@@ -55,6 +60,8 @@ export function StageVisualMaskField({
       label={t(`stageInspector.compositing.mask.${name}`)}
       value={value?.[name]}
       disabled={disabled}
+      onScrub={onScrub && value ? (next) => onScrub(name, next) : undefined}
+      onScrubCancel={onScrubCancel}
       onCommit={(next) => patch({ [name]: next } as Partial<MaskData>)}
       {...options}
     />

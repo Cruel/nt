@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import type { StageTransientScrubController } from '@/preview/use-stage-transient-scrub';
 import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
 import {
@@ -17,6 +18,7 @@ import {
   defaultStageBlendMode,
   emissionAllowed,
   emissionRules,
+  isIdentityColorMatrix,
   visualMaskRules,
   stageBlendModes,
   type StageBlendMode,
@@ -24,7 +26,7 @@ import {
 import { StageColorMatrixField } from './StageColorMatrixField';
 import { StageParameterField } from './StageParameterField';
 import { StageRectFields } from './StageRectFields';
-import { StageVisualMaskField } from './StageVisualMaskField';
+import { StageVisualMaskField, type VisualMaskScrubParameter } from './StageVisualMaskField';
 import type { SiblingOutput } from '../stage-room-contexts';
 
 type CompositingData = NonNullable<StageNodeData['compositing']>;
@@ -37,6 +39,7 @@ export interface StageCompositingInspectorProps {
   surfaces?: readonly string[];
   siblings?: readonly SiblingOutput[];
   disabled: boolean;
+  transientScrub?: StageTransientScrubController;
   onCommit: (next: CompositingData) => Promise<boolean>;
 }
 
@@ -48,6 +51,7 @@ export function StageCompositingInspector({
   surfaces = [],
   siblings = [],
   disabled,
+  transientScrub,
   onCommit,
 }: StageCompositingInspectorProps) {
   const { t } = useTranslation('workspace');
@@ -56,6 +60,66 @@ export function StageCompositingInspector({
   const clipOnly = attachmentTargetMissing('compositing', { ...node, compositing: {} });
   const outputDisabled = disabled || clipOnly;
   const { clip } = compositing;
+
+  // Compiled preview JSON omits an empty/default compositing object. Patch leaf
+  // paths when compositing is already compiled so compiled asset refs (e.g. mask.image)
+  // are never overwritten with authored $ref objects.
+  const hasCompiledCompositing =
+    (compositing.blendMode !== undefined && compositing.blendMode !== defaultStageBlendMode) ||
+    (compositing.colorMatrix !== undefined && !isIdentityColorMatrix(compositing.colorMatrix)) ||
+    (compositing.blurRadius !== undefined && compositing.blurRadius > 0) ||
+    compositing.mask !== undefined ||
+    compositing.emission !== undefined ||
+    compositing.clip !== undefined;
+
+  const scrubCompositingLeaf = (
+    field: 'colorMatrix' | 'blurRadius' | 'clip',
+    value: unknown,
+    committedPresent: boolean,
+  ) => {
+    if (disabled || !transientScrub) return;
+    if (value === undefined) {
+      if (!committedPresent) {
+        transientScrub.cancel();
+        return;
+      }
+      transientScrub.previewOps([{ op: 'remove', path: `/compositing/${field}` }]);
+      return;
+    }
+    if (hasCompiledCompositing) {
+      transientScrub.previewOps([{ op: 'replace', path: `/compositing/${field}`, value }]);
+      return;
+    }
+    transientScrub.previewOps([{ op: 'replace', path: '/compositing', value: { [field]: value } }]);
+  };
+  const scrubMaskParameter = (
+    parameter: VisualMaskScrubParameter,
+    value: number | [number, number],
+  ) => {
+    if (disabled || !transientScrub || !compositing.mask) return;
+    transientScrub.previewOps([{ op: 'replace', path: `/compositing/mask/${parameter}`, value }]);
+  };
+  const cancelScrub = transientScrub ? () => transientScrub.cancel() : undefined;
+  const commitCompositing = async (next: CompositingData): Promise<boolean> => {
+    if (disabled) return false;
+    transientScrub?.markCommitted(true);
+    const ok = await onCommit(next);
+    if (!ok) transientScrub?.cancel();
+    return ok;
+  };
+
+  const withColorMatrix = (colorMatrix: number[] | undefined): CompositingData => {
+    const { colorMatrix: _old, ...rest } = compositing;
+    return colorMatrix ? { ...rest, colorMatrix } : rest;
+  };
+  const withBlurRadius = (blurRadius: number | [number, number]): CompositingData => {
+    const { blurRadius: _old, ...rest } = compositing;
+    // Without Flatten, a leftover radius can only be removed.
+    return node.flatten && typeof blurRadius === 'number' && blurRadius > 0
+      ? { ...rest, blurRadius }
+      : rest;
+  };
+
   return (
     <div className="space-y-1.5">
       <label className="flex items-center justify-between gap-2">
@@ -69,7 +133,9 @@ export function StageCompositingInspector({
           onChange={(event) => {
             const blendMode = event.currentTarget.value as StageBlendMode;
             const { blendMode: _old, ...rest } = compositing;
-            void onCommit(blendMode === defaultStageBlendMode ? rest : { ...rest, blendMode });
+            void commitCompositing(
+              blendMode === defaultStageBlendMode ? rest : { ...rest, blendMode },
+            );
           }}
           className="h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
         >
@@ -94,10 +160,19 @@ export function StageCompositingInspector({
           <StageColorMatrixField
             value={compositing.colorMatrix}
             disabled={outputDisabled}
-            onCommit={(colorMatrix) => {
-              const { colorMatrix: _old, ...rest } = compositing;
-              return onCommit(colorMatrix ? { ...rest, colorMatrix } : rest);
-            }}
+            onScrub={
+              transientScrub
+                ? (colorMatrix) =>
+                    scrubCompositingLeaf(
+                      'colorMatrix',
+                      colorMatrix,
+                      compositing.colorMatrix !== undefined &&
+                        !isIdentityColorMatrix(compositing.colorMatrix),
+                    )
+                : undefined
+            }
+            onScrubCancel={cancelScrub}
+            onCommit={(colorMatrix) => commitCompositing(withColorMatrix(colorMatrix))}
           />
           <EmissionFields
             node={node}
@@ -113,15 +188,20 @@ export function StageCompositingInspector({
                 label={t('stageInspector.compositing.blurRadius')}
                 value={compositing.blurRadius}
                 disabled={outputDisabled}
-                onCommit={(blurRadius) => {
-                  const { blurRadius: _old, ...rest } = compositing;
-                  // Without Flatten, a leftover radius can only be removed.
-                  return onCommit(
-                    node.flatten && typeof blurRadius === 'number' && blurRadius > 0
-                      ? { ...rest, blurRadius }
-                      : rest,
-                  );
-                }}
+                onScrub={
+                  transientScrub
+                    ? (blurRadius) =>
+                        scrubCompositingLeaf(
+                          'blurRadius',
+                          node.flatten && typeof blurRadius === 'number' && blurRadius > 0
+                            ? blurRadius
+                            : undefined,
+                          compositing.blurRadius !== undefined && compositing.blurRadius > 0,
+                        )
+                    : undefined
+                }
+                onScrubCancel={cancelScrub}
+                onCommit={(blurRadius) => commitCompositing(withBlurRadius(blurRadius))}
               />
               <p className="text-[11px] text-muted-foreground">
                 {node.flatten
@@ -137,9 +217,11 @@ export function StageCompositingInspector({
             surfaces={surfaces}
             siblings={siblings}
             disabled={outputDisabled}
+            onScrub={transientScrub ? scrubMaskParameter : undefined}
+            onScrubCancel={cancelScrub}
             onCommit={(mask) => {
               const { mask: _old, ...rest } = compositing;
-              return onCommit(mask ? { ...rest, mask } : rest);
+              return commitCompositing(mask ? { ...rest, mask } : rest);
             }}
           />
         </>
@@ -158,7 +240,7 @@ export function StageCompositingInspector({
                 disabled={disabled}
                 onClick={() => {
                   const { clip: _old, ...rest } = compositing;
-                  void onCommit(
+                  void commitCompositing(
                     clip
                       ? rest
                       : {
@@ -181,7 +263,13 @@ export function StageCompositingInspector({
                 name={t('stageInspector.compositing.clip')}
                 value={clip}
                 disabled={disabled}
-                onCommit={(next) => onCommit({ ...compositing, clip: next })}
+                onScrub={
+                  transientScrub
+                    ? (next) => scrubCompositingLeaf('clip', next, compositing.clip !== undefined)
+                    : undefined
+                }
+                onScrubCancel={cancelScrub}
+                onCommit={(next) => commitCompositing({ ...compositing, clip: next })}
               />
               <p className="text-[11px] text-muted-foreground">
                 {t('stageInspector.compositing.clipHint')}

@@ -43,6 +43,7 @@ export function ColorField({
 
   useEffect(() => {
     if (value === lastPickerEmissionRef.current) return;
+    lastPickerEmissionRef.current = null;
     setPickerColor(parseColor(pickerValue) ?? { l: 0, c: 0, h: 0, alpha: 1 });
   }, [pickerValue, value]);
 
