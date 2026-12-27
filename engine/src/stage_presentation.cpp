@@ -2634,7 +2634,7 @@ StagePresentationBackend::prepare_replacement(
 {
     using Result = core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>;
     auto candidate = std::make_unique<StagePresentationBackend>(
-        resources, m_surfaces, m_depth_surfaces, m_output_surfaces);
+        resources, m_surfaces, m_depth_surfaces, m_output_surfaces, m_linear_groups);
     candidate->m_focused_replacement = true;
     candidate->m_live_spring_preview = live_spring_preview;
     candidate->m_model_preview_fades = std::move(model_preview_fades);
@@ -2920,7 +2920,7 @@ core::Result<void, core::Diagnostics> StagePresentationBackend::reconcile_focuse
         const auto sample_time_ms = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(m_clock->gameplay_time).count());
         StagePresentationBackend sampler(m_resources, m_surfaces, m_depth_surfaces,
-                                         m_output_surfaces);
+                                         m_output_surfaces, m_linear_groups);
         sampler.m_focused_replacement = true;
         sampler.m_live_spring_preview = m_live_spring_preview;
         sampler.m_focused_live_mode = m_focused_live_mode;

@@ -1162,6 +1162,49 @@ TEST_CASE("Focused Stage transform delta retains leases and occurrence identity"
           actual);
 }
 
+TEST_CASE("A focused replacement keeps linear storage for HDR groups",
+          "[spatial][stage-backend][hdr]")
+{
+    FakeWorldResources resources;
+    using Lease = core::Result<RenderSurfaceLease, Diagnostics>;
+    int ordinary = 0, linear = 0;
+    const auto refuse = [](int& calls) {
+        ++calls;
+        return Lease::failure({{.code = "test.refused", .message = "No surface."}});
+    };
+    StagePresentationBackend backend(
+        resources, [&](Rect) { return refuse(ordinary); }, {}, {},
+        [&](Rect, const core::StageSurfaceSize*) { return refuse(linear); });
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Canvas2D{{100, 100}, 1, 100}});
+    StageNode group{.id = id<StageNodeId>("group"), .flatten = true};
+    group.flatten_bounds = Rect{0, 0, 40, 40};
+    group.children = {{.id = id<StageNodeId>("art")}};
+    group.children.front().attachments.emplace_back(core::Visual{.source = std::nullopt,
+                                                                 .material = std::nullopt,
+                                                                 .color = Color{1, 1, 1, 1},
+                                                                 .bounds = {0, 0, 40, 40}});
+    const auto stage_id = id<StageId>("hall");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(
+        stage_id, Stage{stage_id,
+                        StageSpace::Canvas2D,
+                        {camera, group},
+                        {{{{}, {camera.id}}, ViewportOutput{}, {}, core::ColorPipeline::Hdr}}});
+    StageOccurrences occurrences;
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    REQUIRE(
+        occurrences.recompose(definitions, {{{owner, id<StageMountSlotId>("hall")}, stage_id}}));
+    RuntimePresentationSnapshot snapshot;
+    snapshot.revision = PresentationSnapshotRevision::from_number(1);
+    snapshot.stages = std::make_shared<const StageSnapshot>(occurrences.snapshot());
+    CHECK_FALSE(backend.prepare_replacement(resources, snapshot, {100, 100}));
+    CHECK(linear == 1);
+    // Only the output itself may use display storage.
+    CHECK(ordinary <= 1);
+}
+
 TEST_CASE("Committed Drop occurrences realize as independent Stage roots",
           "[spatial][stage-backend][drop]")
 {
