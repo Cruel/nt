@@ -36,6 +36,49 @@ using Json = jsoncons::ojson;
 using Value = std::optional<Json>;
 using CompiledSchema = jsoncons::jsonschema::json_schema<Json>;
 
+// Mirrors audioSpatialBindingSchema and validateAudioCueBinding in authoring-audio.ts.
+template<class Issue> void validate_spatial_binding(const Json& binding, const Issue& issue)
+{
+    if (binding.at("kind") == "stage-node" &&
+        (binding.contains("owner") && binding.at("owner") == "room") != binding.contains("room"))
+        issue("/room", "A Stage Node binding names a Room exactly when owner is room.");
+    const auto number = [&](const char* record, const char* field, double fallback) {
+        return binding.contains(record) && binding.at(record).contains(field)
+                   ? binding.at(record).at(field).as<double>()
+                   : fallback;
+    };
+    const auto farthest = number("attenuation", "maxDistance", 100);
+    if (number("attenuation", "minDistance", 1) >= farthest)
+        issue("/attenuation/maxDistance", "maxDistance must be greater than minDistance.");
+    if (binding.contains("attenuation") && binding.at("attenuation").contains("silenceDistance") &&
+        number("attenuation", "silenceDistance", 0) <= farthest)
+        issue("/attenuation/silenceDistance", "silenceDistance must be greater than maxDistance.");
+    if (number("cone", "innerDegrees", 360) > number("cone", "outerDegrees", 360))
+        issue("/cone/innerDegrees", "innerDegrees cannot exceed outerDegrees.");
+}
+
+template<class Issue>
+void validate_cue_binding(const Json& cue, const std::string& purpose, const Issue& issue)
+{
+    if (!cue.contains("spatialBinding") || !cue.at("spatialBinding").is_object())
+        return;
+    const auto& binding = cue.at("spatialBinding");
+    if (purpose == "ui-sound")
+        issue("/spatialBinding", "UI Sound cannot carry a Spatial Binding.");
+    const bool spatial = binding.contains("mode")
+                             ? binding.at("mode") == "spatial"
+                             : purpose == "sound-effect" || purpose == "ambience";
+    if (binding.contains("mode") && spatial && cue.at("pan").as<double>() != 0)
+        issue("/pan", "Spatial mode cannot use a manual pan. Set pan to 0 or mode to pan.");
+    if (!spatial) {
+        if (binding.contains("attenuation"))
+            issue("/spatialBinding/attenuation",
+                  "Pan mode cannot use attenuation. Set mode to spatial.");
+        if (binding.contains("cone"))
+            issue("/spatialBinding/cone", "Pan mode cannot use cone. Set mode to spatial.");
+    }
+}
+
 std::string pointer_token(std::string_view token)
 {
     std::string result;
@@ -101,6 +144,8 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "animation.source-range",
                                                    "audio.loop-range",
                                                    "audio.cue-timing",
+                                                   "audio.dialogue-binding",
+                                                   "audio.spatial-binding",
                                                    "asset.attachment-path",
                                                    "asset.validate",
                                                    "character.blink-range",
@@ -916,8 +961,27 @@ class Validator {
                 value->at("endMs").as<double>() <= value->at("startMs").as<double>())
                 issue(errors, path + "/endMs", "semantic." + id,
                       "Audio loop end must be after its start.");
+        } else if (id == "audio.spatial-binding") {
+            if (value && value->is_object())
+                validate_spatial_binding(*value, [&](const char* member, const char* text) {
+                    issue(errors, path + member, "semantic." + id, text);
+                });
+        } else if (id == "audio.dialogue-binding") {
+            if (value && value->is_object())
+                validate_cue_binding(*value, value->at("kind").as<std::string>(),
+                                     [&](const char* member, const char* text) {
+                                         issue(errors, path + member, "semantic." + id, text);
+                                     });
         } else if (id == "audio.cue-timing") {
             if (value && value->is_object()) {
+                validate_cue_binding(*value, value->at("purpose").as<std::string>(),
+                                     [&](const char* member, const char* text) {
+                                         issue(errors, path + member, "semantic." + id, text);
+                                     });
+                if (value->contains("spatialBinding") && value->at("spatialBinding").is_object() &&
+                    value->at("action") != "play" && value->at("action") != "fade-in")
+                    issue(errors, path + "/spatialBinding", "semantic." + id,
+                          "Stopping audio cannot carry a Spatial Binding.");
                 if (value->contains("loopRange") && value->at("lifetime") != "desired-loop")
                     issue(errors, path + "/loopRange", "semantic." + id,
                           "Only desired looping audio accepts loopRange.");

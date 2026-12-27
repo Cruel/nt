@@ -9,7 +9,7 @@ import {
   SemanticNumberInput,
   useSceneEditorFields,
 } from '../scene-dialogue-fields';
-import { audioSpatialSamplingValues } from '../../../shared/project-schema/authoring-audio';
+import { AudioSpatialBindingFields } from '../AudioSpatialBindingFields';
 import { SeenTrackingFields } from '../SeenTrackingFields';
 import { AudioFilterFields } from '../AudioFilterFields';
 import { ModelPlaybackFields, replaceModelPlayback } from '../ModelPlaybackFields';
@@ -52,7 +52,6 @@ import { emptyMaterialApplication } from '../../../shared/project-schema/authori
 import { parseAssetData } from '../../../shared/project-schema/authoring-assets';
 import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
-import { roomStageAnchorIds } from '../../../shared/project-schema/authoring-rooms';
 import { isValidEntityId } from '../../../shared/project-schema/authoring-common';
 import {
   defaultSceneData,
@@ -422,13 +421,6 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
   const sceneActorSlots = [
     ...new Set(data.events.flatMap((step) => (step.type === 'actor-cue' ? [step.slotId] : []))),
   ];
-  const roomAnchorOptions = Object.entries(project.rooms).flatMap(([roomId, room]) => {
-    return roomStageAnchorIds(project, roomId).map((anchorId) => ({
-      roomId,
-      roomLabel: room.label || roomId,
-      anchorId,
-    }));
-  });
   const replaceStep = (next: SceneStepData) =>
     commit(
       { ...data, events: data.events.map((step) => (step.id === next.id ? next : step)) },
@@ -2554,131 +2546,17 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                     }
                   />
                 </Label>
-                <Label>
-                  Spatial Binding
-                  <Select
-                    value={selected.spatialBinding?.kind ?? '__none__'}
-                    onValueChange={(kind) => {
-                      if (kind === '__none__') {
-                        replaceStep({ ...selected, spatialBinding: null });
-                        return;
-                      }
-                      if (kind === 'scene-actor') {
-                        const slotId = sceneActorSlots[0];
-                        if (slotId)
-                          replaceStep({
-                            ...selected,
-                            spatialBinding: { kind: 'scene-actor', slotId },
-                          });
-                        return;
-                      }
-                      const anchor = roomAnchorOptions[0];
-                      if (anchor)
-                        replaceStep({
-                          ...selected,
-                          spatialBinding: {
-                            kind: 'room-anchor',
-                            room: sceneRoomRef(anchor.roomId),
-                            anchorId: anchor.anchorId,
-                          },
-                        });
-                    }}
-                  >
-                    <SelectItem value="__none__">Fixed pan only</SelectItem>
-                    {sceneActorSlots.length > 0 ? (
-                      <SelectItem value="scene-actor">Scene Actor</SelectItem>
-                    ) : null}
-                    {roomAnchorOptions.length > 0 ? (
-                      <SelectItem value="room-anchor">Room Anchor</SelectItem>
-                    ) : null}
-                  </Select>
-                </Label>
-                {selected.spatialBinding?.kind === 'scene-actor' ? (
-                  <Label>
-                    Scene Actor slot
-                    <Select
-                      value={selected.spatialBinding.slotId}
-                      onValueChange={(slotId) => {
-                        if (slotId)
-                          replaceStep({
-                            ...selected,
-                            spatialBinding: {
-                              ...(selected.spatialBinding?.sampling
-                                ? { sampling: selected.spatialBinding.sampling }
-                                : {}),
-                              kind: 'scene-actor',
-                              slotId,
-                            },
-                          });
-                      }}
-                    >
-                      {sceneActorSlots.map((slotId) => (
-                        <SelectItem key={slotId} value={slotId}>
-                          {slotId}
-                        </SelectItem>
-                      ))}
-                    </Select>
-                  </Label>
-                ) : null}
-                {selected.spatialBinding?.kind === 'room-anchor' ? (
-                  <Label>
-                    Room Anchor
-                    <Select
-                      value={`${selected.spatialBinding.room.$ref.id}\t${selected.spatialBinding.anchorId}`}
-                      onValueChange={(value) => {
-                        const anchor = roomAnchorOptions.find(
-                          (candidate) => `${candidate.roomId}\t${candidate.anchorId}` === value,
-                        );
-                        if (anchor)
-                          replaceStep({
-                            ...selected,
-                            spatialBinding: {
-                              ...(selected.spatialBinding?.sampling
-                                ? { sampling: selected.spatialBinding.sampling }
-                                : {}),
-                              kind: 'room-anchor',
-                              room: sceneRoomRef(anchor.roomId),
-                              anchorId: anchor.anchorId,
-                            },
-                          });
-                      }}
-                    >
-                      {roomAnchorOptions.map((anchor) => (
-                        <SelectItem
-                          key={`${anchor.roomId}:${anchor.anchorId}`}
-                          value={`${anchor.roomId}\t${anchor.anchorId}`}
-                        >
-                          {anchor.roomLabel} · {anchor.anchorId}
-                        </SelectItem>
-                      ))}
-                    </Select>
-                  </Label>
-                ) : null}
-                {selected.spatialBinding && selected.lifetime === 'one-shot' ? (
-                  <Label>
-                    Position
-                    <Select
-                      value={selected.spatialBinding.sampling ?? '__default__'}
-                      onValueChange={(value) => {
-                        if (!selected.spatialBinding) return;
-                        const { sampling: _previous, ...target } = selected.spatialBinding;
-                        const sampling = audioSpatialSamplingValues.find((item) => item === value);
-                        replaceStep({
-                          ...selected,
-                          spatialBinding: sampling ? { ...target, sampling } : target,
-                        });
-                      }}
-                    >
-                      <SelectItem value="__default__">
-                        {selected.purpose === 'voice'
-                          ? 'Default (follow the target)'
-                          : 'Default (stay where it fired)'}
-                      </SelectItem>
-                      <SelectItem value="snapshot">Stay where it fired</SelectItem>
-                      <SelectItem value="track">Follow the target</SelectItem>
-                    </Select>
-                  </Label>
-                ) : null}
+                <AudioSpatialBindingFields
+                  project={project}
+                  collection="scenes"
+                  recordId={sceneId}
+                  pathParts={['events', '@' + selected.id, 'spatialBinding']}
+                  binding={selected.spatialBinding}
+                  purpose={selected.purpose}
+                  desired={selected.lifetime === 'desired-loop'}
+                  sceneActorSlots={sceneActorSlots}
+                  onChange={(spatialBinding) => replaceStep({ ...selected, spatialBinding })}
+                />
                 <Label>
                   Fade (ms)
                   <SemanticNumberInput

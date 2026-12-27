@@ -1413,11 +1413,22 @@ TEST_CASE("desired audio Spatial Bindings survive Save round trips in their curr
                                  .placement = {compiled::ActorPosition::Center, {0.0, 0.0}, 1.0},
                                  .visible = true,
                                  .presentation_complete = true}));
-    const std::array<std::pair<std::string, compiled::AudioSpatialBinding>, 2> bindings{
+    const std::array<std::pair<std::string, compiled::AudioSpatialBinding>, 4> bindings{
         {{"actor-loop", {compiled::SceneActorAudioSpatialBinding{id<ActorSlotId>("hero-slot")}}},
          {"anchor-loop",
-          {compiled::RoomAnchorAudioSpatialBinding{id<RoomId>("start"),
-                                                   id<RoomAnchorId>("door")}}}}};
+          {compiled::RoomAnchorAudioSpatialBinding{id<RoomId>("start"), id<RoomAnchorId>("door")}}},
+         {"node-loop",
+          {.target = compiled::StageNodeAudioSpatialBinding{compiled::AudioSpatialNodeOwner::Room,
+                                                            id<RoomId>("start"),
+                                                            id<StageMountSlotId>("default"),
+                                                            {{}, {id<StageNodeId>("door")}}},
+           .mode = AcousticMode::Spatial,
+           .attenuation = AcousticAttenuation{AcousticFalloff::Linear, 0.3F, 40, 45.5F, 0.7F},
+           .cone = AcousticCone{60, 120.5F, 0.1F}}},
+         {"presentation-loop",
+          {.target = compiled::CharacterPresentationAudioSpatialBinding{CharacterActorKey{
+               id<CharacterId>("hero")}},
+           .mode = AcousticMode::Pan}}}};
     for (const auto& [name, binding] : bindings)
         REQUIRE(state.upsert_desired_audio(
             project, DesiredAudioInstance{.instance = id<DesiredAudioInstanceId>(name.c_str()),

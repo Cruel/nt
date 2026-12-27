@@ -127,6 +127,8 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder&, const json
 std::optional<FlowTarget> decode_flow_target_impl(Decoder&, const jsoncons::json&,
                                                   std::string_view);
 std::optional<Vector2> decode_vector2(Decoder&, const jsoncons::json&, std::string_view);
+std::optional<AudioSpatialBinding> decode_audio_spatial_binding(Decoder&, const jsoncons::json&,
+                                                                const std::string&);
 std::optional<NormalizedRect> decode_rect(Decoder&, const jsoncons::json&, std::string_view);
 std::optional<RectHotspotShape> decode_region_envelope(Decoder&, const jsoncons::json&,
                                                        std::string_view);

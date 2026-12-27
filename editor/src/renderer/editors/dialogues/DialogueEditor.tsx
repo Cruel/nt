@@ -5,6 +5,7 @@ import {
 } from '../scene-dialogue-fields';
 import { SeenTrackingFields } from '../SeenTrackingFields';
 import { AudioFilterFields } from '../AudioFilterFields';
+import { AudioSpatialBindingFields } from '../AudioSpatialBindingFields';
 import { ModelPlaybackFields, replaceModelPlayback } from '../ModelPlaybackFields';
 import { DialogueSettingsFields, DialogueWindowFields } from './DialogueWindowFields';
 import { buildJsonPointer } from '@/project/json-pointer';
@@ -550,6 +551,18 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
       ),
     )
     .map(([id, asset]) => ({ id, label: asset.label }));
+  const callingSceneActorSlots = [
+    ...new Set(
+      Object.values(project.scenes).flatMap((scene) => {
+        const { events } = scene.data;
+        return events.some(
+          (event) => event.type === 'call-dialogue' && event.dialogue.$ref.id === activeDialogueId,
+        )
+          ? events.flatMap((event) => (event.type === 'actor-cue' ? [event.slotId] : []))
+          : [];
+      }),
+    ),
+  ];
   const audioAssets = Object.entries(project.assets)
     .filter(([, asset]) =>
       Boolean(
@@ -2657,6 +2670,35 @@ export function DialogueEditor({ tab }: WorkbenchEditorProps) {
                                   }}
                                 />
                               </Label>
+                            </div>
+                            <div className="grid gap-2 @3xl:grid-cols-2 @7xl:grid-cols-4">
+                              <AudioSpatialBindingFields
+                                project={project}
+                                collection="dialogues"
+                                recordId={activeDialogueId}
+                                pathParts={[
+                                  'blocks',
+                                  '@' + activeBlock.id,
+                                  'segments',
+                                  '@' + activeSegment.id,
+                                  'cues',
+                                  '@' + cue.id,
+                                  'spatialBinding',
+                                ]}
+                                binding={cue.spatialBinding}
+                                purpose={cue.kind}
+                                sceneActorSlots={callingSceneActorSlots}
+                                dialogueSlots={data.stageSlots}
+                                onChange={(binding) => {
+                                  const { spatialBinding: _binding, ...rest } = cue;
+                                  replaceLineCueAt(
+                                    activeBlock,
+                                    activeSegment,
+                                    cueIndex,
+                                    binding ? { ...rest, spatialBinding: binding } : rest,
+                                  );
+                                }}
+                              />
                             </div>
                             <div className="grid gap-2 @3xl:grid-cols-2 @7xl:grid-cols-4">
                               {cue.kind === 'voice' && (

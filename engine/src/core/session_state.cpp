@@ -2670,29 +2670,35 @@ Result<void, Diagnostics> SessionState::upsert_desired_audio(const CompiledProje
     const auto* asset = project.find_asset(value.asset);
     const bool purpose_valid = value.purpose == compiled::AudioPurpose::Music ||
                                value.purpose == compiled::AudioPurpose::Ambience;
-    const bool spatial_binding_valid =
-        !value.spatial_binding ||
-        std::visit(
-            [&](const auto& source) {
-                using T = std::decay_t<decltype(source)>;
-                if constexpr (std::is_same_v<T, compiled::SceneActorAudioSpatialBinding>) {
-                    const auto* scene_owner = std::get_if<ScenePresentationOwner>(&value.owner);
-                    return scene_owner && std::ranges::any_of(
-                                              actors(), [&](const DesiredActorPresentation& actor) {
-                                                  const auto* key =
-                                                      std::get_if<SceneActorKey>(&actor.key);
-                                                  return key && key->owner == *scene_owner &&
-                                                         key->slot == source.slot;
-                                              });
-                } else {
-                    const auto* room = project.find_room(source.room);
-                    return room && std::ranges::any_of(room->anchors,
-                                                       [&](const compiled::RoomAnchor& anchor) {
-                                                           return anchor.id == source.anchor;
-                                                       });
-                }
-            },
-            value.spatial_binding->target);
+    if (value.spatial_binding) {
+        // The loop may outlive this visit, so keep the Room and not the visit that is active now.
+        auto* node =
+            std::get_if<compiled::StageNodeAudioSpatialBinding>(&value.spatial_binding->target);
+        if (node && node->owner == compiled::AudioSpatialNodeOwner::ActiveRoom && m_room_visit) {
+            node->owner = compiled::AudioSpatialNodeOwner::Room;
+            node->room = m_room_visit->room;
+        }
+    }
+    const bool spatial_binding_valid = [&] {
+        if (!value.spatial_binding)
+            return true;
+        const auto& target = value.spatial_binding->target;
+        const auto* node = std::get_if<compiled::StageNodeAudioSpatialBinding>(&target);
+        if (!compiled::valid_audio_spatial_binding(*value.spatial_binding, value.purpose,
+                                                   value.pan) ||
+            unresolved_audio_spatial_member(
+                target, project.spatial(),
+                [&](const RoomId& id) { return project.find_room(id); }) ||
+            (node && node->owner == compiled::AudioSpatialNodeOwner::Invocation &&
+             !std::holds_alternative<ScenePresentationOwner>(value.owner)) ||
+            (node && node->owner == compiled::AudioSpatialNodeOwner::ActiveRoom))
+            return false;
+        // A scene-actor slot lives and dies with the Scene that owns the loop. Other targets may be
+        // unmounted now and return later.
+        return !std::holds_alternative<compiled::SceneActorAudioSpatialBinding>(target) ||
+               (std::holds_alternative<ScenePresentationOwner>(value.owner) &&
+                resolve_audio_spatial_origin(project, value.owner, target).has_value());
+    }();
     // Tracking is the only sampling a loop can restore, so it is never stored.
     if (value.spatial_binding &&
         value.spatial_binding->sampling == compiled::AudioSpatialSampling::Track)
@@ -2750,31 +2756,197 @@ Result<void, Diagnostics> SessionState::remove_desired_audio_purpose(compiled::A
     return Result<void, Diagnostics>::success();
 }
 
-bool SessionState::audio_spatial_target_present(const CompiledProject& project,
-                                                const PresentationOwner& owner,
-                                                const compiled::AudioSpatialTarget& target) const
+std::optional<AudioSpatialOrigin> SessionState::resolve_audio_spatial_origin(
+    const CompiledProject& project, const PresentationOwner& owner,
+    const compiled::AudioSpatialTarget& target, const ResolvedRoomPresentation* room) const
 {
+    using Origin = std::optional<AudioSpatialOrigin>;
+    // Only the current Room is mounted.
+    const auto current_room = [&](const RoomId& id) -> const compiled::RoomDefinition* {
+        if (!m_room_visit || m_room_visit->room != id)
+            return nullptr;
+        const auto* configured = runtime_room(*this, id);
+        return configured ? configured : project.find_room(id);
+    };
+    const auto actor_origin = [&](const ActorPresentationKey& key) -> Origin {
+        // Two owners may reuse a scoped instance name. Neither is the exact one.
+        return std::ranges::count(actors(), key, &DesiredActorPresentation::key) == 1
+                   ? Origin{ActorAudioOrigin{key}}
+                   : std::nullopt;
+    };
+    // A Scene that owns the playback, or the innermost Scene that invoked it.
+    const auto invoking_scene = [&]() -> std::optional<ScenePresentationOwner> {
+        if (const auto* scene = std::get_if<ScenePresentationOwner>(&owner))
+            return *scene;
+        const auto* dialogue = std::get_if<DialoguePresentationOwner>(&owner);
+        bool found = dialogue == nullptr;
+        for (auto it = m_flow_stack.rbegin(); it != m_flow_stack.rend(); ++it) {
+            const auto* frame = std::get_if<DialogueFrame>(&*it);
+            found = found || (frame && frame->frame_id == dialogue->invocation);
+            if (const auto* scene = std::get_if<SceneFrame>(&*it); found && scene)
+                return ScenePresentationOwner{scene->frame_id, scene->scene};
+        }
+        return std::nullopt;
+    };
+    const auto stage_node = [&](const compiled::StageNodeAudioSpatialBinding& value,
+                                const PresentationOwner& mounted_by,
+                                const std::optional<RoomId>& authored_by) -> Origin {
+        const auto* spatial = project.spatial();
+        if (!spatial)
+            return std::nullopt;
+        StageMountKey key{mounted_by, value.slot};
+        std::optional<StageId> stage;
+        if (const auto* mounted = mounted_stage(key)) {
+            stage = mounted->stage;
+        } else if (authored_by) {
+            const auto* mounts = room_configuration_mounts(*spatial, *authored_by,
+                                                           runtime_room(*this, *authored_by));
+            if (!mounts)
+                return std::nullopt;
+            const auto mount = std::ranges::find(*mounts, value.slot, &RoomStageMount::slot);
+            if (mount == mounts->end())
+                return std::nullopt;
+            key = normalize_configured_room_mount(*spatial, mounted_by, *mount);
+            stage = mount->stage;
+        }
+        return stage && value.address.composition_instances.empty() &&
+                       find_mounted_stage_node(*spatial, RoomStageMount{value.slot, *stage},
+                                               value.address)
+                   ? Origin{StageNodeKey{std::move(key), value.address}}
+                   : std::nullopt;
+    };
+    const auto room_node = [&](const compiled::StageNodeAudioSpatialBinding& value,
+                               const RoomId& id) -> Origin {
+        const auto current = current_room_presentation_owner();
+        if (!current || current->room != id)
+            return std::nullopt;
+        // A command may mount a Stage for this visit or for the Room itself.
+        const RoomPresentationOwner durable{id};
+        return mounted_stage({*current, value.slot}) || !mounted_stage({durable, value.slot})
+                   ? stage_node(value, *current, id)
+                   : stage_node(value, durable, id);
+    };
+    const auto scene_node = [&](const compiled::StageNodeAudioSpatialBinding& value) -> Origin {
+        const auto scene = invoking_scene();
+        const auto* definition = scene ? project.find_scene(scene->scene) : nullptr;
+        if (!definition)
+            return std::nullopt;
+        const auto* staged = std::get_if<compiled::StagedRoomSceneStage>(&definition->stage);
+        return stage_node(value, *scene, staged ? std::optional{staged->room} : std::nullopt);
+    };
     return std::visit(
-        [&](const auto& value) {
+        [&](const auto& value) -> Origin {
             using T = std::decay_t<decltype(value)>;
             if constexpr (std::is_same_v<T, compiled::SceneActorAudioSpatialBinding>) {
-                const auto* scene_owner = std::get_if<ScenePresentationOwner>(&owner);
-                return scene_owner &&
-                       std::ranges::any_of(actors(), [&](const DesiredActorPresentation& actor) {
-                           const auto* key = std::get_if<SceneActorKey>(&actor.key);
-                           return key && key->owner == *scene_owner && key->slot == value.slot;
-                       });
+                if (!std::holds_alternative<ScenePresentationOwner>(owner) &&
+                    !std::holds_alternative<DialoguePresentationOwner>(owner))
+                    return std::nullopt;
+                const auto scene = invoking_scene();
+                return scene ? actor_origin(SceneActorKey{*scene, value.slot}) : std::nullopt;
+            } else if constexpr (std::is_same_v<T, compiled::RoomAnchorAudioSpatialBinding>) {
+                const auto* configured = current_room(value.room);
+                return configured && std::ranges::find(configured->anchors, value.anchor,
+                                                       &compiled::RoomAnchor::id) !=
+                                         configured->anchors.end()
+                           ? Origin{value}
+                           : std::nullopt;
+            } else if constexpr (std::is_same_v<T, compiled::StageNodeAudioSpatialBinding>) {
+                using Owner = compiled::AudioSpatialNodeOwner;
+                if (value.owner == Owner::Invocation)
+                    return scene_node(value);
+                if (value.owner == Owner::RuntimeSession)
+                    return stage_node(value, session_presentation_owner(), std::nullopt);
+                if (value.owner == Owner::Room)
+                    return value.room ? room_node(value, *value.room) : std::nullopt;
+                const auto active = [&]() -> Origin {
+                    return m_room_visit ? room_node(value, m_room_visit->room) : std::nullopt;
+                };
+                if (value.owner == Owner::ActiveRoom)
+                    return active();
+                return std::visit(
+                    [&](const auto& declared) -> Origin {
+                        using O = std::decay_t<decltype(declared)>;
+                        if constexpr (std::is_same_v<O, ScenePresentationOwner>)
+                            return scene_node(value);
+                        else if constexpr (std::is_same_v<O, DialoguePresentationOwner>)
+                            return active();
+                        else if constexpr (std::is_same_v<O, CurrentRoomPresentationOwner> ||
+                                           std::is_same_v<O, RoomPresentationOwner>)
+                            return room_node(value, declared.room);
+                        else if constexpr (std::is_same_v<O, SessionPresentationOwner>)
+                            return stage_node(value, declared, std::nullopt);
+                        else
+                            return std::nullopt;
+                    },
+                    owner);
             } else {
-                // Only the current Room is mounted.
-                if (!m_room_visit || m_room_visit->room != value.room)
-                    return false;
-                const auto* room = runtime_room(*this, value.room);
-                if (!room)
-                    room = project.find_room(value.room);
-                return room &&
-                       std::ranges::any_of(room->anchors, [&](const compiled::RoomAnchor& anchor) {
-                           return anchor.id == value.anchor;
-                       });
+                return std::visit(
+                    [&](const auto& key) -> Origin {
+                        using K = std::decay_t<decltype(key)>;
+                        if constexpr (std::is_same_v<K, CharacterActorKey>) {
+                            if (!m_room_visit ||
+                                effective_room(project, key.character) != m_room_visit->room)
+                                return std::nullopt;
+                            if (room && std::ranges::find(
+                                            room->actors,
+                                            ResolvedRoomActorId{
+                                                PersistentCharacterPresentationId{key.character}},
+                                            &ResolvedRoomActor::id) == room->actors.end())
+                                return std::nullopt;
+                            return ActorAudioOrigin{key};
+                        } else if constexpr (std::is_same_v<K, compiled::RoomCastActor>) {
+                            const auto* spatial = project.spatial();
+                            const auto current = current_room_presentation_owner();
+                            if (!spatial || !current || current->room != key.room)
+                                return std::nullopt;
+                            const auto* mounts = room_configuration_mounts(
+                                *spatial, key.room, runtime_room(*this, key.room));
+                            if (!mounts)
+                                return std::nullopt;
+                            const auto mount =
+                                std::ranges::find(*mounts, key.slot, &RoomStageMount::slot);
+                            const auto stage = mount == mounts->end()
+                                                   ? spatial->stages.end()
+                                                   : spatial->stages.find(mount->stage);
+                            if (stage == spatial->stages.end() ||
+                                std::ranges::find(stage->second.cast, key.entry,
+                                                  &StageCastEntry::id) == stage->second.cast.end())
+                                return std::nullopt;
+                            if (room) {
+                                const auto draft = std::ranges::find(room->stage_drafts, key.slot,
+                                                                     &RoomStageResolveDraft::slot);
+                                if (draft == room->stage_drafts.end() ||
+                                    std::ranges::find(draft->visible_cast, key.entry) ==
+                                        draft->visible_cast.end())
+                                    return std::nullopt;
+                            }
+                            return ActorAudioOrigin{
+                                stage_cast_actor_key(mount->stage, key.entry),
+                                normalize_configured_room_mount(*spatial, *current, *mount)};
+                        } else if constexpr (std::is_same_v<K, ScopedActorKey>) {
+                            return actor_origin(key);
+                        } else {
+                            const auto* dialogue = std::get_if<DialoguePresentationOwner>(&owner);
+                            for (const auto& entry : m_flow_stack) {
+                                const auto* frame = std::get_if<DialogueFrame>(&entry);
+                                if (!dialogue || !frame || frame->frame_id != dialogue->invocation)
+                                    continue;
+                                const auto slot =
+                                    std::ranges::find(frame->stage_slots, key.slot,
+                                                      &DialogueStageSlotRuntimeState::slot);
+                                if (slot == frame->stage_slots.end() || !slot->value)
+                                    return std::nullopt;
+                                const auto instance = StrongId<ScopedActorInstanceTag>::create(
+                                    "dialogue-" + std::to_string(frame->frame_id.number()) + "-" +
+                                    slot->slot.text());
+                                return instance ? Origin{ActorAudioOrigin{
+                                                      ScopedActorKey{*instance.value_if()}}}
+                                                : std::nullopt;
+                            }
+                            return std::nullopt;
+                        }
+                    },
+                    value.actor);
             }
         },
         target);

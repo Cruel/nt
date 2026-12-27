@@ -385,13 +385,14 @@ void configure_scene_fast_forward_flow(jsoncons::json& document)
 
 core::CompiledProject make_dialogue_cue_project(jsoncons::json cues, std::string source_name,
                                                 std::optional<std::string> active_text,
-                                                std::optional<std::string> default_speaker)
+                                                std::optional<std::string> default_speaker,
+                                                jsoncons::json stage_slots)
 {
     auto document = load_document("dialogue-program.json");
     for (auto& dialogue : (document["definitions"]["dialogues"]).array_range()) {
         if (dialogue["id"] != "intro")
             continue;
-        dialogue["stageSlots"] = jsoncons::json::array();
+        dialogue["stageSlots"] = stage_slots;
         dialogue["mediaSlots"] = jsoncons::json::array();
         dialogue["program"] = jsoncons::json::object({
             {"blocks",

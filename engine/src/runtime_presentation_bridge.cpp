@@ -456,7 +456,7 @@ RuntimePresentationDispatchResult RuntimePresentationBridge::flush()
                             .fade = std::chrono::milliseconds{0},
                             .gain = cue.gain,
                             .pan = cue.pan,
-                            .spatial_binding = std::nullopt,
+                            .spatial = std::nullopt,
                             .completion_owner = std::nullopt,
                             .completion = std::nullopt,
                             .target = core::NewAudioPlaybackTarget{},
@@ -1033,7 +1033,7 @@ void RuntimePresentationBridge::admit_acoustics(const core::RuntimePresentationS
 {
     if (m_audio.acoustics_admission_pending() ||
         std::ranges::any_of(snapshot.desired_audio,
-                            [](const auto& audio) { return audio.spatial_binding.has_value(); }))
+                            [](const auto& audio) { return audio.spatial.has_value(); }))
         m_audio.admit_acoustics(snapshot.stages, snapshot.current_room);
 }
 

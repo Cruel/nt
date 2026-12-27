@@ -151,12 +151,20 @@ private:
         std::optional<core::StageAcousticTarget> target;
         core::StereoGains gains{0, 0};
         float pan = 0;
+        core::AcousticMode mode = core::AcousticMode::Pan;
+        core::AcousticAttenuation attenuation = {};
+        core::AcousticCone cone = {};
         bool tracks = false;
         // A gated revision admits a cue before its Stage is drawn, so absence only counts as an
         // ending once the mount or source has been drawn.
         bool mount_seen = false;
         bool source_seen = false;
         bool detached = false;
+        // World sound in spatial mode is a point. Canvas sound keeps its stereo in either mode.
+        [[nodiscard]] bool folds() const
+        {
+            return mode == core::AcousticMode::Spatial && target && !target->canvas;
+        }
     };
     struct ActiveTrack {
         core::AudioOperationId operation;
@@ -245,10 +253,15 @@ private:
                    const assets::AssetLease<assets::AudioAsset>& lease,
                    std::optional<SpatialVoice> spatial);
     void admit_spatial_cue(PendingPreparation& preparation);
+    [[nodiscard]] SpatialVoice make_voice(const core::AudioSpatialSource& source,
+                                          core::compiled::AudioPurpose purpose, double pan) const;
     void evaluate_voice(SpatialVoice& voice) const;
     void follow_voice(SpatialVoice& voice) const;
     [[nodiscard]] std::optional<core::StereoGains>
     desired_gains(const core::PresentationDesiredAudio& desired) const;
+    [[nodiscard]] bool desired_folds(const core::PresentationDesiredAudio& desired) const;
+    [[nodiscard]] bool desired_playback_equal(const core::PresentationDesiredAudio& left,
+                                              const core::PresentationDesiredAudio& right) const;
     core::StageAcousticFrame m_acoustics;
     std::optional<core::RoomId> m_acoustic_room;
     std::set<core::StageMountKey> m_silent_listeners;

@@ -1,4 +1,5 @@
 #include "../support/json_catch_string_makers.hpp"
+#include "../support/json_test_utils.hpp"
 #include <noveltea/core/compiled_project_codec.hpp>
 #include <noveltea/core/feature_view.hpp>
 #include <noveltea/core/flow_executor.hpp>
@@ -9,6 +10,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <noveltea/core/json_access.hpp>
+#include <noveltea/core/spatial_stage.hpp>
 
 #include <fstream>
 #include <iterator>
@@ -550,8 +552,8 @@ TEST_CASE("session state validates actors and shared Scene presentation state")
     CHECK(state.actor(actor_key, owner)->character == id<CharacterId>("hero"));
     const compiled::AudioSpatialTarget hero =
         compiled::SceneActorAudioSpatialBinding{id<ActorSlotId>("hero-slot")};
-    CHECK(state.audio_spatial_target_present(compiled_project, owner, hero));
-    CHECK_FALSE(state.audio_spatial_target_present(compiled_project,
+    CHECK(state.resolve_audio_spatial_origin(compiled_project, owner, hero));
+    CHECK_FALSE(state.resolve_audio_spatial_origin(compiled_project,
                                                    state.session_presentation_owner(), hero));
     REQUIRE(state.set_actor_presentation_complete(compiled_project, actor_key, owner, true));
     CHECK(state.actor(actor_key, owner)->presentation_complete);
@@ -657,11 +659,11 @@ TEST_CASE("Audio Spatial Bindings reach only Anchors of the current Room")
         return compiled::AudioSpatialTarget{
             compiled::RoomAnchorAudioSpatialBinding{id<RoomId>(room), id<RoomAnchorId>(name)}};
     };
-    CHECK_FALSE(state.audio_spatial_target_present(project, owner, anchor("start", "door")));
+    CHECK_FALSE(state.resolve_audio_spatial_origin(project, owner, anchor("start", "door")));
     REQUIRE(state.commit_room_entry(project, id<RoomId>("start"), std::nullopt, false));
-    CHECK(state.audio_spatial_target_present(project, owner, anchor("start", "door")));
-    CHECK_FALSE(state.audio_spatial_target_present(project, owner, anchor("start", "missing")));
-    CHECK_FALSE(state.audio_spatial_target_present(project, owner, anchor("missing", "door")));
+    CHECK(state.resolve_audio_spatial_origin(project, owner, anchor("start", "door")));
+    CHECK_FALSE(state.resolve_audio_spatial_origin(project, owner, anchor("start", "missing")));
+    CHECK_FALSE(state.resolve_audio_spatial_origin(project, owner, anchor("missing", "door")));
 
     DesiredAudioInstance loop{.instance = id<DesiredAudioInstanceId>("hum"),
                               .owner = owner,
@@ -673,6 +675,129 @@ TEST_CASE("Audio Spatial Bindings reach only Anchors of the current Room")
     CHECK_FALSE(state.desired_audio().front().spatial_binding->sampling);
     loop.spatial_binding->sampling = compiled::AudioSpatialSampling::Snapshot;
     CHECK_FALSE(state.upsert_desired_audio(project, loop));
+}
+
+TEST_CASE("Stage Node and Character bindings resolve one exact owner's target", "[spatial-audio]")
+{
+    std::ifstream input(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
+    REQUIRE(input.good());
+    auto document = noveltea::core::json_access::parse(input).value();
+    // The Scene, the Room and the Session all use the slot name "default" for different Stages.
+    for (auto& stage : document["stages"].array_range()) {
+        const bool start = stage["id"] == "room:start:default";
+        stage["nodes"].push_back(
+            noveltea::core::json_access::parse(start ? R"({"id":"radio"})" : R"({"id":"horn"})")
+                .value());
+        if (start)
+            stage["cast"] = noveltea::core::json_access::parse(R"([{"id":"host","node":["radio"],
+                "character":{"kind":"character","id":"hero"},"condition":{"kind":"always"}}])")
+                                .value();
+    }
+    auto yard = *noveltea::test_support::json_object_by_id(document["stages"], "room:hall:default");
+    yard["id"] = "yard";
+    document["stages"].push_back(std::move(yard));
+    auto decoded = decode_compiled_project(document, "audio-stage-node.json");
+    REQUIRE(decoded);
+    const auto project = std::move(decoded).value();
+    auto state = SessionState::create(project).value();
+    const auto root = std::get<SceneFrame>(state.flow_stack().back());
+    const PresentationOwner scene = ScenePresentationOwner{root.frame_id, root.scene};
+    const auto session = state.session_presentation_owner();
+    FlowExecutor flow(project, state);
+    REQUIRE(
+        flow.call_child(id<DialogueId>("intro"), std::nullopt, FlowFramePosition{root.position}));
+    const auto called = std::get<DialogueFrame>(state.flow_stack().back());
+    const PresentationOwner dialogue = DialoguePresentationOwner{called.frame_id, called.dialogue};
+
+    using Owner = compiled::AudioSpatialNodeOwner;
+    const StageMountSlotId slot = id<StageMountSlotId>("default");
+    const StageNodeAddress radio{{}, {id<StageNodeId>("radio")}};
+    const StageNodeAddress horn{{}, {id<StageNodeId>("horn")}};
+    const auto node = [&](std::optional<Owner> owner, const StageNodeAddress& address,
+                          const char* room = nullptr) {
+        return compiled::AudioSpatialTarget{compiled::StageNodeAudioSpatialBinding{
+            owner, room ? std::optional{id<RoomId>(room)} : std::nullopt, slot, address}};
+    };
+    const auto resolve = [&](const PresentationOwner& owner,
+                             const compiled::AudioSpatialTarget& target) {
+        return state.resolve_audio_spatial_origin(project, owner, target);
+    };
+    const auto at = [&](const PresentationOwner& owner, const StageNodeAddress& address) {
+        return std::optional<AudioSpatialOrigin>{StageNodeKey{{owner, slot}, address}};
+    };
+
+    const StageId start_stage =
+        room_configuration_mounts(*project.spatial(), id<RoomId>("start"), nullptr)->front().stage;
+
+    // Without a Room, a Dialogue never falls back to its caller's Stage.
+    REQUIRE(
+        state.upsert_mounted_stage(project, {.key = {scene, slot}, .stage = id<StageId>("yard")}));
+    CHECK_FALSE(resolve(dialogue, node({}, horn)));
+    CHECK_FALSE(resolve(dialogue, node(Owner::ActiveRoom, horn)));
+    CHECK(resolve(dialogue, node(Owner::Invocation, horn)) == at(scene, horn));
+    CHECK(resolve(scene, node({}, horn)) == at(scene, horn));
+
+    REQUIRE(state.commit_room_entry(project, id<RoomId>("start"), std::nullopt, false));
+    const PresentationOwner room = *state.current_room_presentation_owner();
+    CHECK(resolve(dialogue, node({}, radio)) == at(room, radio));
+    CHECK(resolve(scene, node(Owner::ActiveRoom, radio)) == at(room, radio));
+    CHECK(resolve(session, node(Owner::Room, radio, "start")) == at(room, radio));
+    CHECK_FALSE(resolve(dialogue, node({}, horn)));
+    CHECK_FALSE(resolve(scene, node({}, radio)));
+    CHECK_FALSE(resolve(dialogue, node(Owner::Room, horn, "hall")));
+    CHECK_FALSE(resolve(dialogue, node(Owner::RuntimeSession, radio)));
+    REQUIRE(state.upsert_mounted_stage(project,
+                                       {.key = {session, slot}, .stage = id<StageId>("yard")}));
+    CHECK(resolve(dialogue, node(Owner::RuntimeSession, horn)) == at(session, horn));
+
+    const auto actor = [](auto key) {
+        return compiled::AudioSpatialTarget{
+            compiled::CharacterPresentationAudioSpatialBinding{std::move(key)}};
+    };
+    const auto cast = [&](const char* where, const char* entry) {
+        return actor(compiled::RoomCastActor{id<RoomId>(where), slot, id<StageCastEntryId>(entry)});
+    };
+    CHECK(resolve(dialogue, cast("start", "host")) ==
+          std::optional<AudioSpatialOrigin>{
+              ActorAudioOrigin{stage_cast_actor_key(start_stage, id<StageCastEntryId>("host")),
+                               StageMountKey{room, slot}}});
+    CHECK_FALSE(resolve(dialogue, cast("start", "guest")));
+    CHECK_FALSE(resolve(dialogue, cast("hall", "host")));
+    // The same Character's own presentation is another target, never the cast entry.
+    const CharacterActorKey hero{id<CharacterId>("hero")};
+    CHECK(resolve(dialogue, actor(hero)) ==
+          std::optional<AudioSpatialOrigin>{ActorAudioOrigin{hero}});
+    CHECK_FALSE(
+        resolve(dialogue, actor(compiled::DialogueSlotActor{id<DialogueStageSlotId>("speaker")})));
+
+    // A scoped instance name that two owners use is ambiguous.
+    const ScopedActorKey shared{StrongId<ScopedActorInstanceTag>::create("shared").value()};
+    DesiredActorPresentation shown{.key = shared,
+                                   .owner = scene,
+                                   .character = id<CharacterId>("hero"),
+                                   .profile = id<CharacterPresentationProfileId>("stage"),
+                                   .pose = id<CharacterPoseId>("default"),
+                                   .expression = id<CharacterExpressionId>("neutral"),
+                                   .appearance = std::nullopt,
+                                   .placement = {compiled::ActorPosition::Center, {0, 0}, 1},
+                                   .visible = true};
+    REQUIRE(state.set_actor(project, shown));
+    CHECK(resolve(dialogue, actor(shared)));
+    shown.owner = session;
+    REQUIRE(state.set_actor(project, shown));
+    CHECK_FALSE(resolve(dialogue, actor(shared)));
+
+    // A loop keeps the Room, not the visit, that was active when it started.
+    REQUIRE(state.upsert_desired_audio(project, {.instance = id<DesiredAudioInstanceId>("hum"),
+                                                 .owner = session,
+                                                 .purpose = compiled::AudioPurpose::Ambience,
+                                                 .asset = id<AssetId>("audio-voice"),
+                                                 .spatial_binding = compiled::AudioSpatialBinding{
+                                                     node(Owner::ActiveRoom, radio)}}));
+    CHECK(state.desired_audio().front().spatial_binding->target ==
+          node(Owner::Room, radio, "start"));
 }
 
 TEST_CASE("desired audio supports layered ambience and explicit replacement policy")

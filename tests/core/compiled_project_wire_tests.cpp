@@ -185,9 +185,99 @@ TEST_CASE("compiled Audio Spatial Bindings decode only their current shape", "[a
         event.erase("spatialBinding");
     }
     SECTION("mixed selector fields") { event["spatialBinding"]["anchorId"] = "door"; }
-    SECTION("unsupported selector") { event["spatialBinding"]["kind"] = "stage-node"; }
+    SECTION("unsupported selector") { event["spatialBinding"]["kind"] = "nearest"; }
     SECTION("unsupported sampling") { event["spatialBinding"]["sampling"] = "follow"; }
     CHECK_FALSE(decode_shared_project(document, "spatial-binding.json"));
+}
+
+TEST_CASE("Scene and Dialogue cues share spatial selectors and acoustic settings", "[audio]")
+{
+    auto document = fixture("canonical-vocabulary");
+    auto& cues =
+        document["definitions"]["dialogues"][0]["program"]["blocks"][0]["segments"][0]["cues"];
+    auto* voice = test_support::json_object_by_id(cues, "voice");
+    auto* sfx = test_support::json_object_by_id(cues, "sound");
+    REQUIRE(voice);
+    REQUIRE(sfx);
+    (*voice)["pan"] = 0.0;
+    (*sfx)["pan"] = 0.0;
+    const auto parse = [](std::string_view text) {
+        return noveltea::core::json_access::parse(text).value();
+    };
+    const auto bound = [&]() {
+        auto decoded = decode_shared_project(document, "dialogue-binding.json");
+        REQUIRE(decoded);
+        // World settings on a cue do not make a Canvas project need a World player.
+        CHECK_FALSE(decoded.value().required_features().contains("spatial-3d"));
+        const auto& block =
+            std::get<DialogueSequenceBlock>(decoded.value().dialogues[0].program.blocks[0]);
+        std::vector<std::optional<AudioSpatialBinding>> result;
+        for (const auto& cue : std::get<DialogueLineSegment>(block.segments[0]).cues) {
+            if (const auto* item = std::get_if<DialogueVoiceCue>(&cue))
+                result.push_back(item->spatial_binding);
+            if (const auto* item = std::get_if<DialogueSoundEffectCue>(&cue))
+                result.push_back(item->spatial_binding);
+        }
+        return result;
+    };
+    const auto node = parse(R"({"kind":"stage-node","slotId":"main",
+        "address":{"compositionInstances":[],"terminal":["shelf","radio"]}})");
+    (*sfx)["spatialBinding"] = node;
+    (*sfx)["spatialBinding"]["attenuation"] = parse(R"({"model":"linear","maxDistance":40})");
+    (*sfx)["spatialBinding"]["cone"] = parse(R"({"innerDegrees":60,"outerDegrees":120})");
+    (*voice)["spatialBinding"] =
+        parse(R"({"kind":"character-presentation","actor":{"kind":"scoped","instanceId":"host"},
+        "mode":"spatial"})");
+    const auto bindings = bound();
+    REQUIRE(bindings.size() == 2);
+    REQUIRE(bindings[0]);
+    REQUIRE(bindings[1]);
+    for (const auto& binding : bindings) {
+        if (const auto* target = std::get_if<StageNodeAudioSpatialBinding>(&binding->target)) {
+            CHECK_FALSE(target->owner);
+            CHECK((binding->attenuation == AcousticAttenuation{AcousticFalloff::Linear, 1, 40}));
+            CHECK((binding->cone == AcousticCone{60, 120, 0}));
+            CHECK(spatial_binding_mode(*binding, AudioPurpose::SoundEffect) ==
+                  AcousticMode::Spatial);
+            CHECK(one_shot_spatial_sampling(*binding, AudioPurpose::SoundEffect) ==
+                  AudioSpatialSampling::Snapshot);
+        } else {
+            CHECK(
+                std::holds_alternative<CharacterPresentationAudioSpatialBinding>(binding->target));
+            CHECK(binding->mode == AcousticMode::Spatial);
+        }
+    }
+
+    auto& binding = (*sfx)["spatialBinding"];
+    SECTION("explicit pan with a cone") { binding["mode"] = "pan"; }
+    SECTION("spatial mode with a manual pan")
+    {
+        binding["mode"] = "spatial";
+        (*sfx)["pan"] = 0.25;
+    }
+    SECTION("inverted range") { binding["attenuation"]["minDistance"] = 50; }
+    SECTION("cutoff inside the falloff") { binding["attenuation"]["silenceDistance"] = 40; }
+    SECTION("inverted cone") { binding["cone"]["innerDegrees"] = 200; }
+    SECTION("private Composition Node")
+    {
+        binding["address"]["compositionInstances"] = parse(R"([["shop"]])");
+    }
+    SECTION("named owner without a Room") { binding["owner"] = "room"; }
+    SECTION("Room without a named owner")
+    {
+        binding["room"] = parse(R"({"kind":"room","id":"start"})");
+    }
+    SECTION("missing Dialogue Stage Slot")
+    {
+        binding = parse(R"({"kind":"character-presentation",
+            "actor":{"kind":"dialogue-slot","slotId":"nobody"}})");
+    }
+    SECTION("Character search without a presentation key")
+    {
+        binding = parse(R"({"kind":"character-presentation",
+            "character":{"kind":"character","id":"hero"}})");
+    }
+    CHECK_FALSE(decode_shared_project(document, "dialogue-binding.json"));
 }
 
 TEST_CASE("compiled Dialogue Voice initial offset is accepted only on Voice", "[audio]")

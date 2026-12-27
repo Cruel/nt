@@ -47,7 +47,7 @@ import {
 } from './authoring-flow';
 import type { GameplayCommand } from './authoring-flow';
 import type { AuthoringProject, AuthoringRecordBase } from './authoring-project';
-import { roomStageAnchorIds } from './authoring-rooms';
+import { audioSpatialTargetIssues } from './authoring-rooms';
 import { archetypeRefSchema } from './authoring-archetypes';
 import { characterInitialWorldLocationSchema } from './authoring-characters';
 import { interactionSubjectSchema } from './authoring-features';
@@ -2084,36 +2084,13 @@ export function validateSceneData(
             );
         }
       }
-      if (step.spatialBinding?.kind === 'room-anchor') {
-        const spatialBinding = step.spatialBinding;
-        requireRecord('rooms', spatialBinding.room.$ref.id, `${path}/spatialBinding/room`);
-        const room = project.rooms[spatialBinding.room.$ref.id];
-        if (
-          room &&
-          !roomStageAnchorIds(project, spatialBinding.room.$ref.id).includes(
-            spatialBinding.anchorId,
-          )
-        )
-          diagnostics.push(
-            diagnostic(
-              `${path}/spatialBinding/anchorId`,
-              `Room Anchor '${spatialBinding.anchorId}' does not exist.`,
-            ),
-          );
-      } else if (step.spatialBinding?.kind === 'scene-actor') {
-        const spatialBinding = step.spatialBinding;
-        const slotExists = data.events.some(
-          (candidate) =>
-            candidate.type === 'actor-cue' && candidate.slotId === spatialBinding.slotId,
-        );
-        if (!slotExists)
-          diagnostics.push(
-            diagnostic(
-              `${path}/spatialBinding/slotId`,
-              `Scene Actor slot '${spatialBinding.slotId}' does not exist.`,
-            ),
-          );
-      }
+      if (step.spatialBinding)
+        for (const issue of audioSpatialTargetIssues(project, step.spatialBinding, {
+          sceneActorSlots: data.events.flatMap((candidate) =>
+            candidate.type === 'actor-cue' ? [candidate.slotId] : [],
+          ),
+        }))
+          diagnostics.push(diagnostic(`${path}/spatialBinding/${issue.path}`, issue.message));
     }
     if (step.type === 'set-variable')
       validateVariableValue(step.variable.$ref.id, step.value, `${path}/value`);

@@ -47,12 +47,12 @@ std::optional<AcousticPose> source_pose(const Mat4& world, Vec3 origin)
     return AcousticPose{.position = position};
 }
 
-Vec3 source_origin(const MountedStageNode& node, const Transform& local, bool anchor)
+Vec3 source_origin(const MountedStageNode& node, const Transform& local, AcousticSourcePoint point)
 {
-    if (anchor && node.canvas_bounds)
+    if (point == AcousticSourcePoint::BoundsCenter && node.canvas_bounds)
         return {node.canvas_bounds->x + node.canvas_bounds->width / 2,
                 node.canvas_bounds->y + node.canvas_bounds->height / 2, 0};
-    return anchor ? local.pivot : Vec3{};
+    return point == AcousticSourcePoint::Placement ? Vec3{} : local.pivot;
 }
 
 std::optional<AcousticPose> canvas_listener_pose(const Mat4& world, Vec3 pivot,
@@ -283,30 +283,35 @@ StageAcousticFrame refresh_stage_acoustics(const StageAcousticFrame& live,
     return result;
 }
 
-std::optional<StageAcousticTarget>
-resolve_stage_acoustic_target(const StageAcousticFrame& frame, const std::optional<RoomId>& room,
-                              const PresentationOwner& owner,
-                              const compiled::AudioSpatialTarget& target)
+std::optional<StageAcousticTarget> resolve_stage_acoustic_target(const StageAcousticFrame& frame,
+                                                                 const std::optional<RoomId>& room,
+                                                                 const AudioSpatialOrigin& origin)
 {
     if (!frame.snapshot)
         return std::nullopt;
     const auto& snapshot = *frame.snapshot;
-    const auto* actor = std::get_if<compiled::SceneActorAudioSpatialBinding>(&target);
-    const auto* anchor = std::get_if<compiled::RoomAnchorAudioSpatialBinding>(&target);
-    const auto* scene = std::get_if<ScenePresentationOwner>(&owner);
-    if ((actor && !scene) || (anchor && room != anchor->room))
+    const auto* exact = std::get_if<StageNodeKey>(&origin);
+    const auto* actor = std::get_if<ActorAudioOrigin>(&origin);
+    const auto* anchor = std::get_if<compiled::RoomAnchorAudioSpatialBinding>(&origin);
+    if (anchor && room != anchor->room)
         return std::nullopt;
+    const auto point = exact    ? AcousticSourcePoint::Pivot
+                       : anchor ? AcousticSourcePoint::BoundsCenter
+                                : AcousticSourcePoint::Placement;
 
     const auto matches = [&](const MountedStageNode& node) {
         if (node.transient)
             return false;
+        if (exact)
+            return node.key == *exact;
         if (actor) {
+            if (actor->mount && node.key.mount != *actor->mount)
+                return false;
             const auto found = snapshot.semantic_bindings.find(node.key);
             const auto* character = found == snapshot.semantic_bindings.end()
                                         ? nullptr
                                         : std::get_if<StageCharacterBinding>(&found->second);
-            return character &&
-                   character->actor == ActorPresentationKey{SceneActorKey{*scene, actor->slot}};
+            return character && character->actor == actor->actor;
         }
         const auto* mount = std::get_if<CurrentRoomPresentationOwner>(&node.key.mount.owner);
         if (mount ? mount->room != anchor->room
@@ -328,9 +333,9 @@ resolve_stage_acoustic_target(const StageAcousticFrame& frame, const std::option
             continue;
         const auto index = static_cast<std::size_t>(node - stage->nodes.begin());
         const auto world = world_matrix(*stage, mount.final, index);
-        const auto pose =
-            world ? source_pose(*world, source_origin(*node, mount.final[index], anchor != nullptr))
-                  : std::nullopt;
+        const auto pose = world
+                              ? source_pose(*world, source_origin(*node, mount.final[index], point))
+                              : std::nullopt;
         if (!pose)
             continue;
         const auto canvas =
@@ -340,7 +345,7 @@ resolve_stage_acoustic_target(const StageAcousticFrame& frame, const std::option
         // Prefer a Stage that can be heard when one target is presented on several.
         if (!result || mount.listener)
             result.emplace(StageAcousticTarget{mount.key, stage->reset, node->occurrence, *pose,
-                                               canvas, anchor != nullptr});
+                                               canvas, point});
         if (mount.listener)
             break;
     }
@@ -369,7 +374,7 @@ bool track_stage_acoustic_target(const StageAcousticFrame& frame, StageAcousticT
     const auto index = static_cast<std::size_t>(node - stage->nodes.begin());
     const auto world = world_matrix(*stage, mount->final, index);
     const auto pose =
-        world ? source_pose(*world, source_origin(*node, mount->final[index], target.anchor))
+        world ? source_pose(*world, source_origin(*node, mount->final[index], target.point))
               : std::nullopt;
     if (!pose)
         return true; // Still present, but momentarily unusable. Keep the last pose.

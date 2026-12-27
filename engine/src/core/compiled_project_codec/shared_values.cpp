@@ -1,5 +1,6 @@
 #include "internal.hpp"
 #include "../audio_filter_codec.hpp"
+#include "noveltea/core/stage_node_key.hpp"
 
 namespace noveltea::core::compiled::wire::detail {
 
@@ -1968,6 +1969,261 @@ std::optional<ScriptSource> decode_script_source(Decoder& decoder, const jsoncon
     decoder.error(k_code_variant, "Unknown script source variant '" + *kind + "'.",
                   pointer_child(pointer, "kind"));
     return std::nullopt;
+}
+
+namespace {
+std::optional<StageNodeAddress> decode_binding_address(Decoder& d, const jsoncons::json& value,
+                                                       const std::string& path)
+{
+    if (!d.object(value, path, {"compositionInstances", "terminal"}))
+        return std::nullopt;
+    const auto* instances = d.member(value, "compositionInstances", path);
+    const auto* terminal = d.member(value, "terminal", path);
+    if (!instances || !terminal)
+        return std::nullopt;
+    const auto node_path = [&](const jsoncons::json& item, const std::string& p) {
+        return d.array<StageNodeId>(item, p, [&](const auto& segment, const auto& sp) {
+            return d.id<StageNodeId>(segment, sp);
+        });
+    };
+    auto instance_paths =
+        d.array<StageNodePath>(*instances, pointer_child(path, "compositionInstances"), node_path);
+    auto terminal_path = node_path(*terminal, pointer_child(path, "terminal"));
+    if (!instance_paths || !terminal_path)
+        return std::nullopt;
+    StageNodeAddress address{std::move(*instance_paths), std::move(*terminal_path)};
+    if (!valid_stage_node_address(address)) {
+        d.error(k_code_type, "Invalid Stage Node target address.", path);
+        return std::nullopt;
+    }
+    return address;
+}
+
+std::optional<CharacterPresentationAudioSpatialBinding>
+decode_binding_actor(Decoder& d, const jsoncons::json& value, const std::string& path)
+{
+    const auto* kind_value = value.is_object() ? d.member(value, "kind", path) : nullptr;
+    auto kind = kind_value ? d.string(*kind_value, pointer_child(path, "kind")) : std::nullopt;
+    if (!kind) {
+        if (!value.is_object())
+            d.error(k_code_type, "Expected an actor presentation key object.", path);
+        return std::nullopt;
+    }
+    if (*kind == "character") {
+        if (!d.object(value, path, {"character", "kind"}))
+            return std::nullopt;
+        const auto* item = d.member(value, "character", path);
+        auto character = item ? decode_reference<CharacterId>(
+                                    d, *item, pointer_child(path, "character"), "character")
+                              : std::nullopt;
+        return character ? std::optional{CharacterPresentationAudioSpatialBinding{
+                               CharacterActorKey{std::move(*character)}}}
+                         : std::nullopt;
+    }
+    if (*kind == "room-cast") {
+        if (!d.object(value, path, {"entryId", "kind", "room", "slotId"}))
+            return std::nullopt;
+        const auto* room_value = d.member(value, "room", path);
+        const auto* entry_value = d.member(value, "entryId", path);
+        auto room = room_value ? decode_reference<RoomId>(d, *room_value,
+                                                          pointer_child(path, "room"), "room")
+                               : std::nullopt;
+        auto entry = entry_value
+                         ? d.id<StageCastEntryId>(*entry_value, pointer_child(path, "entryId"))
+                         : std::nullopt;
+        const auto* slot_value = d.member(value, "slotId", path);
+        auto slot = slot_value ? d.id<StageMountSlotId>(*slot_value, pointer_child(path, "slotId"))
+                               : std::nullopt;
+        return room && slot && entry
+                   ? std::optional{CharacterPresentationAudioSpatialBinding{
+                         RoomCastActor{std::move(*room), std::move(*slot), std::move(*entry)}}}
+                   : std::nullopt;
+    }
+    if (*kind == "dialogue-slot") {
+        if (!d.object(value, path, {"kind", "slotId"}))
+            return std::nullopt;
+        const auto* item = d.member(value, "slotId", path);
+        auto slot =
+            item ? d.id<DialogueStageSlotId>(*item, pointer_child(path, "slotId")) : std::nullopt;
+        return slot ? std::optional{CharacterPresentationAudioSpatialBinding{
+                          DialogueSlotActor{std::move(*slot)}}}
+                    : std::nullopt;
+    }
+    if (*kind == "scoped") {
+        if (!d.object(value, path, {"instanceId", "kind"}))
+            return std::nullopt;
+        const auto* item = d.member(value, "instanceId", path);
+        auto instance =
+            item ? d.id<StrongId<ScopedActorInstanceTag>>(*item, pointer_child(path, "instanceId"))
+                 : std::nullopt;
+        return instance ? std::optional{CharacterPresentationAudioSpatialBinding{
+                              ScopedActorKey{std::move(*instance)}}}
+                        : std::nullopt;
+    }
+    d.error(k_code_enum, "Unknown actor presentation key kind '" + *kind + "'.",
+            pointer_child(path, "kind"));
+    return std::nullopt;
+}
+
+std::optional<AudioSpatialTarget> decode_binding_target(Decoder& d, const jsoncons::json& value,
+                                                        const std::string& path)
+{
+    const auto* kind_value = d.member(value, "kind", path);
+    auto kind = kind_value ? d.string(*kind_value, pointer_child(path, "kind")) : std::nullopt;
+    if (!kind)
+        return std::nullopt;
+    if (*kind == "scene-actor") {
+        if (!d.object(value, path, {"attenuation", "cone", "kind", "mode", "sampling", "slotId"}))
+            return std::nullopt;
+        const auto* item = d.member(value, "slotId", path);
+        auto slot = item ? d.id<ActorSlotId>(*item, pointer_child(path, "slotId")) : std::nullopt;
+        return slot ? std::optional<AudioSpatialTarget>{SceneActorAudioSpatialBinding{
+                          std::move(*slot)}}
+                    : std::nullopt;
+    }
+    if (*kind == "room-anchor") {
+        if (!d.object(value, path,
+                      {"anchorId", "attenuation", "cone", "kind", "mode", "room", "sampling"}))
+            return std::nullopt;
+        const auto* room_value = d.member(value, "room", path);
+        const auto* anchor_value = d.member(value, "anchorId", path);
+        auto room = room_value ? decode_reference<RoomId>(d, *room_value,
+                                                          pointer_child(path, "room"), "room")
+                               : std::nullopt;
+        auto anchor = anchor_value
+                          ? d.id<RoomAnchorId>(*anchor_value, pointer_child(path, "anchorId"))
+                          : std::nullopt;
+        return room && anchor ? std::optional<AudioSpatialTarget>{RoomAnchorAudioSpatialBinding{
+                                    std::move(*room), std::move(*anchor)}}
+                              : std::nullopt;
+    }
+    if (*kind == "stage-node") {
+        if (!d.object(value, path,
+                      {"address", "attenuation", "cone", "kind", "mode", "owner", "room",
+                       "sampling", "slotId"}))
+            return std::nullopt;
+        std::optional<AudioSpatialNodeOwner> owner;
+        if (const auto* item = json_access::member(value, "owner")) {
+            owner = d.enumeration<AudioSpatialNodeOwner>(
+                *item, pointer_child(path, "owner"),
+                {{"invocation", AudioSpatialNodeOwner::Invocation},
+                 {"runtime-session", AudioSpatialNodeOwner::RuntimeSession},
+                 {"active-room", AudioSpatialNodeOwner::ActiveRoom},
+                 {"room", AudioSpatialNodeOwner::Room}});
+            if (!owner)
+                return std::nullopt;
+        }
+        const auto* room_value = json_access::member(value, "room");
+        if ((room_value != nullptr) != (owner == AudioSpatialNodeOwner::Room)) {
+            d.error(k_code_variant, "A Stage Node binding names a Room exactly when owner is room.",
+                    pointer_child(path, "room"));
+            return std::nullopt;
+        }
+        std::optional<RoomId> room;
+        if (room_value) {
+            room = decode_reference<RoomId>(d, *room_value, pointer_child(path, "room"), "room");
+            if (!room)
+                return std::nullopt;
+        }
+        const auto* slot_value = d.member(value, "slotId", path);
+        const auto* address_value = d.member(value, "address", path);
+        auto slot = slot_value ? d.id<StageMountSlotId>(*slot_value, pointer_child(path, "slotId"))
+                               : std::nullopt;
+        auto address = address_value ? decode_binding_address(d, *address_value,
+                                                              pointer_child(path, "address"))
+                                     : std::nullopt;
+        return slot && address ? std::optional<AudioSpatialTarget>{StageNodeAudioSpatialBinding{
+                                     owner, std::move(room), std::move(*slot), std::move(*address)}}
+                               : std::nullopt;
+    }
+    if (*kind == "character-presentation") {
+        if (!d.object(value, path, {"actor", "attenuation", "cone", "kind", "mode", "sampling"}))
+            return std::nullopt;
+        const auto* item = d.member(value, "actor", path);
+        auto actor =
+            item ? decode_binding_actor(d, *item, pointer_child(path, "actor")) : std::nullopt;
+        return actor ? std::optional<AudioSpatialTarget>{std::move(*actor)} : std::nullopt;
+    }
+    d.error(k_code_enum, "Unknown audio Spatial Binding kind '" + *kind + "'.",
+            pointer_child(path, "kind"));
+    return std::nullopt;
+}
+
+bool decode_binding_number(Decoder& d, const jsoncons::json& value, const std::string& path,
+                           std::string_view name, float& target)
+{
+    const auto* item = json_access::member(value, name);
+    if (!item)
+        return true;
+    const auto number = d.finite_number(*item, pointer_child(path, name));
+    if (number)
+        target = static_cast<float>(*number);
+    return number.has_value();
+}
+} // namespace
+
+std::optional<AudioSpatialBinding>
+decode_audio_spatial_binding(Decoder& d, const jsoncons::json& value, const std::string& path)
+{
+    if (!value.is_object()) {
+        d.error(k_code_type, "Expected an Audio Spatial Binding object.", path);
+        return std::nullopt;
+    }
+    auto target = decode_binding_target(d, value, path);
+    if (!target)
+        return std::nullopt;
+    AudioSpatialBinding result{std::move(*target)};
+    if (const auto* item = json_access::member(value, "sampling")) {
+        result.sampling = d.enumeration<AudioSpatialSampling>(
+            *item, pointer_child(path, "sampling"),
+            {{"snapshot", AudioSpatialSampling::Snapshot}, {"track", AudioSpatialSampling::Track}});
+        if (!result.sampling)
+            return std::nullopt;
+    }
+    if (const auto* item = json_access::member(value, "mode")) {
+        result.mode = d.enumeration<AcousticMode>(
+            *item, pointer_child(path, "mode"),
+            {{"pan", AcousticMode::Pan}, {"spatial", AcousticMode::Spatial}});
+        if (!result.mode)
+            return std::nullopt;
+    }
+    if (const auto* item = json_access::member(value, "attenuation")) {
+        const auto p = pointer_child(path, "attenuation");
+        AcousticAttenuation a;
+        if (!d.object(*item, p,
+                      {"maxDistance", "minDistance", "model", "rolloff", "silenceDistance"}))
+            return std::nullopt;
+        if (const auto* model = json_access::member(*item, "model")) {
+            const auto parsed =
+                d.enumeration<AcousticFalloff>(*model, pointer_child(p, "model"),
+                                               {{"inverse", AcousticFalloff::Inverse},
+                                                {"linear", AcousticFalloff::Linear},
+                                                {"exponential", AcousticFalloff::Exponential}});
+            if (!parsed)
+                return std::nullopt;
+            a.model = *parsed;
+        }
+        float silence = 0;
+        if (!decode_binding_number(d, *item, p, "minDistance", a.min_distance) ||
+            !decode_binding_number(d, *item, p, "maxDistance", a.max_distance) ||
+            !decode_binding_number(d, *item, p, "rolloff", a.rolloff) ||
+            !decode_binding_number(d, *item, p, "silenceDistance", silence))
+            return std::nullopt;
+        if (json_access::member(*item, "silenceDistance"))
+            a.silence_distance = silence;
+        result.attenuation = a;
+    }
+    if (const auto* item = json_access::member(value, "cone")) {
+        const auto p = pointer_child(path, "cone");
+        AcousticCone cone;
+        if (!d.object(*item, p, {"innerDegrees", "outerDegrees", "outerGain"}) ||
+            !decode_binding_number(d, *item, p, "innerDegrees", cone.inner_degrees) ||
+            !decode_binding_number(d, *item, p, "outerDegrees", cone.outer_degrees) ||
+            !decode_binding_number(d, *item, p, "outerGain", cone.outer_gain))
+            return std::nullopt;
+        result.cone = cone;
+    }
+    return result;
 }
 
 } // namespace noveltea::core::compiled::wire::detail

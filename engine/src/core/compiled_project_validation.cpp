@@ -1,6 +1,7 @@
 #include "compiled_project_validation.hpp"
 #include "noveltea/core/video_motion_markers.hpp"
 
+#include "noveltea/core/audio_spatial_source.hpp"
 #include "noveltea/core/character_automatic_motion.hpp"
 #include "noveltea/core/data_asset.hpp"
 #include "noveltea/core/flow.hpp"
@@ -271,6 +272,29 @@ private:
             return "Interactable";
         }
         return "Gameplay Instance";
+    }
+
+    void validate_audio_spatial_binding(const AudioSpatialBinding& binding, AudioPurpose purpose,
+                                        double pan, const std::string& path)
+    {
+        if (!valid_audio_spatial_binding(binding, purpose, pan))
+            error("compiled_project.invalid_audio_policy",
+                  "Audio Spatial Binding settings are out of range or do not apply to this mode, "
+                  "pan or purpose.",
+                  path);
+        const auto missing = unresolved_audio_spatial_member(
+            binding.target, m_input.spatial.get(), [&](const RoomId& id) -> const RoomDefinition* {
+                const auto found = m_rooms.find(id);
+                return found == m_rooms.end() ? nullptr : &m_input.rooms[found->second];
+            });
+        if (missing)
+            error("compiled_project.unresolved_nested_reference",
+                  "Audio Spatial Binding target is missing or private.",
+                  path + std::string(*missing));
+        if (const auto* actor =
+                std::get_if<CharacterPresentationAudioSpatialBinding>(&binding.target))
+            if (const auto* character = std::get_if<CharacterActorKey>(&actor->actor))
+                require(m_characters, character->character, "character", path + "/actor/character");
     }
 
     template<class Id>
@@ -5765,37 +5789,36 @@ private:
                                       "gameplay.",
                                       instruction_path + "/purpose");
                             if (instruction.spatial_binding) {
-                                std::visit(
-                                    [&](const auto& source) {
-                                        using S = std::decay_t<decltype(source)>;
-                                        if constexpr (std::is_same_v<
-                                                          S, RoomAnchorAudioSpatialBinding>) {
-                                            require(m_rooms, source.room, "room",
-                                                    instruction_path + "/spatialBinding/room");
-                                            const auto found = m_rooms.find(source.room);
-                                            if (found != m_rooms.end()) {
-                                                const auto& room = m_input.rooms[found->second];
-                                                if (std::ranges::none_of(
-                                                        room.anchors,
-                                                        [&](const RoomAnchor& anchor) {
-                                                            return anchor.id == source.anchor;
-                                                        }))
-                                                    error("compiled_project.unresolved_nested_"
-                                                          "reference",
-                                                          "Audio Spatial Binding Room Anchor is "
-                                                          "missing.",
-                                                          instruction_path +
-                                                              "/spatialBinding/anchorId");
-                                            }
-                                        }
-                                    },
-                                    instruction.spatial_binding->target);
+                                validate_audio_spatial_binding(
+                                    *instruction.spatial_binding, instruction.purpose,
+                                    instruction.pan, instruction_path + "/spatialBinding");
+                                if (!playing)
+                                    error("compiled_project.invalid_audio_policy",
+                                          "Stopping audio cannot carry a Spatial Binding.",
+                                          instruction_path + "/spatialBinding");
+                                if (const auto* actor =
+                                        std::get_if<CharacterPresentationAudioSpatialBinding>(
+                                            &instruction.spatial_binding->target);
+                                    actor &&
+                                    std::holds_alternative<DialogueSlotActor>(actor->actor))
+                                    error("compiled_project.invalid_audio_policy",
+                                          "Only a Dialogue cue can bind to a Dialogue Stage Slot.",
+                                          instruction_path + "/spatialBinding/actor");
                                 if (desired && instruction.spatial_binding->sampling ==
                                                    AudioSpatialSampling::Snapshot)
                                     error("compiled_project.invalid_audio_policy",
                                           "Desired looping audio can only track its Spatial "
                                           "Binding.",
                                           instruction_path + "/spatialBinding/sampling");
+                                const auto* node = std::get_if<StageNodeAudioSpatialBinding>(
+                                    &instruction.spatial_binding->target);
+                                if (desired && node &&
+                                    node->owner == AudioSpatialNodeOwner::Invocation &&
+                                    instruction.owner != ScenePresentationOwner::Invocation)
+                                    error("compiled_project.invalid_audio_policy",
+                                          "A desired loop cannot outlive the Scene invocation it "
+                                          "is bound to.",
+                                          instruction_path + "/spatialBinding/owner");
                             }
                         } else if constexpr (std::is_same_v<T,
                                                             GameplayEffectBatchSceneInstruction>) {
@@ -7043,6 +7066,36 @@ private:
                                                                     "Dialogue audio cue mix values "
                                                                     "are invalid.",
                                                                     cue_path);
+                                                            if (cue.spatial_binding) {
+                                                                constexpr auto purpose =
+                                                                    std::is_same_v<C,
+                                                                                   DialogueVoiceCue>
+                                                                        ? AudioPurpose::Voice
+                                                                        : AudioPurpose::SoundEffect;
+                                                                const auto binding_path =
+                                                                    cue_path + "/spatialBinding";
+                                                                validate_audio_spatial_binding(
+                                                                    *cue.spatial_binding, purpose,
+                                                                    cue.pan, binding_path);
+                                                                const auto* actor = std::get_if<
+                                                                    CharacterPresentationAudioSpatialBinding>(
+                                                                    &cue.spatial_binding->target);
+                                                                const auto* slot =
+                                                                    actor ? std::get_if<
+                                                                                DialogueSlotActor>(
+                                                                                &actor->actor)
+                                                                          : nullptr;
+                                                                if (slot && !stage_slots.contains(
+                                                                                slot->slot))
+                                                                    error("compiled_project."
+                                                                          "unresolved_nested_"
+                                                                          "reference",
+                                                                          "Audio Spatial Binding "
+                                                                          "references a missing "
+                                                                          "Dialogue Stage Slot.",
+                                                                          binding_path +
+                                                                              "/actor/slotId");
+                                                            }
                                                             if constexpr (std::is_same_v<
                                                                               C,
                                                                               DialogueVoiceCue>) {

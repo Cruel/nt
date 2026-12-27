@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { entityIdSchema } from './authoring-common';
-import { roomRefSchema } from './authoring-flow';
+import { characterRefSchema, roomRefSchema } from './authoring-flow';
 import { audioLoopRangeSchema } from './authoring-assets';
 import { nativeOperation } from './native-schema-operations';
 
@@ -19,16 +19,43 @@ export const audioLoopOverrideSchema = z.union([
   ),
 ]);
 
+export function validateAudioCueBinding(
+  value: { purpose: string; pan: number; spatialBinding?: AcousticSettings | null },
+  context: z.RefinementCtx,
+) {
+  const binding = value.spatialBinding;
+  if (!binding) return;
+  const issue = (path: string[], message: string) =>
+    context.addIssue({ code: 'custom', path, message });
+  if (value.purpose === 'ui-sound')
+    issue(['spatialBinding'], 'UI Sound cannot carry a Spatial Binding.');
+  if (binding.mode === 'spatial' && value.pan !== 0)
+    issue(['pan'], 'Spatial mode cannot use a manual pan. Set pan to 0 or mode to pan.');
+  if (audioBindingMode(binding, value.purpose) === 'pan')
+    for (const field of ['attenuation', 'cone'] as const)
+      if (binding[field])
+        issue(['spatialBinding', field], `Pan mode cannot use ${field}. Set mode to spatial.`);
+}
+
 export function validateAudioCueTiming(
   value: {
     action: string;
+    purpose: string;
+    pan: number;
     lifetime: string;
     startMs?: number;
     loopRange?: unknown;
-    spatialBinding?: { sampling?: string } | null;
+    spatialBinding?: (AcousticSettings & { sampling?: string }) | null;
   },
   context: z.RefinementCtx,
 ) {
+  validateAudioCueBinding(value, context);
+  if (value.spatialBinding && value.action !== 'play' && value.action !== 'fade-in')
+    context.addIssue({
+      code: 'custom',
+      path: ['spatialBinding'],
+      message: 'Stopping audio cannot carry a Spatial Binding.',
+    });
   if (value.loopRange !== undefined && value.lifetime !== 'desired-loop')
     context.addIssue({
       code: 'custom',
@@ -72,25 +99,176 @@ export type AudioSkipBehavior = (typeof audioSkipBehaviorValues)[number];
 
 export const audioSpatialSamplingValues = ['snapshot', 'track'] as const;
 export type AudioSpatialSampling = (typeof audioSpatialSamplingValues)[number];
-const audioSpatialSamplingSchema = z
-  .enum(audioSpatialSamplingValues)
-  .optional()
-  .describe(
-    'snapshot keeps the point where the cue fired. track follows the target. Voice and desired loops default to track, other cues to snapshot. Desired loops only track.',
+
+export const acousticModeValues = ['pan', 'spatial'] as const;
+export type AcousticMode = (typeof acousticModeValues)[number];
+export const attenuationModelValues = ['inverse', 'linear', 'exponential'] as const;
+export const audioSpatialNodeOwnerValues = [
+  'invocation',
+  'active-room',
+  'runtime-session',
+  'room',
+] as const;
+export const acousticBounds = {
+  distance: [0, 100_000],
+  rolloff: [0, 16],
+  degrees: [0, 360],
+  unit: [0, 1],
+} as const;
+export const acousticDefaults = {
+  attenuation: { model: 'inverse', minDistance: 1, maxDistance: 100, rolloff: 1 },
+  cone: { innerDegrees: 360, outerDegrees: 360, outerGain: 0 },
+} as const;
+
+const [, maxDistance] = acousticBounds.distance;
+export const audioAttenuationSchema = strict({
+  model: z.enum(attenuationModelValues).optional(),
+  minDistance: z.number().positive().max(maxDistance).optional(),
+  maxDistance: z.number().positive().max(maxDistance).optional(),
+  silenceDistance: z
+    .number()
+    .positive()
+    .max(3.4028234663852886e38)
+    .optional()
+    .describe('Metres. Fades to silence between maxDistance and this distance.'),
+  rolloff: z.number().min(acousticBounds.rolloff[0]).max(acousticBounds.rolloff[1]).optional(),
+});
+const degrees = z.number().min(acousticBounds.degrees[0]).max(acousticBounds.degrees[1]);
+export const audioConeSchema = strict({
+  innerDegrees: degrees
+    .optional()
+    .describe('Full opening angle, unlike the half-angles of a Spot Light.'),
+  outerDegrees: degrees
+    .optional()
+    .describe('Full opening angle, unlike the half-angles of a Spot Light.'),
+  outerGain: z.number().min(0).max(1).optional(),
+});
+export type AudioAttenuation = z.infer<typeof audioAttenuationSchema>;
+export type AudioCone = z.infer<typeof audioConeSchema>;
+
+const audioSpatialSettings = {
+  mode: z
+    .enum(acousticModeValues)
+    .optional()
+    .describe(
+      'spatial applies distance and cone in World Stages. Sound Effects and Ambience default to spatial, Voice and Music to pan. A Canvas always pans.',
+    ),
+  sampling: z
+    .enum(audioSpatialSamplingValues)
+    .optional()
+    .describe(
+      'snapshot keeps the point where the cue fired. track follows the target. Voice and desired loops default to track, other cues to snapshot. Desired loops only track.',
+    ),
+  attenuation: audioAttenuationSchema.optional(),
+  cone: audioConeSchema.optional(),
+};
+
+export function audioSpatialBindingSchemaFor<R extends z.ZodType, C extends z.ZodType>(
+  room: R,
+  character: C,
+) {
+  return z.discriminatedUnion('kind', [
+    strict({
+      kind: z.literal('scene-actor'),
+      slotId: entityIdSchema.describe(
+        'Actor slot of the Scene that owns the cue, or of the Scene that called the Dialogue.',
+      ),
+      ...audioSpatialSettings,
+    }),
+    strict({
+      kind: z.literal('room-anchor'),
+      room,
+      anchorId: entityIdSchema,
+      ...audioSpatialSettings,
+    }),
+    strict({
+      kind: z.literal('stage-node'),
+      owner: z
+        .enum(audioSpatialNodeOwnerValues)
+        .optional()
+        .describe(
+          'Owner of the Stage mount. Defaults to the owner of the cue, and to active-room in a Dialogue. Other owners are never searched.',
+        ),
+      room: room.optional().describe('Required when owner is room, and only then.'),
+      slotId: entityIdSchema,
+      address: strict({
+        compositionInstances: z.array(z.array(entityIdSchema).min(1)).max(0),
+        terminal: z.array(entityIdSchema).min(1).max(128),
+      }).describe('Public Stage Node. Nodes inside a Composition are private.'),
+      ...audioSpatialSettings,
+    }),
+    strict({
+      kind: z.literal('character-presentation'),
+      actor: z
+        .discriminatedUnion('kind', [
+          strict({ kind: z.literal('character'), character }),
+          strict({
+            kind: z.literal('room-cast'),
+            room,
+            slotId: entityIdSchema.describe('Stage mount slot of the Room.'),
+            entryId: entityIdSchema.describe('Cast entry of the Stage mounted there.'),
+          }),
+          strict({ kind: z.literal('dialogue-slot'), slotId: entityIdSchema }),
+          strict({ kind: z.literal('scoped'), instanceId: entityIdSchema }),
+        ])
+        .describe(
+          'One exact presentation. character is the Character placed in the Room by game state, room-cast a cast entry, dialogue-slot a Stage Slot of this Dialogue, scoped a named runtime instance.',
+        ),
+      ...audioSpatialSettings,
+    }),
+  ]);
+}
+
+interface AcousticSettings {
+  mode?: string;
+  attenuation?: AudioAttenuation;
+  cone?: AudioCone;
+}
+
+export function audioBindingMode(
+  binding: Pick<AcousticSettings, 'mode'>,
+  purpose: string,
+): AcousticMode {
+  if (binding.mode === 'pan' || binding.mode === 'spatial') return binding.mode;
+  return purpose === 'sound-effect' || purpose === 'ambience' ? 'spatial' : 'pan';
+}
+
+// The cutoff multiplies a gain that linear falloff has already brought to zero.
+export function redundantSilenceDistance(value: AudioAttenuation | undefined) {
+  return (
+    value?.silenceDistance !== undefined &&
+    value.model === 'linear' &&
+    (value.rolloff ?? acousticDefaults.attenuation.rolloff) >= 1
   );
-export const audioSpatialBindingSchema = z.discriminatedUnion('kind', [
-  strict({
-    kind: z.literal('scene-actor'),
-    slotId: entityIdSchema,
-    sampling: audioSpatialSamplingSchema,
-  }),
-  strict({
-    kind: z.literal('room-anchor'),
-    room: roomRefSchema,
-    anchorId: entityIdSchema,
-    sampling: audioSpatialSamplingSchema,
-  }),
-]);
+}
+
+export function validateAudioSpatialBinding(
+  value: AcousticSettings & { kind: string; owner?: unknown; room?: unknown },
+  context: z.RefinementCtx,
+) {
+  const issue = (path: string[], message: string) =>
+    context.addIssue({ code: 'custom', path, message });
+  if (value.kind === 'stage-node' && (value.owner === 'room') !== (value.room !== undefined))
+    issue(['room'], 'A Stage Node binding names a Room exactly when owner is room.');
+  const attenuation = { ...acousticDefaults.attenuation, ...value.attenuation };
+  if (attenuation.minDistance >= attenuation.maxDistance)
+    issue(['attenuation', 'maxDistance'], 'maxDistance must be greater than minDistance.');
+  if (
+    value.attenuation?.silenceDistance !== undefined &&
+    value.attenuation.silenceDistance <= attenuation.maxDistance
+  )
+    issue(['attenuation', 'silenceDistance'], 'silenceDistance must be greater than maxDistance.');
+  const cone = { ...acousticDefaults.cone, ...value.cone };
+  if (cone.innerDegrees > cone.outerDegrees)
+    issue(['cone', 'innerDegrees'], 'innerDegrees cannot exceed outerDegrees.');
+}
+
+export const audioSpatialBindingSchema = nativeOperation(
+  'audio.spatial-binding',
+  audioSpatialBindingSchemaFor(roomRefSchema, characterRefSchema).superRefine(
+    validateAudioSpatialBinding,
+  ),
+);
 export type AudioSpatialBinding = z.infer<typeof audioSpatialBindingSchema>;
 
 export const audioFilterKindValues = ['high-pass', 'low-pass', 'reverb'] as const;

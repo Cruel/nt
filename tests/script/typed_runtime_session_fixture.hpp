@@ -58,9 +58,11 @@ void configure_detached_duration_flow(jsoncons::json& document, std::string_view
 
 void configure_scene_fast_forward_flow(jsoncons::json& document);
 
-core::CompiledProject make_dialogue_cue_project(jsoncons::json cues, std::string source_name,
-                                                std::optional<std::string> active_text = {},
-                                                std::optional<std::string> default_speaker = {});
+core::CompiledProject
+make_dialogue_cue_project(jsoncons::json cues, std::string source_name,
+                          std::optional<std::string> active_text = {},
+                          std::optional<std::string> default_speaker = {},
+                          jsoncons::json stage_slots = jsoncons::json::array());
 
 core::CompiledProject make_localized_lua_dialogue_project(
     std::string lua_source = "lua_localized_runs = (lua_localized_runs or 0) + 1; "

@@ -86,6 +86,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/spatial_stage_persistence.hpp
     engine/include/noveltea/core/speech_sync_mode.hpp
     engine/include/noveltea/core/stage_acoustics.hpp
+    engine/include/noveltea/core/audio_spatial_source.hpp
     engine/include/noveltea/core/stage_feature_state.hpp
     engine/include/noveltea/core/stage_node_attachment_registry.generated.hpp
     engine/include/noveltea/core/stage_parameter.hpp
@@ -142,6 +143,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/src/core/spatial_region_coverage_internal.hpp
     engine/src/core/spatial_stage.cpp
     engine/src/core/stage_acoustics.cpp
+    engine/src/core/audio_spatial_source.cpp
     engine/src/core/stage_parameter.cpp
     engine/src/core/stage_motion_evaluation.cpp
     engine/src/core/canvas_frames.cpp

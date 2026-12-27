@@ -698,7 +698,7 @@ void RuntimeSession::Impl::collect_runtime_actions(core::Diagnostics& diagnostic
             .fade = pending.fade,
             .gain = pending.gain,
             .pan = pending.pan,
-            .spatial_binding = std::move(pending.spatial_binding),
+            .spatial = std::move(pending.spatial),
             .completion_owner = pending.completion
                                     ? std::optional<core::FlowFrameId>{pending.completion->owner}
                                     : std::nullopt,
@@ -896,7 +896,7 @@ void RuntimeSession::Impl::finish_controller_recording(bool accepted)
                                   .fade = command.fade,
                                   .gain = command.gain,
                                   .pan = command.pan,
-                                  .spatial_binding = std::nullopt,
+                                  .spatial = std::nullopt,
                                   .completion = std::nullopt,
                                   .target = std::move(target),
                                   .causality = command.causality,
@@ -1117,6 +1117,8 @@ RuntimeDispatchResult RuntimeSession::Impl::dispatch(const core::RuntimeInputMes
         if (rollback_divergence)
             m_checkpoint_service.diverge_rollback();
     }
+    // A reveal can drop a disposable cue without running the kernel, which drains these otherwise.
+    core::append_diagnostics(result.diagnostics, m_kernel->take_flow_diagnostics());
     core::append_diagnostics(result.diagnostics, settle_transaction(accepted));
     if (accepted && !has_blocking_diagnostic(result.diagnostics) &&
         m_transaction_snap_audio_filters && !m_pending_operation_publication && !result.publication)

@@ -439,7 +439,7 @@ A Stage Node attachment that plays an audio Asset from the Node's position. A cu
 The point of view from which the player hears one mounted Stage. Its Camera normally supplies that point of view, and the Stage can designate another Node.
 
 **Audio Spatial Binding**:
-An optional presentation occurrence or Room Anchor that gives an audio instance its position. A Scene Actor slot or Room Anchor binding derives its stereo mix from its position relative to the Audio Listener of its Stage, and either keeps the position it had when the sound started or follows it.
+An optional Stage Node, Character presentation or Room Anchor that gives an audio instance its position. The instance keeps its own Audio Owner. Its mix comes from that position relative to the Audio Listener of the same Stage, and it either keeps the position it had when the sound started or follows it.
 _Avoid_: Audio Pan Source
 
 **Audio Filter**:

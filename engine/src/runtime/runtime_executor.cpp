@@ -2409,6 +2409,22 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                                     "Desired audio replacement group is invalid"));
                             replacement = *key.value_if();
                         }
+                        // A Room Anchor and a named Room Node may return with their Room. Anything
+                        // else has to be presented when the loop starts.
+                        if (value.spatial_binding) {
+                            const auto& target = value.spatial_binding->target;
+                            const auto* node =
+                                std::get_if<core::compiled::StageNodeAudioSpatialBinding>(&target);
+                            const bool returns =
+                                std::holds_alternative<
+                                    core::compiled::RoomAnchorAudioSpatialBinding>(target) ||
+                                (node && node->room);
+                            if (!returns &&
+                                !resolve_audio_spatial_source(owner, *value.spatial_binding).origin)
+                                return fault(execution_error(
+                                    "runtime.audio_spatial_binding_unavailable",
+                                    "Audio Spatial Binding target is missing or ambiguous"));
+                        }
                         auto changed = m_state.upsert_desired_audio(
                             m_project,
                             core::DesiredAudioInstance{
@@ -2431,12 +2447,14 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (fast_forward &&
                         value.skip_behavior != core::compiled::AudioSkipBehavior::Play)
                         return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
-                    if (value.spatial_binding &&
-                        !m_state.audio_spatial_target_present(m_project, owner,
-                                                              value.spatial_binding->target)) {
-                        auto missing = execution_error(
-                            "runtime.audio_spatial_binding_unavailable",
-                            "Audio Spatial Binding target is not presented by its Owner");
+                    std::optional<core::AudioSpatialSource> spatial;
+                    if (value.spatial_binding)
+                        spatial.emplace(
+                            resolve_audio_spatial_source(owner, *value.spatial_binding));
+                    if (spatial && !spatial->origin) {
+                        auto missing =
+                            execution_error("runtime.audio_spatial_binding_unavailable",
+                                            "Audio Spatial Binding target is missing or ambiguous");
                         if (value.causality != core::compiled::AudioCausality::Disposable)
                             return fault(std::move(missing));
                         for (auto& item : missing) {
@@ -2465,7 +2483,7 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     m_pending_audio_operations.push_back(PendingAudioOperation{
                         value.action, value.purpose, value.pause_policy, owner, value.asset,
                         std::chrono::milliseconds{value.fade_ms}, value.gain, value.pan,
-                        value.spatial_binding, completion,
+                        std::move(spatial), completion,
                         core::AudioOperationTarget{core::NewAudioPlaybackTarget{}}, value.causality,
                         value.synchronized, value.skip_behavior,
                         PendingAudioOperation::SceneSource{frame->frame_id, frame->scene, step},
@@ -4326,6 +4344,16 @@ core::Result<core::SceneView, core::Diagnostics> RuntimeExecutor::scene_view() c
             view.layouts.push_back({reserved->slot, mount.layout});
     }
     return core::Result<core::SceneView, core::Diagnostics>::success(std::move(view));
+}
+
+core::AudioSpatialSource RuntimeExecutor::resolve_audio_spatial_source(
+    const core::PresentationOwner& owner, const core::compiled::AudioSpatialBinding& binding) const
+{
+    return {m_state.resolve_audio_spatial_origin(m_project, owner, binding.target,
+                                                 m_room_presentation && !m_room_presentation_dirty
+                                                     ? &m_room_presentation->presentation
+                                                     : nullptr),
+            binding};
 }
 
 } // namespace noveltea::runtime

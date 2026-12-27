@@ -55,14 +55,17 @@ PresentationOwner opening_scene_owner()
 }
 const PresentationOwner room_owner =
     CurrentRoomPresentationOwner{RoomVisitInstanceId::from_number(1), id<RoomId>("hall")};
-const compiled::AudioSpatialTarget guide_target =
-    compiled::SceneActorAudioSpatialBinding{id<ActorSlotId>("guide")};
 
 struct Fixture {
     const PresentationOwner scene_owner = opening_scene_owner();
     SpatialDefinitions definitions;
     StageOccurrences occurrences;
 
+    AudioSpatialOrigin guide() const
+    {
+        return ActorAudioOrigin{
+            SceneActorKey{std::get<ScenePresentationOwner>(scene_owner), id<ActorSlotId>("guide")}};
+    }
     Fixture(Stage stage) { definitions.stages.emplace(stage.id, std::move(stage)); }
 
     StageMountKey key(const char* slot = "main") const
@@ -149,8 +152,7 @@ TEST_CASE("The first visible viewport Camera listens unless the Stage names a No
         stage.audio_listener = row.listener;
         Fixture fixture(stage);
         const auto frame = refresh_stage_acoustics({}, fixture.publish());
-        const auto target =
-            resolve_stage_acoustic_target(frame, std::nullopt, fixture.scene_owner, guide_target);
+        const auto target = resolve_stage_acoustic_target(frame, std::nullopt, fixture.guide());
         REQUIRE(target);
         CHECK_FALSE(frame.mounts.front().listener_unavailable);
         if (row.pan)
@@ -168,8 +170,7 @@ TEST_CASE("A named listener borrows the first visible viewport lens", "[spatial-
     stage.audio_listener = address({"ear"});
     Fixture fixture(stage);
     const auto frame = refresh_stage_acoustics({}, fixture.publish());
-    const auto target =
-        resolve_stage_acoustic_target(frame, std::nullopt, fixture.scene_owner, guide_target);
+    const auto target = resolve_stage_acoustic_target(frame, std::nullopt, fixture.guide());
     REQUIRE(target);
     CHECK(pan(frame, *target) == Approx(0.25));
 
@@ -183,8 +184,7 @@ TEST_CASE("A named listener borrows the first visible viewport lens", "[spatial-
     Fixture facing(world);
     const auto mix = [](Fixture& item) {
         const auto sample = refresh_stage_acoustics({}, item.publish());
-        return pan(sample, *resolve_stage_acoustic_target(sample, std::nullopt, item.scene_owner,
-                                                          guide_target));
+        return pan(sample, *resolve_stage_acoustic_target(sample, std::nullopt, item.guide()));
     };
     CHECK(mix(facing) > 0.1F);
     CHECK(mix(turned) < -0.1F);
@@ -234,8 +234,7 @@ TEST_CASE("An unavailable named listener silences the mount instead of using a C
                   [](const auto& value) { return value.key.address == address({"ear"}); });
     const auto frame = refresh_stage_acoustics({}, snapshot);
     CHECK(frame.mounts.front().listener_unavailable);
-    CHECK(silent(frame, *resolve_stage_acoustic_target(frame, std::nullopt, fixture.scene_owner,
-                                                       guide_target)));
+    CHECK(silent(frame, *resolve_stage_acoustic_target(frame, std::nullopt, fixture.guide())));
 }
 
 TEST_CASE("Every mounted Stage has its own listener", "[spatial-audio]")
@@ -266,8 +265,7 @@ TEST_CASE("A newer revision keeps live poses and moves only what it changed", "[
     elect_stage_listener(live.snapshot->stages.front(), live.reference_size, mount);
 
     const auto same = refresh_stage_acoustics(live, std::make_shared<StageSnapshot>(*first));
-    auto target =
-        resolve_stage_acoustic_target(same, std::nullopt, fixture.scene_owner, guide_target);
+    auto target = resolve_stage_acoustic_target(same, std::nullopt, fixture.guide());
     REQUIRE(target);
     CHECK(target->node == occurrence("guide"));
     CHECK(pan(same, *target) == Approx(0).margin(1e-5));
@@ -275,7 +273,7 @@ TEST_CASE("A newer revision keeps live poses and moves only what it changed", "[
     auto moved = std::make_shared<StageSnapshot>(*first);
     moved->desired[{fixture.key(), address({"guide"})}].position = Vec3{480, 540, 0};
     const auto next = refresh_stage_acoustics(live, moved);
-    target = resolve_stage_acoustic_target(next, std::nullopt, fixture.scene_owner, guide_target);
+    target = resolve_stage_acoustic_target(next, std::nullopt, fixture.guide());
     REQUIRE(target);
     CHECK(target->pose.position.x == Approx(576));
     CHECK(pan(next, *target) == Approx(-0.5));
@@ -288,8 +286,7 @@ TEST_CASE("A newer revision keeps live poses and moves only what it changed", "[
     live.inputs.controllers[occurrence("camera")].camera_zoom = 2.0F;
     live.inputs.controllers[occurrence("guide")].transform.position = Vec3{1200, 540, 0};
     const auto controlled = refresh_stage_acoustics({.inputs = live.inputs}, first);
-    target =
-        resolve_stage_acoustic_target(controlled, std::nullopt, fixture.scene_owner, guide_target);
+    target = resolve_stage_acoustic_target(controlled, std::nullopt, fixture.guide());
     REQUIRE(target);
     CHECK(pan(controlled, *target) == Approx(0.5));
 }
@@ -302,8 +299,7 @@ TEST_CASE("A frozen source keeps live parallax and never follows a replacement",
     Fixture fixture(canvas_stage({camera("camera", {}, Canvas2D{}), guide}, {viewport("camera")}));
     const auto first = fixture.publish();
     const auto start = refresh_stage_acoustics({}, first);
-    auto target =
-        *resolve_stage_acoustic_target(start, std::nullopt, fixture.scene_owner, guide_target);
+    auto target = *resolve_stage_acoustic_target(start, std::nullopt, fixture.guide());
     CHECK(pan(start, target) == Approx(0.25));
 
     auto panned = std::make_shared<StageSnapshot>(*first);
@@ -330,23 +326,30 @@ TEST_CASE("A frozen source keeps live parallax and never follows a replacement",
 TEST_CASE("Room Anchors use the transformed bounds center of the current Room", "[spatial-audio]")
 {
     auto shelf = node("shelf", {960, 0, 0});
-    auto door = node("door", {100, 0, 0});
+    auto door = node("door", {140, 0, 0});
+    door.transform.pivot = {40, 0, 0};
     door.anchor = true;
     door.canvas_bounds = Rect{0, 500, 760, 80};
     shelf.children.push_back(door);
     Fixture fixture(canvas_stage({camera("camera", {}, Canvas2D{}), shelf}, {viewport("camera")}));
     const auto frame = refresh_stage_acoustics({}, fixture.publish());
-    const compiled::AudioSpatialTarget target =
+    const AudioSpatialOrigin target =
         compiled::RoomAnchorAudioSpatialBinding{id<RoomId>("hall"), id<RoomAnchorId>("door")};
-    const auto resolved =
-        resolve_stage_acoustic_target(frame, id<RoomId>("hall"), fixture.scene_owner, target);
+    const auto resolved = resolve_stage_acoustic_target(frame, id<RoomId>("hall"), target);
     REQUIRE(resolved);
     CHECK(resolved->pose.position.x == Approx(1440));
     CHECK(resolved->pose.position.y == Approx(540));
     CHECK(pan(frame, *resolved) == Approx(0.5));
-    CHECK_FALSE(
-        resolve_stage_acoustic_target(frame, id<RoomId>("street"), fixture.scene_owner, target));
-    CHECK_FALSE(resolve_stage_acoustic_target(frame, std::nullopt, fixture.scene_owner, target));
-    // Actor slots belong to one Scene invocation.
-    CHECK_FALSE(resolve_stage_acoustic_target(frame, id<RoomId>("hall"), room_owner, guide_target));
+    CHECK_FALSE(resolve_stage_acoustic_target(frame, id<RoomId>("street"), target));
+    CHECK_FALSE(resolve_stage_acoustic_target(frame, std::nullopt, target));
+
+    // A Stage Node sounds from its pivot. The same address in another slot is another Node.
+    const auto twins = refresh_stage_acoustics({}, fixture.publish({"main", "side"}));
+    const auto side = resolve_stage_acoustic_target(
+        twins, std::nullopt, StageNodeKey{fixture.key("side"), address({"shelf", "door"})});
+    REQUIRE(side);
+    CHECK(side->mount == fixture.key("side"));
+    CHECK(side->pose.position.x == Approx(1100));
+    CHECK_FALSE(resolve_stage_acoustic_target(
+        twins, std::nullopt, StageNodeKey{fixture.key("attic"), address({"shelf", "door"})}));
 }

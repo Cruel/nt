@@ -166,6 +166,16 @@ Json semantic_cue(const Json& cue)
         result.merge_or_update(static_cast<const Json&>(
             fields(cue, {"pausePolicy", "gain", "pan", "waitForCompletion", "skipBehavior",
                          "causality", "synchronized", "startMs"})));
+        if (cue.contains("spatialBinding")) {
+            auto binding = cue.at("spatialBinding");
+            if (binding.contains("room"))
+                binding["room"] = reference(binding.at("room"), "room");
+            if (binding.contains("actor"))
+                for (const auto* kind : {"room", "character"})
+                    if (binding.at("actor").contains(kind))
+                        binding["actor"][kind] = reference(binding.at("actor").at(kind), kind);
+            result["spatialBinding"] = std::move(binding);
+        }
         if (kind == "voice" && !json_access::value_or(cue, "speechSync", true))
             result["speechSync"] = false;
         result["asset"] = reference(cue.at("asset"), "asset");

@@ -15,6 +15,10 @@ import { inlineTextContent } from '../../shared/project-schema/authoring-flow';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultSceneData } from '../../shared/project-schema/authoring-scenes';
 import {
+  decodeSparseRecordYaml,
+  encodeSparseRecordYaml,
+} from '../../shared/project-workspace/sparse-record-yaml-source';
+import {
   parseDialogueCueMarkup,
   serializeDialogueCueMarkup,
 } from '../../shared/project-schema/dialogue-cue-markup';
@@ -453,6 +457,65 @@ describe('authoring dialogues schema', () => {
         expect.objectContaining({ path: '/dialogues/intro/data/completion/id', severity: 'error' }),
       ]),
     );
+  });
+
+  it('round-trips sparse Dialogue Spatial Bindings and reports missing targets', () => {
+    const project = createAuthoringProject();
+    const data = defaultDialogueData('Intro');
+    const block = data.blocks[0]!;
+    if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+      throw new Error('Expected default line.');
+    const asset = { $ref: { collection: 'assets' as const, id: 'voice' } };
+    const shared = {
+      position: { offset: 0, order: 0 },
+      asset,
+      pausePolicy: 'gameplay' as const,
+      gain: 1,
+      pan: 0,
+    };
+    const cues: DialogueLineCue[] = [
+      {
+        ...shared,
+        id: 'voice',
+        kind: 'voice',
+        waitForCompletion: true,
+        skipBehavior: 'stop',
+        spatialBinding: {
+          kind: 'character-presentation',
+          actor: { kind: 'dialogue-slot', slotId: 'nobody' },
+        },
+      },
+      {
+        ...shared,
+        id: 'sfx',
+        kind: 'sound-effect',
+        waitForCompletion: false,
+        causality: 'disposable',
+        synchronized: false,
+        skipBehavior: 'suppress',
+        spatialBinding: {
+          kind: 'stage-node',
+          slotId: 'default',
+          address: { compositionInstances: [], terminal: ['radio'] },
+          sampling: 'track',
+        },
+      },
+    ];
+    block.segments[0].cues = cues;
+    const record = { id: 'intro', label: 'Intro', data };
+    const source = encodeSparseRecordYaml('dialogues', record);
+    expect(source).not.toContain('owner:');
+    const decoded = dialogueDataSchema.parse(
+      (decodeSparseRecordYaml('dialogues', source) as typeof record).data,
+    );
+    expect(decoded.blocks[0]).toMatchObject({ segments: [{ cues }] });
+
+    project.dialogues.intro = record;
+    expect(
+      validateDialogueData(project, 'intro', record)
+        .map((issue) => issue.path)
+        .filter((path) => path.includes('spatialBinding')),
+    ).toEqual(['/dialogues/intro/data/blocks/0/segments/0/cues/0/spatialBinding/actor/slotId']);
   });
 
   it('validates retained Stage and Media Slots plus sparse line cues', () => {

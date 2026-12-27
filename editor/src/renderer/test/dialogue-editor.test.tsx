@@ -1,6 +1,7 @@
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { DialogueEditor } from '@/editors/dialogues/DialogueEditor';
 import { projectEdits } from '@/commands/project-editing';
 import { saveActiveSaveUnit } from '@/project/project-save-coordinator';
@@ -16,6 +17,7 @@ import {
 } from '@/workbench/workbench-tab-state';
 import type { WorkbenchTab } from '@/workbench/workbench-types';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+import { defaultCharacterData } from '../../shared/project-schema/authoring-characters';
 import { defaultLayoutData } from '../../shared/project-schema/authoring-layouts';
 import { defaultDialogueData } from '../../shared/project-schema/authoring-dialogues';
 import { holdFirstNativeProjectPatch } from '../test-support/native-acknowledged-command-fixture';
@@ -157,6 +159,54 @@ describe('DialogueEditor', () => {
       action: 'play',
       clip: 'open',
     });
+  });
+
+  it('authors a Voice cue Spatial Binding and its acoustic settings', async () => {
+    const project = createAuthoringProject();
+    project.assets.bark = {
+      id: 'bark',
+      label: 'Bark',
+      data: {
+        kind: 'audio',
+        source: { type: 'project-file', path: 'assets/audio/bark.ogg' },
+        aliases: [],
+        extension: '.ogg',
+        imageMetadata: null,
+      },
+    };
+    project.characters.iris = { id: 'iris', label: 'Iris', data: defaultCharacterData('Iris') };
+    project.dialogues.intro = { id: 'intro', label: 'Intro', data: defaultDialogueData('Intro') };
+    admitNativeRendererCommandFixture(project);
+    render(<DialogueEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Voice' }));
+    const cue = () => {
+      const block = (useProjectStore.getState().document as typeof project).dialogues.intro!.data
+        .blocks[0]!;
+      if (block.type !== 'sequence' || block.segments[0]?.type !== 'line')
+        throw new Error('Expected default Dialogue line.');
+      return block.segments[0].cues[0];
+    };
+    const user = userEvent.setup();
+    const choose = async (label: string, name: string) => {
+      await user.click(await screen.findByLabelText(label));
+      await user.click(await screen.findByRole('option', { name }));
+    };
+    await choose('Spatial Binding', 'Character presentation');
+    await waitFor(() =>
+      expect(cue()).toMatchObject({
+        spatialBinding: {
+          kind: 'character-presentation',
+          actor: {
+            kind: 'character',
+            character: { $ref: { collection: 'characters', id: 'iris' } },
+          },
+        },
+      }),
+    );
+    await choose('Spatial mode', 'Distance and cone');
+    await waitFor(() => expect(cue()).toMatchObject({ spatialBinding: { mode: 'spatial' } }));
+    await choose('Spatial Binding', 'Fixed pan only');
+    await waitFor(() => expect(cue()).not.toHaveProperty('spatialBinding'));
   });
 
   it('authors Voice cue ducking opt-out and restores the implicit default', async () => {

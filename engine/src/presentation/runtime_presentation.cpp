@@ -2624,9 +2624,15 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         }
         validate_asset(project, std::optional<AssetId>{audio.asset}, compiled::AssetKind::Audio,
                        "desired audio asset", diagnostics);
+        std::optional<AudioSpatialSource> spatial;
+        if (audio.spatial_binding)
+            spatial.emplace(state.resolve_audio_spatial_origin(project, audio.owner,
+                                                               audio.spatial_binding->target,
+                                                               room_presentation),
+                            *audio.spatial_binding);
         result.publication.desired_audio.push_back(
             {audio.instance, audio.owner, audio.purpose, audio.pause_policy, audio.asset,
-             audio.gain, audio.pan, audio.spatial_binding, audio.fade_in, audio.fade_out,
+             audio.gain, audio.pan, std::move(spatial), audio.fade_in, audio.fade_out,
              audio.replacement_key, audio.loop_range, audio.start_ms});
     }
 

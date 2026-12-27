@@ -12,7 +12,30 @@ data:
           type: line
           speaker: lab-seed-host
           text: Welcome to the hybrid presentation lab. I am a 3D Character with automatic facial animation.
+          cues:
+            - id: host-voice
+              position:
+                offset: 0
+              kind: voice
+              asset: pilot-voice-audio
+              gain: 0.5
+              speechSync: false
+              spatialBinding:
+                kind: character-presentation
+                actor: {kind: room-cast, room: lab-hybrid-vn, slotId: world, entryId: host}
         - id: layers
           type: line
           speaker: lab-seed-host
           text: The portrait is a separate 2D Canvas Stage. Our Dialogue uses the same ordinary NovelTea authoring model.
+          cues:
+            - id: backdrop-chime
+              position:
+                offset: 0
+              kind: sound-effect
+              asset: pilot-cue-audio
+              gain: 0.5
+              spatialBinding:
+                kind: stage-node
+                slotId: world
+                address: {compositionInstances: [], terminal: [backdrop]}
+                attenuation: {model: linear, maxDistance: 20}

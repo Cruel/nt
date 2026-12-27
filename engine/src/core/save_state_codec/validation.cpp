@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "noveltea/core/audio_spatial_source.hpp"
 #include "noveltea/core/video_motion_markers.hpp"
 #include "noveltea/core/rich_text.hpp"
 #include "noveltea/core/spatial_stage.hpp"
@@ -1598,11 +1599,18 @@ bool valid_desired_audio_record(const CompiledProject& project, const SaveState&
                                           key->slot == source.slot;
                                });
                 } else {
-                    const auto* room = project.find_room(source.room);
-                    return room && std::ranges::any_of(room->anchors,
-                                                       [&](const compiled::RoomAnchor& anchor) {
-                                                           return anchor.id == source.anchor;
-                                                       });
+                    if constexpr (std::is_same_v<T, compiled::StageNodeAudioSpatialBinding>)
+                        if (source.owner == compiled::AudioSpatialNodeOwner::ActiveRoom ||
+                            (source.owner == compiled::AudioSpatialNodeOwner::Invocation &&
+                             !std::holds_alternative<SavedScenePresentationOwner>(audio.owner)))
+                            return false;
+                    if constexpr (std::is_same_v<
+                                      T, compiled::CharacterPresentationAudioSpatialBinding>)
+                        if (std::holds_alternative<compiled::DialogueSlotActor>(source.actor))
+                            return false;
+                    return !unresolved_audio_spatial_member(
+                        source, project.spatial(),
+                        [&](const RoomId& id) { return project.find_room(id); });
                 }
             },
             audio.spatial_binding->target);
@@ -1613,7 +1621,9 @@ bool valid_desired_audio_record(const CompiledProject& project, const SaveState&
            asset->kind == compiled::AssetKind::Audio && std::isfinite(audio.gain) &&
            audio.gain >= 0.0 && audio.gain <= 1.0 && std::isfinite(audio.pan) &&
            audio.pan >= -1.0 && audio.pan <= 1.0 && spatial_binding_valid &&
-           (!audio.spatial_binding || !audio.spatial_binding->sampling) &&
+           (!audio.spatial_binding || (!audio.spatial_binding->sampling &&
+                                       compiled::valid_audio_spatial_binding(
+                                           *audio.spatial_binding, audio.purpose, audio.pan))) &&
            audio.fade_in.count() >= 0 && audio.fade_out.count() >= 0 &&
            compiled::valid_audio_loop_override(audio.loop_range);
 }

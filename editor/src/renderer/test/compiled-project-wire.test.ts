@@ -1007,6 +1007,43 @@ it('accepts only the current Audio Spatial Binding shape', () => {
     expect(compiledProjectWireSchema.safeParse(spatialBindingWire(fields)).success).toBe(false);
 });
 
+it('checks spatial settings against the cue mode, pan and purpose', () => {
+  const node = {
+    kind: 'stage-node',
+    slotId: 'main',
+    address: { compositionInstances: [], terminal: ['shelf', 'radio'] },
+  };
+  const attenuation = { model: 'linear', maxDistance: 40 };
+  const cone = { innerDegrees: 60, outerDegrees: 120 };
+  const cases: [boolean, Record<string, unknown>][] = [
+    [true, { spatialBinding: { ...node, attenuation, cone } }],
+    [
+      true,
+      {
+        spatialBinding: {
+          kind: 'character-presentation',
+          actor: { kind: 'character', character: { kind: 'character', id: 'hero' } },
+          mode: 'pan',
+        },
+      },
+    ],
+    [false, { spatialBinding: { ...node, mode: 'pan', cone } }],
+    [false, { spatialBinding: { ...node, mode: 'spatial' }, pan: 0.5 }],
+    [false, { spatialBinding: { ...node, attenuation: { ...attenuation, minDistance: 50 } } }],
+    [false, { spatialBinding: { ...node, cone: { ...cone, innerDegrees: 200 } } }],
+    [false, { spatialBinding: { ...node, owner: 'room' } }],
+    [
+      false,
+      { spatialBinding: { ...node, address: { ...node.address, compositionInstances: [['a']] } } },
+    ],
+    [false, { spatialBinding: node, purpose: 'ui-sound' }],
+  ];
+  for (const [valid, fields] of cases) {
+    const wire = spatialBindingWire({ purpose: 'sound-effect', pan: 0, ...fields });
+    expect(compiledProjectWireSchema.safeParse(wire).success, JSON.stringify(fields)).toBe(valid);
+  }
+});
+
 nativeIt('preserves pre-cutover identities for Audio Spatial Bindings', () => {
   for (const [expected, spatialBinding] of Object.entries(spatialBindings))
     expect(

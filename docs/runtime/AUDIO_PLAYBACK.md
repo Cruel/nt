@@ -13,10 +13,11 @@ handle or a file path.
 - Audio starts only from a loaded `AssetLease<AudioAsset>`, kept for as long as the sound plays. A
   missing lease blocks or fails the publication. It never loads the file synchronously.
 - Purpose, owner, pause policy, completion and skip behavior are independent settings.
-- A Scene audio cue may carry an **Audio Spatial Binding** (`spatialBinding`): a `scene-actor` slot or a
-  `room-anchor`, with an optional `sampling`. See [Stereo position](#stereo-position). Desired loops save
-  the binding, not the mix. The `sc2:` projection still hashes the field under its former name, so
-  identities did not change; no reader accepts that name.
+- A Scene audio cue, Dialogue Voice cue or Dialogue sound-effect cue may carry an **Audio Spatial Binding**
+  (`spatialBinding`). See [Stereo position](#stereo-position). It borrows only a pose: owner, waits, skip,
+  speech and ducking stay as they are without it. Desired loops save the binding, not the mix.
+- The `sc2:` projection still hashes the Scene field under its former name, and a Dialogue cue omits an
+  absent binding, so existing identities did not change. No reader accepts the former name.
 
 ## Two kinds of audio
 
@@ -34,8 +35,7 @@ Ending an owner stops its transient sounds and removes its loops and filters.
 
 `evaluate_acoustics()` (`engine/include/noveltea/core/acoustic_evaluator.hpp`) turns source and listener
 poses into one pair of left and right gains. Distance, cone, cutoff, Stage audibility and transition weight
-are already included. Playback and the Inspector must share it and must not recompute any part. Bound cues
-use its `Pan` mode. [ADR 0025](../adr/0025-stage-local-spatial-audio.md) has the reasons.
+are already included. Playback and the Inspector must share it and must not recompute any part. [ADR 0025](../adr/0025-stage-local-spatial-audio.md) has the reasons.
 
 **Listener.** Each mounted Stage has one, whatever its number of outputs. It is the Camera of the first
 visible viewport output in authored order; Render Surface feeds never listen. A Stage's `audioListener` names
@@ -43,8 +43,34 @@ one of its own Nodes instead, which borrows that Camera's lens, or the Stage def
 listener is silent, but its sounds keep playing. An unavailable `audioListener` also warns once per mount
 (`runtime_audio.listener_unavailable`) and never falls back to a Camera.
 
-**Source.** An actor sounds from its placement and an Anchor from the center of its transformed bounds.
-Visibility, opacity and culling do not matter. Only Anchors of the current Room are available.
+**Source.** A binding names one exact target, which admission resolves to an `AudioSpatialOrigin`
+(`core/audio_spatial_source.hpp`). Nothing searches another owner, Room or Stage.
+
+| `kind` | Target |
+| --- | --- |
+| `scene-actor` | An actor slot of the Scene. In a Dialogue, of the Scene that called it. |
+| `room-anchor` | An Anchor of the current Room, at the center of its transformed bounds. |
+| `stage-node` | The pivot of a public Node, by `slotId` and `address`. Composition-private Nodes are rejected. |
+| `character-presentation` | One presentation, by `actor`: `character`, `room-cast` (Room, Stage slot and cast entry), `scoped`, or `dialogue-slot` in a Dialogue. |
+
+- `owner` says whose mounts hold the `stage-node` slot: `invocation` (the Scene, or the Scene that called the
+  Dialogue), `runtime-session`, `active-room`, or `room` with a `room`. Without it, a Scene uses its own
+  mounts and a Dialogue uses the Active Room.
+- A named `room` must be the current one. A desired loop on `active-room` saves the Room that was current
+  when it started.
+- A scoped instance that two owners use is ambiguous and counts as missing.
+- Visibility, opacity and culling do not matter.
+
+**Mode.** `mode: spatial` adds distance, `attenuation` and `cone` to the pan, and folds the source to mono.
+`mode: pan` keeps full volume and rejects both settings. Sound Effect and Ambience default to `spatial`;
+Voice and Music default to `pan`. Cone angles are full opening angles.
+
+- A Canvas Stage has no distance: it keeps the settings, ignores them and pans in stereo. Settings alone never
+  make a project need `spatial-3d`.
+- An explicit `spatial` mode rejects a nonzero `pan`. With an omitted mode, a World Stage ignores the number
+  and warns with `runtime_audio.numeric_pan_ignored`.
+- UI Sound, `stop` and `fade-out` cannot carry a binding.
+- The fold is fixed when a track starts, so a desired loop restarts if its mode changes the fold.
 
 **Sampling.** `snapshot` keeps the source where it was when the cue was admitted; `track` follows it. Without
 `sampling`, Voice tracks and other one-shots take a snapshot. Desired loops always track and reject
@@ -56,7 +82,7 @@ Visibility, opacity and culling do not matter. Only Anchors of the current Room 
 - `present_acoustics()` then updates every voice from the final poses of each drawn frame, after
   Controllers and Reactive Drivers. Nothing in this path reaches picking, saves or replay.
 - A missing target of a causal cue is an error before any wait starts. A disposable cue is dropped with a
-  warning. Both use `runtime.audio_spatial_binding_unavailable`.
+  warning. Both use `runtime.audio_spatial_binding_unavailable`. A Dialogue Voice counts as causal.
 - A one-shot that loses its source keeps the last pose. One that loses its mount keeps the last mix until it
   ends. Neither moves to a replacement occurrence. A desired loop does, and is silent in between.
 
@@ -125,6 +151,8 @@ are not repeated on the backend.
 ## Tests
 
 - `noveltea_domain_tests`: `tests/core/acoustic_evaluator_tests.cpp`
+- Target resolution: `[spatial-audio]` in `tests/core/session_state_tests.cpp`; Dialogue admission in
+  `tests/script/typed_runtime_session_audio_tests.cpp`
 - `noveltea_host_tests`: `tests/script/runtime_audio_adapter_tests.cpp`,
   `tests/host/miniaudio_build_mode_tests.cpp`
 - Preview audio and the backend: `tests/host/audio_preview_adapter_tests.cpp`,

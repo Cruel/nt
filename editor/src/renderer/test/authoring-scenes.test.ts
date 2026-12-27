@@ -116,6 +116,20 @@ describe('authoring scenes', () => {
         room: { $ref: { collection: 'rooms', id: 'hall' } },
         anchorId: 'left',
       },
+      {
+        kind: 'stage-node',
+        owner: 'room',
+        room: { $ref: { collection: 'rooms', id: 'hall' } },
+        slotId: 'default',
+        address: { compositionInstances: [], terminal: ['shelf', 'radio'] },
+        attenuation: { model: 'linear', maxDistance: 40, silenceDistance: 50 },
+        cone: { innerDegrees: 60, outerDegrees: 120 },
+      },
+      {
+        kind: 'character-presentation',
+        actor: { kind: 'scoped', instanceId: 'host' },
+        mode: 'pan',
+      },
     ];
     for (const spatialBinding of bindings) {
       const source = encode({ ...cue, spatialBinding });

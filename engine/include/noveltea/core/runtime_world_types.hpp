@@ -2,6 +2,7 @@
 #ifndef NOVELTEA_CORE_RUNTIME_WORLD_TYPES_HPP
 #define NOVELTEA_CORE_RUNTIME_WORLD_TYPES_HPP
 
+#include "noveltea/core/audio_spatial_source.hpp"
 #include "noveltea/core/checkpoint_contracts.hpp"
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/diagnostic.hpp"
@@ -436,7 +437,7 @@ struct AudioOperation {
     std::chrono::milliseconds fade{0};
     double gain = 1.0;
     double pan = 0.0;
-    std::optional<compiled::AudioSpatialBinding> spatial_binding;
+    std::optional<AudioSpatialSource> spatial = std::nullopt;
     std::optional<FlowFrameId> completion_owner;
     std::optional<AudioCompletionHandle> completion;
     AudioOperationTarget target = NewAudioPlaybackTarget{};

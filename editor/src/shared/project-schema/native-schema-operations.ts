@@ -11,6 +11,8 @@ export const nativeOperationCatalog = {
   'animation.source-range': 'refinement',
   'audio.loop-range': 'refinement',
   'audio.cue-timing': 'refinement',
+  'audio.dialogue-binding': 'refinement',
+  'audio.spatial-binding': 'refinement',
   'asset.attachment-path': 'refinement',
   'asset.validate': 'refinement',
   'character.blink-range': 'refinement',

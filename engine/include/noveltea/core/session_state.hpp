@@ -2,6 +2,7 @@
 #ifndef NOVELTEA_CORE_SESSION_STATE_HPP
 #define NOVELTEA_CORE_SESSION_STATE_HPP
 
+#include "noveltea/core/audio_spatial_source.hpp"
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/flow.hpp"
@@ -659,11 +660,14 @@ public:
     [[nodiscard]] Result<void, Diagnostics>
     apply_audio_filter_mutation(const CompiledProject& project, const PresentationOwner& owner,
                                 const compiled::AudioFilterMutation& mutation, bool skipping);
-    // Whether the committed state presents this target now. Poses are resolved from the Stages
-    // projected out of the same state.
-    [[nodiscard]] bool
-    audio_spatial_target_present(const CompiledProject& project, const PresentationOwner& owner,
-                                 const compiled::AudioSpatialTarget& target) const;
+    // The exact thing `target` means for playback of `owner` in the committed state, or null when
+    // it is missing or ambiguous. Poses are resolved from the Stages projected out of the same
+    // state. Pass `room` when it is current, so that a Character the Room is not showing is
+    // missing.
+    [[nodiscard]] std::optional<AudioSpatialOrigin>
+    resolve_audio_spatial_origin(const CompiledProject& project, const PresentationOwner& owner,
+                                 const compiled::AudioSpatialTarget& target,
+                                 const ResolvedRoomPresentation* room = nullptr) const;
     [[nodiscard]] Result<void, Diagnostics>
     apply_presentation_target(const CompiledProject& project,
                               const PresentationTargetDraft& target);

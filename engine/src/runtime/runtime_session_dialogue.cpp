@@ -305,6 +305,19 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
             continue;
 
         if (const auto* voice = std::get_if<core::compiled::DialogueVoiceCue>(&cue)) {
+            const core::PresentationOwner owner{
+                core::DialoguePresentationOwner{frame->frame_id, frame->dialogue}};
+            std::optional<core::AudioSpatialSource> spatial;
+            if (voice->spatial_binding) {
+                spatial.emplace(
+                    m_kernel->resolve_audio_spatial_source(owner, *voice->spatial_binding));
+                if (!spatial->origin) {
+                    auto missing = diagnostic("runtime.audio_spatial_binding_unavailable",
+                                              "Dialogue Audio Spatial Binding target is missing or "
+                                              "ambiguous");
+                    return {std::move(missing)};
+                }
+            }
             std::optional<core::AudioFlowBlockerHandle> completion;
             if (voice->wait_for_completion) {
                 auto allocated = m_kernel->flow().allocate_audio_completion_handle();
@@ -312,8 +325,6 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
                     return std::move(allocated).error();
                 completion = *allocated.value_if();
             }
-            const core::PresentationOwner owner{
-                core::DialoguePresentationOwner{frame->frame_id, frame->dialogue}};
             core::AudioOperation operation{
                 .id = core::AudioOperationId::from_number(m_next_audio_id++),
                 .action = core::compiled::AudioAction::Play,
@@ -324,7 +335,7 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
                 .fade = std::chrono::milliseconds{0},
                 .gain = voice->gain,
                 .pan = voice->pan,
-                .spatial_binding = std::nullopt,
+                .spatial = std::move(spatial),
                 .completion_owner = completion ? std::optional{frame->frame_id} : std::nullopt,
                 .completion = completion ? std::optional<core::AudioCompletionHandle>{*completion}
                                          : std::nullopt,
@@ -350,6 +361,23 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
             continue;
         }
         if (const auto* effect = std::get_if<core::compiled::DialogueSoundEffectCue>(&cue)) {
+            const core::PresentationOwner owner{
+                core::DialoguePresentationOwner{frame->frame_id, frame->dialogue}};
+            std::optional<core::AudioSpatialSource> spatial;
+            if (effect->spatial_binding) {
+                spatial.emplace(
+                    m_kernel->resolve_audio_spatial_source(owner, *effect->spatial_binding));
+                if (!spatial->origin) {
+                    auto missing = diagnostic("runtime.audio_spatial_binding_unavailable",
+                                              "Dialogue Audio Spatial Binding target is missing or "
+                                              "ambiguous");
+                    if (effect->causality != core::compiled::AudioCausality::Disposable)
+                        return {std::move(missing)};
+                    missing.severity = core::ErrorSeverity::Warning;
+                    m_kernel->report_flow_diagnostic(std::move(missing));
+                    continue;
+                }
+            }
             std::optional<core::AudioFlowBlockerHandle> completion;
             if (effect->wait_for_completion) {
                 auto allocated = m_kernel->flow().allocate_audio_completion_handle();
@@ -357,8 +385,6 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
                     return std::move(allocated).error();
                 completion = *allocated.value_if();
             }
-            const core::PresentationOwner owner{
-                core::DialoguePresentationOwner{frame->frame_id, frame->dialogue}};
             core::AudioOperation operation{
                 .id = core::AudioOperationId::from_number(m_next_audio_id++),
                 .action = core::compiled::AudioAction::Play,
@@ -369,7 +395,7 @@ RuntimeSession::Impl::advance_dialogue_reveal(const core::AdvanceDialogueRevealI
                 .fade = std::chrono::milliseconds{0},
                 .gain = effect->gain,
                 .pan = effect->pan,
-                .spatial_binding = std::nullopt,
+                .spatial = std::move(spatial),
                 .completion_owner = completion ? std::optional{frame->frame_id} : std::nullopt,
                 .completion = completion ? std::optional<core::AudioCompletionHandle>{*completion}
                                          : std::nullopt,

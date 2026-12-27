@@ -30,6 +30,32 @@ local filter = {kind = "low-pass", cutoff_hz = 1200, order = 2}
 assert(audio.set_filter(bus, filter, {owner = "session", fade_ms = 150}))
 ```
 
+## Placing a cue on a Stage
+
+A Scene `audio-cue`, or a Dialogue `voice` or `sound-effect` cue, takes its position from an optional
+`spatialBinding`. It names one exact target and changes nothing else about the cue.
+
+```yaml
+spatialBinding:
+  kind: stage-node
+  slotId: world
+  address: { compositionInstances: [], terminal: [radio] }
+  attenuation: { model: linear, maxDistance: 20 }
+```
+
+- `kind` is `stage-node`, `character-presentation`, `room-anchor` or `scene-actor`.
+- `owner` of a `stage-node` is `invocation`, `runtime-session`, `active-room` or `room` (with `room`).
+  Omitted, a Scene uses its own Stages and a Dialogue uses the Active Room.
+- `actor` of a `character-presentation` is `{kind: character, character}`,
+  `{kind: room-cast, room, slotId, entryId}`, `{kind: scoped, instanceId}` or, in a Dialogue,
+  `{kind: dialogue-slot, slotId}`.
+- `sampling: track` follows the target and `snapshot` keeps where it was. Voice defaults to `track`,
+  other one-shots to `snapshot`. Desired loops always track.
+- `mode: spatial` applies distance, `attenuation` and `cone`; `mode: pan` only pans. Sound effects and
+  Ambience default to `spatial`, Voice and Music to `pan`. Canvas Stages only pan.
+- Do not combine `mode: spatial` with a nonzero `pan`, or `mode: pan` with `attenuation` or `cone`.
+- A missing target fails a causal cue or Voice. A disposable sound is dropped with a warning.
+
 ## Smooth Voice Ducking
 
 - `VoiceDuckingSettings` (`enabled`, `musicGain`, `ambienceGain`, `attackMs` default `80`,

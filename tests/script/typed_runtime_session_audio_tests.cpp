@@ -404,6 +404,72 @@ TEST_CASE("A Scene cue with an unmounted spatial target faults before it waits o
     CHECK((started.disposition == runtime::RuntimeInputDisposition::Failed) == !disposable);
 }
 
+TEST_CASE("Dialogue cues resolve their spatial target before they wait", "[spatial-audio]")
+{
+    struct Case {
+        const char* kind;
+        const char* causality;
+        bool mounted;
+    };
+    const auto item = GENERATE(
+        Case{"voice", "", true}, Case{"voice", "", false}, Case{"sound-effect", "causal", true},
+        Case{"sound-effect", "causal", false}, Case{"sound-effect", "disposable", false});
+    CAPTURE(item.kind, item.causality, item.mounted);
+    const bool voice = std::string_view{item.kind} == "voice";
+    const bool disposable = std::string_view{item.causality} == "disposable";
+    auto cue = jsoncons::json::parse(R"({"id":"bound","position":{"offset":1,"order":0},
+        "asset":{"kind":"asset","id":"audio-voice"},"pausePolicy":"gameplay","gain":1.0,"pan":0.0,
+        "skipBehavior":"stop","spatialBinding":{"kind":"character-presentation",
+        "actor":{"kind":"dialogue-slot","slotId":"speaker"}}})");
+    cue["kind"] = item.kind;
+    cue["waitForCompletion"] = !disposable;
+    if (!voice) {
+        cue["causality"] = item.causality;
+        cue["synchronized"] = !disposable;
+    }
+    auto slots = jsoncons::json::parse(R"([{"id":"speaker","speakerSync":false,"initial":null}])");
+    if (item.mounted)
+        slots[0]["initial"] =
+            jsoncons::json::parse(R"({"character":{"kind":"character","id":"hero"},
+            "profileId":"stage","poseId":"default","expressionId":"neutral","appearanceId":null,
+            "position":"left","offset":{"x":0,"y":0},"scale":1,"visible":true})");
+    auto project = make_dialogue_cue_project(jsoncons::json::array({std::move(cue)}),
+                                             "dialogue-binding.json", {}, "hero", std::move(slots));
+    test_support::MemoryScriptSource sources;
+    ScriptRuntime runtime;
+    REQUIRE(runtime.initialize({&sources}));
+    prepare_project_scripts(runtime, project);
+    FakePresentationRuntime presentation;
+    core::TypedMemorySaveSlotStore saves;
+    auto created =
+        test_support::create_runtime_session(project, runtime, presentation, saves, "en");
+    REQUIRE(created);
+    auto session = std::move(created).value();
+    auto started = session->dispatch(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    REQUIRE(started.diagnostics.empty());
+    const auto view = *published_view(started).dialogue;
+    const auto revealed = session->dispatch(core::RuntimeInputMessage{
+        core::AdvanceDialogueRevealInput{view.frame, view.dialogue, *view.segment, 1.0, false}});
+    if (item.mounted) {
+        REQUIRE(revealed.diagnostics.empty());
+        REQUIRE(presentation.audio_operations.size() == 1);
+        const auto& operation = presentation.audio_operations.front();
+        REQUIRE(operation.spatial);
+        CHECK(std::holds_alternative<core::ActorAudioOrigin>(*operation.spatial->origin));
+        // Placement changes neither who owns the sound nor how speech and waits work.
+        CHECK(std::holds_alternative<core::DialoguePresentationOwner>(*operation.audio_owner));
+        CHECK(operation.completion.has_value());
+        CHECK(operation.speech_sync);
+        CHECK(operation.duck);
+        return;
+    }
+    CHECK(presentation.audio_operations.empty());
+    REQUIRE(revealed.diagnostics.size() == 1);
+    CHECK(revealed.diagnostics.front().code == "runtime.audio_spatial_binding_unavailable");
+    CHECK((revealed.diagnostics.front().severity == core::ErrorSeverity::Warning) == disposable);
+    CHECK((revealed.disposition == runtime::RuntimeInputDisposition::Failed) == !disposable);
+}
+
 TEST_CASE("Scene Audio Filter instructions commit and clear scoped overrides")
 {
     Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {

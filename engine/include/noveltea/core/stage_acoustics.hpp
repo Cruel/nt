@@ -3,8 +3,10 @@
 #define NOVELTEA_CORE_STAGE_ACOUSTICS_HPP
 
 #include "noveltea/core/acoustic_evaluator.hpp"
+#include "noveltea/core/audio_spatial_source.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -60,19 +62,25 @@ refresh_stage_acoustics(const StageAcousticFrame& live,
                         std::shared_ptr<const StageSnapshot> snapshot);
 
 // A bound source on one mounted occurrence.
+enum class AcousticSourcePoint : std::uint8_t {
+    Placement,
+    Pivot,
+    BoundsCenter
+};
+
 struct StageAcousticTarget {
     StageMountKey mount;
     std::optional<RoomVisitInstanceId> mount_reset;
     StageOccurrenceId node;
     AcousticPose pose;
     std::optional<AcousticCanvasPlacement> canvas;
-    bool anchor = false; // Uses the bounds center instead of the placement origin.
+    AcousticSourcePoint point = AcousticSourcePoint::Placement;
 };
 
+// `room` is the current Room, the only one whose Anchors are available.
 [[nodiscard]] std::optional<StageAcousticTarget>
 resolve_stage_acoustic_target(const StageAcousticFrame& frame, const std::optional<RoomId>& room,
-                              const PresentationOwner& owner,
-                              const compiled::AudioSpatialTarget& target);
+                              const AudioSpatialOrigin& origin);
 
 // The mount this target was resolved on, or null once that mount has ended. A later mount can
 // reuse its key, so callers must stop looking after the first null.

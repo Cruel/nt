@@ -79,11 +79,11 @@ bool desired_key_equal(const core::PresentationDesiredAudio& left,
     return left.instance == right.instance && left.owner == right.owner;
 }
 
-bool desired_playback_equal(const core::PresentationDesiredAudio& left,
-                            const core::PresentationDesiredAudio& right) noexcept
+core::AcousticMode desired_mode(const core::PresentationDesiredAudio& desired) noexcept
 {
-    return desired_key_equal(left, right) && left.purpose == right.purpose &&
-           left.asset == right.asset;
+    return desired.spatial
+               ? core::compiled::spatial_binding_mode(desired.spatial->binding, desired.purpose)
+               : core::AcousticMode::Pan;
 }
 
 float seconds(std::chrono::milliseconds duration) noexcept
@@ -508,6 +508,19 @@ RuntimeAudioAdapter::find_preparation(core::AudioOperationId operation) noexcept
     return found == m_preparations.end() ? nullptr : &*found;
 }
 
+RuntimeAudioAdapter::SpatialVoice
+RuntimeAudioAdapter::make_voice(const core::AudioSpatialSource& source,
+                                core::compiled::AudioPurpose purpose, double pan) const
+{
+    return {.target = source.origin ? core::resolve_stage_acoustic_target(
+                                          m_acoustics, m_acoustic_room, *source.origin)
+                                    : std::nullopt,
+            .pan = static_cast<float>(pan),
+            .mode = core::compiled::spatial_binding_mode(source.binding, purpose),
+            .attenuation = source.binding.attenuation.value_or(core::AcousticAttenuation{}),
+            .cone = source.binding.cone.value_or(core::AcousticCone{})};
+}
+
 void RuntimeAudioAdapter::evaluate_voice(SpatialVoice& voice) const
 {
     const auto* mount =
@@ -515,7 +528,9 @@ void RuntimeAudioAdapter::evaluate_voice(SpatialVoice& voice) const
     if (!mount)
         return;
     const auto result = core::evaluate_acoustics({.pose = voice.target->pose,
-                                                  .mode = core::AcousticMode::Pan,
+                                                  .mode = voice.mode,
+                                                  .attenuation = voice.attenuation,
+                                                  .cone = voice.cone,
                                                   .numeric_pan = voice.pan,
                                                   .canvas = voice.target->canvas},
                                                  mount->listener);
@@ -545,15 +560,28 @@ void RuntimeAudioAdapter::follow_voice(SpatialVoice& voice) const
 std::optional<core::StereoGains>
 RuntimeAudioAdapter::desired_gains(const core::PresentationDesiredAudio& desired) const
 {
-    if (!desired.spatial_binding)
+    if (!desired.spatial)
         return std::nullopt;
     // A loop is durable, so it follows whatever occurrence presents its target now.
-    SpatialVoice voice{
-        .target = core::resolve_stage_acoustic_target(m_acoustics, m_acoustic_room, desired.owner,
-                                                      desired.spatial_binding->target),
-        .pan = static_cast<float>(desired.pan)};
+    auto voice = make_voice(*desired.spatial, desired.purpose, desired.pan);
     evaluate_voice(voice);
     return voice.gains;
+}
+
+bool RuntimeAudioAdapter::desired_folds(const core::PresentationDesiredAudio& desired) const
+{
+    return desired.spatial && make_voice(*desired.spatial, desired.purpose, desired.pan).folds();
+}
+
+bool RuntimeAudioAdapter::desired_playback_equal(const core::PresentationDesiredAudio& left,
+                                                 const core::PresentationDesiredAudio& right) const
+{
+    // The backend fixes the fold when a track starts, so a mode change that needs the other fold
+    // needs a new track. A target that only comes or goes does not.
+    return desired_key_equal(left, right) && left.purpose == right.purpose &&
+           left.asset == right.asset &&
+           (desired_mode(left) == desired_mode(right) ||
+            desired_folds(left) == desired_folds(right));
 }
 
 void RuntimeAudioAdapter::present_acoustics(core::StageAcousticFrame frame,
@@ -591,8 +619,7 @@ void RuntimeAudioAdapter::present_acoustics(core::StageAcousticFrame frame,
 bool RuntimeAudioAdapter::acoustics_admission_pending() const noexcept
 {
     return std::ranges::any_of(m_preparations, [](const auto& preparation) {
-        return preparation.operation.spatial_binding && !preparation.spatial &&
-               !preparation.dropped;
+        return preparation.operation.spatial && !preparation.spatial && !preparation.dropped;
     });
 }
 
@@ -609,16 +636,12 @@ void RuntimeAudioAdapter::admit_acoustics(std::shared_ptr<const core::StageSnaps
 void RuntimeAudioAdapter::admit_spatial_cue(PendingPreparation& preparation)
 {
     const auto& operation = preparation.operation;
-    if (!operation.spatial_binding || !operation.audio_owner || preparation.spatial ||
-        preparation.dropped)
+    if (!operation.spatial || !operation.audio_owner || preparation.spatial || preparation.dropped)
         return;
-    SpatialVoice voice{.target = core::resolve_stage_acoustic_target(
-                           m_acoustics, m_acoustic_room, *operation.audio_owner,
-                           operation.spatial_binding->target),
-                       .pan = static_cast<float>(operation.pan),
-                       .tracks = core::compiled::one_shot_spatial_sampling(
-                                     *operation.spatial_binding, operation.purpose) ==
-                                 core::compiled::AudioSpatialSampling::Track};
+    auto voice = make_voice(*operation.spatial, operation.purpose, operation.pan);
+    voice.tracks =
+        core::compiled::one_shot_spatial_sampling(operation.spatial->binding, operation.purpose) ==
+        core::compiled::AudioSpatialSampling::Track;
     if (!voice.target) {
         auto diagnostic = audio_error("runtime.audio_spatial_binding_unavailable",
                                       "Audio Spatial Binding target is not mounted");
@@ -632,6 +655,14 @@ void RuntimeAudioAdapter::admit_spatial_cue(PendingPreparation& preparation)
                 preparation.handle.cancel();
             return;
         }
+    } else if (operation.pan != 0 && voice.mode == core::AcousticMode::Spatial &&
+               !voice.target->canvas) {
+        auto diagnostic =
+            audio_error("runtime_audio.numeric_pan_ignored",
+                        "A cue in spatial mode ignores its numeric pan. Set the mode of its Audio "
+                        "Spatial Binding to pan to use it");
+        diagnostic.severity = core::ErrorSeverity::Warning;
+        m_async_diagnostics.push_back(std::move(diagnostic));
     }
     evaluate_voice(voice);
     preparation.spatial = std::move(voice);
@@ -730,6 +761,7 @@ RuntimeAudioAdapter::start_playback(const core::AudioOperation& operation,
                         .pitch = 1.0F,
                         .pan = static_cast<float>(operation.pan),
                         .stereo_gains = spatial ? std::optional{spatial->gains} : std::nullopt,
+                        .mono_fold = spatial && spatial->folds(),
                         .loop = false,
                         .fade_in_seconds = operation.action == core::compiled::AudioAction::FadeIn
                                                ? seconds(operation.fade)
@@ -912,7 +944,7 @@ RuntimeAudioAdapter::apply(const core::AudioOperation& operation)
             m_typed_assets.leased_audio_on_owner(*request.value_if());
         std::optional<assets::AssetLease<assets::AudioAsset>> prepared_lease;
         auto* preparation = find_preparation(operation.id);
-        if (preparation == nullptr && operation.spatial_binding) {
+        if (preparation == nullptr && operation.spatial) {
             auto prepared = prepare(operation);
             if (!prepared)
                 return Result::failure(std::move(prepared).error());
@@ -1236,6 +1268,7 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                     .pan = static_cast<float>(active->pan),
                     .stereo_gains =
                         active->spatial ? std::optional{active->spatial->gains} : std::nullopt,
+                    .mono_fold = active->spatial && active->spatial->folds(),
                     .loop = false,
                     .fade_in_seconds = 0.0F,
                     .fade_out_seconds = 0.0F,
@@ -1265,6 +1298,7 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                     .pitch = 1.0F,
                     .pan = static_cast<float>(desired->desired.pan),
                     .stereo_gains = desired_gains(desired->desired),
+                    .mono_fold = desired_folds(desired->desired),
                     .loop = true,
                     .fade_in_seconds = 0.0F,
                     .fade_out_seconds = 0.0F,
@@ -1608,6 +1642,7 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
                             .pitch = 1.0F,
                             .pan = static_cast<float>(start.desired.pan),
                             .stereo_gains = desired_gains(start.desired),
+                            .mono_fold = desired_folds(start.desired),
                             .loop = true,
                             .fade_in_seconds = seconds(start.desired.fade_in),
                             .fade_out_seconds = seconds(start.desired.fade_out),
@@ -1625,10 +1660,11 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
 
     prepared.realized.reserve(desired.size());
     for (const auto& candidate : desired) {
-        const auto current = std::find_if(
-            m_desired.begin(), m_desired.end(), [&candidate](const RealizedDesiredTrack& value) {
-                return desired_playback_equal(value.desired, candidate);
-            });
+        const auto current =
+            std::find_if(m_desired.begin(), m_desired.end(),
+                         [this, &candidate](const RealizedDesiredTrack& value) {
+                             return desired_playback_equal(value.desired, candidate);
+                         });
         if (current != m_desired.end()) {
             const auto path = m_assets.resolve(candidate.asset, candidate.purpose);
             const auto range = path && *path == current->physical_path

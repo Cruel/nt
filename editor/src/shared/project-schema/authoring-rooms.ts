@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { nativeCheck } from './native-schema-operations';
 import { withSchemaDocumentation } from './schema-documentation';
 import { parseAssetData } from './authoring-assets';
+import type { AudioSpatialBinding } from './authoring-audio';
 import { entityIdSchema } from './authoring-common';
 import {
   assetRefSchema,
@@ -254,6 +255,120 @@ export function roomStageAnchorIds(project: AuthoringProject, roomId: string): s
   }
   return [...result].flatMap(([id, count]) => (count === 1 ? [id] : []));
 }
+export interface StageNodeChoice {
+  slotId: string;
+  terminal: string[];
+  label: string;
+}
+
+function mountedRoomStages(project: AuthoringProject, roomId: string) {
+  const record = project.rooms[roomId];
+  const room =
+    record && parseRoomData(resolveGameplayInstanceRecord(project, 'room', record)?.data);
+  return (room?.stages ?? []).flatMap((mount) => {
+    try {
+      const stage =
+        'inline' in mount
+          ? normalizeInlineStage(mount.inline)
+          : project.stages[mount.stage.$ref.id]?.data;
+      return stage ? [{ slotId: 'inline' in mount ? mount.inline.id : mount.slotId, stage }] : [];
+    } catch {
+      // Invalid Inline Stage shorthand is diagnosed by Room validation.
+      return [];
+    }
+  });
+}
+
+export function roomStageCast(project: AuthoringProject, roomId: string) {
+  return mountedRoomStages(project, roomId).flatMap(({ slotId, stage }) =>
+    (stage.cast ?? []).map((entry) => ({ slotId, entryId: entry.id })),
+  );
+}
+
+/** Public Nodes of every Stage a Room mounts. Nodes inside a Composition stay private. */
+export function roomStageNodeChoices(project: AuthoringProject, roomId: string): StageNodeChoice[] {
+  return mountedRoomStages(project, roomId).flatMap(({ slotId, stage }) =>
+    stageNodeChoices(slotId, stage.nodes),
+  );
+}
+
+export function stageNodeChoices(
+  slotId: string,
+  nodes: readonly StageNodeData[],
+  parent: readonly string[] = [],
+): StageNodeChoice[] {
+  return nodes.flatMap((node) => {
+    const terminal = [...parent, node.id];
+    return [
+      { slotId, terminal, label: `${slotId} / ${terminal.join(' / ')}` },
+      ...stageNodeChoices(slotId, node.children ?? [], terminal),
+    ];
+  });
+}
+
+/** Checks the records and names an Audio Spatial Binding points at. */
+export function audioSpatialTargetIssues(
+  project: AuthoringProject,
+  binding: AudioSpatialBinding,
+  context: { sceneActorSlots?: readonly string[]; dialogueSlots?: readonly string[] },
+): { path: string; message: string }[] {
+  const missingRoom = (path: string, roomId: string) =>
+    project.rooms[roomId] ? [] : [{ path, message: `Missing Room '${roomId}'.` }];
+  if (binding.kind === 'room-anchor') {
+    const roomId = binding.room.$ref.id;
+    if (!project.rooms[roomId]) return missingRoom('room', roomId);
+    return roomStageAnchorIds(project, roomId).includes(binding.anchorId)
+      ? []
+      : [{ path: 'anchorId', message: `Room Anchor '${binding.anchorId}' does not exist.` }];
+  }
+  if (binding.kind === 'scene-actor')
+    return !context.sceneActorSlots || context.sceneActorSlots.includes(binding.slotId)
+      ? []
+      : [{ path: 'slotId', message: `Scene Actor slot '${binding.slotId}' does not exist.` }];
+  if (binding.kind === 'stage-node') {
+    if (!binding.room) return [];
+    const roomId = binding.room.$ref.id;
+    if (!project.rooms[roomId]) return missingRoom('room', roomId);
+    const nodes = roomStageNodeChoices(project, roomId).filter(
+      (choice) => choice.slotId === binding.slotId,
+    );
+    // A command may mount a Stage in a slot the Room does not author.
+    const path = binding.address.terminal.join('/');
+    return nodes.length === 0 || nodes.some((choice) => choice.terminal.join('/') === path)
+      ? []
+      : [{ path: 'address', message: `Stage Node '${path}' does not exist.` }];
+  }
+  const { actor } = binding;
+  if (actor.kind === 'character')
+    return project.characters[actor.character.$ref.id]
+      ? []
+      : [
+          {
+            path: 'actor/character',
+            message: `Missing Character '${actor.character.$ref.id}'.`,
+          },
+        ];
+  if (actor.kind === 'room-cast') {
+    const roomId = actor.room.$ref.id;
+    if (!project.rooms[roomId]) return missingRoom('actor/room', roomId);
+    return roomStageCast(project, roomId).some(
+      (entry) => entry.slotId === actor.slotId && entry.entryId === actor.entryId,
+    )
+      ? []
+      : [{ path: 'actor/entryId', message: `Room cast entry '${actor.entryId}' does not exist.` }];
+  }
+  if (actor.kind === 'dialogue-slot' && !context.dialogueSlots?.includes(actor.slotId))
+    return [
+      {
+        path: 'actor/slotId',
+        message: context.dialogueSlots
+          ? `Missing Stage Slot '${actor.slotId}'.`
+          : 'Only a Dialogue cue can bind to a Dialogue Stage Slot.',
+      },
+    ];
+  return [];
+}
+
 export function defaultRoomData(label = 'Room'): RoomData {
   return {
     kind: 'room',

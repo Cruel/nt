@@ -484,11 +484,13 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
         if (*kind == "voice")
             decoder.object(value, pointer,
                            {"asset", "gain", "id", "kind", "pan", "pausePolicy", "position",
-                            "skipBehavior", "waitForCompletion", "startMs", "speechSync", "duck"});
+                            "skipBehavior", "waitForCompletion", "startMs", "speechSync", "duck",
+                            "spatialBinding"});
         else
             decoder.object(value, pointer,
                            {"asset", "causality", "gain", "id", "kind", "pan", "pausePolicy",
-                            "position", "skipBehavior", "synchronized", "waitForCompletion"});
+                            "position", "skipBehavior", "spatialBinding", "synchronized",
+                            "waitForCompletion"});
         const auto* asset_value = decoder.member(value, "asset", pointer);
         const auto* pause_value = decoder.member(value, "pausePolicy", pointer);
         const auto* gain_value = decoder.member(value, "gain", pointer);
@@ -520,6 +522,13 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
                                : std::nullopt;
         if (!asset || !pause || !gain || !pan || !wait || !skip)
             return std::nullopt;
+        std::optional<AudioSpatialBinding> spatial_binding;
+        if (const auto* binding = json_access::member(value, "spatialBinding")) {
+            spatial_binding = decode_audio_spatial_binding(
+                decoder, *binding, pointer_child(pointer, "spatialBinding"));
+            if (!spatial_binding)
+                return std::nullopt;
+        }
         if (*kind == "voice") {
             std::optional<std::uint64_t> start_ms;
             if (const auto* start_value = json_access::member(value, "startMs")) {
@@ -540,9 +549,18 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
                 duck = decoder.boolean(*field, pointer_child(pointer, "duck"));
             if (!duck)
                 return std::nullopt;
-            return DialogueVoiceCue{
-                std::move(*id), *position, std::move(*asset), *pause,      *gain, *pan,
-                *wait,          *skip,     start_ms,          speech_sync, *duck};
+            return DialogueVoiceCue{std::move(*id),
+                                    *position,
+                                    std::move(*asset),
+                                    *pause,
+                                    *gain,
+                                    *pan,
+                                    std::move(spatial_binding),
+                                    *wait,
+                                    *skip,
+                                    start_ms,
+                                    speech_sync,
+                                    *duck};
         }
         const auto* causality_value = decoder.member(value, "causality", pointer);
         const auto* synchronized_value = decoder.member(value, "synchronized", pointer);
@@ -558,8 +576,8 @@ std::optional<DialogueSemanticCue> decode_dialogue_semantic_cue(Decoder& decoder
                 : std::nullopt;
         return causality && synchronized
                    ? std::optional<DialogueSemanticCue>(DialogueSoundEffectCue{
-                         std::move(*id), *position, std::move(*asset), *pause, *gain, *pan, *wait,
-                         *causality, *synchronized, *skip})
+                         std::move(*id), *position, std::move(*asset), *pause, *gain, *pan,
+                         std::move(spatial_binding), *wait, *causality, *synchronized, *skip})
                    : std::nullopt;
     }
     if (*kind == "camera") {

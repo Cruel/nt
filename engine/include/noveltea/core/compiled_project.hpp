@@ -2,6 +2,7 @@
 #ifndef NOVELTEA_CORE_COMPILED_PROJECT_HPP
 #define NOVELTEA_CORE_COMPILED_PROJECT_HPP
 #include "noveltea/core/accessibility_settings.hpp"
+#include "noveltea/core/acoustic_evaluator.hpp"
 #include "noveltea/core/compiled_types.hpp"
 #include "noveltea/core/speech_sync_mode.hpp"
 #include "noveltea/core/input_region_mask.hpp"
@@ -1634,8 +1635,39 @@ struct RoomAnchorAudioSpatialBinding {
     RoomAnchorId anchor;
     bool operator==(const RoomAnchorAudioSpatialBinding&) const = default;
 };
+// Absent `owner` means the Stage of the playback's own owner. Dialogue uses the active Room.
+enum class AudioSpatialNodeOwner : std::uint8_t {
+    Invocation,
+    RuntimeSession,
+    ActiveRoom,
+    Room
+};
+struct StageNodeAudioSpatialBinding {
+    std::optional<AudioSpatialNodeOwner> owner;
+    std::optional<RoomId> room; // Present exactly for a named Room.
+    StageMountSlotId slot;
+    StageNodeAddress address;
+    bool operator==(const StageNodeAudioSpatialBinding&) const = default;
+};
+// A cast entry of one Stage that the Room mounts. Another mount may show the same entry.
+struct RoomCastActor {
+    RoomId room;
+    StageMountSlotId slot;
+    StageCastEntryId entry;
+    bool operator==(const RoomCastActor&) const = default;
+};
+struct DialogueSlotActor {
+    DialogueStageSlotId slot;
+    bool operator==(const DialogueSlotActor&) const = default;
+};
+struct CharacterPresentationAudioSpatialBinding {
+    // DialogueSlotActor names the scoped occurrence of the Dialogue's own Stage slot.
+    std::variant<CharacterActorKey, RoomCastActor, ScopedActorKey, DialogueSlotActor> actor;
+    bool operator==(const CharacterPresentationAudioSpatialBinding&) const = default;
+};
 using AudioSpatialTarget =
-    std::variant<SceneActorAudioSpatialBinding, RoomAnchorAudioSpatialBinding>;
+    std::variant<SceneActorAudioSpatialBinding, RoomAnchorAudioSpatialBinding,
+                 StageNodeAudioSpatialBinding, CharacterPresentationAudioSpatialBinding>;
 enum class AudioSpatialSampling : std::uint8_t {
     Snapshot,
     Track
@@ -1644,8 +1676,24 @@ struct AudioSpatialBinding {
     AudioSpatialTarget target;
     // Absent selects the default for the cue. Desired loops always track and leave this absent.
     std::optional<AudioSpatialSampling> sampling = std::nullopt;
+    // Absent selects the default for the purpose. A Canvas always pans.
+    std::optional<AcousticMode> mode = std::nullopt;
+    std::optional<AcousticAttenuation> attenuation = std::nullopt;
+    std::optional<AcousticCone> cone = std::nullopt;
     bool operator==(const AudioSpatialBinding&) const = default;
 };
+[[nodiscard]] constexpr AcousticMode spatial_binding_mode(const AudioSpatialBinding& binding,
+                                                          AudioPurpose purpose) noexcept
+{
+    return binding.mode.value_or(purpose == AudioPurpose::SoundEffect ||
+                                         purpose == AudioPurpose::Ambience
+                                     ? AcousticMode::Spatial
+                                     : AcousticMode::Pan);
+}
+// The rules every reader shares: settings in range, no attenuation or cone in an explicit pan, no
+// numeric pan in spatial mode, and no binding on UI Sound.
+[[nodiscard]] bool valid_audio_spatial_binding(const AudioSpatialBinding& binding,
+                                               AudioPurpose purpose, double pan);
 [[nodiscard]] constexpr AudioSpatialSampling
 one_shot_spatial_sampling(const AudioSpatialBinding& binding, AudioPurpose purpose) noexcept
 {
@@ -2377,6 +2425,7 @@ struct DialogueVoiceCue {
     AudioPausePolicy pause_policy = AudioPausePolicy::Gameplay;
     double gain = 1.0;
     double pan = 0.0;
+    std::optional<AudioSpatialBinding> spatial_binding = std::nullopt;
     bool wait_for_completion = false;
     AudioSkipBehavior skip_behavior = AudioSkipBehavior::Stop;
     std::optional<std::uint64_t> start_ms = std::nullopt;
@@ -2390,6 +2439,7 @@ struct DialogueSoundEffectCue {
     AudioPausePolicy pause_policy = AudioPausePolicy::Gameplay;
     double gain = 1.0;
     double pan = 0.0;
+    std::optional<AudioSpatialBinding> spatial_binding = std::nullopt;
     bool wait_for_completion = false;
     AudioCausality causality = AudioCausality::Disposable;
     bool synchronized = false;

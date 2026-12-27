@@ -4514,7 +4514,7 @@ template<class T> T spatial_id(const char* text) { return T::create(text).value(
 class SpatialAudioHarness {
 public:
     // Desired loops need a clip that is already published. Cues load theirs.
-    explicit SpatialAudioHarness(bool published = false)
+    explicit SpatialAudioHarness(bool published = false, bool world = false)
     {
         assets.mount("project", source);
         auto owned = std::make_unique<FakeAudioBackend>();
@@ -4536,12 +4536,15 @@ public:
         adapter = std::make_unique<RuntimeAudioAdapter>(*audio, resolver, assets);
 
         core::StageNode camera{.id = spatial_id<core::StageNodeId>("camera")};
-        camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
+        if (world)
+            camera.attachments.emplace_back(core::Camera{core::Perspective3D{}});
+        else
+            camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
         core::StageNode guide{.id = spatial_id<core::StageNodeId>("guide")};
         core::StageNode ear{.id = spatial_id<core::StageNodeId>("ear")};
         ear.transform.position = {960, 540, 0};
         core::Stage stage{spatial_id<core::StageId>("street"),
-                          core::StageSpace::Canvas2D,
+                          world ? core::StageSpace::World3D : core::StageSpace::Canvas2D,
                           {camera, guide, ear},
                           {{address("camera"), core::ViewportOutput{}}}};
         REQUIRE(occurrences.recompose(
@@ -4598,10 +4601,13 @@ public:
                 .audio_owner = owner,
                 .asset = spatial_id<core::AssetId>("audio-voice"),
                 .gain = 1,
-                .spatial_binding = core::compiled::AudioSpatialBinding{
-                    core::compiled::SceneActorAudioSpatialBinding{
-                        spatial_id<core::ActorSlotId>("guide")},
-                    sampling}};
+                .spatial =
+                    core::AudioSpatialSource{core::ActorAudioOrigin{core::SceneActorKey{
+                                                 std::get<core::ScenePresentationOwner>(owner),
+                                                 spatial_id<core::ActorSlotId>("guide")}},
+                                             {core::compiled::SceneActorAudioSpatialBinding{
+                                                  spatial_id<core::ActorSlotId>("guide")},
+                                              sampling}}};
     }
     // Accepts a cue, admits it, lets the clip load, then starts it.
     std::uint32_t play(const core::AudioOperation& operation)
@@ -4779,8 +4785,7 @@ TEST_CASE("Spatial desired loops follow whichever occurrence presents their targ
                                         .purpose = core::compiled::AudioPurpose::Ambience,
                                         .asset = spatial_id<core::AssetId>("audio-voice"),
                                         .gain = 1};
-    loop.spatial_binding = host.cue(1).spatial_binding;
-    loop.spatial_binding->sampling.reset();
+    loop.spatial = host.cue(1).spatial;
     REQUIRE(host.adapter->reconcile_desired({loop}));
     const auto voice = host.backend->next_voice - 1;
     CHECK(host.pan(voice) == Catch::Approx(0.5));
@@ -4796,4 +4801,37 @@ TEST_CASE("Spatial desired loops follow whichever occurrence presents their targ
     host.present();
     CHECK(host.pan(voice) == Catch::Approx(-0.5));
     CHECK(host.backend->next_voice - 1 == voice);
+}
+
+TEST_CASE("World bindings attenuate and fold while a Canvas keeps panning in stereo",
+          "[spatial-audio]")
+{
+    const bool world = GENERATE(true, false);
+    SpatialAudioHarness host(false, world);
+    // Ten metres ahead of the Camera in a World, or half the frame to the right of a Canvas.
+    if (world)
+        host.stages.desired[{host.key, host.address("guide")}].position = Vec3{0, 0, -10};
+    host.present();
+
+    auto effect = host.cue(1);
+    effect.spatial->binding.attenuation =
+        core::AcousticAttenuation{core::AcousticFalloff::Linear, 1, 21};
+    const auto heard = host.backend->stereo_gains.at(host.play(effect));
+    CHECK(host.backend->last_playback->mono_fold == world);
+    CHECK(heard.left == Catch::Approx(world ? 0.55 : 0.5));
+    CHECK(heard.right == Catch::Approx(world ? 0.55 : 1));
+
+    // Voice defaults to pan, so distance never makes a line harder to hear.
+    auto line = host.cue(2);
+    line.purpose = core::compiled::AudioPurpose::Voice;
+    const auto spoken = host.backend->stereo_gains.at(host.play(line));
+    CHECK_FALSE(host.backend->last_playback->mono_fold);
+    CHECK(spoken.right == Catch::Approx(1));
+
+    CHECK(host.adapter->take_async_diagnostics().empty());
+    auto panned = host.cue(3);
+    panned.pan = -0.5;
+    host.play(panned);
+    const auto diagnostics = host.adapter->take_async_diagnostics();
+    CHECK(diagnostics.size() == (world ? 1 : 0));
 }

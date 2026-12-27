@@ -169,7 +169,7 @@ struct PendingAudioOperation {
     std::chrono::milliseconds fade{0};
     double gain = 1.0;
     double pan = 0.0;
-    std::optional<core::compiled::AudioSpatialBinding> spatial_binding;
+    std::optional<core::AudioSpatialSource> spatial;
     std::optional<core::AudioFlowCompletion> completion;
     core::AudioOperationTarget target = core::NewAudioPlaybackTarget{};
     core::compiled::AudioCausality causality = core::compiled::AudioCausality::Causal;
@@ -398,6 +398,14 @@ public:
     {
         m_video_duration_lookup = std::move(lookup);
     }
+    void report_flow_diagnostic(core::Diagnostic diagnostic)
+    {
+        m_flow_diagnostics.push_back(std::move(diagnostic));
+    }
+    // Fixes what a binding means now, before any wait or audio preparation starts.
+    [[nodiscard]] core::AudioSpatialSource
+    resolve_audio_spatial_source(const core::PresentationOwner& owner,
+                                 const core::compiled::AudioSpatialBinding& binding) const;
     [[nodiscard]] core::Diagnostics take_flow_diagnostics() noexcept
     {
         auto diagnostics = std::move(m_flow_diagnostics);

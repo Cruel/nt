@@ -39,7 +39,9 @@ import {
   audioFilterMutationSchemaFor,
   compiledAudioFilterTargetSchema,
   audioLoopOverrideSchema,
-  audioSpatialSamplingValues,
+  audioSpatialBindingSchemaFor,
+  validateAudioCueBinding,
+  validateAudioSpatialBinding,
   audioStartMsSchema,
   validateAudioCueTiming,
 } from './authoring-audio';
@@ -240,6 +242,10 @@ export const compiledMaterialApplicationTextureOverrideSchema = strict({
   source: assetReferenceSchema,
 });
 const roomReferenceSchema = typedReference('room');
+const compiledAudioSpatialBindingSchema = audioSpatialBindingSchemaFor(
+  roomReferenceSchema,
+  characterReferenceSchema,
+).superRefine(validateAudioSpatialBinding);
 const sceneReferenceSchema = typedReference('scene');
 const scriptReferenceSchema = typedReference('script');
 const propertyReferenceSchema = typedReference('property');
@@ -1950,21 +1956,7 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
     pausePolicy: z.enum(['gameplay', 'owner', 'unscaled']),
     gain: finiteNumber.min(0).max(1),
     pan: finiteNumber.min(-1).max(1),
-    spatialBinding: z
-      .discriminatedUnion('kind', [
-        strict({
-          kind: z.literal('scene-actor'),
-          slotId: id,
-          sampling: z.enum(audioSpatialSamplingValues).optional(),
-        }),
-        strict({
-          kind: z.literal('room-anchor'),
-          room: roomReferenceSchema,
-          anchorId: id,
-          sampling: z.enum(audioSpatialSamplingValues).optional(),
-        }),
-      ])
-      .nullable(),
+    spatialBinding: compiledAudioSpatialBindingSchema.nullable(),
     fadeMs: z.number().int().nonnegative(),
     kind: z.literal('audio-cue'),
     owner: z.enum(['invocation', 'active-room', 'runtime-session']),
@@ -2577,6 +2569,7 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     gain: finiteNumber.min(0).max(1),
     id,
     kind: z.literal('voice'),
+    spatialBinding: compiledAudioSpatialBindingSchema.optional(),
     startMs: audioStartMsSchema.optional(),
     duck: z.boolean().optional(),
     pan: finiteNumber.min(-1).max(1),
@@ -2585,20 +2578,25 @@ const dialogueSemanticCueSchema = z.discriminatedUnion('kind', [
     skipBehavior: z.enum(['stop', 'suppress', 'play']),
     speechSync: z.boolean().optional(),
     waitForCompletion: z.boolean(),
-  }),
+  }).superRefine((value, context) =>
+    validateAudioCueBinding({ ...value, purpose: value.kind }, context),
+  ),
   strict({
     asset: assetReferenceSchema,
     causality: z.enum(['causal', 'disposable']),
     gain: finiteNumber.min(0).max(1),
     id,
     kind: z.literal('sound-effect'),
+    spatialBinding: compiledAudioSpatialBindingSchema.optional(),
     pan: finiteNumber.min(-1).max(1),
     pausePolicy: z.enum(['gameplay', 'owner', 'unscaled']),
     position: dialogueCuePositionSchema,
     skipBehavior: z.enum(['stop', 'suppress', 'play']),
     synchronized: z.boolean(),
     waitForCompletion: z.boolean(),
-  }),
+  }).superRefine((value, context) =>
+    validateAudioCueBinding({ ...value, purpose: value.kind }, context),
+  ),
   audioFilterMutationSchemaFor(
     {
       id,

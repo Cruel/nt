@@ -2,6 +2,7 @@
 #ifndef NOVELTEA_CORE_RUNTIME_PRESENTATION_CONTRACTS_HPP
 #define NOVELTEA_CORE_RUNTIME_PRESENTATION_CONTRACTS_HPP
 
+#include "noveltea/core/audio_spatial_source.hpp"
 #include "noveltea/core/feature_state.hpp"
 #include "noveltea/core/room_presentation_contracts.hpp"
 
@@ -90,7 +91,7 @@ struct PresentationDesiredAudio {
     AssetId asset;
     double gain = 1.0;
     double pan = 0.0;
-    std::optional<compiled::AudioSpatialBinding> spatial_binding;
+    std::optional<AudioSpatialSource> spatial;
     std::chrono::milliseconds fade_in{0};
     std::chrono::milliseconds fade_out{0};
     std::optional<DesiredAudioReplacementKey> replacement_key;

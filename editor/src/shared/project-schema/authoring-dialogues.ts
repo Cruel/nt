@@ -25,6 +25,7 @@ import {
   type TextContent,
 } from './authoring-flow';
 import { parseCharacterData } from './authoring-characters';
+import { audioSpatialTargetIssues } from './authoring-rooms';
 import { parseSceneData } from './authoring-scenes';
 import {
   audioCausalityValues,
@@ -33,6 +34,8 @@ import {
   audioPausePolicyValues,
   audioStartMsSchema,
   audioSkipBehaviorValues,
+  audioSpatialBindingSchema,
+  validateAudioCueBinding,
 } from './authoring-audio';
 import type { AuthoringProject, AuthoringRecordBase } from './authoring-project';
 import { validateVariableRuntimeValue } from './authoring-variable-usage';
@@ -191,33 +194,45 @@ const dialogueGestureCueSchema = strict({
   waitForCompletion: z.boolean(),
   skippable: z.boolean(),
 });
-const dialogueVoiceCueSchema = strict({
-  id: entityIdSchema,
-  kind: z.literal('voice'),
-  position: dialogueCuePositionSchema,
-  asset: assetRefSchema,
-  pausePolicy: z.enum(audioPausePolicyValues),
-  gain: z.number().finite().min(0).max(1),
-  pan: z.number().finite().min(-1).max(1),
-  waitForCompletion: z.boolean(),
-  skipBehavior: z.enum(audioSkipBehaviorValues),
-  startMs: audioStartMsSchema.optional(),
-  speechSync: z.boolean().optional(),
-  duck: z.boolean().optional(),
-});
-const dialogueSoundEffectCueSchema = strict({
-  id: entityIdSchema,
-  kind: z.literal('sound-effect'),
-  position: dialogueCuePositionSchema,
-  asset: assetRefSchema,
-  pausePolicy: z.enum(audioPausePolicyValues),
-  gain: z.number().finite().min(0).max(1),
-  pan: z.number().finite().min(-1).max(1),
-  waitForCompletion: z.boolean(),
-  causality: z.enum(audioCausalityValues),
-  synchronized: z.boolean(),
-  skipBehavior: z.enum(audioSkipBehaviorValues),
-});
+const dialogueVoiceCueSchema = nativeOperation(
+  'audio.dialogue-binding',
+  strict({
+    id: entityIdSchema,
+    kind: z.literal('voice'),
+    position: dialogueCuePositionSchema,
+    asset: assetRefSchema,
+    pausePolicy: z.enum(audioPausePolicyValues),
+    gain: z.number().finite().min(0).max(1),
+    pan: z.number().finite().min(-1).max(1),
+    spatialBinding: audioSpatialBindingSchema.optional(),
+    waitForCompletion: z.boolean(),
+    skipBehavior: z.enum(audioSkipBehaviorValues),
+    startMs: audioStartMsSchema.optional(),
+    speechSync: z.boolean().optional(),
+    duck: z.boolean().optional(),
+  }).superRefine((value, context) =>
+    validateAudioCueBinding({ ...value, purpose: value.kind }, context),
+  ),
+);
+const dialogueSoundEffectCueSchema = nativeOperation(
+  'audio.dialogue-binding',
+  strict({
+    id: entityIdSchema,
+    kind: z.literal('sound-effect'),
+    position: dialogueCuePositionSchema,
+    asset: assetRefSchema,
+    pausePolicy: z.enum(audioPausePolicyValues),
+    gain: z.number().finite().min(0).max(1),
+    pan: z.number().finite().min(-1).max(1),
+    spatialBinding: audioSpatialBindingSchema.optional(),
+    waitForCompletion: z.boolean(),
+    causality: z.enum(audioCausalityValues),
+    synchronized: z.boolean(),
+    skipBehavior: z.enum(audioSkipBehaviorValues),
+  }).superRefine((value, context) =>
+    validateAudioCueBinding({ ...value, purpose: value.kind }, context),
+  ),
+);
 const dialogueAudioFilterCueSchema = audioFilterMutationSchemaFor(
   {
     id: entityIdSchema,
@@ -1091,6 +1106,13 @@ export function validateDialogueData(
               return;
             }
             if (cue.kind === 'voice' || cue.kind === 'sound-effect') {
+              if (cue.spatialBinding)
+                for (const issue of audioSpatialTargetIssues(project, cue.spatialBinding, {
+                  dialogueSlots: data.stageSlots.map((slot) => slot.id),
+                }))
+                  diagnostics.push(
+                    diagnostic(`${cuePath}/spatialBinding/${issue.path}`, issue.message),
+                  );
               const asset = project.assets[cue.asset.$ref.id];
               if (!asset)
                 diagnostics.push(
