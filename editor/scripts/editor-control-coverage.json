@@ -680,7 +680,7 @@
     },
     "stages/inspector/StageOutputsPanel.tsx": {
       "onBlur": 1,
-      "onChange": 9,
+      "onChange": 10,
       "onCheckedChange": 3,
       "onClick": 8,
       "onCommit": 8,

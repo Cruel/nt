@@ -485,7 +485,8 @@ build_stage_viewport_inspection_snapshot(
             auto parent = group.parent;
             while (parent && depth < maximum_flatten_depth) {
                 ++depth;
-                parent = group_parents.at(*parent);
+                const auto it = group_parents.find(*parent);
+                parent = it == group_parents.end() ? std::nullopt : it->second;
             }
             snap.max_flatten_depth = std::max(snap.max_flatten_depth, depth);
         }
