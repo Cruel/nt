@@ -640,11 +640,16 @@
           "status": "ready",
           "verification": "visual",
           "created": "2026-12-24T06:00:00Z",
-          "modified": "2026-12-24T06:00:00Z",
+          "modified": "2026-12-27T21:39:42Z",
           "assetRequirements": [
             "theatre-video"
           ],
-          "automation": []
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "video-theatre-controls-flow"
+            }
+          ]
         },
         {
           "id": "localized-movie",
@@ -714,11 +719,16 @@
           "status": "ready",
           "verification": "visual",
           "created": "2026-12-24T06:00:00Z",
-          "modified": "2026-12-24T06:00:00Z",
+          "modified": "2026-12-27T21:39:42Z",
           "assetRequirements": [
             "theatre-video"
           ],
-          "automation": []
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "video-theatre-controls-flow"
+            }
+          ]
         }
       ]
     },

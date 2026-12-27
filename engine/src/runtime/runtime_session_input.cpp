@@ -109,19 +109,19 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
     if ((m_kernel->state().gameplay_paused() || externally_paused) &&
         is_gameplay_advancement(input)) {
         result.disposition = runtime::RuntimeInputDisposition::Unhandled;
-        // Gameplay remains paused, but a durable ambient Model Clip consumes
-        // the unscaled clock. Do not run the flow executor or gameplay timers.
-        if (const auto* tick = input.get_if<core::AdvanceTimeInput>();
-            tick && !m_kernel->state().model_playback_state().empty()) {
+        // Ambient playback can still consume the unscaled clock while gameplay is paused.
+        if (const auto* tick = input.get_if<core::AdvanceTimeInput>()) {
             const auto ambient = tick->unscaled_elapsed.value_or(tick->elapsed);
             if (tick->elapsed.count() < 0 || ambient.count() < 0 ||
                 ambient >
                     std::chrono::microseconds::max() - m_logical_clock.unscaled_presentation_time) {
                 result.diagnostics.push_back(diagnostic("runtime.invalid_elapsed_time",
-                                                        "Invalid Model playback clock advance."));
+                                                        "Invalid ambient playback clock advance."));
                 return result;
             }
-            if (m_kernel->state().advance_model_playback(
+            m_presentation.advance_playback({}, ambient);
+            if (!m_kernel->state().model_playback_state().empty() &&
+                m_kernel->state().advance_model_playback(
                     0.0, std::chrono::duration<double>(ambient).count())) {
                 m_logical_clock.unscaled_presentation_time += ambient;
                 result.disposition = runtime::RuntimeInputDisposition::Handled;
@@ -231,6 +231,7 @@ RuntimeSession::Impl::apply_input(const core::RuntimeInputMessage& input, bool s
                             m_transaction_impacts.record(MutationImpact::ObservationInvalidated);
                         if (elapsed.count() > 0)
                             record_time_mutation(elapsed);
+                        m_presentation.advance_playback(value.elapsed, unscaled);
                         poll_playback_waits(result.diagnostics);
                         if (const auto* blocker =
                                 active_blocker<core::DurationFlowBlocker>(*m_kernel)) {

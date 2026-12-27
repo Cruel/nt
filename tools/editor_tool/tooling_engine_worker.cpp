@@ -56,6 +56,7 @@
 #include <vector>
 
 #include "native_cli_render_json.hpp"
+#include "headless_presentation_runtime.hpp"
 
 namespace {
 
@@ -63,58 +64,7 @@ using namespace noveltea::core;
 using namespace noveltea::core::editor;
 using Json = jsoncons::json;
 
-class HeadlessPresentationRuntime final : public noveltea::runtime::PresentationRuntimePort {
-public:
-    [[nodiscard]] Result<void, Diagnostics>
-    reconcile_snapshot(const RuntimePresentationSnapshot&) override
-    {
-        return Result<void, Diagnostics>::success();
-    }
-
-    [[nodiscard]] Result<noveltea::runtime::PresentationAcceptance, Diagnostics>
-    accept(const PresentationOperation& operation) override
-    {
-        std::visit(
-            [this](const auto& value) {
-                using T = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<T, RoomNavigationTransitionOperation>) {
-                    m_completions.push_back(CompletePresentationInput{
-                        value.common.id, value.completion.owner, value.completion.blocker});
-                } else if (value.completion) {
-                    m_completions.push_back(CompletePresentationInput{
-                        value.common.id, value.completion->owner, value.completion->blocker});
-                }
-            },
-            operation.value);
-        return Result<noveltea::runtime::PresentationAcceptance, Diagnostics>::success({true});
-    }
-
-    [[nodiscard]] Result<noveltea::runtime::PresentationAcceptance, Diagnostics>
-    accept(const AudioOperation&) override
-    {
-        return Result<noveltea::runtime::PresentationAcceptance, Diagnostics>::success({true});
-    }
-
-    [[nodiscard]] const PresentationCheckpointStatus& checkpoint_status() const noexcept override
-    {
-        return status;
-    }
-
-    void terminate(PresentationCancellationReason) override { m_completions.clear(); }
-
-    [[nodiscard]] std::optional<CompletePresentationInput> take_completion()
-    {
-        if (m_completions.empty())
-            return std::nullopt;
-        auto completion = m_completions.front();
-        m_completions.erase(m_completions.begin());
-        return completion;
-    }
-
-private:
-    PresentationCheckpointStatus status{CheckpointStatusRevision::from_number(1), {}, std::nullopt};
-    std::vector<CompletePresentationInput> m_completions;
-};
+using noveltea::tooling::HeadlessPresentationRuntime;
 
 class ToolingScriptSource final : public noveltea::runtime::ScriptSourcePort {
 public:
@@ -170,7 +120,7 @@ public:
     ToolingUiInputSink(std::unique_ptr<noveltea::runtime::RunningGame>& running_game,
                        std::unique_ptr<noveltea::script::ScriptRuntime>& gameplay_scripts,
                        noveltea::runtime::ScriptSourcePort& gameplay_sources,
-                       HeadlessPresentationRuntime& presentation,
+                       std::unique_ptr<HeadlessPresentationRuntime>& presentation,
                        noveltea::script::ScriptRuntime& frontend_scripts,
                        noveltea::RuntimeUI& runtime_ui,
                        noveltea::host::PresentationLayoutReconciler& layouts,
@@ -231,10 +181,13 @@ public:
                                          .source_path = frozen.error().chunk});
                 return false;
             }
+            auto candidate_presentation = std::make_unique<HeadlessPresentationRuntime>();
+            candidate_presentation->bind_package(m_running_game->package(),
+                                                 m_running_game->runtime_locale());
             auto candidate = reset ? m_running_game->prepare_reset_candidate(
-                                         *reset, *candidate_scripts, m_presentation)
+                                         *reset, *candidate_scripts, *candidate_presentation)
                                    : m_running_game->prepare_load_candidate(
-                                         load->slot, *candidate_scripts, m_presentation);
+                                         load->slot, *candidate_scripts, *candidate_presentation);
             if (!candidate) {
                 const auto& diagnostics = candidate.error();
                 m_diagnostics.insert(m_diagnostics.end(), diagnostics.begin(), diagnostics.end());
@@ -245,13 +198,13 @@ public:
             auto previous = m_running_game->commit_candidate(std::move(prepared_candidate));
             previous.reset();
             m_gameplay_scripts = std::move(candidate_scripts);
+            m_presentation = std::move(candidate_presentation);
             m_layouts.replace_runtime_session();
             m_runtime_ui.clear_gameplay_ui_values();
             m_runtime_ui.set_startup_context(m_running_game->startup_context());
         }
-        while (auto completion = m_presentation.take_completion()) {
-            auto completed =
-                m_running_game->session().dispatch(RuntimeInputMessage{std::move(*completion)});
+        while (auto completion = m_presentation->take_completion(m_running_game->session())) {
+            auto completed = m_running_game->session().dispatch(std::move(*completion));
             result.events.insert(result.events.end(),
                                  std::make_move_iterator(completed.events.begin()),
                                  std::make_move_iterator(completed.events.end()));
@@ -353,7 +306,7 @@ private:
     std::unique_ptr<noveltea::runtime::RunningGame>& m_running_game;
     std::unique_ptr<noveltea::script::ScriptRuntime>& m_gameplay_scripts;
     noveltea::runtime::ScriptSourcePort& m_gameplay_sources;
-    HeadlessPresentationRuntime& m_presentation;
+    std::unique_ptr<HeadlessPresentationRuntime>& m_presentation;
     noveltea::script::ScriptRuntime& m_frontend_scripts;
     noveltea::RuntimeUI& m_runtime_ui;
     noveltea::host::PresentationLayoutReconciler& m_layouts;
@@ -735,7 +688,7 @@ Json run_ui_test(const Json& request, const std::filesystem::path& system_asset_
     if (!gameplay_initialized)
         return fail("Lua runtime initialization failed.");
     TypedMemorySaveSlotStore saves;
-    HeadlessPresentationRuntime presentation;
+    auto presentation = std::make_unique<HeadlessPresentationRuntime>();
     std::vector<std::string> shader_variants;
     if (const auto* variants = json_access::member(request, "shaderVariants"); variants) {
         if (!variants->is_array())
@@ -767,10 +720,12 @@ Json run_ui_test(const Json& request, const std::filesystem::path& system_asset_
         return compiled_project_admission_failure("Compiled runtime load failed.",
                                                   diagnostics_json(input.error()));
     auto running_game =
-        load_running_game(std::move(*input.value_if()), *gameplay_scripts, presentation, saves);
+        load_running_game(std::move(*input.value_if()), *gameplay_scripts, *presentation, saves);
     if (!running_game)
         return compiled_project_admission_failure("Compiled runtime load failed.",
                                                   diagnostics_json(running_game.error()));
+    presentation->bind_package((*running_game.value_if())->package(),
+                               (*running_game.value_if())->runtime_locale());
 
     noveltea::jobs::InlineJobExecutor executor;
     ExecutorShutdownGuard executor_shutdown(executor);
@@ -970,9 +925,8 @@ Json run_ui_test(const Json& request, const std::filesystem::path& system_asset_
     runtime_ui.bind_input_sink(&ui_sink);
     const auto settle_headless_presentation =
         [&](noveltea::runtime::RuntimeDispatchResult& result) {
-            while (auto completion = presentation.take_completion()) {
-                auto completed = running_game_instance->session().dispatch(
-                    RuntimeInputMessage{std::move(*completion)});
+            while (auto completion = presentation->take_completion(running_game_instance->session())) {
+                auto completed = running_game_instance->session().dispatch(std::move(*completion));
                 result.events.insert(result.events.end(),
                                      std::make_move_iterator(completed.events.begin()),
                                      std::make_move_iterator(completed.events.end()));

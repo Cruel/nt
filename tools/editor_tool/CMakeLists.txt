@@ -23,6 +23,11 @@ if(MSVC)
     target_compile_options(noveltea_shader_tooling PRIVATE /Zc:__cplusplus /Zc:preprocessor)
 endif()
 
+add_library(noveltea_tooling_playback STATIC headless_presentation_runtime.cpp)
+set_target_properties(noveltea_tooling_playback PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(noveltea_tooling_playback PUBLIC noveltea_runtime noveltea_content)
+noveltea_apply_policy_warnings(noveltea_tooling_playback)
+
 add_library(noveltea_tooling_native STATIC
     tooling_daemon_broker.cpp
     tooling_daemon_broker.hpp
@@ -79,7 +84,7 @@ target_link_libraries(noveltea_tooling_native PUBLIC
     noveltea_editor_protocol
     noveltea_shader_tooling
     noveltea_text_core
-    PRIVATE noveltea_project_authoring_session noveltea_model_preparation
+    PRIVATE noveltea_tooling_playback noveltea_project_authoring_session noveltea_model_preparation
             noveltea_bimg_texturec_embedded noveltea_jsoncons miniz::miniz
             noveltea_text_freetype)
 if(WIN32)
@@ -136,6 +141,7 @@ target_include_directories(noveltea-engine-worker PRIVATE
     "${CMAKE_SOURCE_DIR}/engine/src" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(noveltea-engine-worker PRIVATE
     noveltea_engine
+    noveltea_tooling_playback
     RmlUi::Core
     noveltea_jsoncons)
 if(WIN32)

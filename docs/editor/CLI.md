@@ -46,6 +46,7 @@ In `tools/editor_tool/`:
 - `tooling_native_project_{validation,downstream_validation,shader_validation}.cpp`: `validate`
 - `native_cli_working_view.hpp`: `validate --working`
 - `native_working_validation_worker.cpp`: checks unsaved editor changes for the editor
+- `headless_presentation_runtime.cpp`: Stage and movie playheads for both [Test runners](../engine/TEST.md#playback)
 - `native_cli_render*`, `engine_worker_render.cpp`: `render`
 - `native_cli_platform*.cpp`: Player templates and platform export
 - `native_cli_comfyui*.cpp`, `native_cli_agent.cpp`, `native_cli_media.cpp`: those commands

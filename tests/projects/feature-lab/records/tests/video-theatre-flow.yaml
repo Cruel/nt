@@ -27,6 +27,24 @@ data:
       input: scene-choice
       sceneChoice:
         optionId: movie
+    - id: before-movie-end
+      label: The movie is still playing at three seconds
+      input: tick
+      tick:
+        deltaSeconds: 3
+      expectations:
+        - id: movie-still-playing
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: theatre-movie-result
+            value: pending
+    - id: movie-end
+      label: Complete the four-second movie
+      input: tick
+      tick:
+        deltaSeconds: 1
       expectations:
         - id: movie-complete
           type: property
@@ -48,6 +66,11 @@ data:
     - id: dub
       label: Play the separate dub
       input: continue
+    - id: dub-end
+      label: Complete the dubbed movie
+      input: tick
+      tick:
+        deltaSeconds: 4
     - id: load
       label: Return to the saved caption
       input: load
@@ -69,6 +92,11 @@ data:
     - id: dub-again
       label: Play the separate dub again
       input: continue
+    - id: dub-again-end
+      label: Complete the dubbed movie again
+      input: tick
+      tick:
+        deltaSeconds: 4
     - id: hub-read
       label: Finish reading the caption
       input: tick

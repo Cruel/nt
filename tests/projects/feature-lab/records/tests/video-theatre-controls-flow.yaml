@@ -1,0 +1,149 @@
+id: video-theatre-controls-flow
+label: Stage and overlapping movie playback
+data:
+  displayName: Stage and overlapping movie playback
+  steps:
+    - id: start
+      label: Start fresh
+      input: tick
+    - id: route
+      label: Enter the automation router
+      input: navigate
+      navigate:
+        exitId: inventory-workbench-test-entry
+    - id: enter
+      label: Enter the theatre
+      input: navigate
+      navigate:
+        exitId: video-theatre-test-entry
+    - id: placements
+      label: Seek and pause the left screen from the Scene
+      input: scene-choice
+      sceneChoice:
+        optionId: placements
+    - id: frozen-read
+      label: Finish reading the caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: save-stage
+      label: Save the frozen Stage screen
+      input: save
+      saveSlot:
+        slotId: slot-0
+    - id: restore-stage
+      label: Restore the frozen Stage screen
+      input: load
+      saveSlot:
+        slotId: slot-0
+    - id: frozen-reread
+      label: Finish reading the restored caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: replay-right
+      label: Use Lua to restart and watch the right screen
+      input: continue
+    - id: before-right-marker
+      label: Stop before the right screen marker
+      input: tick
+      tick:
+        deltaSeconds: 0.5
+      expectations:
+        - id: marker-not-yet-fired
+          type: property
+          operator: eq
+          property: {scope: global, propertyId: theatre-marker-count, value: 0}
+    - id: reach-right-marker
+      label: Reach the marker before the right screen completes
+      input: tick
+      tick:
+        deltaSeconds: 0.5
+      expectations:
+        - id: marker-fired-once
+          type: property
+          operator: eq
+          property: {scope: global, propertyId: theatre-marker-count, value: 1}
+        - id: right-screen-still-playing
+          type: property
+          operator: eq
+          property: {scope: global, propertyId: theatre-stage-result, value: pending}
+    - id: complete-right
+      label: Complete the right screen and verify the left stayed frozen
+      input: tick
+      tick:
+        deltaSeconds: 1
+      expectations:
+        - id: right-completed-and-left-still-frozen
+          type: property
+          operator: eq
+          property: {scope: global, propertyId: theatre-stage-result, value: "completed:2000"}
+    - id: placement-result-read
+      label: Finish reading the caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: return-to-choices
+      label: Return to the theatre choices
+      input: continue
+    - id: overlap
+      label: Start two movies and pause the inset on its marker
+      input: scene-choice
+      sceneChoice:
+        optionId: overlap
+    - id: before-backdrop-marker
+      label: The backdrop marker wait holds even though the inset is on its marker
+      input: tick
+      tick:
+        deltaSeconds: 1.5
+      expectations:
+        - id: backdrop-marker-pending
+          type: property
+          operator: eq
+          property: {scope: global, propertyId: theatre-layer-result, value: pending}
+    - id: reach-backdrop-marker
+      label: Reach the backdrop marker and resume the Scene
+      input: tick
+      tick:
+        deltaSeconds: 0.5
+      expectations:
+        - id: backdrop-marker-reached
+          type: property
+          operator: eq
+          property: {scope: global, propertyId: theatre-layer-result, value: marker-reached}
+    - id: layers-read
+      label: Read the caption while the backdrop loops
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: save-movies
+      label: Save both movies
+      input: save
+      saveSlot:
+        slotId: slot-1
+    - id: inspect-movies
+      label: Inspect both movies and stop the inset
+      input: continue
+      expectations:
+        - id: inset-paused-and-backdrop-playing
+          type: property
+          operator: eq
+          property: {scope: global, propertyId: theatre-layer-result, value: "2000/4000:playing"}
+    - id: restore-movies
+      label: Restore both movies
+      input: load
+      saveSlot:
+        slotId: slot-1
+    - id: layers-reread
+      label: Finish reading the restored caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: inspect-restored-movies
+      label: Verify both movie controls survived the reload
+      input: continue
+      expectations:
+        - id: inset-restored-paused-and-backdrop-restored-playing
+          type: property
+          operator: eq
+          property: {scope: global, propertyId: theatre-layer-result, value: "2000/4000:playing"}

@@ -16,6 +16,7 @@
 #include "noveltea/runtime/runtime_command_types.hpp"
 #include "noveltea/runtime/script_source_port.hpp"
 
+#include <chrono>
 #include <compare>
 #include <optional>
 #include <span>
@@ -297,6 +298,8 @@ public:
     {
         return {};
     }
+    // Ports without a host frame loop can advance media before the runtime polls playback waits.
+    virtual void advance_playback(std::chrono::microseconds, std::chrono::microseconds) {}
     virtual void detach_operation_completion(core::PresentationOperationId) noexcept {}
 
     [[nodiscard]] virtual core::DropMaskLookup drop_masks(const core::StageSnapshot&) const

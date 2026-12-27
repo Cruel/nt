@@ -191,6 +191,10 @@ data:
           skippable: true
         }
       skippable: true
+    - id: record-backdrop-marker
+      type: run-lua
+      mayYield: false
+      source: assert(Game.set_prop('theatre-layer-result', 'marker-reached'))
     - id: layered
       autosaveSafePoint: true
       type: show-text

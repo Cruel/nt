@@ -23,6 +23,7 @@
 
 #include "tooling_native.hpp"
 #include "font_inspection_tool.hpp"
+#include "headless_presentation_runtime.hpp"
 #include "tooling_native_c.h"
 
 #include <algorithm>
@@ -100,7 +101,7 @@ std::filesystem::path filesystem_path_from_utf8(std::string_view value)
 #endif
 }
 
-class HeadlessPresentationRuntime final : public noveltea::runtime::PresentationRuntimePort {
+class HeadlessProjectPresentation final : public noveltea::tooling::HeadlessPresentationRuntime {
 public:
     void bind_drop_sources(const CompiledProject& project, std::string_view locale,
                            const noveltea::runtime::ScriptSourcePort& sources,
@@ -115,7 +116,11 @@ public:
         refresh_image_paths();
     }
 
-    void rebind_project(const CompiledProject& project) noexcept { m_project = &project; }
+    void rebind_package(const LoadedCompiledPackage& package)
+    {
+        m_project = &package.project();
+        bind_package(package, m_text_locale);
+    }
 
     [[nodiscard]] ModelPoseInputMap model_pose_inputs(const StageSnapshot& snapshot) const override
     {
@@ -173,6 +178,7 @@ public:
         if (m_text_locale == locale)
             return;
         m_text_locale = std::string(locale);
+        set_playback_locale(locale);
         refresh_image_paths();
     }
 
@@ -229,25 +235,7 @@ public:
                     return verified;
             }
         }
-        return Result<void, Diagnostics>::success();
-    }
-
-    [[nodiscard]] Result<noveltea::runtime::PresentationAcceptance, Diagnostics>
-    accept(const PresentationOperation& operation) override
-    {
-        std::visit(
-            [this](const auto& value) {
-                using T = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<T, RoomNavigationTransitionOperation>) {
-                    m_completions.push_back(CompletePresentationInput{
-                        value.common.id, value.completion.owner, value.completion.blocker});
-                } else if (value.completion) {
-                    m_completions.push_back(CompletePresentationInput{
-                        value.common.id, value.completion->owner, value.completion->blocker});
-                }
-            },
-            operation.value);
-        return Result<noveltea::runtime::PresentationAcceptance, Diagnostics>::success({true});
+        return noveltea::tooling::HeadlessPresentationRuntime::reconcile_snapshot(snapshot);
     }
 
     [[nodiscard]] Result<noveltea::runtime::PresentationAcceptance, Diagnostics>
@@ -259,22 +247,6 @@ public:
                     std::move(verified).error());
         }
         return Result<noveltea::runtime::PresentationAcceptance, Diagnostics>::success({true});
-    }
-
-    [[nodiscard]] const PresentationCheckpointStatus& checkpoint_status() const noexcept override
-    {
-        return status;
-    }
-
-    void terminate(PresentationCancellationReason) override { m_completions.clear(); }
-
-    [[nodiscard]] std::optional<CompletePresentationInput> take_completion()
-    {
-        if (m_completions.empty())
-            return std::nullopt;
-        auto completion = m_completions.front();
-        m_completions.erase(m_completions.begin());
-        return completion;
     }
 
 private:
@@ -333,8 +305,6 @@ private:
     const noveltea::runtime::ScriptSourcePort* m_sources = nullptr;
     std::map<AssetId, std::string> m_image_paths;
     mutable std::map<std::string, std::optional<noveltea::assets::RegionMaskCoverage>> m_masks;
-    PresentationCheckpointStatus status{CheckpointStatusRevision::from_number(1), {}, std::nullopt};
-    std::vector<CompletePresentationInput> m_completions;
 };
 
 std::string read_all(std::istream& stream)
@@ -650,7 +620,7 @@ private:
 
 Result<std::unique_ptr<noveltea::runtime::RunningGame>, Diagnostics>
 load_headless_running_game(HeadlessRuntimeInput input, noveltea::script::ScriptRuntime& scripts,
-                           HeadlessPresentationRuntime& presentation, TypedSaveSlotStore& saves,
+                           HeadlessProjectPresentation& presentation, TypedSaveSlotStore& saves,
                            const noveltea::runtime::ScriptSourcePort& sources,
                            noveltea::runtime::RuntimeProfileContext profile = {},
                            noveltea::runtime::RuntimeBudgetConfiguration budget = {},
@@ -664,8 +634,10 @@ load_headless_running_game(HeadlessRuntimeInput input, noveltea::script::ScriptR
         std::move(input.package), scripts, scripts, presentation_model, presentation, saves,
         std::move(input.runtime_locale), PersistableValue{PersistableValue::Object{}},
         std::move(profile), budget);
-    if (game)
-        presentation.rebind_project((*game.value_if())->package().project());
+    if (game) {
+        presentation.rebind_package((*game.value_if())->package());
+        presentation.set_text_locale((*game.value_if())->runtime_locale());
+    }
     return game;
 }
 
@@ -845,7 +817,7 @@ Result<void, Diagnostics> certify_compiled_export(const Json& project,
         return Result<void, Diagnostics>::failure(std::move(diagnostics));
     }
     TypedMemorySaveSlotStore saves;
-    HeadlessPresentationRuntime presentation;
+    HeadlessProjectPresentation presentation;
     auto shader_material_metadata = options.shader_material_metadata;
     if (shader_material_metadata && options.strip_shader_sources)
         strip_shader_material_sources(*shader_material_metadata);
@@ -1008,7 +980,7 @@ Json run_compiled_playback(const Json& request, bool immutable_resources = false
     auto initialized = scripts.initialize({&sources});
     if (!initialized)
         return fail("Lua runtime initialization failed.");
-    auto presentation = std::make_unique<HeadlessPresentationRuntime>();
+    auto presentation = std::make_unique<HeadlessProjectPresentation>();
     std::optional<Json> shader_material_metadata;
     if (const auto* metadata = json_access::member(request, "shaderMaterialMetadata"); metadata) {
         if (!metadata->is_null() && !metadata->is_object())
@@ -1130,8 +1102,8 @@ Json run_compiled_playback(const Json& request, bool immutable_resources = false
     };
     const auto settle_headless_presentation =
         [&](noveltea::runtime::RuntimeDispatchResult& result) {
-            while (auto completion = presentation->take_completion()) {
-                auto completed = session().dispatch(RuntimeInputMessage{std::move(*completion)});
+            while (auto completion = presentation->take_completion(session())) {
+                auto completed = session().dispatch(std::move(*completion));
                 result.events.insert(result.events.end(),
                                      std::make_move_iterator(completed.events.begin()),
                                      std::make_move_iterator(completed.events.end()));
@@ -1296,10 +1268,11 @@ Json run_compiled_playback(const Json& request, bool immutable_resources = false
                 !candidate_scripts->run_project_bootstrap() ||
                 !candidate_scripts->freeze_project_hooks())
                 return fail("Load candidate script preparation failed.");
-            auto candidate_presentation = std::make_unique<HeadlessPresentationRuntime>();
+            auto candidate_presentation = std::make_unique<HeadlessProjectPresentation>();
             candidate_presentation->bind_drop_sources(
                 running_game.package().project(), running_game.runtime_locale(), sources,
                 profile.settings().preferences().voice_locale, has_project_root);
+            candidate_presentation->rebind_package(running_game.package());
             auto candidate =
                 load ? running_game.prepare_load_candidate(load->slot, *candidate_scripts,
                                                            *candidate_presentation)

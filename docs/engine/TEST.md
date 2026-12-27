@@ -74,9 +74,16 @@ without RuntimeUI. Do not mix them with `ui-click` or `ui-element` in one Test.
 `stage-activity-outcome` supplies the result of a [Stage Activity](SCENE.md#stage-activity). The
 Controller's Lua does not run in headless Tests.
 
-Headless Tests finish movies and Stage videos at once. They have no playback clock, so a `stage-playback` or
-`video-playback` Event, a marker wait or the matching Lua call fails with `playback.unavailable`
-([#948](https://github.com/Cruel/nt/issues/948)). Check those in a player.
+Both Test runners use prepared video timing and the current text locale's markers. Each mounted Stage
+visual and each movie has its own playhead. Stage and movie playback Events and Lua controls use those
+playheads, including playback waits, callbacks and saved transport state. Use `tick` to pass game time.
+To check the order of a marker and completion, tick to the marker, assert the intermediate state, then
+tick through the end of the clip. The automatic zero-time settle after each input leaves playheads in
+place.
+
+Test timing uses the authored clock deltas. Other finite presentation effects, such as transitions,
+still settle immediately. Run a player to check decoded frames, subtitles, compositing, audio
+synchronization and mixing, or player controls such as click-to-skip.
 
 ### Headless player-loop tests
 

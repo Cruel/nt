@@ -128,8 +128,9 @@ adds a trim, half speed and a circular mask. Its Scene controls both from Events
 with its own sound or a separate dub, and overlaps two movies. The English movie is four seconds
 (red, green, blue, yellow; 440 Hz) and the French one six (cyan, magenta, orange, purple; 660 Hz), so a
 wrong locale is obvious. `video-theatre-flow` and `video-theatre-french-flow` cover completion, the dub,
-saves and locale. The placement and overlap branches need a player
-([#948](https://github.com/Cruel/nt/issues/948)).
+saves and locale. `video-theatre-controls-flow` checks the trimmed Stage marker before completion and
+saves and reloads two overlapping movies with independent playheads. Use a player for the picture,
+sound, subtitles and Space-to-skip behavior.
 
 The World & Interaction expansion adds two focused stations. `room-lifecycle` exercises source/Exit/target rejection, ordered lifecycle program/Script Hook phases, entry context, child Dialogue flow, and authored transition behavior; `room-lifecycle-flow` and `room-lifecycle-child-flow` are its semantic witnesses. `world-composition` exercises background fit cycling, presentation-space bounds/views, multiple occurrences of one gameplay identity, fallback/explicit placements, a placement-attached Layout, conditional composition, cross-plane order, and authored plus runtime Environment lifetime; `world-composition-flow` verifies the authoritative state changes. The existing `rooms-interactions` station also distinguishes guard-vetoed navigation from directed Room Change. Inventory behaviors that still lack a normal authored invocation path are kept explicitly `blocked` rather than narrowed: `no-room-boundary`, full transition-precedence selection including an explicit request, occurrence Location plus independent visibility/eligibility mutation, dynamic/no-presentation placement precedence, and named camera-view/Focus selection.
 
