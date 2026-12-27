@@ -226,6 +226,9 @@ function focusedStageHarness(
   const context = {
     focusedProjectInstanceId: 'project-one',
     focusedCommittedResources: committed,
+    focusedStagedLogicalHashes: new Map(
+      [...committed.values()].map((resource) => [resource.logicalPath, resource]),
+    ),
     focusedApplySequence: 7,
     focusedResourceStageGeneration: 4,
     focusedDocumentLimits: { maxResourceBytes: 128 * 1024 * 1024 },

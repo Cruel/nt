@@ -875,6 +875,9 @@
       maxTotalResourceBytes: 512 * 1024 * 1024,
     };
     const focusedCommittedResources = new Map();
+    // Tracks logicalPath -> { contentHash, byteSize, retainAlphaCoverage } staged at focusedResourceStageGeneration
+    // so pure additions/removals reuse AssetManager's cache without bumping sourceGeneration.
+    const focusedStagedLogicalHashes = new Map();
     const focusedPendingRequests = new Map();
     const focusedStagingControllers = new Map();
     const editorCompiledProjectLogicalPath = 'project:/editor-compiled-project.json';
@@ -1406,22 +1409,15 @@ thead, tbody, tfoot {
 
     function proposedFocusedResourceGeneration(document) {
       if (focusedProjectInstanceId !== document.projectInstanceId) return 1;
-      const requestedKeys = new Set(
-        document.resources.map((entry) => focusedResourceKey(document.projectInstanceId, entry)),
-      );
-      if (
-        requestedKeys.size !== focusedCommittedResources.size ||
-        [...focusedCommittedResources.keys()].some((key) => !requestedKeys.has(key))
-      ) {
-        return focusedResourceStageGeneration + 1;
-      }
+      if (focusedResourceStageGeneration === 0) return 1;
       for (const entry of document.resources) {
-        const committed = focusedCommittedResources.get(focusedResourceKey(document.projectInstanceId, entry));
+        const seen = focusedStagedLogicalHashes.get(entry.logicalPath);
         if (
-          !committed ||
-          committed.contentHash !== entry.contentHash ||
-          committed.byteSize !== entry.byteSize ||
-          Boolean(committed.retainAlphaCoverage) !== Boolean(entry.retainAlphaCoverage)
+          seen &&
+          (seen.contentHash !== entry.contentHash ||
+            seen.byteSize !== entry.byteSize ||
+            // A texture cached without coverage cannot supply it later.
+            (entry.retainAlphaCoverage && !seen.retainAlphaCoverage))
         ) {
           return focusedResourceStageGeneration + 1;
         }
@@ -2287,8 +2283,21 @@ thead, tbody, tfoot {
           }
         }
       }
+      if (projectChanged || proposedGeneration !== focusedResourceStageGeneration) {
+        focusedStagedLogicalHashes.clear();
+      }
       focusedCommittedResources.clear();
-      for (const [key, value] of nextMap) focusedCommittedResources.set(key, value);
+      for (const [key, value] of nextMap) {
+        focusedCommittedResources.set(key, value);
+        focusedStagedLogicalHashes.set(value.logicalPath, {
+          contentHash: value.contentHash,
+          byteSize: value.byteSize,
+          retainAlphaCoverage: Boolean(
+            value.retainAlphaCoverage ||
+            focusedStagedLogicalHashes.get(value.logicalPath)?.retainAlphaCoverage,
+          ),
+        });
+      }
       focusedProjectInstanceId = document.projectInstanceId;
       focusedResourceStageGeneration = proposedGeneration;
       return proposedGeneration;
@@ -3357,16 +3366,53 @@ thead, tbody, tfoot {
         const pending = focusedPendingRequests.get(completion && completion.requestId);
         if (!pending) return;
         focusedPendingRequests.delete(completion.requestId);
-        const diagnostics = Array.isArray(completion.diagnostics)
-          ? completion.diagnostics.map((diagnostic) => ({
-              severity: diagnostic && diagnostic.severity === 'info' ? 'info' : diagnostic && diagnostic.severity === 'warning' ? 'warning' : 'error',
-              message: diagnostic && diagnostic.message ? diagnostic.message : 'Focused preview failed.',
-              path: diagnostic && diagnostic.path ? diagnostic.path : undefined,
-            }))
-          : [];
-        replaceFocusedDiagnostics(pending.document, diagnostics);
-        const superseded = completion.applySequence !== focusedApplySequence;
-        if (superseded || completion.disposition === 'superseded') {
+        try {
+          const diagnostics = Array.isArray(completion.diagnostics)
+            ? completion.diagnostics.map((diagnostic) => ({
+                severity: diagnostic && diagnostic.severity === 'info' ? 'info' : diagnostic && diagnostic.severity === 'warning' ? 'warning' : 'error',
+                message: diagnostic && diagnostic.message ? diagnostic.message : 'Focused preview failed.',
+                path: diagnostic && diagnostic.path ? diagnostic.path : undefined,
+              }))
+            : [];
+          replaceFocusedDiagnostics(pending.document, diagnostics);
+          const superseded = completion.applySequence !== focusedApplySequence;
+          if (superseded || completion.disposition === 'superseded') {
+            send({
+              version: protocolVersion,
+              type: 'focused-document-applied',
+              requestId: completion.requestId,
+              hostGeneration: completion.hostGeneration,
+              applySequence: completion.applySequence,
+              result: {
+                disposition: 'superseded',
+                projectInstanceId: completion.projectInstanceId,
+                kind: completion.kind,
+                recordId: completion.recordId,
+                revision: completion.revision,
+                resourceStageGeneration: completion.resourceStageGeneration,
+              },
+              diagnostics,
+            });
+            send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: false, error: 'Focused preview request was superseded.', errorCode: 'focused-preview.superseded' });
+            return;
+          }
+          if (completion.disposition !== 'applied' && completion.disposition !== 'unchanged') {
+            send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: false, error: diagnostics[0]?.message || 'Focused preview application failed.', errorCode: 'focused-preview.apply-failed' });
+            return;
+          }
+          // Focused preview panes apply documents directly without sending
+          // set-preview-mode, so keep previewMode aligned with the admitted kind.
+          previewMode = previewModeForFocusedKind(completion.kind);
+          if (stageEditConfiguration && completion.kind === (stageEditConfiguration.ownerKind || 'stage-preview') &&
+              completion.projectInstanceId === stageEditConfiguration.projectInstanceId &&
+              completion.recordId === stageEditConfiguration.recordId) {
+            if (!rebaseStageEditConfiguration(completion.revision, pending.message.retiredOverlayIds, completion.disposition)) {
+              send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: false, error: 'Stage overlay rebind failed.' });
+              return;
+            }
+          } else if (stageEditConfiguration) setStageEditConfiguration(null);
+          replayActiveStageTransientPatch(completion);
+          hideFailure();
           send({
             version: protocolVersion,
             type: 'focused-document-applied',
@@ -3374,7 +3420,7 @@ thead, tbody, tfoot {
             hostGeneration: completion.hostGeneration,
             applySequence: completion.applySequence,
             result: {
-              disposition: 'superseded',
+              disposition: completion.disposition,
               projectInstanceId: completion.projectInstanceId,
               kind: completion.kind,
               recordId: completion.recordId,
@@ -3383,43 +3429,12 @@ thead, tbody, tfoot {
             },
             diagnostics,
           });
-          send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: false, error: 'Focused preview request was superseded.', errorCode: 'focused-preview.superseded' });
-          return;
+          send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: true });
+        } catch (error) {
+          // Never allow an uncaught exception here to unwind out of Emscripten's MainLoop_runner.
+          const reason = error && error.message ? error.message : String(error);
+          failCommand(pending.message, reason, { code: 'focused-preview.apply-callback-failed' });
         }
-        if (completion.disposition !== 'applied' && completion.disposition !== 'unchanged') {
-          send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: false, error: diagnostics[0]?.message || 'Focused preview application failed.', errorCode: 'focused-preview.apply-failed' });
-          return;
-        }
-        // Focused preview panes apply documents directly without sending
-        // set-preview-mode, so keep previewMode aligned with the admitted kind.
-        previewMode = previewModeForFocusedKind(completion.kind);
-        if (stageEditConfiguration && completion.kind === (stageEditConfiguration.ownerKind || 'stage-preview') &&
-            completion.projectInstanceId === stageEditConfiguration.projectInstanceId &&
-            completion.recordId === stageEditConfiguration.recordId) {
-          if (!rebaseStageEditConfiguration(completion.revision, pending.message.retiredOverlayIds, completion.disposition)) {
-            send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: false, error: 'Stage overlay rebind failed.' });
-            return;
-          }
-        } else if (stageEditConfiguration) setStageEditConfiguration(null);
-        replayActiveStageTransientPatch(completion);
-        hideFailure();
-        send({
-          version: protocolVersion,
-          type: 'focused-document-applied',
-          requestId: completion.requestId,
-          hostGeneration: completion.hostGeneration,
-          applySequence: completion.applySequence,
-          result: {
-            disposition: completion.disposition,
-            projectInstanceId: completion.projectInstanceId,
-            kind: completion.kind,
-            recordId: completion.recordId,
-            revision: completion.revision,
-            resourceStageGeneration: completion.resourceStageGeneration,
-          },
-          diagnostics,
-        });
-        send({ version: protocolVersion, type: 'command-result', requestId: completion.requestId, ok: true });
       }
     };
 
