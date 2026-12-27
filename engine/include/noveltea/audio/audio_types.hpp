@@ -3,7 +3,10 @@
 #define NOVELTEA_AUDIO_AUDIO_TYPES_HPP
 
 #include "noveltea/core/audio_loop_range.hpp"
+#include "noveltea/core/stereo_gain.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -84,11 +87,26 @@ struct AudioVoiceDuckingSettings {
     std::uint32_t hold_ms = 100;
 };
 
+inline constexpr float min_audio_pitch = 0.25F;
+inline constexpr float max_audio_pitch = 4.0F;
+
+// Nonfinite and nonpositive pitches are invalid, not merely out of range.
+[[nodiscard]] inline std::optional<float> bounded_audio_pitch(float pitch) noexcept
+{
+    if (!std::isfinite(pitch) || pitch <= 0)
+        return std::nullopt;
+    return std::clamp(pitch, min_audio_pitch, max_audio_pitch);
+}
+
 struct AudioPlaybackDesc {
     AudioBus bus = AudioBus::Sfx;
     float volume = 1.0f;
     float pitch = 1.0f;
     float pan = 0.0f;
+    // Evaluated gains. They replace the numeric pan, which the evaluator already includes.
+    std::optional<core::StereoGains> stereo_gains = std::nullopt;
+    // Full spatial playback treats the sound as a point. Pan-only playback keeps its stereo.
+    bool mono_fold = false;
     bool loop = false;
     std::optional<double> start_normalized_position;
     bool start_paused = false;
@@ -111,6 +129,10 @@ struct AudioTrackDesc {
     float volume = 1.0f;
     float pitch = 1.0f;
     float pan = 0.0f;
+    // Evaluated gains. They replace the numeric pan, which the evaluator already includes.
+    std::optional<core::StereoGains> stereo_gains = std::nullopt;
+    // Full spatial playback treats the sound as a point. Pan-only playback keeps its stereo.
+    bool mono_fold = false;
     bool loop = true;
     float fade_in_seconds = 0.0f;
     float fade_out_seconds = 0.0f;

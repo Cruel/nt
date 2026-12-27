@@ -95,6 +95,7 @@ AudioVoiceHandle AudioSystem::play_clip(AudioClipHandle clip, AudioPlaybackDesc 
     if (!m_backend || !m_initialized || m_paused || !clip)
         return {};
     desc.volume = clamp_volume(desc.volume);
+    desc.pitch = bounded_audio_pitch(desc.pitch).value_or(1.0F);
     return m_backend->play(clip, desc);
 }
 
@@ -189,6 +190,8 @@ AudioTrackHandle AudioSystem::play_track(const AudioTrackId& track_id,
     playback.volume = desc.fade_in_seconds > 0.0f ? 0.0f : clamp_volume(desc.volume);
     playback.pitch = desc.pitch;
     playback.pan = std::clamp(desc.pan, -1.0f, 1.0f);
+    playback.stereo_gains = desc.stereo_gains;
+    playback.mono_fold = desc.mono_fold;
     playback.loop = desc.loop;
     playback.start_normalized_position = desc.start_normalized_position;
     playback.start_paused = desc.start_paused;
@@ -267,6 +270,29 @@ void AudioSystem::set_track_pan(const AudioTrackId& track_id, float pan)
     const float clamped = std::clamp(pan, -1.0F, 1.0F);
     for (auto& voice : found->second)
         m_backend->set_pan(voice.voice, clamped);
+}
+
+void AudioSystem::set_track_stereo_gains(const AudioTrackId& track_id, core::StereoGains gains)
+{
+    if (!m_backend || !m_initialized)
+        return;
+    const auto found = m_tracks.find(track_id.empty() ? AudioTrackId{"bgm"} : track_id);
+    if (found == m_tracks.end())
+        return;
+    for (auto& voice : found->second)
+        m_backend->set_stereo_gains(voice.voice, gains);
+}
+
+void AudioSystem::set_track_pitch(const AudioTrackId& track_id, float pitch)
+{
+    const auto bounded = bounded_audio_pitch(pitch);
+    if (!m_backend || !m_initialized || !bounded)
+        return;
+    const auto found = m_tracks.find(track_id.empty() ? AudioTrackId{"bgm"} : track_id);
+    if (found == m_tracks.end())
+        return;
+    for (auto& voice : found->second)
+        m_backend->set_pitch(voice.voice, *bounded);
 }
 
 std::optional<AudioVoiceHandle>

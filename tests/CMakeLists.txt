@@ -201,6 +201,7 @@ endif()
 # --- Module-owned tests (always built) ---
 
 add_executable(noveltea_domain_tests
+    core/acoustic_evaluator_tests.cpp
     core/cinematic_playback_tests.cpp
     core/subtitles_tests.cpp
     core/composition_contract_tests.cpp

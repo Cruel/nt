@@ -14,6 +14,7 @@
 
 #include "audio_filter_chain.hpp"
 #include "continuous_audio_source.hpp"
+#include "stereo_gain_stage.hpp"
 
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
@@ -584,8 +585,9 @@ public:
         ma_engine_config engine_config = ma_engine_config_init();
         engine_config.pResourceManager = &m_resource_manager;
         engine_config.noDevice = m_config.enable_device ? MA_FALSE : MA_TRUE;
+        // Mix in stereo on every device. Miniaudio converts to the device layout at output.
+        engine_config.channels = kPreparedAudioChannels;
         if (!m_config.enable_device) {
-            engine_config.channels = 2;
             engine_config.sampleRate = 48'000;
         }
         result = ma_engine_init(&engine_config, &m_engine);
@@ -731,11 +733,21 @@ public:
                 cleanup_voice_source(*voice);
                 return {};
             }
-            voice->meter_initialized = true;
-            playback_source = &voice->meter;
+            playback_source = voice->meter.handle();
         }
-        result = ma_sound_init_from_data_source(
-            &m_engine, playback_source, MA_SOUND_FLAG_NO_SPATIALIZATION, group, &voice->sound);
+        if (desc.mono_fold) {
+            result = voice->fold.initialize(playback_source);
+            if (result != MA_SUCCESS) {
+                ++m_stats.backend_errors;
+                cleanup_voice_source(*voice);
+                return {};
+            }
+            playback_source = voice->fold.handle();
+        }
+        result = ma_sound_init_from_data_source(&m_engine, playback_source,
+                                                MA_SOUND_FLAG_NO_SPATIALIZATION |
+                                                    MA_SOUND_FLAG_NO_DEFAULT_ATTACHMENT,
+                                                nullptr, &voice->sound);
         if (result != MA_SUCCESS) {
             ++m_stats.backend_errors;
             std::fprintf(stderr, "[audio:miniaudio] sound init failed for '%s': %s (%d)\n",
@@ -744,6 +756,17 @@ public:
             return {};
         }
         voice->sound_initialized = true;
+        result = voice->gain.initialize(m_engine,
+                                        desc.stereo_gains.value_or(core::balance_gains(desc.pan)));
+        if (result == MA_SUCCESS)
+            result = ma_node_attach_output_bus(voice->gain.node(), 0, group, 0);
+        if (result == MA_SUCCESS)
+            result = ma_node_attach_output_bus(&voice->sound, 0, voice->gain.node(), 0);
+        if (result != MA_SUCCESS) {
+            ++m_stats.backend_errors;
+            cleanup_voice_source(*voice);
+            return {};
+        }
         voice->clip = clip_handle;
         voice->path = clip.path;
         voice->bus = desc.bus;
@@ -757,7 +780,7 @@ public:
             return {};
         }
         ma_sound_set_volume(&voice->sound, desc.volume);
-        ma_sound_set_pitch(&voice->sound, desc.pitch > 0.0f ? desc.pitch : 1.0f);
+        ma_sound_set_pitch(&voice->sound, bounded_audio_pitch(desc.pitch).value_or(1.0F));
         ma_sound_set_looping(&voice->sound, desc.loop ? MA_TRUE : MA_FALSE);
         if (!desc.start_paused && !voice->initial_eof)
             voice->qualify();
@@ -829,7 +852,22 @@ public:
     {
         auto it = m_voices.find(voice.id);
         if (it != m_voices.end() && it->second)
-            ma_sound_set_pan(&it->second->sound, std::clamp(pan, -1.0F, 1.0F));
+            it->second->gain.set(core::balance_gains(pan));
+    }
+
+    void set_stereo_gains(AudioVoiceHandle voice, core::StereoGains gains) override
+    {
+        auto it = m_voices.find(voice.id);
+        if (it != m_voices.end() && it->second)
+            it->second->gain.set(gains);
+    }
+
+    void set_pitch(AudioVoiceHandle voice, float pitch) override
+    {
+        const auto bounded = bounded_audio_pitch(pitch);
+        auto it = m_voices.find(voice.id);
+        if (bounded && it != m_voices.end() && it->second)
+            ma_sound_set_pitch(&it->second->sound, *bounded);
     }
 
     void set_bus_volume(AudioBus bus, float volume) override
@@ -909,7 +947,7 @@ public:
             new (std::nothrow) miniaudio_detail::AudioFilterChain());
         if (!filters ||
             filters->initialize(m_engine, nullptr, headless_filter_blocks()) != MA_SUCCESS ||
-            ma_node_get_output_channels(&voice.sound, 0) !=
+            ma_node_get_output_channels(voice.gain.node(), 0) !=
                 ma_node_get_input_channels(filters->node(), 0) ||
             ma_node_get_output_channels(filters->node(), 0) !=
                 ma_node_get_input_channels(group_for(voice.bus), 0)) {
@@ -936,7 +974,7 @@ public:
         if (!voice.filters_attached) {
             if (ma_node_attach_output_bus(voice.filters->node(), 0, group_for(voice.bus), 0) !=
                     MA_SUCCESS ||
-                ma_node_attach_output_bus(&voice.sound, 0, voice.filters->node(), 0) !=
+                ma_node_attach_output_bus(voice.gain.node(), 0, voice.filters->node(), 0) !=
                     MA_SUCCESS) {
                 ++m_stats.backend_errors;
                 return false;
@@ -995,7 +1033,7 @@ public:
         if (m_pause_depth != 0 || it == m_voices.end() || !it->second)
             return std::nullopt;
         const auto& voice = *it->second;
-        if (!voice.meter_initialized || voice.paused || !voice_active(handle))
+        if (!voice.meter.initialized || voice.paused || !voice_active(handle))
             return std::nullopt;
         return voice.meter.rms.load(std::memory_order_relaxed);
     }
@@ -1225,48 +1263,23 @@ private:
         bool release_requested = false;
     };
 
-    // Decorate the PCM source, not the sound or bus node: player gain and DSP
-    // never enter the meter, and the wrapped source retains playback ownership.
-    struct VoiceRmsSource {
+    // Forwards an interleaved stereo source. Derived decorators change only the samples read,
+    // so seeking, loop bounds, streaming and end of stream stay with the wrapped source.
+    struct PcmSourceDecorator {
         ma_data_source_base base{};
         ma_data_source* source = nullptr;
-        std::atomic<float> rms{0};
-        static_assert(std::atomic<float>::is_always_lock_free);
+        bool initialized = false;
 
-        static VoiceRmsSource& self(ma_data_source* source)
-        {
-            return *static_cast<VoiceRmsSource*>(source);
-        }
+        [[nodiscard]] ma_data_source* handle() noexcept { return this; }
 
-        static ma_result read(ma_data_source* source, void* output, ma_uint64 frames,
-                              ma_uint64* frames_read)
+        static PcmSourceDecorator& self(ma_data_source* source)
         {
-            auto& meter = self(source);
-            ma_uint64 count = 0;
-            const auto result =
-                ma_data_source_read_pcm_frames(meter.source, output, frames, &count);
-            if (frames_read)
-                *frames_read = count;
-            double sum = 0;
-            if (output && count != 0) {
-                const auto* samples = static_cast<const float*>(output);
-                for (ma_uint64 i = 0; i < count * kPreparedAudioChannels; ++i) {
-                    const auto sample = samples[i];
-                    if (std::isfinite(sample))
-                        sum += static_cast<double>(sample) * sample;
-                }
-                sum = std::sqrt(sum / static_cast<double>(count * kPreparedAudioChannels));
-            }
-            meter.rms.store(static_cast<float>(std::clamp(sum, 0.0, 1.0)),
-                            std::memory_order_relaxed);
-            return result;
+            return *static_cast<PcmSourceDecorator*>(source);
         }
 
         static ma_result seek(ma_data_source* source, ma_uint64 frame)
         {
-            auto& meter = self(source);
-            meter.rms.store(0, std::memory_order_relaxed);
-            return ma_data_source_seek_to_pcm_frame(meter.source, frame);
+            return ma_data_source_seek_to_pcm_frame(self(source).source, frame);
         }
 
         static ma_result format(ma_data_source* source, ma_format* format, ma_uint32* channels,
@@ -1291,6 +1304,65 @@ private:
             return ma_data_source_set_looping(self(source).source, enabled);
         }
 
+        ma_result initialize_with(const ma_data_source_vtable& vtable, ma_data_source* input)
+        {
+            source = input;
+            auto config = ma_data_source_config_init();
+            config.vtable = &vtable;
+            const auto result = ma_data_source_init(&config, handle());
+            initialized = result == MA_SUCCESS;
+            return result;
+        }
+
+        void uninitialize() noexcept
+        {
+            if (initialized)
+                ma_data_source_uninit(handle());
+            initialized = false;
+        }
+    };
+
+    // Decorate the PCM source, not the sound or bus node: player gain and DSP
+    // never enter the meter, and the wrapped source retains playback ownership.
+    struct VoiceRmsSource : PcmSourceDecorator {
+        std::atomic<float> rms{0};
+        static_assert(std::atomic<float>::is_always_lock_free);
+
+        static VoiceRmsSource& meter(ma_data_source* source)
+        {
+            return static_cast<VoiceRmsSource&>(self(source));
+        }
+
+        static ma_result read(ma_data_source* source, void* output, ma_uint64 frames,
+                              ma_uint64* frames_read)
+        {
+            auto& self = meter(source);
+            ma_uint64 count = 0;
+            const auto result = ma_data_source_read_pcm_frames(self.source, output, frames, &count);
+            if (frames_read)
+                *frames_read = count;
+            double sum = 0;
+            if (output && count != 0) {
+                const auto* samples = static_cast<const float*>(output);
+                for (ma_uint64 i = 0; i < count * kPreparedAudioChannels; ++i) {
+                    const auto sample = samples[i];
+                    if (std::isfinite(sample))
+                        sum += static_cast<double>(sample) * sample;
+                }
+                sum = std::sqrt(sum / static_cast<double>(count * kPreparedAudioChannels));
+            }
+            self.rms.store(static_cast<float>(std::clamp(sum, 0.0, 1.0)),
+                           std::memory_order_relaxed);
+            return result;
+        }
+
+        static ma_result seek(ma_data_source* source, ma_uint64 frame)
+        {
+            auto& self = meter(source);
+            self.rms.store(0, std::memory_order_relaxed);
+            return ma_data_source_seek_to_pcm_frame(self.source, frame);
+        }
+
         ma_result initialize(ma_data_source* input)
         {
             static const ma_data_source_vtable vtable{
@@ -1301,10 +1373,38 @@ private:
                 length,
                 looping,
                 MA_DATA_SOURCE_SELF_MANAGED_RANGE_AND_LOOP_POINT};
-            source = input;
-            auto config = ma_data_source_config_init();
-            config.vtable = &vtable;
-            return ma_data_source_init(&config, this);
+            return initialize_with(vtable, input);
+        }
+    };
+
+    // Wraps the meter, so phase cancellation in the fold never reaches the Speech Signal.
+    struct MonoFoldSource : PcmSourceDecorator {
+        static ma_result read(ma_data_source* source, void* output, ma_uint64 frames,
+                              ma_uint64* frames_read)
+        {
+            ma_uint64 count = 0;
+            const auto result =
+                ma_data_source_read_pcm_frames(self(source).source, output, frames, &count);
+            if (frames_read)
+                *frames_read = count;
+            if (auto* samples = static_cast<float*>(output)) {
+                for (ma_uint64 frame = 0; frame < count; ++frame, samples += 2)
+                    samples[0] = samples[1] = (samples[0] + samples[1]) * 0.5F;
+            }
+            return result;
+        }
+
+        ma_result initialize(ma_data_source* input)
+        {
+            static const ma_data_source_vtable vtable{
+                read,
+                seek,
+                format,
+                cursor,
+                length,
+                looping,
+                MA_DATA_SOURCE_SELF_MANAGED_RANGE_AND_LOOP_POINT};
+            return initialize_with(vtable, input);
         }
     };
 
@@ -1344,7 +1444,9 @@ private:
         ma_resource_manager_data_source data_source{};
         std::unique_ptr<miniaudio_detail::ContinuousAudioSource> continuous;
         VoiceRmsSource meter;
+        MonoFoldSource fold;
         ma_sound sound{};
+        miniaudio_detail::StereoGainStage gain;
         AudioClipHandle clip;
         std::string path;
         AudioBus bus = AudioBus::Sfx;
@@ -1352,7 +1454,6 @@ private:
         std::unique_ptr<miniaudio_detail::AudioFilterChain> filters;
         bool filters_attached = false;
         bool data_source_initialized = false;
-        bool meter_initialized = false;
         bool sound_initialized = false;
         bool paused = false;
         bool initial_eof = false;
@@ -1501,10 +1602,8 @@ private:
         }
         voice.disqualify();
         voice.filters.reset();
-        if (voice.meter_initialized) {
-            ma_data_source_uninit(&voice.meter);
-            voice.meter_initialized = false;
-        }
+        voice.fold.uninitialize();
+        voice.meter.uninitialize();
         voice.continuous.reset();
         if (voice.data_source_initialized) {
             ma_resource_manager_data_source_uninit(&voice.data_source);

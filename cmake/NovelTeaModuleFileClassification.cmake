@@ -14,6 +14,7 @@ set(NOVELTEA_MODULE_CLASSIFICATION_TARGETS
 
 set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/accessibility_settings.hpp
+    engine/include/noveltea/core/acoustic_evaluator.hpp
     engine/include/noveltea/core/audio_filter_parameters.hpp
     engine/include/noveltea/core/audio_loop_range.hpp
     engine/include/noveltea/core/cinematic_playback.hpp
@@ -79,6 +80,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/session_random.hpp
     engine/include/noveltea/core/session_state.hpp
     engine/include/noveltea/core/spatial_math.hpp
+    engine/include/noveltea/core/stereo_gain.hpp
     engine/include/noveltea/core/spatial_region_coverage.hpp
     engine/include/noveltea/core/spatial_stage.hpp
     engine/include/noveltea/core/spatial_stage_persistence.hpp
@@ -104,6 +106,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/render/material.hpp
     engine/include/noveltea/render/material_contract.hpp
     engine/include/noveltea/render/shader.hpp
+    engine/src/core/acoustic_evaluator.cpp
     engine/src/core/cinematic_playback.cpp
     engine/src/core/compiled_project.cpp
     engine/src/core/composition_contract.cpp
@@ -418,6 +421,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/audio/audio_system.cpp
     engine/src/audio/miniaudio/audio_filter_chain.hpp
     engine/src/audio/miniaudio/continuous_audio_source.hpp
+    engine/src/audio/miniaudio/stereo_gain_stage.hpp
     engine/src/audio/miniaudio/voice_ducking_envelope.hpp
     engine/src/audio/miniaudio/miniaudio_backend.cpp
     engine/src/boundary/running_game_loader.cpp

@@ -26,6 +26,25 @@ and `loopRange`, but not `startMs` or the current position.
 
 Ending an owner stops its transient sounds and removes its loops and filters.
 
+## Stereo position
+
+`evaluate_acoustics()` (`engine/include/noveltea/core/acoustic_evaluator.hpp`) turns source and listener
+poses into one pair of left and right gains. Distance, cone, cutoff, Stage audibility and transition weight
+are already included. Playback and the Inspector must share it and must not recompute any part. It has no
+authored caller yet. [ADR 0025](../adr/0025-stage-local-spatial-audio.md) has the reasons and the
+planned use.
+
+Each voice runs in this order: decoded stereo, Voice meter, optional mono fold, pitch, stereo gains,
+instance filters, bus filters and ducking, player volume.
+
+- Pass evaluated gains in `stereo_gains`, which replaces numeric `pan`. Set `mono_fold` when the
+  evaluator reports `Spatial`. Pan-only playback keeps its stereo.
+- The first gains apply from the first frame. Later changes ramp over 5 ms of mixer time, whatever
+  the pitch. Repeating the same gains does not restart the ramp.
+- `set_track_pitch()` bounds pitch to [0.25, 4] and ignores nonpositive or nonfinite values.
+- The mixer is always stereo. Miniaudio converts to the device layout at output, and its own
+  spatialization and panner stay unused.
+
 ## Volume and ducking
 
 - Six buses share five player volumes: UI Sound uses the Sound Effect volume.
@@ -79,7 +98,9 @@ are not repeated on the backend.
 
 ## Tests
 
-- `noveltea_host_tests`: `tests/script/runtime_audio_adapter_tests.cpp`
+- `noveltea_domain_tests`: `tests/core/acoustic_evaluator_tests.cpp`
+- `noveltea_host_tests`: `tests/script/runtime_audio_adapter_tests.cpp`,
+  `tests/host/miniaudio_build_mode_tests.cpp`
 - Preview audio and the backend: `tests/host/audio_preview_adapter_tests.cpp`,
   `apps/sandbox/tests/audio_dsp_smoke.cpp`
 

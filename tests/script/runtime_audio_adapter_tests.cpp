@@ -466,6 +466,75 @@ TEST_CASE("runtime audio adapter executes typed playback and completes exact pen
     CHECK(failed.error().code == "runtime_audio.asset_unavailable");
 }
 
+TEST_CASE("runtime audio pan and live pitch reach the physical mixer", "[spatial-audio]")
+{
+    const auto project = load_project();
+    std::vector<std::uint8_t> wav{'R', 'I', 'F',  'F',  36,  0x77, 1,   0,    'W',  'A', 'V',
+                                  'E', 'f', 'm',  't',  ' ', 16,   0,   0,    0,    1,   0,
+                                  1,   0,   0x80, 0xBB, 0,   0,    0,   0x77, 1,    0,   2,
+                                  0,   16,  0,    'd',  'a', 't',  'a', 0,    0x77, 1,   0};
+    for (int frame = 0; frame < 48'000; ++frame) {
+        wav.push_back(0);
+        wav.push_back(0x40); // Constant 0.5.
+    }
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    source->add("project:/assets/audio/voice.ogg", std::move(wav));
+    assets::AssetManager assets;
+    assets.mount("project", source);
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    auto* mixer = backend.get();
+    AudioSystem audio(std::move(backend));
+    REQUIRE(
+        audio.initialize(assets, {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+    assets.bind_audio_loader(&audio);
+    PublishedAudioAssets published_audio(assets);
+    ProjectAudioAssetResolver resolver;
+    resolver.install(project);
+    RuntimeAudioAdapter adapter(audio, resolver, assets);
+    // The mixer reads sources in 512-frame chunks, so whole chunks give exact positions.
+    constexpr std::size_t frames = 512;
+    constexpr double block_ms = frames / 48.0;
+    std::vector<float> pcm(frames * 2);
+
+    REQUIRE(adapter.apply({.id = core::AudioOperationId::from_number(1),
+                           .action = core::compiled::AudioAction::Play,
+                           .purpose = core::compiled::AudioPurpose::SoundEffect,
+                           .audio_owner = session_audio_owner(),
+                           .asset = core::AssetId::create("audio-voice").value(),
+                           .gain = 1,
+                           .pan = 1}));
+    REQUIRE(mixer->read_headless_pcm(pcm));
+    for (std::size_t frame = 0; frame < frames; ++frame)
+        CHECK(pcm[frame * 2] == 0);
+    CHECK(pcm.back() == Catch::Approx(0.5));
+
+    const auto* lease = assets.leased_audio_on_owner({.path = "project:/assets/audio/voice.ogg",
+                                                      .mode = AudioLoadMode::Auto,
+                                                      .kind = AudioClipKind::Music});
+    REQUIRE(lease);
+    REQUIRE(audio.play_track("spatial", *lease,
+                             {.stereo_gains = core::StereoGains{1, 0}, .mono_fold = true}));
+    const auto advance = [&] {
+        const auto before = audio.track_position_ms("spatial").value();
+        REQUIRE(mixer->read_headless_pcm(pcm));
+        return audio.track_position_ms("spatial").value() - before;
+    };
+    CHECK(advance() == Catch::Approx(block_ms).margin(0.1));
+    CHECK(pcm[pcm.size() - 2] == Catch::Approx(0.5));
+    audio.set_track_pitch("spatial", 2);
+    CHECK(advance() == Catch::Approx(2 * block_ms).margin(0.1));
+    audio.set_track_pitch("spatial", 100);
+    CHECK(advance() == Catch::Approx(4 * block_ms).margin(0.1));
+    // Invalid pitches keep the last valid one.
+    audio.set_track_pitch("spatial", 0);
+    audio.set_track_pitch("spatial", std::numeric_limits<float>::quiet_NaN());
+    CHECK(advance() == Catch::Approx(4 * block_ms).margin(0.1));
+    audio.set_track_stereo_gains("spatial", {0.2F, 0.5F});
+    (void)advance();
+    CHECK(pcm[pcm.size() - 2] == Catch::Approx(0.1));
+    CHECK(pcm.back() == Catch::Approx(0.75));
+}
+
 TEST_CASE("Runtime speech signal selects eligible voices by speaker and clock", "[speech-signal]")
 {
     const auto project = load_project();

@@ -36,6 +36,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -328,6 +329,234 @@ TEST_CASE("Voice RMS observes dry PCM despite gain, filters, pause and retired g
         REQUIRE(backend->read_headless_pcm(pcm));
     CHECK_FALSE(backend->voice_rms(voice));
     CHECK(backend->stats().backend_errors == 0);
+}
+
+// Constant channels expose the applied gain in every output frame.
+std::vector<std::uint8_t> stereo_wav(std::int16_t left, std::int16_t right,
+                                     std::uint32_t frame_count)
+{
+    const std::uint32_t data_size = frame_count * 4;
+    std::vector<std::uint8_t> bytes;
+    append_text(bytes, "RIFF");
+    append_u32(bytes, 36 + data_size);
+    append_text(bytes, "WAVEfmt ");
+    append_u32(bytes, 16);
+    append_u16(bytes, 1);
+    append_u16(bytes, 2);
+    append_u32(bytes, 48'000);
+    append_u32(bytes, 48'000 * 4);
+    append_u16(bytes, 4);
+    append_u16(bytes, 16);
+    append_text(bytes, "data");
+    append_u32(bytes, data_size);
+    for (std::uint32_t frame = 0; frame < frame_count; ++frame) {
+        append_u16(bytes, static_cast<std::uint16_t>(left));
+        append_u16(bytes, static_cast<std::uint16_t>(right));
+    }
+    return bytes;
+}
+
+struct StereoMixer {
+    assets::AssetManager assets;
+    std::unique_ptr<AudioBackend> backend = make_miniaudio_backend({.enable_device = false});
+
+    StereoMixer()
+    {
+        auto source = std::make_shared<assets::MemoryAssetSource>();
+        source->add("project:/dc.wav", stereo_wav(16384, 16384, 48'000));
+        source->add("project:/wide.wav", stereo_wav(16384, 8192, 48'000));
+        source->add("project:/cancel.wav", stereo_wav(8192, -8192, 48'000));
+        source->add("project:/short.wav", stereo_wav(16384, 8192, 1000));
+        source->add("project:/distinct.wav", pcm_wav(48'000, 48'000 * 6, Signal::Distinct));
+        assets.mount("project", std::move(source));
+        REQUIRE(backend->initialize(
+            assets, {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+    }
+
+    AudioClipHandle clip(const char* path, AudioLoadMode mode = AudioLoadMode::Decode)
+    {
+        auto audio = prepare_audio(*backend, assets,
+                                   {.path = path, .mode = mode, .kind = AudioClipKind::Sfx});
+        REQUIRE(audio);
+        return audio.value().asset.clip;
+    }
+
+    std::vector<float> read(std::size_t frames, std::size_t block = 512)
+    {
+        std::vector<float> pcm(frames * 2);
+        for (std::size_t at = 0; at < frames; at += block)
+            REQUIRE(backend->read_headless_pcm(
+                std::span(pcm).subspan(at * 2, std::min(block, frames - at) * 2)));
+        return pcm;
+    }
+};
+
+TEST_CASE("miniaudio stereo gains start exact and ramp over 240 mixer frames", "[spatial-audio]")
+{
+    const auto pitch = GENERATE(0.5F, 1.0F, 1.37F, 4.0F);
+    const auto block = GENERATE(std::size_t{7}, std::size_t{120}, std::size_t{1024});
+    CAPTURE(pitch, block);
+    StereoMixer mixer;
+    auto& backend = *mixer.backend;
+    const auto voice =
+        backend.play(mixer.clip("project:/dc.wav"), {.pitch = pitch, .pan = -1, .loop = true});
+    REQUIRE(voice);
+    double worst = 0;
+    const auto expect = [&](const std::vector<float>& pcm, std::size_t frame, double left,
+                            double right) {
+        worst = std::max({worst, std::abs(pcm[frame * 2] - 0.5 * left),
+                          std::abs(pcm[frame * 2 + 1] - 0.5 * right)});
+    };
+    // Numeric pan applies at frame zero, with no bleed into the far channel.
+    const auto start = mixer.read(840, block);
+    for (std::size_t frame = 0; frame < 840; ++frame)
+        CHECK(start[frame * 2 + 1] == 0);
+    // Miniaudio's resampler emits one zero frame, so frame 1 is the first audible sample.
+    if (pitch == 1.0F)
+        CHECK(start[2] == Catch::Approx(0.5));
+    expect(start, 839, 1, 0);
+
+    backend.set_stereo_gains(voice, {0.2F, 1});
+    auto pcm = mixer.read(120, block);
+    for (std::size_t frame = 0; frame < 120; ++frame) {
+        const double t = (frame + 1) / 240.0;
+        expect(pcm, frame, 1 - 0.8 * t, t);
+    }
+    // Publishing the same target again, or changing pitch, leaves the ramp alone.
+    backend.set_stereo_gains(voice, {0.2F, 1});
+    backend.set_pitch(voice, pitch == 1.0F ? 1.0F : pitch / 2);
+    pcm = mixer.read(60, block);
+    for (std::size_t frame = 0; frame < 60; ++frame) {
+        const double t = (frame + 121) / 240.0;
+        expect(pcm, frame, 1 - 0.8 * t, t);
+    }
+    // A new target starts from the instantaneous gains (0.4, 0.75) and takes a full ramp.
+    backend.set_stereo_gains(voice, {1, 0});
+    pcm = mixer.read(300, block);
+    for (std::size_t frame = 0; frame < 300; ++frame) {
+        const double t = std::min(1.0, (frame + 1) / 240.0);
+        expect(pcm, frame, std::lerp(0.4, 1.0, t), std::lerp(0.75, 0.0, t));
+    }
+    CHECK(worst < 1e-4);
+    CHECK(backend.stats().backend_errors == 0);
+}
+
+TEST_CASE("miniaudio gain ramp survives filter attach and clear, before bus volume",
+          "[spatial-audio]")
+{
+    StereoMixer mixer;
+    auto& backend = *mixer.backend;
+    const auto voice =
+        backend.play(mixer.clip("project:/dc.wav"), {.bus = AudioBus::Ambience, .loop = true});
+    REQUIRE(voice);
+    (void)mixer.read(480);
+    backend.set_stereo_gains(voice, {0, 1});
+    auto pcm = mixer.read(120);
+    // A 20 kHz low-pass leaves the constant signal alone once it settles.
+    const AudioFilterUpdate low_pass{.kind = AudioFilterKind::LowPass,
+                                     .parameters = AudioPassFilter{.cutoff_hz = 20'000.0F}};
+    REQUIRE(backend.set_voice_filter(voice, low_pass));
+    auto rest = mixer.read(4800);
+    pcm.insert(pcm.end(), rest.begin(), rest.end());
+    for (std::size_t frame = 0; frame < 240; frame += 20)
+        CHECK(pcm[frame * 2] == Catch::Approx(0.5 * (1 - (frame + 1) / 240.0)).margin(0.02));
+    CHECK(std::abs(pcm[pcm.size() - 2]) < 1e-4F);
+    CHECK(pcm.back() == Catch::Approx(0.5).margin(1e-3));
+    REQUIRE(backend.set_voice_filter(voice, {.kind = AudioFilterKind::LowPass}));
+    pcm = mixer.read(4800);
+    CHECK(std::abs(pcm[pcm.size() - 2]) < 1e-4F);
+    CHECK(pcm.back() == Catch::Approx(0.5).margin(1e-3));
+    backend.set_stereo_gains(voice, {1, 0.5F});
+    backend.set_bus_volume(AudioBus::Ambience, 0.5F);
+    pcm = mixer.read(4800);
+    CHECK(pcm[pcm.size() - 2] == Catch::Approx(0.25).margin(1e-3));
+    CHECK(pcm.back() == Catch::Approx(0.125).margin(1e-3));
+}
+
+TEST_CASE("miniaudio folds only spatial playback and meters the original Voice", "[spatial-audio]")
+{
+    StereoMixer mixer;
+    auto& backend = *mixer.backend;
+    // Pan-only playback keeps its own stereo image.
+    const auto wide = mixer.clip("project:/wide.wav");
+    auto voice = backend.play(wide, {.stereo_gains = core::StereoGains{1, 0.5F}, .loop = true});
+    REQUIRE(voice);
+    auto pcm = mixer.read(64);
+    CHECK(pcm[2] == Catch::Approx(0.5));
+    CHECK(pcm[3] == Catch::Approx(0.125));
+    backend.stop(voice);
+    backend.collect_finished_voices();
+
+    // The fold and the near-silent far channel both apply from the first audible frame.
+    voice = backend.play(
+        wide, {.stereo_gains = core::StereoGains{0.2F, 1}, .mono_fold = true, .loop = true});
+    REQUIRE(voice);
+    pcm = mixer.read(64);
+    CHECK(pcm[2] == Catch::Approx(0.075));
+    CHECK(pcm[3] == Catch::Approx(0.375));
+    backend.stop(voice);
+    backend.collect_finished_voices();
+
+    // A phase-cancelled, inaudible Voice still drives lip sync and ducking.
+    REQUIRE(backend.play(mixer.clip("project:/dc.wav"), {.bus = AudioBus::Music, .loop = true}));
+    const auto speech = backend.play(mixer.clip("project:/cancel.wav"),
+                                     {.bus = AudioBus::Voice, .mono_fold = true, .loop = true});
+    REQUIRE(speech);
+    pcm = mixer.read(4800);
+    CHECK(pcm.back() == Catch::Approx(0.5));
+    backend.set_stereo_gains(speech, {0, 0});
+    backend.set_voice_ducking(
+        {.enabled = true, .music_gain = 0.2F, .attack_ms = 10, .release_ms = 10, .hold_ms = 0});
+    pcm = mixer.read(9600);
+    CHECK(pcm.back() == Catch::Approx(0.1).margin(1e-3));
+    REQUIRE(backend.voice_rms(speech));
+    CHECK(*backend.voice_rms(speech) == Catch::Approx(0.25));
+
+    // End of stream passes through the decorators.
+    backend.stop(speech);
+    const auto finished = backend.stats().voices_finished;
+    REQUIRE(backend.play(mixer.clip("project:/short.wav"), {.mono_fold = true}));
+    (void)mixer.read(2048);
+    backend.collect_finished_voices();
+    CHECK(backend.stats().voices_finished >= finished + 1);
+    CHECK(backend.stats().voices_active <= 1);
+}
+
+TEST_CASE("miniaudio folded stream loops, seeks and repitches like decoded PCM", "[spatial-audio]")
+{
+    const auto capture = [](AudioLoadMode mode, bool fold) {
+        StereoMixer mixer;
+        auto& backend = *mixer.backend;
+        const auto voice = backend.play(mixer.clip("project:/distinct.wav", mode),
+                                        {.mono_fold = fold,
+                                         .loop = true,
+                                         .loop_range = core::compiled::AudioLoopRange{500, 1700},
+                                         .start_ms = 900,
+                                         .seekable = true});
+        REQUIRE(voice);
+        auto pcm = mixer.read(48'000 * 3);
+        backend.set_pitch(voice, 2);
+        auto more = mixer.read(48'000);
+        pcm.insert(pcm.end(), more.begin(), more.end());
+        REQUIRE(backend.request_voice_seek(voice, 1200, 7));
+        more = mixer.read(48'000);
+        pcm.insert(pcm.end(), more.begin(), more.end());
+        const auto outcomes = backend.take_seek_outcomes();
+        REQUIRE(outcomes.size() == 1);
+        CHECK(outcomes.front().status == AudioSeekStatus::Applied);
+        CHECK(backend.stats().stream_underruns == 0);
+        return pcm;
+    };
+    const auto reference = capture(AudioLoadMode::Decode, false);
+    CHECK(rms(reference) > 0.1F);
+    for (const auto mode : {AudioLoadMode::Decode, AudioLoadMode::Stream}) {
+        // The source is dual mono, so folding must not change a sample.
+        const auto folded = capture(mode, true);
+        double worst = 0;
+        for (std::size_t i = 0; i < folded.size(); ++i)
+            worst = std::max(worst, std::abs(double{folded[i]} - reference[i]));
+        CHECK(worst < 1e-4);
+    }
 }
 
 TEST_CASE("miniaudio Voice ducking follows the audio clock independently of bus volume")

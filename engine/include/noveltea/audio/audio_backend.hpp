@@ -67,6 +67,18 @@ public:
         (void)voice;
         (void)pan;
     }
+    // Retargets the same short ramp as set_pan. Both channels change together.
+    virtual void set_stereo_gains(AudioVoiceHandle voice, core::StereoGains gains)
+    {
+        (void)voice;
+        (void)gains;
+    }
+    // Source pitch on a live voice. Invalid pitches are ignored; others are bounded.
+    virtual void set_pitch(AudioVoiceHandle voice, float pitch)
+    {
+        (void)voice;
+        (void)pitch;
+    }
     virtual void set_bus_volume(AudioBus bus, float volume) = 0;
     virtual void set_voice_ducking(const AudioVoiceDuckingSettings& settings) { (void)settings; }
     virtual void reset_voice_ducking() {}
