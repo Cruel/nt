@@ -400,6 +400,30 @@ authored_environment(const core::editor::TypedFocusedRoomPreviewEnvironment& env
 
 } // namespace
 
+namespace {
+void expand_to_workspace(PresentationMetrics& next, const PresentationSettings& settings)
+{
+    // Preserve a uniform reference-space scale at the original contain fit,
+    // but extend its coordinate domain across the entire workspace.
+    const auto& fitted = next.viewport.host_logical_rect;
+    const auto logical = next.host.logical_size;
+    const auto reference = next.reference.size;
+    const double scale =
+        std::max(std::min(static_cast<double>(fitted.width) / reference.width,
+                          static_cast<double>(fitted.height) / reference.height),
+                 static_cast<double>(std::max(logical.width, logical.height)) / 10000.0);
+    next.reference.size = {std::max(1, static_cast<int>(std::lround(logical.width / scale))),
+                           std::max(1, static_cast<int>(std::lround(logical.height / scale)))};
+    next.viewport.reference_size = next.reference.size;
+    next.viewport.host_logical_rect = {0, 0, logical.width, logical.height};
+    const auto framebuffer = next.host.framebuffer_size;
+    next.viewport.host_framebuffer_rect = {0, 0, framebuffer.width, framebuffer.height};
+    next.ui_raster.size = framebuffer;
+    next.world_raster.size =
+        resolve_world_raster_size(framebuffer, next.reference.size, settings.world_raster_policy);
+}
+} // namespace
+
 Engine::Impl::Impl()
     : m_world_presentation_resources(m_assets), m_focused_stage_resources(m_assets),
       m_stage_presentation(
@@ -555,9 +579,10 @@ Engine::Impl::Impl()
                   return apply_authored_preview_environment(authored_environment(environment));
               },
           .prepare_focused_environment =
-              [this](const core::editor::TypedFocusedRoomPreviewEnvironment& environment) {
+              [this](const core::editor::TypedFocusedRoomPreviewEnvironment& environment,
+                     bool workspace_viewport) {
                   return prepare_authored_preview_environment_commit(
-                      authored_environment(environment));
+                      authored_environment(environment), workspace_viewport);
               },
           .bind_candidate_environment =
               [this](const core::editor::TypedFocusedRoomPreviewEnvironment* environment) {
@@ -574,6 +599,13 @@ Engine::Impl::Impl()
                   m_candidate_presentation = std::move(*metrics.value_if());
                   m_renderer.bind_candidate_presentation(&*m_candidate_presentation);
               },
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+          .focused_workspace_viewport =
+              [this](const core::editor::FocusedEditorDocumentRequest& request,
+                     const core::editor::TypedFocusedRoomPreviewEnvironment& environment) {
+                  return focused_replacement_workspace_viewport(request, environment);
+              },
+#endif
           .world_presentation_changed =
               [this]() {
                   m_runtime_ui.cancel_layout_surface_pointer();
@@ -1144,11 +1176,13 @@ PresentationSettings Engine::Impl::authored_preview_settings(
 
 core::Result<std::function<void()>, core::Diagnostics>
 Engine::Impl::prepare_authored_preview_environment_commit(
-    const core::editor::TypedEditorAuthoredPreviewEnvironment& environment)
+    const core::editor::TypedEditorAuthoredPreviewEnvironment& environment, bool workspace_viewport)
 {
     const auto candidate_settings = authored_preview_settings(environment);
     auto candidate_presentation =
         make_presentation_metrics(m_platform.surface(), candidate_settings);
+    if (candidate_presentation && workspace_viewport)
+        expand_to_workspace(*candidate_presentation.value_if(), candidate_settings);
     if (!candidate_presentation) {
         return core::Result<std::function<void()>, core::Diagnostics>::failure(
             {{.code = "preview.authored_environment.presentation_invalid",
@@ -3349,32 +3383,38 @@ void Engine::Impl::draw_focused_output_inspection(StageDrawPlan& plan,
     editor_inspection::isolate_inspected_output(plan, *frame, *output, m_output_inspection_surface);
 }
 
+std::optional<Size> Engine::Impl::focused_replacement_workspace_viewport(
+    const core::editor::FocusedEditorDocumentRequest& request,
+    const core::editor::TypedFocusedRoomPreviewEnvironment& environment) const
+{
+    // The overlay generation is not compared: a second replacement can commit before the bridge
+    // rebinds the overlay to the first.
+    const auto& owner = m_preview_host.focused_content_owner();
+    const auto& overlay = m_focused_stage_overlay;
+    if (!m_preview_widget || !overlay || request.static_only || request.room_adapter ||
+        request.kind != core::editor::FocusedEditorDocumentKind::Stage ||
+        owner.kind != host::FocusedContentKind::Stage || owner.room_adapter ||
+        owner.composition_adapter != request.composition_adapter ||
+        overlay->project_instance_id != request.project_instance_id ||
+        overlay->record_id != request.record_id)
+        return std::nullopt;
+    const auto settings = authored_preview_settings(authored_environment(environment));
+    auto metrics = make_presentation_metrics(m_platform.surface(), settings);
+    if (!metrics)
+        return std::nullopt;
+    expand_to_workspace(*metrics.value_if(), settings);
+    const auto& size = metrics.value_if()->reference.size;
+    return Size{static_cast<float>(size.width), static_cast<float>(size.height)};
+}
+
 bool Engine::Impl::sync_focused_workspace_presentation(bool edit)
 {
     auto metrics = make_presentation_metrics(m_platform.surface(), m_presentation_settings);
     if (!metrics)
         return false;
     auto& next = *metrics.value_if();
-    if (edit) {
-        // Preserve a uniform reference-space scale at the original contain fit,
-        // but extend its coordinate domain across the entire workspace.
-        const auto& fitted = next.viewport.host_logical_rect;
-        const auto logical = next.host.logical_size;
-        const auto reference = next.reference.size;
-        const double scale =
-            std::max(std::min(static_cast<double>(fitted.width) / reference.width,
-                              static_cast<double>(fitted.height) / reference.height),
-                     static_cast<double>(std::max(logical.width, logical.height)) / 10000.0);
-        next.reference.size = {std::max(1, static_cast<int>(std::lround(logical.width / scale))),
-                               std::max(1, static_cast<int>(std::lround(logical.height / scale)))};
-        next.viewport.reference_size = next.reference.size;
-        next.viewport.host_logical_rect = {0, 0, logical.width, logical.height};
-        const auto framebuffer = next.host.framebuffer_size;
-        next.viewport.host_framebuffer_rect = {0, 0, framebuffer.width, framebuffer.height};
-        next.ui_raster.size = framebuffer;
-        next.world_raster.size = resolve_world_raster_size(
-            framebuffer, next.reference.size, m_presentation_settings.world_raster_policy);
-    }
+    if (edit)
+        expand_to_workspace(next, m_presentation_settings);
     const auto previous = m_presentation;
     const bool metrics_changed = previous != next;
     if (metrics_changed) {

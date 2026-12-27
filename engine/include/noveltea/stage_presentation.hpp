@@ -413,7 +413,7 @@ public:
         std::optional<std::uint64_t> sample_time_ms = std::nullopt,
         std::optional<core::FocusedModelPreviewFadePolicy> model_preview_fades = std::nullopt,
         std::optional<FocusedCharacterAudition> character_audition = std::nullopt,
-        bool live_spring_preview = false);
+        bool live_spring_preview = false, bool workspace_viewport = false);
     void adopt_replacement(StagePresentationBackend& prepared);
     // Publish a compatible focused Stage revision using the committed leases and
     // playback clocks. Failed preparation/admission leaves the live frame intact.

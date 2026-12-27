@@ -1779,7 +1779,7 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         .layouts = layouts,
         .scripts = scripts,
         .prepare_environment =
-            [](const auto&) {
+            [](const auto&, bool) {
                 return core::Result<std::function<void()>, core::Diagnostics>::success([] {});
             },
         .prepare_layout_environment =
@@ -2752,7 +2752,20 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         auto submit = [&](std::uint64_t sequence) {
             REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
                                                  "explicit-room", explicit_room, sequence)));
+            const auto generation = world_backend.generation();
+            const auto completed = completions.size();
+            const auto visible_before = backend.visible_documents;
             presenter.update();
+            if (!explicit_room["spatial"]["layouts"].empty()) {
+                // The predecessor stays visible for the GPU frame that admitted the panel, and the
+                // new document is shown only when its Stage is published.
+                CHECK(world_backend.generation() == generation);
+                CHECK(completions.size() == completed);
+                CHECK(backend.visible_documents == visible_before);
+                presenter.update();
+                CHECK(world_backend.generation() > generation);
+                CHECK(backend.visible_documents != visible_before);
+            }
             INFO(last_diagnostic);
             REQUIRE(completions.back().second == "applied");
         };
@@ -2790,7 +2803,21 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         std::swap(explicit_room["spatial"]["mounts"][0], explicit_room["spatial"]["mounts"][2]);
         std::swap(explicit_room["spatial"]["roomStageMounts"]["foyer"][0],
                   explicit_room["spatial"]["roomStageMounts"]["foyer"][2]);
-        submit(7);
+        {
+            // A newer request replaces an admitted candidate that is not published yet.
+            const auto documents = backend.documents.size();
+            const auto generation = world_backend.generation();
+            REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
+                                                 "explicit-room", explicit_room, 7)));
+            presenter.update();
+            CHECK(backend.documents.size() > documents);
+            REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
+                                                 "explicit-room", explicit_room, 8)));
+            CHECK(completions.back().second == "superseded");
+            CHECK(backend.documents.size() == documents);
+            CHECK(world_backend.generation() == generation);
+        }
+        submit(9);
         const auto& reordered = world_backend.frame()->snapshot->stages;
         REQUIRE(reordered.size() == 3);
         CHECK(reordered[0].nodes.front().occurrence == front);
@@ -2803,12 +2830,12 @@ TEST_CASE("FocusedPreviewPresenter preserves prior owners and commits Room candi
         explicit_room["spatial"]["roomStageMounts"]["foyer"] = jsoncons::json::array();
         explicit_room["spatial"]["layouts"] = jsoncons::json::array();
         REQUIRE(presenter.apply(make_request(core::editor::FocusedEditorDocumentKind::Stage,
-                                             "empty-rejected", explicit_room, 8)));
+                                             "empty-rejected", explicit_room, 10)));
         presenter.update();
         REQUIRE(completions.back().second == "failed");
         REQUIRE(world_backend.frame()->snapshot->stages.size() == 3);
         stage_admission_succeeds = true;
-        submit(9);
+        submit(11);
         CHECK(world_backend.frame()->snapshot->stages.empty());
         CHECK(world_backend.frame()->outputs.empty());
         CHECK_FALSE(layouts.focused_surface_document(panel));
@@ -3783,6 +3810,8 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
     std::vector<std::pair<std::string, std::string>> completions;
     std::string last_diagnostic;
     bool live_stage_admission_succeeds = true;
+    std::optional<Size> workspace_viewport;
+    bool environment_workspace = false;
     FocusedPreviewPresenter presenter({
         .assets = assets,
         .world_resources = world,
@@ -3794,9 +3823,11 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
         .layouts = layouts,
         .scripts = scripts,
         .prepare_environment =
-            [](const auto&) {
+            [&](const auto&, bool workspace) {
+                environment_workspace = workspace;
                 return core::Result<std::function<void()>, core::Diagnostics>::success([] {});
             },
+        .workspace_viewport = [&](const auto&, const auto&) { return workspace_viewport; },
         .prepare_layout_environment =
             [](const auto&) {
                 return core::Result<std::function<void()>, core::Diagnostics>::success([] {});
@@ -4113,6 +4144,22 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
     INFO(last_diagnostic);
     REQUIRE(completions.back() == std::pair<std::string, std::string>{"space-change", "applied"});
     CHECK(world_backend.generation() > before_space_gen);
+    CHECK_FALSE(environment_workspace);
+    CHECK_FALSE(world_backend.frame()->workspace_viewport);
+
+    // A replacement for the Stage being edited is published with workspace framing already in
+    // place.
+    workspace_viewport = Size{150, 100};
+    document["stages"][0]["space"] = "world-3d";
+    REQUIRE(presenter.apply(
+        make_stage_request("workspace-replacement", 12, "rev-12", expanded_resources, 2)));
+    drain_async();
+    INFO(last_diagnostic);
+    REQUIRE(completions.back() ==
+            std::pair<std::string, std::string>{"workspace-replacement", "applied"});
+    CHECK(environment_workspace);
+    CHECK(world_backend.frame()->workspace_viewport);
+    CHECK(world_backend.frame()->viewport == *workspace_viewport);
 }
 
 #if defined(NOVELTEA_ENABLE_EDITOR_VIEWPORT) && NOVELTEA_ENABLE_EDITOR_VIEWPORT
@@ -4170,7 +4217,7 @@ TEST_CASE("FocusedPreviewPresenter applies, clears, fences, and supersedes Stage
         .layouts = layouts,
         .scripts = scripts,
         .prepare_environment =
-            [](const auto&) {
+            [](const auto&, bool) {
                 return core::Result<std::function<void()>, core::Diagnostics>::success([] {});
             },
         .prepare_layout_environment =

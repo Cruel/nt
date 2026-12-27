@@ -2663,7 +2663,8 @@ StagePresentationBackend::prepare_replacement(
     SpriteResourceResolver& resources, const core::RuntimePresentationSnapshot& snapshot,
     Size viewport, const Admission& admit, std::optional<std::uint64_t> sample_time_ms,
     std::optional<core::FocusedModelPreviewFadePolicy> model_preview_fades,
-    std::optional<FocusedCharacterAudition> character_audition, bool live_spring_preview)
+    std::optional<FocusedCharacterAudition> character_audition, bool live_spring_preview,
+    bool workspace_viewport)
 {
     using Result = core::Result<std::unique_ptr<StagePresentationBackend>, core::Diagnostics>;
     auto candidate = std::make_unique<StagePresentationBackend>(
@@ -2677,9 +2678,9 @@ StagePresentationBackend::prepare_replacement(
         candidate->m_model_preview_fades.has_value() || candidate->m_character_audition.has_value();
     candidate->m_clock = sample_time_ms ? std::optional{core::RuntimeClockUpdate{}}
                                         : (m_fixed_sample ? std::nullopt : m_clock);
-    auto prepared =
-        candidate->prepare(snapshot.stages, viewport, snapshot.revision,
-                           sample_time_ms || m_fixed_sample ? nullptr : frame(), true, &snapshot);
+    auto prepared = candidate->prepare(snapshot.stages, viewport, snapshot.revision,
+                                       sample_time_ms || m_fixed_sample ? nullptr : frame(), true,
+                                       &snapshot, workspace_viewport);
     if (!prepared)
         return Result::failure(std::move(prepared).error());
     const auto inserted =

@@ -1747,6 +1747,8 @@ void FocusedPreviewPresenter::supersede_candidate(
         *handoff = std::move(m_candidate->asset_group);
     else
         m_candidate->asset_group->cancel_on_owner();
+    if (m_candidate->transaction)
+        m_dependencies.layouts.rollback_focused_preview();
     release_state(m_candidate->state);
     m_dependencies.complete(m_candidate->request, "superseded", {});
     m_candidate.reset();
@@ -4574,7 +4576,9 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                             .source_generation = source_generation,
                             .asset_group = std::move(group),
                             .prepared_world_resources = nullptr,
-                            .prepared_stage = nullptr};
+                            .prepared_stage = nullptr,
+                            .transaction = std::nullopt,
+                            .workspace_viewport = false};
     return true;
 }
 
@@ -4933,13 +4937,21 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     // the Stage's surface extents.
     if (m_dependencies.bind_candidate_environment)
         m_dependencies.bind_candidate_environment(&*candidate.state.environment);
+    // Preparing with authored framing and restoring the workspace after publication would show the
+    // authored framing for a frame, because a queued LayoutSurface defers that restore.
+    const auto workspace_viewport =
+        m_dependencies.workspace_viewport
+            ? m_dependencies.workspace_viewport(candidate.request, *candidate.state.environment)
+            : std::nullopt;
     auto world_result = m_dependencies.stage.prepare_replacement(
         *candidate.prepared_world_resources, *candidate.state.snapshot,
-        {static_cast<float>(candidate.state.environment->reference_resolution.width),
-         static_cast<float>(candidate.state.environment->reference_resolution.height)},
+        workspace_viewport.value_or(
+            Size{static_cast<float>(candidate.state.environment->reference_resolution.width),
+                 static_cast<float>(candidate.state.environment->reference_resolution.height)}),
         {}, candidate.state.sample_time_ms, candidate.state.model_preview_fades,
         candidate.state.character_audition,
-        candidate.state.spring_bone_preview == core::editor::FocusedSpringBonePreview::Live);
+        candidate.state.spring_bone_preview == core::editor::FocusedSpringBonePreview::Live,
+        workspace_viewport.has_value());
     if (m_dependencies.bind_candidate_environment)
         m_dependencies.bind_candidate_environment(nullptr);
     if (world_result && m_dependencies.admit_stage) {
@@ -4955,7 +4967,26 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         return;
     }
     candidate.prepared_stage = std::move(world_result).value();
-    auto prepared_environment = m_dependencies.prepare_environment(*candidate.state.environment);
+    candidate.transaction = std::move(transaction);
+    candidate.workspace_viewport = workspace_viewport.has_value();
+    // Admission has drawn each LayoutSurface before its document's show handler ran, and that image
+    // is reused for the rest of this GPU frame. Publish on the next update so that the first
+    // visible image is drawn after the handler.
+    if (!candidate.request.static_only &&
+        !candidate.prepared_stage->frame()->layout_surfaces.empty()) {
+        m_candidate = std::move(candidate);
+        return;
+    }
+    publish_candidate(std::make_unique<Candidate>(std::move(candidate)), &*layout_capabilities);
+}
+
+void FocusedPreviewPresenter::publish_candidate(
+    std::unique_ptr<Candidate> candidate_holder,
+    const runtime::RuntimeCapabilitySet* static_capabilities)
+{
+    auto& candidate = *candidate_holder;
+    auto prepared_environment = m_dependencies.prepare_environment(*candidate.state.environment,
+                                                                   candidate.workspace_viewport);
     if (!prepared_environment) {
         m_dependencies.layouts.rollback_focused_preview();
         m_dependencies.complete(candidate.request, "failed",
@@ -4975,7 +5006,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     auto ui_commit = std::move(*prepared_ui.value_if());
     // Keep the complete previous resource set alongside the retained Stage
     // frame. A later successful publication replaces that predecessor.
-    auto committed = transaction.commit_on_owner(true);
+    auto committed = candidate.transaction->commit_on_owner(true);
     if (!committed) {
         m_dependencies.layouts.rollback_focused_preview();
         auto diagnostics = core::Diagnostics{std::move(committed).error()};
@@ -5000,7 +5031,7 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
         // instruction budget as dedicated Lua and RML load events.
         auto activation =
             m_dependencies.scripts.activate_environment(candidate.state.script_environment);
-        m_dependencies.scripts.replace_runtime_capabilities(*layout_capabilities);
+        m_dependencies.scripts.replace_runtime_capabilities(*static_capabilities);
         m_dependencies.layouts.commit_focused_preview();
         m_dependencies.scripts.clear_runtime_capabilities();
         m_dependencies.scripts.seal_static_initialization();
@@ -5058,6 +5089,12 @@ void FocusedPreviewPresenter::update()
     }
     if (!m_candidate)
         return;
+    if (m_candidate->transaction) {
+        auto candidate = std::make_unique<Candidate>(std::move(*m_candidate));
+        m_candidate.reset();
+        publish_candidate(std::move(candidate), nullptr);
+        return;
+    }
     m_candidate->asset_group->poll_on_owner();
     switch (m_candidate->asset_group->state_on_owner()) {
     case assets::MandatoryAssetGroupState::Pending:

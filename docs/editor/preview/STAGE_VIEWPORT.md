@@ -58,6 +58,16 @@ document.
   way to change gameplay.
 - `set-focused-preview-sample-time`: moves the playhead.
 
+### Full replacements
+
+Any other edit sends the whole document. A Stage with mounted Layouts is always rebuilt rather than updated in
+place. While a Stage is being edited, its replacement is prepared with the full-workspace framing. Do not
+publish the authored framing and restore the workspace afterwards: the restore can wait a frame, and the
+picture flashes with letterbox bars.
+
+A replacement with Layout surfaces is published one frame after it is admitted. Admission draws each Layout
+before its `onshow` handler runs, so publishing in the same frame shows a Layout that is not set up yet.
+
 ## What can be edited
 
 - Nodes authored directly in the open record. Nodes inside a mounted Composition can be inspected but not

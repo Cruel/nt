@@ -100,10 +100,12 @@ public:
             const core::editor::TypedFocusedRoomPreviewEnvironment&)>
             apply_focused_environment;
         std::function<core::Result<std::function<void()>, core::Diagnostics>(
-            const core::editor::TypedFocusedRoomPreviewEnvironment&)>
+            const core::editor::TypedFocusedRoomPreviewEnvironment&, bool workspace_viewport)>
             prepare_focused_environment;
         std::function<void(const core::editor::TypedFocusedRoomPreviewEnvironment*)>
             bind_candidate_environment;
+        decltype(FocusedPreviewPresenter::Dependencies::workspace_viewport)
+            focused_workspace_viewport = {};
         std::function<void()> world_presentation_changed;
         bool& preview_running;
         StagePresentationBackend::Admission admit_live_stage;

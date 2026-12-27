@@ -329,6 +329,7 @@ PreviewHost::PreviewHost(Dependencies dependencies) noexcept
           .layouts = m_dependencies.layout_realizer,
           .scripts = m_dependencies.scripts,
           .prepare_environment = m_dependencies.prepare_focused_environment,
+          .workspace_viewport = m_dependencies.focused_workspace_viewport,
           .prepare_layout_environment = m_dependencies.prepare_authored_environment,
           .prepare_clear_environment = m_dependencies.prepare_clear_authored_environment,
           .prepare_ui_values =

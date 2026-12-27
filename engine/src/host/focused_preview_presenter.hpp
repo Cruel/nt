@@ -61,8 +61,13 @@ public:
         LayoutRealizer& layouts;
         script::ScriptRuntime& scripts;
         std::function<core::Result<std::function<void()>, core::Diagnostics>(
-            const core::editor::TypedFocusedRoomPreviewEnvironment&)>
+            const core::editor::TypedFocusedRoomPreviewEnvironment&, bool workspace_viewport)>
             prepare_environment;
+        // The full-workspace viewport a replacement must keep while its Stage is being edited.
+        // Empty when the candidate uses its authored framing.
+        std::function<std::optional<Size>(const core::editor::FocusedEditorDocumentRequest&,
+                                          const core::editor::TypedFocusedRoomPreviewEnvironment&)>
+            workspace_viewport = {};
         std::function<core::Result<std::function<void()>, core::Diagnostics>(
             const core::editor::TypedEditorAuthoredPreviewEnvironment&)>
             prepare_layout_environment;
@@ -241,6 +246,9 @@ private:
         std::unique_ptr<assets::MandatoryAssetRequestGroup> asset_group;
         std::unique_ptr<AssetWorldPresentationResourceResolver> prepared_world_resources;
         std::unique_ptr<StagePresentationBackend> prepared_stage;
+        // Set once the Stage and its Layouts are staged and admitted.
+        std::optional<assets::MandatoryPublicationTransaction> transaction;
+        bool workspace_viewport = false;
     };
 
     struct NonRoomCandidate {
@@ -299,6 +307,8 @@ private:
     supersede_candidate(std::unique_ptr<assets::MandatoryAssetRequestGroup>* handoff = nullptr);
     void fail_candidate(core::Diagnostics diagnostics);
     void commit_candidate(assets::StructuredAssetLeaseSet leases);
+    void publish_candidate(std::unique_ptr<Candidate> candidate,
+                           const runtime::RuntimeCapabilitySet* static_capabilities);
     void fail_non_room_candidate(core::Diagnostics diagnostics);
     void commit_non_room_candidate(assets::StructuredAssetLeaseSet leases);
     [[nodiscard]] bool dispatch_layout_event(core::MountedLayoutOwner owner,

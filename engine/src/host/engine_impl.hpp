@@ -117,6 +117,9 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     void resize_stage_presentation();
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     [[nodiscard]] bool sync_focused_workspace_presentation(bool edit);
+    [[nodiscard]] std::optional<Size> focused_replacement_workspace_viewport(
+        const core::editor::FocusedEditorDocumentRequest& request,
+        const core::editor::TypedFocusedRoomPreviewEnvironment& environment) const;
     void draw_focused_camera_preview();
     void draw_focused_output_inspection(StageDrawPlan& plan, const RealizedStageFrame* frame);
     std::optional<Rect> m_camera_preview;
@@ -139,7 +142,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
         const core::editor::TypedEditorAuthoredPreviewEnvironment& environment) const;
     [[nodiscard]] core::Result<std::function<void()>, core::Diagnostics>
     prepare_authored_preview_environment_commit(
-        const core::editor::TypedEditorAuthoredPreviewEnvironment& environment);
+        const core::editor::TypedEditorAuthoredPreviewEnvironment& environment,
+        bool workspace_viewport = false);
     [[nodiscard]] core::Result<std::function<void()>, core::Diagnostics>
     prepare_clear_authored_preview_environment_commit();
     [[nodiscard]] core::Result<void, core::Diagnostics> clear_authored_preview_environment();
