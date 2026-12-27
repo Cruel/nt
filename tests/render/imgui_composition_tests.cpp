@@ -2844,6 +2844,63 @@ TEST_CASE("MToon hull uses the surface deformation and submits only when enabled
     part.material_expression.reset();
     expect_pixel(render(0), {137, 137, 137});
 
+    // Fill, emission, rim and hull above white reach one Stage curve in either pipeline, and
+    // the skinned and morphed silhouette stays put.
+    {
+        auto& draw = draw_batch.commands.front();
+        const auto saved = draw;
+        const auto saved_lighting = draw_batch.lighting;
+        part.uv_transform = {0, 0, 1, 1};
+        part.pbr->emissive = {0, 0, 2};
+        part.mtoon->textures = {};
+        parameters.parametric_rim_color = {0, 2, 0};
+        parameters.outline_mode = mode;
+        parameters.outline_width = mode == ModelMToonOutlineMode::WorldCoordinates ? .25f : .08f;
+        parameters.outline_color = {0, 0, 4};
+        parameters.outline_lighting_mix = 0;
+        parameters.transparent_with_z_write = true;
+        draw_batch.lighting.sky = draw_batch.lighting.ground = {4, 4, 4};
+        draw_batch.tone_mapping = ToneMapping::Reinhard;
+        struct Tier {
+            ModelAlphaMode mode;
+            float alpha;
+            float coverage;
+        };
+        for (const auto& tier :
+             {Tier{ModelAlphaMode::Opaque, 1, 1}, Tier{ModelAlphaMode::Mask, .6f, 1},
+              Tier{ModelAlphaMode::Mask, .4f, 0}, Tier{ModelAlphaMode::Blend, .5f, .5f}}) {
+            CAPTURE(static_cast<int>(tier.mode), tier.alpha);
+            part.alpha_mode = tier.mode;
+            draw.color = {.5f, .5f, .5f, tier.alpha};
+            draw.transparent = tier.mode == ModelAlphaMode::Blend;
+            pass.effect.reset();
+            const auto sdr = render(1);
+            pass.effect.emplace();
+            pass.effect->requested_pipeline = ColorPipeline::Hdr;
+            pass.effect->scratch_format = RenderSurfaceFormat::Rgba16f;
+            pass.effect->tone_mapping = ToneMapping::Reinhard;
+            const auto hdr = render(1);
+            // Linear (2, 4, 4) through Reinhard and sRGB.
+            for (const auto& [channel, value] : {std::pair{0, 213.f}, {1, 231.f}, {2, 231.f}})
+                CHECK(std::abs(center_pixel(hdr)[channel] - value * tier.coverage) <= 3);
+            const auto hull = std::ranges::count_if(hdr, [&](const auto& pixel) {
+                return pixel[0] <= 2 && pixel[1] <= 2 && pixel[2] > 100 &&
+                       std::abs(pixel[2] - 231 * tier.coverage) <= 3;
+            });
+            CHECK((hull > 0) == (tier.coverage > 0));
+            int difference = 0;
+            for (std::size_t pixel = 0; pixel < sdr.size(); ++pixel)
+                for (std::size_t channel = 0; channel < 4; ++channel)
+                    difference = std::max(
+                        difference, std::abs(int(sdr[pixel][channel]) - int(hdr[pixel][channel])));
+            CHECK(difference <= 3);
+        }
+        pass.effect.reset();
+        draw = saved;
+        draw_batch.lighting = saved_lighting;
+        draw_batch.tone_mapping = ToneMapping::None;
+    }
+
     // Draw the translucent layers deliberately out of order. The green
     // Z-writing layer must occlude the farther ordinary red blend even though
     // the latter is in an earlier ordinary-blend queue. The two nearer
@@ -5475,8 +5532,10 @@ TEST_CASE("World Sway keeps one shape in every shading path, with its mask, shad
                                                    bgfx::copy("\xff\x80\x00\xff", 4));
     REQUIRE(bgfx::isValid(fixture.sprite_texture));
     ShaderMaterialProject materials;
-    if (!preset.empty())
+    if (!preset.empty()) {
         bind_blend_pbr(fixture, materials, preset);
+        materials.materials.front().shader_output = MaterialShaderOutput::SdrAndLinearHdr;
+    }
     const Rect viewport{0, 0, blend_size, blend_size};
     const auto camera =
         camera_matrices(CameraProjection{Orthographic3D{4, 0.1f, 100}}, identity_matrix, viewport);
@@ -5556,36 +5615,64 @@ TEST_CASE("World Sway keeps one shape in every shading path, with its mask, shad
     std::vector<StageSurfacePass> passes;
     if (producer)
         passes.push_back(*producer);
+    // The same commands and Material feed an HDR output and its SDR sibling in one frame.
+    const auto hdr_surface = fixture.renderer.allocate_stage_surface(viewport, true);
+    REQUIRE(hdr_surface);
+    StageSurfaceEffect effect;
+    effect.requested_pipeline = ColorPipeline::Hdr;
+    effect.scratch_format = RenderSurfaceFormat::Rgba16f;
+    effect.tone_mapping = ToneMapping::None;
+    passes.push_back({hdr_surface.value(), viewport, mesh, effect});
     passes.push_back({surface.value(), viewport, mesh});
     REQUIRE(fixture.renderer.validate_stage_surface_passes(passes));
-    begin_blend_frame(fixture);
-    const auto outlines = fixture.renderer.spatial_render_counters().mtoon_outline_submissions;
-    REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
-    CHECK(fixture.renderer.spatial_render_counters().mtoon_outline_submissions - outlines ==
-          (outline ? 2u : 0u));
-    QuadBatch composite;
-    composite.draw({.rect = viewport, .surface_source = surface.value()->surface});
-    fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
-    read_blend_pixels(fixture);
+    const auto render = [&](const RenderSurfaceLease& shown) {
+        begin_blend_frame(fixture);
+        const auto outlines = fixture.renderer.spatial_render_counters().mtoon_outline_submissions;
+        REQUIRE(fixture.renderer.draw_stage_surface_passes(passes));
+        CHECK(fixture.renderer.spatial_render_counters().mtoon_outline_submissions - outlines ==
+              (outline ? 4u : 0u));
+        QuadBatch composite;
+        composite.draw({.rect = viewport, .surface_source = shown->surface});
+        fixture.renderer.draw_stage_canvas(composite, viewport, WorldCompositionPass::Ordinary);
+        read_blend_pixels(fixture);
+    };
     const auto column = [&](float x) {
         return static_cast<int>(((mirrored != outline ? -x : x) + 2) * 32);
     };
-    for (const float v : {.2f, .45f, .55f, .9f}) {
-        const int y = 32 + static_cast<int>(v * 64);
-        const float moved = left + width * v * v * 128 / 255;
-        for (const float u : {.2f, .8f}) {
-            CAPTURE(u, v);
-            auto expected = canvas_pixel(fixture, column(still_left + u * width), y);
-            CHECK(expected[3] > .4);
-            CHECK(expected[0] + expected[1] + expected[2] > .1);
-            if (masked)
-                for (auto& value : expected)
-                    value *=
-                        mask_channels[2][static_cast<std::size_t>(v > .5f) * 2 + (u > .5f)] / 255.0;
-            check_pixel(fixture, column(moved + u * width), y, expected);
+    std::vector<std::array<std::uint8_t, 4>> sdr_pixels;
+    for (const auto& shown : {surface.value(), hdr_surface.value()}) {
+        const bool hdr = shown == hdr_surface.value();
+        CAPTURE(hdr);
+        render(shown);
+        for (const float v : {.2f, .45f, .55f, .9f}) {
+            const int y = 32 + static_cast<int>(v * 64);
+            const float moved = left + width * v * v * 128 / 255;
+            for (const float u : {.2f, .8f}) {
+                CAPTURE(u, v);
+                auto expected = canvas_pixel(fixture, column(still_left + u * width), y);
+                CHECK(expected[3] > .4);
+                CHECK(expected[0] + expected[1] + expected[2] > .1);
+                if (masked)
+                    for (auto& value : expected)
+                        value *=
+                            mask_channels[2][static_cast<std::size_t>(v > .5f) * 2 + (u > .5f)] /
+                            255.0;
+                check_pixel(fixture, column(moved + u * width), y, expected);
+            }
+            check_pixel(fixture, column(moved - .1f), y, {});
+            check_pixel(fixture, column(moved + width + .1f), y, {});
         }
-        check_pixel(fixture, column(moved - .1f), y, {});
-        check_pixel(fixture, column(moved + width + .1f), y, {});
+        if (!hdr) {
+            sdr_pixels = fixture.pixels;
+            continue;
+        }
+        // One layer over nothing resolves to its SDR color, with the same silhouette.
+        int difference = 0;
+        for (std::size_t pixel = 0; pixel < sdr_pixels.size(); ++pixel)
+            for (std::size_t channel = 0; channel < 4; ++channel)
+                difference = std::max(difference, std::abs(int(sdr_pixels[pixel][channel]) -
+                                                           int(fixture.pixels[pixel][channel])));
+        CHECK(difference <= 3);
     }
 
     const auto rejection = [&](auto change) {
@@ -7069,6 +7156,9 @@ TEST_CASE("World HDR Stage outputs keep lit highlights until one Stage curve",
     std::string preset;
     SECTION("PBR") { preset = "pbr"; }
     SECTION("toon") { preset = "toon"; }
+#if NOVELTEA_ENABLE_MODEL_VRM
+    SECTION("MToon") { preset = "mtoon"; }
+#endif
     CAPTURE(preset);
 
     const auto encode = [](double value, ToneMapping curve) {
@@ -7133,6 +7223,8 @@ TEST_CASE("World HDR Stage outputs keep lit highlights until one Stage curve",
                                          {0, 0, 1, 1},
                                          0};
         command.model->pbr = ModelPbrDraw{.factors = {0, 1, 0, 1}, .emissive = emission};
+        if (preset == "mtoon")
+            command.model->mtoon.emplace();
         return place(std::move(command), x, z);
     };
     const auto primitive = [&](float x, float z, Emission emission) {

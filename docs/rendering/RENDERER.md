@@ -215,6 +215,10 @@ always use `normal`.
   only for a draw that blends, so Screen and Multiply bound their source and opaque draws keep values
   above one. A preset highlight uses its `_linear` fragment; an authored hotspot fragment writes display
   color and is not converted.
+- MToon fill, matcap, rim, emission and outline color follow the same rule. The primary and hull draws
+  of one Material take the pipeline of the output they are drawn for. Vertex programs do not read it,
+  so skinned, morphed and deformed silhouettes match in camera, depth and shadow passes of both
+  pipelines. Overlapping blended tiers mix differently from SDR, because HDR blends in linear light.
 - `bloom` adds seven views between the HDR scene and its resolve: a fused extraction and reduction,
   three reductions, and three upsamples that add into the next larger level. The four RGBA16F levels
   start at half size, round up and occupy private intermediates 2–5; 0–1 stay with the SDR chain.

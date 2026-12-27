@@ -316,6 +316,24 @@ def main():
             report["shots"][shot] = result
             report["passed"] = report["passed"] and result["passed"]
 
+        # An HDR viewport keeps every deformed shape and the look of its opaque lit planes. The SDR
+        # detail feed shares their Materials.
+        stage = project / "records/stages/world-fabric-foliage.yaml"
+        text = stage.read_text()
+        viewport = "      target: {kind: viewport}\n"
+        assert text.count(viewport) == 1
+        stage.write_text(text.replace(viewport, viewport + "      colorPipeline: hdr\n"))
+        sdr = captures_by_shot["world-fabric-foliage"]
+        hdr = {t: render_room(cli, project, "world-fabric-foliage",
+                              output / "world-fabric-foliage" / f"{t}-hdr.png", t) for t in sdr}
+        result = semantic_checks("world-fabric-foliage", hdr)
+        result["opaqueMad"] = {
+            f"{name}@{t}": sdr[t].mad(hdr[t], REGIONS["world-fabric-foliage"][name])
+            for t in sdr for name in ("fabric-bend", "fabric-wave", "fabric-displacement")}
+        result["passed"] = result["passed"] and max(result["opaqueMad"].values()) <= 2
+        report["shots"]["world-fabric-foliage-hdr"] = result
+        report["passed"] = report["passed"] and result["passed"]
+
         # Standalone missing-context preview must remain a non-crashing diagnostic render.
         standalone = subprocess.run(
             [str(cli), "--no-daemon", "--project", str(project),

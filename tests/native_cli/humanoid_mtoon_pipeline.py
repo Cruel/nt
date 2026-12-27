@@ -121,10 +121,12 @@ def fixture(output):
         nodes.append({"id": name, "transform": {"position": [x, -3, 0],
                                                 "scale": [-1, 1, 1] if mirror else [1, 1, 1]},
                       "model": {"asset": name, "expressionWeights": {"happy": 1}}})
-    write_record(project, "stages", "mtoon-pipeline", "MToon Pipeline", {
-        "space": "world-3d", "toneMapping": "none", "nodes": nodes,
-        "outputs": [{"camera": {"compositionInstances": [], "terminal": ["camera"]},
-                     "target": {"kind": "viewport"}}]})
+    for stage, pipeline in (("mtoon-pipeline", "sdr"), ("mtoon-pipeline-hdr", "hdr")):
+        write_record(project, "stages", stage, "MToon Pipeline", {
+            "space": "world-3d", "toneMapping": "none", "nodes": nodes,
+            "outputs": [{"camera": {"compositionInstances": [], "terminal": ["camera"]},
+                         "target": {"kind": "viewport"},
+                         **({"colorPipeline": "hdr"} if pipeline == "hdr" else {})}]})
     write_record(project, "rooms", "mtoon-pipeline", "MToon Pipeline", {
         "displayName": "MToon Pipeline", "stages": [{"slotId": "world", "stage": "mtoon-pipeline"}]})
     assert files == EXPECTED_ASSETS, files
@@ -150,7 +152,11 @@ REGIONS.update({
 })
 
 
-def semantics(capture):
+def srgb(value):
+    return 12.92 * value if value <= .0031308 else 1.055 * value ** (1 / 2.4) - .055
+
+
+def semantics(capture, hdr=False):
     colors = {name: capture.mean(bounds)[:3] for name, bounds in REGIONS.items()}
     # Independent source-over calculation in 8-bit framebuffer space:
     # red over blue, red over green over blue, and green over red over blue.
@@ -160,6 +166,10 @@ def semantics(capture):
                 "blend-near-first": (63.75, 127.5, 63.75),
                 "mask-occludes": (255, 255, 0),
                 "world-outline": (0, 0, 255), "screen-outline": (0, 0, 255)}
+    if hdr:
+        # The same source-over fractions, blended in linear light and encoded once.
+        expected = {name: tuple(255 * srgb(channel / 255) for channel in rgb)
+                    for name, rgb in expected.items()}
     for name, rgb in expected.items():
         assert all(max(abs(a-b) for a, b in zip(pixel[:3], rgb)) <= 2
                    for pixel in capture.region(REGIONS[name])), (name, colors[name])
@@ -203,6 +213,14 @@ def main():
     report["regions"] = REGIONS
     _, repeat = render(cli, project, "mtoon-pipeline", 1200, output / "native-1200.png")
     assert repeat == pixels, "Static material fixture must not depend on sample time"
+    _, pixels = render(cli, project, "mtoon-pipeline-hdr", 500, output / "native-hdr-500.png")
+    hdr = Capture(pixels)
+    report["nativeHdrSemantics"] = semantics(hdr, hdr=True)
+    # Opaque avatars and their outlines keep the SDR appearance.
+    report["hdrComparisons"] = {name: compare(native, hdr, name, bounds)
+                                for name, bounds in REGIONS.items()
+                                if name.startswith(("world", "screen", "background"))}
+    assert all(region["passed"] for region in report["hdrComparisons"].values()), report["hdrComparisons"]
     report["nativePassed"] = True
     save()
     if args.native_only:
