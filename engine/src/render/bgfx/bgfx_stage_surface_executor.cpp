@@ -256,6 +256,41 @@ StageSurfaceExecutor::validate_hdr_materials(std::span<const StageSurfacePass> p
     return Result::success();
 }
 
+std::vector<EffectSurfaceAllocation> StageSurfaceExecutor::producer_allocations(
+    const StageSurfacePass& pass, const EffectivePipeline& pipeline, std::uint16_t scratch_slot)
+{
+    const auto extent = pass.target->extent;
+    const bool world = std::holds_alternative<WorldMeshBatch>(pass.content);
+    const auto scratch_format =
+        pipeline.storage(pass.effect ? pass.effect->scratch_format : RenderSurfaceFormat::Rgba8);
+    std::vector<EffectSurfaceAllocation> result{
+        {.kind = EffectSurfaceAllocation::Kind::Scratch,
+         .scratch_slot = scratch_slot,
+         .extent = extent,
+         .format = scratch_format,
+         .samples = world && scratch_format == RenderSurfaceFormat::Rgba8
+                        ? RenderHost::world_scratch_samples()
+                        : std::uint16_t{1},
+         .depth = world}};
+    if (!pass.effect)
+        return result;
+    for (std::uint16_t index = 0; index < pass.effect->intermediates.size(); ++index)
+        result.push_back({.kind = EffectSurfaceAllocation::Kind::Intermediate,
+                          .scratch_slot = scratch_slot,
+                          .index = index,
+                          .extent = pass.effect->intermediates[index],
+                          .format = pipeline.storage(pass.effect->intermediate_format(index))});
+    if (active_bloom(pass, pipeline.effective == core::ColorPipeline::Hdr))
+        for (std::uint16_t level = 0; level < stage_bloom_levels; ++level)
+            result.push_back(
+                {.kind = EffectSurfaceAllocation::Kind::Intermediate,
+                 .scratch_slot = scratch_slot,
+                 .index = static_cast<std::uint16_t>(stage_bloom_first_intermediate + level),
+                 .extent = stage_bloom_level_extent(extent, level),
+                 .format = RenderSurfaceFormat::Rgba16f});
+    return result;
+}
+
 core::Result<StageSurfaceExecutor::SurfacePlan, core::Diagnostics>
 StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, PlanScope scope) const
 {
@@ -390,38 +425,10 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
                     return Result::failure(
                         {{.code = "stage.scratch_capacity",
                           .message = "Stage producer intermediate budget exhausted"}});
-                const auto scratch_format = effective_pipeline.storage(pass.effect->scratch_format);
-                const std::uint16_t scratch_samples =
-                    world && scratch_format == RenderSurfaceFormat::Rgba8
-                        ? RenderHost::world_scratch_samples()
-                        : std::uint16_t{1};
-                auto charged = charge({.kind = EffectSurfaceAllocation::Kind::Scratch,
-                                       .scratch_slot = interval.scratch_slot,
-                                       .extent = extent,
-                                       .format = scratch_format,
-                                       .samples = scratch_samples,
-                                       .depth = world});
-                for (std::uint16_t intermediate = 0;
-                     intermediate < pass.effect->intermediates.size(); ++intermediate) {
-                    if (!charged)
-                        break;
-                    charged = charge({.kind = EffectSurfaceAllocation::Kind::Intermediate,
-                                      .scratch_slot = interval.scratch_slot,
-                                      .index = intermediate,
-                                      .extent = pass.effect->intermediates[intermediate],
-                                      .format = effective_pipeline.storage(
-                                          pass.effect->intermediate_format(intermediate))});
-                }
-                for (std::uint16_t level = 0; blooms && charged && level < stage_bloom_levels;
-                     ++level)
-                    charged = charge({.kind = EffectSurfaceAllocation::Kind::Intermediate,
-                                      .scratch_slot = interval.scratch_slot,
-                                      .index = static_cast<std::uint16_t>(
-                                          stage_bloom_first_intermediate + level),
-                                      .extent = stage_bloom_level_extent(extent, level),
-                                      .format = RenderSurfaceFormat::Rgba16f});
-                if (!charged)
-                    return Result::failure({charged.error()});
+                for (const auto& allocation :
+                     producer_allocations(pass, effective_pipeline, interval.scratch_slot))
+                    if (auto charged = charge(allocation); !charged)
+                        return Result::failure({charged.error()});
             }
             declaration.first_view = interval.first_view;
             declaration.final_view = interval.final_view;
@@ -801,9 +808,15 @@ void StageSurfaceExecutor::submit_resolve(std::uint16_t view, std::uint16_t scen
                                           const StageSurfaceEffect& effect,
                                           const PreparedQuadGeometry& geometry)
 {
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (effect.inspection == StageOutputInspection::HdrIntensity) {
+        m_geometry.submit_hdr_intensity(view, scene, geometry);
+        return;
+    }
+#endif
     if (effect.bloom && bloom_texture != UINT16_MAX)
         m_geometry.submit_bloom_resolve(view, scene, extent, bloom_texture, effect.tone_mapping,
-                                        *effect.bloom, effect.bloom_inspection, geometry);
+                                        *effect.bloom, effect.inspection, geometry);
     else
         m_geometry.submit_hdr_resolve(view, scene, effect.tone_mapping, &geometry);
 }
@@ -1361,6 +1374,13 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             return retain_or_fail({{.code = "stage.canvas_submission_failed",
                                     .message = "Canvas surface quad submission failed"}});
     }
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (!preflight)
+        for (std::size_t index = 0; index < passes.size(); ++index)
+            if (const auto* world = std::get_if<WorldMeshBatch>(&passes[index].content);
+                world && submissions[index] && !world->shadow_maps.empty())
+                m_frame_shadow_maps.emplace_back(passes[index].target->surface, world->shadow_maps);
+#endif
     // Queue shadow writes only after all camera scratch submissions succeed.
     // Earlier view IDs execute before the camera draws.
     for (std::size_t index = 0; index < passes.size(); ++index) {
@@ -1477,6 +1497,70 @@ void submit_editor_gizmo_meshes(RenderHost& render_host, bgfx::ViewId view,
                          BGFX_STATE_BLEND_FUNC_SEPARATE(
                              BGFX_STATE_BLEND_SRC_ALPHA, BGFX_STATE_BLEND_INV_SRC_ALPHA,
                              BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA));
+}
+
+StageOutputCost StageSurfaceExecutor::stage_output_cost(const StageSurfacePass& pass) const
+{
+    const auto pipeline = probe_effective_pipeline(pass);
+    const auto name = [](core::ColorPipeline value) {
+        return value == core::ColorPipeline::Hdr ? "hdr" : "sdr";
+    };
+    StageOutputCost result;
+    result.pipeline = {name(pipeline.requested), name(pipeline.effective),
+                       pipeline.fallback_reason};
+    if (!pass.target)
+        return result;
+    const bool hdr = pipeline.effective == core::ColorPipeline::Hdr;
+    result.passes = static_cast<std::uint16_t>(2 + (pass.effect ? pass.effect->filter_views : 0) +
+                                               (active_bloom(pass, hdr) ? stage_bloom_views : 0));
+    result.bytes = EffectSurfaceAllocation{.kind = EffectSurfaceAllocation::Kind::Output,
+                                           .extent = pass.target->extent,
+                                           .format = pass.target->format,
+                                           .depth = m_render_host->has_depth(pass.target->surface)}
+                       .bytes();
+    for (const auto& allocation : producer_allocations(pass, pipeline, 0))
+        result.bytes += allocation.bytes();
+    return result;
+}
+
+core::Result<void, core::Diagnostics>
+StageSurfaceExecutor::draw_stage_output_inspection(StageSurfacePass pass,
+                                                   RenderSurfaceLease& target)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_initialized || !pass.target || !m_render_host->live(pass.target->surface))
+        return Result::failure({{.code = "stage.inspection_unavailable",
+                                 .message = "The inspected output has no finished image"}});
+    if (pass.effect && pass.effect->inspection == StageOutputInspection::HdrIntensity &&
+        !m_geometry.hdr_intensity_ready())
+        return Result::failure({{.code = "stage.inspection_unavailable",
+                                 .message = "The HDR intensity program is unavailable"}});
+    const auto source = pass.target;
+    const bool depth = m_render_host->has_depth(source->surface);
+    if (!target || !m_render_host->live(target->surface) || target->extent != source->extent ||
+        target->format != source->format || m_render_host->has_depth(target->surface) != depth) {
+        target.reset();
+        auto allocated = lease_stage_surface(source->extent, depth, 0, source->format);
+        if (!allocated)
+            return Result::failure(std::move(allocated).error());
+        target = std::move(allocated).value();
+    }
+    // Without a previous image to retain, a failed draw reports its own errors.
+    std::erase(m_initialized_stage_surfaces, target->surface);
+    pass.target = target;
+    // The same shadows light both images, and a second set would use up their views.
+    if (auto* world = std::get_if<WorldMeshBatch>(&pass.content)) {
+        const auto maps = std::ranges::find(m_frame_shadow_maps, source->surface,
+                                            &decltype(m_frame_shadow_maps)::value_type::first);
+        if (maps != m_frame_shadow_maps.end())
+            world->shadow_maps = maps->second;
+    }
+    const auto retained = m_retained_stage_sample;
+    auto pipelines = std::move(m_color_pipeline_diagnostics);
+    auto drawn = draw_stage_surface_passes(std::span{&pass, 1}, {}, false);
+    m_retained_stage_sample = retained;
+    m_color_pipeline_diagnostics = std::move(pipelines);
+    return drawn;
 }
 
 void StageSurfaceExecutor::set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs,
@@ -1791,6 +1875,7 @@ void StageSurfaceExecutor::end_frame()
 {
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     release_editor_masks();
+    m_frame_shadow_maps.clear();
 #endif
     m_stage_producers = {};
     // Scratch unused this frame is retired below. Outputs last as long as their lease.

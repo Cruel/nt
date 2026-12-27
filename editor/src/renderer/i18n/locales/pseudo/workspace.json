@@ -787,6 +787,35 @@
       "colorPipelineAria": "⟦Output {{index}} color pipeline⟧",
       "colorPipelineSdr": "⟦SDR⟧",
       "colorPipelineHdr": "⟦HDR (Linear)⟧",
+      "inspection": {
+        "toggle": "⟦Inspect in Preview⟧",
+        "toggleAria": "⟦Inspect output {{index}}⟧",
+        "modeAria": "⟦Output {{index}} inspected image⟧",
+        "modes": {
+          "final": "⟦Final⟧",
+          "no-postprocess": "⟦No Postprocess⟧",
+          "bloom-threshold": "⟦Bloom Threshold⟧",
+          "bloom": "⟦Bloom⟧",
+          "hdr-intensity": "⟦HDR Intensity⟧"
+        },
+        "intensityScale": "⟦Gray up to display white (1), blue to 2, green to 4, yellow to 8, red to 16, magenta above.⟧",
+        "unavailable": {
+          "missing-output": "⟦The preview has no such output.⟧",
+          "no-postprocess": "⟦This output has no postprocess passes.⟧",
+          "sdr-output": "⟦This output uses SDR.⟧",
+          "bloom-disabled": "⟦Bloom is off for this output.⟧",
+          "hdr-fallback": "⟦This device draws the HDR output in SDR.⟧"
+        },
+        "failure": "⟦Not shown: {{reason}}⟧",
+        "size": "⟦Size⟧",
+        "pipeline": "⟦Pipeline⟧",
+        "pipelineValue": "⟦{{requested}} requested, {{effective}} used⟧",
+        "format": "⟦Format⟧",
+        "passes": "⟦Passes⟧",
+        "direct": "⟦Drawn directly⟧",
+        "memory": "⟦Memory⟧",
+        "fallback": "⟦HDR fallback: {{reason}}⟧"
+      },
       "bloom": "⟦Bloom⟧",
       "bloomAria": "⟦Output {{index}} bloom⟧",
       "bloomFields": {

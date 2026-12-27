@@ -3160,11 +3160,15 @@ EMSCRIPTEN_KEEPALIVE int noveltea_viewport_edit_rebase(const char* project, cons
                   [&](const auto& item) { return !workspace_views.contains(item.first); });
     std::erase_if(workspace_orbit_targets,
                   [&](const auto& item) { return !workspace_views.contains(item.first); });
-    return apply_workspace(view->generation) && EngineTooling::set_focused_stage_overlay(
-                                                    *g_engine, view->generation, workspace_lease,
-                                                    selection_overlay, world_overlay_frame)
-               ? 1
-               : 0;
+    if (!apply_workspace(view->generation) ||
+        !EngineTooling::set_focused_stage_overlay(*g_engine, view->generation, workspace_lease,
+                                                  selection_overlay, world_overlay_frame))
+        return 0;
+    // A seek can publish the same revision again under a new generation.
+    if (inspection_request && inspection_request->revision == view->revision)
+        (void)EngineTooling::set_focused_stage_inspection(*g_engine, view->generation,
+                                                          *inspection_request);
+    return 1;
 }
 
 EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_inspection_set(const char* encoded)
@@ -3187,8 +3191,9 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_inspection_set(const char* en
         return nullptr;
     inspection_request = req;
     last_inspection_seq = req.request_seq;
-    const auto snapshot = editor_inspection::build_stage_viewport_inspection_snapshot(
+    auto snapshot = editor_inspection::build_stage_viewport_inspection_snapshot(
         *view->frame, *inspection_request, view->composition_owner.has_value());
+    snapshot.output = EngineTooling::focused_stage_output_report(*g_engine, *inspection_request);
     result_json = core::editor::encode_stage_viewport_inspection_snapshot_text(snapshot);
     return result_json.c_str();
 }
@@ -3219,8 +3224,9 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_inspection_snapshot()
         effective.revision = view->revision;
         effective.request_seq = last_inspection_seq;
     }
-    const auto snapshot = editor_inspection::build_stage_viewport_inspection_snapshot(
+    auto snapshot = editor_inspection::build_stage_viewport_inspection_snapshot(
         *view->frame, effective, view->composition_owner.has_value());
+    snapshot.output = EngineTooling::focused_stage_output_report(*g_engine, effective);
     result_json = core::editor::encode_stage_viewport_inspection_snapshot_text(snapshot);
     return result_json.c_str();
 }

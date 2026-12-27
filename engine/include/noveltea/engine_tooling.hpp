@@ -35,6 +35,7 @@ struct StageTransformDeltaRequest;
 struct StageTransientPatchRequest;
 struct StageTransientClearRequest;
 struct StageViewportInspectionRequest;
+struct StageOutputInspectionReport;
 #endif
 struct FocusedPreviewSampleTimeRequest;
 struct FocusedControllerRequest;
@@ -252,6 +253,10 @@ public:
         Engine& engine, std::uint64_t generation,
         std::optional<core::editor::StageViewportInspectionRequest> request);
     static void clear_focused_stage_inspection(Engine& engine) noexcept;
+    // The inspected output as last drawn. Empty when the request names no output.
+    [[nodiscard]] static std::optional<core::editor::StageOutputInspectionReport>
+    focused_stage_output_report(const Engine& engine,
+                                const core::editor::StageViewportInspectionRequest& request);
 #endif
     [[nodiscard]] static const RealizedStageFrame*
     focused_stage_sampled_frame(const Engine& engine);

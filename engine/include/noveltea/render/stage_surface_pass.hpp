@@ -186,11 +186,13 @@ struct StageBlur {
     Rect viewport{};
 };
 
-// What a bloom resolve publishes. Anything but Final is for local inspection of one output.
-enum class StageBloomInspection : std::uint8_t {
+// What an HDR resolve publishes. Anything but Final is for local inspection of one output.
+// The bloom resolve shader reads the first three values.
+enum class StageOutputInspection : std::uint8_t {
     Final,
-    Threshold, // The soft-knee extraction, per scene texel.
-    Bloom      // The filtered halo at its authored intensity.
+    BloomThreshold, // The soft-knee extraction, per scene texel.
+    Bloom,          // The filtered halo at its authored intensity.
+    HdrIntensity    // Linear brightness before the curve, in false color. Editor builds only.
 };
 
 // Bloom draws one fused extraction and reduction, three reductions and three upsamples
@@ -227,7 +229,7 @@ struct StageSurfaceEffect {
     bool keep_linear = false;
     // Reserved and drawn only while the output is effectively HDR.
     std::optional<core::StageBloom> bloom = std::nullopt;
-    StageBloomInspection bloom_inspection = StageBloomInspection::Final;
+    StageOutputInspection inspection = StageOutputInspection::Final;
 
     void reserve_postprocess(RenderSurfaceExtent extent)
     {

@@ -3291,6 +3291,56 @@ void Engine::Impl::draw_focused_camera_preview()
     m_renderer.draw_editor_camera_preview_border(inset, authored);
 }
 
+// `frame` is the frame `plan` drew, or null when its public images were not all drawn.
+void Engine::Impl::draw_focused_output_inspection(StageDrawPlan& plan,
+                                                  const RealizedStageFrame* frame)
+{
+    using Mode = core::editor::StageOutputInspectionMode;
+    const auto* target =
+        focused_stage_edit_active() && m_focused_stage_inspection &&
+                m_focused_stage_inspection_generation == m_focused_stage.generation() &&
+                m_focused_stage_inspection->output
+            ? &*m_focused_stage_inspection->output
+            : nullptr;
+    m_output_inspection_failure.clear();
+    if (!target || target->mode == Mode::Final) {
+        m_output_inspection_surface.reset();
+        return;
+    }
+    if (!frame) {
+        m_output_inspection_failure = "The Stage kept its last finished picture";
+        return;
+    }
+    const auto* output = editor_inspection::find_inspected_output(*frame, target->index);
+    const auto described = editor_inspection::describe_stage_output(
+        *frame, *target,
+        [this](const StageSurfacePass& pass) { return m_renderer.stage_output_cost(pass); }, {});
+    if (!output || described.blocks[static_cast<std::size_t>(target->mode)] !=
+                       core::editor::StageOutputInspectionBlock::None) {
+        m_output_inspection_surface.reset();
+        return;
+    }
+    const auto& surface = output->world     ? output->world->pass.target
+                          : output->surface ? output->surface
+                                            : output->filtered_canvas_viewport;
+    // The plan's own pass carries this frame's sampled clocks and drivers.
+    const auto drawn = std::ranges::find(plan.surfaces, surface, &StageSurfacePass::target);
+    if (drawn == plan.surfaces.end()) {
+        m_output_inspection_failure = "The inspected output was not drawn";
+        return;
+    }
+    auto pass = *drawn;
+    editor_inspection::set_inspected_image(pass, *target);
+    if (auto inspected =
+            m_renderer.draw_stage_output_inspection(std::move(pass), m_output_inspection_surface);
+        !inspected) {
+        m_output_inspection_failure = inspected.error().empty() ? "Output inspection failed"
+                                                                : inspected.error().front().message;
+        return;
+    }
+    editor_inspection::isolate_inspected_output(plan, *frame, *output, m_output_inspection_surface);
+}
+
 bool Engine::Impl::sync_focused_workspace_presentation(bool edit)
 {
     auto metrics = make_presentation_metrics(m_platform.surface(), m_presentation_settings);
@@ -5583,6 +5633,11 @@ void Engine::Impl::render()
                 else
                     stage_backend.set_input_sample(std::move(input_sample));
             }
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+            // Last, so retained replays, feeds, masks and input keep the public images.
+            if (stage_passes_ready && &stage_backend == &m_focused_stage)
+                draw_focused_output_inspection(current_stage_plan, focused_overlay_frame);
+#endif
         }
     }
     if (rendering_full_world_transition && stage_passes_ready) {
@@ -7224,6 +7279,7 @@ bool EngineTooling::set_focused_stage_inspection(
             request->record_id != view->record_id || request->revision != view->revision)
             return false;
         engine.m_impl->m_focused_stage_inspection = std::move(request);
+        engine.m_impl->m_output_inspection_failure.clear();
         engine.m_impl->m_focused_stage_inspection_generation = generation;
     } else {
         engine.m_impl->m_focused_stage_inspection.reset();
@@ -7232,10 +7288,31 @@ bool EngineTooling::set_focused_stage_inspection(
     return true;
 }
 
+std::optional<core::editor::StageOutputInspectionReport> EngineTooling::focused_stage_output_report(
+    const Engine& engine, const core::editor::StageViewportInspectionRequest& request)
+{
+    const auto view = focused_stage_view(engine);
+    if (!view || !view->frame || !request.output)
+        return std::nullopt;
+    const auto& impl = *engine.m_impl;
+    const auto& raster = impl.m_presentation.world_raster.size;
+    const auto& reference = impl.m_presentation.reference.size;
+    auto report = editor_inspection::describe_stage_output(
+        *view->frame, *request.output,
+        [&](const StageSurfacePass& pass) { return impl.m_renderer.stage_output_cost(pass); },
+        {static_cast<float>(raster.width) / std::max(1, reference.width),
+         static_cast<float>(raster.height) / std::max(1, reference.height)});
+    if (impl.m_focused_stage_inspection &&
+        impl.m_focused_stage_inspection->output == request.output)
+        report.failure = impl.m_output_inspection_failure;
+    return report;
+}
+
 void EngineTooling::clear_focused_stage_inspection(Engine& engine) noexcept
 {
     engine.m_impl->m_focused_stage_inspection.reset();
     engine.m_impl->m_focused_stage_inspection_generation = 0;
+    engine.m_impl->m_output_inspection_surface.reset();
 }
 #endif
 
@@ -7246,6 +7323,7 @@ void EngineTooling::clear_focused_stage_overlay(Engine& engine) noexcept
     const bool was_edit = impl.m_focused_stage_overlay.has_value();
     impl.m_focused_stage_inspection.reset();
     impl.m_focused_stage_inspection_generation = 0;
+    impl.m_output_inspection_surface.reset();
 #endif
     impl.m_focused_stage_overlay.reset();
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

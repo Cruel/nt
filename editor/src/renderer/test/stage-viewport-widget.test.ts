@@ -72,12 +72,13 @@ function harness(previewMode = 'stage') {
       '\nconst bridge = {\n      ' +
       widget.slice(appliedStart, appliedEnd) +
       '\n    };' +
-      '\nthis.api = { setStageEditConfiguration, applyStageViewportInspection, rebaseStageEditConfiguration, stagePointerDown, stagePointerMove, stagePointerUp, cancelStageDrag, stageLostPointerCapture, applyStageHostInput, releasedIds: () => [...stageReleasedIds], previewMode: () => previewMode, completeFocusedDocument: (completion, message = {}) => { focusedApplySequence = completion.applySequence; focusedPendingRequests.set(completion.requestId, { message, document: {} }); bridge.focusedDocumentApplied(completion); } };',
+      '\nthis.api = { setStageEditConfiguration, applyStageViewportInspection, publishStageInspectionIfChanged, rebaseStageEditConfiguration, stagePointerDown, stagePointerMove, stagePointerUp, cancelStageDrag, stageLostPointerCapture, applyStageHostInput, releasedIds: () => [...stageReleasedIds], previewMode: () => previewMode, completeFocusedDocument: (completion, message = {}) => { focusedApplySequence = completion.applySequence; focusedPendingRequests.set(completion.requestId, { message, document: {} }); bridge.focusedDocumentApplied(completion); } };',
     context,
   );
   const api = context.api as {
     setStageEditConfiguration(configuration: unknown): void;
     applyStageViewportInspection(message: unknown): void;
+    publishStageInspectionIfChanged(): void;
     rebaseStageEditConfiguration(
       revision: string,
       retiredOverlayIds?: string[],
@@ -1542,6 +1543,7 @@ describe('Stage viewport widget gesture transport', () => {
       liveOutputSurfaces: 1,
       surfaces: [],
       diagnostics: [],
+      output: null,
     };
     const { api, ccall, send } = harness();
     ccall.mockImplementation((name: string, ...args: unknown[]) => {
@@ -1569,6 +1571,7 @@ describe('Stage viewport widget gesture transport', () => {
         showDisplacedGrid: false,
         showConservativeBounds: true,
         showRenderSurfacePreview: false,
+        output: null,
       },
     });
     expect(send).toHaveBeenNthCalledWith(
@@ -1583,6 +1586,39 @@ describe('Stage viewport widget gesture transport', () => {
       2,
       expect.objectContaining({ type: 'command-result', requestId: 'insp-1', ok: true }),
     );
+
+    // An inspected output reports later size and pipeline changes, once each.
+    const inspectOutput = (requestSeq: number, output: unknown) =>
+      api.applyStageViewportInspection({
+        version: 1,
+        type: 'set-stage-viewport-inspection',
+        requestId: 'insp-output',
+        inspection: { ...snapshot, requestSeq, output },
+      });
+    let current = JSON.stringify(snapshot);
+    const answer = ccall.getMockImplementation()!;
+    ccall.mockImplementation((name: string, ...args: unknown[]) =>
+      name === 'noveltea_viewport_inspection_snapshot' ? current : answer(name, ...args),
+    );
+    inspectOutput(1, { index: 0, mode: 'bloom' });
+    send.mockClear();
+    api.publishStageInspectionIfChanged();
+    expect(send).not.toHaveBeenCalled();
+    current = JSON.stringify({ ...snapshot, surfacePoolUsed: 3 });
+    api.publishStageInspectionIfChanged();
+    api.publishStageInspectionIfChanged();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'stage-viewport-inspection',
+        snapshot: expect.objectContaining({ surfacePoolUsed: 3 }),
+      }),
+    );
+    inspectOutput(1, null);
+    send.mockClear();
+    current = JSON.stringify(snapshot);
+    api.publishStageInspectionIfChanged();
+    expect(send).not.toHaveBeenCalled();
 
     // Stale command returns empty string from native decoder -> command-result ok: false.
     send.mockClear();
@@ -1602,6 +1638,7 @@ describe('Stage viewport widget gesture transport', () => {
         showDisplacedGrid: false,
         showConservativeBounds: false,
         showRenderSurfacePreview: false,
+        output: null,
       },
     });
     expect(send).toHaveBeenCalledWith(

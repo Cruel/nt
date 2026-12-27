@@ -165,9 +165,14 @@ public:
     };
     bool submit_bloom_step(std::uint16_t view, std::uint16_t texture, RenderSurfaceExtent source,
                            BloomStep step, const core::StageBloom& bloom);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] bool hdr_intensity_ready() const noexcept;
+    void submit_hdr_intensity(std::uint16_t view, std::uint16_t texture,
+                              const PreparedQuadGeometry& geometry);
+#endif
     void submit_bloom_resolve(std::uint16_t view, std::uint16_t scene, RenderSurfaceExtent extent,
                               std::uint16_t bloom_texture, core::ToneMapping curve,
-                              const core::StageBloom& bloom, StageBloomInspection inspection,
+                              const core::StageBloom& bloom, StageOutputInspection inspection,
                               const PreparedQuadGeometry& geometry);
     bool submit_quad(const QuadCommand&, std::uint16_t view, float opacity,
                      std::optional<RasterScissor> clip, bool require_complete, bool explicit_clip,
@@ -281,6 +286,7 @@ private:
     uint16_t m_editor_bounds_sampler = UINT16_MAX;
     uint16_t m_editor_outline_colors = UINT16_MAX;
     uint16_t m_editor_grid_program = UINT16_MAX;
+    uint16_t m_editor_hdr_intensity_program = UINT16_MAX;
     uint16_t m_editor_grid_rotation = UINT16_MAX;
     uint16_t m_editor_grid_camera = UINT16_MAX;
     uint16_t m_editor_grid_lens = UINT16_MAX;

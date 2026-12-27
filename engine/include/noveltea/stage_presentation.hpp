@@ -149,6 +149,7 @@ struct RealizedStageOutput {
     std::optional<World> world = std::nullopt;
     bool reactive_visual_only = false;
     std::optional<core::StageMaterialReadback> material_readback = std::nullopt;
+    std::uint32_t authored_index = 0;
 };
 
 struct CanvasOutputComposition {

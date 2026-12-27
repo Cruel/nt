@@ -838,6 +838,29 @@ export function StageEditor({
     cancelPick,
   ]);
   useEffect(() => {
+    if (!edit || !lease || !inspection.output) return;
+    let disposed = false;
+    let unsubscribe: (() => void) | undefined;
+    void lease
+      .send((controller) => {
+        if (!disposed)
+          unsubscribe = controller.subscribeStageViewportInspection?.((snapshot) => {
+            if (
+              snapshot.projectInstanceId === projectInstanceId &&
+              snapshot.recordId === stageId &&
+              snapshot.requestSeq === inspectionSeqRef.current
+            )
+              setInspectionSnapshot(snapshot);
+          });
+        return Promise.resolve(null);
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      unsubscribe?.();
+    };
+  }, [edit, lease, inspection.output, projectInstanceId, stageId]);
+  useEffect(() => {
     if (
       !edit ||
       !lease ||
@@ -1546,6 +1569,11 @@ export function StageEditor({
                 inlineStageId={inlineStageId}
                 isComposition={Boolean(composition)}
                 onError={setError}
+                inspection={{
+                  target: inspection.output,
+                  report: inspectionSnapshot?.output ?? null,
+                  onChange: (output) => setInspection((current) => ({ ...current, output })),
+                }}
               />
             )}
             {(() => {

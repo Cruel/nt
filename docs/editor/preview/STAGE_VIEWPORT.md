@@ -115,6 +115,27 @@ wireframes, conservative bounds, Render Surface previews and committed native re
 - Stale commands are rejected. Diagnostic state is never persisted to Project source, user settings,
   Undo history, exports or saves, and is excluded from release players.
 
+### Output inspection
+
+**Inspect in Preview** under a Stage Output in the Stage Inspector shows one output on its own, on black.
+The request's `output` holds its position in `outputs` and a mode, or null.
+
+| Mode | Shows | Needs |
+| --- | --- | --- |
+| Final | The whole Stage as usual, with the report below | |
+| No Postprocess | The output after its bloom and Stage curve, before its passes | A postprocess pass |
+| Bloom Threshold | The light that the threshold and soft knee let through | HDR and bloom |
+| Bloom | The halo alone, at its intensity | HDR and bloom |
+| HDR Intensity | Linear brightness before the curve: gray up to 1, then blue, green, yellow and red up to 2, 4, 8 and 16, magenta above | HDR |
+
+- The report lists size, requested and used pipeline, scene format, views, memory and any fallback reason.
+  It covers the output itself, not its flattened groups, its shadow maps or the inspection.
+- A mode that is not available gives its reason and leaves the usual picture. Nothing is turned on.
+- Only the last composition changes. Monitors, Visual Masks, input, clocks and replays keep the finished
+  images. See `Engine::Impl::draw_focused_output_inspection()`.
+- The page polls the native snapshot every 250 ms while an output is inspected and sends changes, so a
+  resize or a failed draw updates the report. A seek that republishes the same revision keeps the mode.
+
 ## Camera
 
 - Moving around changes only a view of the Stage. It never edits the authored camera, saves anything or enters

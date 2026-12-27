@@ -41,6 +41,13 @@ struct StageOutputColorPipelineDiagnostics {
     bool operator==(const StageOutputColorPipelineDiagnostics&) const = default;
 };
 
+// What drawing one Stage output costs, without its flattened groups or shadow maps.
+struct StageOutputCost {
+    StageOutputColorPipelineDiagnostics pipeline;
+    std::uint16_t passes = 0;
+    std::uint64_t bytes = 0;
+};
+
 [[nodiscard]] inline std::string renderer_acceleration(std::string_view vendor,
                                                        std::string_view device)
 {

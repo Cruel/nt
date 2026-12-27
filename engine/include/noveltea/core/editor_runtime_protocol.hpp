@@ -261,6 +261,50 @@ enum class StageViewportWeightChannel : std::uint8_t {
     A,
 };
 
+enum class StageOutputInspectionMode : std::uint8_t {
+    Final,
+    NoPostprocess,
+    BloomThreshold,
+    Bloom,
+    HdrIntensity,
+};
+
+// One output of the previewed Stage, by its position in the authored list.
+struct StageOutputInspectionTarget {
+    std::uint32_t index = 0;
+    StageOutputInspectionMode mode = StageOutputInspectionMode::Final;
+
+    bool operator==(const StageOutputInspectionTarget&) const = default;
+};
+
+// Why a mode cannot be shown. None means it can.
+enum class StageOutputInspectionBlock : std::uint8_t {
+    None,
+    MissingOutput,
+    NoPostprocess,
+    SdrOutput,
+    BloomDisabled,
+    HdrFallback,
+};
+
+struct StageOutputInspectionReport {
+    std::uint32_t index = 0;
+    StageOutputInspectionMode mode = StageOutputInspectionMode::Final;
+    bool resolved = false;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::string requested_pipeline = "sdr";
+    std::string effective_pipeline = "sdr";
+    std::string format = "rgba8"; // Storage the output draws its scene into.
+    std::uint16_t passes = 0;     // Zero when the output draws straight into the game picture.
+    std::uint64_t bytes = 0;
+    std::string fallback_reason;
+    std::string failure; // Why an available mode was not drawn in the last frame.
+    std::array<StageOutputInspectionBlock, 5> blocks{}; // Indexed by StageOutputInspectionMode.
+
+    bool operator==(const StageOutputInspectionReport&) const = default;
+};
+
 struct StageViewportInspectionRequest {
     std::string project_instance_id;
     std::string record_id;
@@ -273,6 +317,7 @@ struct StageViewportInspectionRequest {
     bool show_displaced_grid = false;
     bool show_conservative_bounds = false;
     bool show_render_surface_preview = false;
+    std::optional<StageOutputInspectionTarget> output = std::nullopt;
 
     bool operator==(const StageViewportInspectionRequest&) const = default;
 };
@@ -322,6 +367,7 @@ struct StageViewportInspectionSnapshot {
     std::uint16_t live_output_surfaces = 0;
     std::vector<StageViewportInspectionSurfaceEntry> surfaces;
     std::vector<std::string> diagnostics;
+    std::optional<StageOutputInspectionReport> output = std::nullopt;
 
     bool operator==(const StageViewportInspectionSnapshot&) const = default;
 };

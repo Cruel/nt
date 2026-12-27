@@ -2583,6 +2583,7 @@ it('validates selection- and revision-scoped viewport inspection commands and sn
     showDisplacedGrid: true,
     showConservativeBounds: true,
     showRenderSurfacePreview: true,
+    output: null,
   };
   expect(
     isEditorToPreviewMessage({
@@ -2617,7 +2618,44 @@ it('validates selection- and revision-scoped viewport inspection commands and sn
     }),
   ).toBe(false);
 
-  expect(
+  for (const [output, valid] of [
+    [{ index: 1, mode: 'hdr-intensity' }, true],
+    [{ index: -1, mode: 'final' }, false],
+    [{ index: 0, mode: 'glow' }, false],
+    [undefined, false],
+  ] as const)
+    expect(
+      isEditorToPreviewMessage({
+        version: 1,
+        type: 'set-stage-viewport-inspection',
+        requestId: 'insp-output',
+        inspection: { ...validInspection, output },
+      }),
+      JSON.stringify(output),
+    ).toBe(valid);
+
+  const output = {
+    index: 1,
+    mode: 'bloom',
+    resolved: true,
+    width: 640,
+    height: 360,
+    requestedPipeline: 'hdr',
+    effectivePipeline: 'sdr',
+    format: 'rgba8',
+    passes: 2,
+    bytes: 1843200,
+    fallbackReason: 'RGBA16F framebuffer is unsupported.',
+    failure: '',
+    unavailable: {
+      final: null,
+      'no-postprocess': 'no-postprocess',
+      'bloom-threshold': 'hdr-fallback',
+      bloom: 'hdr-fallback',
+      'hdr-intensity': 'hdr-fallback',
+    },
+  };
+  const snapshot = (report: unknown) =>
     isPreviewToEditorMessage({
       version: 1,
       type: 'stage-viewport-inspection',
@@ -2665,7 +2703,10 @@ it('validates selection- and revision-scoped viewport inspection commands and sn
           },
         ],
         diagnostics: [],
+        output: report,
       },
-    }),
-  ).toBe(true);
+    });
+  expect(snapshot(null)).toBe(true);
+  expect(snapshot(output)).toBe(true);
+  expect(snapshot({ ...output, unavailable: { final: null } })).toBe(false);
 });

@@ -1909,6 +1909,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
         }
         RealizedStageOutput realized{std::move(geometry), {}};
         // Flatten composites bind their mask while they are prepared.
+        realized.authored_index = output.authored_index;
         realized.stage_surfaces = produced;
         realized.surface_mounts = candidate->snapshot->surface_mounts;
         realized.samples_surfaces = std::ranges::any_of(stage->nodes, [](const auto& node) {

@@ -223,6 +223,11 @@ public:
     [[nodiscard]] std::span<const StageOutputColorPipelineDiagnostics>
     stage_output_color_pipeline_diagnostics() const noexcept;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] StageOutputCost stage_output_cost(const StageSurfacePass& pass) const;
+    // Draws `pass` again into a private image after its public frame has been drawn. Reuses
+    // `target` when it fits. Failure leaves every public image and its diagnostics as they were.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    draw_stage_output_inspection(StageSurfacePass pass, RenderSurfaceLease& target);
     // Frame-local editor requests. They do not participate in Stage admission.
     void set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs,
                                    std::vector<EditorGizmoDraw> overlapped_gizmos = {});

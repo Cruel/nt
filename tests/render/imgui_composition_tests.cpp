@@ -1,6 +1,8 @@
 #include "devtools/debug_ui.hpp"
 #include "host/stage_draw_plan.hpp"
 #include "media/video_alpha_session.hpp"
+#include "noveltea/core/editor_runtime_protocol.hpp"
+#include "noveltea/stage_viewport_inspection.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/assets/asset_residency.hpp"
@@ -3280,6 +3282,24 @@ TEST_CASE("Render surface executor schedules mixed intervals and retains complet
         const auto bloomed = finish(glowing.target);
         CHECK(std::abs(int{bloomed[0]} - 175) <= 2);
         CHECK(std::abs(int{bloomed[1]} - 44) <= 2);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        // Inspection without the chain keeps the bloom and curve, and the public image its tints.
+        core::editor::StageOutputInspectionTarget target{
+            0, core::editor::StageOutputInspectionMode::NoPostprocess};
+        RenderSurfaceLease inspected;
+        for (const bool show_private : {true, false}) {
+            begin();
+            REQUIRE(renderer.draw_stage_surface_passes(std::span{&glowing, 1}));
+            auto plain = glowing;
+            editor_inspection::set_inspected_image(plain, target);
+            REQUIRE(renderer.draw_stage_output_inspection(plain, inspected));
+            CHECK_FALSE(renderer.retained_stage_sample());
+            CHECK(renderer.stage_output_color_pipeline_diagnostics().size() == 1);
+            const auto shown = finish(show_private ? inspected : glowing.target);
+            CHECK(std::abs(int{shown[0]} - 175) <= 2);
+            CHECK(std::abs(int{shown[1]} - (show_private ? 175 : 44)) <= 2);
+        }
+#endif
         renderer.set_shader_material_project(nullptr);
     }
 
@@ -7900,7 +7920,7 @@ TEST_CASE("HDR Stage outputs bloom visible highlights and keep transparent halo 
     REQUIRE(renderer.hdr_capability().supported);
 
     const auto make_pass = [&](Rect area, const QuadBatch& scene, std::optional<StageBloom> bloom,
-                               StageBloomInspection inspection = StageBloomInspection::Final) {
+                               StageOutputInspection inspection = StageOutputInspection::Final) {
         auto target = renderer.allocate_stage_surface(area);
         REQUIRE(target);
         StageSurfacePass pass{target.value(), area, scene, StageSurfaceEffect{}};
@@ -7908,7 +7928,7 @@ TEST_CASE("HDR Stage outputs bloom visible highlights and keep transparent halo 
         pass.effect->tone_mapping = ToneMapping::Reinhard;
         pass.effect->scratch_format = RenderSurfaceFormat::Rgba16f;
         pass.effect->bloom = bloom;
-        pass.effect->bloom_inspection = inspection;
+        pass.effect->inspection = inspection;
         return pass;
     };
     // Draws the pass and copies its surface 1:1 over an optional opaque backdrop.
@@ -7981,8 +8001,8 @@ TEST_CASE("HDR Stage outputs bloom visible highlights and keep transparent halo 
             const double levels = 1 + s + s * s + s * s * s;
             const std::array color{test.color.r, test.color.g, test.color.b};
             for (const auto inspection :
-                 {StageBloomInspection::Final, StageBloomInspection::Threshold,
-                  StageBloomInspection::Bloom}) {
+                 {StageOutputInspection::Final, StageOutputInspection::BloomThreshold,
+                  StageOutputInspection::Bloom}) {
                 CAPTURE(static_cast<int>(inspection));
                 render(make_pass(test.area, scene, test.bloom, inspection));
                 for (const auto [x, y] :
@@ -7990,9 +8010,9 @@ TEST_CASE("HDR Stage outputs bloom visible highlights and keep transparent halo 
                     const auto pixel = at(static_cast<std::size_t>(x), static_cast<std::size_t>(y));
                     for (std::size_t c = 0; c < 3; ++c) {
                         const double bloom = test.extracted[c] * levels * test.bloom.intensity;
-                        near(pixel[c], display(inspection == StageBloomInspection::Threshold
+                        near(pixel[c], display(inspection == StageOutputInspection::BloomThreshold
                                                    ? test.extracted[c]
-                                               : inspection == StageBloomInspection::Bloom
+                                               : inspection == StageOutputInspection::Bloom
                                                    ? bloom
                                                    : decode(color[c]) * test.layers + bloom));
                     }
@@ -8009,7 +8029,7 @@ TEST_CASE("HDR Stage outputs bloom visible highlights and keep transparent halo 
         light(scene, {4, 4, 1, 1}, {1, 1, 1, 1}, 4);
         // Without scatter only the first level remains. On an even size its weights are 5/32
         // for the texel's own block and 1/32 around it, then bilinear on the way up.
-        render(make_pass(area, scene, StageBloom{1, 0, 1, 0}, StageBloomInspection::Bloom));
+        render(make_pass(area, scene, StageBloom{1, 0, 1, 0}, StageOutputInspection::Bloom));
         const auto level = [](int x, int y) {
             if (x < 1 || x > 2 || y < 1 || y > 2)
                 return 0.0;

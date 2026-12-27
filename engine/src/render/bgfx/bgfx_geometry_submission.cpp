@@ -1531,6 +1531,24 @@ void GeometrySubmission::submit_hdr_resolve(std::uint16_t view, std::uint16_t te
         m_render_host->pass(view).submit(program);
 }
 
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+bool GeometrySubmission::hdr_intensity_ready() const noexcept
+{
+    return bgfx::isValid(bgfx::ProgramHandle{m_editor_hdr_intensity_program});
+}
+
+void GeometrySubmission::submit_hdr_intensity(std::uint16_t view, std::uint16_t texture,
+                                              const PreparedQuadGeometry& geometry)
+{
+    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture},
+                     bgfx_sampler_flags(MaterialTextureSampler::ClampNearest));
+    bgfx::setScissor(UINT16_MAX);
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+    m_render_host->pass(view).submit_transient(bgfx::ProgramHandle{m_editor_hdr_intensity_program},
+                                               geometry.vertices, geometry.indices);
+}
+#endif
+
 static std::array<float, 8> bloom_uniform(RenderSurfaceExtent source,
                                           const core::StageBloom& bloom) noexcept
 {
@@ -1573,7 +1591,7 @@ void GeometrySubmission::submit_bloom_resolve(std::uint16_t view, std::uint16_t 
                                               RenderSurfaceExtent extent,
                                               std::uint16_t bloom_texture, core::ToneMapping curve,
                                               const core::StageBloom& bloom,
-                                              StageBloomInspection inspection,
+                                              StageOutputInspection inspection,
                                               const PreparedQuadGeometry& geometry)
 {
     const float resolve_params[4]{tone_mapping_mode(curve), bloom.intensity,
@@ -2026,6 +2044,8 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_editor_bounds_sampler = bgfx::createUniform("s_editorBounds", bgfx::UniformType::Sampler).idx;
     m_editor_outline_colors =
         bgfx::createUniform("u_editorOutlineColors", bgfx::UniformType::Vec4, 2).idx;
+    m_editor_hdr_intensity_program =
+        shader_loader.load_resolved_program(editor_base + "editor_hdr_intensity").idx;
     m_editor_grid_program = shader_loader.load_resolved_program(editor_base + "editor_grid").idx;
     m_editor_grid_rotation =
         bgfx::createUniform("u_editorGridRotation", bgfx::UniformType::Mat4).idx;
@@ -2165,8 +2185,9 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
     if (bgfx::isValid(bgfx::ProgramHandle{m_world_surface_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_world_surface_program});
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-    for (auto program : {m_editor_mask_program, m_editor_model_mask_program,
-                         m_editor_outline_program, m_editor_grid_program, m_editor_bounds_program})
+    for (auto program :
+         {m_editor_mask_program, m_editor_model_mask_program, m_editor_outline_program,
+          m_editor_grid_program, m_editor_bounds_program, m_editor_hdr_intensity_program})
         if (bgfx::isValid(bgfx::ProgramHandle{program}))
             bgfx::destroy(bgfx::ProgramHandle{program});
     for (auto uniform : {m_editor_mask_uniform, m_editor_outline_uniform, m_editor_grid_rotation,
@@ -2178,6 +2199,7 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
     m_editor_model_mask_program = UINT16_MAX;
     m_editor_mask_uniform = m_editor_outline_uniform = UINT16_MAX;
     m_editor_bounds_program = m_editor_bounds_sampler = m_editor_outline_colors = UINT16_MAX;
+    m_editor_hdr_intensity_program = UINT16_MAX;
     m_editor_grid_program = m_editor_grid_rotation = m_editor_grid_camera = m_editor_grid_lens =
         UINT16_MAX;
 #endif

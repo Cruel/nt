@@ -53,6 +53,9 @@ public:
         bool preflight);
     [[nodiscard]] bool retained_stage_sample() const noexcept { return m_retained_stage_sample; }
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] StageOutputCost stage_output_cost(const StageSurfacePass& pass) const;
+    core::Result<void, core::Diagnostics> draw_stage_output_inspection(StageSurfacePass pass,
+                                                                       RenderSurfaceLease& target);
     void set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs,
                                    std::vector<EditorGizmoDraw> overlapped_gizmos = {},
                                    std::uint16_t gizmo_program = UINT16_MAX);
@@ -118,6 +121,10 @@ private:
     [[nodiscard]] EffectivePipeline probe_effective_pipeline(const StageSurfacePass& pass) const;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     validate_hdr_materials(std::span<const StageSurfacePass> passes) const;
+    // Every private target the producer in `scratch_slot` draws through.
+    [[nodiscard]] static std::vector<EffectSurfaceAllocation>
+    producer_allocations(const StageSurfacePass& pass, const EffectivePipeline& pipeline,
+                         std::uint16_t scratch_slot);
     core::Result<SurfacePlan, core::Diagnostics>
     plan_surfaces(std::span<const StageSurfacePass> passes, PlanScope scope) const;
     [[nodiscard]] bool surface_initialized(RenderSurface surface) const noexcept;
@@ -202,6 +209,8 @@ private:
     std::vector<EditorWorldOverlayOutput> m_editor_overlays;
     std::vector<EditorGizmoDraw> m_editor_overlapped_gizmos;
     std::uint16_t m_editor_gizmo_program = UINT16_MAX;
+    // Shadow maps of each World output drawn this frame, for its inspection.
+    std::vector<std::pair<RenderSurface, std::vector<WorldShadowMap>>> m_frame_shadow_maps;
     std::vector<EditorMask> m_editor_masks;
     std::vector<EditorGizmoSurface> m_editor_gizmo_surfaces;
     std::vector<RenderSurface> m_editor_outlined_outputs;

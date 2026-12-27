@@ -239,8 +239,13 @@ always use `normal`.
   must not use a linear sampler. Each reduction is capped at a quarter of the largest half float, so
   the additive levels cannot overflow. `bloom_resolve` replaces `hdr_resolve`: the brightest halo
   channel becomes the coverage of empty pixels. An output without bloom, or one that fell back to
-  SDR, reserves none of this. `StageSurfaceEffect::bloom_inspection` publishes the extraction or the
-  halo instead of the picture, for local inspection only.
+  SDR, reserves none of this. `StageSurfaceEffect::inspection` publishes the extraction, the
+  halo or the HDR intensity instead of the picture, for local inspection only.
+- `Renderer::draw_stage_output_inspection()` serves the editor's
+  [output inspection](../editor/preview/STAGE_VIEWPORT.md#output-inspection). It runs after the public
+  graph, draws one output's pass again into a private image and reuses that frame's shadow maps. Camera
+  feeds and Visual Masks have already sampled the public images. When it fails, only the inspection is
+  lost. `stage_output_cost()` reports views and bytes from the allocations that admission charges.
 - `RenderHost::probe_hdr_capability()` checks native RGBA16F 2D sampling, framebuffer support,
   texture validity with linear clamp flags and attachment/size limits without requiring MRT,
   indexed blending, float32 blending or HDR MSAA. Unsupported devices fall back to SDR with a

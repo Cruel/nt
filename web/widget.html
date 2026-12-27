@@ -319,7 +319,22 @@
       syncPreviewShortcutUrl();
     }
 
+    // Sizes, pipelines and draw failures can change after the request was answered.
+    let inspectsStageOutput = false;
+    let lastStageInspection = '';
+    function publishStageInspectionIfChanged() {
+      if (!inspectsStageOutput || !runtimeReady ||
+          !nativeExportAvailable('noveltea_viewport_inspection_snapshot'))
+        return;
+      const raw = Module.ccall('noveltea_viewport_inspection_snapshot', 'string', [], []);
+      if (!raw || raw === lastStageInspection) return;
+      lastStageInspection = raw;
+      send({ version: protocolVersion, type: 'stage-viewport-inspection',
+        requestId: 'stage-inspection-update', snapshot: JSON.parse(raw) });
+    }
+
     function applyStageViewportInspection(message) {
+      inspectsStageOutput = false;
       if (message.inspection === null) {
         if (runtimeReady && nativeExportAvailable('noveltea_viewport_inspection_clear'))
           Module.ccall('noveltea_viewport_inspection_clear', null, [], []);
@@ -352,6 +367,8 @@
         });
         return;
       }
+      inspectsStageOutput = Boolean(message.inspection.output);
+      lastStageInspection = raw;
       send({
         version: protocolVersion,
         type: 'stage-viewport-inspection',
@@ -3421,6 +3438,7 @@ thead, tbody, tfoot {
     // boundary. Keep passive inspection responsive without polling them at
     // the console/trace rate. Explicit snapshot requests remain immediate.
     window.setInterval(publishRuntimeDebugSnapshotIfChanged, 250);
+    window.setInterval(publishStageInspectionIfChanged, 250);
     window.setInterval(() => {
       publishDevtoolsConsoleDelta();
       publishDevtoolsTraceDelta();

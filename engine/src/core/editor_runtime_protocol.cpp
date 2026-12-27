@@ -4581,6 +4581,13 @@ std::string_view viewport_weight_channel_name(StageViewportWeightChannel channel
 
 } // namespace
 
+namespace {
+constexpr std::array<std::string_view, 5> output_inspection_mode_names{
+    "final", "no-postprocess", "bloom-threshold", "bloom", "hdr-intensity"};
+constexpr std::array<std::string_view, 6> output_inspection_block_names{
+    "", "missing-output", "no-postprocess", "sdr-output", "bloom-disabled", "hdr-fallback"};
+} // namespace
+
 Result<StageViewportInspectionRequest, Diagnostics>
 decode_stage_viewport_inspection_request_text(std::string_view request_text,
                                               const FocusedEditorDocumentLimits& limits)
@@ -4601,7 +4608,7 @@ decode_stage_viewport_inspection_request_text(std::string_view request_text,
         exact_fields(document,
                      {"projectInstanceId", "recordId", "revision", "requestSeq", "selectionPath",
                       "mode", "weightChannel", "showNeutralGrid", "showDisplacedGrid",
-                      "showConservativeBounds", "showRenderSurfacePreview"},
+                      "showConservativeBounds", "showRenderSurfacePreview", "output"},
                      unknown_fields, "/");
         if (!unknown_fields.empty())
             return ResultType::failure(std::move(unknown_fields));
@@ -4688,6 +4695,34 @@ decode_stage_viewport_inspection_request_text(std::string_view request_text,
     request.show_conservative_bounds = read_bool("showConservativeBounds");
     request.show_render_surface_preview = read_bool("showRenderSurfacePreview");
 
+    if (const auto* output = decoder.member(document, "output", "/");
+        output && !output->is_null()) {
+        Diagnostics unknown_fields;
+        if (output->is_object())
+            exact_fields(*output, {"index", "mode"}, unknown_fields, "/output");
+        if (!output->is_object() || !unknown_fields.empty()) {
+            decoder.error(wire::k_code_type, "Expected an output index and mode, or null.",
+                          "/output");
+        } else {
+            const auto* index_value = decoder.member(*output, "index", "/output");
+            const auto index = index_value ? nonnegative_integer(*index_value) : std::nullopt;
+            const auto* mode_value = decoder.member(*output, "mode", "/output");
+            const auto mode =
+                mode_value ? json_access::get<std::string_view>(*mode_value) : std::nullopt;
+            const auto known = mode ? std::ranges::find(output_inspection_mode_names, *mode)
+                                    : output_inspection_mode_names.end();
+            if (!index || *index > UINT32_MAX)
+                decoder.error(wire::k_code_number, "Expected an output index.", "/output/index");
+            if (known == output_inspection_mode_names.end())
+                decoder.error(wire::k_code_enum, "Unsupported output inspection mode.",
+                              "/output/mode");
+            if (index && *index <= UINT32_MAX && known != output_inspection_mode_names.end())
+                request.output = {static_cast<std::uint32_t>(*index),
+                                  static_cast<StageOutputInspectionMode>(
+                                      known - output_inspection_mode_names.begin())};
+        }
+    }
+
     auto diagnostics = decoder.take_diagnostics();
     if (!diagnostics.empty())
         return ResultType::failure(std::move(diagnostics));
@@ -4718,7 +4753,38 @@ encode_stage_viewport_inspection_snapshot_text(const StageViewportInspectionSnap
     for (const auto& message : snapshot.diagnostics)
         diagnostics_json.push_back(message);
 
+    jsoncons::json output_json = jsoncons::json::null();
+    if (snapshot.output) {
+        const auto& output = *snapshot.output;
+        jsoncons::json blocks = jsoncons::json::object();
+        for (std::size_t mode = 0; mode < output.blocks.size(); ++mode) {
+            const auto block = output.blocks[mode];
+            blocks[std::string(output_inspection_mode_names[mode])] =
+                block == StageOutputInspectionBlock::None
+                    ? jsoncons::json::null()
+                    : jsoncons::json(std::string(
+                          output_inspection_block_names[static_cast<std::size_t>(block)]));
+        }
+        output_json = jsoncons::json::object({
+            {"index", output.index},
+            {"mode",
+             std::string(output_inspection_mode_names[static_cast<std::size_t>(output.mode)])},
+            {"resolved", output.resolved},
+            {"width", output.width},
+            {"height", output.height},
+            {"requestedPipeline", output.requested_pipeline},
+            {"effectivePipeline", output.effective_pipeline},
+            {"format", output.format},
+            {"passes", output.passes},
+            {"bytes", output.bytes},
+            {"fallbackReason", output.fallback_reason},
+            {"failure", output.failure},
+            {"unavailable", std::move(blocks)},
+        });
+    }
+
     jsoncons::json object = jsoncons::json::object({
+        {"output", std::move(output_json)},
         {"projectInstanceId", snapshot.project_instance_id},
         {"recordId", snapshot.record_id},
         {"revision", snapshot.revision},

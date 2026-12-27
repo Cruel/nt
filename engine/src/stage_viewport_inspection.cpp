@@ -2,6 +2,7 @@
 
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 
+#include "host/stage_draw_plan.hpp"
 #include "render/bgfx/render_host.hpp"
 #include "render/bgfx/stage_producer_schedule.hpp"
 #include "noveltea/core/editor_runtime_protocol.hpp"
@@ -411,6 +412,139 @@ void apply_focused_stage_inspection(std::vector<RealizedStageOutput>& outputs,
             }
         }
     }
+}
+
+const RealizedStageOutput* find_inspected_output(const RealizedStageFrame& frame,
+                                                 std::uint32_t authored_index) noexcept
+{
+    if (!frame.snapshot || frame.snapshot->stages.empty())
+        return nullptr;
+    const auto& stage = frame.snapshot->stages.front().key;
+    const auto found = std::ranges::find_if(frame.outputs, [&](const auto& output) {
+        return output.authored_index == authored_index && output.geometry.stage == stage;
+    });
+    return found == frame.outputs.end() ? nullptr : &*found;
+}
+
+std::optional<StageSurfacePass> stage_output_pass(const RealizedStageOutput& output)
+{
+    if (output.world)
+        return output.world->pass;
+    const auto& target = output.surface ? output.surface : output.filtered_canvas_viewport;
+    if (!target)
+        return std::nullopt;
+    auto passes = compose_canvas_groups(output).passes;
+    const auto found = std::ranges::find(passes, target, &StageSurfacePass::target);
+    return found == passes.end() ? std::nullopt : std::optional{std::move(*found)};
+}
+
+core::editor::StageOutputInspectionReport describe_stage_output(
+    const RealizedStageFrame& frame, const core::editor::StageOutputInspectionTarget& target,
+    const std::function<StageOutputCost(const StageSurfacePass&)>& cost, Vec2 direct_scale)
+{
+    using Mode = core::editor::StageOutputInspectionMode;
+    using Block = core::editor::StageOutputInspectionBlock;
+    core::editor::StageOutputInspectionReport report;
+    report.index = target.index;
+    report.mode = target.mode;
+    const auto block = [&](Mode mode) -> Block& {
+        return report.blocks[static_cast<std::size_t>(mode)];
+    };
+    const auto* output = find_inspected_output(frame, target.index);
+    if (!output) {
+        report.blocks.fill(Block::MissingOutput);
+        block(Mode::Final) = Block::None;
+        return report;
+    }
+    report.resolved = true;
+    const auto pass = stage_output_pass(*output);
+    if (pass) {
+        const auto measured = cost(*pass);
+        report.width = pass->target->extent.width;
+        report.height = pass->target->extent.height;
+        report.requested_pipeline = measured.pipeline.requested;
+        report.effective_pipeline = measured.pipeline.effective;
+        report.fallback_reason = measured.pipeline.fallback_reason;
+        report.passes = measured.passes;
+        report.bytes = measured.bytes;
+    } else {
+        const auto& viewport = output->geometry.viewport;
+        report.width = static_cast<std::uint32_t>(std::ceil(viewport.width * direct_scale.x));
+        report.height = static_cast<std::uint32_t>(std::ceil(viewport.height * direct_scale.y));
+    }
+    const bool hdr = report.effective_pipeline == "hdr";
+    if (hdr)
+        report.format = "rgba16f";
+    if (!pass || !pass->effect || pass->effect->postprocess.empty())
+        block(Mode::NoPostprocess) = Block::NoPostprocess;
+    const auto linear = hdr                                  ? Block::None
+                        : report.requested_pipeline == "hdr" ? Block::HdrFallback
+                                                             : Block::SdrOutput;
+    block(Mode::HdrIntensity) = linear;
+    const auto bloom = linear != Block::None || (pass->effect && pass->effect->bloom)
+                           ? linear
+                           : Block::BloomDisabled;
+    block(Mode::BloomThreshold) = block(Mode::Bloom) = bloom;
+    return report;
+}
+
+void set_inspected_image(StageSurfacePass& pass,
+                         const core::editor::StageOutputInspectionTarget& target)
+{
+    using Mode = core::editor::StageOutputInspectionMode;
+    if (!pass.effect || target.mode == Mode::Final)
+        return;
+    auto& effect = *pass.effect;
+    // Every other mode shows the output before its Stage Output passes.
+    effect.postprocess.clear();
+    effect.reserve_postprocess(pass.target->extent);
+    switch (target.mode) {
+    case Mode::BloomThreshold:
+        effect.inspection = StageOutputInspection::BloomThreshold;
+        break;
+    case Mode::Bloom:
+        effect.inspection = StageOutputInspection::Bloom;
+        break;
+    case Mode::HdrIntensity:
+        effect.bloom.reset();
+        effect.inspection = StageOutputInspection::HdrIntensity;
+        break;
+    case Mode::Final:
+    case Mode::NoPostprocess:
+        break;
+    }
+}
+
+void isolate_inspected_output(StageDrawPlan& plan, const RealizedStageFrame& frame,
+                              const RealizedStageOutput& output, const RenderSurfaceLease& image)
+{
+    const auto index = static_cast<std::size_t>(&output - frame.outputs.data());
+    const auto shown = std::ranges::find_if(plan.outputs, [&](const auto& entry) {
+        return !output.surface && entry.frame_output_index == index;
+    });
+    StageDrawOutput isolated{output.geometry.viewport, {}, {}};
+    if (shown != plan.outputs.end())
+        isolated.editor_world_surface = shown->editor_world_surface;
+    isolated.frame_output_index = index;
+    Rect area = isolated.viewport;
+    if (output.surface) {
+        // A camera feed has no place of its own on screen.
+        isolated.viewport = {0, 0, frame.viewport.width, frame.viewport.height};
+        const float width = image->extent.width, height = image->extent.height;
+        const float fit = std::min(frame.viewport.width / width, frame.viewport.height / height);
+        area = {(frame.viewport.width - width * fit) / 2,
+                (frame.viewport.height - height * fit) / 2, width * fit, height * fit};
+    }
+    isolated.world.draw_colored_quad(isolated.viewport, {0, 0, 0, 1});
+    QuadCommand quad;
+    quad.rect = area;
+    quad.surface_source = image->surface;
+    quad.premultiplied_texture = true;
+    quad.color = {1, 1, 1, 1};
+    isolated.world.draw(quad);
+    plan.outputs.clear();
+    plan.outputs.push_back(std::move(isolated));
+    plan.overlays.clear();
 }
 
 [[nodiscard]] core::editor::StageViewportInspectionSnapshot

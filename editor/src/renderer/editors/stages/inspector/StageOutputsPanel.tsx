@@ -21,6 +21,7 @@ import {
 import type { StageData, StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
 import { commitStageOutputs, uniqueSpatialId } from '../spatial-record-editing';
 import { InspectorSection } from './InspectorSection';
+import { StageOutputInspection, type StageOutputInspectionControl } from './StageOutputInspection';
 import { ScrubNumberField } from './ScrubNumberField';
 
 type StageOutput = NonNullable<StageData['outputs']>[number];
@@ -391,6 +392,7 @@ export interface StageOutputsPanelProps {
   data: StageData;
   disabled: boolean;
   onError: (message: string | null) => void;
+  inspection?: StageOutputInspectionControl;
 }
 
 export function StageOutputsPanel({
@@ -399,6 +401,7 @@ export function StageOutputsPanel({
   data,
   disabled,
   onError,
+  inspection,
 }: StageOutputsPanelProps) {
   const { t } = useTranslation('workspace');
   const cameraPaths = useMemo(() => collectCameraPaths(data.nodes), [data.nodes]);
@@ -445,6 +448,8 @@ export function StageOutputsPanel({
   };
 
   const removeOutput = (index: number) => {
+    // Later outputs move up, so an inspected position would name another output.
+    if (inspection?.target && inspection.target.index >= index) inspection.onChange(null);
     const next = outputs.filter((_, i) => i !== index);
     commit(next.length > 0 ? next : undefined, t('stageInspector.outputs.commands.remove'));
   };
@@ -598,6 +603,8 @@ export function StageOutputsPanel({
                     }}
                   />
                 )}
+
+                {inspection && <StageOutputInspection index={index} control={inspection} />}
 
                 {project && (
                   <OutputPostprocessFields

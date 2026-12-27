@@ -381,3 +381,74 @@ it('swaps a Visual Mask image for a sibling output and keeps its settings', () =
   );
   expect(accepts(stage(target, [{ ...node, compositing: { mask: {} } }]))).toBe(false);
 });
+
+it('inspects one output, explains blocked modes and never edits the Stage', () => {
+  const data = stage({ kind: 'viewport' });
+  data.outputs = [
+    { camera, target: { kind: 'viewport' } },
+    { camera, target: { kind: 'surface', surface: 'feed' }, colorPipeline: 'hdr' },
+  ];
+  const report = {
+    index: 1,
+    mode: 'final' as const,
+    resolved: true,
+    width: 640,
+    height: 360,
+    requestedPipeline: 'hdr' as const,
+    effectivePipeline: 'sdr' as const,
+    format: 'rgba8' as const,
+    passes: 2,
+    bytes: 2 * 1024 * 1024,
+    fallbackReason: 'no float targets',
+    failure: '',
+    unavailable: {
+      final: null,
+      'no-postprocess': null,
+      'bloom-threshold': 'hdr-fallback' as const,
+      bloom: 'hdr-fallback' as const,
+      'hdr-intensity': 'hdr-fallback' as const,
+    },
+  };
+  const onChange = vi.fn();
+  const show = (target: Parameters<typeof onChange>[0], reported: typeof report | null) => {
+    cleanup();
+    render(
+      <StageOutputsPanel
+        stageId="room"
+        data={data}
+        disabled={false}
+        onError={vi.fn()}
+        inspection={{ target, report: reported, onChange }}
+      />,
+    );
+  };
+
+  show(null, null);
+  fireEvent.click(screen.getByLabelText('Inspect output 2'));
+  expect(onChange).toHaveBeenLastCalledWith({ index: 1, mode: 'final' });
+
+  show({ index: 1, mode: 'final' }, report);
+  const mode = screen.getByLabelText('Output 2 inspected image');
+  for (const [name, blocked] of [
+    ['Final', false],
+    ['No Postprocess', false],
+    ['Bloom Threshold', true],
+    ['Bloom', true],
+    ['HDR Intensity', true],
+  ] as const)
+    expect(screen.getByRole<HTMLOptionElement>('option', { name }).disabled, name).toBe(blocked);
+  for (const text of ['640 × 360', 'HDR requested, SDR used', 'RGBA8', '2.0 MiB'])
+    expect(screen.getByText(text)).toBeInTheDocument();
+  expect(screen.getByText('HDR fallback: no float targets')).toBeInTheDocument();
+  fireEvent.change(mode, { target: { value: 'no-postprocess' } });
+  expect(onChange).toHaveBeenLastCalledWith({ index: 1, mode: 'no-postprocess' });
+
+  // An answer for the previously selected output says nothing about this one.
+  show({ index: 0, mode: 'final' }, report);
+  expect(screen.queryByText('640 × 360')).toBeNull();
+
+  expect(commitStageOutputs).not.toHaveBeenCalled();
+  show({ index: 1, mode: 'final' }, report);
+  fireEvent.click(screen.getByLabelText('Remove output 1'));
+  expect(onChange).toHaveBeenLastCalledWith(null);
+});

@@ -2567,6 +2567,7 @@ TEST_CASE("Viewport inspection request decoder validates scoping, modes, and nes
         {"showDisplacedGrid", true},
         {"showConservativeBounds", true},
         {"showRenderSurfacePreview", true},
+        {"output", jsoncons::json::object({{"index", 2}, {"mode", "bloom-threshold"}})},
     });
     auto decoded = decode_stage_viewport_inspection_request_text(
         noveltea::core::json_access::dump(valid_request));
@@ -2582,6 +2583,24 @@ TEST_CASE("Viewport inspection request decoder validates scoping, modes, and nes
     CHECK(decoded.value().show_neutral_grid);
     CHECK(decoded.value().show_displaced_grid);
     CHECK(decoded.value().show_conservative_bounds);
+    CHECK(decoded.value().output ==
+          StageOutputInspectionTarget{2, StageOutputInspectionMode::BloomThreshold});
+    for (const auto& output :
+         {jsoncons::json::object({{"index", -1}, {"mode", "final"}}),
+          jsoncons::json::object({{"index", 0}, {"mode", "glow"}}),
+          jsoncons::json::object({{"mode", "final"}}),
+          jsoncons::json::object({{"index", 0}, {"mode", "final"}, {"extra", 1}})}) {
+        auto bad_output = valid_request;
+        bad_output["output"] = output;
+        CHECK_FALSE(decode_stage_viewport_inspection_request_text(
+            noveltea::core::json_access::dump(bad_output)));
+    }
+    auto no_output = valid_request;
+    no_output["output"] = jsoncons::json::null();
+    const auto none =
+        decode_stage_viewport_inspection_request_text(noveltea::core::json_access::dump(no_output));
+    REQUIRE(none);
+    CHECK_FALSE(none.value().output);
     CHECK(decoded.value().show_render_surface_preview);
 
     // Reject unknown fields, non-positive sequence, invalid mode, or invalid channel.
@@ -2629,6 +2648,11 @@ TEST_CASE("Viewport inspection request decoder validates scoping, modes, and nes
     snapshot.blurred_groups = 1;
     snapshot.surfaces.push_back({"group", "group#3", 256, 256, 256 * 256 * 4, 2, false});
     snapshot.diagnostics.push_back("Standalone context missing sibling Stage Output.");
+    StageOutputInspectionReport output{.index = 1, .mode = StageOutputInspectionMode::Bloom};
+    output.requested_pipeline = "hdr";
+    output.blocks[static_cast<std::size_t>(StageOutputInspectionMode::Bloom)] =
+        StageOutputInspectionBlock::HdrFallback;
+    snapshot.output = output;
 
     const std::string encoded = encode_stage_viewport_inspection_snapshot_text(snapshot);
     const auto reparsed = noveltea::core::json_access::parse(encoded);
@@ -2640,5 +2664,10 @@ TEST_CASE("Viewport inspection request decoder validates scoping, modes, and nes
     CHECK(noveltea::core::json_access::member_as<std::int64_t>(*reparsed, "gridRows") == 6);
     CHECK((*reparsed)["surfaces"].size() == 1);
     CHECK((*reparsed)["diagnostics"].size() == 1);
+    const auto& report = (*reparsed)["output"];
+    CHECK(report["mode"].as_string() == "bloom");
+    CHECK(report["requestedPipeline"].as_string() == "hdr");
+    CHECK(report["unavailable"]["final"].is_null());
+    CHECK(report["unavailable"]["bloom"].as_string() == "hdr-fallback");
 }
 #endif

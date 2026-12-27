@@ -3854,6 +3854,7 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                                               "Stage output has no mounted Camera");
             StageOutputSnapshot snapshot{mount.key, camera->second,        output.target, {},
                                          {},        output.color_pipeline, output.bloom};
+            snapshot.authored_index = static_cast<std::uint32_t>(index);
             for (const auto& pass : output.postprocess)
                 snapshot.postprocess.push_back({pass});
             if (const auto* surface = std::get_if<SurfaceOutput>(&output.target))

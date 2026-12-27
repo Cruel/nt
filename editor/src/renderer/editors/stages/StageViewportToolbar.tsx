@@ -19,6 +19,7 @@ import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { useCommandHotkeyLabels } from '@/hotkeys/use-command-hotkey-label';
 import type { ViewportHotkeyId } from '../../../shared/editor-hotkeys';
+import { formatBytes } from './format-bytes';
 import { ScrubNumberField } from './inspector/ScrubNumberField';
 import {
   defaultStageViewportInspectionOptions,
@@ -87,12 +88,6 @@ const WEIGHT_CHANNELS: ReadonlyArray<{
   { value: 'b', label: 'B' },
   { value: 'a', label: 'A' },
 ];
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${bytes} B`;
-}
 
 function ToolbarDivider() {
   return <div aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border" />;

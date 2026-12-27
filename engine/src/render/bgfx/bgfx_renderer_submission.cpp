@@ -372,6 +372,17 @@ Renderer::stage_output_color_pipeline_diagnostics() const noexcept
 }
 
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+StageOutputCost Renderer::stage_output_cost(const StageSurfacePass& pass) const
+{
+    return m_stage_surfaces ? m_stage_surfaces->stage_output_cost(pass) : StageOutputCost{};
+}
+
+core::Result<void, core::Diagnostics>
+Renderer::draw_stage_output_inspection(StageSurfacePass pass, RenderSurfaceLease& target)
+{
+    return m_stage_surfaces->draw_stage_output_inspection(std::move(pass), target);
+}
+
 void Renderer::set_editor_world_overlays(std::vector<EditorWorldOverlayOutput> outputs,
                                          std::vector<EditorGizmoDraw> overlapped_gizmos)
 {

@@ -43,6 +43,7 @@
 #include <vector>
 
 namespace noveltea {
+struct StageDrawPlan;
 
 struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     Impl();
@@ -117,6 +118,7 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     [[nodiscard]] bool sync_focused_workspace_presentation(bool edit);
     void draw_focused_camera_preview();
+    void draw_focused_output_inspection(StageDrawPlan& plan, const RealizedStageFrame* frame);
     std::optional<Rect> m_camera_preview;
     std::optional<Size> m_camera_preview_raster_extent;
     struct CameraPreviewSurface {
@@ -234,6 +236,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     std::optional<core::editor::StageViewportInspectionRequest> m_focused_stage_inspection;
     std::uint64_t m_focused_stage_inspection_generation = 0;
+    RenderSurfaceLease m_output_inspection_surface;
+    std::string m_output_inspection_failure;
 #endif
     StageTransitionBackend m_stage_transitions;
     AudioSystem m_audio;

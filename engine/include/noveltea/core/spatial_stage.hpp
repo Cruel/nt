@@ -1216,6 +1216,7 @@ struct StageOutputSnapshot {
     std::vector<StageOutputPassSnapshot> postprocess = {};
     ColorPipeline color_pipeline = ColorPipeline::Sdr;
     std::optional<StageBloom> bloom = std::nullopt;
+    std::uint32_t authored_index = 0; // Position in the Stage's own outputs.
     bool operator==(const StageOutputSnapshot&) const = default;
 };
 

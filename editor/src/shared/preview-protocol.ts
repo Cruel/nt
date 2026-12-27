@@ -85,6 +85,45 @@ export type StageViewportInspectionMode =
   | 'unclipped'
   | 'compositing-bypass';
 
+export const STAGE_OUTPUT_INSPECTION_MODES = [
+  'final',
+  'no-postprocess',
+  'bloom-threshold',
+  'bloom',
+  'hdr-intensity',
+] as const;
+export type StageOutputInspectionMode = (typeof STAGE_OUTPUT_INSPECTION_MODES)[number];
+
+const STAGE_OUTPUT_INSPECTION_BLOCKS = [
+  'missing-output',
+  'no-postprocess',
+  'sdr-output',
+  'bloom-disabled',
+  'hdr-fallback',
+] as const;
+export type StageOutputInspectionBlock = (typeof STAGE_OUTPUT_INSPECTION_BLOCKS)[number];
+
+/** One output of the previewed Stage, by its position in `outputs`. */
+export interface StageOutputInspectionTarget {
+  index: number;
+  mode: StageOutputInspectionMode;
+}
+
+export interface StageOutputInspectionReport extends StageOutputInspectionTarget {
+  resolved: boolean;
+  width: number;
+  height: number;
+  requestedPipeline: 'sdr' | 'hdr';
+  effectivePipeline: 'sdr' | 'hdr';
+  format: 'rgba8' | 'rgba16f';
+  passes: number;
+  bytes: number;
+  fallbackReason: string;
+  failure: string;
+  /** Why each mode cannot be shown, or null when it can. */
+  unavailable: Record<StageOutputInspectionMode, StageOutputInspectionBlock | null>;
+}
+
 export type StageViewportWeightChannel = 'all' | 'r' | 'g' | 'b' | 'a';
 
 export interface StageViewportInspectionOptions {
@@ -94,6 +133,7 @@ export interface StageViewportInspectionOptions {
   showDisplacedGrid: boolean;
   showConservativeBounds: boolean;
   showRenderSurfacePreview: boolean;
+  output: StageOutputInspectionTarget | null;
 }
 
 export interface StageViewportInspectionConfig extends StageViewportInspectionOptions {
@@ -147,6 +187,7 @@ export interface StageViewportInspectionSnapshot {
   liveOutputSurfaces: number;
   surfaces: StageViewportInspectionSurfaceEntry[];
   diagnostics: string[];
+  output: StageOutputInspectionReport | null;
 }
 
 export function defaultStageViewportInspectionOptions(): StageViewportInspectionOptions {
@@ -157,6 +198,7 @@ export function defaultStageViewportInspectionOptions(): StageViewportInspection
     showDisplacedGrid: false,
     showConservativeBounds: false,
     showRenderSurfacePreview: false,
+    output: null,
   };
 }
 
@@ -166,7 +208,8 @@ export function isStageViewportInspectionActive(options: StageViewportInspection
     options.showNeutralGrid ||
     options.showDisplacedGrid ||
     options.showConservativeBounds ||
-    options.showRenderSurfacePreview
+    options.showRenderSurfacePreview ||
+    options.output !== null
   );
 }
 
@@ -210,6 +253,40 @@ export function isStageViewportWeightChannel(value: unknown): value is StageView
   );
 }
 
+function isStageOutputInspectionTarget(value: unknown): value is StageOutputInspectionTarget {
+  return (
+    isRecord(value) &&
+    typeof value.index === 'number' &&
+    Number.isSafeInteger(value.index) &&
+    value.index >= 0 &&
+    STAGE_OUTPUT_INSPECTION_MODES.some((mode) => mode === value.mode)
+  );
+}
+
+function isStageOutputInspectionReport(value: unknown): value is StageOutputInspectionReport {
+  if (!isRecord(value) || !isStageOutputInspectionTarget(value)) return false;
+  const report: Record<string, unknown> = { ...value };
+  const unavailable = report.unavailable;
+  return (
+    typeof report.resolved === 'boolean' &&
+    [report.width, report.height, report.passes, report.bytes].every(
+      (entry) => typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 0,
+    ) &&
+    [report.requestedPipeline, report.effectivePipeline].every(
+      (entry) => entry === 'sdr' || entry === 'hdr',
+    ) &&
+    (report.format === 'rgba8' || report.format === 'rgba16f') &&
+    typeof report.fallbackReason === 'string' &&
+    typeof report.failure === 'string' &&
+    isRecord(unavailable) &&
+    STAGE_OUTPUT_INSPECTION_MODES.every(
+      (mode) =>
+        unavailable[mode] === null ||
+        STAGE_OUTPUT_INSPECTION_BLOCKS.some((block) => block === unavailable[mode]),
+    )
+  );
+}
+
 export function isStageViewportInspectionConfig(
   value: unknown,
 ): value is StageViewportInspectionConfig {
@@ -231,7 +308,8 @@ export function isStageViewportInspectionConfig(
     typeof value.showNeutralGrid === 'boolean' &&
     typeof value.showDisplacedGrid === 'boolean' &&
     typeof value.showConservativeBounds === 'boolean' &&
-    typeof value.showRenderSurfacePreview === 'boolean'
+    typeof value.showRenderSurfacePreview === 'boolean' &&
+    (value.output === null || isStageOutputInspectionTarget(value.output))
   );
 }
 
@@ -302,7 +380,8 @@ export function isStageViewportInspectionSnapshot(
     Array.isArray(value.surfaces) &&
     value.surfaces.every((entry) => isStageViewportInspectionSurfaceEntry(entry)) &&
     Array.isArray(value.diagnostics) &&
-    value.diagnostics.every((entry) => typeof entry === 'string')
+    value.diagnostics.every((entry) => typeof entry === 'string') &&
+    (value.output === null || isStageOutputInspectionReport(value.output))
   );
 }
 

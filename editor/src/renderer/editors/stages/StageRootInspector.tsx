@@ -10,6 +10,7 @@ import {
 } from '../../../shared/project-schema/authoring-spatial';
 import { SpringWindFields } from './HumanoidModelFields';
 import { StageOwnershipPanel } from './StageOwnershipPanel';
+import type { StageOutputInspectionControl } from './inspector/StageOutputInspection';
 import { StageOutputsPanel } from './inspector/StageOutputsPanel';
 import { commitStageSpringWind, commitStageToneMapping } from './spatial-record-editing';
 
@@ -23,6 +24,7 @@ export function StageRootInspector({
   inlineStageId,
   isComposition,
   onError,
+  inspection,
 }: {
   project?: AuthoringProject | null;
   stageId: string;
@@ -33,6 +35,7 @@ export function StageRootInspector({
   inlineStageId?: string;
   isComposition: boolean;
   onError: (message: string | null) => void;
+  inspection?: StageOutputInspectionControl;
 }) {
   const { t } = useTranslation('workspace');
   const isStage = !isComposition && data.kind === 'stage';
@@ -101,6 +104,7 @@ export function StageRootInspector({
           data={data}
           disabled={!edit}
           onError={onError}
+          inspection={edit ? inspection : undefined}
         />
       )}
 

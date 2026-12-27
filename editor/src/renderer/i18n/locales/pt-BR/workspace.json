@@ -787,6 +787,35 @@
       "colorPipelineAria": "Pipeline de cor da saída {{index}}",
       "colorPipelineSdr": "SDR",
       "colorPipelineHdr": "HDR (Linear)",
+      "inspection": {
+        "toggle": "Inspecionar na prévia",
+        "toggleAria": "Inspecionar saída {{index}}",
+        "modeAria": "Imagem inspecionada da saída {{index}}",
+        "modes": {
+          "final": "Final",
+          "no-postprocess": "Sem pós-processamento",
+          "bloom-threshold": "Limiar do bloom",
+          "bloom": "Bloom",
+          "hdr-intensity": "Intensidade HDR"
+        },
+        "intensityScale": "Cinza até o branco da tela (1), azul até 2, verde até 4, amarelo até 8, vermelho até 16, magenta acima.",
+        "unavailable": {
+          "missing-output": "A prévia não tem essa saída.",
+          "no-postprocess": "Esta saída não tem passes de pós-processamento.",
+          "sdr-output": "Esta saída usa SDR.",
+          "bloom-disabled": "O bloom está desligado nesta saída.",
+          "hdr-fallback": "Este dispositivo desenha a saída HDR em SDR."
+        },
+        "failure": "Não exibido: {{reason}}",
+        "size": "Tamanho",
+        "pipeline": "Pipeline",
+        "pipelineValue": "{{requested}} solicitado, {{effective}} usado",
+        "format": "Formato",
+        "passes": "Passes",
+        "direct": "Desenhada diretamente",
+        "memory": "Memória",
+        "fallback": "Alternativa ao HDR: {{reason}}"
+      },
       "bloom": "Bloom",
       "bloomAria": "Bloom da saída {{index}}",
       "bloomFields": {
