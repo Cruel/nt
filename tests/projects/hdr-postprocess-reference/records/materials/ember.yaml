@@ -1,0 +1,8 @@
+id: ember
+label: Glowing ember
+data:
+  base: {kind: preset, preset: engine-3d-pbr}
+  parameters:
+    u_baseColorFactor: {value: [0.05, 0.05, 0.05, 1]}
+    u_pbrParams: {value: [0, 1, 1, 1]}
+    u_emissiveFactor: {value: [1, 0.35, 0.05, 6]}

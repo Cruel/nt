@@ -1,0 +1,13 @@
+id: gallery-cobalt
+label: Cobalt gallery
+data:
+  displayName: Cobalt gallery
+  description: One of two processed HDR endpoints.
+  stages:
+    - {slotId: gallery, stage: gallery-cobalt}
+  features:
+    - {id: roll-off, label: Stop the channel roll, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: roll-on, label: Start the channel roll, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: amber, label: Amber gallery, direction: east, target: gallery-amber, transition: {kind: dissolve, durationMs: 2000, color: null, skippable: true}}
+    - {id: next, label: Night street, direction: north, target: night-street}

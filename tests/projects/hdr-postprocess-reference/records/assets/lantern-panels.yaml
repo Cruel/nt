@@ -1,0 +1,8 @@
+id: lantern-panels
+label: Unlit lantern panels
+data:
+  kind: model
+  source: {type: project-file, path: assets/models/lantern-panels.glb}
+  mimeType: model/gltf-binary
+  extension: .glb
+  imageMetadata: null

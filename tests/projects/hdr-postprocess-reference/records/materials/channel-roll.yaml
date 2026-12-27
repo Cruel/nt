@@ -1,0 +1,8 @@
+id: channel-roll
+label: Roll red, green and blue
+data:
+  base: {kind: preset, preset: postprocess-tint}
+  shader:
+    fragment: {kind: project, path: shaders/channel-roll.fs.sc}
+  parameters:
+    u_amount: {type: float, value: 0}

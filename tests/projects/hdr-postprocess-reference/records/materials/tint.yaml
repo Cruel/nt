@@ -1,0 +1,4 @@
+id: tint
+label: Multiply tint
+data:
+  base: {kind: preset, preset: postprocess-tint}

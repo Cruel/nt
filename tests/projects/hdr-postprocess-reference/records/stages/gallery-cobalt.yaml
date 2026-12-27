@@ -1,0 +1,50 @@
+id: gallery-cobalt
+label: Cobalt gallery endpoint
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    - id: wall
+      bounds: {x: 0, "y": 0, width: 1280, height: 720}
+      visualColor: "#102040"
+    # The same color in both galleries, so only the order of the passes separates them.
+    - id: swatch
+      bounds: {x: 100, "y": 200, width: 200, height: 200}
+      visualColor: "#a08040"
+    - id: neon
+      bounds: {x: 700, "y": 260, width: 360, height: 60}
+      visualColor: "#3060ff"
+      compositing:
+        emission: {strength: 6}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
+      colorPipeline: hdr
+      bloom: {}
+      postprocess:
+        - material: tint
+          parameters:
+            u_tint: {type: color, source: {kind: literal, value: [1, 0.5, 0.25, 1]}}
+          textures: {}
+        - material: channel-roll
+          parameters:
+            u_amount: {type: float, source: {kind: property, property: roll-amount}}
+          textures: {}
+        - material: clock-tick
+          parameters:
+            u_seconds: {type: float, source: {kind: standard-facet, facet: occurrence-time}}
+            u_frameWidth: {type: float, source: {kind: standard-facet, facet: paint-width}}
+            u_frameHeight: {type: float, source: {kind: standard-facet, facet: paint-height}}
+            u_row: {type: float, source: {kind: literal, value: 80}}
+            u_tickColor: {type: color, source: {kind: literal, value: [1, 1, 1, 1]}}
+          textures: {}
+        - material: clock-tick
+          clock: unscaled
+          parameters:
+            u_seconds: {type: float, source: {kind: standard-facet, facet: occurrence-time}}
+            u_frameWidth: {type: float, source: {kind: standard-facet, facet: paint-width}}
+            u_frameHeight: {type: float, source: {kind: standard-facet, facet: paint-height}}
+            u_row: {type: float, source: {kind: literal, value: 120}}
+            u_tickColor: {type: color, source: {kind: literal, value: [0, 1, 0, 1]}}
+          textures: {}

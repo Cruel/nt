@@ -1,0 +1,8 @@
+id: split-panel
+label: Red and blue halves
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/split-panel.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 64, height: 64, hasAlpha: false, orientation: 1}

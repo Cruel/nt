@@ -1,0 +1,87 @@
+id: courtyard
+label: Mixed World courtyard
+data:
+  space: world-3d
+  nodes:
+    - id: camera
+      transform: {position: [0, 0, 12]}
+      camera: {projection: orthographic-3d, verticalSize: 9, near: 0.1, far: 100}
+    - id: detail-camera
+      transform: {position: [3.2, 2.4, 10]}
+      camera: {projection: orthographic-3d, verticalSize: 2.7, near: 0.1, far: 100}
+    - id: sky
+      light: {kind: hemisphere, skyColor: "#8090c0", groundColor: "#302838", intensity: 0.5}
+    - id: moon
+      transform: {position: [3, 5, 8], rotationDeg: [-28, 24, 0]}
+      light: {kind: directional, color: "#dce6ff", intensity: 1.4, castShadows: true, shadowExtent: 12, shadowFar: 30, shadowResolution: 1024}
+    - id: neon-spill
+      transform: {position: [4.5, -0.5, 2]}
+      light: {kind: point, color: "#ff40a0", intensity: 12, range: 6}
+    - id: wall
+      transform: {position: [0, 0, -2]}
+      mesh: {primitive: plane, size: [16, 9, 1], materialApplication: {material: courtyard-wall}, receiveShadows: true}
+    - id: fox
+      transform: {position: [-6, -3.6, 0], rotationDeg: [0, 60, 0], scale: [0.02, 0.02, 0.02]}
+      model:
+        asset: fox
+        clips:
+          - {clip: Survey, loopMode: loop, clock: gameplay}
+    - id: singer
+      transform: {position: [-2.9, -3.8, 0], rotationDeg: [0, 0, 0], scale: [1.9, 1.9, 1.9]}
+      model: {asset: seed-san}
+    - id: lantern-panels
+      transform: {position: [0.4, 3, 0], scale: [0.5, 0.5, 0.5]}
+      model: {asset: lantern-panels}
+    - id: hanging-sign
+      transform: {position: [3.2, 3, 0], billboard: y-axis}
+      bounds: {x: -1, "y": -0.5, width: 2, height: 1}
+      visual: {kind: image, image: neon-sign}
+      compositing:
+        emission: {strength: 10, mask: {image: neon-mask, channel: g}}
+    - id: neon-tube
+      transform: {position: [3.2, 1.8, 0]}
+      mesh: {primitive: box, size: [2, 0.24, 0.24], texture: neon-pink}
+      compositing:
+        emission: {strength: 10}
+    - id: ember
+      transform: {position: [0.4, 1.2, 0]}
+      mesh: {primitive: box, size: [0.7, 0.7, 0.7], materialApplication: {material: ember}}
+    - id: notice-board
+      transform: {position: [1, -1.2, 0]}
+      mesh: {primitive: plane, size: [2.4, 1.6, 1]}
+      layoutSurface: {layout: notice, surface: notice}
+    - id: street-name
+      transform: {position: [-7.4, 3.4, 0]}
+      text: {style: body, pixelsPerMeter: 80, bounds: {x: 0, "y": 0, width: 320, height: 60}, content: "Lantern Court"}
+    - id: security-screen
+      transform: {position: [6.4, 3.1, 0]}
+      mesh: {primitive: plane, size: [2.4, 1.35, 1], output: {surface: detail-sdr}}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
+      colorPipeline: hdr
+      bloom: {intensity: 0.5}
+      postprocess:
+        - material: tint
+          parameters:
+            u_tint: {type: color, source: {kind: literal, value: [1, 0.92, 0.85, 1]}}
+          textures: {}
+    - camera: {compositionInstances: [], terminal: [detail-camera]}
+      target:
+        kind: surface
+        surface: detail-sdr
+        width: 480
+        height: 270
+        exclude:
+          - {compositionInstances: [], terminal: [security-screen]}
+    - camera: {compositionInstances: [], terminal: [detail-camera]}
+      colorPipeline: hdr
+      bloom: {intensity: 0.5}
+      target:
+        kind: surface
+        surface: detail-hdr
+        width: 480
+        height: 270
+        exclude:
+          - {compositionInstances: [], terminal: [security-screen]}
+          - {compositionInstances: [], terminal: [wall]}

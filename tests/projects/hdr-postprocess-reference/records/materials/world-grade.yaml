@@ -1,0 +1,6 @@
+id: world-grade
+label: World grade
+data:
+  base: {kind: material, material: tint}
+  parameters:
+    u_tint: {value: [0.5, 1, 0.5, 1]}

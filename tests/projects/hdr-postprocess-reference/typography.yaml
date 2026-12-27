@@ -1,0 +1,7 @@
+defaultStyle: body
+fallbackFontStack: [dejavusans]
+fontFamilies:
+  dejavusans: {regular: dejavusans}
+styles:
+  body: {fontFamily: dejavusans, size: 26, color: "#ffffff"}
+  sign: {extends: body, size: 52, color: "#ff60c0"}

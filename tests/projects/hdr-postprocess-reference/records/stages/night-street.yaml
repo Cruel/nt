@@ -1,0 +1,93 @@
+id: night-street
+label: Illustrated night street
+data:
+  space: canvas-2d
+  toneMapping: aces
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    - id: pink-sign
+      bounds: {x: 60, "y": 60, width: 320, height: 160}
+      visual: {kind: image, image: neon-sign}
+      gridMesh: {columns: 16, rows: 8}
+      deformation:
+        kind: sway
+        direction: [1, 0]
+        amplitude: 24
+        frequency: 0.5
+        phase: 0
+        anchor: [0.5, 0]
+        clock: gameplay
+        influence: {image: sway-weight, channel: r}
+      compositing:
+        emission: {strength: 10, mask: {image: neon-mask, channel: r}}
+    - id: cyan-sign
+      bounds: {x: 440, "y": 60, width: 320, height: 160}
+      visual: {kind: image, image: neon-sign}
+      compositing:
+        emission: {strength: 10, mask: {image: neon-mask, channel: g}}
+    # The matrix turns red into green and blue into black, so only the left half can emit.
+    - id: graded-panel
+      bounds: {x: 820, "y": 60, width: 160, height: 160}
+      visual: {kind: image, image: split-panel}
+      compositing:
+        colorMatrix: [0, 0, 0, 0, 0, 1, 0, 0, 0, -0.02, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]
+        emission: {strength: 6}
+    - id: waking-tube
+      bounds: {x: 1040, "y": 80, width: 180, height: 40}
+      visualColor: "#c0c0c0"
+      compositing:
+        emission: {strength: 0}
+      motion: {track: tube-wakes}
+    - id: dark-tube
+      bounds: {x: 1040, "y": 180, width: 180, height: 40}
+      visualColor: "#c0c0c0"
+    - id: misty-sign
+      flatten: true
+      flattenBounds: {x: 60, "y": 270, width: 340, height: 140}
+      compositing:
+        blurRadius: 6
+        emission: {strength: 4, tint: "#ffb0e0"}
+      children:
+        - id: open-late
+          text: {style: sign, bounds: {x: 80, "y": 290, width: 300, height: 70}, content: "OPEN LATE"}
+        - id: underline
+          bounds: {x: 90, "y": 370, width: 280, height: 14}
+          visualColor: "#ff60c0"
+    - id: hidden-tube
+      bounds: {x: 500, "y": 310, width: 340, height: 24}
+      visualColor: "#30a0ff"
+      compositing:
+        emission: {strength: 12}
+    - id: lamp-post
+      bounds: {x: 620, "y": 260, width: 100, height: 130}
+      visualColor: "#080a0c"
+    - id: tube-on-white
+      bounds: {x: 500, "y": 480, width: 120, height: 16}
+      visualColor: "#ffffff"
+      compositing: {emission: {strength: 8}}
+    - id: tube-on-brick
+      bounds: {x: 780, "y": 480, width: 120, height: 16}
+      visualColor: "#ffffff"
+      compositing: {emission: {strength: 8}}
+    - id: tube-on-black
+      bounds: {x: 1060, "y": 480, width: 120, height: 16}
+      visualColor: "#ffffff"
+      compositing: {emission: {strength: 8}}
+    - id: red-on-white
+      bounds: {x: 500, "y": 580, width: 120, height: 16}
+      visualColor: "#ff2010"
+      compositing: {emission: {strength: 12}}
+    - id: red-on-brick
+      bounds: {x: 780, "y": 580, width: 120, height: 16}
+      visualColor: "#ff2010"
+      compositing: {emission: {strength: 12}}
+    - id: red-on-black
+      bounds: {x: 1060, "y": 580, width: 120, height: 16}
+      visualColor: "#ff2010"
+      compositing: {emission: {strength: 12}}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
+      colorPipeline: hdr
+      bloom: {intensity: 0.6}

@@ -1,0 +1,8 @@
+id: notice
+label: Courtyard notice
+data:
+  displayName: Courtyard notice
+  rml: {sourceMode: file}
+  rcss: {sourceMode: file}
+  lua: {sourceMode: none}
+  script: {enabled: false}

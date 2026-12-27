@@ -1,0 +1,22 @@
+id: street-wall
+label: SDR street behind the neon
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    - id: night
+      bounds: {x: 0, "y": 0, width: 1280, height: 720}
+      visualColor: "#0b1020"
+    - id: white-wall
+      bounds: {x: 440, "y": 440, width: 240, height: 200}
+      visualColor: "#ffffff"
+    - id: brick-wall
+      bounds: {x: 720, "y": 440, width: 240, height: 200}
+      visualColor: "#804030"
+    - id: black-wall
+      bounds: {x: 1000, "y": 440, width: 240, height: 200}
+      visualColor: "#000000"
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

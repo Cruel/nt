@@ -1,0 +1,14 @@
+id: courtyard
+label: Mixed World and Canvas courtyard
+data:
+  displayName: Lantern Court
+  description: Lit, toon and unlit Models with shared SDR and HDR cameras.
+  stages:
+    - {slotId: world, stage: courtyard}
+    - {slotId: overlay, stage: courtyard-overlay}
+  features:
+    - {id: world-grade, label: Grade the world, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: screen-grade, label: Grade the whole screen, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+    - {id: clear-grades, label: Clear both grades, traits: [], localProperties: [], defaultProperties: [], inventories: []}
+  exits:
+    - {id: next, label: Amber gallery, direction: east, target: gallery-amber}

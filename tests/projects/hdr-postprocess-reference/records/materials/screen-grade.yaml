@@ -1,0 +1,6 @@
+id: screen-grade
+label: Screen grade
+data:
+  base: {kind: material, material: tint}
+  parameters:
+    u_tint: {value: [1, 0.5, 0.5, 1]}

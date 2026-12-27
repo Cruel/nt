@@ -1,0 +1,29 @@
+id: courtyard-overlay
+label: Crisp portrait and camera monitors
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1280, 720]}
+    - id: musician
+      bounds: {x: 1120, "y": 460, width: 160, height: 240}
+      visual: {kind: image, image: portrait}
+    - id: monitor-sdr
+      bounds: {x: 850, "y": 380, width: 240, height: 135}
+      visualOutput: {surface: detail-sdr, mount: world}
+    - id: monitor-hdr-back
+      bounds: {x: 850, "y": 530, width: 240, height: 135}
+      visualColor: "#203040"
+    - id: monitor-hdr
+      bounds: {x: 850, "y": 530, width: 240, height: 135}
+      visualOutput: {surface: detail-hdr, mount: world}
+    - id: glow-stencil
+      bounds: {x: 590, "y": 560, width: 240, height: 135}
+      visualColor: "#ffe040"
+      compositing:
+        mask: {output: {surface: detail-hdr, mount: world}, channel: a, coordinates: artwork}
+    - id: caption
+      text: {style: body, bounds: {x: 850, "y": 345, width: 240, height: 34}, content: "SDR / HDR"}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport, admitsInput: false}

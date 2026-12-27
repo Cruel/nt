@@ -1,0 +1,8 @@
+id: neon-pink
+label: Solid neon pink
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/neon-pink.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 4, height: 4, hasAlpha: false, orientation: 1}

@@ -1,0 +1,8 @@
+id: neon-mask
+label: Packed Emission Mask
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/neon-mask.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 160, height: 80, hasAlpha: true, orientation: 1}

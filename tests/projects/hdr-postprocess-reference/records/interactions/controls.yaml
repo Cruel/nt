@@ -1,0 +1,98 @@
+id: controls
+label: Postprocess controls
+data:
+  rules:
+    - id: world-grade
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: courtyard, featureId: world-grade}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - id: apply
+            kind: run-lua
+            source: |
+              assert(noveltea.presentation.set_postprocess('world-grade', 'world-grade', {owner = 'room', scope = 'world'}))
+    - id: screen-grade
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: courtyard, featureId: screen-grade}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - id: apply
+            kind: run-lua
+            source: |
+              assert(noveltea.presentation.set_postprocess('screen-grade', 'screen-grade', {owner = 'room', scope = 'full-game-viewport'}))
+    - id: clear-grades
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: courtyard, featureId: clear-grades}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - id: apply
+            kind: run-lua
+            source: |
+              assert(noveltea.presentation.clear_postprocess('world-grade', {owner = 'room'}))
+              assert(noveltea.presentation.clear_postprocess('screen-grade', {owner = 'room'}))
+    - id: amber-roll-off
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: gallery-amber, featureId: roll-off}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - {id: apply, kind: set-global-property, variable: roll-amount, value: 0}
+    - id: amber-roll-on
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: gallery-amber, featureId: roll-on}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - {id: apply, kind: set-global-property, variable: roll-amount, value: 1}
+    - id: cobalt-roll-off
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: gallery-cobalt, featureId: roll-off}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - {id: apply, kind: set-global-property, variable: roll-amount, value: 0}
+    - id: cobalt-roll-on
+      verb: inspect
+      slots:
+        - slotId: target
+          selectors:
+            - kind: exact
+              subject: {kind: feature, feature: {ownerKind: room, room: gallery-cobalt, featureId: roll-on}}
+      offer: {slotId: target, rank: 20, primary: true}
+      priority: 20
+      program:
+        instructions:
+          - {id: apply, kind: set-global-property, variable: roll-amount, value: 1}

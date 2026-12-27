@@ -1,0 +1,12 @@
+id: clock-tick
+label: Clock tick
+data:
+  base: {kind: preset, preset: postprocess-tint}
+  shader:
+    fragment: {kind: project, path: shaders/clock-tick.fs.sc}
+  parameters:
+    u_seconds: {type: float, value: 0}
+    u_row: {type: float, value: 0}
+    u_frameWidth: {type: float, value: 1280}
+    u_frameHeight: {type: float, value: 720}
+    u_tickColor: {type: color, value: [1, 1, 1, 1]}

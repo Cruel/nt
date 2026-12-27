@@ -1,0 +1,8 @@
+id: portrait
+label: Street musician portrait
+data:
+  kind: image
+  source: {type: project-file, path: assets/images/portrait.png}
+  mimeType: image/png
+  extension: .png
+  imageMetadata: {width: 128, height: 192, hasAlpha: true, orientation: 1}

@@ -1,0 +1,7 @@
+<rml>
+<head><title>Courtyard notice</title></head>
+<body>
+  <div id="paper"></div>
+  <div id="seal"></div>
+</body>
+</rml>

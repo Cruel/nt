@@ -1,0 +1,10 @@
+id: night-street
+label: Illustrated night street
+data:
+  displayName: Night street
+  description: Neon in linear light over white, brick and black walls.
+  stages:
+    - {slotId: wall, stage: street-wall}
+    - {slotId: street, stage: night-street}
+  exits:
+    - {id: next, label: Courtyard, direction: east, target: courtyard}

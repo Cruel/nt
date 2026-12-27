@@ -1,0 +1,3 @@
+id: roll-amount
+label: Channel roll amount
+data: {type: number, value: 1}
