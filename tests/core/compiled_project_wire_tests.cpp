@@ -207,8 +207,6 @@ TEST_CASE("Scene and Dialogue cues share spatial selectors and acoustic settings
     const auto bound = [&]() {
         auto decoded = decode_shared_project(document, "dialogue-binding.json");
         REQUIRE(decoded);
-        // World settings on a cue do not make a Canvas project need a World player.
-        CHECK_FALSE(decoded.value().required_features().contains("spatial-3d"));
         const auto& block =
             std::get<DialogueSequenceBlock>(decoded.value().dialogues[0].program.blocks[0]);
         std::vector<std::optional<AudioSpatialBinding>> result;
@@ -248,6 +246,15 @@ TEST_CASE("Scene and Dialogue cues share spatial selectors and acoustic settings
         }
     }
 
+    // The linker owns these rules, so the document must link before each case breaks it.
+    document["stages"].push_back(parse(R"({"id":"parlor","space":"canvas-2d","nodes":[
+        {"id":"camera","camera":{"projection":"canvas-2d"}},
+        {"id":"shelf","children":[{"id":"radio"}]}]})"));
+    const auto linked = decode_compiled_project(document);
+    REQUIRE(linked);
+    // World settings on a cue do not make a Canvas project need a World player.
+    CHECK_FALSE(linked.value().required_features().contains("spatial-3d"));
+
     auto& binding = (*sfx)["spatialBinding"];
     SECTION("explicit pan with a cone") { binding["mode"] = "pan"; }
     SECTION("spatial mode with a manual pan")
@@ -277,7 +284,7 @@ TEST_CASE("Scene and Dialogue cues share spatial selectors and acoustic settings
         binding = parse(R"({"kind":"character-presentation",
             "character":{"kind":"character","id":"hero"}})");
     }
-    CHECK_FALSE(decode_shared_project(document, "dialogue-binding.json"));
+    CHECK_FALSE(decode_compiled_project(document));
 }
 
 TEST_CASE("compiled Dialogue Voice initial offset is accepted only on Voice", "[audio]")
