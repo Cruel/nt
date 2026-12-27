@@ -240,7 +240,7 @@ private:
 
     struct Candidate {
         core::editor::FocusedEditorDocumentRequest request;
-        std::optional<core::editor::TypedEditorRoomPreviewDocument> room_document;
+        std::unique_ptr<core::editor::TypedEditorRoomPreviewDocument> room_document;
         FocusedState state;
         std::vector<core::editor::TypedFocusedRoomLayoutDefinition> mounted_layouts;
         assets::AssetSourceGeneration source_generation;
@@ -292,11 +292,12 @@ private:
                          const ShaderMaterialProject& materials,
                          assets::AssetSourceGeneration generation,
                          const FocusedState* room = nullptr);
-    [[nodiscard]] core::Result<FocusedState, core::Diagnostics> prepare_room_state(
+    [[nodiscard]] core::Result<std::unique_ptr<FocusedState>, core::Diagnostics> prepare_room_state(
         const core::editor::FocusedEditorDocumentRequest& request,
         const core::editor::TypedEditorRoomPreviewDocument& document,
         std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts);
-    [[nodiscard]] core::Result<FocusedState, core::Diagnostics> prepare_stage_state(
+    [[nodiscard]] core::Result<std::unique_ptr<FocusedState>, core::Diagnostics>
+    prepare_stage_state(
         const core::editor::FocusedEditorDocumentRequest& request,
         const core::editor::TypedEditorStagePreviewDocument& document,
         std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts,
@@ -325,8 +326,8 @@ private:
     assets::MandatoryPublicationScope m_publication_scope;
     FocusedState m_committed;
     FocusedState m_rollback;
-    std::optional<Candidate> m_candidate;
-    std::optional<NonRoomCandidate> m_non_room_candidate;
+    std::unique_ptr<Candidate> m_candidate;
+    std::unique_ptr<NonRoomCandidate> m_non_room_candidate;
     std::string m_project_instance_id;
     std::uint64_t m_latest_apply_sequence = 0;
     std::uint64_t m_resource_generation = 0;

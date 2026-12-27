@@ -40,8 +40,8 @@ if(EMSCRIPTEN)
     target_link_options(noveltea-sandbox PRIVATE
         -sUSE_WEBGL2=1
         -sALLOW_MEMORY_GROWTH=1
-        # Match the player and editor preview's runtime initialization stack headroom.
-        -sSTACK_SIZE=131072
+        # Match the player and editor preview's 1 MiB runtime stack headroom.
+        -sSTACK_SIZE=1048576
         -sEXIT_RUNTIME=0
         -sFORCE_FILESYSTEM=1
         "-sEXPORTED_FUNCTIONS=['_main','_noveltea_preview_resize','_noveltea_preview_backbuffer_width','_noveltea_preview_backbuffer_height','_noveltea_phase5b_audio_smoke']"

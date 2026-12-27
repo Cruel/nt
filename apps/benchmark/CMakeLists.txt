@@ -163,7 +163,7 @@ if(EMSCRIPTEN)
     add_dependencies(noveltea-benchmark-app noveltea-benchmark-web-assets)
     target_link_options(noveltea-benchmark-app PRIVATE
         -sUSE_WEBGL2=1 -sALLOW_MEMORY_GROWTH=1 -sEXIT_RUNTIME=0 -sFORCE_FILESYSTEM=1
-        -sSTACK_SIZE=131072
+        -sSTACK_SIZE=1048576
         "SHELL:--shell-file ${PROJECT_SOURCE_DIR}/web/benchmark_shell.html"
         # Debug Web Engine builds can include the ImGui debug frontend, whose
         # export helper calls this symbol. The benchmark does not initialize

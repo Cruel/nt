@@ -2288,13 +2288,13 @@ append_focused_animation(WorldPresentationResourceCatalog& catalog,
     return Result::success();
 }
 
-core::Result<FocusedPreviewPresenter::FocusedState, core::Diagnostics>
+core::Result<std::unique_ptr<FocusedPreviewPresenter::FocusedState>, core::Diagnostics>
 FocusedPreviewPresenter::prepare_room_state(
     const core::editor::FocusedEditorDocumentRequest& request,
     const core::editor::TypedEditorRoomPreviewDocument& document,
     std::vector<core::editor::TypedFocusedRoomLayoutDefinition>& mounted_layouts)
 {
-    using Result = core::Result<FocusedState, core::Diagnostics>;
+    using Result = core::Result<std::unique_ptr<FocusedState>, core::Diagnostics>;
     if (document.static_project) {
         if (!request.static_only || !document.spatial || document.room_id != request.record_id)
             return Result::failure({error("editor_preview.static_room_context",
@@ -2372,7 +2372,7 @@ FocusedPreviewPresenter::prepare_room_state(
                                             std::move(projected).value());
         if (!prepared)
             return prepared;
-        auto& state = prepared.value();
+        auto& state = *prepared.value();
         state.owner.room_adapter = true;
         state.room_resolution = std::move(resolved).value();
         state.static_gameplay_values.mode = "room";
@@ -2436,7 +2436,8 @@ FocusedPreviewPresenter::prepare_room_state(
             std::shared_ptr<runtime::RuntimeCursorCommandProvider>(execution, &executor.gateway());
         return prepared;
     }
-    FocusedState state;
+    auto state_holder = std::make_unique<FocusedState>();
+    auto& state = *state_holder;
     state.owner = {.kind = FocusedContentKind::Stage,
                    .project_instance_id = request.project_instance_id,
                    .record_id = request.record_id,
@@ -2453,13 +2454,11 @@ FocusedPreviewPresenter::prepare_room_state(
     state.world_revision = request.apply_sequence;
     const auto generation = runtime::CapabilityGeneration::from_number(request.apply_sequence);
     if (!generation)
-        return core::Result<FocusedState, core::Diagnostics>::failure(
-            {error("editor_preview.focused_generation_invalid",
-                   "Focused preview apply sequence must be nonzero")});
+        return Result::failure({error("editor_preview.focused_generation_invalid",
+                                      "Focused preview apply sequence must be nonzero")});
     auto environment = m_dependencies.scripts.create_environment(data_asset_bindings(request));
     if (!environment)
-        return core::Result<FocusedState, core::Diagnostics>::failure(
-            script_error(environment.error()));
+        return Result::failure(script_error(environment.error()));
     state.script_environment = *environment.value_if();
     state.query_provider = std::make_shared<FocusedRoomQueryProvider>(
         document.lua_admission, document.query_state, *generation);
@@ -2496,8 +2495,7 @@ FocusedPreviewPresenter::prepare_room_state(
         auto appended = append_focused_animation(state.world_catalog, std::move(resource), request);
         if (!appended) {
             release_state(state);
-            return core::Result<FocusedState, core::Diagnostics>::failure(
-                std::move(appended).error());
+            return Result::failure(std::move(appended).error());
         }
     }
     for (const auto& layout : document.layouts)
@@ -2507,8 +2505,7 @@ FocusedPreviewPresenter::prepare_room_state(
                              *state.query_provider, *generation);
     if (!resolution) {
         release_state(state);
-        return core::Result<FocusedState, core::Diagnostics>::failure(
-            std::move(resolution).error());
+        return Result::failure(std::move(resolution).error());
     }
     state.room_resolution = std::move(resolution.value_if()->first);
     mounted_layouts = std::move(resolution.value_if()->second);
@@ -2521,7 +2518,7 @@ FocusedPreviewPresenter::prepare_room_state(
         core::RoomLoweringDraftBuilder::prepare(*state.room_resolution, visuals.value());
     if (!snapshot) {
         release_state(state);
-        return core::Result<FocusedState, core::Diagnostics>::failure(std::move(snapshot).error());
+        return Result::failure(std::move(snapshot).error());
     }
     snapshot.value_if()->publication.revision =
         core::PresentationSnapshotRevision::from_number(request.apply_sequence);
@@ -2859,26 +2856,26 @@ FocusedPreviewPresenter::prepare_room_state(
         stage_cast};
     if (!document.spatial) {
         release_state(state);
-        return core::Result<FocusedState, core::Diagnostics>::failure(
+        return Result::failure(
             {error("editor_preview.invalid_room_stack", "Room requires an explicit Stage stack.")});
     }
     auto stages = core::RoomStageProjection::prepare(previous, catalog, {room},
                                                      *document.spatial->definitions);
     if (!stages) {
         release_state(state);
-        return core::Result<FocusedState, core::Diagnostics>::failure(std::move(stages).error());
+        return Result::failure(std::move(stages).error());
     }
     auto spatial =
         prepare_stage_state(request, *document.spatial, mounted_layouts,
                             decoded_id<core::RoomId>(document.room_id), std::move(stages).value());
     if (!spatial) {
         release_state(state);
-        return core::Result<FocusedState, core::Diagnostics>::failure(std::move(spatial).error());
+        return Result::failure(std::move(spatial).error());
     }
-    state.occurrences = std::move(spatial.value().occurrences);
-    state.world_catalog = std::move(spatial.value().world_catalog);
-    state.controllers = std::move(spatial.value().controllers);
-    state.controller_audio_paths = std::move(spatial.value().controller_audio_paths);
+    state.occurrences = std::move(spatial.value()->occurrences);
+    state.world_catalog = std::move(spatial.value()->world_catalog);
+    state.controllers = std::move(spatial.value()->controllers);
+    state.controller_audio_paths = std::move(spatial.value()->controller_audio_paths);
     snapshot.value_if()->publication.stages =
         std::make_shared<const core::StageSnapshot>(state.occurrences.snapshot());
     state.snapshot = std::move(snapshot.value_if()->publication);
@@ -2886,10 +2883,10 @@ FocusedPreviewPresenter::prepare_room_state(
     state.static_gameplay_values.room = state.room_resolution->view;
     state.static_gameplay_values.inventory = {};
     state.static_gameplay_values.text_log = {};
-    return core::Result<FocusedState, core::Diagnostics>::success(std::move(state));
+    return Result::success(std::move(state_holder));
 }
 
-core::Result<FocusedPreviewPresenter::FocusedState, core::Diagnostics>
+core::Result<std::unique_ptr<FocusedPreviewPresenter::FocusedState>, core::Diagnostics>
 FocusedPreviewPresenter::prepare_stage_state(
     const core::editor::FocusedEditorDocumentRequest& request,
     const core::editor::TypedEditorStagePreviewDocument& document,
@@ -2897,7 +2894,7 @@ FocusedPreviewPresenter::prepare_stage_state(
     std::optional<core::RoomId> room, std::optional<core::StageOccurrences> projected,
     bool defer_script_environment)
 {
-    using Result = core::Result<FocusedState, core::Diagnostics>;
+    using Result = core::Result<std::unique_ptr<FocusedState>, core::Diagnostics>;
     if (document.composition_context) {
         const auto& context = *document.composition_context;
         if (!request.composition_adapter || context.composition.text() != request.record_id)
@@ -3049,7 +3046,8 @@ FocusedPreviewPresenter::prepare_stage_state(
         return prepare_stage_state(request, wrapped, mounted_layouts, std::nullopt, std::nullopt,
                                    defer_script_environment);
     }
-    FocusedState state;
+    auto state_holder = std::make_unique<FocusedState>();
+    auto& state = *state_holder;
     state.resource_stage_generation = request.resource_stage_generation;
     state.owner = {.kind = FocusedContentKind::Stage,
                    .project_instance_id = request.project_instance_id,
@@ -3375,7 +3373,7 @@ FocusedPreviewPresenter::prepare_stage_state(
     state.snapshot = std::move(snapshot);
     // The Room candidate owns the single Lua environment and query provider.
     if (room || defer_script_environment)
-        return Result::success(std::move(state));
+        return Result::success(std::move(state_holder));
     const auto generation = runtime::CapabilityGeneration::from_number(request.apply_sequence);
     if (!generation)
         return Result::failure(
@@ -3390,7 +3388,7 @@ FocusedPreviewPresenter::prepare_stage_state(
     state.cursor_commands = std::make_shared<FocusedCursorCommandProvider>(
         state.query_provider, m_dependencies.set_cursor, m_dependencies.set_cursor_image,
         m_dependencies.clear_cursor);
-    return Result::success(std::move(state));
+    return Result::success(std::move(state_holder));
 }
 
 bool FocusedPreviewPresenter::apply_transform_delta(
@@ -3501,7 +3499,8 @@ bool FocusedPreviewPresenter::apply_stage_transient_patch(
                                         std::nullopt, true);
     if (!prepared)
         return false;
-    auto prepared_state = std::move(*prepared.value_if());
+    auto prepared_state_holder = std::move(*prepared.value_if());
+    auto& prepared_state = *prepared_state_holder;
     if (!prepared_state.materials || !prepared_state.snapshot || !prepared_state.snapshot->stages ||
         !same_layout_mounts(*state.snapshot->stages, *prepared_state.snapshot->stages)) {
         release_state(prepared_state);
@@ -4157,42 +4156,42 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
             assets::MandatoryAssetGroupOptions{.show_overlay_immediately = false,
                                                .presentation_revision = std::nullopt});
         m_dependencies.bind_candidate_materials(nullptr);
-        m_non_room_candidate = NonRoomCandidate{
-            .request = std::move(request),
-            .document = std::move(*decoded.value_if()),
-            .materials = std::move(materials),
-            .source_generation = source_generation,
-            .asset_group = std::move(group),
-        };
+        auto non_room_candidate = std::make_unique<NonRoomCandidate>();
+        non_room_candidate->request = std::move(request);
+        non_room_candidate->document = std::move(*decoded.value_if());
+        non_room_candidate->materials = std::move(materials);
+        non_room_candidate->source_generation = source_generation;
+        non_room_candidate->asset_group = std::move(group);
+        m_non_room_candidate = std::move(non_room_candidate);
         return true;
     }
 
     std::vector<core::editor::TypedFocusedRoomLayoutDefinition> mounted_layouts;
-    std::optional<core::editor::TypedEditorRoomPreviewDocument> room_document;
-    auto prepared = [&]() -> core::Result<FocusedState, core::Diagnostics> {
+    std::unique_ptr<core::editor::TypedEditorRoomPreviewDocument> room_document;
+    using PreparedResult = core::Result<std::unique_ptr<FocusedState>, core::Diagnostics>;
+    auto prepared = [&]() -> PreparedResult {
         if (!request.room_adapter) {
             auto decoded = core::editor::decode_editor_stage_preview_document_text(
                 request.data_json, {}, request.composition_adapter);
             if (!decoded)
-                return core::Result<FocusedState, core::Diagnostics>::failure(
-                    std::move(decoded).error());
+                return PreparedResult::failure(std::move(decoded).error());
             if (decoded.value().inline_stage_room || request.record_id.starts_with("room:")) {
                 const auto& data = decoded.value();
                 if (request.composition_adapter || request.text_style_adapter ||
                     request.material_adapter || !data.inline_stage_room ||
                     !core::resolve_focused_stage_identity(*data.definitions, request.record_id) ||
                     data.mounts.front().stage.text() != request.record_id)
-                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                    return PreparedResult::failure(
                         {error("editor_preview.inline_stage_origin",
                                "Focused inline Stage does not match its Room-owned identity.")});
             }
             if (decoded.value().text_style_playback &&
                 (!request.text_style_adapter || request.static_only))
-                return core::Result<FocusedState, core::Diagnostics>::failure(
+                return PreparedResult::failure(
                     {error("editor_preview.invalid_text_playback",
                            "Interactive text playback is restricted to Text Style previews.")});
             if (request.character_adapter || decoded.value().character_preview) {
-                using Result = core::Result<FocusedState, core::Diagnostics>;
+                using Result = PreparedResult;
                 const auto invalid = [] {
                     return Result::failure({error("editor_preview.invalid_character_audition",
                                                   "Invalid detached Model Character preview.")});
@@ -4262,7 +4261,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                                                     std::move(projected).value());
                 if (!prepared)
                     return prepared;
-                auto& state = prepared.value();
+                auto& state = *prepared.value();
                 state.character_audition = FocusedCharacterAudition{audition->speech_level, {}};
                 if (audition->gesture) {
                     auto operation = core::make_character_gesture_operation(
@@ -4284,9 +4283,8 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                 const auto& data = decoded.value();
                 const core::Model* model = nullptr;
                 const auto invalid = [] {
-                    return core::Result<FocusedState, core::Diagnostics>::failure(
-                        {error("editor_preview.invalid_model_audition",
-                               "Unexpected Model audition target.")});
+                    return PreparedResult::failure({error("editor_preview.invalid_model_audition",
+                                                          "Unexpected Model audition target.")});
                 };
                 if (request.static_only || request.character_adapter ||
                     request.text_style_adapter || request.material_adapter)
@@ -4349,7 +4347,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                             return fade.first == std::pair{clip.layer, clip.clip};
                         });
                     }))
-                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                    return PreparedResult::failure(
                         {error("editor_preview.invalid_model_audition",
                                "Model audition fade has no admitted clip.")});
             }
@@ -4363,8 +4361,8 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                     !data.definitions->stages.contains(stage_id.value()) ||
                     !data.definitions->compositions.empty() || !data.layouts.empty() ||
                     data.mounts.size() != 1 || data.mounts.front().stage != stage_id.value())
-                    return core::Result<FocusedState, core::Diagnostics>::failure({error(
-                        "editor_preview.text_style_invalid", "Invalid focused Text Style card")});
+                    return PreparedResult::failure({error("editor_preview.text_style_invalid",
+                                                          "Invalid focused Text Style card")});
                 // The admission checks above established one matching Stage.
                 const auto& stage = data.definitions->stages.begin()->second;
                 if (stage.space != core::StageSpace::Canvas2D || stage.nodes.size() != 2 ||
@@ -4372,14 +4370,14 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                     !std::holds_alternative<core::Camera>(stage.nodes[0].attachments.front()) ||
                     stage.nodes[1].attachments.size() != 1 || !stage.nodes[0].children.empty() ||
                     !stage.nodes[1].children.empty())
-                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                    return PreparedResult::failure(
                         {error("editor_preview.text_style_invalid",
                                "Text Style preview requires one camera and one text attachment")});
                 const auto* text =
                     std::get_if<core::StageText>(&stage.nodes[1].attachments.front());
                 if (!text || text->style != style_id.value() ||
                     !std::holds_alternative<core::InlineText>(text->content.source))
-                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                    return PreparedResult::failure(
                         {error("editor_preview.text_style_invalid",
                                "Text Style preview does not match its selected style")});
             }
@@ -4389,7 +4387,7 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                 const auto* material =
                     find_material(data.shader_materials, MaterialId(request.record_id));
                 const auto invalid = [] {
-                    return core::Result<FocusedState, core::Diagnostics>::failure(
+                    return PreparedResult::failure(
                         {error("editor_preview.material_invalid",
                                "Invalid focused Engine3D Material swatch.")});
                 };
@@ -4424,19 +4422,19 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                 }
             }
             if (request.static_only && decoded.value().controllers)
-                return core::Result<FocusedState, core::Diagnostics>::failure(
+                return PreparedResult::failure(
                     {error("editor_preview.static_controller_authority",
                            "Static rendering cannot admit live Controller resources.")});
             if (request.static_only && !decoded.value().sample_time_ms)
-                return core::Result<FocusedState, core::Diagnostics>::failure(
+                return PreparedResult::failure(
                     {error("editor_preview.static_sample_required",
                            "Static Stage rendering requires an explicit sample time.")});
             if (!request.static_only && decoded.value().typography && !decoded.value().localization)
-                return core::Result<FocusedState, core::Diagnostics>::failure(
+                return PreparedResult::failure(
                     {error("editor_preview.static_localization_context",
                            "Focused Typography requires a pinned locale catalog.")});
             if (request.static_only && !m_dependencies.scripts.static_initialization_active())
-                return core::Result<FocusedState, core::Diagnostics>::failure(
+                return PreparedResult::failure(
                     {error("editor_preview.static_layout_not_admitted",
                            "Static Layout initialization requires an isolated script runtime.")});
             return prepare_stage_state(request, decoded.value(), mounted_layouts, std::nullopt,
@@ -4444,19 +4442,18 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         }
         auto decoded = core::editor::decode_editor_room_preview_document_text(request.data_json);
         if (!decoded)
-            return core::Result<FocusedState, core::Diagnostics>::failure(
-                std::move(decoded).error());
+            return PreparedResult::failure(std::move(decoded).error());
         if (request.static_only != bool(decoded.value().static_project))
-            return core::Result<FocusedState, core::Diagnostics>::failure(
+            return PreparedResult::failure(
                 {error("editor_preview.static_room_context",
                        "Static and interactive Room authority cannot be interchanged.")});
         if (!request.static_only) {
             auto closure = validate_room_manifest_closure(request, decoded.value());
             if (!closure)
-                return core::Result<FocusedState, core::Diagnostics>::failure(
-                    std::move(closure).error());
+                return PreparedResult::failure(std::move(closure).error());
         }
-        room_document = std::move(decoded).value();
+        room_document = std::make_unique<core::editor::TypedEditorRoomPreviewDocument>(
+            std::move(decoded).value());
         return prepare_room_state(request, *room_document, mounted_layouts);
     }();
     if (!prepared) {
@@ -4465,18 +4462,18 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         m_dependencies.complete(request, "failed", diagnostics);
         return false;
     }
+    auto prepared_state_holder = std::move(*prepared.value_if());
+    auto& prepared_state = *prepared_state_holder;
     const auto source_generation = m_dependencies.assets.source_generation_on_owner();
-    auto requests = build_asset_requests(request, *prepared.value_if()->materials,
-                                         source_generation, prepared.value_if());
+    auto requests = build_asset_requests(request, *prepared_state.materials, source_generation,
+                                         &prepared_state);
     if (!requests) {
         auto diagnostics = std::move(requests).error();
-        auto prepared_state = std::move(*prepared.value_if());
         release_state(prepared_state);
         m_dependencies.report(diagnostics);
         m_dependencies.complete(request, "failed", diagnostics);
         return false;
     }
-    auto prepared_state = std::move(*prepared.value_if());
     std::set<assets::AssetCacheKey> keys;
     for (const auto& descriptor : *requests.value_if())
         keys.insert(descriptor.cache_key);
@@ -4591,16 +4588,14 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
         assets::MandatoryAssetGroupOptions{.show_overlay_immediately = false,
                                            .presentation_revision = std::nullopt});
     m_dependencies.bind_candidate_materials(nullptr);
-    m_candidate = Candidate{.request = std::move(request),
-                            .room_document = std::move(room_document),
-                            .state = std::move(prepared_state),
-                            .mounted_layouts = std::move(mounted_layouts),
-                            .source_generation = source_generation,
-                            .asset_group = std::move(group),
-                            .prepared_world_resources = nullptr,
-                            .prepared_stage = nullptr,
-                            .transaction = std::nullopt,
-                            .workspace_viewport = false};
+    auto candidate = std::make_unique<Candidate>();
+    candidate->request = std::move(request);
+    candidate->room_document = std::move(room_document);
+    candidate->state = std::move(prepared_state);
+    candidate->mounted_layouts = std::move(mounted_layouts);
+    candidate->source_generation = source_generation;
+    candidate->asset_group = std::move(group);
+    m_candidate = std::move(candidate);
     return true;
 }
 
@@ -4625,8 +4620,8 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
 {
     if (!m_non_room_candidate)
         return;
-    auto candidate = std::move(*m_non_room_candidate);
-    m_non_room_candidate.reset();
+    auto candidate_holder = std::move(m_non_room_candidate);
+    auto& candidate = *candidate_holder;
     if (candidate.request.project_instance_id != m_project_instance_id ||
         candidate.request.apply_sequence != m_latest_apply_sequence) {
         candidate.asset_group->cancel_on_owner();
@@ -4635,7 +4630,8 @@ void FocusedPreviewPresenter::commit_non_room_candidate(assets::StructuredAssetL
     }
     auto transaction = m_publication_scope.begin_transaction_on_owner(std::move(leases),
                                                                       candidate.source_generation);
-    FocusedState prepared_state;
+    auto prepared_state_holder = std::make_unique<FocusedState>();
+    auto& prepared_state = *prepared_state_holder;
     prepared_state.owner = {.kind = owner_kind(candidate.request.kind),
                             .project_instance_id = candidate.request.project_instance_id,
                             .record_id = candidate.request.record_id,
@@ -4841,8 +4837,8 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
 {
     if (!m_candidate)
         return;
-    auto candidate = std::move(*m_candidate);
-    m_candidate.reset();
+    auto candidate_holder = std::move(m_candidate);
+    auto& candidate = *candidate_holder;
     if (candidate.request.project_instance_id != m_project_instance_id ||
         candidate.request.apply_sequence != m_latest_apply_sequence) {
         candidate.asset_group->cancel_on_owner();
@@ -5011,10 +5007,10 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
     // visible image is drawn after the handler.
     if (!candidate.request.static_only &&
         !candidate.prepared_stage->frame()->layout_surfaces.empty()) {
-        m_candidate = std::move(candidate);
+        m_candidate = std::move(candidate_holder);
         return;
     }
-    publish_candidate(std::make_unique<Candidate>(std::move(candidate)), &*layout_capabilities);
+    publish_candidate(std::move(candidate_holder), &*layout_capabilities);
 }
 
 void FocusedPreviewPresenter::publish_candidate(
@@ -5128,9 +5124,7 @@ void FocusedPreviewPresenter::update()
     if (!m_candidate)
         return;
     if (m_candidate->transaction) {
-        auto candidate = std::make_unique<Candidate>(std::move(*m_candidate));
-        m_candidate.reset();
-        publish_candidate(std::move(candidate), nullptr);
+        publish_candidate(std::move(m_candidate), nullptr);
         return;
     }
     m_candidate->asset_group->poll_on_owner();
