@@ -587,7 +587,9 @@ function PreviewHostSlot({
           controller={controller}
           routeId={host.lease.leaseId}
           ownerTabId={host.lease.ownerTabId}
-          visible={isVisible && !pointerEventsDisabled}
+          // Stays mounted while a drag elsewhere disables pointer events, which it inherits from this
+          // host. Unmounting would switch off the camera inset for the length of the drag.
+          visible={isVisible}
           shortcutsEnabled={activeGroupId === host.lease.groupId}
           activate={activateOwningTab}
         />
