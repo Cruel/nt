@@ -7,6 +7,7 @@ import {
   type ModelPlaybackFieldsValue,
 } from '@/editors/ModelPlaybackFields';
 import { ModelMorphWeightsFields } from '@/editors/stages/ModelPlaybackFields';
+import { LiveSlider } from '@/editors/stages/inspector/LiveSlider';
 
 it('automatically commits valid layer, crossfade, morph and visibility edits', () => {
   const value: ModelPlaybackFieldsValue = {
@@ -406,4 +407,16 @@ it('prevents mid-drag and post-release snap-back during 1.0 -> release -> immedi
     />,
   );
   expect(slider.value).toBe('0.2');
+});
+
+it('returns a LiveSlider to the saved value when its edit is rejected', async () => {
+  const onCommit = vi.fn(async () => false);
+  render(<LiveSlider label="Amount" value={0.2} min={0} max={1} onCommit={onCommit} />);
+  const slider = screen.getByLabelText<HTMLInputElement>('Amount');
+  fireEvent.pointerDown(slider);
+  fireEvent.change(slider, { target: { value: '0.7' } });
+  fireEvent.pointerUp(slider);
+  expect(onCommit).toHaveBeenCalledExactlyOnceWith(0.7);
+  expect(slider.value).toBe('0.7');
+  await vi.waitFor(() => expect(slider.value).toBe('0.2'));
 });

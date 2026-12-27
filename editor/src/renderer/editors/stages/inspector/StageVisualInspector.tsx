@@ -18,6 +18,7 @@ import { emptyMaterialApplication } from '../../../../shared/project-schema/auth
 import { resolveMaterialData } from '../../../../shared/project-schema/authoring-materials';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
 import { aspectPreservingBounds, type StageSpace } from '../stage-node-presets';
+import { liveFields, liveMember } from './live-fields';
 import { ScrubNumberField } from './ScrubNumberField';
 import { StageSurfaceSourceFields } from './StageSurfaceSourceFields';
 import type { SiblingOutput } from '../stage-room-contexts';
@@ -98,28 +99,14 @@ export function StageVisualInspector({
     [project],
   );
 
-  const scrubField = (
-    field: 'bounds' | 'sourceUv' | 'scrollPerSecond' | 'visualColor',
-    value: unknown,
-  ) => {
-    if (disabled) return;
-    transientScrub?.previewOps([
-      {
-        op: node[field] === undefined ? 'add' : 'replace',
-        path: `/${field}`,
-        value,
-      },
-    ]);
-  };
-  const cancelScrub = transientScrub ? () => transientScrub.cancel() : undefined;
-
-  const commit = async (patch: Partial<StageNodeData>): Promise<boolean> => {
-    if (disabled) return false;
-    transientScrub?.markCommitted(true);
-    const ok = await onCommitPatch(patch);
-    if (!ok) transientScrub?.cancel();
-    return ok;
-  };
+  const live = liveFields({
+    path: '',
+    data: node,
+    disabled,
+    transientScrub,
+    onCommit: (_next, patch) => onCommitPatch(patch),
+  });
+  const commit = live.patch;
 
   const handleModeChange = (nextMode: VisualSourceMode) => {
     if (nextMode === mode) return;
@@ -215,6 +202,7 @@ export function StageVisualInspector({
       ? project?.animations[node.visual.animation.$ref.id]?.data
       : undefined;
 
+  const color = live.field('visualColor', '');
   const updateSourceUv = (
     next: NonNullable<StageNodeData['sourceUv']>,
   ): Promise<boolean> | undefined => {
@@ -601,13 +589,13 @@ export function StageVisualInspector({
           ariaLabel={
             mode === 'color' ? t('stageInspector.visual.color') : t('stageInspector.visual.tint')
           }
+          disabled={color.disabled}
+          onScrub={color.onScrub}
+          onScrubCancel={color.onScrubCancel}
           value={node.visualColor ?? null}
           placeholder={t('stageInspector.visual.noTint')}
-          disabled={disabled}
           clearable={Boolean(node.visual || node.materialApplication)}
           compact
-          onScrub={transientScrub ? (next) => scrubField('visualColor', next) : undefined}
-          onScrubCancel={cancelScrub}
           onValueChange={(next) => {
             if (!next && !node.visual && !node.materialApplication) return undefined;
             return commit({ visualColor: next ?? undefined });
@@ -617,28 +605,11 @@ export function StageVisualInspector({
 
       <ScrubNumberField
         label={t('stageInspector.visual.opacity')}
-        ariaLabel={t('stageInspector.visual.opacity')}
-        value={node.visualOpacity ?? 1}
         min={0}
         max={1}
         step={0.01}
         precision={3}
-        disabled={disabled}
-        onScrub={
-          transientScrub
-            ? (next) => {
-                if (disabled) return;
-                transientScrub.previewOps([
-                  {
-                    op: node.visualOpacity === undefined ? 'add' : 'replace',
-                    path: '/visualOpacity',
-                    value: next,
-                  },
-                ]);
-              }
-            : undefined
-        }
-        onScrubCancel={cancelScrub}
+        {...live.field('visualOpacity', 1)}
         onCommit={(visualOpacity) =>
           commit({ visualOpacity: visualOpacity === 1 ? undefined : visualOpacity })
         }
@@ -683,56 +654,28 @@ export function StageVisualInspector({
             <ScrubNumberField
               label="X"
               ariaLabel={t('stageInspector.visual.boundsX')}
-              value={node.bounds.x}
               step={is2d ? 1 : 0.05}
-              disabled={disabled}
-              onScrub={
-                transientScrub ? (x) => scrubField('bounds', { ...node.bounds!, x }) : undefined
-              }
-              onScrubCancel={cancelScrub}
-              onCommit={(x) => commit({ bounds: { ...node.bounds!, x } })}
+              {...liveMember(live.field('bounds', node.bounds), 'x')}
             />
             <ScrubNumberField
               label="Y"
               ariaLabel={t('stageInspector.visual.boundsY')}
-              value={node.bounds.y}
               step={is2d ? 1 : 0.05}
-              disabled={disabled}
-              onScrub={
-                transientScrub ? (y) => scrubField('bounds', { ...node.bounds!, y }) : undefined
-              }
-              onScrubCancel={cancelScrub}
-              onCommit={(y) => commit({ bounds: { ...node.bounds!, y } })}
+              {...liveMember(live.field('bounds', node.bounds), 'y')}
             />
             <ScrubNumberField
               label="W"
               ariaLabel={t('stageInspector.visual.boundsWidth')}
-              value={node.bounds.width}
               min={0.001}
               step={is2d ? 1 : 0.05}
-              disabled={disabled}
-              onScrub={
-                transientScrub
-                  ? (width) => scrubField('bounds', { ...node.bounds!, width })
-                  : undefined
-              }
-              onScrubCancel={cancelScrub}
-              onCommit={(width) => commit({ bounds: { ...node.bounds!, width } })}
+              {...liveMember(live.field('bounds', node.bounds), 'width')}
             />
             <ScrubNumberField
               label="H"
               ariaLabel={t('stageInspector.visual.boundsHeight')}
-              value={node.bounds.height}
               min={0.001}
               step={is2d ? 1 : 0.05}
-              disabled={disabled}
-              onScrub={
-                transientScrub
-                  ? (height) => scrubField('bounds', { ...node.bounds!, height })
-                  : undefined
-              }
-              onScrubCancel={cancelScrub}
-              onCommit={(height) => commit({ bounds: { ...node.bounds!, height } })}
+              {...liveMember(live.field('bounds', node.bounds), 'height')}
             />
           </div>
         ) : null}
@@ -770,61 +713,37 @@ export function StageVisualInspector({
             <ScrubNumberField
               label="X"
               ariaLabel={t('stageInspector.visual.sourceUvX')}
-              value={node.sourceUv.x}
               min={0}
               max={Math.max(0, 1 - node.sourceUv.width)}
               step={0.01}
-              disabled={disabled}
-              onScrub={
-                transientScrub ? (x) => scrubField('sourceUv', { ...node.sourceUv!, x }) : undefined
-              }
-              onScrubCancel={cancelScrub}
+              {...liveMember(live.field('sourceUv', node.sourceUv), 'x')}
               onCommit={(x) => updateSourceUv({ ...node.sourceUv!, x })}
             />
             <ScrubNumberField
               label="Y"
               ariaLabel={t('stageInspector.visual.sourceUvY')}
-              value={node.sourceUv.y}
               min={0}
               max={Math.max(0, 1 - node.sourceUv.height)}
               step={0.01}
-              disabled={disabled}
-              onScrub={
-                transientScrub ? (y) => scrubField('sourceUv', { ...node.sourceUv!, y }) : undefined
-              }
-              onScrubCancel={cancelScrub}
+              {...liveMember(live.field('sourceUv', node.sourceUv), 'y')}
               onCommit={(y) => updateSourceUv({ ...node.sourceUv!, y })}
             />
             <ScrubNumberField
               label="W"
               ariaLabel={t('stageInspector.visual.sourceUvWidth')}
-              value={node.sourceUv.width}
               min={0.001}
               max={1 - node.sourceUv.x}
               step={0.01}
-              disabled={disabled}
-              onScrub={
-                transientScrub
-                  ? (width) => scrubField('sourceUv', { ...node.sourceUv!, width })
-                  : undefined
-              }
-              onScrubCancel={cancelScrub}
+              {...liveMember(live.field('sourceUv', node.sourceUv), 'width')}
               onCommit={(width) => updateSourceUv({ ...node.sourceUv!, width })}
             />
             <ScrubNumberField
               label="H"
               ariaLabel={t('stageInspector.visual.sourceUvHeight')}
-              value={node.sourceUv.height}
               min={0.001}
               max={1 - node.sourceUv.y}
               step={0.01}
-              disabled={disabled}
-              onScrub={
-                transientScrub
-                  ? (height) => scrubField('sourceUv', { ...node.sourceUv!, height })
-                  : undefined
-              }
-              onScrubCancel={cancelScrub}
+              {...liveMember(live.field('sourceUv', node.sourceUv), 'height')}
               onCommit={(height) => updateSourceUv({ ...node.sourceUv!, height })}
             />
           </div>
@@ -884,30 +803,14 @@ export function StageVisualInspector({
             <ScrubNumberField
               axis="x"
               ariaLabel={t('stageInspector.visual.scrollU')}
-              value={node.scrollPerSecond[0]}
               step={0.05}
-              disabled={disabled}
-              onScrub={
-                transientScrub
-                  ? (u) => scrubField('scrollPerSecond', [u, node.scrollPerSecond![1]])
-                  : undefined
-              }
-              onScrubCancel={cancelScrub}
-              onCommit={(u) => commit({ scrollPerSecond: [u, node.scrollPerSecond![1]] })}
+              {...liveMember(live.field('scrollPerSecond', node.scrollPerSecond), 0)}
             />
             <ScrubNumberField
               axis="y"
               ariaLabel={t('stageInspector.visual.scrollV')}
-              value={node.scrollPerSecond[1]}
               step={0.05}
-              disabled={disabled}
-              onScrub={
-                transientScrub
-                  ? (v) => scrubField('scrollPerSecond', [node.scrollPerSecond![0], v])
-                  : undefined
-              }
-              onScrubCancel={cancelScrub}
-              onCommit={(v) => commit({ scrollPerSecond: [node.scrollPerSecond![0], v] })}
+              {...liveMember(live.field('scrollPerSecond', node.scrollPerSecond), 1)}
             />
           </div>
         ) : null}

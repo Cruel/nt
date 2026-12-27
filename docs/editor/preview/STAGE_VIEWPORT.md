@@ -17,6 +17,7 @@ Preparing and publishing the picture is covered in [Focused previews](FOCUSED_PR
 | `editor/src/renderer/preview/stage-viewport-transaction.ts` | Queue from released gestures to commands |
 | `editor/src/renderer/preview/stage-transform-delta.ts` | Fast update for transform-only edits |
 | `editor/src/renderer/preview/use-stage-transient-scrub.ts` | Live changes while dragging an Inspector value |
+| `editor/src/renderer/editors/stages/inspector/live-fields.ts` | Connects one Inspector value to live preview, cancel and save |
 | `apps/editor_preview/viewport_edit_bridge.cpp` | C functions, camera, selection and ownership of the edit session |
 | `apps/editor_preview/viewport_edit_overlay.cpp` | Picking, gestures, snapping and outlines |
 | `apps/editor_preview/viewport_gizmo_2d.cpp`, `viewport_gizmo_3d.cpp` | Handles for Canvas and World |
@@ -57,6 +58,12 @@ document.
   committed document, and `clear-stage-transient-patch` restores it. It cannot load new assets, and it is not a
   way to change gameplay.
 - `set-focused-preview-sample-time`: moves the playhead.
+
+To make an Inspector control live, spread `liveFields(...).field(key, fallback)` into it. That covers the value,
+preview, cancel, rejection and one undo step per drag. Use `liveMember` for one number of a rectangle, vector or
+pair. `LiveSlider`, `ScrubNumberField` and `VecField` accept it directly. Keep gesture code in the control, and
+conversion between authored and compiled data in the section that needs it. `StageLightInspector.tsx` is the
+example. The Transform, Compositing, Deformation and Model sections still connect their fields by hand.
 
 ### Full replacements
 

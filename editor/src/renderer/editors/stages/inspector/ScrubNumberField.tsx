@@ -46,7 +46,7 @@ function parseEditableNumber(raw: string): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function suppressNextContextMenu(): void {
+export function suppressNextContextMenu(): void {
   if (typeof window === 'undefined') return;
   const cleanup = () => {
     window.clearTimeout(timer);

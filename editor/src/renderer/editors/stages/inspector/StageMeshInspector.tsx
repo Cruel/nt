@@ -6,6 +6,7 @@ import type { AuthoringProject } from '../../../../shared/project-schema/authori
 import { emptyMaterialApplication } from '../../../../shared/project-schema/authoring-material-applications';
 import { resolveMaterialData } from '../../../../shared/project-schema/authoring-materials';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
+import { liveFields } from './live-fields';
 import { StageSurfaceSourceFields } from './StageSurfaceSourceFields';
 import type { SiblingOutput } from '../stage-room-contexts';
 import { VecField, type Vec3Tuple } from './VecField';
@@ -37,7 +38,6 @@ export function StageMeshInspector({
 }: StageMeshInspectorProps) {
   const { t } = useTranslation('workspace');
   const hasLayoutSurface = Boolean(node.layoutSurface);
-  const size: Vec3Tuple = mesh.size ?? DEFAULT_MESH_SIZE;
   const hasMaterial = Boolean(mesh.materialApplication);
   const isBlendOnly = !hasMaterial && Boolean(mesh.transparent);
 
@@ -53,24 +53,13 @@ export function StageMeshInspector({
         .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id))
     : [];
 
-  const commitMesh = async (next: MeshData): Promise<boolean> => {
-    if (disabled) return false;
-    transientScrub?.markCommitted(true);
-    const ok = await onCommit(next);
-    if (!ok) transientScrub?.cancel();
-    return ok;
-  };
-
-  const scrubSize = (nextSize: Vec3Tuple) => {
-    if (disabled) return;
-    transientScrub?.previewOps([
-      {
-        op: mesh.size === undefined ? 'add' : 'replace',
-        path: '/mesh/size',
-        value: nextSize,
-      },
-    ]);
-  };
+  const live = liveFields({
+    path: '/mesh',
+    data: mesh,
+    disabled,
+    transientScrub,
+    onCommit: (next) => (next ? onCommit(next) : Promise.resolve(false)),
+  });
 
   return (
     <div className="space-y-2">
@@ -86,7 +75,7 @@ export function StageMeshInspector({
           onChange={(event) => {
             const primitive = event.currentTarget.value as MeshData['primitive'];
             if (primitive !== mesh.primitive) {
-              void commitMesh({ ...mesh, primitive });
+              void live.commit({ ...mesh, primitive });
             }
           }}
           className="h-6 rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
@@ -98,14 +87,10 @@ export function StageMeshInspector({
 
       <VecField
         label={t('stageInspector.mesh.size')}
-        value={size}
         dimensions={3}
         min={0.001}
         step={0.1}
-        disabled={disabled}
-        onScrub={transientScrub ? scrubSize : undefined}
-        onScrubCancel={transientScrub ? () => transientScrub.cancel() : undefined}
-        onCommit={(nextSize) => commitMesh({ ...mesh, size: nextSize })}
+        {...live.field('size', DEFAULT_MESH_SIZE)}
       />
 
       {!hasLayoutSurface && (surfaces.length > 0 || siblings.length > 0 || mesh.output) ? (
@@ -118,12 +103,12 @@ export function StageMeshInspector({
           onChange={(output) => {
             const { output: _old, ...rest } = mesh;
             if (!output) {
-              void commitMesh(rest);
+              void live.commit(rest);
               return;
             }
             // The live image takes the place of the texture and Material.
             const { texture: _texture, materialApplication: _material, ...plain } = rest;
-            void commitMesh({ ...plain, output });
+            void live.commit({ ...plain, output });
           }}
         />
       ) : null}
@@ -139,7 +124,7 @@ export function StageMeshInspector({
           onChange={(event) => {
             const id = event.currentTarget.value;
             const { texture: _old, ...rest } = mesh;
-            void commitMesh(
+            void live.commit(
               id ? { ...rest, texture: { $ref: { collection: 'assets', id } } } : rest,
             );
           }}
@@ -167,7 +152,7 @@ export function StageMeshInspector({
                 const { materialApplication: _old, ...restMesh } = mesh;
                 if (id) {
                   const { transparent: _transparent, ...cleanRest } = restMesh;
-                  void commitMesh({
+                  void live.commit({
                     ...cleanRest,
                     materialApplication: mesh.materialApplication
                       ? {
@@ -177,7 +162,7 @@ export function StageMeshInspector({
                       : emptyMaterialApplication(id),
                   });
                 } else {
-                  void commitMesh(restMesh);
+                  void live.commit(restMesh);
                 }
               }}
               className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
@@ -200,7 +185,7 @@ export function StageMeshInspector({
                 overrideLabel="Mesh override"
                 onChange={(application) => {
                   if (!disabled && application) {
-                    void commitMesh({ ...mesh, materialApplication: application });
+                    void live.commit({ ...mesh, materialApplication: application });
                   }
                 }}
               />
@@ -222,10 +207,10 @@ export function StageMeshInspector({
             onCheckedChange={(checked) => {
               if (checked) {
                 const { castShadows: _cast, ...rest } = mesh;
-                void commitMesh({ ...rest, transparent: true });
+                void live.commit({ ...rest, transparent: true });
               } else {
                 const { transparent: _old, ...rest } = mesh;
-                void commitMesh(rest);
+                void live.commit(rest);
               }
             }}
           />
@@ -239,7 +224,7 @@ export function StageMeshInspector({
           aria-label={t('lighting.castShadows')}
           checked={isBlendOnly ? false : (mesh.castShadows ?? true)}
           disabled={disabled || isBlendOnly}
-          onCheckedChange={(checked) => void commitMesh({ ...mesh, castShadows: checked })}
+          onCheckedChange={(checked) => void live.commit({ ...mesh, castShadows: checked })}
         />
       </div>
 
@@ -250,7 +235,7 @@ export function StageMeshInspector({
           aria-label={t('lighting.receiveShadows')}
           checked={mesh.receiveShadows ?? true}
           disabled={disabled}
-          onCheckedChange={(checked) => void commitMesh({ ...mesh, receiveShadows: checked })}
+          onCheckedChange={(checked) => void live.commit({ ...mesh, receiveShadows: checked })}
         />
       </div>
     </div>

@@ -384,6 +384,25 @@ export function StageModelInspector({
       }
     }, 0);
   };
+  // Model saves are queued and merged by `edit`, so they do not go through `liveFields`.
+  const liveWeights = (field: 'expressionWeights' | 'morphWeights') => ({
+    value: model?.[field] ?? {},
+    disabled: !writable,
+    onScrub: transientScrub
+      ? (value: Record<string, number>) => {
+          commitSeqRef.current += 1;
+          transientScrub.previewOps([{ op: 'add', path: `/model/${field}`, value }]);
+        }
+      : undefined,
+    onScrubCancel: transientScrub
+      ? () => {
+          commitSeqRef.current += 1;
+          transientScrub.cancel();
+        }
+      : undefined,
+    onChange: (value: Record<string, number>) =>
+      edit({ [field]: Object.keys(value).length ? value : undefined }),
+  });
   const setMaterialOverride = (key: string, patch: Partial<SlotOverride>) => {
     if (!model) return;
     const overrides = { ...model.materialOverrides };
@@ -635,67 +654,10 @@ export function StageModelInspector({
                     label: name,
                     defaultWeight: 0,
                   }))}
-                  value={model.expressionWeights ?? {}}
-                  disabled={!writable}
-                  onScrub={
-                    transientScrub
-                      ? (expressionWeights) => {
-                          commitSeqRef.current += 1;
-                          transientScrub.previewOps([
-                            {
-                              op: 'add',
-                              path: '/model/expressionWeights',
-                              value: expressionWeights,
-                            },
-                          ]);
-                        }
-                      : undefined
-                  }
-                  onScrubCancel={
-                    transientScrub
-                      ? () => {
-                          commitSeqRef.current += 1;
-                          transientScrub.cancel();
-                        }
-                      : undefined
-                  }
-                  onChange={(expressionWeights) =>
-                    edit({
-                      expressionWeights: Object.keys(expressionWeights).length
-                        ? expressionWeights
-                        : undefined,
-                    })
-                  }
+                  {...liveWeights('expressionWeights')}
                 />
               ) : null}
-              <ModelMorphWeightsFields
-                options={morphOptions}
-                value={model.morphWeights ?? {}}
-                disabled={!writable}
-                onScrub={
-                  transientScrub
-                    ? (morphWeights) => {
-                        commitSeqRef.current += 1;
-                        transientScrub.previewOps([
-                          { op: 'add', path: '/model/morphWeights', value: morphWeights },
-                        ]);
-                      }
-                    : undefined
-                }
-                onScrubCancel={
-                  transientScrub
-                    ? () => {
-                        commitSeqRef.current += 1;
-                        transientScrub.cancel();
-                      }
-                    : undefined
-                }
-                onChange={(morphWeights) =>
-                  edit({
-                    morphWeights: Object.keys(morphWeights).length ? morphWeights : undefined,
-                  })
-                }
-              />
+              <ModelMorphWeightsFields options={morphOptions} {...liveWeights('morphWeights')} />
             </InspectorSection>
           )}
 
