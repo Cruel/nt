@@ -1,6 +1,7 @@
 #include "tooling_native_asset_media.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <cstdlib>
 #include <string>
@@ -16,8 +17,60 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 extern char** environ;
 #endif
+
+std::filesystem::path resolve_asset_ffmpeg()
+{
+#if defined(_WIN32)
+    const auto* override = _wgetenv(L"NOVELTEA_FFMPEG");
+    if (override && *override)
+        return std::filesystem::path(override);
+#else
+    const auto* override = std::getenv("NOVELTEA_FFMPEG");
+    if (override && *override)
+        return override;
+#endif
+    namespace fs = std::filesystem;
+    try {
+        fs::path running;
+#if defined(_WIN32)
+        std::wstring buffer(32768, L'\0');
+        const auto count =
+            GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (count && count < buffer.size()) {
+            buffer.resize(count);
+            running = fs::path(buffer);
+        }
+#elif defined(__APPLE__)
+        std::uint32_t size = 0;
+        _NSGetExecutablePath(nullptr, &size);
+        std::string buffer(size, '\0');
+        if (_NSGetExecutablePath(buffer.data(), &size) == 0)
+            running = buffer.c_str();
+#else
+        running = "/proc/self/exe";
+#endif
+        if (!running.empty()) {
+            const auto directory = fs::canonical(running).parent_path();
+            const auto installation =
+                directory.filename() == "bin" ? directory.parent_path() : directory;
+#if defined(_WIN32)
+            const auto bundled = installation / "tools/ffmpeg/bin/ffmpeg.exe";
+#else
+            const auto bundled = installation / "tools/ffmpeg/bin/ffmpeg";
+#endif
+            if (fs::is_regular_file(bundled))
+                return bundled;
+        }
+    } catch (const fs::filesystem_error&) {
+        // Developer/test binaries can still use a pinned tool on PATH.
+    }
+    return "ffmpeg";
+}
 
 namespace {
 bool has_decoded_frame(std::string_view output)
@@ -63,9 +116,7 @@ std::wstring quote(std::wstring_view text)
 
 bool run_probe(const std::filesystem::path& source, std::string_view kind)
 {
-    const wchar_t* override = _wgetenv(L"NOVELTEA_FFMPEG");
-    const auto executable =
-        override && *override ? std::filesystem::path(override) : std::filesystem::path(L"ffmpeg");
+    const auto executable = resolve_asset_ffmpeg();
     const auto stream = kind == "audio" ? L"a" : L"v";
     const std::vector<std::wstring> args{executable.wstring(),
                                          L"-nostdin",
@@ -143,8 +194,7 @@ bool run_probe(const std::filesystem::path& source, std::string_view kind)
 #else
 bool run_probe(const std::filesystem::path& source, std::string_view kind)
 {
-    const char* override = std::getenv("NOVELTEA_FFMPEG");
-    const std::string program = override && *override ? override : "ffmpeg";
+    const auto program = resolve_asset_ffmpeg().string();
     const auto stream = kind == "audio" ? "a" : "v";
     const auto map = std::string("0:") + stream + ":0";
     const auto frames = std::string("-frames:") + stream;

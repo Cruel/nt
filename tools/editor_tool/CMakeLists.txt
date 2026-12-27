@@ -853,6 +853,11 @@ if(BUILD_TESTING)
             set(NOVELTEA_NATIVE_CLI_CERTIFY_FFMPEG "${_native_ffmpeg_candidate}")
         endif()
     endif()
+    add_test(NAME native_cli_audio_import_package
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/native_cli/audio_import_package.py"
+            "$<TARGET_FILE:noveltea-native-cli>" "${NOVELTEA_NATIVE_CLI_CERTIFY_FFMPEG}"
+            "${NOVELTEA_NATIVE_CLI_COMPILER_IDENTITY}")
+    set_tests_properties(native_cli_audio_import_package PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
     set(_native_cli_cold_player "")
     if(NOVELTEA_BUILD_PLAYER)
         set(_native_cli_cold_player "$<TARGET_FILE:noveltea-player>")

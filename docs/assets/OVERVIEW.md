@@ -24,8 +24,8 @@ A **record** names a file and gives it an ID. Preparation turns source files int
 **request** loads one of them, and a **lease** keeps it in memory.
 
 1. The editor or CLI imports a file and creates an Asset record.
-2. Preview, Play and export run the native compiler (`tools/project_authoring/`), which also prepares video and
-   models.
+2. Preview, Play and export run the native compiler (`tools/project_authoring/`). Runtime preparation
+   also prepares media and models.
 3. The files are mounted as `project:/`, from an `.ntpkg` or a staged folder. `AssetManager` reads them through
    `AssetSource`.
 4. `RuntimePresentationBridge` gives each new picture to `MandatoryAssetGate`, which requests everything it
@@ -61,7 +61,7 @@ Video:
 
 Preparation and packages:
 
-- `tools/project_authoring/native_runtime_media.cpp`: encoding video
+- `tools/project_authoring/native_runtime_media.cpp`: encoding video and audio
 - `tools/project_authoring/native_runtime_artifact.cpp`: choosing what a package contains
 - `engine/src/core/package_export.cpp`, `compiled_package.cpp`: writing and checking packages
 
@@ -85,7 +85,7 @@ Preparation and packages:
 
 ### Support another file extension
 
-1. Make sure players can decode it. Import checks sound and video with FFmpeg, which players do not have. See
+1. Make sure players can decode it or prepare a supported format. Import checks sound and video with FFmpeg, which players do not have. See
    [the audio formats](LOADING_AND_RESIDENCY.md#audio).
 2. Change `authoring-assets.ts` (`editor/src/shared/project-schema/`) and `kind()` in
    `tools/editor_tool/tooling_native_project_asset.cpp` together.

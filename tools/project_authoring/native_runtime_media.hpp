@@ -114,8 +114,8 @@ resolve_effective_video_picture_recipe(const jsoncons::json& project, const std:
 focused_media_work_directory(const std::filesystem::path& cache_root,
                              const std::filesystem::path& private_root);
 
-// Prepare the private runtime representation of semantic video Animation
-// motions. Failure is an exception; the caller discards the candidate artifact.
+// Prepare runtime video and Audio Asset files. Failure is an exception; the
+// caller discards the candidate artifact.
 // When cache_root is empty, verified media caches under root. When
 // read_cache_root is supplied and differs from cache_root, verified hits may be
 // reused read-only from read_cache_root while misses publish only into cache_root.

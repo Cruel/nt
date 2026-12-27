@@ -78,6 +78,8 @@ here, even inside the Project.
   size of each file. The package may contain only those files.
 - **Video** is converted by the pinned FFmpeg to VP9 in WebM, with an animated WebP for transparency. Frame durations
   come from the decoded timestamps, never from an average frame rate.
+- **Ogg and M4A audio** are prepared as FLAC in the same media cache. Localized audio uses the
+  prepared file for each selected Audio Asset. The source remains in the Project.
 - **Models** are prepared by `model_preparation.cpp`; see [Models](../rendering/MODELS.md).
 - **Notices** go to `licenses/index.json`. Each is non-empty UTF-8 text of up to 1 MiB, with at most 512 in total
   and no conflicting names.

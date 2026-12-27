@@ -1,4 +1,5 @@
 #include "tooling_native_c.h"
+#include "native_runtime_paths.hpp"
 #include "tooling_native_project_sync.hpp"
 
 #include <noveltea/core/player_bootstrap.hpp>
@@ -1061,12 +1062,19 @@ bool pinned_package_inputs_current(const std::filesystem::path& root, const Json
         return true;
     };
     if (!check(artifact["fileEntries"]) || !check(artifact["packageOptions"]["fileEntries"]) ||
+        (artifact.contains("audioInputs") && !check(artifact["audioInputs"])) ||
         (artifact.contains("videoInputs") && !check(artifact["videoInputs"])))
         return false;
     for (const auto& file : artifact["fileEntries"].array_range()) {
         if (!file.contains("kind"))
             continue;
         if (file.at("kind") == "video")
+            return false;
+        if (file.at("kind") == "audio" &&
+            noveltea::cli::requires_prepared_audio(file.at("packagePath").as_string_view()))
+            return false;
+        if (file.at("kind") == "prepared-audio" &&
+            (!artifact.contains("audioInputs") || artifact.at("audioInputs").empty()))
             return false;
         if (file.at("kind") == "prepared-media" &&
             (!artifact.contains("videoInputs") || artifact.at("videoInputs").empty()))

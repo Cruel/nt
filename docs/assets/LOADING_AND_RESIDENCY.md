@@ -47,8 +47,10 @@ the request system, publication or prefetch. Memory ceilings are in
 - Sound effects and UI sounds are fully decoded to 48 kHz stereo and charged at their real size.
 - Music, Ambience and Voice are streamed. Each source keeps two seconds of decoded sound and its own reader
   into the package, never a copy of the whole file.
-- Players decode WAV, FLAC and MP3, the formats built into miniaudio. Import also accepts `.ogg` and `.m4a`,
-  but no decoder for them is built into the engine.
+- The editor and CLI import WAV, FLAC, MP3, Ogg and M4A as Audio Assets. Players decode WAV, FLAC and MP3
+  through miniaudio.
+- Play and export convert Ogg (Vorbis or Opus) and M4A to FLAC with the bundled FFmpeg. The Project keeps
+  the source files and Asset IDs. Packages include the prepared FLAC as a seekable entry.
 - A playing sound holds its lease, so it cannot be evicted.
 - Playback that gameplay waits for is held until its asset is ready. UI sound never blocks. If it fails to load
   or is no longer wanted, it is dropped with a diagnostic.

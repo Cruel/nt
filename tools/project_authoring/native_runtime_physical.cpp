@@ -1162,7 +1162,12 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
                     stage_content_file(output_root, "working-text", overlay->second,
                                        entry.at("expectedSha256").as<std::string>()));
         };
+        std::set<std::string> prepared_audio;
         for (auto& entry : artifact.at("fileEntries").array_range()) {
+            if (entry.at("kind") == "prepared-audio") {
+                prepared_audio.insert(entry.at("packagePath").as<std::string>());
+                continue;
+            }
             if (entry.at("kind") == "prepared-media" || entry.at("kind") == "model" ||
                 entry.at("kind") == "prepared-model-image")
                 continue;
@@ -1182,7 +1187,8 @@ Json prepare_native_runtime_physical(const Json& assembled, const Json& admitted
                         json_access::value_or(entry, "expectedSha256", std::string{}))
                     throw PreparationError("model.staging_stale", "/artifact/fileEntries",
                                            "Generated Model file changed during preparation.");
-            } else if (entry.at("packagePath")
+            } else if (prepared_audio.contains(entry.at("packagePath").as<std::string>()) ||
+                       entry.at("packagePath")
                            .as<std::string>()
                            .starts_with("assets/.prepared-media/")) {
                 const auto source = runtime_path_from_utf8(entry.at("source").as<std::string>());

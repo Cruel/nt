@@ -12,6 +12,9 @@ Run the native CLI cases with:
 ctest --test-dir build/linux-debug -R '^native_cli_|^native_compiled_project_certification$|^native_runtime_(artifact_certification|physical)$' --output-on-failure
 ```
 
+`audio_import_package.py` covers import, preservation of Ogg and M4A sources,
+localized FLAC packaging and cache invalidation after changing an original.
+
 `narrative.py` exercises `noveltea narrative validate` and
 `noveltea narrative context` outside a Project against pinned upstream
 positive/negative catalogs, diagnostics/locations, bounded typed state,

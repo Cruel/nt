@@ -173,9 +173,10 @@ std::string mime(const fs::path& path)
         {".webp", "image/webp"},       {".gif", "image/gif"},         {".svg", "image/svg+xml"},
         {".ttf", "font/ttf"},          {".otf", "font/otf"},          {".woff", "font/woff"},
         {".woff2", "font/woff2"},      {".mp3", "audio/mpeg"},        {".ogg", "audio/ogg"},
-        {".wav", "audio/wav"},         {".lua", "text/x-lua"},        {".json", "application/json"},
-        {".txt", "text/plain"},        {".glb", "model/gltf-binary"}, {".gltf", "model/gltf+json"},
-        {".vrm", "model/gltf-binary"}, {".vrma", "model/gltf-binary"}};
+        {".flac", "audio/flac"},       {".m4a", "audio/mp4"},         {".wav", "audio/wav"},
+        {".lua", "text/x-lua"},        {".json", "application/json"}, {".txt", "text/plain"},
+        {".glb", "model/gltf-binary"}, {".gltf", "model/gltf+json"},  {".vrm", "model/gltf-binary"},
+        {".vrma", "model/gltf-binary"}};
     const auto it = types.find(ext);
     return it == types.end() ? "" : it->second;
 }

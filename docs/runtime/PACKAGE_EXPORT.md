@@ -17,6 +17,7 @@ A package is a ZIP file with safe relative paths:
 | `localization/<locale>.json` | Text for each language |
 | Asset files and shader binaries | Only what the package needs |
 | `assets/.prepared-media/` | Prepared video, masks and movie sound, with their own `manifest.json` |
+| `assets/.prepared-audio/` | Seekable FLAC files prepared from Ogg and M4A Audio Assets |
 | `assets/.prepared-models/<asset-id>/` | `model.ntpm` and its images |
 | `licenses/` | Notices from the Project, listed in `licenses/index.json` |
 

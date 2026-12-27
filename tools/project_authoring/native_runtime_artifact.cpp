@@ -886,6 +886,8 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
             Json entry = asset;
             const auto& data = object(object(authored_assets, id), "data");
             const auto kind = string(data, "kind");
+            if (kind == "audio" && requires_prepared_audio(string(entry, "path")))
+                entry["path"] = std::string(prepared_audio_package_prefix) + id + ".flac";
             Json mappings = Json::array();
             bool has_mappings = false;
             bool all_variant = true;
