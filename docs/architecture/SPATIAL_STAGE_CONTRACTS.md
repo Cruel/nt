@@ -451,7 +451,8 @@ Number, vector and color settings that may change at runtime are declared once, 
 and permitted writers. An address is attachment, behavior, an optional influence channel, and
 parameter. The Inspector, both validators, the decoder and Save Contract defaults all read these
 descriptors. The blur radius, the mask's offset, scale, rotation, cutoff and feather, the emission
-tint and strength, and every number of every deformation kind use them.
+tint and strength, every number of every deformation kind, and the gain and pitch of an
+[Audio Source](../runtime/AUDIO_PLAYBACK.md#audio-sources) use them.
 
 Run-time writers all name a parameter by its canonical path, which joins the address parts with dots:
 `compositing.blurRadius`, `compositing.mask.cutoff`, `deformation.sway.amplitude`, `deformation.weightedTransform.r.rotation`. Vectors are `[x, y]`,
@@ -473,7 +474,7 @@ mask stays loaded and the group stays shaded, so a writer can raise it later.
 - **Reactive Driver:** a `stageParameter` driver applies visual-only scalar or `[x, y]` offsets after
   controller overrides, staying neutral on static scrub and out of saves and picking.
 
-A Node must already carry the setting: a mask for `mask.*`, `emission` for `emission.*`, the same deformation kind, the
+A Node must already carry the setting: a mask for `mask.*`, `emission` for `emission.*`, an `audioSource` for `audioSource.*`, the same deformation kind, the
 same slot for `weightedTransform.*`, `flatten` for blur.
 Anything else is refused before publication, as is a value outside its range. Values apply in this
 order: authored or bound, saved override, replacing tracks, finite operations, additive tracks,
@@ -585,9 +586,9 @@ style.
 The save stores desired state per Node, in `stageNodes`, keyed by the durable key:
 
 - a row has `owner`, `slot`, `address`, `transform`, `feature`, `motion` and `compositionInputs`, plus
-  optional `light`, `compositing`, `deformation`, `modelPlayback`, `modelMotionPhase` and
+  optional `light`, `audioSource`, `compositing`, `deformation`, `modelPlayback`, `modelMotionPhase` and
   `controlledPlayback`. At least one value must be set.
-- `compositing` and `deformation` hold saved parameter overrides, keyed by the path inside the
+- `audioSource`, `compositing` and `deformation` hold saved parameter overrides, keyed by the path inside the
   attachment, such as `{"mask.cutoff": 0.2, "emission.tint": [0.1, 0.2, 0.9]}`. Empty objects, unknown paths and Nodes that cannot carry
   the parameter are rejected.
 - After restore, a key missing from a mounted owner is dropped with a diagnostic. Keys of an owner

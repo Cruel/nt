@@ -2738,6 +2738,24 @@ nativeIt('round-trips group bounds, child clips and Color Matrices in the Save C
   const clipped = contract({ compositing: { clip: rect } });
   expect(contract({})).toBe(baseline);
   expect(contract({ compositing: {} })).toBe(baseline);
+  const asset = { kind: 'asset', id: 'hum' } as const;
+  const audible = contract({ audioSource: { asset, playback: 'loop' } });
+  expect(audible).not.toBe(baseline);
+  expect(
+    contract({
+      audioSource: {
+        asset,
+        playback: 'loop',
+        purpose: 'ambience',
+        playing: true,
+        gain: 1,
+        pitch: 1,
+        pausePolicy: 'gameplay',
+        mode: 'spatial',
+      },
+    }),
+  ).toBe(audible);
+  expect(contract({ audioSource: { asset, playback: 'loop', gain: 0 } })).not.toBe(audible);
   const emitted = contract({ compositing: { emission: {} } });
   expect(emitted).toBe('sc2:b41962c051a0250234fe3890954b1a86');
   expect(contract({ compositing: { emission: { strength: 1, tint: '#ffffff' } } })).toBe(emitted);

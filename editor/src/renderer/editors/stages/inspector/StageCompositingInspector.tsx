@@ -8,7 +8,7 @@ import {
 import { ColorField } from '@/components/ui/color-field';
 import { Switch } from '@/components/ui/switch';
 import { ScrubNumberField } from './ScrubNumberField';
-import { StageImageSelect } from './StageImageSelect';
+import { StageAssetSelect } from './StageAssetSelect';
 import { Button } from '@/components/ui/button';
 import {
   attachmentTargetMissing,
@@ -274,7 +274,7 @@ function EmissionFields({
               )
             }
           />
-          <StageImageSelect
+          <StageAssetSelect
             label={t('stageInspector.compositing.emission.image')}
             emptyLabel={t('stageInspector.compositing.mask.none')}
             project={project}

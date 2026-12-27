@@ -519,14 +519,14 @@ void RuntimeAudioAdapter::cancel_owner(const core::PresentationOwner& owner) noe
         return true;
     });
     for (const auto& desired : m_desired) {
-        if (desired.desired.owner == owner) {
+        if (!desired.attached && desired.desired.owner == owner) {
             cancel_locale_replacement(desired.track);
             m_audio.stop_track(desired.track);
         }
     }
     std::erase_if(m_dormant, [&](const auto& loop) { return loop.owner == owner; });
     std::erase_if(m_desired, [&](const RealizedDesiredTrack& desired) {
-        return desired.desired.owner == owner;
+        return !desired.attached && desired.desired.owner == owner;
     });
     refresh_mix_and_pause();
 }
@@ -543,7 +543,8 @@ void RuntimeAudioAdapter::cancel_inactive_owners(
     for (const auto& active : m_active)
         collect(active.owner);
     for (const auto& desired : m_desired)
-        collect(desired.desired.owner);
+        if (!desired.attached)
+            collect(desired.desired.owner);
     for (const auto& owner : stale)
         cancel_owner(owner);
 }
@@ -623,14 +624,84 @@ void RuntimeAudioAdapter::follow_voice(SpatialVoice& voice) const
     evaluate_voice(voice);
 }
 
-std::optional<core::StereoGains>
-RuntimeAudioAdapter::desired_gains(const core::PresentationDesiredAudio& desired) const
+std::vector<RuntimeAudioAdapter::LoopIntent>
+RuntimeAudioAdapter::loop_intents(const std::vector<core::PresentationDesiredAudio>& desired,
+                                  const core::StageSnapshot* stages)
 {
+    std::vector<LoopIntent> result;
+    result.reserve(desired.size());
+    for (const auto& value : desired)
+        result.push_back({value});
+    if (!stages)
+        return result;
+    // A stopped or replaced loop leaves over one short fade instead of clicking.
+    constexpr std::chrono::milliseconds declick{20};
+    const auto instance = core::DesiredAudioInstanceId::create("audio-source");
+    for (const auto& stage : stages->stages)
+        for (const auto& node : stage.nodes) {
+            const auto* source = core::stage_audio_source(node.attachments);
+            if (!source || !source->playing)
+                continue;
+            const auto level = [&](std::string_view path, float authored) {
+                const auto found = node.desired_parameters.find(path);
+                return found == node.desired_parameters.end()
+                           ? authored
+                           : static_cast<float>(std::get<double>(found->second));
+            };
+            result.push_back(
+                {.desired = {.instance = *instance.value_if(),
+                             .owner = node.key.mount.owner,
+                             .purpose = source->purpose,
+                             .pause_policy = source->pause_policy,
+                             .asset = source->asset,
+                             .spatial =
+                                 core::AudioSpatialSource{
+                                     .origin = node.key,
+                                     .binding = {.target =
+                                                     core::compiled::StageNodeAudioSpatialBinding{
+                                                         .owner = std::nullopt,
+                                                         .room = std::nullopt,
+                                                         .slot = node.key.mount.slot,
+                                                         .address = node.key.address},
+                                                 .mode = source->mode,
+                                                 .attenuation = source->attenuation,
+                                                 .cone = source->cone}},
+                             .fade_out = declick,
+                             .replacement_key = std::nullopt},
+                 .attached = node.occurrence,
+                 .levels = {level("audioSource.gain", source->gain),
+                            level("audioSource.pitch", source->pitch)}});
+        }
+    return result;
+}
+
+bool RuntimeAudioAdapter::same_loop(const LoopIntent& left, const LoopIntent& right) noexcept
+{
+    return left.attached == right.attached &&
+           (left.attached || desired_key_equal(left.desired, right.desired));
+}
+
+core::StageAudioLevels RuntimeAudioAdapter::attached_levels(const LoopIntent& intent) const
+{
+    for (const auto& mount : m_acoustics.mounts)
+        if (const auto found = mount.levels.find(*intent.attached); found != mount.levels.end())
+            return found->second.final;
+    return intent.levels;
+}
+
+std::optional<core::StereoGains> RuntimeAudioAdapter::desired_gains(const LoopIntent& intent) const
+{
+    const auto& desired = intent.desired;
     if (!desired.spatial)
         return std::nullopt;
     // A loop is durable, so it follows whatever occurrence presents its target now.
     auto voice = make_voice(*desired.spatial, desired.purpose, desired.pan);
     evaluate_voice(voice);
+    if (intent.attached) {
+        // Joining the stereo gains gives a moving gain the same click-free ramp.
+        const auto gain = attached_levels(intent).gain;
+        voice.gains = {voice.gains.left * gain, voice.gains.right * gain};
+    }
     return voice.gains;
 }
 
@@ -639,15 +710,15 @@ bool RuntimeAudioAdapter::desired_folds(const core::PresentationDesiredAudio& de
     return desired.spatial && make_voice(*desired.spatial, desired.purpose, desired.pan).folds();
 }
 
-bool RuntimeAudioAdapter::desired_playback_equal(const core::PresentationDesiredAudio& left,
-                                                 const core::PresentationDesiredAudio& right) const
+bool RuntimeAudioAdapter::desired_playback_equal(const LoopIntent& left,
+                                                 const LoopIntent& right) const
 {
     // The backend fixes the fold when a track starts, so a mode change that needs the other fold
     // needs a new track. A target that only comes or goes does not.
-    return desired_key_equal(left, right) && left.purpose == right.purpose &&
-           left.asset == right.asset &&
-           (desired_mode(left) == desired_mode(right) ||
-            desired_folds(left) == desired_folds(right));
+    return same_loop(left, right) && left.desired.purpose == right.desired.purpose &&
+           left.desired.asset == right.desired.asset &&
+           (desired_mode(left.desired) == desired_mode(right.desired) ||
+            desired_folds(left.desired) == desired_folds(right.desired));
 }
 
 void RuntimeAudioAdapter::present_acoustics(core::StageAcousticFrame frame,
@@ -678,9 +749,12 @@ void RuntimeAudioAdapter::present_acoustics(core::StageAcousticFrame frame,
     for (auto& preparation : m_preparations)
         if (preparation.spatial)
             follow_voice(*preparation.spatial);
-    for (const auto& desired : m_desired)
-        if (const auto gains = desired_gains(desired.desired))
+    for (const auto& desired : m_desired) {
+        if (const auto gains = desired_gains(desired))
             m_audio.set_track_stereo_gains(desired.track, *gains);
+        if (desired.attached)
+            m_audio.set_track_pitch(desired.track, attached_levels(desired).pitch);
+    }
 }
 
 bool RuntimeAudioAdapter::acoustics_admission_pending() const noexcept
@@ -885,7 +959,7 @@ RuntimeAudioAdapter::seek(const core::AudioSeekOperation& operation)
     };
     if (const auto* target = std::get_if<core::DesiredAudioOperationTarget>(&operation.target)) {
         const auto found = std::ranges::find_if(m_desired, [&](const auto& track) {
-            return track.desired.instance == target->instance &&
+            return !track.attached && track.desired.instance == target->instance &&
                    track.desired.owner == target->owner;
         });
         if (found == m_desired.end() && std::ranges::any_of(m_dormant, [&](const auto& loop) {
@@ -1114,7 +1188,8 @@ RuntimeAudioAdapter::apply(const core::AudioOperation& operation)
         }
         const auto matches_desired = [&operation](const RealizedDesiredTrack& desired) {
             const auto* target = std::get_if<core::DesiredAudioOperationTarget>(&operation.target);
-            return target != nullptr && desired.desired.instance == target->instance &&
+            return target != nullptr && !desired.attached &&
+                   desired.desired.instance == target->instance &&
                    desired.desired.owner == target->owner;
         };
         for (const auto& desired : m_desired) {
@@ -1366,9 +1441,9 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                     .track_id = desired->track,
                     .bus = audio_bus(desired->desired.purpose),
                     .volume = effective_gain(desired->desired.purpose, desired->desired.gain),
-                    .pitch = 1.0F,
+                    .pitch = desired->attached ? attached_levels(*desired).pitch : 1.0F,
                     .pan = static_cast<float>(desired->desired.pan),
-                    .stereo_gains = desired_gains(desired->desired),
+                    .stereo_gains = desired_gains(*desired),
                     .mono_fold = desired_folds(desired->desired),
                     .loop = true,
                     .fade_in_seconds = 0.0F,
@@ -1383,6 +1458,8 @@ void RuntimeAudioAdapter::poll_locale_replacements()
                 started = static_cast<bool>(m_audio.play_track(desired->track, *lease, desc));
                 if (started) {
                     for (const auto& filter : m_effective_filters) {
+                        if (desired->attached)
+                            break;
                         const auto* target =
                             std::get_if<core::AudioFilterInstanceTarget>(&filter.target);
                         if (!target || target->instance_owner != desired->desired.owner ||
@@ -1629,15 +1706,17 @@ RuntimeAudioAdapter::reconcile_desired(const std::vector<core::PresentationDesir
     return commit_prepared_desired();
 }
 
-core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
-    const std::vector<core::PresentationDesiredAudio>& desired,
-    const std::vector<core::DesiredAudioFilter>& effective_filters, bool reconstruct,
-    std::span<const core::AudioFilterTransitionHint> transitions, bool snap)
+core::Result<void, core::Diagnostics>
+RuntimeAudioAdapter::prepare_desired(const std::vector<core::PresentationDesiredAudio>& desired,
+                                     const std::vector<core::DesiredAudioFilter>& effective_filters,
+                                     bool reconstruct,
+                                     std::span<const core::AudioFilterTransitionHint> transitions,
+                                     bool snap, const core::StageSnapshot* stages)
 {
     using Result = core::Result<void, core::Diagnostics>;
     discard_prepared_desired();
-    struct PendingStart {
-        core::PresentationDesiredAudio desired;
+    const auto intents = loop_intents(desired, stages);
+    struct PendingStart : LoopIntent {
         assets::AssetLease<assets::AudioAsset> lease;
         AudioTrackId track;
         std::optional<core::compiled::AudioLoopRange> range;
@@ -1672,14 +1751,14 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
         }
     }
     std::vector<PendingStart> starts;
-    for (const auto& candidate : desired) {
+    for (const auto& intent : intents) {
+        const auto& candidate = intent.desired;
         if (candidate.dormant())
             continue;
-        const auto current = std::find_if(m_desired.begin(), m_desired.end(),
-                                          [&candidate](const RealizedDesiredTrack& value) {
-                                              return desired_key_equal(value.desired, candidate);
-                                          });
-        if (current != m_desired.end() && desired_playback_equal(current->desired, candidate))
+        const auto current = std::find_if(
+            m_desired.begin(), m_desired.end(),
+            [&](const RealizedDesiredTrack& value) { return same_loop(value, intent); });
+        if (current != m_desired.end() && desired_playback_equal(*current, intent))
             continue;
         const auto path = m_assets.resolve(candidate.asset, candidate.purpose);
         if (!path)
@@ -1696,13 +1775,16 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
                              "remain pending or fail")});
         }
         // A returning loop starts over. Its authored start belongs to the command that made it.
-        const bool returning = std::ranges::any_of(m_dormant, [&](const auto& value) {
-            return desired_key_equal(value, candidate) && value.asset == candidate.asset;
-        });
-        starts.push_back(PendingStart{candidate, *published,
-                                      "noveltea.runtime.desired." + candidate.instance.text() +
-                                          "." + std::to_string(m_next_desired_track++),
-                                      range_for(candidate)});
+        const bool returning =
+            !intent.attached && std::ranges::any_of(m_dormant, [&](const auto& value) {
+                return desired_key_equal(value, candidate) && value.asset == candidate.asset;
+            });
+        starts.push_back(PendingStart{
+            intent, *published,
+            (intent.attached ? "noveltea.runtime.attached."
+                             : "noveltea.runtime.desired." + candidate.instance.text() + ".") +
+                std::to_string(m_next_desired_track++),
+            range_for(candidate)});
         if (returning)
             starts.back().desired.start_ms.reset();
     }
@@ -1718,9 +1800,9 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
         AudioTrackDesc desc{.track_id = start.track,
                             .bus = audio_bus(start.desired.purpose),
                             .volume = effective_gain(start.desired.purpose, start.desired.gain),
-                            .pitch = 1.0F,
+                            .pitch = start.attached ? attached_levels(start).pitch : 1.0F,
                             .pan = static_cast<float>(start.desired.pan),
-                            .stereo_gains = desired_gains(start.desired),
+                            .stereo_gains = desired_gains(start),
                             .mono_fold = desired_folds(start.desired),
                             .loop = true,
                             .fade_in_seconds = seconds(start.desired.fade_in),
@@ -1738,33 +1820,31 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
     }
 
     prepared.realized.reserve(desired.size());
-    for (const auto& candidate : desired) {
+    for (const auto& intent : intents) {
+        const auto& candidate = intent.desired;
         if (candidate.dormant()) {
             prepared.dormant.push_back(candidate);
             continue;
         }
-        const auto current =
-            std::find_if(m_desired.begin(), m_desired.end(),
-                         [this, &candidate](const RealizedDesiredTrack& value) {
-                             return desired_playback_equal(value.desired, candidate);
-                         });
+        const auto current = std::find_if(m_desired.begin(), m_desired.end(),
+                                          [&](const RealizedDesiredTrack& value) {
+                                              return desired_playback_equal(value, intent);
+                                          });
         if (current != m_desired.end()) {
             const auto path = m_assets.resolve(candidate.asset, candidate.purpose);
             const auto range = path && *path == current->physical_path
                                    ? range_for(candidate)
                                    : current->physical_loop_range;
-            prepared.realized.push_back(RealizedDesiredTrack{candidate, current->track,
-                                                             current->physical_path,
-                                                             current->locale_suspended, range});
+            prepared.realized.push_back(RealizedDesiredTrack{
+                intent, current->track, current->physical_path, current->locale_suspended, range});
             continue;
         }
         const auto started =
-            std::find_if(starts.begin(), starts.end(), [&candidate](const PendingStart& value) {
-                return desired_key_equal(value.desired, candidate);
-            });
+            std::find_if(starts.begin(), starts.end(),
+                         [&](const PendingStart& value) { return same_loop(value, intent); });
         if (started != starts.end())
             prepared.realized.push_back(RealizedDesiredTrack{
-                candidate, started->track, started->lease->path, false, started->range});
+                intent, started->track, started->lease->path, false, started->range});
     }
 
     const auto same_filter = [](const auto& a, const auto& b) {
@@ -1798,7 +1878,7 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
         }
         const auto& instance = std::get<core::AudioFilterInstanceTarget>(filter.target);
         const auto track = std::ranges::find_if(prepared.realized, [&](const auto& value) {
-            return value.desired.owner == instance.instance_owner &&
+            return !value.attached && value.desired.owner == instance.instance_owner &&
                    value.desired.instance == instance.instance_id;
         });
         // A retiring instance keeps its pre-replacement DSP. A dormant one is filtered when it
@@ -1874,6 +1954,8 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::commit_prepared_desir
                 return target.track == current.track;
             })) {
             cancel_locale_replacement(current.track);
+            if (current.attached)
+                m_audio.set_track_stereo_gains(current.track, {0, 0});
             m_audio.stop_track(current.track, seconds(current.desired.fade_out));
         }
     }
@@ -1894,11 +1976,14 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::commit_prepared_desir
     m_dormant = std::move(prepared.dormant);
     m_effective_filters = std::move(prepared.filters);
     m_has_filter_state = m_has_filter_state || !m_effective_filters.empty();
-    for (const auto& track : m_desired)
-        if (const auto gains = desired_gains(track.desired))
+    for (const auto& track : m_desired) {
+        if (const auto gains = desired_gains(track))
             m_audio.set_track_stereo_gains(track.track, *gains);
         else
             m_audio.set_track_pan(track.track, static_cast<float>(track.desired.pan));
+        if (track.attached)
+            m_audio.set_track_pitch(track.track, attached_levels(track).pitch);
+    }
     refresh_mix_and_pause();
     return Result::success();
 }
@@ -2021,6 +2106,8 @@ void RuntimeAudioAdapter::snap_filters() noexcept
                                              update_for(core::AudioFilterBusTarget{purpose}, kind));
         }
         for (const auto& track : m_desired) {
+            if (track.attached)
+                continue;
             (void)m_audio.set_track_filter(
                 track.track, update_for(core::AudioFilterInstanceTarget{track.desired.owner,
                                                                         track.desired.instance},

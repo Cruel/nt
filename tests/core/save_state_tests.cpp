@@ -302,13 +302,18 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
             "sampling":"linear","width":4,"height":4
         })")
                                                       .value());
+        document["resources"]["assets"].push_back(noveltea::core::json_access::parse(R"({
+            "aliases":[],"id":"hum","kind":"audio","path":"assets/audio/hum.ogg"
+        })")
+                                                      .value());
         document["stages"].push_back(noveltea::core::json_access::parse(R"({
             "id":"effect-stage","space":"canvas-2d","nodes":[
                 {"id":"group","flatten":true,
                  "flattenBounds":{"x":0,"y":0,"width":10,"height":10},
                  "gridMesh":{"columns":4,"rows":4},
                  "compositing":{"blurRadius":8,"emission":{"strength":3}},
-                 "deformation":{"kind":"sway","amplitude":5}},
+                 "deformation":{"kind":"sway","amplitude":5},
+                 "audioSource":{"asset":{"kind":"asset","id":"hum"},"playback":"loop","gain":0.5}},
                 {"id":"jaw","flatten":true,
                  "flattenBounds":{"x":0,"y":0,"width":10,"height":10},
                  "gridMesh":{"columns":4,"rows":4},
@@ -338,6 +343,10 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
     CHECK_FALSE(state.set_stage_node_parameters(project, key, {{"compositing.blurRadius", 65.}}));
     CHECK_FALSE(state.set_stage_node_parameters(project, key, {{"compositing.mask.cutoff", .5}}));
     CHECK_FALSE(state.set_stage_node_parameters(project, plain, {{"compositing.blurRadius", 1.}}));
+    REQUIRE(state.set_stage_node_parameters(project, key,
+                                            {{"audioSource.gain", 0.}, {"audioSource.pitch", 4.}}));
+    CHECK_FALSE(state.set_stage_node_parameters(project, key, {{"audioSource.pitch", .2}}));
+    CHECK_FALSE(state.set_stage_node_parameters(project, plain, {{"audioSource.gain", 1.}}));
     const std::string tint = "compositing.emission.tint",
                       strength = "compositing.emission.strength";
     REQUIRE(state.set_stage_node_parameters(project, key,
@@ -359,7 +368,7 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
                                                 {{"deformation.weightedTransform.rotation", 1.}}));
     const auto expected_jaw = state.stage_parameter_state().at(jaw);
     CHECK(expected_jaw.size() == 3);
-    CHECK(expected.size() == 5);
+    CHECK(expected.size() == 7);
 
     auto snapshot = make_save_state(project, state);
     REQUIRE(snapshot);
@@ -378,6 +387,8 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
     CHECK(records[0]["deformation"] ==
           json_access::parse(R"({"sway.amplitude":0,"sway.anchor":[0.5,1]})").value());
     CHECK_FALSE(records[0].contains("light"));
+    CHECK(records[0]["audioSource"] == json_access::parse(R"({"gain":0,"pitch":4})").value());
+    CHECK_FALSE(records[1].contains("audioSource"));
     CHECK(records[0]["transform"].is_null());
     // Through text, as a cold load reads it.
     auto decoded = decode_save_state(
@@ -394,6 +405,10 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
         changed["presentation"]["stageNodes"][0][member] = json_access::parse(patch).value();
         return !decode_save_state(project, changed, "malformed-parameters.json");
     };
+    CHECK(rejected("audioSource", "{}"));
+    CHECK(rejected("audioSource", R"({"gain":1.5})"));
+    CHECK(rejected("audioSource", R"({"playing":1})"));
+    CHECK_FALSE(rejected("audioSource", R"({"pitch":0.25})"));
     CHECK(rejected("compositing", "{}"));
     CHECK(rejected("compositing", "null"));
     CHECK(rejected("compositing", R"({"blurRadius":65})"));

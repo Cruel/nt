@@ -434,7 +434,8 @@
       "motion": "Movimento",
       "flatten": "Achatar",
       "compositing": "Composição de cores",
-      "deformation": "Deformação"
+      "deformation": "Deformação",
+      "audioSource": "Fonte de áudio"
     },
     "summary": {
       "image": "Imagem: {{id}}",
@@ -526,7 +527,8 @@
       "editLight": "Editar luz do nó do palco",
       "editLayoutSurface": "Editar superfície de layout do nó do palco",
       "editCanvasLayout": "Editar layout de tela do nó do palco",
-      "setActiveCamera": "Definir câmera ativa da viewport"
+      "setActiveCamera": "Definir câmera ativa da viewport",
+      "editAudioSource": "Editar fonte de áudio"
     },
     "visual": {
       "videoStart": "Início (ms)",
@@ -883,6 +885,24 @@
       "missingSibling": "Nenhuma montagem irmã '{{mount}}' conhecida produz '{{surface}}'.",
       "flipX": "Espelhar na horizontal",
       "flipY": "Espelhar na vertical"
+    },
+    "audioSource": {
+      "asset": "Asset de áudio",
+      "missing": "Asset ausente: {{id}}",
+      "purpose": "Finalidade",
+      "ambience": "Ambiente",
+      "soundEffect": "Efeito sonoro",
+      "playing": "Tocando",
+      "gain": "Ganho",
+      "pitch": "Tom",
+      "pausePolicy": "Relógio",
+      "gameplay": "Jogo",
+      "unscaled": "Sem escala (ignora a pausa)",
+      "mode": "Posição",
+      "spatial": "Distância e cone",
+      "pan": "Somente panorâmica",
+      "canvas": "Um Stage Canvas usa panorâmica estéreo. Ele mantém estas configurações de World, mas não as usa.",
+      "noAssets": "Importe um asset de áudio primeiro."
     }
   },
   "stageTree": {

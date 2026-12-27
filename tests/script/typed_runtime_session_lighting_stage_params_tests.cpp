@@ -341,11 +341,15 @@ TEST_CASE("Finite Stage parameter Motion commits clamp on semantic skip and repl
           "[compositing][motion-track]")
 {
     Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        document["resources"]["assets"].push_back(noveltea::core::json_access::parse(R"({
+          "aliases":[],"id":"hum","kind":"audio","path":"assets/audio/hum.ogg"})")
+                                                      .value());
         document["stages"].push_back(noveltea::core::json_access::parse(R"({
           "id":"effects","space":"canvas-2d","nodes":[
             {"id":"group","flatten":true,"flattenBounds":{"x":0,"y":0,"width":10,"height":10},
              "gridMesh":{"columns":4,"rows":4},"deformation":{"kind":"sway","amplitude":4},
-             "compositing":{"emission":{"strength":0}}}
+             "compositing":{"emission":{"strength":0}},
+             "audioSource":{"asset":{"kind":"asset","id":"hum"},"playback":"loop"}}
           ]
         })")
                                          .value());
@@ -361,7 +365,13 @@ TEST_CASE("Finite Stage parameter Motion commits clamp on semantic skip and repl
               "frames":[{"timeMs":0,"value":0},{"timeMs":1000,"value":-5}]},
              {"type":"keyframes","durationMs":1000,"target":"self","property":"stageParameter",
               "parameter":"compositing.blurRadius",
-              "frames":[{"timeMs":0,"value":0},{"timeMs":1000,"value":100}]}
+              "frames":[{"timeMs":0,"value":0},{"timeMs":1000,"value":100}]},
+             {"type":"keyframes","durationMs":1000,"target":"self","property":"stageParameter",
+              "parameter":"audioSource.gain",
+              "frames":[{"timeMs":0,"value":0},{"timeMs":1000,"value":-5}]},
+             {"type":"keyframes","durationMs":1000,"target":"self","property":"stageParameter",
+              "parameter":"audioSource.pitch",
+              "frames":[{"timeMs":0,"value":0},{"timeMs":1000,"value":10}]}
            ]}},
           {"id":"ignite","durationMs":1000,"loop":"once","blend":"replace",
            "root":{"type":"parallel","durationMs":1000,"children":[
@@ -446,7 +456,9 @@ TEST_CASE("Finite Stage parameter Motion commits clamp on semantic skip and repl
     // Skip lands on the same constrained values that the last played sample would show.
     // The transient flash leaves nothing behind.
     CHECK(terminal ==
-          core::StageParameterOverride{{"compositing.blurRadius", 64.},
+          core::StageParameterOverride{{"audioSource.gain", 0.},
+                                       {"audioSource.pitch", 4.},
+                                       {"compositing.blurRadius", 64.},
                                        {"compositing.emission.strength", 4.},
                                        {"compositing.emission.tint", core::StageRgb{.1, .7, .3}},
                                        {"deformation.sway.amplitude", 0.}});
@@ -667,11 +679,15 @@ TEST_CASE("Controller Stage Parameter emission writes stay disposable until comm
           "[compositing][stage-controller]")
 {
     Fixture fixture("comprehensive.json", {}, [](jsoncons::json& document) {
+        document["resources"]["assets"].push_back(noveltea::core::json_access::parse(R"({
+          "aliases":[],"id":"hum","kind":"audio","path":"assets/audio/hum.ogg"})")
+                                                      .value());
         document["stages"].push_back(noveltea::core::json_access::parse(R"({
           "id":"signs","space":"canvas-2d","nodes":[
             {"id":"root","controller":{"script":{"kind":"script","id":"sign-controller"}},
              "children":[
               {"id":"left","flatten":true,"flattenBounds":{"x":0,"y":0,"width":10,"height":10},
+               "audioSource":{"asset":{"kind":"asset","id":"hum"},"playback":"loop","gain":0.5},
                "compositing":{"emission":{"strength":0}}},
               {"id":"right","flatten":true,"flattenBounds":{"x":0,"y":0,"width":10,"height":10},
                "compositing":{"emission":{"strength":0}}}]}
@@ -727,6 +743,11 @@ TEST_CASE("Controller Stage Parameter emission writes stay disposable until comm
             local color = left:parameter(tint)
             assert(color.r == 1 and color.g == 0 and color.b == 0.5)
             assert(left:parameter(strength) == 9)
+            assert(left:parameter('audioSource.gain') == 0.5)
+            assert(left:commit_parameters({['audioSource.pitch']=2}))
+            assert(left:set_parameters({['audioSource.gain']=0}))
+            assert(not left:set_parameters({['audioSource.pitch']=5}))
+            assert(not assert(__nt_controller_ctx:node('right')):set_parameters({['audioSource.gain']=0}))
         )",
          .chunk_name = "sign-controller"},
         issuer, core::ControllerCommandBatchInput{root.occurrence, root.key, {}}, context,
@@ -735,9 +756,10 @@ TEST_CASE("Controller Stage Parameter emission writes stay disposable until comm
         UNSCOPED_INFO(invoked.error().message);
     REQUIRE(invoked);
     REQUIRE(invoked.value().batch);
-    REQUIRE(invoked.value().batch->commands.size() == 1);
+    REQUIRE(invoked.value().batch->commands.size() == 2);
     REQUIRE(dispatch_settled(*fixture.session, *invoked.value().batch).diagnostics.empty());
     const core::StageParameterOverride expected{
+        {"audioSource.pitch", 2.},
         {"compositing.emission.strength", 2.},
         {"compositing.emission.tint", core::StageRgb{.25, .5, .75}}};
     CHECK(fixture.session->presentation_state().stage_parameter_state().at(left.key) == expected);
@@ -748,6 +770,7 @@ TEST_CASE("Controller Stage Parameter emission writes stay disposable until comm
     CHECK(std::get<double>(live.at("compositing.emission.strength")) == 9);
     CHECK(std::get<core::StageRgb>(live.at("compositing.emission.tint")) ==
           core::StageRgb{1, 0, .5});
+    CHECK(std::get<double>(live.at("audioSource.gain")) == 0);
     CHECK(core::evaluate_stage_parameters(right, samples).empty());
     const auto slot = core::TypedSaveSlotId::manual(1);
     REQUIRE(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}).diagnostics.empty());

@@ -18,6 +18,7 @@ import {
   SquareDashedMousePointer,
   Sun,
   Type,
+  Volume2,
   Waves,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -65,6 +66,7 @@ const ATTACHMENT_ICON: Record<StageNodeAttachmentId, typeof Box> = {
   flatten: Layers,
   compositing: Blend,
   deformation: Waves,
+  audioSource: Volume2,
 };
 
 const ATTACHMENT_LABEL_KEY: Record<StageNodeAttachmentId, string> = {
@@ -85,6 +87,7 @@ const ATTACHMENT_LABEL_KEY: Record<StageNodeAttachmentId, string> = {
   flatten: 'stageInspector.attachments.flatten',
   compositing: 'stageInspector.attachments.compositing',
   deformation: 'stageInspector.attachments.deformation',
+  audioSource: 'stageInspector.attachments.audioSource',
 };
 
 function collectLayoutSurfaceIds(
@@ -150,6 +153,15 @@ export function AddAttachmentPopover({
       }))
       .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
   }, [project]);
+
+  // An Audio Source needs an Asset from the start. The Inspector can then pick another.
+  const firstAudioAsset = useMemo(
+    () =>
+      Object.values(project?.assets ?? {})
+        .filter((record) => record.data.kind === 'audio')
+        .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id))[0]?.id,
+    [project],
+  );
 
   if (available.common.length === 0 && available.advanced.length === 0) {
     return null;
@@ -261,6 +273,15 @@ export function AddAttachmentPopover({
               }
             : {}),
         };
+      case 'audioSource':
+        return firstAudioAsset
+          ? {
+              audioSource: {
+                asset: { $ref: { collection: 'assets', id: firstAudioAsset } },
+                playback: 'loop',
+              },
+            }
+          : null;
       default:
         return null;
     }
@@ -336,12 +357,15 @@ export function AddAttachmentPopover({
   const renderAttachmentButton = (id: StageNodeAttachmentId) => {
     const Icon = ATTACHMENT_ICON[id];
     const autoPair = attachmentAutoPairRequirements(id, node);
+    const needsAudio = id === 'audioSource' && !firstAudioAsset;
     return (
       <button
         key={id}
         type="button"
+        disabled={needsAudio}
+        title={needsAudio ? t('stageInspector.audioSource.noAssets') : undefined}
         onClick={() => handleSelectAttachment(id)}
-        className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground"
+        className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
       >
         <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate">{t(ATTACHMENT_LABEL_KEY[id])}</span>

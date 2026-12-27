@@ -7977,6 +7977,57 @@ TEST_CASE("prefetch planner counts deduplicated prediction confidence before sub
           assets::PrefetchPredictionKind::PossibleNext);
 }
 
+TEST_CASE("mandatory gate leases the clips of playing Audio Sources on hidden Stages",
+          "[assets][mandatory-assets][spatial-audio]")
+{
+    PlannerFixture fixture;
+    auto package = collector_package();
+    assets::MandatoryAssetGate gate(fixture.manager);
+    REQUIRE(gate.bind_package_on_owner(package, "glsl-330",
+                                       fixture.manager.source_generation_on_owner()));
+    const auto source = [](const char* name, core::AudioSource value) {
+        core::StageNode node{.id = id<core::StageNodeId>(name)};
+        node.attachments.emplace_back(std::move(value));
+        return node;
+    };
+    const auto asset = id<core::AssetId>("audio-voice");
+    const auto stage = id<core::StageId>("hum");
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(
+        {.stages = {{stage,
+                     {stage,
+                      core::StageSpace::Canvas2D,
+                      {source("muted", {.asset = asset, .gain = 0}),
+                       source("stopped", {.asset = asset,
+                                          .purpose = core::compiled::AudioPurpose::SoundEffect,
+                                          .playing = false})},
+                      {}}}},
+         .compositions = {}},
+        std::vector<core::StageMount>{
+            {{core::SessionPresentationOwner{core::PresentationSessionId::from_number(1)},
+              id<core::StageMountSlotId>("main")},
+             stage}}));
+    core::RuntimePresentationSnapshot snapshot;
+    snapshot.revision = core::PresentationSnapshotRevision::from_number(7);
+    snapshot.mode = core::PresentationRuntimeMode::Ended;
+    snapshot.stages = std::make_shared<const core::StageSnapshot>(occurrences.snapshot());
+    REQUIRE(gate.begin_on_owner(snapshot).disposition !=
+            assets::MandatoryAssetGateDisposition::Failed);
+    fixture.run_until_idle();
+    REQUIRE(gate.poll_on_owner().disposition == assets::MandatoryAssetGateDisposition::Ready);
+    auto transaction = gate.take_ready_transaction_on_owner();
+    REQUIRE(transaction);
+    const auto leased = [&](AudioClipKind kind) {
+        return fixture.manager.leased_audio_on_owner({.path = "project:/assets/audio/voice.ogg",
+                                                      .mode = AudioLoadMode::Auto,
+                                                      .kind = kind}) != nullptr;
+    };
+    CHECK(leased(AudioClipKind::Ambience));
+    CHECK_FALSE(leased(AudioClipKind::Sfx));
+    REQUIRE(transaction->commit_on_owner(false));
+    gate.clear_package_on_owner();
+}
+
 TEST_CASE("mandatory gate includes transient audio in publication leases",
           "[assets][mandatory-assets][audio]")
 {

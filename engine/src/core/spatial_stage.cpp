@@ -652,7 +652,8 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
                 node.inputs.contains(child))
                 return reject("Invalid or multiply authored nested Composition input binding");
             node.inputs.emplace(child, value);
-        } else if (target.starts_with("compositing.") || target.starts_with("deformation.")) {
+        } else if (target.starts_with("compositing.") || target.starts_with("deformation.") ||
+                   target.starts_with("audioSource.")) {
             std::optional<StageParameterValue> parameter;
             if (type.kind == K::Vec2) {
                 const auto v = std::get<Vec2>(value);
@@ -670,7 +671,7 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
                 !stage_parameter_descriptor(
                     target, stage_node_registry::ParameterWriter::compositionInput) ||
                 !set_stage_parameter(node.attachments, node.flatten, target, *parameter))
-                return reject("Invalid Compositing or Deformation input binding");
+                return reject("Invalid Compositing, Deformation or Audio Source input binding");
         } else if (target.starts_with("transform.") &&
                    (type.kind == K::Vec2 || type.kind == K::Vec3)) {
             const auto update = [&](Vec3& field) {
@@ -1775,6 +1776,32 @@ VisualMaskRows visual_mask_rows(const VisualMask& mask, Vec2 size, bool y_up) no
                       up * mask.rotation);
 }
 
+const AudioSource* stage_audio_source(std::span<const StageAttachment> attachments) noexcept
+{
+    for (const auto& attachment : attachments)
+        if (const auto* source = std::get_if<AudioSource>(&attachment))
+            return source;
+    return nullptr;
+}
+
+bool valid_audio_source(const AudioSource& source)
+{
+    const auto accepts = [](std::string_view path, float value) {
+        return valid_stage_parameter(path, double{value},
+                                     stage_node_registry::ParameterWriter::authored);
+    };
+    return !source.asset.text().empty() &&
+           (source.purpose == compiled::AudioPurpose::Ambience ||
+            source.purpose == compiled::AudioPurpose::SoundEffect) &&
+           (source.pause_policy == compiled::AudioPausePolicy::Gameplay ||
+            source.pause_policy == compiled::AudioPausePolicy::Unscaled) &&
+           accepts("audioSource.gain", source.gain) && accepts("audioSource.pitch", source.pitch) &&
+           source.mode <= AcousticMode::Spatial &&
+           (source.mode == AcousticMode::Spatial || (!source.attenuation && !source.cone)) &&
+           (!source.attenuation || valid_attenuation(*source.attenuation)) &&
+           (!source.cone || valid_cone(*source.cone));
+}
+
 const Deformation* stage_deformation(std::span<const StageAttachment> attachments) noexcept
 {
     for (const auto& attachment : attachments)
@@ -2082,6 +2109,16 @@ bool visit_emission_parameter(EmissionT& emission, std::string_view path, Visito
     return false;
 }
 
+template<class SourceT, class Visitor>
+bool visit_audio_parameter(SourceT& source, std::string_view path, Visitor&& visit)
+{
+    if (path == "audioSource.gain")
+        return visit(source.gain);
+    if (path == "audioSource.pitch")
+        return visit(source.pitch);
+    return false;
+}
+
 template<class DeformationT, class Visitor>
 bool visit_deformation_parameter(DeformationT& deformation, std::string_view path, Visitor&& visit)
 {
@@ -2259,6 +2296,11 @@ std::optional<StageParameterValue> stage_parameter(const Emission* emission, con
 std::optional<StageParameterValue> stage_parameter(std::span<const StageAttachment> attachments,
                                                    bool flatten, std::string_view path) noexcept
 {
+    if (const auto* source = stage_audio_source(attachments)) {
+        std::optional<StageParameterValue> result;
+        if (visit_audio_parameter(*source, path, ReadStageParameter{result}))
+            return result;
+    }
     const auto* compositing = stage_compositing(attachments);
     return stage_parameter(compositing && compositing->emission ? &*compositing->emission : nullptr,
                            stage_visual_mask(attachments), stage_deformation(attachments),
@@ -2283,6 +2325,9 @@ bool set_stage_parameter(std::vector<StageAttachment>& attachments, bool flatten
                 return true;
         } else if (auto* deformation = std::get_if<Deformation>(&attachment);
                    deformation && visit_deformation_parameter(*deformation, path, write))
+            return true;
+        else if (auto* source = std::get_if<AudioSource>(&attachment);
+                 source && visit_audio_parameter(*source, path, write))
             return true;
     }
     if (path != stage_blur_parameter || !flatten)
@@ -2599,6 +2644,11 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             if (node.flatten && !node.flatten_bounds)
                 return fail<void>("spatial.deformation_requires_bounds",
                                   "Deformation of a flattened group requires flattenBounds");
+        } else if (const auto* source = std::get_if<AudioSource>(&attachment)) {
+            add_count(A::audioSource);
+            if (!valid_audio_source(*source))
+                return fail<void>("spatial.invalid_audio_source",
+                                  "Audio Source has invalid playback or acoustic settings");
         } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
             add_count(A::inputRegions);
             rectangular_regions &= std::holds_alternative<Rect>(region->shape) &&
@@ -3887,6 +3937,17 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
     }
     if (auto resolved_surfaces = resolve_stage_surfaces(next, mounts); !resolved_surfaces)
         return Result<StageOccurrences, Diagnostics>::failure(std::move(resolved_surfaces).error());
+    std::size_t attached_voices = 0;
+    for (const auto& stage : next.stages)
+        for (const auto& node : stage.nodes)
+            if (const auto* source = stage_audio_source(node.attachments);
+                source && source->playing)
+                ++attached_voices;
+    if (attached_voices > max_attached_audio_voices)
+        return fail<StageOccurrences>(
+            "spatial.audio_source_limit",
+            "Mounted Stages play " + std::to_string(attached_voices) + " Audio Sources; at most " +
+                std::to_string(max_attached_audio_voices) + " can play at once");
     next.motion_tracks = definitions.motion_tracks;
     for (const auto& [key, inputs] : desired) {
         (void)inputs;
@@ -5017,8 +5078,18 @@ Result<std::vector<EvaluatedStageNode>, Diagnostics>
 evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
                const StageEvaluationSamples& samples)
 {
-    return evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
-                                 samples.motion_additive, samples.disposable, samples.controllers);
+    auto result =
+        evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
+                              samples.motion_additive, samples.disposable, samples.controllers);
+    if (result)
+        for (std::size_t i = 0; i < stage.nodes.size(); ++i)
+            if (const auto* source = stage_audio_source(stage.nodes[i].attachments)) {
+                auto sampled = *source;
+                for (const auto& [path, value] : evaluate_stage_parameters(stage.nodes[i], samples))
+                    visit_audio_parameter(sampled, path, WriteStageParameter{value});
+                result.value()[i].audio = StageAudioLevels{sampled.gain, sampled.pitch};
+            }
+    return result;
 }
 
 Rect reflect_surface_uv(const StageSurfaceSource& source, Rect uv) noexcept

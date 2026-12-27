@@ -3785,6 +3785,8 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
             if (mask.contains("image"))
                 mask["image"] = reference(mask.at("image"), "asset");
         }
+        if (node.contains("audioSource"))
+            node["audioSource"]["asset"] = reference(node["audioSource"].at("asset"), "asset");
         if (node.contains("deformation")) {
             auto& deformation = node["deformation"];
             if (deformation.contains("influence"))

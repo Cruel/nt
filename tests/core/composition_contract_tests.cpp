@@ -273,6 +273,70 @@ TEST_CASE("Composition inputs articulate the slots of each occurrence on their o
     CHECK_FALSE(occurrences.recompose(definitions, {mount}));
 }
 
+TEST_CASE("Audio Source bindings are occurrence-local and mounted voices are capped atomically",
+          "[composition][spatial-audio]")
+{
+    SpatialDefinitions definitions;
+    const auto component = id<CompositionId>("machine");
+    StageNode hum{.id = id<StageNodeId>("hum")};
+    hum.attachments.emplace_back(AudioSource{.asset = id<AssetId>("loop")});
+    hum.bindings = {{"audioSource.gain", "level"}, {"audioSource.pitch", "speed"}};
+    Composition composition{component, {hum}};
+    composition.contract.inputs.emplace("level",
+                                        CompositionInput{{CompositionInputKind::Number}, .5});
+    composition.contract.inputs.emplace("speed",
+                                        CompositionInput{{CompositionInputKind::Number}, 1.});
+    definitions.compositions.emplace(component, composition);
+    const auto mounted = [&](std::size_t count, const char* slot) {
+        std::vector<StageNode> nodes;
+        for (std::size_t i = 0; i < count; ++i)
+            nodes.push_back({.id = StageNodeId::create("m" + std::to_string(i)).value(),
+                             .composition = component});
+        nodes.front().inputs = {{"level", 0.}, {"speed", 2.}};
+        const auto stage = id<StageId>(slot);
+        definitions.stages.insert_or_assign(stage, Stage{stage, StageSpace::Canvas2D, nodes, {}});
+        return StageMount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                           id<StageMountSlotId>(slot)},
+                          stage};
+    };
+    // The cap counts every mount, and a muted loop still takes a voice.
+    const auto first = mounted(16, "first"), second = mounted(16, "second"),
+               third = mounted(1, "third");
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {first, second}));
+    const auto before = occurrences.snapshot();
+    const auto& nodes = before.stages.front().nodes;
+    REQUIRE(nodes.size() == 32);
+    CHECK(stage_audio_source(nodes[1].attachments)->gain == 0);
+    CHECK(stage_audio_source(nodes[1].attachments)->pitch == 2);
+    CHECK(stage_audio_source(nodes[3].attachments)->gain == .5f);
+    const auto excess = occurrences.recompose(definitions, {first, second, third});
+    REQUIRE_FALSE(excess);
+    CHECK(excess.error().front().code == "spatial.audio_source_limit");
+    CHECK(occurrences.snapshot().stages.size() == 2);
+    CHECK(occurrences.snapshot().stages.front().nodes[1].occurrence == nodes[1].occurrence);
+
+    const auto rejected = [&](auto change) {
+        auto changed = definitions;
+        change(changed.compositions.at(component).nodes.front());
+        StageOccurrences fresh;
+        return !fresh.recompose(changed, {third});
+    };
+    CHECK_FALSE(rejected([](StageNode&) {}));
+    CHECK(rejected([](StageNode& node) { node.bindings = {{"audioSource.playing", "level"}}; }));
+    CHECK(rejected([](StageNode& node) {
+        node.attachments.emplace_back(AudioSource{.asset = AssetId::create("loop").value()});
+    }));
+    CHECK(rejected([](StageNode& node) {
+        node.bindings.clear();
+        std::get<AudioSource>(node.attachments.front()).pitch = 5;
+    }));
+    CHECK(rejected([](StageNode& node) {
+        node.bindings.clear();
+        std::get<AudioSource>(node.attachments.front()).purpose = compiled::AudioPurpose::Music;
+    }));
+}
+
 TEST_CASE("Composition Stage parameter bindings are occurrence-local and descriptor-checked",
           "[composition][compositing]")
 {

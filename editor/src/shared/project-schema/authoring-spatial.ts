@@ -40,6 +40,7 @@ import {
 import { visualSchema } from './authoring-animations';
 import { materialApplicationSchema } from './authoring-material-applications';
 import { modelTextureChannelsSchema } from './authoring-assets';
+import { audioSourceSchemaFor } from './authoring-audio';
 import { hotspotHighlightSchema, imageNormalizedRectSchema } from './authoring-hotspots';
 import { cursorTargetSchema } from './authoring-cursor-vocabulary';
 import { motionTrackSchema } from './authoring-motion-tracks';
@@ -301,6 +302,13 @@ const transformSlot = (influence: string) => {
     .strict()
     .optional();
 };
+export const stageAudioSourceSchemaFor = <T extends z.ZodType>(asset: T) =>
+  audioSourceSchemaFor(
+    asset,
+    parameterComponent('audioSource', undefined, 'gain'),
+    parameterComponent('audioSource', undefined, 'pitch'),
+  );
+
 export const deformationSchemaFor = <T extends z.ZodType>(asset: T) =>
   z.discriminatedUnion('kind', [
     z
@@ -1059,6 +1067,7 @@ const nodeFields = z
     light: spatialLightSchema.optional(),
     compositing: compositingSchemaFor(assetRefSchema).optional(),
     deformation: deformationSchemaFor(assetRefSchema).optional(),
+    audioSource: stageAudioSourceSchemaFor(assetRefSchema).optional(),
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
     inputRegions: z.array(stageNamedInputRegionSchema).max(128).optional(),

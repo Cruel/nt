@@ -5415,7 +5415,8 @@ void Engine::Impl::render()
                 *draw_frame,
                 reactive_frame ? std::span<const RealizedStageOutput>{reactive_frame->outputs}
                                : neutral,
-                reactive_frame ? reactive_frame->reactive_poses : StageReactivePoses{});
+                reactive_frame ? reactive_frame->reactive_poses : StageReactivePoses{},
+                reactive_frame ? reactive_frame->reactive_audio : StageReactiveAudio{});
             if (focused)
                 m_preview_host.present_focused_controller_acoustics(std::move(frame));
             else

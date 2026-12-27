@@ -5,7 +5,7 @@ import {
   deformationRules,
   stageParameters,
 } from '../../../../shared/project-schema/stage-node-attachments';
-import { StageImageSelect } from './StageImageSelect';
+import { StageAssetSelect } from './StageAssetSelect';
 import { StageParameterField } from './StageParameterField';
 
 type DeformationData = NonNullable<StageNodeData['deformation']>;
@@ -164,7 +164,7 @@ function WeightedTransformFields({
       <span className="text-[11px] text-muted-foreground">
         {t('stageInspector.deformation.influence')}
       </span>
-      <StageImageSelect
+      <StageAssetSelect
         label={t('stageInspector.deformation.influence')}
         project={project}
         value={deformation.influence.image}
@@ -219,7 +219,7 @@ function DisplacementMapFields({
       <span className="text-[11px] text-muted-foreground">
         {t('stageInspector.deformation.displacementMap.image')}
       </span>
-      <StageImageSelect
+      <StageAssetSelect
         label={t('stageInspector.deformation.displacementMap.image')}
         project={project}
         value={deformation.influence.image}
@@ -341,7 +341,7 @@ function MovedFields({ project, deformation, disabled, onCommit }: EditorProps<M
       <span className="text-[11px] text-muted-foreground">
         {t('stageInspector.deformation.influence')}
       </span>
-      <StageImageSelect
+      <StageAssetSelect
         label={t('stageInspector.deformation.influence')}
         emptyLabel={t('stageInspector.deformation.fullStrength')}
         project={project}

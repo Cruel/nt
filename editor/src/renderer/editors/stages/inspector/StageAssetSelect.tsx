@@ -1,13 +1,14 @@
 import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
 
-interface ImageRef {
+interface AssetRef {
   $ref: { collection: 'assets'; id: string };
 }
 
-/** Picks one Image Asset, or none where `emptyLabel` names that choice. */
-export function StageImageSelect({
+/** Picks one Asset of a kind, or none where `emptyLabel` names that choice. */
+export function StageAssetSelect({
   label,
   emptyLabel,
+  kind = 'image',
   project,
   value,
   disabled,
@@ -15,14 +16,15 @@ export function StageImageSelect({
 }: {
   label: string;
   emptyLabel?: string;
+  kind?: 'image' | 'audio';
   project: AuthoringProject | null | undefined;
-  value: ImageRef | undefined;
+  value: AssetRef | undefined;
   disabled: boolean;
-  onChange: (next: ImageRef | undefined) => void;
+  onChange: (next: AssetRef | undefined) => void;
 }) {
-  const images = project
+  const records = project
     ? Object.values(project.assets)
-        .filter((record) => record.data.kind === 'image')
+        .filter((record) => record.data.kind === kind)
         .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id))
     : [];
   return (
@@ -37,7 +39,7 @@ export function StageImageSelect({
       className="block h-6 w-full rounded border border-input bg-background px-1.5 text-xs disabled:opacity-50"
     >
       {emptyLabel === undefined && value ? null : <option value="">{emptyLabel}</option>}
-      {images.map((record) => (
+      {records.map((record) => (
         <option key={record.id} value={record.id}>
           {record.label}
         </option>

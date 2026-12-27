@@ -250,6 +250,13 @@ export function validateAudioSpatialBinding(
     context.addIssue({ code: 'custom', path, message });
   if (value.kind === 'stage-node' && (value.owner === 'room') !== (value.room !== undefined))
     issue(['room'], 'A Stage Node binding names a Room exactly when owner is room.');
+  validateAcousticSettings(value, issue);
+}
+
+function validateAcousticSettings(
+  value: AcousticSettings,
+  issue: (path: string[], message: string) => void,
+) {
   const attenuation = { ...acousticDefaults.attenuation, ...value.attenuation };
   if (attenuation.minDistance >= attenuation.maxDistance)
     issue(['attenuation', 'maxDistance'], 'maxDistance must be greater than minDistance.');
@@ -270,6 +277,48 @@ export const audioSpatialBindingSchema = nativeOperation(
   ),
 );
 export type AudioSpatialBinding = z.infer<typeof audioSpatialBindingSchema>;
+
+export const audioSourcePurposeValues = ['ambience', 'sound-effect'] as const;
+export const audioSourcePausePolicyValues = ['gameplay', 'unscaled'] as const;
+
+/** The continuous sound of one Stage Node. Its gain and pitch also accept runtime writers. */
+export function audioSourceSchemaFor<A extends z.ZodType>(
+  asset: A,
+  gain: z.ZodNumber,
+  pitch: z.ZodNumber,
+) {
+  return nativeOperation(
+    'audio.stage-source',
+    strict({
+      asset,
+      playback: z.literal('loop').describe('Repeats for as long as its Stage is mounted.'),
+      purpose: z.enum(audioSourcePurposeValues).optional().describe('Defaults to ambience.'),
+      playing: z.boolean().optional().describe('Defaults to true.'),
+      gain: gain.optional(),
+      pitch: pitch.optional().describe('Playback speed ratio. Also changes the speed.'),
+      pausePolicy: z
+        .enum(audioSourcePausePolicyValues)
+        .optional()
+        .describe('gameplay, the default, stops with gameplay pause. unscaled keeps playing.'),
+      mode: z
+        .enum(acousticModeValues)
+        .optional()
+        .describe(
+          'spatial, the default, applies distance and cone in World Stages. A Canvas always pans.',
+        ),
+      attenuation: audioAttenuationSchema.optional(),
+      cone: audioConeSchema.optional(),
+    }).superRefine((source, context) => {
+      const value: AcousticSettings = source;
+      const issue = (path: string[], message: string) =>
+        context.addIssue({ code: 'custom', path, message });
+      validateAcousticSettings(value, issue);
+      if (value.mode === 'pan')
+        for (const field of ['attenuation', 'cone'] as const)
+          if (value[field]) issue([field], `Pan mode cannot use ${field}. Set mode to spatial.`);
+    }),
+  );
+}
 
 export const audioFilterKindValues = ['high-pass', 'low-pass', 'reverb'] as const;
 export const audioFilterOwnerValues = ['scene', 'dialogue', 'current-room', 'session'] as const;

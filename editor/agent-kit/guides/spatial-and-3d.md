@@ -118,14 +118,14 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
     mode the topmost eligible input-admitting viewport resolves one local point per occurrence and shares it
     across cameras, live feeds, shadows and outlines.
   - `tilt: 90` moves toward the front instead of within the plane, so use it in World3D only.
-- Blur radius, mask `offset|scale|rotation|cutoff|feather` and every deformation number can change at run time.
+- Blur radius, mask `offset|scale|rotation|cutoff|feather`, `audioSource.gain`, `audioSource.pitch` and every deformation number can change at run time.
   Name them by path, such as `compositing.blurRadius`, `compositing.mask.cutoff`,
   `deformation.sway.amplitude`, or `deformation.weightedTransform.r.rotation`: as a Composition binding target, in a Motion Track
   (`property: stageParameter, parameter: <path>`, or `type: oscillate, kind: parameter`), in a Reactive Driver
   (`target: stageParameter, parameter: <path>`), in a `set-stage-parameters` Scene step, with
   `noveltea.stages.set_parameters(stage, node, patch)`, or in a Stage Controller (`node:parameter(path)`,
   disposable `node:set_parameters(patch)`, and durable Ambient `node:commit_parameters(patch)`). The
-  Node must already have the mask, `emission`, deformation kind, slot or `flatten`. An animated blur counts toward the four blurred
+  Node must already have the mask, `emission`, `audioSource`, deformation kind, slot or `flatten`. An animated blur counts toward the four blurred
   groups even at radius 0.
 
 - `compositing.emission.strength` is a number that every writer above can change. `compositing.emission.tint`

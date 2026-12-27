@@ -122,11 +122,13 @@ export function stageNodeParameterPaths(
     flatten?: boolean;
     compositing?: { mask?: unknown; emission?: unknown };
     deformation?: { kind?: string; r?: unknown; g?: unknown; b?: unknown; a?: unknown };
+    audioSource?: unknown;
   },
   writer: StageParameterWriter,
 ): string[] {
   return stageParameterPaths(writer).filter((path) => {
     if (path === 'compositing.blurRadius') return node.flatten === true;
+    if (path.startsWith('audioSource.')) return node.audioSource !== undefined;
     if (path.startsWith('compositing.mask.')) return node.compositing?.mask !== undefined;
     if (path.startsWith('compositing.emission.')) return node.compositing?.emission !== undefined;
     const { deformation } = node;

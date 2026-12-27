@@ -735,14 +735,32 @@ struct Deformation {
     bool operator==(const Deformation&) const = default;
 };
 
+// A continuous sound that follows its Node. Not drawable, and never part of saved desired audio.
+struct AudioSource {
+    AssetId asset;
+    compiled::AudioPurpose purpose = compiled::AudioPurpose::Ambience;
+    bool playing = true;
+    float gain = 1;
+    float pitch = 1;
+    compiled::AudioPausePolicy pause_policy = compiled::AudioPausePolicy::Gameplay;
+    // A Canvas always pans and keeps the World settings unused.
+    AcousticMode mode = AcousticMode::Spatial;
+    std::optional<AcousticAttenuation> attenuation = std::nullopt;
+    std::optional<AcousticCone> cone = std::nullopt;
+    bool operator==(const AudioSource&) const = default;
+};
+[[nodiscard]] bool valid_audio_source(const AudioSource& source);
+// Mandatory loops across every mounted Stage. Silent and muted ones count.
+inline constexpr std::size_t max_attached_audio_voices = 32;
+
 using StageAttachment =
     std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText, DropSurface,
-                 StageControllerAttachment, Model, Light, Compositing, Deformation>;
+                 StageControllerAttachment, Model, Light, Compositing, Deformation, AudioSource>;
 
 [[nodiscard]] StageBlendMode
 stage_blend_mode(std::span<const StageAttachment> attachments) noexcept;
-// Reads one Compositing or Deformation value. Empty when the Node cannot carry that parameter. A
-// flattened group accepts blur even without a Compositing attachment.
+// Reads one Compositing, Deformation or Audio Source value. Empty when the Node cannot carry that
+// parameter. A flattened group accepts blur even without a Compositing attachment.
 [[nodiscard]] std::optional<StageParameterValue>
 stage_parameter(std::span<const StageAttachment> attachments, bool flatten,
                 std::string_view path) noexcept;
@@ -767,6 +785,8 @@ stage_color_matrix(std::span<const StageAttachment> attachments) noexcept;
 [[nodiscard]] const VisualMask*
 stage_visual_mask(std::span<const StageAttachment> attachments) noexcept;
 
+[[nodiscard]] const AudioSource*
+stage_audio_source(std::span<const StageAttachment> attachments) noexcept;
 [[nodiscard]] float stage_blur_radius(std::span<const StageAttachment> attachments) noexcept;
 [[nodiscard]] const Deformation*
 stage_deformation(std::span<const StageAttachment> attachments) noexcept;
@@ -1163,9 +1183,18 @@ struct MountedStage {
     bool operator==(const MountedStage&) const = default;
 };
 
+// Gain and pitch of one Audio Source after its Stage Parameter writers.
+struct StageAudioLevels {
+    float gain = 1;
+    float pitch = 1;
+    bool operator==(const StageAudioLevels&) const = default;
+};
+
 struct EvaluatedStageNode {
     StageOccurrenceId occurrence;
     EvaluatedTransform transform;
+    // Present exactly for Audio Sources sampled with StageEvaluationSamples.
+    std::optional<StageAudioLevels> audio = std::nullopt;
 };
 
 struct EvaluatedDirectLight {

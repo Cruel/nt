@@ -3675,7 +3675,8 @@ void StagePresentationBackend::prune_reactive(const core::StageSnapshot& snapsho
 
 core::StageAcousticFrame stage_acoustic_frame(const RealizedStageFrame& frame,
                                               std::span<const RealizedStageOutput> outputs,
-                                              const StageReactivePoses& reactive)
+                                              const StageReactivePoses& reactive,
+                                              const StageReactiveAudio& reactive_audio)
 {
     core::StageAcousticFrame result{.snapshot = frame.snapshot,
                                     .reference_size = frame.viewport,
@@ -3686,6 +3687,19 @@ core::StageAcousticFrame stage_acoustic_frame(const RealizedStageFrame& frame,
         return result;
     for (const auto& stage : frame.snapshot->stages) {
         core::StageAcousticMount mount{.key = stage.key};
+        const auto append = [&](std::span<const core::EvaluatedStageNode> nodes) {
+            for (const auto& node : nodes) {
+                mount.logical.push_back(node.transform.local);
+                if (!node.audio)
+                    continue;
+                const auto driven = reactive_audio.find(node.occurrence);
+                mount.levels.emplace(
+                    node.occurrence,
+                    core::StageAcousticLevels{*node.audio, driven == reactive_audio.end()
+                                                               ? *node.audio
+                                                               : driven->second});
+            }
+        };
         // Output samples include finite operations, which a fresh evaluation would miss.
         for (const auto& output : outputs) {
             if (output.geometry.stage != stage.key)
@@ -3694,8 +3708,7 @@ core::StageAcousticFrame stage_acoustic_frame(const RealizedStageFrame& frame,
                                              : output.geometry.evaluated_nodes;
             if (nodes.size() != stage.nodes.size())
                 continue;
-            for (const auto& node : nodes)
-                mount.logical.push_back(node.transform.local);
+            append(nodes);
             break;
         }
         if (mount.logical.empty() && !stage.nodes.empty()) {
@@ -3703,8 +3716,7 @@ core::StageAcousticFrame stage_acoustic_frame(const RealizedStageFrame& frame,
                 core::evaluate_stage(stage, frame.snapshot->desired, frame.ambient_samples.eval);
             if (!evaluated)
                 continue;
-            for (const auto& node : evaluated.value())
-                mount.logical.push_back(node.transform.local);
+            append(evaluated.value());
         }
         const auto driven = reactive.find(stage.key);
         mount.final = driven != reactive.end() && driven->second.size() == mount.logical.size()
@@ -3774,6 +3786,26 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
             speech_driver ? speech.sample(speech_driver->speaker) : core::SpeechSignalSample{});
         return offsets.emplace(key, value).first->second;
     };
+    const auto drive_audio = [&](const core::MountedStageNode& node,
+                                 const core::EvaluatedStageNode& evaluated) {
+        if (!evaluated.audio || sampled.reactive_audio.contains(node.occurrence))
+            return;
+        auto levels = *evaluated.audio;
+        for (std::size_t i = 0; i < node.reactive_drivers.size(); ++i) {
+            const auto& driver = node.reactive_drivers[i];
+            if (driver.property != core::ReactiveProperty::StageParameter)
+                continue;
+            const bool gain = driver.parameter == "audioSource.gain";
+            if (!gain && driver.parameter != "audioSource.pitch")
+                continue;
+            const double base = gain ? evaluated.audio->gain : evaluated.audio->pitch;
+            auto& value = gain ? levels.gain : levels.pitch;
+            value = static_cast<float>(std::get<double>(core::constrain_stage_parameter(
+                driver.parameter, value + std::get<double>(step(node, i, base)), base)));
+        }
+        if (levels != *evaluated.audio)
+            sampled.reactive_audio.emplace(node.occurrence, levels);
+    };
     const auto drive = [&](const core::MountedStageNode& node, const core::Transform& base) {
         auto pose = base;
         for (std::size_t i = 0; i < node.reactive_drivers.size(); ++i) {
@@ -3841,6 +3873,8 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                     return std::nullopt;
                 entry->second.push_back(pose->second);
             }
+        for (std::size_t i = 0; i < stage->nodes.size(); ++i)
+            drive_audio(stage->nodes[i], evaluated[i]);
         const auto camera = output.geometry.camera;
         const auto old_camera =
             output.world ? output.world->geometry.camera_world : output.geometry.camera_world;
@@ -4155,8 +4189,10 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
         if (!evaluated)
             continue;
         auto& poses = sampled.reactive_poses[stage.key];
-        for (std::size_t i = 0; i < stage.nodes.size(); ++i)
+        for (std::size_t i = 0; i < stage.nodes.size(); ++i) {
             poses.push_back(drive(stage.nodes[i], evaluated.value()[i].transform.local));
+            drive_audio(stage.nodes[i], evaluated.value()[i]);
+        }
     }
     return sampled;
 }

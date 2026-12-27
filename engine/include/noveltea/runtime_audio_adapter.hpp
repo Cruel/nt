@@ -120,10 +120,12 @@ public:
     void cancel_inactive_owners(std::span<const core::PresentationOwner> owners) noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile_desired(const std::vector<core::PresentationDesiredAudio>& desired);
-    [[nodiscard]] core::Result<void, core::Diagnostics> prepare_desired(
-        const std::vector<core::PresentationDesiredAudio>& desired,
-        const std::vector<core::DesiredAudioFilter>& effective_filters, bool reconstruct = false,
-        std::span<const core::AudioFilterTransitionHint> transitions = {}, bool snap = false);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    prepare_desired(const std::vector<core::PresentationDesiredAudio>& desired,
+                    const std::vector<core::DesiredAudioFilter>& effective_filters,
+                    bool reconstruct = false,
+                    std::span<const core::AudioFilterTransitionHint> transitions = {},
+                    bool snap = false, const core::StageSnapshot* stages = nullptr);
     [[nodiscard]] core::Result<void, core::Diagnostics> commit_prepared_desired();
     void discard_prepared_desired() noexcept;
     void snap_filters() noexcept;
@@ -201,8 +203,15 @@ private:
         std::optional<SpatialVoice> spatial = std::nullopt;
     };
 
-    struct RealizedDesiredTrack {
+    // A desired loop, or the loop of one mounted Audio Source. The latter belongs to its
+    // occurrence, so operations, filters and owner cancellation that address desired audio must
+    // skip it.
+    struct LoopIntent {
         core::PresentationDesiredAudio desired;
+        std::optional<core::StageOccurrenceId> attached = std::nullopt;
+        core::StageAudioLevels levels = {}; // Committed gain and pitch of an Audio Source.
+    };
+    struct RealizedDesiredTrack : LoopIntent {
         AudioTrackId track;
         std::string physical_path;
         bool locale_suspended = false;
@@ -273,11 +282,15 @@ private:
                                           core::compiled::AudioPurpose purpose, double pan) const;
     void evaluate_voice(SpatialVoice& voice) const;
     void follow_voice(SpatialVoice& voice) const;
-    [[nodiscard]] std::optional<core::StereoGains>
-    desired_gains(const core::PresentationDesiredAudio& desired) const;
+    [[nodiscard]] static std::vector<LoopIntent>
+    loop_intents(const std::vector<core::PresentationDesiredAudio>& desired,
+                 const core::StageSnapshot* stages);
+    [[nodiscard]] static bool same_loop(const LoopIntent& left, const LoopIntent& right) noexcept;
+    [[nodiscard]] core::StageAudioLevels attached_levels(const LoopIntent& intent) const;
+    [[nodiscard]] std::optional<core::StereoGains> desired_gains(const LoopIntent& intent) const;
     [[nodiscard]] bool desired_folds(const core::PresentationDesiredAudio& desired) const;
-    [[nodiscard]] bool desired_playback_equal(const core::PresentationDesiredAudio& left,
-                                              const core::PresentationDesiredAudio& right) const;
+    [[nodiscard]] bool desired_playback_equal(const LoopIntent& left,
+                                              const LoopIntent& right) const;
     core::StageAcousticFrame m_acoustics;
     std::optional<core::RoomId> m_acoustic_room;
     std::set<core::StageMountKey> m_silent_listeners;

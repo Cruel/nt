@@ -97,18 +97,36 @@ Transform with_driver_offset(Transform pose, const Transform& logical, const Tra
     return local_matrix(result) ? result : pose;
 }
 
-std::optional<std::vector<Transform>> logical_poses(const MountedStage& stage,
-                                                    const StageDesiredState& desired,
-                                                    const StageEvaluationSamples& samples)
+struct LogicalSample {
+    std::vector<Transform> poses;
+    std::map<StageOccurrenceId, StageAudioLevels> levels;
+};
+
+std::optional<LogicalSample> logical_sample(const MountedStage& stage,
+                                            const StageDesiredState& desired,
+                                            const StageEvaluationSamples& samples)
 {
     auto evaluated = evaluate_stage(stage, desired, samples);
     if (!evaluated)
         return std::nullopt;
-    std::vector<Transform> result;
-    result.reserve(evaluated.value().size());
-    for (const auto& node : evaluated.value())
-        result.push_back(node.transform.local);
+    LogicalSample result;
+    result.poses.reserve(evaluated.value().size());
+    for (const auto& node : evaluated.value()) {
+        result.poses.push_back(node.transform.local);
+        if (node.audio)
+            result.levels.emplace(node.occurrence, *node.audio);
+    }
     return result;
+}
+
+StageAudioLevels with_driver_offset(const StageAudioLevels& levels, const StageAcousticLevels& live)
+{
+    const auto shift = [](std::string_view path, float value, float from, float to) {
+        return static_cast<float>(std::get<double>(
+            constrain_stage_parameter(path, double{value + to - from}, double{value})));
+    };
+    return {shift("audioSource.gain", levels.gain, live.logical.gain, live.final.gain),
+            shift("audioSource.pitch", levels.pitch, live.logical.pitch, live.final.pitch)};
 }
 
 const Camera* node_lens(const MountedStage& stage, StageOccurrenceId camera)
@@ -152,12 +170,31 @@ StageEvaluationSamples stage_acoustic_inputs(const StageEvaluationSamples& sampl
     result.finite = samples.finite;
     result.motion_additive = samples.motion_additive;
     result.disposable = samples.disposable;
-    for (const auto& [node, sample] : samples.controllers)
-        if (sample.transform != TransformOverride{} || sample.camera_zoom || sample.camera_fov)
-            result.controllers.emplace(node,
-                                       StageControllerSample{.transform = sample.transform,
-                                                             .camera_zoom = sample.camera_zoom,
-                                                             .camera_fov = sample.camera_fov});
+    const auto audio_only = [](const StageParameterOverride& values) {
+        StageParameterOverride kept;
+        for (const auto& [path, value] : values)
+            if (path.starts_with("audioSource."))
+                kept.emplace(path, value);
+        return kept;
+    };
+    const auto copy = [&](const auto& from, auto& to) {
+        for (const auto& [node, values] : from)
+            if (auto kept = audio_only(values); !kept.empty())
+                to.emplace(node, std::move(kept));
+    };
+    copy(samples.parameter_motion_replace, result.parameter_motion_replace);
+    copy(samples.parameter_motion_finite, result.parameter_motion_finite);
+    copy(samples.parameter_motion_additive, result.parameter_motion_additive);
+    for (const auto& [node, sample] : samples.controllers) {
+        auto parameters = audio_only(sample.stage_parameters);
+        if (sample.transform != TransformOverride{} || sample.camera_zoom || sample.camera_fov ||
+            !parameters.empty())
+            result.controllers.emplace(
+                node, StageControllerSample{.transform = sample.transform,
+                                            .camera_zoom = sample.camera_zoom,
+                                            .camera_fov = sample.camera_fov,
+                                            .stage_parameters = std::move(parameters)});
+    }
     return result;
 }
 
@@ -226,16 +263,31 @@ StageAcousticFrame refresh_stage_acoustics(const StageAcousticFrame& live,
         return result;
     const Rect whole{0, 0, live.reference_size.width, live.reference_size.height};
     for (const auto& stage : result.snapshot->stages) {
-        const auto poses = logical_poses(stage, result.snapshot->desired, live.inputs);
-        if (!poses)
+        const auto next = logical_sample(stage, result.snapshot->desired, live.inputs);
+        if (!next)
             continue;
+        const auto* poses = &next->poses;
         StageAcousticMount mount{
             .key = stage.key, .logical = *poses, .final = *poses, .view = {}, .listener = {}};
         const auto sampled = std::ranges::find(live.mounts, stage.key, &StageAcousticMount::key);
         const auto* before = live.snapshot ? mounted_stage(*live.snapshot, stage.key) : nullptr;
-        std::optional<std::vector<Transform>> committed;
+        std::optional<LogicalSample> old_sample;
         if (sampled != live.mounts.end() && before && sampled->final.size() == before->nodes.size())
-            committed = logical_poses(*before, live.snapshot->desired, live.inputs);
+            old_sample = logical_sample(*before, live.snapshot->desired, live.inputs);
+        const auto* committed = old_sample ? &old_sample->poses : nullptr;
+        for (const auto& [node, levels] : next->levels) {
+            StageAcousticLevels mixed{levels, levels};
+            if (old_sample) {
+                const auto was = old_sample->levels.find(node);
+                const auto now = sampled->levels.find(node);
+                if (was != old_sample->levels.end() && now != sampled->levels.end())
+                    mixed =
+                        was->second == levels
+                            ? now->second
+                            : StageAcousticLevels{levels, with_driver_offset(levels, now->second)};
+            }
+            mount.levels.emplace(node, mixed);
+        }
         if (committed)
             for (std::size_t i = 0; i < stage.nodes.size(); ++i) {
                 // Nodes rarely move between revisions, so check the same index first.

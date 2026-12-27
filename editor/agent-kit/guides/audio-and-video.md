@@ -75,6 +75,27 @@ assert(audio.set_loop("fountain", "water", "ambience", {
 - In a Stage Controller, place a disposable effect at a live Node, which may be transient:
   `ctx:play_sfx("spark", {spatial_binding = {node = child, sampling = "track"}})`.
 
+## Continuous sound from a Stage Node
+
+For a sound that belongs to a place, such as a fan or a stream, put an `audioSource` on the Node instead of
+starting a cue:
+
+```yaml
+audioSource:
+  asset: fan-loop
+  playback: loop
+  gain: 0.8
+  attenuation: { minDistance: 2, maxDistance: 12 }
+```
+
+- It loops while the Stage is mounted. `purpose` is `ambience` (default) or `sound-effect`. Use cues for Voice,
+  Music, UI Sound and one-shots.
+- Change `audioSource.gain` (0 to 1) and `audioSource.pitch` (0.25 to 4) at run time with any Stage Parameter
+  writer. See `spatial-and-3d.md`. Gain 0 mutes the loop and keeps its position.
+- At most 32 playing sources may be mounted at once, muted ones included.
+- `audio.stop` and `audio.seek` do not reach it. A Node that mounts a Composition cannot have one; put it on a
+  Node inside.
+
 ## Smooth Voice Ducking
 
 - `VoiceDuckingSettings` (`enabled`, `musicGain`, `ambienceGain`, `attackMs` default `80`,

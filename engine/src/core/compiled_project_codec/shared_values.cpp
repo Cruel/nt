@@ -2162,6 +2162,57 @@ bool decode_binding_number(Decoder& d, const jsoncons::json& value, const std::s
 }
 } // namespace
 
+bool decode_acoustic_settings(Decoder& d, const jsoncons::json& value, const std::string& path,
+                              std::optional<AcousticMode>& mode,
+                              std::optional<AcousticAttenuation>& attenuation,
+                              std::optional<AcousticCone>& result_cone)
+{
+    if (const auto* item = json_access::member(value, "mode")) {
+        mode = d.enumeration<AcousticMode>(
+            *item, pointer_child(path, "mode"),
+            {{"pan", AcousticMode::Pan}, {"spatial", AcousticMode::Spatial}});
+        if (!mode)
+            return false;
+    }
+    if (const auto* item = json_access::member(value, "attenuation")) {
+        const auto p = pointer_child(path, "attenuation");
+        AcousticAttenuation a;
+        if (!d.object(*item, p,
+                      {"maxDistance", "minDistance", "model", "rolloff", "silenceDistance"}))
+            return false;
+        if (const auto* model = json_access::member(*item, "model")) {
+            const auto parsed =
+                d.enumeration<AcousticFalloff>(*model, pointer_child(p, "model"),
+                                               {{"inverse", AcousticFalloff::Inverse},
+                                                {"linear", AcousticFalloff::Linear},
+                                                {"exponential", AcousticFalloff::Exponential}});
+            if (!parsed)
+                return false;
+            a.model = *parsed;
+        }
+        float silence = 0;
+        if (!decode_binding_number(d, *item, p, "minDistance", a.min_distance) ||
+            !decode_binding_number(d, *item, p, "maxDistance", a.max_distance) ||
+            !decode_binding_number(d, *item, p, "rolloff", a.rolloff) ||
+            !decode_binding_number(d, *item, p, "silenceDistance", silence))
+            return false;
+        if (json_access::member(*item, "silenceDistance"))
+            a.silence_distance = silence;
+        attenuation = a;
+    }
+    if (const auto* item = json_access::member(value, "cone")) {
+        const auto p = pointer_child(path, "cone");
+        AcousticCone cone;
+        if (!d.object(*item, p, {"innerDegrees", "outerDegrees", "outerGain"}) ||
+            !decode_binding_number(d, *item, p, "innerDegrees", cone.inner_degrees) ||
+            !decode_binding_number(d, *item, p, "outerDegrees", cone.outer_degrees) ||
+            !decode_binding_number(d, *item, p, "outerGain", cone.outer_gain))
+            return false;
+        result_cone = cone;
+    }
+    return true;
+}
+
 std::optional<AudioSpatialBinding>
 decode_audio_spatial_binding(Decoder& d, const jsoncons::json& value, const std::string& path)
 {
@@ -2180,49 +2231,8 @@ decode_audio_spatial_binding(Decoder& d, const jsoncons::json& value, const std:
         if (!result.sampling)
             return std::nullopt;
     }
-    if (const auto* item = json_access::member(value, "mode")) {
-        result.mode = d.enumeration<AcousticMode>(
-            *item, pointer_child(path, "mode"),
-            {{"pan", AcousticMode::Pan}, {"spatial", AcousticMode::Spatial}});
-        if (!result.mode)
-            return std::nullopt;
-    }
-    if (const auto* item = json_access::member(value, "attenuation")) {
-        const auto p = pointer_child(path, "attenuation");
-        AcousticAttenuation a;
-        if (!d.object(*item, p,
-                      {"maxDistance", "minDistance", "model", "rolloff", "silenceDistance"}))
-            return std::nullopt;
-        if (const auto* model = json_access::member(*item, "model")) {
-            const auto parsed =
-                d.enumeration<AcousticFalloff>(*model, pointer_child(p, "model"),
-                                               {{"inverse", AcousticFalloff::Inverse},
-                                                {"linear", AcousticFalloff::Linear},
-                                                {"exponential", AcousticFalloff::Exponential}});
-            if (!parsed)
-                return std::nullopt;
-            a.model = *parsed;
-        }
-        float silence = 0;
-        if (!decode_binding_number(d, *item, p, "minDistance", a.min_distance) ||
-            !decode_binding_number(d, *item, p, "maxDistance", a.max_distance) ||
-            !decode_binding_number(d, *item, p, "rolloff", a.rolloff) ||
-            !decode_binding_number(d, *item, p, "silenceDistance", silence))
-            return std::nullopt;
-        if (json_access::member(*item, "silenceDistance"))
-            a.silence_distance = silence;
-        result.attenuation = a;
-    }
-    if (const auto* item = json_access::member(value, "cone")) {
-        const auto p = pointer_child(path, "cone");
-        AcousticCone cone;
-        if (!d.object(*item, p, {"innerDegrees", "outerDegrees", "outerGain"}) ||
-            !decode_binding_number(d, *item, p, "innerDegrees", cone.inner_degrees) ||
-            !decode_binding_number(d, *item, p, "outerDegrees", cone.outer_degrees) ||
-            !decode_binding_number(d, *item, p, "outerGain", cone.outer_gain))
-            return std::nullopt;
-        result.cone = cone;
-    }
+    if (!decode_acoustic_settings(d, value, path, result.mode, result.attenuation, result.cone))
+        return std::nullopt;
     return result;
 }
 

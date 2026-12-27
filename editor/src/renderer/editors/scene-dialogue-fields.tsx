@@ -21,7 +21,7 @@ import type { SceneData } from '../../shared/project-schema/authoring-scenes';
 import type { DialogueData } from '../../shared/project-schema/authoring-dialogues';
 import { isValidEntityId } from '../../shared/project-schema/authoring-common';
 
-type RecordCollection = 'scenes' | 'dialogues';
+type RecordCollection = 'scenes' | 'dialogues' | 'stages' | 'compositions' | 'rooms';
 type RecordData = SceneData | DialogueData;
 
 /** A semantic item has no positional JSON Pointer. Preserve incomplete raw

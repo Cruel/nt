@@ -13,6 +13,7 @@ export const nativeOperationCatalog = {
   'audio.cue-timing': 'refinement',
   'audio.dialogue-binding': 'refinement',
   'audio.spatial-binding': 'refinement',
+  'audio.stage-source': 'refinement',
   'asset.attachment-path': 'refinement',
   'asset.validate': 'refinement',
   'character.blink-range': 'refinement',

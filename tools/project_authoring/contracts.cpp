@@ -36,12 +36,9 @@ using Json = jsoncons::ojson;
 using Value = std::optional<Json>;
 using CompiledSchema = jsoncons::jsonschema::json_schema<Json>;
 
-// Mirrors audioSpatialBindingSchema and validateAudioCueBinding in authoring-audio.ts.
-template<class Issue> void validate_spatial_binding(const Json& binding, const Issue& issue)
+// Mirrors validateAcousticSettings in authoring-audio.ts.
+template<class Issue> void validate_acoustic_settings(const Json& binding, const Issue& issue)
 {
-    if (binding.at("kind") == "stage-node" &&
-        (binding.contains("owner") && binding.at("owner") == "room") != binding.contains("room"))
-        issue("/room", "A Stage Node binding names a Room exactly when owner is room.");
     const auto number = [&](const char* record, const char* field, double fallback) {
         return binding.contains(record) && binding.at(record).contains(field)
                    ? binding.at(record).at(field).as<double>()
@@ -55,6 +52,15 @@ template<class Issue> void validate_spatial_binding(const Json& binding, const I
         issue("/attenuation/silenceDistance", "silenceDistance must be greater than maxDistance.");
     if (number("cone", "innerDegrees", 360) > number("cone", "outerDegrees", 360))
         issue("/cone/innerDegrees", "innerDegrees cannot exceed outerDegrees.");
+}
+
+// Mirrors audioSpatialBindingSchema and validateAudioCueBinding in authoring-audio.ts.
+template<class Issue> void validate_spatial_binding(const Json& binding, const Issue& issue)
+{
+    if (binding.at("kind") == "stage-node" &&
+        (binding.contains("owner") && binding.at("owner") == "room") != binding.contains("room"))
+        issue("/room", "A Stage Node binding names a Room exactly when owner is room.");
+    validate_acoustic_settings(binding, issue);
 }
 
 template<class Issue>
@@ -146,6 +152,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "audio.cue-timing",
                                                    "audio.dialogue-binding",
                                                    "audio.spatial-binding",
+                                                   "audio.stage-source",
                                                    "asset.attachment-path",
                                                    "asset.validate",
                                                    "character.blink-range",
@@ -966,6 +973,18 @@ class Validator {
                 validate_spatial_binding(*value, [&](const char* member, const char* text) {
                     issue(errors, path + member, "semantic." + id, text);
                 });
+        } else if (id == "audio.stage-source") {
+            if (errors.empty()) {
+                const auto report = [&](const std::string& member, const std::string& text) {
+                    issue(errors, path + member, "semantic." + id, text);
+                };
+                validate_acoustic_settings(*value, report);
+                if (value->contains("mode") && value->at("mode") == "pan")
+                    for (const std::string field : {"attenuation", "cone"})
+                        if (value->contains(field))
+                            report("/" + field,
+                                   "Pan mode cannot use " + field + ". Set mode to spatial.");
+            }
         } else if (id == "audio.dialogue-binding") {
             if (value && value->is_object())
                 validate_cue_binding(*value, value->at("kind").as<std::string>(),

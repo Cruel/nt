@@ -597,9 +597,11 @@ describe('Progressive-disclosure Stage Node Inspector (#861)', () => {
     expect(within(menu).getByText('Advanced')).toBeInTheDocument();
     expect(within(menu).queryByRole('button', { name: 'Canvas Layout' })).not.toBeInTheDocument();
     expect(within(menu).queryByRole('button', { name: 'Flatten' })).not.toBeInTheDocument();
-    for (const btn of within(menu).getAllByRole('button')) {
-      expect(btn).not.toBeDisabled();
-    }
+    // This Project has no audio Asset, so its entry says to import one.
+    const audioSource = within(menu).getByRole('button', { name: /Audio Source/ });
+    for (const btn of within(menu).getAllByRole('button'))
+      if (btn === audioSource) expect(btn).toBeDisabled();
+      else expect(btn).toBeEnabled();
 
     // Add Layout Surface onto raw node -> auto-attaches plane mesh in one atomic commit
     fireEvent.click(within(menu).getByRole('button', { name: /Layout Surface/i }));

@@ -2564,7 +2564,7 @@ StageTransitionBackend::compose(core::PresentationSnapshotRevision revision) con
                                     output.geometry.evaluated_nodes, sample.occurrence,
                                     &core::EvaluatedStageNode::occurrence);
                                 if (destination != output.geometry.evaluated_nodes.end())
-                                    *destination = sample;
+                                    destination->transform = sample.transform;
                             }
                     }
                 }

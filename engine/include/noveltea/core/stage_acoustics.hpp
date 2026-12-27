@@ -7,6 +7,7 @@
 #include "noveltea/core/spatial_stage.hpp"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -22,11 +23,17 @@ struct StageAcousticView {
     Rect viewport;
 };
 
+struct StageAcousticLevels {
+    StageAudioLevels logical; // Stops before Reactive Drivers.
+    StageAudioLevels final;
+};
+
 struct StageAcousticMount {
     StageMountKey key;
     // Parallel to MountedStage::nodes. `logical` stops before Reactive Drivers.
     std::vector<Transform> logical = {};
     std::vector<Transform> final = {};
+    std::map<StageOccurrenceId, StageAcousticLevels> levels = {}; // One per Audio Source.
     std::optional<StageAcousticView> view =
         std::nullopt; // First visible viewport in authored order.
     std::optional<AcousticListener> listener = std::nullopt;
@@ -39,7 +46,7 @@ struct StageAcousticMount {
 struct StageAcousticFrame {
     std::shared_ptr<const StageSnapshot> snapshot;
     Size reference_size{1920, 1080};
-    // Only the transform and lens channels, so a newer snapshot can be posed without
+    // Only the transform, lens and Audio Source channels, so a newer snapshot can be posed without
     // advancing any clock.
     StageEvaluationSamples inputs;
     std::vector<StageAcousticMount> mounts;

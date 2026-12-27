@@ -346,6 +346,15 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                          }))
                     node.erase("deformation");
             }
+            if (node.contains("audioSource")) {
+                auto& source = node.at("audioSource");
+                for (const auto& [key, neutral] : {std::pair{"purpose", Json("ambience")},
+                                                   {"playing", Json(true)},
+                                                   {"pausePolicy", Json("gameplay")},
+                                                   {"mode", Json("spatial")}})
+                    if (source.contains(key) && source.at(key) == neutral)
+                        source.erase(key);
+            }
             if (node.contains("compositing")) {
                 auto& compositing = node.at("compositing");
                 if (field_or(compositing, "blendMode", "normal") == "normal")

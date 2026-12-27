@@ -12,6 +12,15 @@ namespace noveltea {
 namespace {
 core::Diagnostics one(core::Diagnostic diagnostic) { return {std::move(diagnostic)}; }
 
+bool has_audio_sources(const core::StageSnapshot* stages)
+{
+    return stages && std::ranges::any_of(stages->stages, [](const auto& stage) {
+               return std::ranges::any_of(stage.nodes, [](const auto& node) {
+                   return core::stage_audio_source(node.attachments) != nullptr;
+               });
+           });
+}
+
 bool live_lifecycle(const core::PresentationOperationLifecycle& lifecycle) noexcept
 {
     return std::holds_alternative<core::PresentationOperationAccepted>(lifecycle.state) ||
@@ -972,6 +981,15 @@ RuntimePresentationBridge::prepare_published_snapshot_resources()
     // already-playing audio from this bounded locale refresh so large media cannot hold the locale
     // commit open; physical replacement runs afterward under locale-transition generations.
     commit_critical_snapshot.desired_audio.clear();
+    if (has_audio_sources(snapshot.stages.get())) {
+        auto stages = std::make_shared<core::StageSnapshot>(*snapshot.stages);
+        for (auto& stage : stages->stages)
+            for (auto& node : stage.nodes)
+                std::erase_if(node.attachments, [](const auto& attachment) {
+                    return std::holds_alternative<core::AudioSource>(attachment);
+                });
+        commit_critical_snapshot.stages = std::move(stages);
+    }
     auto started = m_mandatory_asset_gate->begin_on_owner(commit_critical_snapshot);
     if (started.disposition == assets::MandatoryAssetGateDisposition::Failed ||
         started.disposition == assets::MandatoryAssetGateDisposition::Canceled) {
@@ -1031,7 +1049,7 @@ void RuntimePresentationBridge::cancel_prepared_published_snapshot_resources() n
 
 void RuntimePresentationBridge::admit_acoustics(const core::RuntimePresentationSnapshot& snapshot)
 {
-    if (m_audio.acoustics_admission_pending() ||
+    if (m_audio.acoustics_admission_pending() || has_audio_sources(snapshot.stages.get()) ||
         std::ranges::any_of(snapshot.desired_audio,
                             [](const auto& audio) { return audio.spatial.has_value(); }))
         m_audio.admit_acoustics(snapshot.stages, snapshot.current_room);
@@ -1093,7 +1111,7 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
     const bool reconstruct_audio = !m_published_snapshot;
     auto audio = m_audio.prepare_desired(snapshot.desired_audio, snapshot.effective_audio_filters,
                                          reconstruct_audio, snapshot.audio_filter_transitions,
-                                         snapshot.snap_audio_filters);
+                                         snapshot.snap_audio_filters, snapshot.stages.get());
     if (!audio)
         return audio;
     if (m_snapshot_backend) {
@@ -1182,7 +1200,7 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
     admit_acoustics(candidate);
     auto audio = m_audio.prepare_desired(candidate.desired_audio, candidate.effective_audio_filters,
                                          reconstruct_audio, candidate.audio_filter_transitions,
-                                         candidate.snap_audio_filters);
+                                         candidate.snap_audio_filters, candidate.stages.get());
     if (!audio) {
         m_pending_mandatory_snapshot.reset();
         return audio;

@@ -353,3 +353,29 @@ TEST_CASE("Room Anchors use the transformed bounds center of the current Room", 
     CHECK_FALSE(resolve_stage_acoustic_target(
         twins, std::nullopt, StageNodeKey{fixture.key("attic"), address({"shelf", "door"})}));
 }
+
+TEST_CASE("Audio Source levels follow drivers without changing their logical value",
+          "[spatial-audio]")
+{
+    auto guide = node("guide", {960, 540, 0});
+    guide.attachments.emplace_back(AudioSource{.asset = id<AssetId>("loop"), .gain = .5f});
+    Fixture fixture(canvas_stage({camera("camera", {}, Canvas2D{}), guide}, {viewport("camera")}));
+    const auto first = fixture.publish();
+    auto live = refresh_stage_acoustics({}, first);
+    auto& mount = live.mounts.front();
+    REQUIRE(mount.levels.size() == 1);
+    auto& levels = mount.levels.begin()->second;
+    CHECK(levels.logical == StageAudioLevels{.5f, 1});
+    CHECK(levels.final == levels.logical);
+
+    // A driver offset survives a new revision and stays inside the final bounds.
+    levels.final = {.75f, 1.5f};
+    auto next = std::make_shared<StageSnapshot>(*first);
+    next->stages.front().nodes[1].desired_parameters = {{"audioSource.gain", .9},
+                                                        {"audioSource.pitch", 2.}};
+    const auto refreshed = refresh_stage_acoustics(live, next);
+    const auto& moved = refreshed.mounts.front().levels.begin()->second;
+    CHECK(moved.logical == StageAudioLevels{.9f, 2});
+    CHECK(moved.final.gain == 1);
+    CHECK(moved.final.pitch == Approx(2.5f));
+}

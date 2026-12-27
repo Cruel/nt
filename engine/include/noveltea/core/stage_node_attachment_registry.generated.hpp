@@ -10,23 +10,23 @@
 #include <string_view>
 
 namespace noveltea::stage_node_registry {
-enum class Attachment { visual, mesh, model, text, camera, light, layoutSurface, canvasLayout, composition, inputRegions, dropSurface, controller, reactiveDrivers, motion, flatten, compositing, deformation };
+enum class Attachment { visual, mesh, model, text, camera, light, layoutSurface, canvasLayout, composition, inputRegions, dropSurface, controller, reactiveDrivers, motion, flatten, compositing, audioSource, deformation };
 struct Rule {
     std::string_view id;
     bool canvas, world, multi, billboard, primary;
     std::uint32_t conflicts, requires_mask, requires_any;
     bool requires_grid_mesh;
 };
-inline constexpr std::array<Rule, 17> rules{{
+inline constexpr std::array<Rule, 18> rules{{
     {"visual", true, true, false, true, true, 270, 0, 0, false},
     {"mesh", false, true, false, true, true, 397, 0, 0, false},
-    {"model", false, true, false, true, true, 115083, 0, 0, false},
+    {"model", false, true, false, true, true, 180619, 0, 0, false},
     {"text", true, true, false, true, true, 391, 0, 0, false},
     {"camera", true, true, false, false, false, 256, 0, 0, false},
     {"light", false, true, false, true, false, 256, 0, 0, false},
-    {"layoutSurface", false, true, false, true, false, 98560, 2, 0, false},
+    {"layoutSurface", false, true, false, true, false, 164096, 2, 0, false},
     {"canvasLayout", true, false, false, true, false, 270, 0, 0, false},
-    {"composition", true, true, false, true, false, 255, 0, 0, false},
+    {"composition", true, true, false, true, false, 65791, 0, 0, false},
     {"inputRegions", true, true, true, true, false, 0, 0, 0, false},
     {"dropSurface", true, true, false, false, false, 0, 0, 0, false},
     {"controller", true, true, false, true, false, 0, 0, 0, false},
@@ -34,6 +34,7 @@ inline constexpr std::array<Rule, 17> rules{{
     {"motion", true, true, false, true, false, 0, 0, 0, false},
     {"flatten", true, false, false, true, false, 4, 0, 0, false},
     {"compositing", true, true, false, true, false, 68, 0, 16387, false},
+    {"audioSource", true, true, false, true, false, 256, 0, 0, false},
     {"deformation", true, true, false, true, false, 68, 0, 16387, true},
 }};
 inline constexpr bool canvas_allows_billboard = false;
@@ -110,7 +111,7 @@ struct ParameterDescriptor {
     std::uint32_t writers;
 };
 inline constexpr double unbounded_parameter = std::numeric_limits<double>::max();
-inline constexpr std::array<ParameterDescriptor, 43> parameters{{
+inline constexpr std::array<ParameterDescriptor, 45> parameters{{
     {"compositing", "", "blurRadius", ParameterType::number, "logical-pixels", {0.0}, 0.0, 64.0, false, false, 0u, 127u},
     {"compositing", "", "mask.offset", ParameterType::vector2, "mask-coordinates", {0.0, 0.0}, -1048576.0, 1048576.0, false, false, 0u, 127u},
     {"compositing", "", "mask.scale", ParameterType::vector2, "ratio", {1.0, 1.0}, 0.0, 1048576.0, true, false, 0u, 127u},
@@ -154,6 +155,8 @@ inline constexpr std::array<ParameterDescriptor, 43> parameters{{
     {"deformation", "interactiveRipple", "wavelength", ParameterType::number, "local", {100.0}, 0.001, 1048576.0, false, false, 0u, 127u},
     {"deformation", "interactiveRipple", "speed", ParameterType::number, "local-per-second", {0.0}, -1048576.0, 1048576.0, false, false, 0u, 127u},
     {"deformation", "interactiveRipple", "phase", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 127u},
+    {"audioSource", "", "gain", ParameterType::number, "ratio", {1.0}, 0.0, 1.0, false, false, 0u, 127u},
+    {"audioSource", "", "pitch", ParameterType::number, "ratio", {1.0}, 0.25, 4.0, false, false, 0u, 127u},
 }};
 // Names one numeric control. Leave behavior or influence empty where they do not apply.
 struct ParameterAddress {

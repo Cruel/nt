@@ -73,6 +73,150 @@ function ChoiceSelect<T>({
   );
 }
 
+/** Distance falloff and cone, shared by cue bindings and Audio Sources. */
+export function AcousticSettingsFields({
+  collection,
+  recordId,
+  pathParts,
+  value,
+  disabled = false,
+  onChange,
+}: {
+  collection: 'scenes' | 'dialogues' | 'stages' | 'compositions' | 'rooms';
+  recordId: string;
+  pathParts: readonly string[];
+  value: { attenuation?: AudioAttenuation; cone?: AudioCone };
+  disabled?: boolean;
+  onChange: (patch: { attenuation?: AudioAttenuation; cone?: AudioCone }) => void;
+}) {
+  const attenuation: AudioAttenuation = {
+    ...acousticDefaults.attenuation,
+    ...value.attenuation,
+  };
+  const cone: AudioCone = { ...acousticDefaults.cone, ...value.cone };
+  const setAttenuation = (patch: AudioAttenuation) => {
+    const next = { ...value.attenuation, ...patch };
+    if (next.silenceDistance === undefined) delete next.silenceDistance;
+    onChange({ attenuation: next });
+  };
+  const setCone = (patch: AudioCone) => {
+    onChange({ cone: { ...value.cone, ...patch } });
+  };
+  const number = (
+    label: string,
+    record: 'attenuation' | 'cone',
+    field: string,
+    current: number | undefined,
+    [min, max]: readonly [number, number],
+    apply: (value: number) => void,
+  ) => (
+    <Label key={field}>
+      {label}
+      <SemanticNumberInput
+        aria-label={label}
+        collection={collection}
+        recordId={recordId}
+        pathParts={[...pathParts, record, field]}
+        min={min}
+        max={max}
+        disabled={disabled}
+        value={current ?? ''}
+        onChange={(event) => apply(Number(event.target.value))}
+      />
+    </Label>
+  );
+
+  return (
+    <>
+      <Label>
+        Distance model
+        <Select
+          aria-label="Distance model"
+          value={attenuation.model}
+          disabled={disabled}
+          onValueChange={(value) => {
+            const model = attenuationModelValues.find((item) => item === value);
+            if (model) setAttenuation({ model });
+          }}
+        >
+          <SelectItem value="inverse">Inverse</SelectItem>
+          <SelectItem value="linear">Linear</SelectItem>
+          <SelectItem value="exponential">Exponential</SelectItem>
+        </Select>
+      </Label>
+      {number(
+        'Full volume within (m)',
+        'attenuation',
+        'minDistance',
+        attenuation.minDistance,
+        acousticBounds.distance,
+        (minDistance) => setAttenuation({ minDistance }),
+      )}
+      {number(
+        'Falloff ends at (m)',
+        'attenuation',
+        'maxDistance',
+        attenuation.maxDistance,
+        acousticBounds.distance,
+        (maxDistance) => setAttenuation({ maxDistance }),
+      )}
+      {number(
+        'Rolloff',
+        'attenuation',
+        'rolloff',
+        attenuation.rolloff,
+        acousticBounds.rolloff,
+        (rolloff) => setAttenuation({ rolloff }),
+      )}
+      {number(
+        'Silent beyond (m, 0 for never)',
+        'attenuation',
+        'silenceDistance',
+        attenuation.silenceDistance ?? 0,
+        [0, 3.4028234663852886e38],
+        (silenceDistance) =>
+          setAttenuation({
+            silenceDistance: silenceDistance > 0 ? silenceDistance : undefined,
+          }),
+      )}
+      {number(
+        'Cone inner angle (full opening, °)',
+        'cone',
+        'innerDegrees',
+        cone.innerDegrees,
+        acousticBounds.degrees,
+        (innerDegrees) => setCone({ innerDegrees }),
+      )}
+      {number(
+        'Cone outer angle (full opening, °)',
+        'cone',
+        'outerDegrees',
+        cone.outerDegrees,
+        acousticBounds.degrees,
+        (outerDegrees) => setCone({ outerDegrees }),
+      )}
+      {number(
+        'Volume behind the cone',
+        'cone',
+        'outerGain',
+        cone.outerGain,
+        acousticBounds.unit,
+        (outerGain) => setCone({ outerGain }),
+      )}
+      <p className="text-muted-foreground text-xs">
+        Distance and cone apply in World Stages. A Canvas Stage ignores them and pans in stereo.
+        Cone angles are full opening angles, unlike Spot Lights.
+      </p>
+      {redundantSilenceDistance(attenuation) ? (
+        <p role="status" className="text-xs text-amber-400">
+          Linear falloff is already silent at the end of its range, so the silent distance has no
+          effect.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
 export function AudioSpatialBindingFields({
   project,
   collection,
@@ -185,43 +329,6 @@ export function AudioSpatialBindingFields({
   };
 
   const mode = binding ? audioBindingMode(binding, purpose) : 'pan';
-  const attenuation: AudioAttenuation = {
-    ...acousticDefaults.attenuation,
-    ...binding?.attenuation,
-  };
-  const cone: AudioCone = { ...acousticDefaults.cone, ...binding?.cone };
-  const setAttenuation = (patch: AudioAttenuation) => {
-    if (!binding) return;
-    const next = { ...binding.attenuation, ...patch };
-    if (next.silenceDistance === undefined) delete next.silenceDistance;
-    onChange({ ...binding, attenuation: next });
-  };
-  const setCone = (patch: AudioCone) => {
-    if (binding) onChange({ ...binding, cone: { ...binding.cone, ...patch } });
-  };
-  const number = (
-    label: string,
-    record: 'attenuation' | 'cone',
-    field: string,
-    value: number | undefined,
-    [min, max]: readonly [number, number],
-    apply: (value: number) => void,
-  ) => (
-    <Label key={field}>
-      {label}
-      <SemanticNumberInput
-        aria-label={label}
-        collection={collection}
-        recordId={recordId}
-        pathParts={[...pathParts, record, field]}
-        min={min}
-        max={max}
-        value={value ?? ''}
-        onChange={(event) => apply(Number(event.target.value))}
-      />
-    </Label>
-  );
-
   return (
     <>
       <Label>
@@ -372,92 +479,13 @@ export function AudioSpatialBindingFields({
         </Label>
       ) : null}
       {binding && mode === 'spatial' ? (
-        <>
-          <Label>
-            Distance model
-            <Select
-              aria-label="Distance model"
-              value={attenuation.model}
-              onValueChange={(value) => {
-                const model = attenuationModelValues.find((item) => item === value);
-                if (model) setAttenuation({ model });
-              }}
-            >
-              <SelectItem value="inverse">Inverse</SelectItem>
-              <SelectItem value="linear">Linear</SelectItem>
-              <SelectItem value="exponential">Exponential</SelectItem>
-            </Select>
-          </Label>
-          {number(
-            'Full volume within (m)',
-            'attenuation',
-            'minDistance',
-            attenuation.minDistance,
-            acousticBounds.distance,
-            (minDistance) => setAttenuation({ minDistance }),
-          )}
-          {number(
-            'Falloff ends at (m)',
-            'attenuation',
-            'maxDistance',
-            attenuation.maxDistance,
-            acousticBounds.distance,
-            (maxDistance) => setAttenuation({ maxDistance }),
-          )}
-          {number(
-            'Rolloff',
-            'attenuation',
-            'rolloff',
-            attenuation.rolloff,
-            acousticBounds.rolloff,
-            (rolloff) => setAttenuation({ rolloff }),
-          )}
-          {number(
-            'Silent beyond (m, 0 for never)',
-            'attenuation',
-            'silenceDistance',
-            attenuation.silenceDistance ?? 0,
-            [0, 3.4028234663852886e38],
-            (silenceDistance) =>
-              setAttenuation({
-                silenceDistance: silenceDistance > 0 ? silenceDistance : undefined,
-              }),
-          )}
-          {number(
-            'Cone inner angle (full opening, °)',
-            'cone',
-            'innerDegrees',
-            cone.innerDegrees,
-            acousticBounds.degrees,
-            (innerDegrees) => setCone({ innerDegrees }),
-          )}
-          {number(
-            'Cone outer angle (full opening, °)',
-            'cone',
-            'outerDegrees',
-            cone.outerDegrees,
-            acousticBounds.degrees,
-            (outerDegrees) => setCone({ outerDegrees }),
-          )}
-          {number(
-            'Volume behind the cone',
-            'cone',
-            'outerGain',
-            cone.outerGain,
-            acousticBounds.unit,
-            (outerGain) => setCone({ outerGain }),
-          )}
-          <p className="text-muted-foreground text-xs">
-            Distance and cone apply in World Stages. A Canvas Stage ignores them and pans in stereo.
-            Cone angles are full opening angles, unlike Spot Lights.
-          </p>
-          {redundantSilenceDistance(attenuation) ? (
-            <p role="status" className="text-xs text-amber-400">
-              Linear falloff is already silent at the end of its range, so the silent distance has
-              no effect.
-            </p>
-          ) : null}
-        </>
+        <AcousticSettingsFields
+          collection={collection}
+          recordId={recordId}
+          pathParts={pathParts}
+          value={binding}
+          onChange={(settings) => onChange({ ...binding, ...settings })}
+        />
       ) : null}
     </>
   );

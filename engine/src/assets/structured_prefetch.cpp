@@ -1884,6 +1884,14 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
             if (!audio.dormant())
                 m_index.m_impl->append_audio(current, audio.asset, audio.purpose,
                                              current_diagnostics, "current desired audio");
+        // A hidden Stage still plays, so this does not share the drawing walk above.
+        if (snapshot->stages)
+            for (const auto& stage : snapshot->stages->stages)
+                for (const auto& node : stage.nodes)
+                    if (const auto* source = core::stage_audio_source(node.attachments);
+                        source && source->playing)
+                        m_index.m_impl->append_audio(current, source->asset, source->purpose,
+                                                     current_diagnostics, "mounted Audio Source");
     }
     for (const auto role : context.required_system_layouts) {
         const auto found = std::find_if(

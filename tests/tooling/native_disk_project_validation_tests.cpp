@@ -319,6 +319,68 @@ TEST_CASE("Stage tone mapping round-trips through native disk compilation", "[li
     }
 }
 
+TEST_CASE("Audio Source records compile on a pure Canvas and reject unsupported playback",
+          "[spatial-audio]")
+{
+    Copy project(kMinimalProject);
+    const auto feature_lab =
+        std::filesystem::path(NOVELTEA_SOURCE_DIR) / "tests/projects/feature-lab";
+    const auto media = feature_lab / "assets/audio/music_loop.mp3";
+    std::filesystem::create_directories(project.root / "records/assets");
+    std::filesystem::create_directories(project.root / "records/compositions");
+    std::filesystem::create_directories(project.root / "records/stages");
+    std::filesystem::create_directories(project.root / "assets/audio");
+    std::filesystem::copy_file(media, project.root / "assets/audio/music_loop.mp3");
+    std::filesystem::copy_file(feature_lab / "records/assets/music-loop.yaml",
+                               project.root / "records/assets/music-loop.yaml");
+    const auto compile = [&](std::string_view fields) -> std::optional<Json> {
+        // The World settings stay inactive on a Canvas.
+        write(project.root / "records/compositions/machine.yaml",
+              "id: machine\nlabel: Machine\ndata:\n  nodes:\n    - id: hum\n"
+              "      audioSource:\n        asset: music-loop\n        playback: loop\n" +
+                  std::string(fields));
+        write(project.root / "records/stages/street.yaml",
+              "id: street\nlabel: Street\ndata:\n  space: canvas-2d\n  nodes:\n"
+              "    - id: first\n"
+              "      composition: machine\n");
+        std::string error;
+        auto session = noveltea::authoring::ProjectSession::open(project.root, error);
+        if (!session || !session->validate_project().valid)
+            return std::nullopt;
+        const auto prepared =
+            session->prepare_complete_working(session->snapshot().working_revision, {}, true);
+        REQUIRE(prepared.accepted);
+        return noveltea::cli::compile_native_compiled_project(
+            noveltea::core::json_access::parse(prepared.complete_project_json).value());
+    };
+    const auto neutral = compile("");
+    REQUIRE(neutral);
+    const auto settings = compile("        attenuation: {minDistance: 2}\n");
+    REQUIRE(settings);
+    for (const auto* compiled : {&*neutral, &*settings})
+        if (compiled->contains("compiledFeatures"))
+            CHECK(std::ranges::none_of(
+                compiled->at("compiledFeatures").array_range(),
+                [](const Json& item) { return item.as<std::string_view>() == "spatial-3d"; }));
+    const auto contract = [&](std::string_view fields) {
+        const auto compiled = compile(fields);
+        REQUIRE(compiled);
+        return compiled->at("saveContract").as<std::string>();
+    };
+    CHECK(contract("        purpose: ambience\n        gain: 1\n"
+                   "        pitch: 1\n        playing: true\n        pausePolicy: gameplay\n"
+                   "        mode: spatial\n") == neutral->at("saveContract").as<std::string>());
+    CHECK(contract("        pitch: 2\n") != neutral->at("saveContract").as<std::string>());
+    for (const auto* rejected :
+         {"        purpose: music\n", "        purpose: voice\n", "        purpose: ui-sound\n",
+          "        gain: 1.5\n", "        pitch: 0.2\n",
+          "        loopRange: {startMs: 0, endMs: 1}\n",
+          "        mode: pan\n        attenuation: {minDistance: 2}\n"}) {
+        CAPTURE(rejected);
+        CHECK_FALSE(compile(rejected));
+    }
+}
+
 TEST_CASE("Default Compositing preserves the native and editor Save Contract", "[blend-mode]")
 {
     auto document =

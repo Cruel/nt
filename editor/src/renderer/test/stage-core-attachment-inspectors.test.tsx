@@ -514,6 +514,40 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     expect(node()).not.toHaveProperty('compositing');
   });
 
+  it('adds, edits and removes an Audio Source beside a drawable', async () => {
+    const project = createBaseProject('world-3d');
+    project.assets.hum = {
+      id: 'hum',
+      label: 'Hum',
+      data: {
+        kind: 'audio',
+        source: { type: 'project-file', path: 'assets/audio/hum.ogg' },
+        aliases: [],
+        extension: '.ogg',
+        imageMetadata: null,
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'crate' }));
+    const node = () => useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[2];
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Audio Source/ }));
+    const asset = { $ref: { collection: 'assets', id: 'hum' } };
+    await waitFor(() => expect(node()?.audioSource).toMatchObject({ asset }));
+    expect(node()?.mesh).toBeDefined();
+
+    const pitch = screen.getByLabelText('Pitch');
+    fireEvent.focus(pitch);
+    fireEvent.change(pitch, { target: { value: '2' } });
+    fireEvent.blur(pitch);
+    await waitFor(() => expect(node()?.audioSource?.pitch).toBe(2));
+    fireEvent.change(screen.getByLabelText('Purpose'), { target: { value: 'sound-effect' } });
+    await waitFor(() => expect(node()?.audioSource?.purpose).toBe('sound-effect'));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Audio Source' }));
+    await waitFor(() => expect(node()).not.toHaveProperty('audioSource'));
+  });
+
   it('drops the Sway of a World plane that becomes a box', async () => {
     const project = createBaseProject('world-3d');
     const { id } = project.stages.hall!.data.nodes[2]!;

@@ -345,6 +345,7 @@ describe('Stage Node attachment registry', () => {
       'controller',
       'reactiveDrivers',
       'motion',
+      'audioSource',
     ]);
     expect(onModel.advanced).toEqual(['camera', 'light']);
 
@@ -364,6 +365,7 @@ describe('Stage Node attachment registry', () => {
       'reactiveDrivers',
       'motion',
       'compositing',
+      'audioSource',
       'deformation',
     ]);
     expect(onVisual2d.advanced).toEqual(['camera', 'canvasLayout', 'flatten']);
@@ -374,6 +376,33 @@ describe('Stage Node attachment registry', () => {
     const onComposition = availableStageNodeAttachments('world-3d', { composition: {} });
     expect(onComposition.common).toEqual(['controller', 'reactiveDrivers', 'motion']);
     expect(onComposition.advanced).toEqual(['inputRegions', 'dropSurface']);
+  });
+
+  it('admits one Audio Source beside any attachment except a Composition mount', () => {
+    const asset = { $ref: { collection: 'assets', id: 'hum' } };
+    const parse = (audioSource: object, node: object = {}, space = 'canvas-2d') =>
+      stageDataSchema.safeParse({
+        kind: 'stage',
+        space,
+        nodes: [{ id: 'node', ...node, audioSource: { asset, playback: 'loop', ...audioSource } }],
+      }).success;
+    expect(parse({})).toBe(true);
+    expect(parse({ purpose: 'sound-effect', pausePolicy: 'unscaled' })).toBe(true);
+    expect(parse({}, { visualColor: '#fff' })).toBe(true);
+    expect(parse({}, { mesh: { primitive: 'box' } }, 'world-3d')).toBe(true);
+    expect(parse({ mode: 'pan' }, { camera: { projection: 'canvas-2d' } })).toBe(true);
+    const composition = { $ref: { collection: 'compositions', id: 'card' } };
+    expect(parse({}, { composition })).toBe(false);
+    for (const rejected of [
+      { playback: 'once' },
+      { purpose: 'music' },
+      { purpose: 'voice' },
+      { gain: 1.1 },
+      { pitch: 0.2 },
+      { loopRange: {} },
+      { mode: 'pan', attenuation: {} },
+    ])
+      expect(parse(rejected), JSON.stringify(rejected)).toBe(false);
   });
 
   it('admits deformation on gridded Canvas artwork and bounded groups', () => {

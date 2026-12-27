@@ -333,6 +333,7 @@ export function commitSpatialNodeField<
     | 'light'
     | 'compositing'
     | 'deformation'
+    | 'audioSource'
     | 'inputRegion'
     | 'inputRegions',
 >(

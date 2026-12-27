@@ -127,6 +127,10 @@ std::optional<GameplayCommand> decode_gameplay_command_impl(Decoder&, const json
 std::optional<FlowTarget> decode_flow_target_impl(Decoder&, const jsoncons::json&,
                                                   std::string_view);
 std::optional<Vector2> decode_vector2(Decoder&, const jsoncons::json&, std::string_view);
+// Reads the optional `mode`, `attenuation` and `cone` members of `value`.
+bool decode_acoustic_settings(Decoder&, const jsoncons::json&, const std::string&,
+                              std::optional<AcousticMode>&, std::optional<AcousticAttenuation>&,
+                              std::optional<AcousticCone>&);
 std::optional<AudioSpatialBinding> decode_audio_spatial_binding(Decoder&, const jsoncons::json&,
                                                                 const std::string&);
 std::optional<NormalizedRect> decode_rect(Decoder&, const jsoncons::json&, std::string_view);

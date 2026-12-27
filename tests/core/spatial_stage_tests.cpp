@@ -4869,6 +4869,10 @@ TEST_CASE("Stage parameters resolve one address each and refuse the rest", "[spa
     CHECK(expected("compositing", {}, "emission.strength") == Default{emission.strength});
     CHECK(expected("compositing", {}, "emission.tint") ==
           Default{emission.tint.r, emission.tint.g, emission.tint.b});
+    const AudioSource audio{.asset = AssetId::create("loop").value()};
+    CHECK(expected("audioSource", {}, "gain") == Default{audio.gain});
+    CHECK(expected("audioSource", {}, "pitch") == Default{audio.pitch});
+    CHECK(error({"audioSource", {}, {}, "playing"}) == Error::unknown_address);
     CHECK(error({"compositing", {}, {}, "emission.tint"}, Writer::reactiveDriver) ==
           Error::unsupported_writer);
     CHECK_FALSE(valid_reactive_driver(

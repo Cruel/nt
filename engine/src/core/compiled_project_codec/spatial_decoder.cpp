@@ -171,6 +171,50 @@ std::optional<Id> reference_field(Decoder& decoder, const Json& value, const std
     return item ? decode_reference<Id>(decoder, *item, pointer_child(path, key), kind)
                 : std::nullopt;
 }
+std::optional<AudioSource> decode_audio_source(Decoder& decoder, const Json& value,
+                                               const std::string& path)
+{
+    if (!decoder.object(value, path,
+                        {"asset", "playback", "purpose", "playing", "gain", "pitch", "pausePolicy",
+                         "mode", "attenuation", "cone"}))
+        return std::nullopt;
+    auto asset = reference_field<AssetId>(decoder, value, path, "asset", "asset", true);
+    const auto* playback = decoder.member(value, "playback", path);
+    if (!asset || !playback ||
+        !decoder.enumeration<bool>(*playback, pointer_child(path, "playback"), {{"loop", true}}))
+        return std::nullopt;
+    AudioSource source{std::move(*asset)};
+    if (const auto* item = field(value, "purpose")) {
+        const auto purpose = decoder.enumeration<compiled::AudioPurpose>(
+            *item, pointer_child(path, "purpose"),
+            {{"ambience", compiled::AudioPurpose::Ambience},
+             {"sound-effect", compiled::AudioPurpose::SoundEffect}});
+        if (!purpose)
+            return std::nullopt;
+        source.purpose = *purpose;
+    }
+    if (const auto* item = field(value, "pausePolicy")) {
+        const auto policy = decoder.enumeration<compiled::AudioPausePolicy>(
+            *item, pointer_child(path, "pausePolicy"),
+            {{"gameplay", compiled::AudioPausePolicy::Gameplay},
+             {"unscaled", compiled::AudioPausePolicy::Unscaled}});
+        if (!policy)
+            return std::nullopt;
+        source.pause_policy = *policy;
+    }
+    source.playing = boolean_field(decoder, value, path, "playing", true);
+    source.gain = number_field(decoder, value, path, "gain", 1);
+    source.pitch = number_field(decoder, value, path, "pitch", 1);
+    std::optional<AcousticMode> mode;
+    if (!decode_acoustic_settings(decoder, value, path, mode, source.attenuation, source.cone))
+        return std::nullopt;
+    source.mode = mode.value_or(AcousticMode::Spatial);
+    if (!valid_audio_source(source)) {
+        decoder.error(k_code_variant, "Invalid Audio Source playback or acoustic settings.", path);
+        return std::nullopt;
+    }
+    return source;
+}
 std::optional<StageSurfaceSource> surface_source(Decoder& decoder, const Json& value,
                                                  const std::string& path);
 
@@ -2122,6 +2166,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "light",
                          "compositing",
                          "deformation",
+                         "audioSource",
                          "camera",
                          "inputRegion",
                          "inputRegions",
@@ -2145,6 +2190,9 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     if (const auto* item = field(value, "light"))
         if (auto light = decode_light(decoder, *item, pointer_child(path, "light")))
             result.attachments.emplace_back(std::move(*light));
+    if (const auto* item = field(value, "audioSource"))
+        if (auto source = decode_audio_source(decoder, *item, pointer_child(path, "audioSource")))
+            result.attachments.emplace_back(std::move(*source));
     if (const auto* item = field(value, "compositing")) {
         const auto p = pointer_child(path, "compositing");
         if (decoder.object(

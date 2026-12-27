@@ -9,7 +9,7 @@ import {
   visualMaskRules,
 } from '../../../../shared/project-schema/stage-node-attachments';
 import type { SiblingOutput } from '../stage-room-contexts';
-import { StageImageSelect } from './StageImageSelect';
+import { StageAssetSelect } from './StageAssetSelect';
 import { StageParameterField } from './StageParameterField';
 import { StageSurfaceSourceFields } from './StageSurfaceSourceFields';
 
@@ -104,7 +104,7 @@ export function StageVisualMaskField({
           </Button>
         ) : null}
       </div>
-      <StageImageSelect
+      <StageAssetSelect
         label={t('stageInspector.compositing.mask.image')}
         emptyLabel={t('stageInspector.compositing.mask.none')}
         project={project}

@@ -445,6 +445,28 @@
       }
     },
     {
+      "id": "audioSource",
+      "fields": [
+        "audioSource"
+      ],
+      "spaces": [
+        "canvas-2d",
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "",
+      "conflicts": [
+        "composition"
+      ],
+      "requires": [],
+      "autoPairRequires": [],
+      "billboard": true,
+      "commonContexts": [
+        "empty",
+        "drawable"
+      ]
+    },
+    {
       "id": "deformation",
       "fields": [
         "deformation"
@@ -1480,6 +1502,46 @@
         "unit": "degrees",
         "domain": {},
         "default": 0,
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua",
+          "reactive-driver",
+          "stage-controller"
+        ]
+      },
+      {
+        "attachment": "audioSource",
+        "parameter": "gain",
+        "type": "number",
+        "unit": "ratio",
+        "domain": {
+          "minimum": 0,
+          "maximum": 1
+        },
+        "default": 1,
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua",
+          "reactive-driver",
+          "stage-controller"
+        ]
+      },
+      {
+        "attachment": "audioSource",
+        "parameter": "pitch",
+        "type": "number",
+        "unit": "ratio",
+        "domain": {
+          "minimum": 0.25,
+          "maximum": 4
+        },
+        "default": 1,
         "writers": [
           "authored",
           "composition-input",

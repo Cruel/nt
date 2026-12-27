@@ -434,7 +434,8 @@
       "motion": "⟦Motion⟧",
       "flatten": "⟦Flatten⟧",
       "compositing": "⟦Compositing⟧",
-      "deformation": "⟦Deformation⟧"
+      "deformation": "⟦Deformation⟧",
+      "audioSource": "⟦Audio Source⟧"
     },
     "summary": {
       "image": "⟦Image: {{id}}⟧",
@@ -526,7 +527,8 @@
       "editLight": "⟦Edit Stage node light⟧",
       "editLayoutSurface": "⟦Edit Stage node layout surface⟧",
       "editCanvasLayout": "⟦Edit Stage node canvas layout⟧",
-      "setActiveCamera": "⟦Set active viewport camera⟧"
+      "setActiveCamera": "⟦Set active viewport camera⟧",
+      "editAudioSource": "⟦Edit Audio Source⟧"
     },
     "visual": {
       "videoStart": "⟦Start (ms)⟧",
@@ -883,6 +885,24 @@
       "missingSibling": "⟦No known sibling mount '{{mount}}' produces '{{surface}}'.⟧",
       "flipX": "⟦Mirror Horizontally⟧",
       "flipY": "⟦Mirror Vertically⟧"
+    },
+    "audioSource": {
+      "asset": "⟦Audio Asset⟧",
+      "missing": "⟦Missing Asset: {{id}}⟧",
+      "purpose": "⟦Purpose⟧",
+      "ambience": "⟦Ambience⟧",
+      "soundEffect": "⟦Sound Effect⟧",
+      "playing": "⟦Playing⟧",
+      "gain": "⟦Gain⟧",
+      "pitch": "⟦Pitch⟧",
+      "pausePolicy": "⟦Clock⟧",
+      "gameplay": "⟦Gameplay⟧",
+      "unscaled": "⟦Unscaled (ignores pause)⟧",
+      "mode": "⟦Position⟧",
+      "spatial": "⟦Distance and cone⟧",
+      "pan": "⟦Pan only⟧",
+      "canvas": "⟦A Canvas Stage pans in stereo. It keeps these World settings but does not use them.⟧",
+      "noAssets": "⟦Import an audio Asset first.⟧"
     }
   },
   "stageTree": {

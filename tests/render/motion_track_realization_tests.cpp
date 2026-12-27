@@ -2041,6 +2041,11 @@ TEST_CASE("Reactive emission strength is one sample per occurrence across Camera
     };
     auto direct = sprite("direct");
     glow(direct, 4);
+    direct.attachments.emplace_back(AudioSource{.asset = id<AssetId>("loop"), .gain = .25f});
+    for (const auto* parameter : {"audioSource.gain", "audioSource.pitch"})
+        direct.reactive_drivers.push_back(ReactiveDriver{ReactiveProperty::StageParameter,
+                                                         parameter, LayoutClockDomain::Gameplay,
+                                                         PointerParallax{4.0, 64.0, 0.0}});
     StageNode group{
         .id = id<StageNodeId>("group"), .flatten = true, .flatten_bounds = Rect{0, 0, 200, 120}};
     glow(group, 12);
@@ -2093,6 +2098,10 @@ TEST_CASE("Reactive emission strength is one sample per occurrence across Camera
     };
     for (const auto& output : moved->outputs)
         check(output, 2, 6);
+    // The final gain stops at its upper bound.
+    REQUIRE(moved->reactive_audio.size() == 1);
+    CHECK(moved->reactive_audio.begin()->second.gain == 1);
+    CHECK(moved->reactive_audio.begin()->second.pitch == Catch::Approx(3));
     for (std::size_t i = 0; i < neutral.size(); ++i) {
         check(neutral[i], 0, 0);
         REQUIRE(neutral[i].geometry.sprites.size() == moved->outputs[i].geometry.sprites.size());

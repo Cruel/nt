@@ -21,6 +21,7 @@ import {
   SquareDashedMousePointer,
   Sun,
   Type,
+  Volume2,
   Waves,
   X,
 } from 'lucide-react';
@@ -104,6 +105,7 @@ import { StageLayoutSurfaceInspector } from './inspector/StageLayoutSurfaceInspe
 import { StageCanvasLayoutInspector } from './inspector/StageCanvasLayoutInspector';
 import { StageCompositingInspector } from './inspector/StageCompositingInspector';
 import { StageDeformationInspector } from './inspector/StageDeformationInspector';
+import { StageAudioSourceInspector } from './inspector/StageAudioSourceInspector';
 import { AddAttachmentPopover } from './inspector/AddAttachmentPopover';
 import { StageMultiSelectInspector } from './inspector/StageMultiSelectInspector';
 import { StageTextInspector } from './StageTextInspector';
@@ -2319,6 +2321,72 @@ export function StageEditor({
                               node.deformation,
                               nextDeformation,
                               t('stageInspector.commands.editDeformation'),
+                            );
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ??
+                                    t('stageAttachments.rejected')),
+                            );
+                            return result.ok;
+                          } catch (reason: unknown) {
+                            setError(reason instanceof Error ? reason.message : String(reason));
+                            return false;
+                          }
+                        }}
+                      />
+                    </InspectorSection>
+                  )}
+
+                  {node.audioSource && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.audioSource')}
+                      icon={<Volume2 className="size-3.5 text-sky-400" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { audioSource: undefined },
+                                'stageInspector.attachments.audioSource',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.audioSource'),
+                      })}
+                    >
+                      <StageAudioSourceInspector
+                        key={`audioSource:${selection.key}`}
+                        scope={{
+                          ...(owner!.inline
+                            ? { collection: 'rooms', recordId: stageId.split(':')[1]! }
+                            : { collection, recordId: stageId }),
+                          pathParts: [
+                            ...(owner!.inline
+                              ? ['stages', '@' + stageId.split(':')[2]!, 'inline']
+                              : []),
+                            ...nodePath.flatMap((id, index) => [
+                              index === 0 ? 'nodes' : 'children',
+                              '@' + id,
+                            ]),
+                            'audioSource',
+                          ],
+                        }}
+                        canvas={space === 'canvas-2d'}
+                        project={project}
+                        source={node.audioSource}
+                        disabled={nodeReadOnly}
+                        onCommit={async (nextSource) => {
+                          if (nodeReadOnly) return false;
+                          try {
+                            const result = await commitSpatialNodeField(
+                              collection,
+                              stageId,
+                              nodePath,
+                              'audioSource',
+                              node.audioSource,
+                              nextSource,
+                              t('stageInspector.commands.editAudioSource'),
                             );
                             setError(
                               result.ok

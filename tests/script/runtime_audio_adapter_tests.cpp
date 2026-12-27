@@ -169,6 +169,7 @@ public:
         normalized_positions[voice.id] = desc.start_normalized_position.value_or(0.0);
         if (desc.bus == AudioBus::Voice && desc.speech_sync)
             speech_levels[voice.id] = 0;
+        pitches[voice.id] = desc.pitch;
         if (desc.stereo_gains)
             stereo_gains[voice.id] = *desc.stereo_gains;
         last_playback = desc;
@@ -183,6 +184,7 @@ public:
         paused_voices[voice.id] = paused;
     }
     void set_pan(AudioVoiceHandle voice, float pan) override { pans[voice.id] = pan; }
+    void set_pitch(AudioVoiceHandle voice, float pitch) override { pitches[voice.id] = pitch; }
     void set_stereo_gains(AudioVoiceHandle voice, core::StereoGains gains) override
     {
         stereo_gains[voice.id] = gains;
@@ -213,6 +215,7 @@ public:
         std::uint64_t generation;
     };
     std::unordered_map<std::uint32_t, core::StereoGains> stereo_gains;
+    std::unordered_map<std::uint32_t, float> pitches;
     std::vector<SeekRequest> seek_requests;
     std::unordered_map<std::uint32_t, bool> seekable_voices;
     std::vector<AudioSeekOutcome> seek_outcomes;
@@ -4591,6 +4594,27 @@ public:
             core::refresh_stage_acoustics({}, std::make_shared<core::StageSnapshot>(stages)),
             std::nullopt);
     }
+    core::MountedStageNode& node(const char* name)
+    {
+        auto& nodes = stages.stages.front().nodes;
+        const auto found = std::ranges::find_if(
+            nodes, [&](const auto& value) { return value.key.address == address(name); });
+        REQUIRE(found != nodes.end());
+        return *found;
+    }
+    core::AudioSource& attach(const char* name)
+    {
+        return std::get<core::AudioSource>(node(name).attachments.emplace_back(
+            core::AudioSource{spatial_id<core::AssetId>("audio-voice")}));
+    }
+    // Publishes one revision: its loops, then its first frame.
+    void publish(const std::vector<core::PresentationDesiredAudio>& desired = {})
+    {
+        admit();
+        REQUIRE(adapter->prepare_desired(desired, {}, false, {}, false, &stages));
+        REQUIRE(adapter->commit_prepared_desired());
+        present();
+    }
     core::AudioOperation
     cue(std::uint64_t number,
         std::optional<core::compiled::AudioSpatialSampling> sampling = {}) const
@@ -4900,6 +4924,125 @@ TEST_CASE("Controller effects start at the Node the next frame draws and obey th
     const auto diagnostics = host.adapter->take_async_diagnostics();
     REQUIRE(diagnostics.size() == 1);
     CHECK(diagnostics.front().code == "runtime.audio_spatial_binding_unavailable");
+}
+
+TEST_CASE("Mounted Audio Sources loop per occurrence and keep their phase", "[spatial-audio]")
+{
+    const bool world = GENERATE(false, true);
+    CAPTURE(world);
+    SpatialAudioHarness host(true, world);
+    if (world) {
+        host.stages.desired[{host.key, host.address("guide")}].position = Vec3{0, 0, -10};
+        host.stages.desired[{host.key, host.address("ear")}].position = Vec3{0, 0, -1};
+    }
+    auto& guide = host.attach("guide");
+    guide.attenuation = core::AcousticAttenuation{};
+    host.attach("ear").pause_policy = core::compiled::AudioPausePolicy::Unscaled;
+    host.publish();
+    REQUIRE(host.backend->active_voice_count() == 2);
+    const auto unscaled = host.backend->next_voice - 1, gameplay = unscaled - 1;
+    CHECK(host.backend->last_playback->loop);
+    const auto level = [&](std::uint32_t voice) {
+        const auto gains = host.backend->stereo_gains.at(voice);
+        return std::hypot(gains.left, gains.right);
+    };
+    if (world)
+        CHECK(level(gameplay) < level(unscaled));
+    else
+        CHECK(host.pan(gameplay) == Catch::Approx(0.5));
+
+    host.adapter->set_gameplay_paused(true);
+    CHECK(host.backend->paused_voices.at(gameplay));
+    CHECK_FALSE(host.backend->paused_voices.at(unscaled));
+    host.adapter->set_gameplay_paused(false);
+
+    // Muting and level changes keep the voice, so its phase keeps advancing.
+    const auto loud = level(gameplay);
+    auto& parameters = host.node("guide").desired_parameters;
+    parameters["audioSource.gain"] = 0.;
+    parameters["audioSource.pitch"] = 2.;
+    host.publish();
+    CHECK_FALSE(host.pan(gameplay));
+    CHECK(host.backend->pitches.at(gameplay) == 2);
+    CHECK(host.backend->pitches.at(unscaled) == 1);
+    parameters["audioSource.gain"] = .5;
+    host.publish();
+    CHECK(level(gameplay) == Catch::Approx(loud / 2));
+    CHECK(host.backend->next_voice - 1 == unscaled);
+
+    // Cancelling the owner's audio leaves what the mounted Stage owns.
+    host.adapter->cancel_owner(host.owner);
+    CHECK(host.backend->active_voice_count() == 2);
+
+    // Leaving releases one loop. A later occurrence starts again.
+    const auto mounted = host.stages;
+    host.remove("ear");
+    host.publish();
+    host.audio->update(1.0F);
+    CHECK_FALSE(host.backend->active.at(unscaled));
+    CHECK(host.backend->active.at(gameplay));
+    host.stages = mounted;
+    host.node("ear").occurrence = core::StageOccurrenceId::from_number(999'999);
+    host.publish();
+    CHECK(host.backend->next_voice - 1 == unscaled + 1);
+    CHECK(host.backend->active_voice_count() == 2);
+}
+
+TEST_CASE("A language change keeps the phase and levels of an Audio Source", "[spatial-audio]")
+{
+    const auto localized = load_project(true);
+    SpatialAudioHarness host(true);
+    host.resolver.install(localized, "en");
+    host.attach("guide");
+    host.node("guide").desired_parameters["audioSource.pitch"] = 2.;
+    host.publish();
+    const auto voice = host.backend->next_voice - 1;
+    host.backend->normalized_positions[voice] = 0.6;
+
+    host.resolver.install(localized, "es");
+    host.adapter->begin_locale_audio_transition(1);
+    host.publication->run_until_idle();
+    host.adapter->poll_preparations();
+    CHECK(host.adapter->take_async_diagnostics().empty());
+    REQUIRE(host.backend->last_request);
+    CHECK(host.backend->last_request->path == "project:/assets/audio/voice-es.ogg");
+    const auto replacement = host.backend->next_voice - 1;
+    REQUIRE(replacement == voice + 1);
+    CHECK(host.backend->last_playback->start_normalized_position == 0.6);
+    CHECK(host.backend->last_playback->loop);
+    CHECK(host.backend->pitches.at(replacement) == 2);
+    CHECK(host.pan(replacement) == Catch::Approx(0.5));
+    host.publish();
+    CHECK(host.backend->next_voice - 1 == replacement);
+    CHECK(host.backend->active_voice_count() == 1);
+}
+
+TEST_CASE("A failed Audio Source start keeps the published loops", "[spatial-audio]")
+{
+    SpatialAudioHarness host(true);
+    host.attach("guide");
+    host.publish();
+    const auto voice = host.backend->next_voice - 1;
+
+    host.attach("ear").asset = spatial_id<core::AssetId>("missing");
+    CHECK_FALSE(host.adapter->prepare_desired({}, {}, false, {}, false, &host.stages));
+    host.adapter->discard_prepared_desired();
+    CHECK(host.backend->active_voice_count() == 1);
+    CHECK(host.backend->active.at(voice));
+
+    // An authored loop beside it stays an ordinary desired loop.
+    host.remove("ear");
+    core::PresentationDesiredAudio loop{.instance = spatial_id<core::DesiredAudioInstanceId>("hum"),
+                                        .owner = host.owner,
+                                        .purpose = core::compiled::AudioPurpose::Ambience,
+                                        .asset = spatial_id<core::AssetId>("audio-voice"),
+                                        .gain = 1};
+    host.publish({loop});
+    CHECK(host.backend->active_voice_count() == 2);
+    host.publish();
+    host.audio->update(1.0F);
+    CHECK(host.backend->active_voice_count() == 1);
+    CHECK(host.backend->active.at(voice));
 }
 
 TEST_CASE("World bindings attenuate and fold while a Canvas keeps panning in stereo",

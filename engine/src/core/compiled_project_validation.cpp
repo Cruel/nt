@@ -1342,8 +1342,8 @@ private:
                                 stage_node_registry::ParameterWriter::reactiveDriver) ||
                             !stage_parameter(node.attachments, node.flatten, driver.parameter))
                             error("spatial.invalid_reactive_stage_parameter",
-                                  "Reactive Driver requires a compatible Compositing or "
-                                  "Deformation parameter on its Stage Node.",
+                                  "Reactive Driver requires a compatible Compositing, "
+                                  "Deformation or Audio Source parameter on its Stage Node.",
                                   item(location + "/reactiveDrivers", j) + "/parameter");
                         continue;
                     }
@@ -1504,6 +1504,12 @@ private:
                         if (compositing->mask && compositing->mask->image())
                             image(*compositing->mask->image(),
                                   location + "/compositing/mask/image");
+                    } else if (const auto* source = std::get_if<AudioSource>(&attachment)) {
+                        const auto* resource = asset(source->asset);
+                        if (!resource || resource->kind != AssetKind::Audio)
+                            error("compiled_project.stage_audio_asset",
+                                  "Audio Source requires an audio Asset.",
+                                  location + "/audioSource/asset");
                     } else if (const auto* deformation = std::get_if<Deformation>(&attachment)) {
                         if (deformation->influence)
                             image(deformation->influence->image,

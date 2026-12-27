@@ -19,7 +19,7 @@ handle or a file path.
 - The `sc2:` projection still hashes the Scene field under its former name, and a Dialogue cue omits an
   absent binding, so existing identities did not change. No reader accepts the former name.
 
-## Two kinds of audio
+## Three kinds of audio
 
 **Transient** playback is an operation. Each `audio.play()` is a separate sound. `audio.stop(purpose)`
 affects only transient sounds of the same owner. UI sound is always disposable, ignores gameplay
@@ -28,6 +28,8 @@ pause and cannot block gameplay.
 **Desired** loops (Music and Ambience) are saved state, keyed by instance and owner. `set_music()` uses
 the reserved instance `background-music`. Saves keep the asset, volume, fade policy, replacement key
 and `loopRange`, but not `startMs` or the current position.
+
+**Attached** loops come from an **Audio Source** on a Stage Node. See [Audio Sources](#audio-sources).
 
 Ending an owner stops its transient sounds and removes its loops and filters.
 
@@ -114,6 +116,36 @@ instance filters, bus filters and ducking, player volume.
 - The mixer is always stereo. Miniaudio converts to the device layout at output, and its own
   spatialization and panner stay unused.
 
+## Audio Sources
+
+`audioSource` on a Node loops one clip at the Node's pivot. It works in Canvas and World Stages, beside a
+drawable and inside a Composition, but not on the Composition mount itself.
+
+| Field | Values |
+| --- | --- |
+| `asset`, `playback` | An audio Asset, and `loop`, the only mode |
+| `purpose` | `ambience` (default) or `sound-effect` |
+| `playing` | `true` by default |
+| `gain`, `pitch` | 0 to 1 and 0.25 to 4, both 1 by default |
+| `pausePolicy` | `gameplay` (default) or `unscaled` |
+| `mode`, `attenuation`, `cone` | As for a binding. `mode` defaults to `spatial`. |
+
+- The mounted occurrence owns the voice. It starts when the revision commits and ends when the occurrence
+  leaves, so two mounts of one Composition play two loops. Load and Rollback mount it again and start the clip
+  from its beginning. Moving, muting or saving does not restart it.
+- It is not desired audio. `audio.stop`, `audio.seek`, instance filters and owner cancellation do not reach it.
+  Bus filters, player volume and ducking do.
+- `audioSource.gain` and `audioSource.pitch` are
+  [attachment parameters](../architecture/SPATIAL_STAGE_CONTRACTS.md#attachment-parameters). Gain joins the
+  evaluated stereo gains, pitch goes to the live voice, and both use the final values of the drawn frame.
+- A muted source keeps its voice, so its phase keeps advancing.
+- The clip of every playing source is a mandatory lease, also on a hidden Stage. At most 32 playing sources may
+  be mounted, muted ones included. More reject the revision (`spatial.audio_source_limit`), and the previous one
+  keeps playing.
+- A source with `playing: false` loads nothing and takes no voice.
+- Limitation: a source in a transient Composition that a Stage Controller spawns does not play, because such
+  Compositions are not part of the published Stages.
+
 ## Volume and ducking
 
 - Six buses share five player volumes: UI Sound uses the Sound Effect volume.
@@ -170,6 +202,8 @@ are not repeated on the backend.
 - `noveltea_domain_tests`: `tests/core/acoustic_evaluator_tests.cpp`
 - Target resolution and loop admission: `[spatial-audio]` in `tests/core/session_state_tests.cpp`; Dialogue
   cues, Lua options and Room visits in `tests/script/typed_runtime_session_audio_tests.cpp`
+- Audio Source voices: `[spatial-audio]` in `tests/script/runtime_audio_adapter_tests.cpp`; the voice limit in
+  `tests/core/composition_contract_tests.cpp`; levels in `tests/core/stage_acoustics_tests.cpp`
 - `noveltea_host_tests`: `tests/script/runtime_audio_adapter_tests.cpp`,
   `tests/host/miniaudio_build_mode_tests.cpp`
 - Preview audio and the backend: `tests/host/audio_preview_adapter_tests.cpp`,

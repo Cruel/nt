@@ -155,6 +155,8 @@ struct RealizedStageOutput {
 
 // Final driver poses, parallel to each mounted Stage's nodes. Empty without Reactive Drivers.
 using StageReactivePoses = std::map<core::StageMountKey, std::vector<core::Transform>>;
+// Audio Sources whose gain or pitch a Reactive Driver moved.
+using StageReactiveAudio = std::map<core::StageOccurrenceId, core::StageAudioLevels>;
 
 struct CanvasOutputComposition {
     std::vector<StageSurfacePass> passes;
@@ -179,7 +181,8 @@ struct RealizedStageFrame;
 // What the Audio Listener of each mounted Stage hears: the poses and lenses these outputs draw.
 [[nodiscard]] core::StageAcousticFrame
 stage_acoustic_frame(const RealizedStageFrame& frame, std::span<const RealizedStageOutput> outputs,
-                     const StageReactivePoses& reactive);
+                     const StageReactivePoses& reactive,
+                     const StageReactiveAudio& reactive_audio = {});
 
 [[nodiscard]] CanvasOutputComposition
 compose_canvas_groups(const RealizedStageOutput& output, const CanvasHighlight* highlight = nullptr,
@@ -225,6 +228,7 @@ struct RealizedStageFrame {
     };
     std::map<core::StageMountKey, OutputClock> output_clocks = {};
     StageReactivePoses reactive_poses = {};
+    StageReactiveAudio reactive_audio = {};
     // Detached editor-only clip clocks. Runtime poses always come from the
     // authoritative StageSnapshot playback state, never this preview state.
     struct FocusedModelPlayback {
