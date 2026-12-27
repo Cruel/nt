@@ -1966,6 +1966,8 @@ void GeometrySubmission::submit_direct_canvas(const PreparedDirectCanvasBatch& b
         if (draw.material)
             draw.material->bind();
         else {
+            // Uniforms outlive a draw, so an HDR output drawn earlier would leave its value here.
+            set_output_pipeline(MaterialOutputPipeline::Sdr, false, draw.blend_mode);
             bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, draw.texture,
                              bgfx_sampler_flags(draw.sampler));
             if (draw.deformation)

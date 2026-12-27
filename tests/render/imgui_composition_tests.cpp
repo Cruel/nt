@@ -8268,8 +8268,12 @@ TEST_CASE("Finished Stage images are stacked, sampled and masked, and failures k
         }
         if (drawn)
             for (const auto& output : plan.outputs)
-                fixture.renderer.draw_stage_canvas(output.world, output.viewport,
-                                                   WorldCompositionPass::Ordinary);
+                if (output.prepared_world)
+                    fixture.renderer.draw_direct_canvas(*output.prepared_world, output.viewport,
+                                                        WorldCompositionPass::Ordinary);
+                else
+                    fixture.renderer.draw_stage_canvas(output.world, output.viewport,
+                                                       WorldCompositionPass::Ordinary);
         if (drawn)
             for (const auto& overlay : plan.overlays)
                 fixture.renderer.draw_stage_canvas(overlay.batch, full,
@@ -8342,15 +8346,20 @@ TEST_CASE("Finished Stage images are stacked, sampled and masked, and failures k
         // Stacked over blue.
         SpatialDefinitions stacked;
         stacked.stages.emplace(sign_id, sign_stage(ViewportOutput{}));
-        stacked.stages.emplace(main_id, main_stage({canvas_artwork("wall", full, {0, 0, 1, 1})}));
+        stacked.stages.emplace(main_id, main_stage({canvas_artwork("wall", full, {0, 0, .5f, 1})}));
         publish(stacked, {{shell_mount("a-main"), main_id}, {shell_mount("b-sign"), sign_id}});
         REQUIRE(show());
         for (std::size_t i = 0; i < points.size(); ++i) {
             auto expected = image[i];
-            expected[2] += 1 - image[i][3];
+            expected[2] += .5 * (1 - image[i][3]);
             expected[3] = 1;
             check_pixel(fixture, points[i].first, points[i].second, expected);
         }
+        // Without a chain the HDR output draws last, and its linear decode must not reach the wall.
+        stacked.stages.at(sign_id).outputs.front().postprocess.clear();
+        publish(stacked, {{shell_mount("a-main"), main_id}, {shell_mount("b-sign"), sign_id}});
+        REQUIRE(show());
+        check_pixel(fixture, points[2].first, points[2].second, {0, 0, .5, 1});
 
         for (const auto pipeline : {ColorPipeline::Sdr, ColorPipeline::Hdr}) {
             CAPTURE(pipeline == ColorPipeline::Hdr);
