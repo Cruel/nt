@@ -58,6 +58,20 @@ class Preparation(unittest.TestCase):
             self.assertEqual((dest / "records/dialogues/spatial-benchmark.yaml").read_text(),
                              baseline.DIALOGUE + (baseline.CUE if active else ""))
 
+    def test_audio_binding_rename_is_audited_and_leaves_the_measured_scene(self):
+        self.assertIsNone(baseline.prepare_spatial_binding(self.source, baseline.ROOM_STAGE_REVISION))
+        fixture = self.root / "static"
+        baseline.make_fixture(self.source, fixture, False)
+        scenes = {str(p.relative_to(fixture)): p.read_text()
+                  for p in (fixture / "records/scenes").glob("*.yaml")}
+        report = baseline.prepare_spatial_binding(fixture, baseline.SPATIAL_BINDING_REVISION)
+        expected = {path for path, text in scenes.items() if "panSource:" in text}
+        self.assertEqual({entry["path"] for entry in report["files"]}, expected)
+        self.assertTrue(expected)
+        for path, text in scenes.items():
+            self.assertEqual((fixture / path).read_text(), text.replace("panSource:", "spatialBinding:"))
+        self.assertEqual((fixture / "records/scenes/spatial-benchmark.yaml").read_text(), baseline.SCENE)
+
     def test_modified_archive_rejected_before_writing(self):
         p = self.source / "shaders/lab-text.fs.sc"
         p.write_bytes(p.read_bytes() + b"\n")

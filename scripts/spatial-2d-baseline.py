@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import re
 import math
 from pathlib import Path
 import platform
@@ -23,6 +24,7 @@ PREPARATION_REVISION = "8b56e5107d7ef8db510d324576a605e87a58cac1"
 ROOM_STAGE_REVISION = "06bdc3eb2f76bdf946318af1e1e27000ee8d2324"
 BARE_REFERENCE_REVISION = "b37488dbbed4f5157f3f3db61d95465b6db33d2a"
 CANONICAL_YAML_REVISION = "6137b607bba82d68167e846fc5e7b6393a4b039a"
+SPATIAL_BINDING_REVISION = "5eb98a03f4c1dd762e4fa3481b398f60adf03629"
 PREPARATION_PATHS = (
     "project.yaml", "typography.yaml",
     "records/dialogues/active-text.yaml", "records/dialogues/stress-text.yaml",
@@ -135,6 +137,24 @@ def prepare_canonical_yaml(source, revision):
     return {"mode": "canonical-reference-text-v1",
             "adapter_sha256": digest(adapter.read_bytes()),
             "files": json.loads(report)}
+
+
+def prepare_spatial_binding(source, revision):
+    """Rename the audio cue field `panSource`. Its value and the measured Scene are unchanged."""
+    renamed = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", SPATIAL_BINDING_REVISION, revision], cwd=ROOT)
+    if renamed.returncode == 1:
+        return None
+    renamed.check_returncode()
+    files = []
+    for target in sorted((source / "records/scenes").glob("*.yaml")):
+        before = target.read_bytes()
+        after = re.sub(rb"(?m)^( +)panSource:", rb"\1spatialBinding:", before)
+        if before != after:
+            target.write_bytes(after)
+            files.append({"path": str(target.relative_to(source)),
+                          "before_sha256": digest(before), "after_sha256": digest(after)})
+    return {"mode": "spatial-binding-v1", "files": files}
 
 
 def prepare_current_schema(source, revision):
@@ -293,6 +313,9 @@ def main():
                 package = output / f"{name}.ntpkg"
                 fixture = output / name
                 make_fixture(source, fixture, name == "active")
+                binding = prepare_spatial_binding(fixture, revision)
+                if binding is not None:
+                    manifest.setdefault("spatial_binding_preparation", {})[name] = binding
                 canonical = prepare_canonical_yaml(fixture, revision)
                 if canonical is not None:
                     manifest.setdefault("canonical_yaml_preparation", {})[name] = canonical
