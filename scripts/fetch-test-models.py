@@ -4,6 +4,7 @@
 import argparse
 import contextlib
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -12,12 +13,16 @@ import shutil
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "tests/assets/models.lock.json"
 MAX_BYTES = 256 * 1024 * 1024
+DOWNLOAD_ATTEMPTS = 4
+RETRYABLE_HTTP_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+MAX_RETRY_AFTER_SECONDS = 60.0
 # Keep the branded Cesium Man source certification-only until a public
 # debranded derivative is reviewed. The other originals are redistributable.
 FEATURE_LAB_MODELS = ("fox", "constraint-twist", "seed-san", "idle-talking")
@@ -91,6 +96,49 @@ def lock(path):
                 fcntl.flock(stream, fcntl.LOCK_UN)
 
 
+def retry_delay(attempt, error):
+    if isinstance(error, urllib.error.HTTPError) and error.headers:
+        header = error.headers.get("Retry-After")
+        if header is not None:
+            try:
+                seconds = float(header.strip())
+                if seconds >= 0:
+                    return min(seconds, MAX_RETRY_AFTER_SECONDS)
+            except ValueError:
+                pass
+    return min(float(2 ** (attempt - 1)), MAX_RETRY_AFTER_SECONDS)
+
+
+def is_retryable_download_error(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in RETRYABLE_HTTP_STATUSES
+    return isinstance(error, (urllib.error.URLError, TimeoutError, http.client.IncompleteRead,
+                              ConnectionError))
+
+
+def download_to_path(url, destination, filename):
+    request = urllib.request.Request(url, headers={"User-Agent": "NovelTea-test-model-cache/1"})
+    for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as source, destination.open("wb") as output:
+                total = 0
+                while block := source.read(1024 * 1024):
+                    total += len(block)
+                    if total > MAX_BYTES:
+                        raise RuntimeError(f"Model exceeds download budget: {filename}")
+                    output.write(block)
+                output.flush()
+                os.fsync(output.fileno())
+            return
+        except Exception as error:
+            if attempt >= DOWNLOAD_ATTEMPTS or not is_retryable_download_error(error):
+                raise
+            delay = retry_delay(attempt, error)
+            print(f"Model cache: transient download error for {filename} ({error}); "
+                  f"retrying in {delay:g}s ({attempt}/{DOWNLOAD_ATTEMPTS - 1})", file=sys.stderr)
+            time.sleep(delay)
+
+
 def ensure_model(model, root, offline=False, import_dir=None):
     sha = model["sha256"]
     destination = root / "blobs" / sha
@@ -102,24 +150,26 @@ def ensure_model(model, root, offline=False, import_dir=None):
             raise RuntimeError(f"Offline cache miss or corrupt blob: {model['filename']} ({sha})")
         destination.parent.mkdir(parents=True, exist_ok=True)
         fd, temporary = tempfile.mkstemp(prefix=f".{sha}.", dir=destination.parent)
+        os.close(fd)
+        temp_path = Path(temporary)
         try:
-            with os.fdopen(fd, "wb") as output:
-                source = (local.open("rb") if local and local.is_file() else urllib.request.urlopen(
-                    urllib.request.Request(model["url"], headers={"User-Agent": "NovelTea-test-model-cache/1"}), timeout=60))
-                with source:
+            if local and local.is_file():
+                with local.open("rb") as source, temp_path.open("wb") as output:
                     total = 0
                     while block := source.read(1024 * 1024):
                         total += len(block)
                         if total > MAX_BYTES:
                             raise RuntimeError(f"Model exceeds download budget: {model['filename']}")
                         output.write(block)
-                output.flush()
-                os.fsync(output.fileno())
-            if digest(Path(temporary)) != sha:
+                    output.flush()
+                    os.fsync(output.fileno())
+            else:
+                download_to_path(model["url"], temp_path, model["filename"])
+            if digest(temp_path) != sha:
                 raise RuntimeError(f"SHA-256 mismatch: {model['filename']}")
-            os.replace(temporary, destination)
+            os.replace(temp_path, destination)
         finally:
-            Path(temporary).unlink(missing_ok=True)
+            temp_path.unlink(missing_ok=True)
     return destination
 
 

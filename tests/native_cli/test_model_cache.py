@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Cache tests use local bytes and a mock HTTP response, never the network."""
+from email.message import Message
 import hashlib
 import importlib.util
 import io
@@ -10,12 +11,18 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/fetch-test-models.py"
 spec = importlib.util.spec_from_file_location("model_cache", SCRIPT)
 cache = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cache)
+
+VCPKG_FETCH_SCRIPT = ROOT / "scripts/ci/vcpkg-fetch-asset.py"
+vcpkg_spec = importlib.util.spec_from_file_location("vcpkg_fetch_asset", VCPKG_FETCH_SCRIPT)
+vcpkg_fetch = importlib.util.module_from_spec(vcpkg_spec)
+vcpkg_spec.loader.exec_module(vcpkg_fetch)
 
 
 class ModelCacheTest(unittest.TestCase):
@@ -101,6 +108,57 @@ print(cache.ensure_model(json.loads(sys.argv[2]), pathlib.Path(sys.argv[3]),
                 cache.main()
             self.assertEqual(failure.exception.code, 1)
             self.assertEqual(destination.read_bytes(), b"local edit")
+
+    def test_transient_http_503_retries_and_non_retryable_404_fails_fast(self):
+        headers = Message()
+        headers["Retry-After"] = "3"
+        transient = urllib.error.HTTPError(
+            self.model["url"], 503, "Backend.max_conn reached", headers, None)
+        with patch.object(cache.urllib.request, "urlopen",
+                          side_effect=[transient, io.BytesIO(self.data)]) as fetch, \
+                patch.object(cache.time, "sleep") as sleep, \
+                patch.object(sys, "stderr", io.StringIO()):
+            blob = cache.ensure_model(self.model, self.root)
+            self.assertEqual(blob.read_bytes(), self.data)
+            self.assertEqual(fetch.call_count, 2)
+            sleep.assert_called_once_with(3.0)
+
+        missing = urllib.error.HTTPError(self.model["url"], 404, "Not Found", Message(), None)
+        other_root = Path(self.temp.name) / "cache-404"
+        with patch.object(cache.urllib.request, "urlopen", side_effect=missing) as fetch, \
+                patch.object(cache.time, "sleep") as sleep:
+            with self.assertRaises(urllib.error.HTTPError):
+                cache.ensure_model(self.model, other_root)
+            self.assertEqual(fetch.call_count, 1)
+            sleep.assert_not_called()
+
+    def test_vcpkg_asset_fetcher_retries_429_and_verifies_sha512(self):
+        payload = b"freetype tarball bytes"
+        sha512 = hashlib.sha512(payload).hexdigest()
+        destination = Path(self.temp.name) / "vcpkg-downloads/freetype.tar.gz"
+        headers = Message()
+        headers["Retry-After"] = "4"
+        rate_limited = urllib.error.HTTPError(
+            "https://example.invalid/freetype.tar.gz", 429, "Too Many Requests", headers, None)
+        with patch.object(vcpkg_fetch.urllib.request, "urlopen",
+                          side_effect=[rate_limited, io.BytesIO(payload)]) as fetch, \
+                patch.object(vcpkg_fetch.time, "sleep") as sleep, \
+                patch.object(sys, "stderr", io.StringIO()):
+            result = vcpkg_fetch.fetch_asset(
+                "https://example.invalid/freetype.tar.gz", destination, sha512)
+            self.assertEqual(result, destination)
+            self.assertEqual(destination.read_bytes(), payload)
+            self.assertEqual(fetch.call_count, 2)
+            sleep.assert_called_once_with(4.0)
+
+        bad_destination = Path(self.temp.name) / "vcpkg-downloads/bad.tar.gz"
+        with patch.object(vcpkg_fetch.urllib.request, "urlopen", return_value=io.BytesIO(b"bad")), \
+                patch.object(vcpkg_fetch.time, "sleep") as sleep:
+            with self.assertRaisesRegex(RuntimeError, "SHA-512 mismatch"):
+                vcpkg_fetch.fetch_asset(
+                    "https://example.invalid/freetype.tar.gz", bad_destination, sha512)
+            self.assertFalse(bad_destination.exists())
+            sleep.assert_not_called()
 
 
 if __name__ == "__main__":

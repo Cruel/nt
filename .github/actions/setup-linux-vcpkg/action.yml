@@ -78,3 +78,4 @@ runs:
         set -euo pipefail
         node scripts/ci/pin-vcpkg.mjs
         "$VCPKG_ROOT/bootstrap-vcpkg.sh"
+        echo "X_VCPKG_ASSET_SOURCES=clear;x-script,python3 $PWD/scripts/ci/vcpkg-fetch-asset.py --url {url} --sha512 {sha512} --dst {dst};x-block-origin" >> "$GITHUB_ENV"

@@ -6,8 +6,8 @@ runs:
     - uses: actions/cache/restore@v5
       id: model-cache
       with:
-        path: ${{ github.workspace }}/.cache/noveltea-model-cache/blobs
-        key: noveltea-models-v1-${{ runner.os }}-${{ hashFiles('tests/assets/models.lock.json') }}
+        path: .cache/noveltea-model-cache/blobs
+        key: noveltea-models-v2-${{ runner.os }}-${{ hashFiles('tests/assets/models.lock.json') }}
     - name: Materialize pinned Feature Lab model assets
       shell: bash
       env:
@@ -24,5 +24,5 @@ runs:
     - uses: actions/cache/save@v5
       if: github.repository == 'Cruel/nt' && github.ref == 'refs/heads/master' && github.event_name == 'push' && steps.model-cache.outputs.cache-hit != 'true'
       with:
-        path: ${{ github.workspace }}/.cache/noveltea-model-cache/blobs
-        key: noveltea-models-v1-${{ runner.os }}-${{ hashFiles('tests/assets/models.lock.json') }}
+        path: .cache/noveltea-model-cache/blobs
+        key: noveltea-models-v2-${{ runner.os }}-${{ hashFiles('tests/assets/models.lock.json') }}
