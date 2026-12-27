@@ -1509,7 +1509,7 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                             [&](const RealizedStageFrame& frame,
                                 std::span<const RealizedStageOutput> outputs) {
                                 for (const auto& [_, panel] : frame.layout_surfaces)
-                                    passes.push_back(panel);
+                                    append_stage_pass(passes, panel);
                                 for (const auto& [_, material] : frame.layout_surface_materials)
                                     passes.push_back(material);
                                 for (const auto& output : outputs) {
@@ -1612,7 +1612,11 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                 if (*stage.value_if()) {
                     if (admission_sample && !m_stage_presentation.frame()->direct_input_sample)
                         m_stage_presentation.set_input_sample(std::move(*admission_sample));
-                    m_runtime_ui.cancel_layout_surface_pointer();
+                    // Model playback republishes every tick; canceling then would drop hover and
+                    // split a click on a document that is still shown.
+                    if (const auto hovered = m_runtime_ui.hovered_layout_surface();
+                        hovered && !m_presentation_layouts.current_surface_document(*hovered))
+                        m_runtime_ui.cancel_layout_surface_pointer();
                     m_stage_hotspots.presentation_changed();
                     sync_world_hotspot_cursor();
                 }
@@ -5534,9 +5538,9 @@ void Engine::Impl::render()
             std::vector<StageSurfacePass> passes;
             if (source_stage_plan)
                 for (auto& pass : source_stage_plan->surfaces)
-                    passes.push_back(pass);
+                    append_stage_pass(passes, pass);
             for (auto& pass : current_stage_plan.surfaces)
-                passes.push_back(pass);
+                append_stage_pass(passes, pass);
             if (stage_passes_ready && &stage_backend == &m_focused_stage &&
                 focused_stage_edit_active()) {
                 // Direct Canvas replay above has already retired an incompatible

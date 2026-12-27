@@ -239,7 +239,8 @@ collect_world_sprites(const core::WorldStageOutputFrame& world,
                       std::vector<std::pair<StageSpriteKey, core::Visual>>& visuals,
                       std::set<StageSpriteKey>& panel_material_keys, SurfacePasses& panels,
                       SurfacePasses& materials, Rect viewport,
-                      core::PresentationSnapshotRevision revision, const SurfaceAllocator& surfaces)
+                      core::PresentationSnapshotRevision revision, const SurfaceAllocator& surfaces,
+                      const SurfacePasses& kept_panels)
 {
     using Result = core::Result<void, core::Diagnostics>;
     for (const auto& draw : world.draws) {
@@ -247,7 +248,8 @@ collect_world_sprites(const core::WorldStageOutputFrame& world,
             std::holds_alternative<core::StageText>(draw.attachment))
             continue;
         const StageSpriteKey key{draw.node, draw.attachment_index};
-        auto panel = prepare_layout_surface(panels, materials, draw, viewport, revision, surfaces);
+        auto panel = prepare_layout_surface(panels, materials, draw, viewport, revision, surfaces,
+                                            kept_panels);
         if (!panel)
             return Result::failure(std::move(panel).error());
         if (const auto* visual = std::get_if<core::Visual>(&draw.attachment)) {

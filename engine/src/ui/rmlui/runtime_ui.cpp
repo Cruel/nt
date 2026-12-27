@@ -2972,6 +2972,11 @@ void RuntimeUI::cancel_layout_surface_pointer()
                                          std::nullopt);
 }
 
+std::optional<std::string> RuntimeUI::hovered_layout_surface() const
+{
+    return m_state ? m_state->hovered_layout_surface : std::nullopt;
+}
+
 bool RuntimeUI::activate_continue_action()
 {
     return m_state && m_state->action_gateway && m_state->action_gateway->action_continue();

@@ -250,11 +250,13 @@ void sample_canvas_groups(RealizedStageOutput& output, const core::RuntimeClockU
 // Evaluates the live facets of an output chain against its current target and Camera.
 void sample_output_postprocess(const RealizedStageFrame& frame, RealizedStageOutput& output,
                                const Clock& clock);
-core::Result<void, core::Diagnostics> collect_world_sprites(
-    const core::WorldStageOutputFrame& world,
-    std::vector<std::pair<StageSpriteKey, core::Visual>>& visuals,
-    std::set<StageSpriteKey>& panel_material_keys, SurfacePasses& panels, SurfacePasses& materials,
-    Rect viewport, core::PresentationSnapshotRevision revision, const SurfaceAllocator& surfaces);
+core::Result<void, core::Diagnostics>
+collect_world_sprites(const core::WorldStageOutputFrame& world,
+                      std::vector<std::pair<StageSpriteKey, core::Visual>>& visuals,
+                      std::set<StageSpriteKey>& panel_material_keys, SurfacePasses& panels,
+                      SurfacePasses& materials, Rect viewport,
+                      core::PresentationSnapshotRevision revision, const SurfaceAllocator& surfaces,
+                      const SurfacePasses& kept_panels);
 core::Result<void, core::Diagnostics> prepare_world(RealizedStageOutput& realized,
                                                     core::WorldStageOutputFrame geometry,
                                                     const core::StageOutputSnapshot& output,
@@ -269,7 +271,7 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
 core::Result<void, core::Diagnostics>
 prepare_layout_surface(SurfacePasses& panels, SurfacePasses& materials, const core::WorldDraw& draw,
                        Rect viewport, core::PresentationSnapshotRevision revision,
-                       const SurfaceAllocator& surfaces);
+                       const SurfaceAllocator& surfaces, const SurfacePasses& kept_panels);
 void bind_layout_surface(WorldMeshCommand& command, const core::WorldDraw& draw,
                          const StageSpriteResource& sprite, const SurfacePasses& panels,
                          SurfacePasses& materials, const Clock& clock,

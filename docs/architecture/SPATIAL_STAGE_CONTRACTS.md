@@ -646,6 +646,10 @@ rectangular Input Region makes it interactive and may cover part of the panel; w
 display-only. The hit's UV maps into the
 full Layout. Panel documents never take screen-space input. Capture ends when the ray leaves the panel.
 
+A new presentation revision mounts new panel documents, so a transition can keep showing the old ones. A
+revision that changes only Model playback has nothing to keep apart: it shows the same document and image,
+and hover, clicks and document state carry on.
+
 ## Reactive Drivers
 
 `reactiveDrivers` is an ordered list of up to 64 visual filters on a Node: pointer parallax, spring,

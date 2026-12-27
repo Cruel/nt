@@ -154,6 +154,20 @@ make_stage_draw_plan(std::span<const RealizedStageOutput> outputs, Size referenc
     return plan;
 }
 
+// Transition endpoints may show one panel document through one surface, which has a
+// single producer per frame. The later pass wins: callers add the source before the target.
+inline void append_stage_pass(std::vector<StageSurfacePass>& passes, StageSurfacePass pass)
+{
+    if (std::holds_alternative<LayoutSurfaceBatch>(pass.content)) {
+        const auto found = std::ranges::find(passes, pass.target, &StageSurfacePass::target);
+        if (found != passes.end()) {
+            *found = std::move(pass);
+            return;
+        }
+    }
+    passes.push_back(std::move(pass));
+}
+
 inline void prepend_stage_panels(StageDrawPlan& plan, const RealizedStageFrame& frame,
                                  std::span<const RealizedStageOutput> samples = {})
 {

@@ -169,6 +169,8 @@ struct LayoutSurfaceBatch {
     core::PresentationSnapshotRevision revision;
     core::StageOccurrenceId node;
     core::LayoutId layout;
+    // Revision that mounted the document, when a later revision keeps showing it.
+    std::optional<core::PresentationSnapshotRevision> document_revision = std::nullopt;
 };
 
 // Authored engine-2d Materials operate in panel UV space. The resolved

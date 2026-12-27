@@ -63,4 +63,24 @@ inline bool model_phase_only_update(const core::RuntimePresentationSnapshot& a,
     return a == comparable;
 }
 
+// Broader than a phase-only update: clips, crossfades and overrides may also differ.
+// Model playback never reaches a Layout panel's document.
+inline bool same_except_model_playback(const core::RuntimePresentationSnapshot& a,
+                                       const core::RuntimePresentationSnapshot& b)
+{
+    if (!a.stages || !b.stages)
+        return false;
+    if (a.stages != b.stages) {
+        auto stages = *b.stages;
+        stages.model_playback = a.stages->model_playback;
+        stages.model_motion_phases = a.stages->model_motion_phases;
+        if (*a.stages != stages)
+            return false;
+    }
+    auto comparable = b;
+    comparable.revision = a.revision;
+    comparable.stages = a.stages;
+    return a == comparable;
+}
+
 } // namespace noveltea::detail

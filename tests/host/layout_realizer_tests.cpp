@@ -728,7 +728,33 @@ TEST_CASE("PresentationLayoutReconciler admits diegetic documents with their Sta
     REQUIRE(reconciler.reconcile(candidate, {}, &frame));
     CHECK(reconciler.surface_document(source.revision, node) == document);
     REQUIRE(reconciler.surface_document(candidate.revision, node));
-    CHECK(reconciler.surface_document(candidate.revision, node) != document);
+    const auto candidate_document = reconciler.surface_document(candidate.revision, node);
+    CHECK(candidate_document != document);
+    CHECK_FALSE(reconciler.current_surface_document(*document));
+
+    // A frame that keeps the document, as Model playback does, serves both revisions with it.
+    auto kept = candidate;
+    kept.revision = core::PresentationSnapshotRevision::from_number(3);
+    auto& batch = std::get<LayoutSurfaceBatch>(frame.layout_surfaces.at(node).content);
+    batch.revision = kept.revision;
+    batch.document_revision = candidate.revision;
+    REQUIRE(reconciler.reconcile(kept, {}, &frame));
+    CHECK(reconciler.current_revision() == kept.revision);
+    CHECK(reconciler.current_surface_document(*candidate_document));
+    CHECK(reconciler.surface_document(kept.revision, node) == candidate_document);
+    CHECK(reconciler.surface_document(candidate.revision, node) == candidate_document);
+    CHECK(reconciler.surface_document(source.revision, node) == document);
+
+    // Once replaced, it stays available to a transition from either revision.
+    auto replacement = kept;
+    replacement.revision = core::PresentationSnapshotRevision::from_number(4);
+    batch.revision = replacement.revision;
+    batch.document_revision.reset();
+    REQUIRE(reconciler.reconcile(replacement, {}, &frame));
+    CHECK_FALSE(reconciler.current_surface_document(*candidate_document));
+    CHECK(reconciler.surface_document(replacement.revision, node) != candidate_document);
+    CHECK(reconciler.surface_document(kept.revision, node) == candidate_document);
+    CHECK(reconciler.surface_document(candidate.revision, node) == candidate_document);
 }
 
 TEST_CASE("PresentationLayoutReconciler remounts authored Layouts across runtime sessions")

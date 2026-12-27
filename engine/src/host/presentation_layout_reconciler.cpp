@@ -184,8 +184,10 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
             const bool gameplay = core::presentation_authority(mounted->key.owner) ==
                                   core::PresentationAuthority::Gameplay;
             Desired item{
-                .identity = "layout-surface/" + std::to_string(snapshot.revision.number()) + "/" +
-                            std::to_string(node.number()),
+                .identity =
+                    "layout-surface/" +
+                    std::to_string(panel.document_revision.value_or(snapshot.revision).number()) +
+                    "/" + std::to_string(node.number()),
                 .key = std::nullopt,
                 .layout = panel.layout,
                 .semantic_owner = std::nullopt,
@@ -281,7 +283,16 @@ core::Result<void, core::Diagnostics> PresentationLayoutReconciler::reconcile(
                 existing->second.room_geometry == item.room_geometry) {
                 auto reused = existing->second;
                 reused.key = item.key;
-                reused.revision = snapshot.revision;
+                if (item.surface_node) {
+                    const auto [first, last] =
+                        std::minmax({reused.first_revision.value_or(reused.revision),
+                                     reused.revision, snapshot.revision},
+                                    [](auto lhs, auto rhs) { return lhs.number() < rhs.number(); });
+                    reused.first_revision = first;
+                    reused.revision = last;
+                } else {
+                    reused.revision = snapshot.revision;
+                }
                 next.emplace(item.identity, std::move(reused));
                 continue;
             }
@@ -454,13 +465,21 @@ PresentationLayoutReconciler::surface_document(core::PresentationSnapshotRevisio
                                                core::StageOccurrenceId node) const
 {
     for (const auto& [_, layout] : m_current)
-        if (layout.revision == revision && layout.surface_node == node)
+        if (layout.surface_node == node && layout.serves(revision))
             return m_realizer.document_id(layout.instance);
-    if (const auto found = m_retained.find(revision.number()); found != m_retained.end())
-        for (const auto& layout : found->second)
-            if (layout.surface_node == node)
+    for (const auto& [_, layouts] : m_retained)
+        for (const auto& layout : layouts)
+            if (layout.surface_node == node && layout.serves(revision))
                 return m_realizer.document_id(layout.instance);
     return std::nullopt;
+}
+
+bool PresentationLayoutReconciler::current_surface_document(const std::string& document) const
+{
+    return std::ranges::any_of(m_current, [&](const auto& entry) {
+        return entry.second.surface_node &&
+               m_realizer.document_id(entry.second.instance) == document;
+    });
 }
 
 void PresentationLayoutReconciler::release_retained(
@@ -472,18 +491,15 @@ void PresentationLayoutReconciler::release_retained(
         retained.push_back(*m_current_revision);
     }
 
-    const auto keep_revision = [&](std::uint64_t revision) {
-        return std::any_of(retained.begin(), retained.end(),
-                           [&](const auto value) { return value.number() == revision; });
-    };
     for (auto it = m_retained.begin(); it != m_retained.end();) {
-        if (keep_revision(it->first)) {
-            ++it;
-            continue;
-        }
-        for (const auto& layout : it->second)
+        std::erase_if(it->second, [&](const MountedPresentationLayout& layout) {
+            if (std::ranges::any_of(retained,
+                                    [&](const auto revision) { return layout.serves(revision); }))
+                return false;
             (void)m_layouts.unmount(layout.instance);
-        it = m_retained.erase(it);
+            return true;
+        });
+        it = it->second.empty() ? m_retained.erase(it) : std::next(it);
     }
     world.retain_only(retained);
 }
@@ -553,9 +569,10 @@ void PresentationLayoutReconciler::apply_transition_state(
 
     const auto& transition = transitions.render_state();
     if (transition) {
-        if (const auto source = m_retained.find(transition->source.number());
-            source != m_retained.end()) {
-            for (const auto& layout : source->second) {
+        for (const auto& [_, layouts] : m_retained) {
+            for (const auto& layout : layouts) {
+                if (!layout.serves(transition->source))
+                    continue;
                 if (layout.surface_node) {
                     apply(layout, true, 1.0f);
                     continue;

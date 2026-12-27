@@ -539,7 +539,8 @@ private:
     prepare(std::shared_ptr<const core::StageSnapshot> snapshot, Size viewport,
             core::PresentationSnapshotRevision revision, const RealizedStageFrame* previous,
             bool refresh_resources, const core::RuntimePresentationSnapshot* metadata,
-            bool workspace_viewport = false);
+            bool workspace_viewport = false,
+            const std::map<core::StageOccurrenceId, StageSurfacePass>& kept_panels = {});
     [[nodiscard]] core::Result<void, core::Diagnostics>
     prepare_highlights(RealizedStageFrame& frame, const RealizedStageFrame* previous,
                        const core::RuntimePresentationSnapshot& metadata);

@@ -5,23 +5,30 @@ namespace noveltea::stage_detail {
 core::Result<void, core::Diagnostics>
 prepare_layout_surface(SurfacePasses& panels, SurfacePasses& materials, const core::WorldDraw& draw,
                        Rect viewport, core::PresentationSnapshotRevision revision,
-                       const SurfaceAllocator& surfaces)
+                       const SurfaceAllocator& surfaces, const SurfacePasses& kept_panels)
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (draw.layout_surface && !panels.contains(draw.node)) {
         if (!surfaces)
             return failure<void>("stage.surface_allocator_unavailable",
                                  "LayoutSurface requires a color surface allocator");
-        auto surface = surfaces(viewport);
-        if (!surface)
-            return Result::failure(std::move(surface).error());
-        if (!surface.value())
-            return failure<void>("stage.surface_allocator_invalid",
-                                 "LayoutSurface allocator returned an empty lease");
-        panels.emplace(
-            draw.node,
-            StageSurfacePass{std::move(surface).value(), viewport,
-                             LayoutSurfaceBatch{revision, draw.node, draw.layout_surface->layout}});
+        LayoutSurfaceBatch batch{revision, draw.node, draw.layout_surface->layout};
+        RenderSurfaceLease target;
+        if (const auto kept = kept_panels.find(draw.node); kept != kept_panels.end()) {
+            target = kept->second.target;
+            batch.document_revision =
+                std::get<LayoutSurfaceBatch>(kept->second.content).document_revision;
+        }
+        if (!target) {
+            auto surface = surfaces(viewport);
+            if (!surface)
+                return Result::failure(std::move(surface).error());
+            if (!surface.value())
+                return failure<void>("stage.surface_allocator_invalid",
+                                     "LayoutSurface allocator returned an empty lease");
+            target = std::move(surface).value();
+        }
+        panels.emplace(draw.node, StageSurfacePass{std::move(target), viewport, std::move(batch)});
         if (draw.layout_surface->material) {
             auto material_target = surfaces(viewport);
             if (!material_target)

@@ -19,6 +19,19 @@ namespace noveltea {
 using namespace stage_detail;
 namespace {
 
+// Panels whose documents the next frame keeps. Without a target, it allocates a new image.
+SurfacePasses keep_panel_documents(const RealizedStageFrame& frame, bool share_images)
+{
+    auto panels = frame.layout_surfaces;
+    for (auto& [_, pass] : panels) {
+        auto& batch = std::get<LayoutSurfaceBatch>(pass.content);
+        batch.document_revision = batch.document_revision.value_or(batch.revision);
+        if (!share_images)
+            pass.target.reset();
+    }
+    return panels;
+}
+
 bool same_hotspot_owner(const core::compiled::HotspotRef& left,
                         const core::compiled::HotspotRef& right)
 {
@@ -787,7 +800,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                                   Size viewport, core::PresentationSnapshotRevision revision,
                                   const RealizedStageFrame* previous, bool refresh_resources,
                                   const core::RuntimePresentationSnapshot* metadata,
-                                  bool workspace_viewport)
+                                  bool workspace_viewport, const SurfacePasses& kept_panels)
 {
     using Result = core::Result<std::shared_ptr<RealizedStageFrame>, core::Diagnostics>;
     if (!snapshot || !std::isfinite(viewport.width) || !std::isfinite(viewport.height) ||
@@ -1560,7 +1573,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                     return Result::failure(std::move(base_eval).error());
                 auto collected = collect_world_sprites(
                     base_eval.value(), visuals, panel_material_keys, candidate->layout_surfaces,
-                    candidate->layout_surface_materials, full_viewport, revision, m_surfaces);
+                    candidate->layout_surface_materials, full_viewport, revision, m_surfaces,
+                    kept_panels);
                 if (!collected)
                     return Result::failure(std::move(collected).error());
             }
@@ -1576,7 +1590,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             if (force_visible.visibility.empty()) {
                 auto collected = collect_world_sprites(
                     *world, visuals, panel_material_keys, candidate->layout_surfaces,
-                    candidate->layout_surface_materials, full_viewport, revision, m_surfaces);
+                    candidate->layout_surface_materials, full_viewport, revision, m_surfaces,
+                    kept_panels);
                 if (!collected)
                     return Result::failure(std::move(collected).error());
             }
@@ -2327,8 +2342,19 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
             return Result::failure(std::move(sampled).error());
         candidate = std::make_shared<RealizedStageFrame>(std::move(sampled).value());
     } else {
-        auto prepared =
-            prepare(std::move(snapshot), viewport, revision, previous, m_resources_dirty, metadata);
+        // A panel's document outlives the revision that mounted it while only Model playback
+        // moves. Its image is then shared too: one document has one producer slot per GPU frame.
+        SurfacePasses kept_panels;
+        if (previous && !previous->layout_surfaces.empty() && !m_focused_replacement) {
+            const bool playback_only =
+                m_revision != revision && metadata && previous_metadata &&
+                detail::same_except_model_playback(*previous_metadata, *metadata);
+            if (m_revision == revision || playback_only)
+                kept_panels = keep_panel_documents(*previous, playback_only && !m_resources_dirty &&
+                                                                  previous->viewport == viewport);
+        }
+        auto prepared = prepare(std::move(snapshot), viewport, revision, previous,
+                                m_resources_dirty, metadata, false, kept_panels);
         if (!prepared)
             return Result::failure(std::move(prepared).error());
         candidate = std::move(prepared).value();
@@ -3033,9 +3059,20 @@ StagePresentationBackend::resize(Size viewport, bool raster_changed, const Admis
             candidates.emplace(revision, found->second);
             continue;
         }
-        auto candidate =
-            prepare(previous->snapshot, viewport, revision, previous.get(), false,
-                    snapshot(revision), workspace_viewport.value_or(previous->workspace_viewport));
+        // Retained revisions that show one document must also share its resized image.
+        auto kept_panels = keep_panel_documents(*previous, false);
+        for (auto& [node, kept] : kept_panels) {
+            for (const auto& [_, frame] : prepared) {
+                const auto found = frame->layout_surfaces.find(node);
+                if (found != frame->layout_surfaces.end() &&
+                    std::get<LayoutSurfaceBatch>(found->second.content).document_revision ==
+                        std::get<LayoutSurfaceBatch>(kept.content).document_revision)
+                    kept.target = found->second.target;
+            }
+        }
+        auto candidate = prepare(
+            previous->snapshot, viewport, revision, previous.get(), false, snapshot(revision),
+            workspace_viewport.value_or(previous->workspace_viewport), kept_panels);
         if (!candidate)
             return Result::failure(std::move(candidate).error());
         if (admit) {

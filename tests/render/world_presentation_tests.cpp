@@ -3397,6 +3397,80 @@ TEST_CASE("LayoutSurface leases are shared by cameras and admitted atomically",
     CHECK(backend.frame()->layout_surfaces.begin()->second.target->surface != surface);
 }
 
+TEST_CASE("Model playback keeps a LayoutSurface document and image across revisions",
+          "[spatial][stage-backend]")
+{
+    FakeWorldResources resources;
+    std::uint64_t generation = 0;
+    const auto allocate = [&](Rect viewport) {
+        ++generation;
+        return Result<RenderSurfaceLease, Diagnostics>::success(
+            std::make_shared<RetainedRenderSurface>(
+                RetainedRenderSurface{{static_cast<std::uint16_t>(generation), generation},
+                                      {static_cast<std::uint16_t>(viewport.width),
+                                       static_cast<std::uint16_t>(viewport.height)}}));
+    };
+    StagePresentationBackend backend(resources, allocate, allocate);
+    const PresentationOwner owner =
+        ShellPresentationOwner{ShellPresentationScopeId::from_number(1)};
+    StageNode camera{.id = id<StageNodeId>("camera")};
+    camera.attachments.emplace_back(Camera{Orthographic3D{4, 1, 20}});
+    StageNode panel{.id = id<StageNodeId>("panel")};
+    panel.transform.position = {0, 0, -4};
+    panel.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane, .size = {2, 2, 1}});
+    panel.attachments.emplace_back(
+        LayoutSurface{id<LayoutId>("monitor"), id<RenderSurfaceId>("screen"), std::nullopt});
+    const auto stage_id = id<StageId>("world");
+    SpatialDefinitions definitions;
+    definitions.stages.emplace(stage_id, Stage{stage_id,
+                                               StageSpace::World3D,
+                                               {camera, panel},
+                                               {{{{}, {camera.id}}, ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    const StageMountKey mount{owner, id<StageMountSlotId>("world")};
+    REQUIRE(occurrences.recompose(definitions, {{mount, stage_id}}));
+    RuntimePresentationSnapshot snapshot;
+    auto stages = occurrences.snapshot();
+    const auto publish = [&](std::uint64_t revision) {
+        snapshot.revision = PresentationSnapshotRevision::from_number(revision);
+        snapshot.stages = std::make_shared<const StageSnapshot>(stages);
+        return backend.reconcile(snapshot, {100, 100});
+    };
+    const auto pass = [&]() -> const StageSurfacePass& {
+        return backend.frame()->layout_surfaces.begin()->second;
+    };
+    const auto batch = [&] { return std::get<LayoutSurfaceBatch>(pass().content); };
+    const auto first = PresentationSnapshotRevision::from_number(1);
+    const StageNodeKey model{mount, {{}, {camera.id}}};
+
+    REQUIRE(publish(1));
+    const auto image = pass().target;
+    for (std::uint64_t revision = 2; revision < 5; ++revision) {
+        stages.model_motion_phases.insert_or_assign(
+            model, ModelMotionPhase{.track = {.id = id<MotionTrackId>("walk")},
+                                    .elapsed_us = static_cast<std::int64_t>(revision)});
+        REQUIRE(publish(revision));
+        CHECK(batch().revision.number() == revision);
+        CHECK(batch().document_revision == first);
+        CHECK(pass().target == image);
+    }
+
+    // Every retained revision needs the resized image, but one document can render only one.
+    REQUIRE(backend.resize({200, 100}));
+    CHECK(batch().document_revision == first);
+    CHECK(pass().target != image);
+    CHECK(pass().target->extent.width == 200);
+    CHECK(backend.frame(first)->layout_surfaces.begin()->second.target == pass().target);
+    REQUIRE(backend.resize({100, 100}));
+
+    // Any other change gives the predecessor's panel to its own revision.
+    const auto kept = pass().target;
+    snapshot.dialogue_visible = !snapshot.dialogue_visible;
+    REQUIRE(publish(5));
+    CHECK(batch().document_revision.value_or(batch().revision).number() == 5);
+    CHECK(pass().target != kept);
+}
+
 TEST_CASE("Stage monitors share one completed local camera surface", "[spatial][stage-backend]")
 {
     FakeWorldResources resources;

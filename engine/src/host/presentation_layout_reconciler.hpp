@@ -52,6 +52,8 @@ public:
     [[nodiscard]] std::optional<std::string>
     surface_document(core::PresentationSnapshotRevision revision,
                      core::StageOccurrenceId node) const;
+    // Whether the current revision still shows this panel document.
+    [[nodiscard]] bool current_surface_document(const std::string& document) const;
     void apply_transition_state(const PresentationTransitionBackend& transitions,
                                 StagePresentationBackend& world);
 
@@ -85,6 +87,14 @@ private:
             core::PresentationSnapshotRevision::from_number(0);
         std::optional<core::PresentationLayoutRoomGeometry> room_geometry;
         std::optional<core::StageOccurrenceId> surface_node = std::nullopt;
+        // Set when a panel document has served every revision from this one to `revision`.
+        std::optional<core::PresentationSnapshotRevision> first_revision = std::nullopt;
+
+        [[nodiscard]] bool serves(core::PresentationSnapshotRevision value) const noexcept
+        {
+            return value.number() >= first_revision.value_or(revision).number() &&
+                   value.number() <= revision.number();
+        }
     };
 
     void release_retained(const PresentationTransitionBackend& transitions,
