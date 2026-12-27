@@ -311,6 +311,7 @@ export const deformationSchemaFor = <T extends z.ZodType>(asset: T) =>
         amplitude: behaviorNumber('sway', 'amplitude'),
         frequency: behaviorNumber('sway', 'frequency'),
         phase: behaviorNumber('sway', 'phase'),
+        tilt: behaviorNumber('sway', 'tilt'),
         anchor: behaviorPair('sway', 'anchor'),
         clock: deformationClock,
         influence: influenceSchemaFor(asset),

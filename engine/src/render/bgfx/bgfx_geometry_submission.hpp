@@ -125,6 +125,7 @@ public:
                               const core::CameraMatrices& light);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     [[nodiscard]] bool editor_outline_ready() const noexcept;
+    bool submit_editor_inspection_grid(std::uint16_t view, const WorldMeshCommand&);
     bool submit_editor_outline_depth(std::uint16_t view, const WorldMeshCommand&);
     bool submit_editor_outline_geometry(std::uint16_t view, const WorldMeshCommand&,
                                         std::uint64_t state);

@@ -1395,7 +1395,8 @@ void StageSurfaceExecutor::submit_editor_masks(
         const auto request = std::ranges::find(m_editor_overlays, pass.target->surface,
                                                &EditorWorldOverlayOutput::output);
         if (request == m_editor_overlays.end() ||
-            (request->targets.empty() && request->bounds.empty() && request->light_markers.empty()))
+            (request->targets.empty() && request->bounds.empty() &&
+             request->light_markers.empty() && request->inspection_grids.empty()))
             continue;
         const auto target_for = [&](const WorldMeshCommand& command) {
             return std::ranges::find_if(request->targets, [&](const auto& target) {
@@ -1405,6 +1406,7 @@ void StageSurfaceExecutor::submit_editor_masks(
             });
         };
         if (request->bounds.empty() && request->light_markers.empty() &&
+            request->inspection_grids.empty() &&
             std::ranges::none_of(world->commands, [&](const auto& command) {
                 return target_for(command) != request->targets.end();
             }))
@@ -1419,6 +1421,10 @@ void StageSurfaceExecutor::submit_editor_masks(
             const auto demand = world_mesh_demand(command).value_or(GeometryDemand{});
             vertices += draws * (demand.vertices + 1);
             indices += draws * demand.indices;
+        }
+        for (const auto& grid : request->inspection_grids) {
+            vertices += world_mesh_demand(grid).value_or(GeometryDemand{}).vertices + 1;
+            indices += grid_line_index_count(*grid.grid);
         }
         vertices += 4 * request->bounds.size();
         indices += 4 * request->bounds.size();
@@ -1469,6 +1475,13 @@ void StageSurfaceExecutor::submit_editor_masks(
                 continue;
             if (!m_geometry.submit_editor_outline_mask(view, command, *target, false) ||
                 !m_geometry.submit_editor_outline_mask(view, command, *target, true)) {
+                bgfx::discard();
+                complete = false;
+                break;
+            }
+        }
+        for (const auto& grid : request->inspection_grids) {
+            if (!complete || !m_geometry.submit_editor_inspection_grid(view, grid)) {
                 bgfx::discard();
                 complete = false;
                 break;

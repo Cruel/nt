@@ -101,7 +101,7 @@ struct ParameterDescriptor {
     std::uint32_t writers;
 };
 inline constexpr double unbounded_parameter = std::numeric_limits<double>::max();
-inline constexpr std::array<ParameterDescriptor, 40> parameters{{
+inline constexpr std::array<ParameterDescriptor, 41> parameters{{
     {"compositing", "", "blurRadius", ParameterType::number, "logical-pixels", {0.0}, 0.0, 64.0, false, false, 0u, 127u},
     {"compositing", "", "mask.offset", ParameterType::vector2, "mask-coordinates", {0.0, 0.0}, -1048576.0, 1048576.0, false, false, 0u, 127u},
     {"compositing", "", "mask.scale", ParameterType::vector2, "ratio", {1.0, 1.0}, 0.0, 1048576.0, true, false, 0u, 127u},
@@ -111,6 +111,7 @@ inline constexpr std::array<ParameterDescriptor, 40> parameters{{
     {"deformation", "sway", "direction", ParameterType::vector2, "direction", {1.0, 0.0}, -1048576.0, 1048576.0, false, true, 0u, 127u},
     {"deformation", "sway", "amplitude", ParameterType::number, "local", {0.0}, 0.0, 1048576.0, false, false, 0u, 127u},
     {"deformation", "sway", "frequency", ParameterType::number, "hertz", {0.5}, 0.0, 60.0, false, false, 0u, 127u},
+    {"deformation", "sway", "tilt", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 127u},
     {"deformation", "sway", "phase", ParameterType::number, "degrees", {0.0}, -unbounded_parameter, unbounded_parameter, false, false, 0u, 127u},
     {"deformation", "sway", "anchor", ParameterType::vector2, "artwork", {0.5, 0.0}, 0.0, 1.0, false, false, 0u, 127u},
     {"deformation", "weightedTransform", "pivot", ParameterType::vector2, "artwork", {0.5, 0.5}, -16.0, 16.0, false, false, 15u, 127u},

@@ -1,6 +1,8 @@
 # Visual Compositing and Grid Deformation
 
-**[Specification #905](https://github.com/Cruel/nt/issues/905) delivered (#906–#923) and certified in [V2 #924](https://github.com/Cruel/nt/issues/924).**
+[Specification #905](https://github.com/Cruel/nt/issues/905) covers implementation issues #906–#923.
+[V2 qualification](https://github.com/Cruel/nt/issues/924#issuecomment-8089071179) remains incomplete.
+The acceptance gates below apply to #905. Later renderer work raised the shared admission limits.
 
 Design record for [Spec 1 of the presentation roadmap](PRESENTATION_ROADMAP.md#1-visual-compositing--grid-deformation). See [ADR 0023](../../adr/0023-stage-node-compositing-and-grid-deformation.md) for rationale, the [rendering overview](../OVERVIEW.md) and [renderer reference](../RENDERER.md) for current implementation details, and [`tests/projects/compositing-deformation-reference/README.md`](../../../tests/projects/compositing-deformation-reference/README.md) for the permanent reference Project. The independent viewport drag-handle follow-up remains tracked in [#925](https://github.com/Cruel/nt/issues/925).
 
@@ -62,7 +64,7 @@ One stateless behavior operates at a time. Sway, Bend, Wave and Displacement Map
 
 | Kind | Inputs and interpretation |
 |---|---|
-| Sway | Direction, amplitude, frequency, phase, anchor |
+| Sway | Direction, amplitude, frequency, phase, anchor, tilt |
 | Bend | Axis, pivot, angle, falloff |
 | Wave | Direction, amplitude, wavelength, speed, phase |
 | Expand | Pivot, axis scale, strength |

@@ -1657,6 +1657,7 @@ async function main() {
         });
         const editBaseBitmap = await captureStable();
         const results = [];
+        const neutralCoverage = new Map();
         let inspectSeq = 0;
         for (const step of plan) {
           const msgStart = await evaluate('window.messages.length');
@@ -1684,8 +1685,32 @@ async function main() {
             `Inspection reply ${step.label}`,
           );
           const bmp = await captureStable();
+          let gridCoverage = null;
+          if (step.showNeutralGrid !== step.showDisplacedGrid && !step.showConservativeBounds) {
+            const key = JSON.stringify(step.selectionPath);
+            const coverage = new Set();
+            for (let i = 0; i < bmp.length; i += 4) {
+              if (
+                Math.abs(bmp[i] - editBaseBitmap[i]) > 3 ||
+                Math.abs(bmp[i + 1] - editBaseBitmap[i + 1]) > 3 ||
+                Math.abs(bmp[i + 2] - editBaseBitmap[i + 2]) > 3
+              )
+                coverage.add(i);
+            }
+            if (step.showNeutralGrid) neutralCoverage.set(key, coverage);
+            else {
+              const neutral = neutralCoverage.get(key);
+              const shared = [...coverage].filter((pixel) => neutral.has(pixel)).length;
+              gridCoverage = {
+                neutralOnly: neutral.size - shared,
+                displacedOnly: coverage.size - shared,
+                shared,
+              };
+            }
+          }
           results.push({
             label: step.label,
+            gridCoverage,
             changedPixelsVsBase: editBaseBitmap ? countChangedPixels(editBaseBitmap, bmp) : null,
             snapshot: reply.snapshot,
           });

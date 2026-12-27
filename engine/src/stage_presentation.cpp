@@ -2124,6 +2124,13 @@ StagePresentationBackend::resolve_ripple_pointers(const RealizedStageFrame& fram
             .admits_input = !output.surface_id && output.geometry.admits_input,
             .canvas = output.world ? nullptr : &output.geometry,
             .world = output.world ? &output.world->geometry : nullptr,
+            .content_rect =
+                [&frame](const core::CanvasSpriteDraw& draw) {
+                    const auto found = frame.sprites.find({draw.node, draw.attachment_index});
+                    if (found != frame.sprites.end() && found->second.resource.video_content_rect)
+                        return *found->second.resource.video_content_rect;
+                    return Rect{0, 0, 1, 1};
+                },
         });
     }
     return core::resolve_ripple_pointer_uvs(outputs, m_ripple_pointer->reference_position,

@@ -629,6 +629,7 @@ struct SwayDeformation {
     float frequency = .5f; // Hertz.
     float phase = 0;       // Degrees.
     Vec2 anchor{.5f, 0};   // Fractions of the artwork, y down.
+    float tilt = 0;
     bool operator==(const SwayDeformation&) const = default;
 };
 
@@ -764,6 +765,8 @@ struct DeformationSample {
     // At most one is set. It replaces `offset` and `lever`.
     std::optional<WeightedTransformSample> transform = std::nullopt;
     std::optional<CurveSample> curve = std::nullopt;
+    float depth = 0;
+    float depth_reach = 0;
     bool operator==(const DeformationSample&) const = default;
 };
 // Whether the shape changes on its own while time passes.
@@ -1747,6 +1750,7 @@ struct RipplePointerOutput {
     bool admits_input = false;
     const CanvasStageOutputFrame* canvas = nullptr;
     const WorldStageOutputFrame* world = nullptr;
+    std::function<Rect(const CanvasSpriteDraw&)> content_rect = {};
 };
 
 // Resolves one local artwork UV per occurrence from the topmost eligible input-admitting viewport.

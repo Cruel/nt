@@ -4,6 +4,7 @@ vec4 a_color0    : COLOR0;
 vec4 v_color     : COLOR0;
 vec4 v_color0    : COLOR0;
 vec2 v_texcoord0 : TEXCOORD0;
+highp vec3 v_worldPos : TEXCOORD1;
 vec2 v_blur0     : TEXCOORD1;
 vec2 v_blur1     : TEXCOORD2;
 vec2 v_blur2     : TEXCOORD3;

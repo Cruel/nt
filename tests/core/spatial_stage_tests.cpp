@@ -848,6 +848,21 @@ TEST_CASE("Canvas output uses the same affine projection for sprites and alpha p
                                                snapshot.desired, padded);
     REQUIRE(spread);
     CHECK_FALSE(spread.value().sprites[1].text_culled);
+    auto displaced = snapshot.stages.front();
+    for (auto& mounted : displaced.nodes)
+        if (mounted.key.address == address({"parent"})) {
+            mounted.flatten = true;
+            mounted.flatten_bounds = Rect{0, 0, 1100, 100};
+            mounted.grid_mesh = GridMesh{8, 8};
+            mounted.attachments.emplace_back(Deformation{
+                .behavior = SwayDeformation{
+                    .direction = {-1, 0}, .amplitude = 1000, .frequency = 0, .phase = 90}});
+        }
+    const auto captured = evaluate_canvas_output(displaced, snapshot.outputs.front(),
+                                                 {0, 0, 100, 100}, snapshot.desired, padded);
+    REQUIRE(captured);
+    REQUIRE(captured.value().sprites.size() == 2);
+    CHECK_FALSE(captured.value().sprites[1].text_culled);
     CHECK_FALSE(pick_canvas_output(frame.value(), {40, 35}));
     CHECK_FALSE(
         pick_canvas_output(frame.value(), {40, 35}, [](auto, const auto&, auto) { return 0.f; }));
@@ -4657,6 +4672,15 @@ TEST_CASE("Interactive Ripple pointer resolution respects topmost admitting view
     CHECK(hit_top.at(canvas_occ).y == Catch::Approx(0.25f).margin(1e-4));
     CHECK_FALSE(hit_top.contains(param_occ));
 
+    auto fitted = stack;
+    fitted[1].content_rect = [](const auto&) { return Rect{0, .2f, 1, .5f}; };
+    const auto fitted_hit =
+        resolve_ripple_pointer_uvs(fitted, Vec2{transformed_point.x, transformed_point.y});
+    REQUIRE(fitted_hit.contains(canvas_occ));
+    CHECK(fitted_hit.at(canvas_occ).y == Catch::Approx(.1f).margin(1e-4));
+    const auto margin = transform_point(projected, {10, 2, 0});
+    CHECK(resolve_ripple_pointer_uvs(fitted, Vec2{margin.x, margin.y}).empty());
+
     // Flattened group hit at (65, 75) -> local UV (0.25, 0.75).
     const auto hit_group = resolve_ripple_pointer_uvs(stack, Vec2{65, 75});
     REQUIRE(hit_group.contains(group_occ));
@@ -4831,6 +4855,7 @@ TEST_CASE("Stage parameters resolve one address each and refuse the rest", "[spa
     CHECK(expected("deformation", "sway", "direction") == Pair{sway.direction.x, sway.direction.y});
     CHECK(expected("deformation", "sway", "amplitude") == Pair{sway.amplitude});
     CHECK(expected("deformation", "sway", "frequency") == Pair{sway.frequency});
+    CHECK(expected("deformation", "sway", "tilt") == Pair{sway.tilt});
     CHECK(expected("deformation", "sway", "phase") == Pair{sway.phase});
     CHECK(expected("deformation", "sway", "anchor") == Pair{sway.anchor.x, sway.anchor.y});
     CHECK(expected("compositing", {}, "mask.offset") == Pair{mask.offset.x, mask.offset.y});

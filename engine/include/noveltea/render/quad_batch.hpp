@@ -72,10 +72,11 @@ struct VisualMaskDraw {
     // A live image instead of `texture`, resolved when its consumer view is known.
     std::optional<RenderSurface> surface = std::nullopt;
     // Rows to mask UV from (u, v, 1) across the drawn artwork, top-left origin, or from the
-    // Node-local (x, y, 1) position. Only World draws use positions.
+    // Node-local (x, y, 1) position. Deformed local masks use the displaced position.
     std::array<float, 3> u{};
     std::array<float, 3> v{};
     bool from_position = false;
+    bool canvas_local = false;
     stage_node_registry::VisualMaskChannel channel =
         stage_node_registry::default_visual_mask_channel;
     stage_node_registry::VisualMaskCoverage coverage =
@@ -98,6 +99,10 @@ struct DeformationDraw {
     // At most one is set. Each replaces the offset and lever, and a transform also the channel.
     std::optional<core::WeightedTransformSample> transform = std::nullopt;
     std::optional<core::CurveSample> curve = std::nullopt;
+    float depth = 0;
+    float depth_reach = 0;
+    // Padded quad expressed in the unfiltered artwork's normalized coordinates.
+    Rect artwork{0, 0, 1, 1};
 };
 
 struct QuadCommand {
@@ -145,6 +150,9 @@ struct QuadCommand {
     std::optional<DeformationDraw> deformation = std::nullopt;
     // Axis-aligned clip in the batch's logical coordinates. An empty one draws nothing.
     std::optional<Rect> clip = std::nullopt;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    bool editor_wireframe = false;
+#endif
 };
 
 // Maps a batch's logical coordinates to top-left raster pixels of its target.

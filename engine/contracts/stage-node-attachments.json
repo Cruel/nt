@@ -725,6 +725,24 @@
       {
         "attachment": "deformation",
         "behavior": "sway",
+        "parameter": "tilt",
+        "type": "number",
+        "unit": "degrees",
+        "domain": {},
+        "default": 0,
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua",
+          "reactive-driver",
+          "stage-controller"
+        ]
+      },
+      {
+        "attachment": "deformation",
+        "behavior": "sway",
         "parameter": "phase",
         "type": "number",
         "unit": "degrees",

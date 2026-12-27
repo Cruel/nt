@@ -362,13 +362,14 @@ std::optional<Deformation> decode_deformation(Decoder& decoder, const Json& valu
     default: {
         if (!decoder.object(value, path,
                             {"kind", "direction", "amplitude", "frequency", "phase", "anchor",
-                             "clock", "influence"}))
+                             "tilt", "clock", "influence"}))
             return std::nullopt;
         auto& sway = result.behavior.emplace<SwayDeformation>();
         pair_field(decoder, value, path, "direction", sway.direction);
         optional_number(decoder, value, path, "amplitude", sway.amplitude);
         optional_number(decoder, value, path, "frequency", sway.frequency);
         optional_number(decoder, value, path, "phase", sway.phase);
+        optional_number(decoder, value, path, "tilt", sway.tilt);
         pair_field(decoder, value, path, "anchor", sway.anchor);
         break;
     }

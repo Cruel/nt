@@ -126,12 +126,42 @@ DeformationUniform pack_deformation(const QuadCommand& command)
     write_quad_vertices(command, 1, corners);
     const Rect& uv = command.uv;
     const float width = uv.width != 0 ? uv.width : 1, height = uv.height != 0 ? uv.height : 1;
-    DeformationUniform result{1 / width, 1 / height, -uv.x / width, -uv.y / height};
+    const auto& artwork = draw.artwork;
+    DeformationUniform result{artwork.width / width, artwork.height / height,
+                              artwork.x - uv.x * artwork.width / width,
+                              artwork.y - uv.y * artwork.height / height};
     const auto edge = [&](std::size_t to) {
-        return std::array{corners[to].x - corners[0].x, corners[to].y - corners[0].y, 0.f};
+        const float scale = to == 1 ? artwork.width : artwork.height;
+        return std::array{(corners[to].x - corners[0].x) / scale,
+                          (corners[to].y - corners[0].y) / scale, 0.f};
     };
     pack_deformation_draw(draw, edge(1), edge(3), result);
     return result;
+}
+
+VisualMaskDraw canvas_mask(const QuadCommand& command)
+{
+    auto mask = *command.visual_mask;
+    if (!command.deformation || !mask.canvas_local)
+        return mask;
+
+    // Invert the final rest quad here, after any parent has changed the drawing frame.
+    QuadVertex p[4];
+    write_quad_vertices(command, 1, p);
+    const Vec2 x{p[1].x - p[0].x, p[1].y - p[0].y};
+    const Vec2 y{p[3].x - p[0].x, p[3].y - p[0].y};
+    const double det = double{x.x} * y.y - double{x.y} * y.x;
+    if (!det)
+        return mask;
+    for (auto* row : {&mask.u, &mask.v}) {
+        const auto [a, b, d] = *row;
+        const double u = (double{a} * y.y - double{b} * x.y) / det;
+        const double v = (double{b} * x.x - double{a} * y.x) / det;
+        *row = {static_cast<float>(u), static_cast<float>(v),
+                static_cast<float>(d - u * p[0].x - v * p[0].y)};
+    }
+    mask.from_position = true;
+    return mask;
 }
 
 bgfx::VertexLayout quad_vertex_layout()
@@ -160,6 +190,12 @@ void write_grid_geometry(const QuadCommand& command, bgfx::TransientVertexBuffer
                            blend(&QuadVertex::v), corners[0].r,          corners[0].g,
                            corners[0].b,          corners[0].a};
     });
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (command.editor_wireframe) {
+        write_grid_lines(*command.grid, reinterpret_cast<std::uint16_t*>(tib.data));
+        return;
+    }
+#endif
     write_grid_indices(*command.grid, {0, 1, 2, 0, 2, 3},
                        reinterpret_cast<std::uint16_t*>(tib.data));
 }
@@ -395,8 +431,15 @@ bool GeometrySubmission::set_quad_buffers(const QuadCommand& command)
         const auto demand = grid_demand(*command.grid);
         if (!demand)
             return false;
-        if (const auto* reserved =
-                m_reserved_grids ? m_render_host->direct_grids.take(*command.grid) : nullptr) {
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        if (command.editor_wireframe) {
+            if (!RenderPassContext::allocate_transient(
+                    layout, demand->vertices, grid_line_index_count(*command.grid), tvb, tib))
+                return false;
+        } else
+#endif
+            if (const auto* reserved =
+                    m_reserved_grids ? m_render_host->direct_grids.take(*command.grid) : nullptr) {
             tvb = reserved->vertices;
             tib = reserved->indices;
         } else if (!RenderPassContext::allocate_transient(layout, demand->vertices, demand->indices,
@@ -908,6 +951,10 @@ std::uint16_t GeometrySubmission::effect_quad_program(const QuadCommand& command
                                                 : ordinary;
     if (!command.deformation || !m_render_host->shader_program_cache)
         return program;
+    if (command.visual_mask && command.visual_mask->canvas_local)
+        return deformed_system_program(command.deformation->weighted ? "weighted_masked_quad"
+                                                                     : "deformed_masked_quad",
+                                       "masked_world_mesh");
     const char* fragment = program == m_masked_quad_program          ? "masked_quad"
                            : program == m_graded_quad_program        ? "graded_quad"
                            : program == m_premultiplied_quad_program ? "premultiplied_quad"
@@ -1188,6 +1235,18 @@ bool GeometrySubmission::submit_editor_outline_depth(std::uint16_t view,
                                           BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LEQUAL);
 }
 
+bool GeometrySubmission::submit_editor_inspection_grid(std::uint16_t view,
+                                                       const WorldMeshCommand& command)
+{
+    const float channels[4]{-2.f, 0, 0, 0};
+    bgfx::setUniform(bgfx::UniformHandle{m_editor_mask_uniform}, channels);
+    return submit_editor_outline_geometry(
+        view, command,
+        BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_PT_LINES |
+            BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_ONE) |
+            BGFX_STATE_BLEND_EQUATION(BGFX_STATE_BLEND_EQUATION_MAX));
+}
+
 bool GeometrySubmission::submit_editor_outline_mask(std::uint16_t view,
                                                     const WorldMeshCommand& command,
                                                     const EditorWorldOutlineTarget& target,
@@ -1441,7 +1500,7 @@ GeometrySubmission::retain_direct_canvas(std::span<const QuadBatch* const> batch
                 if (!supports_visual_mask())
                     return reject(visual_mask_sampler_limit.code,
                                   visual_mask_sampler_limit.message);
-                draw.visual_mask = pack_visual_mask(command.visual_mask, command.uv);
+                draw.visual_mask = pack_visual_mask(canvas_mask(command), command.uv);
                 draw.visual_mask_texture = {command.visual_mask->texture.handle};
             }
             if (const auto* reason = reject_deformation(command))
@@ -2166,7 +2225,7 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
             } else
                 bgfx::setUniform(uniform, values.data(), 6);
             if (command.visual_mask && !prepared) {
-                if (!set_visual_mask(*command.visual_mask, command.uv))
+                if (!set_visual_mask(canvas_mask(command), command.uv))
                     return false;
             } else if (command.visual_mask) {
                 const bgfx::TextureHandle texture{command.visual_mask->texture.handle};
@@ -2175,7 +2234,7 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
                 auto& binding = prepared->renderer_uniforms.emplace_back(
                     PreparedMaterialBindings::RendererUniform{
                         .handle = bgfx::UniformHandle{m_visual_mask_uniform}, .count = 5});
-                std::ranges::copy(pack_visual_mask(command.visual_mask, command.uv),
+                std::ranges::copy(pack_visual_mask(canvas_mask(command), command.uv),
                                   binding.value.begin());
                 prepared->samplers.push_back(
                     {canvas_visual_mask_stage, bgfx::UniformHandle{m_visual_mask_sampler}, texture,
@@ -2369,7 +2428,7 @@ bool GeometrySubmission::submit_default_quad(const QuadCommand& command, std::ui
     set_output_pipeline(m_active_output_pipeline);
     bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, texture_handle,
                      bgfx_backend::bgfx_sampler_flags(sampler));
-    if (command.visual_mask && !set_visual_mask(*command.visual_mask, command.uv))
+    if (command.visual_mask && !set_visual_mask(canvas_mask(command), command.uv))
         return false;
     if (effects)
         set_color_grade(command.color_matrix, false, false);
@@ -2378,8 +2437,13 @@ bool GeometrySubmission::submit_default_quad(const QuadCommand& command, std::ui
             1, bgfx::UniformHandle{m_video_alpha_sampler},
             bgfx::TextureHandle{masked ? command.video_alpha_mask->handle : m_white_texture},
             bgfx_backend::bgfx_sampler_flags(sampler));
-    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
-                   stage_blend_state(command.blend_mode, m_active_output_pipeline));
+    auto state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+                 stage_blend_state(command.blend_mode, m_active_output_pipeline);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (command.editor_wireframe)
+        state |= BGFX_STATE_PT_LINES;
+#endif
+    bgfx::setState(state);
 
     // Per-draw-call scissor from the current stack top.
     if (raster_clip) {
@@ -2418,7 +2482,7 @@ bool GeometrySubmission::submit_premultiplied_quad(const QuadCommand& command, s
     if (command.deformation)
         set_deformation(pack_deformation(command),
                         bgfx::TextureHandle{command.deformation->weights.handle});
-    if (command.visual_mask && !set_visual_mask(*command.visual_mask, command.uv))
+    if (command.visual_mask && !set_visual_mask(canvas_mask(command), command.uv))
         return false;
     if (command.color_matrix || command.visual_mask) {
         set_color_grade(command.color_matrix, false, true);

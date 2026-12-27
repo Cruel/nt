@@ -22,6 +22,8 @@ set(NOVELTEA_SHADER_PROGRAMS
     hdr_resolve vs_quad.sc fs_hdr_resolve.sc
     deformed_quad vs_deformed_quad.sc fs_quad.sc
     weighted_quad vs_weighted_quad.sc fs_quad.sc
+    deformed_masked_quad vs_deformed_masked_quad.sc world/fs_masked_mesh.sc
+    weighted_masked_quad vs_weighted_masked_quad.sc world/fs_masked_mesh.sc
     masked_world_mesh world/vs_masked_mesh.sc world/fs_masked_mesh.sc
     deformed_world_mesh world/vs_deformed_mesh.sc fs_quad.sc
     deformed_masked_world_mesh world/vs_deformed_masked_mesh.sc world/fs_masked_mesh.sc

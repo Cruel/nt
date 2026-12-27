@@ -270,6 +270,7 @@ anchor. The others are [Weighted transform](#weighted-transform),
 | `amplitude` | `0` | Farthest movement, in Node-local units, which are metres in World3D. `0` draws the flat shape |
 | `frequency` | `0.5` | Swings per second. `0` holds the shape that `phase` gives |
 | `phase` | `0` | Start of the swing, in degrees |
+| `tilt` | `0` | Degrees toward local +Z on a World plane. At 90° the swing moves entirely in depth |
 | `anchor` | `[0.5, 0]` | Resting point on the drawable, from top left `[0, 0]` to bottom right `[1, 1]` |
 | `clock` | `gameplay` | `gameplay` stops while the game is paused, `unscaled` does not |
 | `influence` | none | `image` and `channel` (`r`): 0 holds a point still, 1 moves it fully |
@@ -279,14 +280,14 @@ anchor. The others are [Weighted transform](#weighted-transform),
 - Movement happens in the Node's space, before its transform, its parents' and the camera. Influence
   uses whole-drawable coordinates, so `sourceUv` does not move it.
 - A flattened group needs `flattenBounds` (`spatial.deformation_requires_bounds`), so the camera cannot
-  change its shape.
+  change its shape. Blur padding preserves the same artwork UVs and movement amplitude.
 - One influence image per Node, read as linear data with linear filtering at full size. Pack up to four
   weights into its channels. It is mandatory, like a mask image.
 - A custom fragment shader works. A custom vertex or varying stage does not
   (`spatial.deformation_custom_vertex`); deform a flattened parent instead, or use the
   engine's vertex shader in World3D.
 - On a World plane, every camera, shadow and MToon outline uses the moved shape. Opaque and alpha-tested
-  planes cast it; blended planes cast no shadow. A Visual Mask moves with the artwork.
+  planes cast it; blended planes cast no shadow. An `artwork` mask follows deformation. A `local` mask stays fixed in the Node’s frame.
 - The swing starts when the Stage is mounted. Saving keeps it going; loading or mounting again restarts
   it. Every output of one mount shows the same moment.
 - Input Regions, `sampleVisualAlpha` and highlights keep the flat shape.
@@ -406,7 +407,8 @@ as `sway`.
 - In `pointer` mode, the topmost eligible input-admitting viewport containing the pointer resolves
   one undeformed local artwork UV per occurrence (via inverse Canvas projection or World plane ray
   intersection without a new depth or visual-occlusion query). That local point is reused across all
-  other cameras, live feeds, shadows and outlines.
+  other cameras, live feeds, shadows and outlines. Fitted video uses the visible content rectangle.
+  Pointers in its empty margins produce no ripple.
 - Display-only cameras and surface outputs never acquire pointer authority. An admitted viewport
   miss never falls through to a lower camera. Blocking UI, active capture, an absent or departed
   pointer, a pointer outside the drawable, or a static scrub without an explicit preview pointer all

@@ -309,13 +309,13 @@ struct StageViewportInspectionSnapshot {
     bool is_clipped = false;
     bool missing_context = false;
     std::uint16_t surface_pool_used = 0;
-    std::uint16_t surface_pool_capacity = 32;
+    std::uint16_t surface_pool_capacity = 0;
     std::uint16_t producer_used = 0;
-    std::uint16_t producer_capacity = 24;
+    std::uint16_t producer_capacity = 0;
     std::uint16_t view_used = 0;
-    std::uint16_t view_capacity = 48;
+    std::uint16_t view_capacity = 0;
     std::uint64_t effect_working_set_bytes = 0;
-    std::uint64_t effect_working_set_capacity_bytes = 256ull * 1024 * 1024;
+    std::uint64_t effect_working_set_capacity_bytes = 0;
     std::uint16_t flattened_groups = 0;
     std::uint16_t max_flatten_depth = 0;
     std::uint16_t blurred_groups = 0;

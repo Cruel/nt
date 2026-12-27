@@ -670,6 +670,7 @@
     },
     "deformation": {
       "sway": {
+        "tilt": "Inclinação para a frente",
         "direction": "Direção",
         "amplitude": "Amplitude",
         "frequency": "Frequência",

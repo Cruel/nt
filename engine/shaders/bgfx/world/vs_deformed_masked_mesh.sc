@@ -7,8 +7,9 @@ $output v_texcoord0, v_color0, v_worldPos
 
 void main()
 {
-    gl_Position = mul(u_modelViewProj, vec4(a_position + noveltea_displacement(noveltea_artwork_uv(a_texcoord0)), 1.0));
+    vec3 displaced = a_position + noveltea_displacement(noveltea_artwork_uv(a_texcoord0));
+    gl_Position = mul(u_modelViewProj, vec4(displaced, 1.0));
     v_texcoord0 = a_texcoord0;
     v_color0 = a_color0;
-    v_worldPos = a_position;
+    v_worldPos = displaced;
 }

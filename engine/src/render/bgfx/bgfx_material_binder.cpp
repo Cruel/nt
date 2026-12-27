@@ -401,6 +401,7 @@ void pack_deformation_draw(const DeformationDraw& draw, const std::array<float, 
     if (!draw.transform) {
         for (std::size_t i = 0; i < 3; ++i)
             values[4 + i] = draw.offset.x * right[i] + draw.offset.y * down[i];
+        values[6] += draw.depth;
         std::ranges::copy(draw.lever, at(2));
         values[12 + static_cast<std::size_t>(draw.channel)] = 1;
         return;

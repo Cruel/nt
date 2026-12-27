@@ -124,7 +124,10 @@ xvfb-run -a python3 tests/native_cli/spatial_compositing_deformation_reference_w
 ```
 
 Run live Debug player six-axis playback (motion, pause clocks, undeformed picking,
-Room A→B source change, passive Save/Load/Rollback, Replay, and multi-camera pointer ripple):
+Room A→B source change, passive Save/Load/Rollback, Semantic Skip, recorded controller Replay,
+and multi-camera pointer ripple). The harness adds a skippable hair swing and a controller to
+a temporary copy of the rig. It compares the skipped pose to natural completion and the replayed
+pose to the recorded commit after checking the pre-commit save.
 
 ```sh
 xvfb-run -a python3 tests/native_cli/spatial_compositing_deformation_reference_player.py \

@@ -56,6 +56,31 @@ inline void write_grid_indices(GridSize grid, const std::array<std::uint8_t, 6>&
         }
 }
 
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+[[nodiscard]] constexpr std::uint32_t grid_line_index_count(GridSize grid) noexcept
+{
+    const std::uint32_t columns = grid[0], rows = grid[1];
+    return 2 * (columns * (rows + 1) + rows * (columns + 1));
+}
+
+inline void write_grid_lines(GridSize grid, std::uint16_t* indices)
+{
+    const std::uint32_t stride = grid[0] + 1u;
+    for (std::uint32_t y = 0; y <= grid[1]; ++y)
+        for (std::uint32_t x = 0; x <= grid[0]; ++x) {
+            const auto i = y * stride + x;
+            if (x < grid[0]) {
+                *indices++ = static_cast<std::uint16_t>(i);
+                *indices++ = static_cast<std::uint16_t>(i + 1);
+            }
+            if (y < grid[1]) {
+                *indices++ = static_cast<std::uint16_t>(i);
+                *indices++ = static_cast<std::uint16_t>(i + stride);
+            }
+        }
+}
+#endif
+
 // Raises a reservation to cover another multiset of grids drawn instead of it.
 inline void cover_grids(std::vector<GridSize>& budget, std::span<const GridSize> demand)
 {

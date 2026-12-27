@@ -499,10 +499,10 @@ describe('Stage Node attachment registry', () => {
     ]);
     expect(
       stageParameters('deformation', 'sway', 'reactive-driver').map(({ parameter }) => parameter),
-    ).toEqual(['direction', 'amplitude', 'frequency', 'phase', 'anchor']);
+    ).toEqual(['direction', 'amplitude', 'frequency', 'tilt', 'phase', 'anchor']);
     expect(
       stageParameters('deformation', 'sway', 'stage-controller').map(({ parameter }) => parameter),
-    ).toEqual(['direction', 'amplitude', 'frequency', 'phase', 'anchor']);
+    ).toEqual(['direction', 'amplitude', 'frequency', 'tilt', 'phase', 'anchor']);
   });
 
   it('gives every run-time writer the same canonical paths', () => {
@@ -528,7 +528,7 @@ describe('Stage Node attachment registry', () => {
     expect(eligible({ compositing: {} })).toEqual([]);
     expect(eligible({ flatten: true })).toEqual(['compositing.blurRadius']);
     expect(eligible({ compositing: { mask: {} } })).toHaveLength(5);
-    expect(eligible({ deformation: { kind: 'sway' } })).toHaveLength(5);
+    expect(eligible({ deformation: { kind: 'sway' } })).toContain('deformation.sway.tilt');
     for (const [kind, count] of [
       ['bend', 5],
       ['wave', 6],

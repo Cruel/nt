@@ -88,7 +88,8 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
 - `deformation: {kind: sway, amplitude: 12}` swings the `gridMesh` drawable without changing its
   Material: a `canvas-2d` drawable, or a `world-3d` `plane` `mesh`, where `amplitude` is in metres (try `0.1`),
   y points up and shadows follow. `gridMesh` is required, and so is `flattenBounds` on a `flatten` Node. Optional:
-  `direction`, `frequency` (swings per second), `phase` (degrees), `anchor` (resting point,
+  `direction`, `frequency` (swings per second), `phase` (degrees), `tilt` (degrees toward +Z in World3D),
+  `anchor` (resting point,
   `[0.5, 0]` is the top center), `clock: gameplay|unscaled`, and
   `influence: {image: weight-asset, channel: r}`, where black stays still and white moves fully.
   Custom fragment shaders work; custom vertex shaders do not.

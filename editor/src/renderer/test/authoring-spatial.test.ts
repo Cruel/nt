@@ -187,6 +187,7 @@ it('validates sparse Stage parameter cue patches against their descriptors', () 
   expect(accepts({ 'compositing.blurRadius': 0, 'deformation.sway.anchor': [0, 1] })).toBe(true);
   expect(accepts({ 'compositing.blurRadius': 65 })).toBe(false);
   expect(accepts({ 'compositing.mask.scale': [0, 1] })).toBe(false);
+  expect(accepts({ 'deformation.sway.tilt': -90 })).toBe(true);
   expect(accepts({ 'deformation.sway.anchor': 1 })).toBe(false);
   expect(accepts({ 'compositing.blendMode': 'add' })).toBe(false);
 });

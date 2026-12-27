@@ -18,7 +18,8 @@ SAMPLER2D(s_deformWeights, 15);
 
 highp vec2 noveltea_artwork_uv(highp vec2 texcoord)
 {
-    return texcoord * u_deform[0].xy + u_deform[0].zw;
+    // Blur padding extends beyond the artwork. Extend its edge displacement into the halo.
+    return clamp(texcoord * u_deform[0].xy + u_deform[0].zw, vec2_splat(0.0), vec2_splat(1.0));
 }
 
 // The only displaced-position evaluator: every space and pass goes through it.

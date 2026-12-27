@@ -111,6 +111,7 @@ struct EditorWorldOverlayOutput {
     // Passive light icons use the depth-tested channel only, never the x-ray
     // bounds channel or the unoccluded fallback.
     std::vector<EditorWorldBoundsEdge> light_markers;
+    std::vector<WorldMeshCommand> inspection_grids;
 };
 #endif
 

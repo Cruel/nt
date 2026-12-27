@@ -4806,6 +4806,23 @@ TEST_CASE("Canvas Sway moves gridded artwork by its weights, mask and group fram
         check_row(100, 24 + shift, 88 + shift, covered(191), covered(255));
         check_row(18, 24, 88, covered(64), covered(128));
     }
+    SECTION("local masks hold still as artwork moves through them")
+    {
+        const bool local = GENERATE(false, true);
+        const bool weighted = GENERATE(false, true);
+        auto node =
+            swaying("hair", tall, peak(24, weighted ? std::optional{Influence::r} : std::nullopt));
+        auto mask = visual_mask(stage_node_registry::VisualMaskChannel::a);
+        mask.scale = {.5f, 1};
+        if (local)
+            mask.coordinates = stage_node_registry::VisualMaskCoordinates::local;
+        node.attachments.emplace_back(Compositing{.mask = mask});
+        render({node});
+        const auto left = local ? 40 : 40 + moved(100, 24);
+        check_pixel(fixture, static_cast<int>(left) - 4, 100, {});
+        check_pixel(fixture, static_cast<int>(left) + 4, 100, shown);
+        check_pixel(fixture, static_cast<int>(left) + 36, 100, {});
+    }
     SECTION("a group moves in its own frame, whatever the camera does")
     {
         const bool weighted = GENERATE(false, true);
@@ -6080,6 +6097,31 @@ TEST_CASE("Flatten surface blur keeps its footprint across filter scales and tra
         for (const auto& pass : composed.passes)
             effects.push_back(pass.effect.value_or(StageSurfaceEffect{}));
     };
+    SECTION("grading before blur preserves the mesh and its unpadded displacement")
+    {
+        auto group = blurred_group({canvas_artwork("marker", {44, 12, 8, 104}, source)}, 12);
+        group.flatten_bounds = Rect{16, 16, 64, 96};
+        group.grid_mesh = GridMesh{8, 32};
+        std::get<Compositing>(group.attachments.front()).color_matrix = grade_matrices.front();
+        group.attachments.emplace_back(
+            Deformation{.behavior = SwayDeformation{.amplitude = 48, .frequency = 0, .phase = 90}});
+        render({group});
+        REQUIRE(effects.size() == 1);
+        REQUIRE(effects[0].blur);
+        REQUIRE(effects[0].blur->shade);
+        CHECK_FALSE(effects[0].blur->shade->grid);
+        CHECK_FALSE(effects[0].blur->shade->deformation);
+        double mass = 0, moment = 0;
+        for (int y : {63, 64})
+            for (int x = 0; x < 128; ++x) {
+                const auto a = canvas_pixel(fixture, x, y)[3];
+                mass += a;
+                moment += a * (x + .5);
+            }
+        REQUIRE(mass > 0);
+        CHECK(std::abs(moment / mass - (48 + 48 * .25)) < .75);
+        return;
+    }
     const auto check_blur = [&](Rect rect, double radius, double tolerance) {
         for (int y = 2; y < static_cast<int>(blend_size); y += 9)
             for (int x = 1; x < static_cast<int>(blend_size); x += 7)

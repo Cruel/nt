@@ -670,6 +670,7 @@
     },
     "deformation": {
       "sway": {
+        "tilt": "⟦Tilt Toward Front⟧",
         "direction": "⟦Direction⟧",
         "amplitude": "⟦Amplitude⟧",
         "frequency": "⟦Frequency⟧",

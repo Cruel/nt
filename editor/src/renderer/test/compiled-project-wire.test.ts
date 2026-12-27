@@ -2664,6 +2664,7 @@ nativeIt('round-trips group bounds, child clips and Color Matrices in the Save C
     amplitude: 0,
     frequency: 0.5,
     phase: 0,
+    tilt: 0,
     anchor: [0.5, 0],
     clock: 'gameplay',
   };
@@ -2672,6 +2673,7 @@ nativeIt('round-trips group bounds, child clips and Color Matrices in the Save C
   expect(sway({ amplitude: 4 })).not.toBe(plain);
   expect(sway({ ...still, amplitude: 4 })).toBe(sway({ amplitude: 4 }));
   expect(sway({ frequency: 0 })).not.toBe(plain);
+  expect(sway({ amplitude: 4, tilt: 90 })).not.toBe(sway({ amplitude: 4 }));
 
   const influence = { image: { kind: 'asset', id: 'mask' } };
   const weighted = (slots: object) =>

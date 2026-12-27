@@ -121,7 +121,9 @@ DeformationDraw deformation_draw(const RealizedStageOutput& output, core::StageO
                          .reach = sample.reach,
                          .lever = sample.lever,
                          .transform = sample.transform,
-                         .curve = sample.curve};
+                         .curve = sample.curve,
+                         .depth = sample.depth,
+                         .depth_reach = sample.depth_reach};
     if (deformation.influence) {
         draw.weighted = true;
         draw.channel = deformation.influence->channel;
@@ -177,12 +179,14 @@ static VisualMaskDraw canvas_visual_mask(const RealizedStageOutput& output,
             (*row)[0] *= fit.width;
             (*row)[1] *= fit.height;
         }
-    return visual_mask_draw(output, node, mask, rows);
+    auto draw = visual_mask_draw(output, node, mask, rows);
+    draw.canvas_local = local;
+    return draw;
 }
 
 static VisualMaskDraw world_visual_mask(const RealizedStageOutput& output,
                                         core::StageOccurrenceId node, const core::VisualMask& mask,
-                                        const core::WorldPrimitive& shape, bool deformed)
+                                        const core::WorldPrimitive& shape)
 {
     Rect bounds;
     if (const auto* rect = std::get_if<Rect>(&shape))
@@ -193,10 +197,7 @@ static VisualMaskDraw world_visual_mask(const RealizedStageOutput& output,
                   box.maximum.y - box.minimum.y};
     }
     auto rows = core::visual_mask_rows(mask, {bounds.width, bounds.height}, true);
-    // A moving vertex would slide under a mask looked up by position, so a deformed plane keeps the
-    // rows over its artwork, which spans the same rectangle.
-    const bool local =
-        mask.coordinates == stage_node_registry::VisualMaskCoordinates::local && !deformed;
+    const bool local = mask.coordinates == stage_node_registry::VisualMaskCoordinates::local;
     if (local)
         for (auto* row : {&rows.u, &rows.v}) {
             // Node-local y points up; the base rectangle starts at its top edge.
@@ -241,8 +242,7 @@ void mask_world_draw(WorldMeshCommand& command, const RealizedStageOutput& outpu
                      const core::WorldPrimitive& shape)
 {
     if (!missing_mask(output, mask)) {
-        command.visual_mask =
-            world_visual_mask(output, node, mask, shape, command.deformation.has_value());
+        command.visual_mask = world_visual_mask(output, node, mask, shape);
         return;
     }
     command.material_binding.reset();
@@ -796,8 +796,10 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
                                Vec2{r.x + r.width, r.y + r.height}, Vec2{r.x, r.y + r.height}});
                 const auto& reach = command.deformation->reach;
                 const auto along = [&](float Vec2::*axis) {
-                    return reach.x * std::abs(corners[1].*axis - corners[0].*axis) +
-                           reach.y * std::abs(corners[3].*axis - corners[0].*axis);
+                    return reach.x * std::abs(corners[1].*axis - corners[0].*axis) /
+                               command.deformation->artwork.width +
+                           reach.y * std::abs(corners[3].*axis - corners[0].*axis) /
+                               command.deformation->artwork.height;
                 };
                 const Vec2 pad{along(&Vec2::x), along(&Vec2::y)};
                 for (const auto point : corners) {
@@ -904,6 +906,7 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
                 shade.premultiplied_texture = true;
                 shade.clip.reset();
                 shade.grid.reset();
+                shade.deformation.reset();
                 shade.visual_mask.reset();
                 shade.blend_mode = stage_node_registry::default_blend_mode;
                 filter.shade = std::move(shade);
@@ -922,6 +925,11 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
                 composite.rect = area;
             composite.uv = {0, 0, area.width / blur->surface.width,
                             area.height / blur->surface.height};
+            if (composite.deformation) {
+                composite.deformation->artwork = {
+                    (area.x - bounds.x) / bounds.width, (area.y - bounds.y) / bounds.height,
+                    area.width / bounds.width, area.height / bounds.height};
+            }
             if (composite.visual_mask) {
                 // The mask stays on the artwork, not on the padded result.
                 const auto visible = intersection(extent, viewport);

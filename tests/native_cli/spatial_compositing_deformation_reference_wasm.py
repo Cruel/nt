@@ -195,11 +195,28 @@ INSPECTION_PLANS = {
 }
 
 
+GRID_WITNESSES = {
+    "character-rig": ["rig-root", "face"],
+    "world-fabric-foliage": ["fabric-displacement"],
+}
+for stage_id, path in GRID_WITNESSES.items():
+    for label, grid in (("neutral", "showNeutralGrid"), ("displaced", "showDisplacedGrid"),
+                        ("bounds", "showConservativeBounds")):
+        INSPECTION_PLANS[("stage", stage_id)].append(
+            {"label": label, "selectionPath": path, "mode": "final", grid: True}
+        )
+
+
 def verify_inspection_results(stage_id, payload):
     checks = {}
     checks["restored-edit-frame-exact"] = payload.get("restoredEditDiffPixelsVsBase", -1) == 0
     by_label = {entry["label"]: entry for entry in payload["results"]}
 
+    if stage_id in GRID_WITNESSES:
+        coverage = by_label["displaced"]["gridCoverage"]
+        checks["neutral-grid-distinct-geometry"] = coverage["neutralOnly"] > 200
+        checks["displaced-grid-distinct-geometry"] = coverage["displacedOnly"] > 200
+        checks["bounds-alone-visible"] = by_label["bounds"]["changedPixelsVsBase"] > 200
     if stage_id == "character-rig":
         face = by_label["face-final"]["snapshot"]
         checks["face-resolved"] = face["selectionResolved"]
@@ -220,7 +237,9 @@ def verify_inspection_results(stage_id, payload):
         checks["outer-group-resolved"] = outer["selectionResolved"] and outer["hasCompositing"]
         checks["outer-group-surfaces-within-budget"] = (
             outer["effectWorkingSetBytes"] <= outer["effectWorkingSetCapacityBytes"]
-            and outer["effectWorkingSetCapacityBytes"] == 256 * 1024 * 1024
+            and outer["effectWorkingSetBytes"] <= 256 * 1024 * 1024
+            and outer["effectWorkingSetCapacityBytes"] == 768 * 1024 * 1024
+            and outer["viewCapacity"] == 96
             and outer["surfacePoolUsed"] <= outer["surfacePoolCapacity"]
             and outer["viewUsed"] <= outer["viewCapacity"]
             and outer["flattenedGroups"] >= 1

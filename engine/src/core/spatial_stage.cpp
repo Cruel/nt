@@ -1879,6 +1879,7 @@ static DeformationSample sample_bend(const BendDeformation& bend, Vec2 size, dou
     const double chord = 2 * std::hypot(length, farthest_corner(sideways)) *
                          std::sin(std::min(std::abs(angle), std::numbers::pi) / 2);
     const auto a = direction->along(), m = direction->across();
+    result.depth_reach = static_cast<float>(chord * std::hypot(a[2], m[2]));
     result.reach = {static_cast<float>(chord * std::hypot(a[0], m[0]) / size.x),
                     static_cast<float>(chord * std::hypot(a[1], m[1]) / size.y)};
     return result;
@@ -1901,6 +1902,7 @@ static DeformationSample sample_wave(const WaveDeformation& wave, Vec2 size, dou
                                .axes = {axis},
                                .rows = {float_row(cycles, 2 * std::numbers::pi)}};
     result.reach = {std::abs(axis[0]), std::abs(axis[1])};
+    result.depth_reach = std::abs(axis[2]);
     return result;
 }
 
@@ -1934,6 +1936,7 @@ static DeformationSample sample_displacement_map(const DisplacementMapDeformatio
     for (std::size_t axis = 0; axis < 3; ++axis)
         curve.axes[map.channels[axis]][axis] = movement[axis];
     result.reach = {std::abs(movement[0]), std::abs(movement[1])};
+    result.depth_reach = std::abs(movement[2]);
     return result;
 }
 
@@ -1946,7 +1949,9 @@ static DeformationSample sample_interactive_ripple(const InteractiveRippleDeform
         return result;
     // Conservative reach stays valid even when pointer mode is currently neutral, so enclosing
     // flattened groups do not resize as the pointer enters or leaves the drawable.
-    if (!y_up)
+    if (y_up)
+        result.depth_reach = ripple.amplitude;
+    else
         result.reach = {ripple.amplitude / size.x, ripple.amplitude / size.y};
     std::optional<Vec2> center;
     if (ripple.center_mode == RippleCenterMode::pointer) {
@@ -2003,10 +2008,10 @@ DeformationSample sample_deformation(const Deformation& deformation, Vec2 size, 
     if (const auto* ripple = std::get_if<InteractiveRippleDeformation>(&deformation.behavior))
         return sample_interactive_ripple(*ripple, size, seconds, y_up, pointer_uv);
     const auto& sway = std::get<SwayDeformation>(deformation.behavior);
-    const double length = std::hypot(double{sway.direction.x}, double{sway.direction.y});
-    if (!(length > 0))
+    const auto direction = tilted_direction(sway.direction, sway.tilt);
+    if (!direction)
         return {};
-    const double dx = sway.direction.x / length, dy = (y_up ? -1 : 1) * sway.direction.y / length;
+    const double dx = direction->x, dy = up * direction->y;
     // Distance from the still line, in local units so the angle survives a non-square artwork.
     const double a = -dy * size.x, b = dx * size.y;
     const double c = -a * sway.anchor.x - b * sway.anchor.y;
@@ -2015,12 +2020,16 @@ DeformationSample sample_deformation(const Deformation& deformation, Vec2 size, 
     const double cycles =
         std::fmod(seconds * sway.frequency, 1.0) + std::fmod(double{sway.phase}, 360.0) / 360.0;
     const double wave = std::sin(cycles * 2 * std::numbers::pi);
-    const Vec2 reach{static_cast<float>(sway.amplitude * dx / size.x),
-                     static_cast<float>(sway.amplitude * dy / size.y)};
+    const Vec2 reach{static_cast<float>(sway.amplitude * direction->tilt_cos * dx / size.x),
+                     static_cast<float>(sway.amplitude * direction->tilt_cos * dy / size.y)};
     return {{static_cast<float>(reach.x * wave), static_cast<float>(reach.y * wave)},
             {std::abs(reach.x), std::abs(reach.y)},
             {static_cast<float>(a / farthest), static_cast<float>(b / farthest),
-             static_cast<float>(c / farthest)}};
+             static_cast<float>(c / farthest)},
+            std::nullopt,
+            std::nullopt,
+            static_cast<float>(sway.amplitude * wave * direction->tilt_sin),
+            static_cast<float>(sway.amplitude * std::abs(direction->tilt_sin))};
 }
 
 static bool accepts_parameter(std::string_view attachment, std::string_view behavior,
@@ -2153,6 +2162,8 @@ bool visit_deformation_parameter(DeformationT& deformation, std::string_view pat
         return visit(sway->amplitude);
     if (path == "deformation.sway.frequency")
         return visit(sway->frequency);
+    if (path == "deformation.sway.tilt")
+        return visit(sway->tilt);
     if (path == "deformation.sway.phase")
         return visit(sway->phase);
     if (path == "deformation.sway.anchor")
@@ -2390,7 +2401,8 @@ static bool valid_deformation(const Deformation& deformation) noexcept
     const auto& sway = std::get<SwayDeformation>(deformation.behavior);
     return accepts("direction", {sway.direction.x, sway.direction.y}) &&
            accepts("amplitude", {sway.amplitude}) && accepts("frequency", {sway.frequency}) &&
-           accepts("phase", {sway.phase}) && accepts("anchor", {sway.anchor.x, sway.anchor.y});
+           accepts("tilt", {sway.tilt}) && accepts("phase", {sway.phase}) &&
+           accepts("anchor", {sway.anchor.x, sway.anchor.y});
 }
 
 Result<void, Diagnostics> validate_stage_node(const StageNode& node,
@@ -5036,7 +5048,7 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                 std::move(resolved).error());
         clips = std::move(resolved).value();
     }
-    std::map<StageOccurrenceId, bool> blurs;
+    std::map<StageOccurrenceId, bool> expands_capture;
     for (const auto& node : stage.nodes) {
         if (!node.flatten)
             continue;
@@ -5050,7 +5062,8 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
             apply_stage_parameters(group.visual_mask.emplace(*mask), parameters);
         if (const auto* deformation = stage_deformation(node.attachments))
             apply_stage_parameters(group.deformation.emplace(*deformation), parameters);
-        blurs.emplace(node.occurrence, group.blur_radius > 0);
+        expands_capture.emplace(node.occurrence,
+                                group.blur_radius > 0 || group.deformation.has_value());
     }
     std::vector<std::vector<CanvasInputTarget>> input_by_node;
     for (const auto index : sorted.value()) {
@@ -5122,11 +5135,11 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                 auto& draw = frame.sprites.back();
                 if (!clips.empty())
                     draw.clip = clips[index];
-                // A blurred ancestor can spread off-screen text into view.
+                // Blur and deformation can bring off-screen text into view after capture.
                 bool spreads = false;
                 for (const auto* ancestor = &node; ancestor && !spreads;) {
-                    const auto blur = blurs.find(ancestor->occurrence);
-                    spreads = blur != blurs.end() && blur->second;
+                    const auto expansion = expands_capture.find(ancestor->occurrence);
+                    spreads = expansion != expands_capture.end() && expansion->second;
                     const auto parent = ancestor->parent
                                             ? std::ranges::find(stage.nodes, *ancestor->parent,
                                                                 &MountedStageNode::occurrence)
@@ -7214,9 +7227,13 @@ resolve_ripple_pointer_uvs(std::span<const RipplePointerOutput> outputs,
                 if (const auto inverse = inverse_affine(sprite.projected)) {
                     const auto local = transform_point(*inverse, {pointer->x, pointer->y, 0});
                     const auto& b = sprite.visual.bounds;
-                    if (b.width > 0 && b.height > 0 && b.contains({local.x, local.y}))
-                        result.emplace(sprite.node,
-                                       Vec2{(local.x - b.x) / b.width, (local.y - b.y) / b.height});
+                    const auto fit = it->content_rect ? it->content_rect(sprite) : Rect{0, 0, 1, 1};
+                    const Rect content{b.x + b.width * fit.x, b.y + b.height * fit.y,
+                                       b.width * fit.width, b.height * fit.height};
+                    if (content.width > 0 && content.height > 0 &&
+                        content.contains({local.x, local.y}))
+                        result.emplace(sprite.node, Vec2{(local.x - content.x) / content.width,
+                                                         (local.y - content.y) / content.height});
                 }
             }
             for (const auto& [node, group] : canvas.groups) {

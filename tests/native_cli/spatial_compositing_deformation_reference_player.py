@@ -16,9 +16,95 @@ from spatial_compositing_deformation_reference import (
     Capture,
     call_cli,
     copy_project,
+    compare,
     distance,
     semantic_checks,
 )
+
+
+def prepare_playback_witness(project, *, replay):
+    # Isolate one durable change from breathing and other time-dependent pixels.
+    stage = project / "records/stages/character-rig.yaml"
+    source = stage.read_text()
+    for motion in ("rig-breath-motion", "rig-face-motion"):
+        line = "          motion: {track: " + motion + "}\n"
+        assert source.count(line) == 1
+        source = source.replace(line, "")
+    assert source.count("frequency: 0.5") == source.count("        - id: hair\n") == 1
+    source = source.replace("frequency: 0.5", "frequency: 0")
+    if replay:
+        stage.write_text(source.replace(
+            "        - id: hair\n", "        - id: hair\n          controller: {script: swing}\n"
+        ))
+        (project / "records/scripts/swing.yaml").write_text("""id: swing
+label: Commit a hair pose
+data:
+  source: {kind: project-file, path: scripts/swing.lua}
+""")
+        (project / "scripts/swing.lua").write_text("""return {
+    on_key_down = function(ctx, key)
+        if key ~= "c" then return false end
+        assert(ctx:root():commit_parameters({["deformation.sway.phase"] = 90}))
+        return true
+    end,
+}
+""")
+        return
+    stage.write_text(source)
+    (project / "records/motion-tracks/swing.yaml").write_text("""id: swing
+label: Swing to the opposite pose
+data:
+  durationMs: 1000
+  loop: once
+  root:
+    type: keyframes
+    durationMs: 1000
+    target: self
+    property: stageParameter
+    parameter: deformation.sway.phase
+    frames:
+      - {timeMs: 0, value: 0}
+      - {timeMs: 1000, value: -90}
+""")
+    scenes = project / "records/scenes"
+    scenes.mkdir(exist_ok=True)
+    (scenes / "swing.yaml").write_text("""id: swing
+label: Skippable swing
+data:
+  displayName: Skippable swing
+  stage: {kind: staged-room, room: character-rig}
+  events:
+    - id: begin
+      label: Before swing
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      type: wait
+      waitKind: input
+      skippable: true
+    - id: move
+      label: Swing
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      completionDependencies: [begin]
+      type: stage-motion
+      owner: invocation
+      target:
+        slotId: witness
+        address: {compositionInstances: [], terminal: [rig-root, hair]}
+      mode: once
+      track: {kind: record, track: swing}
+      persistence: commit
+      await: true
+      skippable: true
+      clock: gameplay
+      playbackRate: 1
+    - id: end
+      label: After swing
+      timeline: {trackId: main, startMs: 0, durationMs: 0}
+      completionDependencies: [move]
+      type: wait
+      waitKind: input
+      skippable: false
+  terminal: {kind: complete-game}
+""")
 
 
 def export_fixture(cli, output, entry_room="character-rig"):
@@ -26,12 +112,18 @@ def export_fixture(cli, output, entry_room="character-rig"):
     directory.mkdir()
     project = directory / "project"
     copy_project(project)
-    if entry_room != "character-rig":
+    if entry_room == "replay":
+        prepare_playback_witness(project, replay=True)
+    elif entry_room != "character-rig":
         manifest = project / "project.yaml"
         source = manifest.read_text()
         original = "entrypoint: {kind: room, id: character-rig}"
         assert source.count(original) == 1
-        manifest.write_text(source.replace(original, f"entrypoint: {{kind: room, id: {entry_room}}}"))
+        kind = "room"
+        if entry_room == "swing":
+            prepare_playback_witness(project, replay=False)
+            kind = "scene"
+        manifest.write_text(source.replace(original, f"entrypoint: {{kind: {kind}, id: {entry_room}}}"))
     call_cli(cli, project, "validate")
     package = directory / "fixture.ntpkg"
     call_cli(cli, project, "package", "export", "--output", package, "--allow-localization-warnings")
@@ -141,6 +233,36 @@ def live_window_checks(cap, *, is_room_b=False, room_a=None):
                 distance(cap.mean(mon2_upper), room_a.mean(mon2_upper)) > 20
             )
     return {"passed": all(checks.values()), "checks": checks}
+
+
+def verify_playback(player, config, replay):
+    def capture(name, actions, end):
+        return run_player(player, config, config.parent, name, [(1, "rate-60"), *actions], end)
+
+    region = (380, 100, 900, 620)
+    if not replay:
+        rest, _ = capture("rest", [], 24)
+        enter = [(12, "continue")]
+        live, _ = capture("completed", enter, 85)
+        # A primary press invokes the host's fast_forward_one for an active presentation.
+        skipped, log = capture("skipped", enter + [(24, "press-world"), (29, "observe")], 30)
+        assert "frame=29 room=- scene=swing next=end" in log, log[-2000:]
+        assert live.mad(rest, region) > 0.1
+        return compare(live, skipped, region)
+
+    rest, _ = capture("rest", [(6, "continue")], 30)
+    record = [(6, "continue"), (10, "record-begin"), (12, "save"), (20, "key:c"), (24, "record-capture")]
+    committed, _ = capture("committed", record, 30)
+    assert committed.mad(rest, region) > 0.1
+    # Dismiss the Room description again so it cannot cover the lower half of the rig.
+    restore = record + [(32, "load"), (32, "rate-30"), (36, "continue")]
+    loaded, _ = capture("before-replay", restore, 44)
+    assert compare(rest, loaded, region)["passed"]
+    replayed, log = capture("semantic-replay", restore + [
+        (38, "replay-begin"), (39, "replay-batches"),
+    ], 44)
+    assert "NOVELTEA_SMOKE_RECORDING batches=1 " in log
+    return compare(committed, replayed, region)
 
 
 def run(cli, player, output):
@@ -253,7 +375,7 @@ def run(cli, player, output):
     assert win_b_sem["passed"], win_b_sem
     mark("window-environment-room-a-and-b-no-stale-feed", roomA=win_a_sem, roomB=win_b_sem)
 
-    # 3. Semantic Skip / continue, Passive Save, Load, Rollback, and Semantic Replay across Room navigation.
+    # 3. Passive Save, Load and Rollback across Room navigation.
     # One `continue` settles the Room description reveal barrier so each Room records a checkpoint (`ready=1`).
     save_rb_cap, save_rb_log = run_player(
         player,
@@ -291,38 +413,16 @@ def run(cli, player, output):
     assert loaded_sem["passed"], loaded_sem
     mark("passive-save-load-and-rollback", observedRooms=rooms, loadedSemantics=loaded_sem)
 
-    # Deterministic replay across altered frame rate (60Hz -> Save -> Load -> 30Hz same input sequence).
-    replay_cap, replay_log = run_player(
-        player,
-        rig_cfg,
-        rig_cfg.parent,
-        "semantic-replay",
-        [
-            (1, "rate-60"),
-            (6, "continue"),
-            (10, "save"),
-            (14, "navigate:next"),
-            (20, "continue"),
-            (24, "navigate:source-b"),
-            (30, "continue"),
-            (32, "observe"),
-            (34, "load"),
-            (34, "rate-30"),
-            (38, "continue"),
-            (40, "navigate:next"),
-            (44, "continue"),
-            (48, "navigate:source-b"),
-            (52, "continue"),
-            (56, "observe"),
-        ],
-        60,
-    )
-    replay_obs = observe_rooms(replay_log)
-    replay_rooms = [replay_obs.get(f) for f in (32, 56)]
-    assert replay_rooms == ["window-environment-b", "window-environment-b"], (replay_rooms, replay_obs)
-    replay_sem = live_window_checks(replay_cap, is_room_b=True, room_a=win_a)
-    assert replay_sem["passed"], replay_sem
-    mark("deterministic-replay-rate-change", observedRooms=replay_rooms, replaySemantics=replay_sem)
+    for variant, name in (("swing", "semantic-skip"), ("replay", "controller-semantic-replay-rate-change")):
+        playback_cfg, playback_ev = prepare_package(
+            player, export_fixture(cli, output, variant), output / f"{variant}-player",
+            project_name="Compositing and Deformation Reference",
+            application_id="org.noveltea.compositing-deformation-reference",
+        )
+        report["artifacts"][variant] = playback_ev
+        result = verify_playback(player, playback_cfg, variant == "replay")
+        assert result["passed"], result
+        mark(name, comparison=result)
 
     # 4. World Fabric & Foliage: live playback, motion, and multi-camera pointer ripple authority.
     world_neutral, _ = run_player(

@@ -142,7 +142,12 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
     if (!bgfx::isValid(texture) || !bgfx::isValid(program))
         return false;
 
-    const auto demand = world_mesh_demand(command);
+    auto demand = world_mesh_demand(command);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    const bool wireframe = (pipeline_state.value_or(0) & BGFX_STATE_PT_MASK) == BGFX_STATE_PT_LINES;
+    if (wireframe && demand && planar_grid(command))
+        demand->indices = grid_line_index_count(*command.grid);
+#endif
     bgfx::TransientVertexBuffer tvb;
     bgfx::TransientIndexBuffer tib;
     if (!demand || !RenderPassContext::allocate_transient(
@@ -196,7 +201,12 @@ bool submit_indexed_world_mesh(RenderHost& host, bgfx::ViewId view, const WorldM
                     std::lerp(x, r, u),  std::lerp(t, y, v),   0,   0,   0,   1,  1, 0, 0, -1,
                     uv.x + uv.width * u, uv.y + uv.height * v, c.r, c.g, c.b, c.a};
             });
-            write_grid_indices(*grid, {0, 2, 1, 0, 3, 2}, indices);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+            if (wireframe)
+                write_grid_lines(*grid, indices);
+            else
+#endif
+                write_grid_indices(*grid, {0, 2, 1, 0, 3, 2}, indices);
         } else {
             write_face({{{x, t, 0}, {r, t, 0}, {r, y, 0}, {x, y, 0}}}, {0, 0, 1}, {1, 0, 0});
         }
