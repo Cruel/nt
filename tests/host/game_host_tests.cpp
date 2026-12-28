@@ -6109,6 +6109,127 @@ TEST_CASE("Stage Controller rollback discards disposable state while preserving 
     gate.clear_package_on_owner();
 }
 
+TEST_CASE("GameHost accepts Start when Flow prediction stops at its structural ceiling")
+{
+    jobs::InlineJobExecutor executor;
+    ExecutorShutdown shutdown_guard{executor};
+    assets::AssetManager assets;
+    auto residency = std::make_shared<assets::AssetResidencyManager>(assets::ResidencyBudget{
+        .source_bytes = 64 * 1024 * 1024,
+        .prepared_cpu_bytes = 64 * 1024 * 1024,
+        .gpu_bytes = 64 * 1024 * 1024,
+        .audio_bytes = 64 * 1024 * 1024,
+        .temporary_bytes = 64 * 1024 * 1024,
+    });
+    REQUIRE(assets.configure_async_requests(executor, residency));
+    assets.mount_directory("system", std::string(NOVELTEA_SOURCE_DIR) + "/engine/assets/system");
+    text::TextEngine text_engine(assets);
+    text::TextFontAssetLoader fonts(assets, text_engine);
+    assets.bind_font_loader(&fonts);
+    auto project_assets = std::make_shared<assets::MemoryAssetSource>();
+    auto document = noveltea::core::json_access::parse(minimal_compiled_project_fixture()).value();
+    // Every Room leads to every other one, so the loop-free paths outnumber the ceiling.
+    constexpr std::array directions{"north", "northeast", "east", "southeast",
+                                    "south", "southwest", "west", "northwest"};
+    constexpr std::size_t room_count = directions.size() + 1;
+    const auto room_id = [](std::size_t index) {
+        return index == 0 ? std::string("start") : "hub-" + std::to_string(index);
+    };
+    const jsoncons::json room_template = document["definitions"]["rooms"][0];
+    auto rooms = jsoncons::json::array();
+    for (std::size_t index = 0; index < room_count; ++index) {
+        auto room = room_template;
+        room["id"] = room_id(index);
+        for (std::size_t target = 0; target < room_count; ++target) {
+            if (target == index)
+                continue;
+            room["exits"].push_back(jsoncons::json::object(
+                {{"condition", jsoncons::json::object({{"kind", "always"}})},
+                 {"direction", directions[room["exits"].size()]},
+                 {"id", "to-" + room_id(target)},
+                 {"label", room_template["displayName"]},
+                 {"onRejected", jsoncons::json::array()},
+                 {"target", jsoncons::json::object({{"kind", "room"}, {"id", room_id(target)}})},
+                 {"transition", nullptr}}));
+        }
+        rooms.push_back(std::move(room));
+        if (index != 0)
+            document["roomStageMounts"][room_id(index)] = jsoncons::json::array();
+    }
+    document["definitions"]["rooms"] = std::move(rooms);
+    const auto fixture = noveltea::core::json_access::dump(document);
+    project_assets->add("hubs.json", assets::AssetBytes(fixture.begin(), fixture.end()),
+                        "game-host-prediction-test");
+    assets.mount("project", project_assets);
+
+    FakeScriptInvocationPort scripts;
+    script::ScriptRuntime script_certifier;
+    REQUIRE(script_certifier.initialize({&assets}));
+    core::TypedMemorySaveSlotStore saves;
+    FakeRuntimeUiHost runtime_ui;
+    FakeLayoutRealizer layout_realizer;
+    AudioSystem audio;
+    core::RuntimeClock runtime_clock;
+    GameHostHostValues host_values;
+    FakeSystemLayoutHost system_layout_host;
+
+    GameHost host({.content_assets = assets,
+                   .script_invocations = scripts,
+                   .save_slots = saves,
+                   .runtime_ui = runtime_ui,
+                   .layout_realizer = &layout_realizer,
+                   .audio = audio,
+                   .runtime_clock = runtime_clock,
+                   .host_values = host_values,
+                   .system_layout_host = system_layout_host,
+                   .world_transitions = nullptr,
+                   .script_certifier = script_certifier,
+                   .diagnostic_sink = {}});
+    assets::MandatoryAssetGate gate(assets);
+    GameHostLoadHooks hooks;
+    hooks.commit_candidate_resources = [&](const runtime::RunningGame& candidate,
+                                           const runtime::RuntimePublication&) {
+        auto bound = gate.bind_package_on_owner(candidate.package(), "glsl-330",
+                                                assets.source_generation_on_owner(), "en");
+        if (!bound)
+            return core::Result<void, core::Diagnostics>::failure({std::move(bound).error()});
+        host.runtime_presentation().bind_mandatory_asset_gate(&gate);
+        return host.runtime_presentation().bind_snapshot_backend(
+            [](const core::RuntimePresentationSnapshot&,
+               const RuntimePresentationBridge::SnapshotAdmission& admit,
+               const core::CoordinatedOperationDelivery*) {
+                return admit ? admit() : core::Result<void, core::Diagnostics>::success();
+            });
+    };
+    const auto loaded = host.load_compiled_project({.logical_path = "project:/hubs.json",
+                                                    .runtime_locale = "en",
+                                                    .load_title_screen = false,
+                                                    .stop_runtime_after_load = true},
+                                                   hooks);
+    if (!loaded)
+        for (const auto& diagnostic : loaded.error())
+            UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    REQUIRE(loaded);
+    for (int turn = 0; turn < 64 && host.mandatory_assets_pending(); ++turn) {
+        (void)executor.run_until_idle(32);
+        REQUIRE(host.flush_runtime_presentation());
+    }
+    REQUIRE_FALSE(host.mandatory_assets_pending());
+
+    const auto started =
+        host.submit_runtime_input(core::RuntimeInputMessage{core::StartRuntimeInput{}});
+    for (const auto& diagnostic : started.diagnostics)
+        UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+    CHECK(started.accepted());
+    CHECK(started.diagnostics.empty());
+    CHECK(host.lifecycle_state() == LoadedGameLifecycleState::Running);
+    CHECK(std::ranges::any_of(host.runtime_diagnostic_records(), [](const auto& record) {
+        return record.diagnostic.code == "assets.flow_prediction_structural_limit";
+    }));
+    host.runtime_presentation().bind_mandatory_asset_gate(nullptr);
+    gate.clear_package_on_owner();
+}
+
 TEST_CASE("GameHost rejected startup finite operation rolls back without deadlocking Flow")
 {
     jobs::InlineJobExecutor executor;

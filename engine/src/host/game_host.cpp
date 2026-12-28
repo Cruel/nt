@@ -2984,6 +2984,11 @@ bool GameHost::publish_runtime_publication(const runtime::RuntimePublication& pu
                                                                     publication.prediction_context);
     if (!prediction_diagnostics.empty()) {
         retain_runtime_diagnostics(HostFrameStage::UpdatePresentation, prediction_diagnostics);
+        // Prediction is speculative: its warnings must not fail the input that published them.
+        std::erase_if(prediction_diagnostics, [](const core::Diagnostic& diagnostic) {
+            return diagnostic.severity != core::ErrorSeverity::Error &&
+                   diagnostic.severity != core::ErrorSeverity::Fatal;
+        });
         core::append_diagnostics(application_diagnostics, std::move(prediction_diagnostics));
     }
     if (replace_ui && !application_diagnostics.empty())

@@ -2,7 +2,8 @@
 
 Prediction guesses which assets the game will need next, so they can be prefetched. It never changes
 gameplay: required assets are still loaded by the mandatory publication path, so a missing or wrong
-prediction only costs loading time.
+prediction only costs loading time. A prediction warning, such as reaching the structural ceiling, is
+logged and never rejects the publication or the input behind it.
 
 ## Where it lives
 
