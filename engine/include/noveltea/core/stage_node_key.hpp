@@ -63,6 +63,8 @@ using StageDesiredState = std::map<StageNodeKey, TransformOverride>;
 using StageLightState = std::map<StageNodeKey, LightOverride>;
 using StageParameterState = std::map<StageNodeKey, StageParameterOverride>;
 using StageAudioState = std::map<StageNodeKey, StageAudioOverride>;
+// Sparse durable emitting overrides for Particle Emitters.
+using StageParticleEmittingState = std::map<StageNodeKey, bool>;
 // Serial of the latest trigger per one-shot. Disposable, so a Save File has none.
 using StageAudioTriggers = std::map<StageNodeKey, std::uint64_t>;
 using ControlledStagePlaybackState = std::map<StageNodeKey, ControlledStagePlayback>;

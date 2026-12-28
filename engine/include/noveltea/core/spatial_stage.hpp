@@ -9,6 +9,7 @@
 #include "noveltea/core/model_ik.hpp"
 #include "noveltea/core/model_binding.hpp"
 #include "noveltea/core/motion_track.hpp"
+#include "noveltea/core/particle_spawner.hpp"
 #include "noveltea/core/prepared_model.hpp"
 #include "noveltea/core/reactive_driver.hpp"
 #include "noveltea/core/spatial_math.hpp"
@@ -826,11 +827,14 @@ struct ParticleEmitter {
     LayoutClockDomain pause_policy = LayoutClockDomain::Gameplay;
     // Always has explicit bounds: a pool has no artwork rectangle to derive them from.
     std::optional<PointerBrush> pointer_brush = std::nullopt;
+    float rate_scale = 1;
+    float speed_scale = 1;
     bool operator==(const ParticleEmitter&) const = default;
 };
+inline constexpr std::string_view particle_rate_scale_parameter = "particleEmitter.rateScale";
+inline constexpr std::string_view particle_speed_scale_parameter = "particleEmitter.speedScale";
 // Stands in for artwork where a mask needs a size: one unit around the Node origin.
 inline constexpr Rect particle_artwork_bounds{-.5f, -.5f, 1, 1};
-inline constexpr std::uint32_t max_particle_count = 65'536;
 inline constexpr float max_particle_rate = 1'000'000;
 [[nodiscard]] bool valid_particle_emitter(const ParticleEmitter& emitter);
 
@@ -1306,6 +1310,13 @@ struct StageAudioLevels {
     bool operator==(const StageAudioLevels&) const = default;
 };
 
+// Scale multipliers of one Particle Emitter after its Stage Parameter writers.
+struct EvaluatedParticleEmitter {
+    float rate_scale = 1;
+    float speed_scale = 1;
+    bool operator==(const EvaluatedParticleEmitter&) const = default;
+};
+
 struct EvaluatedStageNode {
     StageOccurrenceId occurrence;
     EvaluatedTransform transform;
@@ -1313,6 +1324,8 @@ struct EvaluatedStageNode {
     std::optional<StageAudioLevels> audio = std::nullopt;
     // Likewise for Simulation Surfaces.
     std::optional<float> simulation_time_scale = std::nullopt;
+    // Likewise for Particle Emitters.
+    std::optional<EvaluatedParticleEmitter> particle_emitter = std::nullopt;
 };
 
 struct EvaluatedDirectLight {
@@ -2201,6 +2214,9 @@ public:
     bind_desired_parameters(const StageParameterState& desired);
     // Writes the overrides into the Audio Sources, so readers see one effective value.
     [[nodiscard]] Result<void, Diagnostics> bind_desired_audio(const StageAudioState& desired);
+    // Writes durable emitting overrides into the Particle Emitters.
+    [[nodiscard]] Result<void, Diagnostics>
+    bind_desired_particle_emitting(const StageParticleEmittingState& desired);
     void bind_audio_triggers(const StageAudioTriggers& triggers);
     // Groups that a running finite operation may blur.
     void bind_blur_reservations(const std::set<StageNodeKey>& nodes);

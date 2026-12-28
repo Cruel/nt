@@ -672,9 +672,20 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
                 return reject(
                     "Clip binding requires an audio Asset input and a local Audio Source");
             std::get<AudioSource>(*it).asset = std::get<AssetId>(value);
+        } else if (target == "particleEmitter.emitting") {
+            const auto it = std::ranges::find_if(node.attachments, [](const auto& attachment) {
+                return std::holds_alternative<ParticleEmitter>(attachment);
+            });
+            const auto* emitting = std::get_if<bool>(&value);
+            if (type.kind != K::Boolean || !emitting || it == node.attachments.end())
+                return reject(
+                    "Emitting binding requires a Boolean input and a local Particle Emitter");
+            std::get<ParticleEmitter>(*it).emitting = *emitting;
         } else if (target.starts_with("compositing.") || target.starts_with("deformation.") ||
                    target.starts_with("audioSource.") ||
-                   target == simulation_time_scale_parameter) {
+                   target == simulation_time_scale_parameter ||
+                   target == particle_rate_scale_parameter ||
+                   target == particle_speed_scale_parameter) {
             std::optional<StageParameterValue> parameter;
             if (type.kind == K::Vec2) {
                 const auto v = std::get<Vec2>(value);
@@ -692,8 +703,8 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
                 !stage_parameter_descriptor(
                     target, stage_node_registry::ParameterWriter::compositionInput) ||
                 !set_stage_parameter(node.attachments, node.flatten, target, *parameter))
-                return reject("Invalid Compositing, Deformation, Audio Source or "
-                              "Simulation Surface input binding");
+                return reject("Invalid Compositing, Deformation, Audio Source, "
+                              "Simulation Surface or Particle Emitter input binding");
         } else if (target.starts_with("transform.") &&
                    (type.kind == K::Vec2 || type.kind == K::Vec3)) {
             const auto update = [&](Vec3& field) {
@@ -2181,6 +2192,10 @@ bool valid_particle_emitter(const ParticleEmitter& value)
            within(value.rate, 0.f, max_particle_rate) && within(value.fixed_fps, 15, 120) &&
            within(value.max_substeps, 1, 8) && value.prewarm_steps <= 240 &&
            (!value.pointer_brush || valid_pointer_brush(*value.pointer_brush)) &&
+           valid_stage_parameter(particle_rate_scale_parameter, double{value.rate_scale},
+                                 stage_node_registry::ParameterWriter::authored) &&
+           valid_stage_parameter(particle_speed_scale_parameter, double{value.speed_scale},
+                                 stage_node_registry::ParameterWriter::authored) &&
            (value.pause_policy == LayoutClockDomain::Gameplay ||
             value.pause_policy == LayoutClockDomain::UnscaledPresentation);
 }
@@ -2718,6 +2733,13 @@ std::optional<StageParameterValue> stage_parameter(std::span<const StageAttachme
         return simulation ? std::optional<StageParameterValue>{double{simulation->time_scale}}
                           : std::nullopt;
     }
+    if (path == particle_rate_scale_parameter || path == particle_speed_scale_parameter) {
+        const auto* emitter = stage_particle_emitter(attachments);
+        if (!emitter)
+            return std::nullopt;
+        return StageParameterValue{double{
+            path == particle_rate_scale_parameter ? emitter->rate_scale : emitter->speed_scale}};
+    }
     const auto* compositing = stage_compositing(attachments);
     return stage_parameter(compositing && compositing->emission ? &*compositing->emission : nullptr,
                            stage_visual_mask(attachments), stage_deformation(attachments),
@@ -2749,6 +2771,11 @@ bool set_stage_parameter(std::vector<StageAttachment>& attachments, bool flatten
         else if (auto* simulation = std::get_if<SimulationAttachment>(&attachment);
                  simulation && path == simulation_time_scale_parameter)
             return write(simulation->time_scale);
+        else if (auto* emitter = std::get_if<ParticleEmitter>(&attachment);
+                 emitter &&
+                 (path == particle_rate_scale_parameter || path == particle_speed_scale_parameter))
+            return write(path == particle_rate_scale_parameter ? emitter->rate_scale
+                                                               : emitter->speed_scale);
     }
     if (path != stage_blur_parameter || !flatten)
         return false;
@@ -4744,6 +4771,35 @@ Result<void, Diagnostics> StageOccurrences::bind_desired_audio(const StageAudioS
     return Result<void, Diagnostics>::success();
 }
 
+Result<void, Diagnostics>
+StageOccurrences::bind_desired_particle_emitting(const StageParticleEmittingState& desired)
+{
+    StageParticleEmittingState effective;
+    for (const auto& [key, value] : desired)
+        if (resolve(key))
+            effective.emplace(key, value);
+    for (const auto& [key, value] : desired) {
+        const auto alias = m_snapshot.operation_aliases.find(key);
+        if (std::holds_alternative<ScenePresentationOwner>(key.mount.owner) &&
+            alias != m_snapshot.operation_aliases.end() && alias->second != key &&
+            resolve(alias->second))
+            effective.insert_or_assign(alias->second, value);
+    }
+    for (const auto& [key, _] : effective) {
+        const auto* node = resolve(key);
+        if (node->transient || !stage_particle_emitter(node->attachments))
+            return fail<void>("spatial.invalid_particle_emitting",
+                              "Invalid Particle Emitter emitting override target");
+    }
+    for (auto& stage : m_snapshot.stages)
+        for (auto& node : stage.nodes)
+            if (const auto found = effective.find(node.key); found != effective.end())
+                for (auto& attachment : node.attachments)
+                    if (auto* emitter = std::get_if<ParticleEmitter>(&attachment))
+                        emitter->emitting = found->second;
+    return Result<void, Diagnostics>::success();
+}
+
 void StageOccurrences::bind_audio_triggers(const StageAudioTriggers& triggers)
 {
     std::map<StageOccurrenceId, std::uint64_t> latest;
@@ -5635,6 +5691,17 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
                 found != parameters.end())
                 WriteStageParameter{found->second}(scale);
             result.value()[i].simulation_time_scale = scale;
+        }
+        if (const auto* emitter = stage_particle_emitter(stage.nodes[i].attachments)) {
+            EvaluatedParticleEmitter scales{emitter->rate_scale, emitter->speed_scale};
+            const auto parameters = evaluate_stage_parameters(stage.nodes[i], samples);
+            if (const auto found = parameters.find(particle_rate_scale_parameter);
+                found != parameters.end())
+                WriteStageParameter{found->second}(scales.rate_scale);
+            if (const auto found = parameters.find(particle_speed_scale_parameter);
+                found != parameters.end())
+                WriteStageParameter{found->second}(scales.speed_scale);
+            result.value()[i].particle_emitter = scales;
         }
     }
     return result;

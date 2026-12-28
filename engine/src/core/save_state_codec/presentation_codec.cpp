@@ -3135,8 +3135,8 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const jsonco
 
 // Members of a Stage Node record that hold parameter overrides, keyed by the path inside the
 // attachment.
-constexpr std::array<std::string_view, 4> k_parameter_attachments{
-    "audioSource", "compositing", "deformation", "simulationSurface"};
+constexpr std::array<std::string_view, 5> k_parameter_attachments{
+    "audioSource", "compositing", "deformation", "particleEmitter", "simulationSurface"};
 
 void encode_stage_parameters(jsoncons::json& record, const StageParameterOverride& parameters)
 {
@@ -3563,6 +3563,8 @@ jsoncons::json encode_stage_nodes(const SaveState& save)
         keys.insert(key);
     for (const auto& [key, value] : save.stage_audio)
         keys.insert(key);
+    for (const auto& [key, value] : save.stage_particle_emitting)
+        keys.insert(key);
     for (const auto& [key, value] : save.stage_features)
         keys.insert(key);
     for (const auto& [key, value] : save.stage_motion)
@@ -3609,6 +3611,9 @@ jsoncons::json encode_stage_nodes(const SaveState& save)
             encode_stage_parameters(record, parameters->second);
         if (const auto audio = save.stage_audio.find(key); audio != save.stage_audio.end())
             record.insert_or_assign("audioPlayback", encode_stage_audio(audio->second));
+        if (const auto emitting = save.stage_particle_emitting.find(key);
+            emitting != save.stage_particle_emitting.end())
+            record.insert_or_assign("particleEmitting", emitting->second);
         if (phase != save.model_motion_phases.end()) {
             jsoncons::json encoded = encode_stage_motion(
                 BoundStageNodeMotion{phase->second.track, true, phase->second.playback_rate});
@@ -3631,6 +3636,7 @@ struct SavedStageRecords {
     SavedStageLightState lights;
     SavedStageParameterState parameters;
     SavedStageAudioState audio;
+    SavedStageParticleEmittingState particle_emitting;
     SavedControlledStagePlayback controlled;
 };
 
@@ -3653,7 +3659,8 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
                       {"owner", "slot", "address", "transform", "feature", "motion",
                        "modelPlayback", "modelMotionPhase", "compositionInputs", "light",
                        "audioSource", "audioPlayback", "compositing", "deformation",
-                       "simulationSurface", "controlledPlayback"}))
+                       "particleEmitter", "particleEmitting", "simulationSurface",
+                       "controlledPlayback"}))
             return std::nullopt;
         const auto* owner_value = d.member(entry, "owner", path);
         const auto* slot_value = d.member(entry, "slot", path);
@@ -3666,6 +3673,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         const auto* phase_value = json_access::member(entry, "modelMotionPhase");
         const auto* light_value = json_access::member(entry, "light");
         const auto* audio_value = json_access::member(entry, "audioPlayback");
+        const auto* particle_emitting_value = json_access::member(entry, "particleEmitting");
         const bool has_parameters =
             std::ranges::any_of(k_parameter_attachments, [&](std::string_view attachment) {
                 return entry.is_object() && entry.contains(attachment);
@@ -3683,7 +3691,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
         if (!keys.insert(key).second ||
             (transform_value->is_null() && feature_value->is_null() && motion_value->is_null() &&
              !controlled && !playback_value && !phase_value && !light_value && !audio_value &&
-             !has_parameters && composition_inputs_value->is_null())) {
+             !particle_emitting_value && !has_parameters && composition_inputs_value->is_null())) {
             d.error(k_value, "Duplicate or empty saved Stage Node record.", path);
             return std::nullopt;
         }
@@ -3734,6 +3742,12 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
             if (!audio)
                 return std::nullopt;
             result.audio.emplace(key, *audio);
+        }
+        if (particle_emitting_value) {
+            auto emitting = d.boolean(*particle_emitting_value, child(path, "particleEmitting"));
+            if (!emitting)
+                return std::nullopt;
+            result.particle_emitting.emplace(key, *emitting);
         }
         if (playback_value) {
             auto playback = decode_model_playback(d, *playback_value, child(path, "modelPlayback"));
@@ -4627,6 +4641,7 @@ decode_presentation_records(Decoder& d, const jsoncons::json& value, std::string
                                     std::move(stage_records->lights),
                                     std::move(stage_records->parameters),
                                     std::move(stage_records->audio),
+                                    std::move(stage_records->particle_emitting),
                                     std::move(stage_records->controlled),
                                     std::move(*cinematics)};
 }

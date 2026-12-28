@@ -556,6 +556,12 @@ Json scene_step(const Json& project, const NativeMessageProjection& messages,
     } else if (type == "set-stage-audio-playing") {
         result.merge_or_update(
             static_cast<const Json&>(fields(step, {"owner", "target", "playing"})));
+    } else if (type == "set-particle-emitting") {
+        result.merge_or_update(
+            static_cast<const Json&>(fields(step, {"owner", "target", "emitting"})));
+    } else if (type == "trigger-particle-burst") {
+        result.merge_or_update(
+            static_cast<const Json&>(fields(step, {"owner", "target", "count"})));
     } else if (type == "set-stage-audio-loop-range") {
         result.merge_or_update(
             static_cast<const Json&>(fields(step, {"owner", "target", "loopRange"})));

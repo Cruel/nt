@@ -1009,6 +1009,46 @@ export const stageNodeParameterContract = {
         'stage-controller',
       ],
     },
+    {
+      attachment: 'particleEmitter',
+      parameter: 'rateScale',
+      type: 'number',
+      unit: 'ratio',
+      domain: {
+        minimum: 0,
+        maximum: 16,
+      },
+      default: 1,
+      writers: [
+        'authored',
+        'composition-input',
+        'motion-track',
+        'scene',
+        'lua',
+        'reactive-driver',
+        'stage-controller',
+      ],
+    },
+    {
+      attachment: 'particleEmitter',
+      parameter: 'speedScale',
+      type: 'number',
+      unit: 'ratio',
+      domain: {
+        minimum: 0,
+        maximum: 16,
+      },
+      default: 1,
+      writers: [
+        'authored',
+        'composition-input',
+        'motion-track',
+        'scene',
+        'lua',
+        'reactive-driver',
+        'stage-controller',
+      ],
+    },
   ],
 } as const;
 

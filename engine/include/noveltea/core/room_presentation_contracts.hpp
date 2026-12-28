@@ -40,6 +40,10 @@ struct StageNodeResolveFields {
     std::shared_ptr<const AudioSource> audio_source = {};
     StageAudioOverride stage_audio = {};
     StageAudioOverride room_audio = {};
+    // True when the public node carries a Particle Emitter; one override layer per hook.
+    bool particle_emitter = false;
+    std::optional<bool> stage_particle_emitting = std::nullopt;
+    std::optional<bool> room_particle_emitting = std::nullopt;
     // Immutable copy-on-write standalone Model draft; never saved.
     std::shared_ptr<const Model> model = {};
 };

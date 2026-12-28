@@ -118,6 +118,12 @@ Settings belong to the player profile, never to a save. Follow
 ## Rules
 
 - `SessionState` is the only gameplay truth. Never save backend, Lua VM or RmlUi state.
+- Durable Particle Emitter `emitting` overrides save sparsely in `stageNodes.particleEmitting`
+  (omitted when absent or cleared). `oneShot` rearms strictly on resolved `emitting: false -> true`
+  transitions (plus mount/restore). Passive Save keeps live pools untouched; Load, Rollback,
+  Semantic Skip and remount reconstruct durable state and reset buffers, running `prewarmSteps`
+  only when `emitting` is `true`. Disposable `trigger-particle-burst` and `node:emit_burst(count)`
+  cues are never saved and are suppressed during Semantic Skip.
 - Never call `dispatch()` from inside a dispatch. Queue an input or command.
 - Change Rooms, Characters and Interactables through `RuntimeWorld`.
 - Completions must match the exact operation, owner and handle.

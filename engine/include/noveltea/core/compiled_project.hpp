@@ -2087,6 +2087,22 @@ struct SetStageAudioInstruction {
     StageMotionInstructionTarget target;
     StageAudioWrite write;
 };
+// Writes or clears the durable emitting override of a Particle Emitter.
+struct SetParticleEmittingInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::ActiveRoom;
+    StageMotionInstructionTarget target;
+    std::optional<bool> emitting;
+};
+// Queues a disposable burst of the exact requested particle count without rearming oneShot.
+struct TriggerParticleBurstInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner = ScenePresentationOwner::ActiveRoom;
+    StageMotionInstructionTarget target;
+    std::uint32_t count = 1;
+};
 struct InjectStageImpulseInstruction {
     SceneStepId id;
     std::optional<Condition> condition;
@@ -2275,23 +2291,22 @@ struct RunStageActivityInstruction {
     std::optional<SceneStepId> on_cancel;
     std::optional<SceneStepId> on_fault;
 };
-using SceneInstruction =
-    std::variant<SetBackgroundInstruction, ActorCueInstruction, CallSceneSceneInstruction,
-                 StartDetachedSceneInstruction, CallDialogueSceneInstruction,
-                 ResumeDialogueSceneInstruction, ShowTextInstruction, AudioCueInstruction,
-                 GameplayEffectBatchSceneInstruction, RuntimeWorldTransactionSceneInstruction,
-                 DirectedRoomChangeSceneInstruction, NavigationAttemptSceneInstruction,
-                 CallInteractionSceneInstruction, RunLuaSceneInstruction, WaitDurationInstruction,
-                 WaitInputInstruction, WaitConditionInstruction, WaitOperationInstruction,
-                 WaitAudioInstruction, WaitLayoutSignalInstruction, ConditionalBranchInstruction,
-                 ChoiceSceneInstruction, SetLayoutInstruction, MaterialParameterInstruction,
-                 PostprocessEffectInstruction, StageMotionInstruction, TransitionGroupInstruction,
-                 SetCompositionInputsInstruction, WaitCompositionSignalInstruction,
-                 MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
-                 AudioFilterInstruction, StagePlaybackInstruction, VideoPlaybackInstruction,
-                 WaitPlaybackInstruction, ModelPlaybackInstruction, SetStageLightInstruction,
-                 SetStageParametersInstruction, SetStageAudioInstruction,
-                 InjectStageImpulseInstruction, PlayVideoInstruction>;
+using SceneInstruction = std::variant<
+    SetBackgroundInstruction, ActorCueInstruction, CallSceneSceneInstruction,
+    StartDetachedSceneInstruction, CallDialogueSceneInstruction, ResumeDialogueSceneInstruction,
+    ShowTextInstruction, AudioCueInstruction, GameplayEffectBatchSceneInstruction,
+    RuntimeWorldTransactionSceneInstruction, DirectedRoomChangeSceneInstruction,
+    NavigationAttemptSceneInstruction, CallInteractionSceneInstruction, RunLuaSceneInstruction,
+    WaitDurationInstruction, WaitInputInstruction, WaitConditionInstruction,
+    WaitOperationInstruction, WaitAudioInstruction, WaitLayoutSignalInstruction,
+    ConditionalBranchInstruction, ChoiceSceneInstruction, SetLayoutInstruction,
+    MaterialParameterInstruction, PostprocessEffectInstruction, StageMotionInstruction,
+    TransitionGroupInstruction, SetCompositionInputsInstruction, WaitCompositionSignalInstruction,
+    MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
+    AudioFilterInstruction, StagePlaybackInstruction, VideoPlaybackInstruction,
+    WaitPlaybackInstruction, ModelPlaybackInstruction, SetStageLightInstruction,
+    SetStageParametersInstruction, SetStageAudioInstruction, SetParticleEmittingInstruction,
+    TriggerParticleBurstInstruction, InjectStageImpulseInstruction, PlayVideoInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

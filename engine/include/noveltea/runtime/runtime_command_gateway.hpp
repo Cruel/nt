@@ -33,6 +33,7 @@ class RuntimeCommandGatewayServices {
 public:
     virtual ~RuntimeCommandGatewayServices() = default;
     virtual void inject_stage_impulse(const core::StageNodeKey&, const core::StageImpulse&) {}
+    virtual void trigger_particle_burst(const core::StageNodeKey&, std::uint32_t) {}
     [[nodiscard]] virtual core::Result<StageMotionPosition, core::Diagnostics>
     stage_playback(const core::StageNodeKey&, core::StageOccurrenceId, const PlaybackIdentity*,
                    const StageMotionControl*)
@@ -436,6 +437,9 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics>
     set_stage_audio(const core::StageId& stage, core::StageNodePath path,
                     core::StageAudioWrite write);
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    set_particle_emitting(const core::StageId& stage, core::StageNodePath path,
+                          std::optional<bool> emitting);
     // The only mounted gameplay Node at this path, or null when it is absent or ambiguous.
     [[nodiscard]] const core::MountedStageNode*
     unique_gameplay_stage_node(const core::StageId& stage, const core::StageNodeAddress& address,
@@ -572,6 +576,11 @@ public:
     {
         if (m_services)
             m_services->inject_stage_impulse(key, impulse);
+    }
+    void trigger_particle_burst(const core::StageNodeKey& key, std::uint32_t count)
+    {
+        if (m_services)
+            m_services->trigger_particle_burst(key, count);
     }
     [[nodiscard]] std::vector<RuntimeEvent> take_events() noexcept;
     [[nodiscard]] const std::vector<RuntimeEvent>& events() const noexcept { return m_events; }

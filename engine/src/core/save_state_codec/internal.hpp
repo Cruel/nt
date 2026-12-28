@@ -132,6 +132,7 @@ struct SavedPresentationRecords {
     SavedStageLightState stage_lights;
     SavedStageParameterState stage_parameters;
     SavedStageAudioState stage_audio;
+    SavedStageParticleEmittingState stage_particle_emitting;
     SavedControlledStagePlayback controlled_playback;
     std::vector<SavedCinematic> cinematics;
 };

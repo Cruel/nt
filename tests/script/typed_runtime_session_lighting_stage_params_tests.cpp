@@ -153,6 +153,118 @@ TEST_CASE("Stage impulse Scene cues are transient and suppressed by Semantic Ski
     CHECK(impulses.size() == (skip ? 1u : 2u));
 }
 
+TEST_CASE("Particle Emitter controls clear only on nil, survive Save Load and suppress bursts on "
+          "Semantic Skip",
+          "[particles][stage-parameter]")
+{
+    const bool skip = GENERATE(false, true);
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        using Json = jsoncons::json;
+        auto& interfaces = document["resources"]["materialInterfaces"];
+        interfaces.push_back(
+            core::json_access::parse(R"({"id":"move","parameters":[],"role":"particle-process"})")
+                .value());
+        interfaces.push_back(
+            core::json_access::parse(R"({"id":"spark","parameters":[],"role":"particle-draw"})")
+                .value());
+        document["stages"].push_back(core::json_access::parse(R"({
+          "id":"fx-world","space":"canvas-2d","nodes":[
+            {"id":"emitter","particleEmitter":{
+              "processMaterial":{"material":{"kind":"material","id":"move"},
+                                 "parameters":[],"textures":[]},
+              "drawMaterial":{"material":{"kind":"material","id":"spark"},
+                              "parameters":[],"textures":[]},
+              "maxParticles":32,"burstCount":8}},
+            {"id":"plain"}
+          ]
+        })")
+                                         .value());
+        document["sessionStages"] = core::json_access::parse(R"([
+          {"slotId":"fx","stage":{"kind":"stage","id":"fx-world"}}
+        ])")
+                                        .value();
+        auto burst = core::json_access::parse(R"({
+          "id":"burst-1","kind":"trigger-particle-burst","owner":"runtime-session",
+          "target":{"slotId":"fx","address":{"compositionInstances":[],"terminal":["emitter"]}},
+          "count":5
+        })")
+                         .value();
+        auto set_emitting = core::json_access::parse(R"({
+          "id":"pause-emit","kind":"set-particle-emitting","owner":"runtime-session",
+          "target":{"slotId":"fx","address":{"compositionInstances":[],"terminal":["emitter"]}},
+          "emitting":false
+        })")
+                                .value();
+        auto wait = core::json_access::parse(R"({
+          "id":"t1","kind":"show-text","autosaveSafePoint":true,"speaker":null,"wait":"input",
+          "text":{"markup":"plain","source":{"kind":"inline","text":"FX"}}
+        })")
+                        .value();
+        auto burst2 = burst;
+        burst2["id"] = "burst-2";
+        burst2["count"] = 7;
+        auto wait2 = wait;
+        wait2["id"] = "t2";
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["program"]["events"] =
+            scene_events(Json::array({burst, wait, set_emitting, burst2, wait2}));
+        opening["terminal"] = Json::object({{"kind", "complete-game"}});
+        document["flowPrediction"] = nullptr;
+    });
+    const auto check = [](const auto& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    check(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
+    REQUIRE(fixture.presentation.particle_bursts.size() == 1);
+    CHECK(fixture.presentation.particle_bursts.front().second == 5);
+    if (skip)
+        check(dispatch_settled(*fixture.session, core::FastForwardInput{}));
+    else {
+        check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+        check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+    }
+    CHECK(fixture.presentation.particle_bursts.size() == (skip ? 1u : 2u));
+    if (!skip)
+        CHECK(fixture.presentation.particle_bursts.back().second == 7);
+    const auto& emitting_state =
+        fixture.session->presentation_state().stage_particle_emitting_state();
+    REQUIRE(emitting_state.size() == 1);
+    CHECK(emitting_state.begin()->second == false);
+
+    REQUIRE(execute_session_lua(fixture, R"(
+        local stages = noveltea.stages
+        assert(stages.set_parameters('fx-world', 'emitter', {
+            ['particleEmitter.rateScale'] = 3,
+            ['particleEmitter.speedScale'] = 0.5,
+        }))
+        assert(not stages.set_particle_emitting('fx-world', 'emitter'))
+        assert(not stages.set_particle_emitting('fx-world', 'plain', false))
+        assert(not stages.set_particle_emitting('fx-world', 'emitter', 1))
+        assert(not noveltea.stage_presentation.set_particle_emitting('fx', 'emitter', true))
+        assert(stages.set_particle_emitting('fx-world', 'emitter', true))
+    )",
+                                "particle-write"));
+    check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+    CHECK(fixture.session->presentation_state().stage_particle_emitting_state().begin()->second ==
+          true);
+    const auto slot = core::TypedSaveSlotId::manual(2);
+    check(dispatch_settled(*fixture.session, core::SaveRuntimeInput{slot}));
+    REQUIRE(execute_session_lua(fixture, R"(
+        assert(noveltea.stages.set_particle_emitting('fx-world', 'emitter', nil))
+    )",
+                                "particle-clear"));
+    check(dispatch_settled(*fixture.session, core::AdvanceTimeInput{}));
+    CHECK(fixture.session->presentation_state().stage_particle_emitting_state().empty());
+    commit_load_candidate(fixture, slot);
+    CHECK(fixture.session->presentation_state().stage_particle_emitting_state().begin()->second ==
+          true);
+    CHECK(std::get<double>(
+              fixture.session->presentation_state().stage_parameter_state().begin()->second.at(
+                  "particleEmitter.rateScale")) == 3.0);
+}
+
 TEST_CASE("Audio Source playback commands clear only on nil and survive Rollback and Save Load",
           "[spatial-audio]")
 {

@@ -212,11 +212,19 @@ TEST_CASE("Stage parameter channels interpolate, blend and oscillate by canonica
     REQUIRE(sampled);
     CHECK(std::get<XY>(sampled.value().channels.at(anchor).value) == XY{.5, .25});
 
-    for (const auto* path : {"", "compositing.blendMode", "compositing.colorMatrix",
-                             "compositing.mask.invert", "deformation.sway.clock", "sway.phase"}) {
+    for (const auto* path :
+         {"", "compositing.blendMode", "compositing.colorMatrix", "compositing.mask.invert",
+          "deformation.sway.clock", "sway.phase", "particleEmitter.emitting"}) {
         CAPTURE(path);
         CHECK_FALSE(validate_motion_track(
             track({100, MotionKeyframes{{{}, P::StageParameter, path}, {{0, 0.}, {100, 0.}}}})));
+    }
+    for (const auto* path : {"particleEmitter.rateScale", "particleEmitter.speedScale"}) {
+        const MotionChannel channel{{}, P::StageParameter, path};
+        auto scale_track = track({100, MotionKeyframes{channel, {{0, 0.}, {100, 16.}}}});
+        CHECK(validate_motion_track(scale_track));
+        std::get<MotionKeyframes>(scale_track.root.body).frames.back().value = 16.5;
+        CHECK_FALSE(validate_motion_track(scale_track));
     }
 
     MotionOscillate wave{{}, MotionOscillationKind::Parameter, 4, 1000};

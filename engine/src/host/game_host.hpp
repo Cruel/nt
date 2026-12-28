@@ -124,6 +124,7 @@ public:
             controller_model_pose_lookup = {};
         std::function<void(core::StageOccurrenceId, const core::StageImpulse&)>
             controller_stage_impulse = {};
+        std::function<void(core::StageOccurrenceId, std::uint32_t)> controller_particle_burst = {};
     };
 
     explicit GameHost(Dependencies dependencies) noexcept;

@@ -1294,6 +1294,8 @@ void SessionState::remove_presentation_owned_by(const PresentationOwner& owner) 
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_audio,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
+    std::erase_if(m_stage_particle_emitting,
+                  [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_audio_triggers,
                   [&owner](const auto& value) { return value.first.mount.owner == owner; });
     std::erase_if(m_stage_blur_reservations,
@@ -1374,6 +1376,8 @@ Result<void, Diagnostics> SessionState::remove_mounted_stage(const StageMountKey
     std::erase_if(m_stage_lights, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_parameters, [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_audio, [&](const auto& entry) { return entry.first.mount == key; });
+    std::erase_if(m_stage_particle_emitting,
+                  [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_audio_triggers,
                   [&](const auto& entry) { return entry.first.mount == key; });
     std::erase_if(m_stage_blur_reservations, [&](const auto& entry) { return entry.mount == key; });
@@ -1416,6 +1420,8 @@ Result<void, Diagnostics> SessionState::upsert_mounted_stage(const CompiledProje
             std::erase_if(m_stage_parameters,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_audio,
+                          [&](const auto& entry) { return entry.first.mount == key; });
+            std::erase_if(m_stage_particle_emitting,
                           [&](const auto& entry) { return entry.first.mount == key; });
             std::erase_if(m_stage_audio_triggers,
                           [&](const auto& entry) { return entry.first.mount == key; });
@@ -1712,6 +1718,47 @@ Result<void, Diagnostics> SessionState::set_stage_node_audio(const CompiledProje
         m_stage_audio.erase(key);
     else
         m_stage_audio.insert_or_assign(std::move(key), combined);
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics>
+SessionState::set_stage_node_particle_emitting(const CompiledProject& project, StageNodeKey key,
+                                               std::optional<bool> emitting)
+{
+    auto owner = validate_presentation_owner(project, key.mount.owner);
+    if (!owner)
+        return owner;
+    auto target = resolve_bound_attachments(project, *this, key);
+    if (!target)
+        return Result<void, Diagnostics>::failure(target.error());
+    const auto* emitter =
+        *target.value_if() ? stage_particle_emitter((*target.value_if())->attachments) : nullptr;
+    if (!emitter)
+        return Result<void, Diagnostics>::failure(feature_error(
+            "spatial.invalid_particle_emitting", "Invalid Particle Emitter emitting target"));
+    if (!emitting)
+        m_stage_particle_emitting.erase(key);
+    else
+        m_stage_particle_emitting.insert_or_assign(std::move(key), *emitting);
+    return Result<void, Diagnostics>::success();
+}
+
+Result<void, Diagnostics> SessionState::validate_particle_burst(const CompiledProject& project,
+                                                                const StageNodeKey& key,
+                                                                std::uint32_t count) const
+{
+    auto owner = validate_presentation_owner(project, key.mount.owner);
+    if (!owner)
+        return owner;
+    auto target = resolve_bound_attachments(project, *this, key);
+    if (!target)
+        return Result<void, Diagnostics>::failure(target.error());
+    const auto* emitter =
+        *target.value_if() ? stage_particle_emitter((*target.value_if())->attachments) : nullptr;
+    if (!emitter || count < 1 || count > emitter->max_particles)
+        return Result<void, Diagnostics>::failure(feature_error(
+            "spatial.invalid_particle_burst",
+            "Particle burst requires a Particle Emitter and count in [1, maxParticles]"));
     return Result<void, Diagnostics>::success();
 }
 

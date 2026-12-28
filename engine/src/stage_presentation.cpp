@@ -3850,6 +3850,15 @@ void StagePresentationBackend::reset_model_springs() noexcept
     }
 }
 
+void StagePresentationBackend::trigger_particle_burst(core::StageOccurrenceId occurrence,
+                                                      std::uint32_t count)
+{
+    const auto* current = frame();
+    if (m_fixed_sample || !current)
+        return;
+    static_cast<void>(stage_detail::request_particle_burst(*current, occurrence, count));
+}
+
 void StagePresentationBackend::inject_stage_impulse(core::StageOccurrenceId occurrence,
                                                     const core::StageImpulse& impulse,
                                                     const core::RuntimeClockUpdate& clock)
@@ -4103,6 +4112,29 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
             sampled.reactive_simulation_time_scales.emplace(node.occurrence,
                                                             static_cast<float>(value));
     };
+    const auto drive_particles = [&](const core::MountedStageNode& node,
+                                     const core::EvaluatedStageNode& evaluated) {
+        if (!evaluated.particle_emitter ||
+            sampled.reactive_particle_scales.contains(node.occurrence))
+            return;
+        auto scales = *evaluated.particle_emitter;
+        for (std::size_t i = 0; i < node.reactive_drivers.size(); ++i) {
+            const auto& driver = node.reactive_drivers[i];
+            if (driver.property != core::ReactiveProperty::StageParameter)
+                continue;
+            const bool rate = driver.parameter == core::particle_rate_scale_parameter;
+            const bool speed = driver.parameter == core::particle_speed_scale_parameter;
+            if (!rate && !speed)
+                continue;
+            const double base = rate ? evaluated.particle_emitter->rate_scale
+                                     : evaluated.particle_emitter->speed_scale;
+            auto& value = rate ? scales.rate_scale : scales.speed_scale;
+            value = static_cast<float>(std::get<double>(core::constrain_stage_parameter(
+                driver.parameter, value + std::get<double>(step(node, i, base)), base)));
+        }
+        if (scales != *evaluated.particle_emitter)
+            sampled.reactive_particle_scales.emplace(node.occurrence, scales);
+    };
     const auto drive = [&](const core::MountedStageNode& node, const core::Transform& base) {
         auto pose = base;
         for (std::size_t i = 0; i < node.reactive_drivers.size(); ++i) {
@@ -4173,6 +4205,7 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
         for (std::size_t i = 0; i < stage->nodes.size(); ++i) {
             drive_audio(stage->nodes[i], evaluated[i]);
             drive_simulation(stage->nodes[i], evaluated[i]);
+            drive_particles(stage->nodes[i], evaluated[i]);
             if (const auto transform = post.find(stage->nodes[i].occurrence);
                 transform != post.end() &&
                 core::stage_particle_emitter(stage->nodes[i].attachments))

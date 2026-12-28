@@ -2673,6 +2673,12 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
             error("save_codec.invalid_presentation_record",
                   "Audio playback override has a stale owner, target or invalid value.");
     }
+    for (const auto& [key, _] : save.stage_particle_emitting) {
+        auto emitter = saved_attachment.operator()<ParticleEmitter>(key);
+        if (!emitter || !valid_saved_stage_key(project, save, key))
+            error("save_codec.invalid_presentation_record",
+                  "Particle Emitter emitting override has a stale owner or target.");
+    }
     const auto aliases_phase_mount = [&](const SavedStageNodeKey& alias,
                                          const SavedStageNodeKey& physical,
                                          const StageId& stage_id) {

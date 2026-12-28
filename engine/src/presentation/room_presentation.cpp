@@ -224,6 +224,8 @@ Result<RoomPresentationResolution, Diagnostics> RoomPresentationResolver::resolv
                                 fields.light = *light;
                             else if (const auto* source = std::get_if<AudioSource>(&attachment))
                                 fields.audio_source = std::make_shared<const AudioSource>(*source);
+                            else if (std::holds_alternative<ParticleEmitter>(attachment))
+                                fields.particle_emitter = true;
                             else if (const auto* model = std::get_if<core::Model>(&attachment);
                                      model && !model->character)
                                 fields.model = std::make_shared<const core::Model>(*model);

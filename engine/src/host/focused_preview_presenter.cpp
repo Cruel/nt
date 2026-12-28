@@ -4247,6 +4247,9 @@ bool FocusedPreviewPresenter::set_controller_mode(
                                             const core::StageImpulse& impulse) {
             m_dependencies.stage.inject_stage_impulse(node, impulse, m_controller_clock.current());
         });
+        host->set_particle_burst_sink([this](core::StageOccurrenceId node, std::uint32_t count) {
+            m_dependencies.stage.trigger_particle_burst(node, count);
+        });
         host->set_model_pose_lookup(
             [this](core::StageOccurrenceId id) -> std::shared_ptr<const core::ModelPoseInputs> {
                 const auto* frame = m_dependencies.stage.frame();

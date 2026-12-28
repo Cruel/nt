@@ -30,6 +30,7 @@ using ControllerSfx = std::function<core::Result<void, core::Diagnostic>(
 using ControllerSfxRetire = std::function<void(core::StageOccurrenceId)>;
 using ControllerStageImpulse =
     std::function<void(core::StageOccurrenceId, const core::StageImpulse&)>;
+using ControllerParticleBurst = std::function<void(core::StageOccurrenceId, std::uint32_t)>;
 using ControllerAudioTrigger = std::function<void(core::StageOccurrenceId)>;
 
 // One forest per presentation-side controller host. A successful admission is the
@@ -194,6 +195,8 @@ public:
     [[nodiscard]] core::Result<void, core::Diagnostics> trigger_audio(core::StageOccurrenceId id);
     [[nodiscard]] bool queue_stage_impulse(core::StageOccurrenceId id, core::StageImpulse impulse);
     void flush_stage_impulses(const ControllerStageImpulse& sink);
+    [[nodiscard]] bool queue_particle_burst(core::StageOccurrenceId id, std::uint32_t count);
+    void flush_particle_bursts(const ControllerParticleBurst& sink);
     [[nodiscard]] std::optional<double> opacity(core::StageOccurrenceId id) const;
     [[nodiscard]] bool set_opacity(core::StageOccurrenceId id, double value);
     [[nodiscard]] std::optional<double> text_reveal(core::StageOccurrenceId id) const;
@@ -322,6 +325,7 @@ private:
     ControllerSfxRetire m_retire_sfx;
     ControllerAudioTrigger m_audio_trigger;
     std::vector<std::pair<core::StageOccurrenceId, core::StageImpulse>> m_stage_impulses;
+    std::vector<std::pair<core::StageOccurrenceId, std::uint32_t>> m_particle_bursts;
     core::Diagnostics m_diagnostics;
     bool m_preview = false;
     std::optional<core::CompositionInputs> m_preview_inputs;

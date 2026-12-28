@@ -270,6 +270,15 @@ public:
         }
     }
 
+    void trigger_particle_burst(const core::StageNodeKey& key, std::uint32_t count) override
+    {
+        if (m_delegate && m_particle_bursts.empty() && !m_host.mandatory_assets_pending()) {
+            m_delegate->trigger_particle_burst(key, count);
+        } else if (m_particle_bursts.size() < 4096) {
+            m_particle_bursts.emplace_back(key, count);
+        }
+    }
+
     [[nodiscard]] const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept override
     {
@@ -382,6 +391,7 @@ public:
     {
         m_operations.clear();
         m_stage_impulses.clear();
+        m_particle_bursts.clear();
         m_staged_cursor.reset();
         if (m_active)
             m_host.m_dependencies.runtime_ui.clear_gameplay_cursor();
@@ -444,10 +454,14 @@ public:
     void flush_stage_impulses()
     {
         auto impulses = std::exchange(m_stage_impulses, {});
+        auto bursts = std::exchange(m_particle_bursts, {});
         if (m_delegate && m_host.m_running_game &&
-            !m_host.m_running_game->session().controller_replay_active())
+            !m_host.m_running_game->session().controller_replay_active()) {
             for (const auto& [key, impulse] : impulses)
                 m_delegate->inject_stage_impulse(key, impulse);
+            for (const auto& [key, count] : bursts)
+                m_delegate->trigger_particle_burst(key, count);
+        }
     }
 
     void detach() noexcept
@@ -480,6 +494,7 @@ private:
         std::optional<std::uint32_t> hotspot_y;
     };
     std::vector<std::pair<core::StageNodeKey, core::StageImpulse>> m_stage_impulses;
+    std::vector<std::pair<core::StageNodeKey, std::uint32_t>> m_particle_bursts;
     using StagedCursor = std::variant<CursorName, CursorImage>;
     using StagedOperation = std::variant<core::PresentationOperation, core::AudioOperation>;
 
@@ -2193,6 +2208,12 @@ bool GameHost::advance(GameHostAdvanceInput input)
                     if (m_dependencies.controller_stage_impulse && m_running_game &&
                         !m_running_game->session().controller_replay_active())
                         m_dependencies.controller_stage_impulse(node, impulse);
+                });
+            m_stage_controllers->set_particle_burst_sink(
+                [this](core::StageOccurrenceId node, std::uint32_t count) {
+                    if (m_dependencies.controller_particle_burst && m_running_game &&
+                        !m_running_game->session().controller_replay_active())
+                        m_dependencies.controller_particle_burst(node, count);
                 });
             m_stage_controllers->set_audio_trigger([this](core::StageOccurrenceId source) {
                 m_runtime_audio_adapter.trigger_audio_source(source);

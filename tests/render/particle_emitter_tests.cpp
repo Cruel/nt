@@ -1023,3 +1023,94 @@ TEST_CASE("Devices without float targets draw a Stage without its particles", "[
         CHECK(fixture.blank());
     }
 }
+
+TEST_CASE("Particle emitting transitions rearm oneShot strictly, exact bursts never rearm, and "
+          "rate/speed scales apply",
+          "[gpu][particles]")
+{
+    Fixture fixture;
+    auto shot = emitter(still(), solid);
+    shot.emitting = false;
+    shot.one_shot = true;
+    shot.burst_count = 6;
+    shot.prewarm_steps = 3;
+    shot.max_particles = 16;
+
+    auto stream = emitter(still(), solid);
+    stream.emitting = true;
+    stream.one_shot = false;
+    stream.rate = 60;
+    stream.max_particles = 32;
+
+    Room room(fixture,
+              canvas_stage({emitter_node(shot, {}, "shot"), emitter_node(stream, {}, "stream")}));
+    const auto shot_id = room.node("shot");
+    const auto stream_id = room.node("stream");
+
+    // Disabled oneShot skips prewarm and stays idle across restore.
+    room.present(0);
+    CHECK(alive(room.read("shot")) == 0);
+    stage_detail::mark_simulations_reset(room.frame());
+    room.present(1.1 / 60);
+    CHECK(alive(room.read("shot")) == 0);
+
+    // Exact requested burst count works while emitting = false and rejects invalid counts.
+    CHECK_FALSE(stage_detail::request_particle_burst(room.frame(), shot_id, 0));
+    CHECK_FALSE(stage_detail::request_particle_burst(room.frame(), shot_id, 17));
+    REQUIRE(stage_detail::request_particle_burst(room.frame(), shot_id, 3));
+    room.present(2.1 / 60);
+    room.present(3.1 / 60);
+    CHECK(alive(room.read("shot")) == 3);
+
+    // Transition emitting: false -> true rearms oneShot strictly once.
+    auto set_emitter_emitting = [&](StageOccurrenceId node_id, bool emitting) {
+        auto* snapshot = const_cast<StageSnapshot*>(room.frame().snapshot.get());
+        for (auto& stage : snapshot->stages)
+            for (auto& node : stage.nodes)
+                if (node.occurrence == node_id)
+                    for (auto& attachment : node.attachments)
+                        if (auto* pe = std::get_if<ParticleEmitter>(&attachment))
+                            pe->emitting = emitting;
+        stage_detail::refresh_stage_simulation_time_scales(room.frame());
+    };
+    auto set_stream_scales = [&](double rate_scale, double speed_scale) {
+        auto* snapshot = const_cast<StageSnapshot*>(room.frame().snapshot.get());
+        for (auto& stage : snapshot->stages)
+            for (auto& node : stage.nodes)
+                if (node.occurrence == stream_id) {
+                    node.desired_parameters["particleEmitter.rateScale"] = rate_scale;
+                    node.desired_parameters["particleEmitter.speedScale"] = speed_scale;
+                }
+        stage_detail::refresh_stage_simulation_time_scales(room.frame());
+    };
+
+    set_emitter_emitting(shot_id, true);
+    room.present(4.1 / 60);
+    room.present(5.1 / 60);
+    CHECK(alive(room.read("shot")) == 9);
+
+    // Unchanged refresh (true -> true) and explicit bursts never rearm burstCount.
+    set_emitter_emitting(shot_id, true);
+    room.present(6.1 / 60);
+    CHECK(alive(room.read("shot")) == 9);
+    REQUIRE(stage_detail::request_particle_burst(room.frame(), shot_id, 2));
+    room.present(7.1 / 60);
+    room.present(8.1 / 60);
+    CHECK(alive(room.read("shot")) == 11);
+
+    // rateScale = 0 stops continuous spawning while speedScale = 0 freezes particle age.
+    const auto before_freeze = alive(room.read("stream"));
+    REQUIRE(before_freeze > 0);
+    const auto age_before = room.read("stream")[0].age;
+    set_stream_scales(0.0, 0.0);
+    room.present(9.1 / 60);
+    room.present(10.1 / 60);
+    CHECK(alive(room.read("stream")) == before_freeze);
+    CHECK(room.read("stream")[0].age == age_before);
+
+    // rateScale = 2 doubles spawn rate; speedScale = 2 advances age twice as fast per step.
+    set_stream_scales(2.0, 2.0);
+    room.present(11.1 / 60);
+    CHECK(alive(room.read("stream")) == before_freeze + 2);
+    CHECK(room.read("stream")[0].age > age_before + (1.5f / 60.0f));
+}

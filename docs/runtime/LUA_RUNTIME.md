@@ -95,28 +95,28 @@ Permissions are given per group, not per function, with separate query and comma
 
 ### Change an allowed `os` function or date format
 
-Edit `bind_wall_clock.cpp` and, for time-zone data, `wall_clock.cpp`. Test with the fixed clock in
-`tests/script/script_runtime_tests.cpp`.
+Edit `bind_wall_clock.cpp` and `wall_clock.cpp`. Test in `tests/script/script_runtime_tests.cpp`.
 
 ### Add a Stage Controller function
 
 Change `engine/contracts/stage-controller-api.json`, `bind_stage_controller.cpp`, and
-`engine/include/noveltea/script/stage_controller_context.hpp`. If it needs new data, pass that from
-`engine/src/host/stage_controller_host.cpp`, which creates the context and starts each callback. Test it in
-`tests/host/stage_controller_contract_tests.cpp`.
+`stage_controller_context.hpp`, passing new data from `engine/src/host/stage_controller_host.cpp`.
+Test in `tests/host/stage_controller_contract_tests.cpp`.
 
 ### Inject a disposable Stage impulse
 
-`node:inject_impulse({u = 0.5, v = 0.5, radius = 0.08, strength = 0.05})` queues a local UV
-impulse on a Simulation Surface. Optional `dirX`, `dirY`, `dirZ` and `flags` default to zero.
-`node:kick_spring({property = "position"}, {10, 0, 0})` adds velocity to the matching
-ReactiveSpring drivers. Material and Stage Parameter channels also specify `parameter`.
-The optional third argument selects a single driver by its one-based index in the authored list.
+`node:inject_impulse({u, v, radius, strength, dirX?, dirY?, dirZ?, flags?})` queues a UV impulse on
+a Simulation Surface. `node:kick_spring({property, parameter?}, impulse, driverIndex?)` kicks
+matching ReactiveSpring drivers (`driverIndex` is 1-based). `node:emit_burst(count)` queues a
+disposable exact-count burst (`[1, maxParticles]`) on a Particle Emitter without rearming
+`oneShot`, working while `emitting` is `false`. All three stay inside the controller's ownership
+and Composition scope, are never saved or replayed, and discard on Load, Rollback, scrub, remount
+and Semantic Skip.
 
-Both methods resolve the live Node Handle within the controller's ownership and Composition
-boundary. Requests from a completed callback are delivered to the presentation backend.
-Load, Rollback, static scrub and remount discard the live state. These calls do not generate
-gameplay commands or enter Deterministic Replay.
+`noveltea.stages.set_parameters` accepts `particleEmitter.rateScale` and
+`particleEmitter.speedScale` (`[0, 16]`). `noveltea.stages.set_particle_emitting` and
+`noveltea.stage_presentation.set_particle_emitting` set or clear (`nil`) emitting on public
+Stage-owned emitters; omitting the value fails.
 
 ### Add a Room hook kind
 

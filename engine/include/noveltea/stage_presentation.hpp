@@ -259,6 +259,9 @@ struct RealizedStageFrame {
     // Material. `particles` then holds the parts that only an emitter has.
     struct RealizedParticles {
         core::ParticleEmitter emitter;
+        bool emitting = true;
+        float rate_scale = 1.0f;
+        float speed_scale = 1.0f;
         std::vector<MaterialUniformOverride> uniforms = {};
         std::vector<MaterialTextureOverride> textures = {};
         std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease = std::nullopt;
@@ -286,6 +289,7 @@ struct RealizedStageFrame {
     StageReactivePoses reactive_poses = {};
     StageReactiveAudio reactive_audio = {};
     std::map<core::StageOccurrenceId, float> reactive_simulation_time_scales = {};
+    std::map<core::StageOccurrenceId, core::EvaluatedParticleEmitter> reactive_particle_scales = {};
     // Driven world transforms of Particle Emitters.
     std::map<core::StageOccurrenceId, core::Mat4> reactive_emitter_transforms = {};
     // Detached editor-only clip clocks. Runtime poses always come from the
@@ -539,6 +543,7 @@ public:
                     const core::SpeechSignalFrame& speech = {});
     void inject_stage_impulse(core::StageOccurrenceId occurrence, const core::StageImpulse& impulse,
                               const core::RuntimeClockUpdate& clock);
+    void trigger_particle_burst(core::StageOccurrenceId occurrence, std::uint32_t count);
     void reset_reactive() noexcept { m_reactive.clear(); }
     void reset_speech() noexcept;
     void reset_model_springs() noexcept;

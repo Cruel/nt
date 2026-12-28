@@ -379,6 +379,8 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                                                    {"emitting", Json(true)},
                                                    {"oneShot", Json(false)},
                                                    {"rate", Json(60)},
+                                                   {"rateScale", Json(1)},
+                                                   {"speedScale", Json(1)},
                                                    {"localSpace", Json(true)},
                                                    {"fixedFps", Json(60)},
                                                    {"maxSubsteps", Json(4)},

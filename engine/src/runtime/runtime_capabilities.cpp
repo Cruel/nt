@@ -969,6 +969,21 @@ RuntimeCapabilitySet::set_stage_audio(const core::StageId& stage, core::StageNod
 }
 
 core::Result<void, core::Diagnostics>
+RuntimeCapabilitySet::set_particle_emitting(const core::StageId& stage, core::StageNodePath path,
+                                            std::optional<bool> emitting) const
+{
+    if (m_profile == RuntimeCapabilityProfile::StageControllerAmbient)
+        return core::Result<void, core::Diagnostics>::failure(
+            {{"spatial.controller_particle_unavailable",
+              "A Stage Controller cannot change saved Particle Emitter state."}});
+    return invoke_checked(require_command(RuntimeCapabilityGroup::Presentation, "Particle Emitter"),
+                          [&](RuntimeCommandGateway* gateway) {
+                              return gateway->set_particle_emitting(stage, std::move(path),
+                                                                    emitting);
+                          });
+}
+
+core::Result<void, core::Diagnostics>
 RuntimeCapabilitySet::set_stage_light(const core::StageId& stage, core::StageNodePath path,
                                       core::LightOverride patch) const
 {

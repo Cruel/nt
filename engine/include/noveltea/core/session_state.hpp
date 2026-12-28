@@ -141,6 +141,7 @@ protected:
     StageLightState m_stage_lights;
     StageParameterState m_stage_parameters;
     StageAudioState m_stage_audio;
+    StageParticleEmittingState m_stage_particle_emitting;
     StageAudioTriggers m_stage_audio_triggers;
     // Disposable: groups a running finite operation may blur. Never saved.
     std::set<StageNodeKey> m_stage_blur_reservations;
@@ -418,6 +419,16 @@ public:
     [[nodiscard]] Result<void, Diagnostics> set_stage_node_audio(const CompiledProject& project,
                                                                  StageNodeKey key,
                                                                  const StageAudioWrite& write);
+    [[nodiscard]] const StageParticleEmittingState& stage_particle_emitting_state() const noexcept
+    {
+        return m_stage_particle_emitting;
+    }
+    [[nodiscard]] Result<void, Diagnostics>
+    set_stage_node_particle_emitting(const CompiledProject& project, StageNodeKey key,
+                                     std::optional<bool> emitting);
+    [[nodiscard]] Result<void, Diagnostics> validate_particle_burst(const CompiledProject& project,
+                                                                    const StageNodeKey& key,
+                                                                    std::uint32_t count) const;
     [[nodiscard]] const std::set<StageNodeKey>& stage_blur_reservations() const noexcept
     {
         return m_stage_blur_reservations;

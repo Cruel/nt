@@ -455,7 +455,8 @@ RuntimeSession::Impl::execute_deferred_command(const DeferredRuntimeCommand& com
                     stage_spatial_cut(std::move(source_state));
             } else if constexpr (std::is_same_v<T, runtime::SetStageLightCommand> ||
                                  std::is_same_v<T, runtime::SetStageParametersCommand> ||
-                                 std::is_same_v<T, runtime::SetStageAudioCommand>) {
+                                 std::is_same_v<T, runtime::SetStageAudioCommand> ||
+                                 std::is_same_v<T, runtime::SetParticleEmittingCommand>) {
                 const auto& pending = m_kernel->pending_presentation_operation();
                 const auto* node = m_stage_occurrences.resolve(payload.occurrence);
                 if (!node || node->key != payload.key || node->transient ||
@@ -472,6 +473,9 @@ RuntimeSession::Impl::execute_deferred_command(const DeferredRuntimeCommand& com
                     else if constexpr (std::is_same_v<T, runtime::SetStageAudioCommand>)
                         return m_kernel->state().set_stage_node_audio(m_project, payload.key,
                                                                       payload.write);
+                    else if constexpr (std::is_same_v<T, runtime::SetParticleEmittingCommand>)
+                        return m_kernel->state().set_stage_node_particle_emitting(
+                            m_project, payload.key, payload.emitting);
                     else
                         return m_kernel->state().set_stage_node_parameters(m_project, payload.key,
                                                                            payload.patch);
@@ -485,6 +489,8 @@ RuntimeSession::Impl::execute_deferred_command(const DeferredRuntimeCommand& com
                               m_kernel->state().stage_parameter_state() ||
                           source_state.stage_audio_state() !=
                               m_kernel->state().stage_audio_state() ||
+                          source_state.stage_particle_emitting_state() !=
+                              m_kernel->state().stage_particle_emitting_state() ||
                           source_state.stage_audio_triggers() !=
                               m_kernel->state().stage_audio_triggers()))
                     stage_spatial_cut(std::move(source_state));

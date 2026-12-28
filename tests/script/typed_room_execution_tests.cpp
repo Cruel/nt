@@ -1104,6 +1104,11 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
         {"id":"camera","camera":{"projection":"perspective-3d"}},
         {"id":"object","light":{"kind":"point","intensity":1}},
         {"id":"radio","audioSource":{"asset":{"kind":"asset","id":"hum"},"playback":"loop"}},
+        {"id":"sparks","particleEmitter":{
+          "processMaterial":{"material":{"kind":"material","id":"move"},
+                             "parameters":[],"textures":[]},
+          "drawMaterial":{"material":{"kind":"material","id":"spark"},
+                          "parameters":[],"textures":[]}}},
         {"id":"avatar","model":{"asset":{"kind":"asset","id":"resolve-avatar"},"scene":0,
           "activeNodeCount":1,"ozzClipCount":0,"structureHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","gaze":{"kind":"none"},
           "playbackCatalog":{"nodeCount":1,"writableNodes":[0],"clips":[],
@@ -1119,6 +1124,14 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
                                 {"kind", "audio"},
                                 {"path", "assets/audio/hum.ogg"},
                                 {"aliases", jsoncons::json::array()}}));
+    document["resources"]["materialInterfaces"].push_back(
+        noveltea::core::json_access::parse(
+            R"({"id":"move","parameters":[],"role":"particle-process"})")
+            .value());
+    document["resources"]["materialInterfaces"].push_back(
+        noveltea::core::json_access::parse(
+            R"({"id":"spark","parameters":[],"role":"particle-draw"})")
+            .value());
     document["resources"]["assets"].push_back(jsoncons::json::object(
         {{"id", "resolve-avatar"},
          {"kind", "model"},
@@ -1158,6 +1171,11 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
                     assert(not draft:set_audio_playing('object', nil))
                     assert(not draft:set_audio_loop_range('object', nil))
                     assert(not draft.set_audio_playing('extra', 'radio', true))
+                    assert(draft:set_particle_emitting('sparks', false))
+                    assert(not draft:set_particle_emitting('sparks'))
+                    assert(not draft.set_particle_emitting(ctx.slot, 'sparks'))
+                    assert(not draft:set_particle_emitting('sparks', 1))
+                    assert(not draft:set_particle_emitting('object', nil))
                     assert(draft:model_command('avatar', {action='set-gaze', gaze={kind='activeCamera'}}))
                     assert(draft:model_command('avatar', {action='set-expression', expression='happy',
                         expression_weight=0.25}))
@@ -1179,6 +1197,9 @@ TEST_CASE("Stage resolve drafts precede Room composition and isolate staged Scen
                     assert(audio.set_audio_loop_range('first', 'radio', 'full'))
                     -- Clearing the Room value shows the Stage value again.
                     assert(audio.set_audio_loop_range('first', 'radio', nil))
+                    assert(audio.set_particle_emitting('first', 'sparks', true))
+                    assert(audio.set_particle_emitting('first', 'sparks', nil))
+                    assert(not audio.set_particle_emitting('first', 'object', false))
                     assert(draft:model_command('first', 'avatar', {action='set-expression',
                         expression='happy', expression_weight=0.75}))
                     assert(draft:model_command('first', 'avatar', {action='clear-ik'}))

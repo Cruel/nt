@@ -207,8 +207,8 @@ std::size_t snapshot_accounted_bytes(const core::SaveState& state)
                  stage_desired, stage_features, stage_motion, model_motion_phases, model_playback,
                  composition_inputs, motions, materials, parameters, effects, stages, layouts,
                  layout_state, audio, audio_filters, text, choice, mode, stack, blocker, detached,
-                 provenance, stage_lights, stage_parameters, stage_audio, controlled_playback,
-                 cinematics] = state;
+                 provenance, stage_lights, stage_parameters, stage_audio, stage_particle_emitting,
+                 controlled_playback, cinematics] = state;
     account.visit_fields(
         metadata, play_time, random_state, next_instance, room_sequence, rooms, characters,
         interactables, properties, character_state, interactable_state, room_visit, room_visits,
@@ -216,7 +216,7 @@ std::size_t snapshot_accounted_bytes(const core::SaveState& state)
         stage_features, stage_motion, model_motion_phases, model_playback, composition_inputs,
         motions, materials, parameters, effects, stages, layouts, layout_state, audio,
         audio_filters, text, choice, mode, stack, blocker, detached, provenance, stage_lights,
-        stage_parameters, stage_audio, controlled_playback, cinematics);
+        stage_parameters, stage_audio, stage_particle_emitting, controlled_playback, cinematics);
     return account.bytes();
 }
 

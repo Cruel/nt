@@ -275,6 +275,7 @@ class PresentationRuntimePort {
 public:
     virtual ~PresentationRuntimePort() = default;
     virtual void inject_stage_impulse(const core::StageNodeKey&, const core::StageImpulse&) {}
+    virtual void trigger_particle_burst(const core::StageNodeKey&, std::uint32_t) {}
     [[nodiscard]] virtual core::Result<StageMotionPosition, core::Diagnostics>
     stage_playback(const core::StageNodeKey&, core::StageOccurrenceId, const PlaybackIdentity*,
                    const StageMotionControl*)

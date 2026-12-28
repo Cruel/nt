@@ -8,6 +8,8 @@
 
 namespace noveltea::core {
 
+inline constexpr std::uint32_t max_particle_count = 65'536;
+
 struct ParticleSpawnSettings {
     std::uint32_t capacity = 1;
     std::uint32_t burst_count = 1;

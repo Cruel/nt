@@ -1575,6 +1575,41 @@ parse_stage_audio_arguments(sol::variadic_args args, StageAudioField field, std:
     return Result::success(std::move(result));
 }
 
+struct StageParticleEmittingArguments {
+    std::vector<std::string> names;
+    std::optional<bool> emitting;
+};
+
+// An omitted value and an explicit nil read alike once converted, so the argument count decides.
+core::Result<StageParticleEmittingArguments, core::Diagnostics>
+parse_particle_emitting_arguments(sol::variadic_args args, std::size_t least_names,
+                                  std::string_view code)
+{
+    using Result = core::Result<StageParticleEmittingArguments, core::Diagnostics>;
+    const int count = lua_gettop(args.lua_state()) - args.stack_index() + 1;
+    const int receiver = count > 0 && args.get_type(0) == sol::type::table ? 1 : 0;
+    const auto names = static_cast<std::size_t>(std::max(0, count - receiver - 1));
+    if (names < least_names || names > 2)
+        return Result::failure(invalid(std::string(code),
+                                       "Particle emitting needs a target and a value. Pass nil "
+                                       "explicitly to clear the override"));
+    StageParticleEmittingArguments result;
+    for (std::size_t i = 0; i < names; ++i) {
+        const sol::object name = args[receiver + static_cast<int>(i)];
+        if (name.get_type() != sol::type::string)
+            return Result::failure(
+                invalid(std::string(code), "Particle emitting targets are strings"));
+        result.names.push_back(name.as<std::string>());
+    }
+    const sol::object value = args[count - 1];
+    const bool clear = filter_nil(value);
+    if (!clear && value.get_type() != sol::type::boolean)
+        return Result::failure(
+            invalid(std::string(code), "Particle emitting must be a Boolean or nil"));
+    result.emitting = clear ? std::nullopt : std::optional{value.as<bool>()};
+    return Result::success(std::move(result));
+}
+
 struct ParsedAudioTiming {
     std::optional<std::uint64_t> start_ms;
     core::compiled::AudioLoopOverride loop_range;
@@ -2367,6 +2402,32 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                         return draft->set_stage_node_audio(slot, names.back(), write);
                     }));
             });
+    stage_presentation.set_function(
+        "set_particle_emitting",
+        [binding](sol::this_state state, sol::variadic_args args) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            auto parsed = parse_particle_emitting_arguments(
+                args, 1, "stage_resolve.invalid_particle_emitting");
+            if (!parsed)
+                return mutation(view, Result::failure(parsed.error()));
+            auto& [names, emitting] = *parsed.value_if();
+            std::optional<core::StageMountSlotId> slot;
+            if (names.size() == 2) {
+                auto id = parse_id<core::StageMountSlotId>(names.front());
+                if (!id)
+                    return mutation(view, Result::failure(id.error()));
+                slot = *id.value_if();
+            }
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    auto* draft = caps.room_composition_draft();
+                    if (!draft)
+                        return Result::failure(
+                            invalid("stage_resolve.draft_closed", "Stage draft is unavailable"));
+                    return draft->set_stage_node_particle_emitting(slot, names.back(), emitting);
+                }));
+        });
     const auto draft_model = [binding](std::optional<std::string> slot, std::string path,
                                        sol::table options,
                                        sol::this_state state) -> MutationResult {
@@ -3199,6 +3260,29 @@ void bind_runtime_capabilities(lua_State* state, LuaRuntimeBindingState* binding
                 view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
                     return caps.set_stage_audio(*stage.value_if(), std::move(*path),
                                                 core::StageAudioTrigger{});
+                }));
+        });
+    stages.set_function(
+        "set_particle_emitting",
+        [binding](sol::this_state state, sol::variadic_args args) -> MutationResult {
+            sol::state_view view(state);
+            using Result = core::Result<void, core::Diagnostics>;
+            auto parsed =
+                parse_particle_emitting_arguments(args, 2, "spatial.invalid_particle_emitting");
+            if (!parsed)
+                return mutation(view, Result::failure(parsed.error()));
+            auto& [names, emitting] = *parsed.value_if();
+            auto stage = parse_id<core::StageId>(names.front());
+            if (!stage)
+                return mutation(view, Result::failure(stage.error()));
+            auto path = parse_stage_node_path(names.back());
+            if (!path)
+                return mutation(view, Result::failure(invalid("spatial.invalid_particle_emitting",
+                                                              "Invalid node path")));
+            return mutation(
+                view, with_capabilities(binding, [&](const runtime::RuntimeCapabilitySet& caps) {
+                    return caps.set_particle_emitting(*stage.value_if(), std::move(*path),
+                                                      emitting);
                 }));
         });
     noveltea["stages"] = stages;

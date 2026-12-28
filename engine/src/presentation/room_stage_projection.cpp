@@ -1176,6 +1176,14 @@ RoomStageProjection::prepare(const StageOccurrences& previous, const RoomStageCa
                                                 *source, fields->second.stage_audio));
                                             static_cast<void>(apply_stage_audio(
                                                 *source, fields->second.room_audio));
+                                        } else if (auto* emitter =
+                                                       std::get_if<ParticleEmitter>(&attachment)) {
+                                            if (fields->second.stage_particle_emitting)
+                                                emitter->emitting =
+                                                    *fields->second.stage_particle_emitting;
+                                            if (fields->second.room_particle_emitting)
+                                                emitter->emitting =
+                                                    *fields->second.room_particle_emitting;
                                         }
                                     if (fields->second.model)
                                         for (auto& attachment : node.attachments)

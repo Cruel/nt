@@ -541,9 +541,13 @@ Engine::Impl::Impl()
               const auto found = inputs.find(id);
               return found == inputs.end() ? nullptr : found->second;
           },
-          .controller_stage_impulse = [this](core::StageOccurrenceId node,
-                                             const core::StageImpulse& impulse) {
-              m_stage_presentation.inject_stage_impulse(node, impulse, m_runtime_clock.current());
+          .controller_stage_impulse =
+              [this](core::StageOccurrenceId node, const core::StageImpulse& impulse) {
+                  m_stage_presentation.inject_stage_impulse(node, impulse,
+                                                            m_runtime_clock.current());
+              },
+          .controller_particle_burst = [this](core::StageOccurrenceId node, std::uint32_t count) {
+              m_stage_presentation.trigger_particle_burst(node, count);
           },
       }),
       m_presentation_layouts(m_game_host.runtime_layouts(), m_layout_realizer),
@@ -1492,6 +1496,16 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
                     m_stage_presentation.inject_stage_impulse(node->occurrence, impulse,
                                                               m_runtime_clock.current());
             });
+        m_game_host.runtime_presentation().bind_particle_bursts(
+            [this](const core::StageNodeKey& key, std::uint32_t count) {
+                const auto* frame = m_stage_presentation.frame();
+                const auto* node =
+                    frame ? core::mounted_stage_node(*frame->snapshot, key) : nullptr;
+                const auto* emitter =
+                    node ? core::stage_particle_emitter(node->attachments) : nullptr;
+                if (emitter && count >= 1 && count <= emitter->max_particles)
+                    m_stage_presentation.trigger_particle_burst(node->occurrence, count);
+            });
         m_game_host.runtime_presentation().bind_stage_playback(
             [this](const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
                    const PlaybackIdentity* expected, const StageMotionControl* control) {
@@ -1728,6 +1742,7 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         m_game_host.runtime_presentation().bind_drop_mask_source({});
         m_game_host.runtime_presentation().bind_stage_playback({});
         m_game_host.runtime_presentation().bind_stage_impulses({});
+        m_game_host.runtime_presentation().bind_particle_bursts({});
         m_game_host.runtime_presentation().bind_model_pose_source({});
         m_game_host.runtime_presentation().bind_presentation_id_allocator({});
         m_game_host.runtime_presentation().bind_audio_id_allocator({});
@@ -5528,7 +5543,9 @@ void Engine::Impl::render()
         [&](core::PresentationSnapshotRevision revision, bool sample_operations,
             bool allow_disposable = true,
             std::map<core::StageOccurrenceId, float>* reactive_simulation_time_scales = nullptr,
-            std::map<core::StageOccurrenceId, core::Mat4>* reactive_emitter_transforms = nullptr) {
+            std::map<core::StageOccurrenceId, core::Mat4>* reactive_emitter_transforms = nullptr,
+            std::map<core::StageOccurrenceId,
+                     core::EvaluatedParticleEmitter>* reactive_particle_scales = nullptr) {
             const auto* committed_frame = stage_backend.frame(revision);
             const auto* draw_frame =
                 allow_disposable && tooling_stage_frame && stage_backend.revision() == revision
@@ -5549,6 +5566,8 @@ void Engine::Impl::render()
                         if (reactive_emitter_transforms)
                             *reactive_emitter_transforms =
                                 reactive_frame->reactive_emitter_transforms;
+                        if (reactive_particle_scales)
+                            *reactive_particle_scales = reactive_frame->reactive_particle_scales;
                         return reactive_frame->outputs;
                     }
                 }
@@ -5694,9 +5713,11 @@ void Engine::Impl::render()
                 rendering_full_world_transition ? transition->target : *revision;
             std::map<core::StageOccurrenceId, float> target_reactive_simulation_time_scales;
             std::map<core::StageOccurrenceId, core::Mat4> target_reactive_emitter_transforms;
-            current_stage_plan = prepare_stage_revision(target_revision, true, true,
-                                                        &target_reactive_simulation_time_scales,
-                                                        &target_reactive_emitter_transforms);
+            std::map<core::StageOccurrenceId, core::EvaluatedParticleEmitter>
+                target_reactive_particle_scales;
+            current_stage_plan = prepare_stage_revision(
+                target_revision, true, true, &target_reactive_simulation_time_scales,
+                &target_reactive_emitter_transforms, &target_reactive_particle_scales);
             if (rendering_full_world_transition && transition_scene_plan->render_source &&
                 transition->source != target_revision)
                 source_stage_plan = prepare_stage_revision(transition->source, false);
@@ -5736,8 +5757,8 @@ void Engine::Impl::render()
                 if (auto stepped = stage_detail::step_stage_simulations(
                         *target_frame, simulation_clock, m_renderer,
                         &target_reactive_simulation_time_scales,
-                        simulation_transport ? &step : nullptr,
-                        &target_reactive_emitter_transforms);
+                        simulation_transport ? &step : nullptr, &target_reactive_emitter_transforms,
+                        &target_reactive_particle_scales);
                     !stepped) {
                     append_runtime_diagnostics(std::move(stepped).error());
                 }

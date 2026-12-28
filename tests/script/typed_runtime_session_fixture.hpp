@@ -106,6 +106,11 @@ public:
     {
         stage_impulses.emplace_back(key, impulse);
     }
+    std::vector<std::pair<core::StageNodeKey, std::uint32_t>> particle_bursts;
+    void trigger_particle_burst(const core::StageNodeKey& key, std::uint32_t count) override
+    {
+        particle_bursts.emplace_back(key, count);
+    }
     void detach_operation_completion(core::PresentationOperationId operation) noexcept override;
     std::vector<core::CinematicPlaybackTerminal> take_cinematic_terminals() override;
     core::Result<core::CinematicPlaybackStatus, core::Diagnostics>

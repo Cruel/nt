@@ -104,6 +104,10 @@ TEST_CASE("StageControllerContext enforces parameter domains, privacy, transient
                                        {},
                                        core::LayoutClockDomain::Gameplay,
                                        core::ReactiveSpring{100, 1, 10}});
+    target.attachments.emplace_back(core::ParticleEmitter{
+        .process_material = {.material = core::MaterialId::create("move").value()},
+        .draw_material = {.material = core::MaterialId::create("spark").value()},
+        .max_particles = 16});
     ctrl_root.children.push_back(target);
 
     auto clip_only = core::StageNode{.id = make_id("clip-only")};
@@ -175,6 +179,17 @@ TEST_CASE("StageControllerContext enforces parameter domains, privacy, transient
         CHECK(std::get<core::ReactiveSpringKick>(impulse) == kick);
     });
     CHECK(kicked == std::vector{target_occ});
+
+    CHECK(ctx.queue_particle_burst(target_occ, 5));
+    CHECK_FALSE(ctx.queue_particle_burst(target_occ, 0));
+    CHECK_FALSE(ctx.queue_particle_burst(target_occ, 17));
+    CHECK_FALSE(ctx.queue_particle_burst(clip_occ, 1));
+    CHECK_FALSE(ctx.queue_particle_burst(priv_occ, 1));
+    CHECK_FALSE(ctx.queue_particle_burst(stale_occ, 1));
+    std::vector<std::pair<core::StageOccurrenceId, std::uint32_t>> bursts;
+    ctx.flush_particle_bursts(
+        [&](auto node, std::uint32_t count) { bursts.emplace_back(node, count); });
+    CHECK(bursts == std::vector{std::pair{target_occ, std::uint32_t{5}}});
 
     // Valid read/write on owned node across mask, blur, and active weighted slot 'r'.
     CHECK(std::get<double>(*ctx.stage_parameter(target_occ, "compositing.mask.cutoff")) ==

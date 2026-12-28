@@ -143,14 +143,15 @@ core::SimulationAttachment particle_simulation(const core::ParticleEmitter& emit
             .pointer_brush = emitter.pointer_brush};
 }
 
-core::ParticleSpawnSettings spawn_settings(const core::ParticleEmitter& emitter)
+core::ParticleSpawnSettings spawn_settings(const RealizedStageFrame::RealizedParticles& particles,
+                                           float rate_scale)
 {
-    return {.capacity = emitter.max_particles,
-            .burst_count = emitter.burst_count.value_or(emitter.max_particles),
-            .rate = emitter.rate,
-            .fixed_fps = emitter.fixed_fps,
-            .emitting = emitter.emitting,
-            .one_shot = emitter.one_shot};
+    return {.capacity = particles.emitter.max_particles,
+            .burst_count = particles.emitter.burst_count.value_or(particles.emitter.max_particles),
+            .rate = particles.emitter.rate * std::clamp(rate_scale, 0.0f, 16.0f),
+            .fixed_fps = particles.emitter.fixed_fps,
+            .emitting = particles.emitting,
+            .one_shot = particles.emitter.one_shot};
 }
 
 // World transforms of the emitters that simulate in world space.
@@ -240,11 +241,11 @@ struct ParticleStep {
 std::shared_ptr<const ParticleStep>
 particle_step(const RealizedStageSimulation& sim, core::StageOccurrenceId occurrence,
               const std::map<core::StageOccurrenceId, core::Mat4>& transforms,
-              core::ParticleSpawnState& spawn, std::uint16_t steps)
+              core::ParticleSpawnState& spawn, std::uint16_t steps, float rate_scale)
 {
     if (!sim.particles)
         return nullptr;
-    const auto settings = spawn_settings(sim.particles->emitter);
+    const auto settings = spawn_settings(*sim.particles, rate_scale);
     auto result = std::make_shared<ParticleStep>();
     result->capacity = settings.capacity;
     result->age_unit = particle_age_unit(sim.cell->lease->storage, settings.fixed_fps);
@@ -386,7 +387,10 @@ core::Result<void, core::Diagnostics> prepare_stage_simulations(RealizedStageFra
                 if (!draw)
                     return Result::failure(std::move(draw).error());
                 auto& particles = realized.particles.emplace(
-                    RealizedStageFrame::RealizedParticles{.emitter = *emitter});
+                    RealizedStageFrame::RealizedParticles{.emitter = *emitter,
+                                                          .emitting = emitter->emitting,
+                                                          .rate_scale = emitter->rate_scale,
+                                                          .speed_scale = emitter->speed_scale});
                 particles.material_lease = draw.value().material_lease;
                 particles.uniforms = build_simulation_uniforms(emitter->draw_material);
                 if (auto textures = resolve_textures(emitter->draw_material, resources,
@@ -400,8 +404,13 @@ core::Result<void, core::Diagnostics> prepare_stage_simulations(RealizedStageFra
                     compatible_simulation_config(old->second.config, realized.config,
                                                  old->second.linear_consumer,
                                                  realized.linear_consumer) &&
-                    compatible_particles(old->second, realized))
+                    compatible_particles(old->second, realized)) {
                     realized.cell = old->second.cell;
+                    // Rearm oneShot strictly on resolved emitting: false -> true transitions.
+                    if (old->second.particles && realized.particles &&
+                        !old->second.particles->emitting && realized.particles->emitting)
+                        realized.cell->spawn.one_shot_fired = false;
+                }
             }
             if (!realized.cell) {
                 realized.cell = std::make_shared<StageSimulationCell>();
@@ -533,6 +542,21 @@ void refresh_stage_simulation_time_scales(RealizedStageFrame& frame)
                 const float scale = evaluated.value()[i].simulation_time_scale.value_or(
                     found->second.config.time_scale);
                 found->second.time_scale = std::clamp(scale, 0.0f, 4.0f);
+                if (found->second.particles) {
+                    const bool was_emitting = found->second.particles->emitting;
+                    if (const auto& pe = evaluated.value()[i].particle_emitter) {
+                        found->second.particles->rate_scale =
+                            std::clamp(pe->rate_scale, 0.0f, 16.0f);
+                        found->second.particles->speed_scale =
+                            std::clamp(pe->speed_scale, 0.0f, 16.0f);
+                    }
+                    if (const auto* emitter =
+                            core::stage_particle_emitter(stage.nodes[i].attachments)) {
+                        found->second.particles->emitting = emitter->emitting;
+                        if (!was_emitting && emitter->emitting && found->second.cell)
+                            found->second.cell->spawn.one_shot_fired = false;
+                    }
+                }
             }
         }
     }
@@ -632,7 +656,9 @@ prewarm_stage_simulations(const RealizedStageFrame& frame, Renderer& renderer,
         if (!sim.cell || !sim.cell->lease || !sim.cell->needs_reset)
             continue;
         renderer.clear_simulation(sim.cell->lease);
-        const auto count = steps.value_or(sim.config.prewarm_steps);
+        const auto count =
+            steps.value_or(sim.particles && !sim.particles->emitting ? std::uint16_t{0}
+                                                                     : sim.config.prewarm_steps);
         sim.cell->seed = seed_override.value_or(sim.config.seed);
         if (count == 0) {
             sim.cell->needs_reset = false;
@@ -642,21 +668,23 @@ prewarm_stage_simulations(const RealizedStageFrame& frame, Renderer& renderer,
         const auto uniforms = sim.uniforms;
         const auto textures = sim.textures;
         const auto seed = sim.cell->seed;
+        const float rate_scale = sim.particles ? sim.particles->rate_scale : 1.0f;
+        const float speed_scale = sim.particles ? sim.particles->speed_scale : 1.0f;
         // A burst requested before the first frame belongs to that frame, not to the prewarm.
         auto spawn = sim.cell->spawn;
         spawn.pending_bursts = 0;
-        const auto particles = particle_step(sim, occurrence, transforms, spawn, count);
+        const auto particles = particle_step(sim, occurrence, transforms, spawn, count, rate_scale);
         requests.push_back(SimulationStepRequest{
             .target = sim.cell->lease,
             .substeps = count,
-            .bind = [config, uniforms, textures, seed, particles,
+            .bind = [config, uniforms, textures, seed, particles, speed_scale,
                      &renderer](const SimulationSubstep& substep) {
                 const std::uint64_t step_index = substep.index;
                 SimulationStepProgramRequest request{
                     .material = MaterialId(config.material.material.text()),
                     .uniforms = uniforms,
                     .textures = textures,
-                    .delta_seconds = 1.0f / static_cast<float>(config.fixed_fps),
+                    .delta_seconds = speed_scale / static_cast<float>(config.fixed_fps),
                     .time_seconds = static_cast<float>(static_cast<double>(step_index) /
                                                        static_cast<double>(config.fixed_fps)),
                     .step_index = step_index,
@@ -689,7 +717,9 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
                        Renderer& renderer,
                        const std::map<core::StageOccurrenceId, float>* reactive_time_scales,
                        const SimulationPreviewStep* preview,
-                       const std::map<core::StageOccurrenceId, core::Mat4>* driven_transforms)
+                       const std::map<core::StageOccurrenceId, core::Mat4>* driven_transforms,
+                       const std::map<core::StageOccurrenceId, core::EvaluatedParticleEmitter>*
+                           reactive_particle_scales)
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (frame.simulations.empty())
@@ -798,7 +828,20 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
             auto impulses = sim.cell->impulses;
             next.consumed_impulses = impulses.count != 0;
             next.consumed_bursts = next.spawn.pending_bursts;
-            const auto particles = particle_step(sim, occurrence, transforms, next.spawn, substeps);
+            float rate_scale = sim.particles ? sim.particles->rate_scale : 1.0f;
+            float speed_scale = sim.particles ? sim.particles->speed_scale : 1.0f;
+            if (sim.particles) {
+                const auto& driven_particles = reactive_particle_scales
+                                                   ? *reactive_particle_scales
+                                                   : frame.reactive_particle_scales;
+                if (const auto dp = driven_particles.find(occurrence);
+                    dp != driven_particles.end()) {
+                    rate_scale = std::clamp(dp->second.rate_scale, 0.0f, 16.0f);
+                    speed_scale = std::clamp(dp->second.speed_scale, 0.0f, 16.0f);
+                }
+            }
+            const auto particles =
+                particle_step(sim, occurrence, transforms, next.spawn, substeps, rate_scale);
             if (particles && impulses.count != 0 && sim.config.pointer_brush)
                 impulses = particle_impulses(
                     impulses,
@@ -809,13 +852,13 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
                 .target = sim.cell->lease,
                 .substeps = substeps,
                 .bind = [config, uniforms, textures, base_step, seed, impulses, pointer, particles,
-                         &renderer](const SimulationSubstep& substep) {
+                         speed_scale, &renderer](const SimulationSubstep& substep) {
                     const std::uint64_t step_index = base_step + substep.index;
                     SimulationStepProgramRequest request{
                         .material = MaterialId(config.material.material.text()),
                         .uniforms = uniforms,
                         .textures = textures,
-                        .delta_seconds = 1.0f / static_cast<float>(config.fixed_fps),
+                        .delta_seconds = speed_scale / static_cast<float>(config.fixed_fps),
                         .time_seconds = static_cast<float>(static_cast<double>(step_index) /
                                                            static_cast<double>(config.fixed_fps)),
                         .step_index = step_index,
@@ -863,13 +906,17 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
     return renderer.step_simulations(requests, std::move(resolved));
 }
 
-bool request_particle_burst(const RealizedStageFrame& frame, core::StageOccurrenceId node)
+bool request_particle_burst(const RealizedStageFrame& frame, core::StageOccurrenceId node,
+                            std::optional<std::uint32_t> count)
 {
     const auto found = frame.simulations.find(node);
     if (found == frame.simulations.end() || !found->second.particles || !found->second.cell)
         return false;
     const auto& emitter = found->second.particles->emitter;
-    found->second.cell->spawn.pending_bursts += emitter.burst_count.value_or(emitter.max_particles);
+    const auto amount = count.value_or(emitter.burst_count.value_or(emitter.max_particles));
+    if (amount < 1 || amount > emitter.max_particles)
+        return false;
+    found->second.cell->spawn.pending_bursts += amount;
     return true;
 }
 

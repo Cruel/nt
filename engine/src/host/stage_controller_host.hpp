@@ -79,6 +79,10 @@ public:
     {
         m_stage_impulse_sink = std::move(sink);
     }
+    void set_particle_burst_sink(script::ControllerParticleBurst sink)
+    {
+        m_particle_burst_sink = std::move(sink);
+    }
     void set_model_pose_lookup(script::StageControllerTransientForest::ModelPoseLookup lookup)
     {
         if (m_transients)
@@ -181,6 +185,7 @@ private:
     script::ControllerSfxRetire m_retire_sfx;
     script::ControllerAudioTrigger m_audio_trigger;
     script::ControllerStageImpulse m_stage_impulse_sink;
+    script::ControllerParticleBurst m_particle_burst_sink;
     // Borrowed engine-lifetime totals survive disposable Controller host replacement.
     std::pair<std::uint32_t, std::uint32_t>* m_counters;
 };

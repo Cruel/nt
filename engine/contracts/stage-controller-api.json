@@ -736,6 +736,18 @@
           "description": "Adds disposable velocity to all matching ReactiveSpring drivers, or a single driver at the supplied one-based authored list index. The impulse matches the channel arity."
         },
         {
+          "name": "emit_burst",
+          "params": [
+            {
+              "name": "count",
+              "type": "integer"
+            }
+          ],
+          "returnConvention": "mutation",
+          "authority": "any",
+          "description": "Queues a disposable burst of the exact requested particle count on the Node's Particle Emitter without rearming oneShot burstCount. Works while emitting is false, is never saved, and is suppressed during Semantic Skip."
+        },
+        {
           "name": "trigger_audio",
           "params": [],
           "returnConvention": "mutation",

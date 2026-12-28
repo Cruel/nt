@@ -1019,6 +1019,21 @@ int kick_spring(lua_State* state)
     return 1;
 }
 
+int emit_burst(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    if (!handle || !handle->context->resolve(handle->id))
+        return rejected(state, "spatial.stale_node");
+    if (!lua_isinteger(state, 2))
+        return rejected(state, "spatial.invalid_particle_burst");
+    const lua_Integer count = lua_tointeger(state, 2);
+    if (count < 1 || count > static_cast<lua_Integer>(core::max_particle_count) ||
+        !handle->context->queue_particle_burst(handle->id, static_cast<std::uint32_t>(count)))
+        return rejected(state, "spatial.invalid_particle_burst");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
 int trigger_audio(lua_State* state)
 {
     const auto* handle = node_handle(state);
@@ -2704,6 +2719,28 @@ void StageControllerContext::flush_stage_impulses(const ControllerStageImpulse& 
             sink(id, impulse);
 }
 
+bool StageControllerContext::queue_particle_burst(core::StageOccurrenceId id, std::uint32_t count)
+{
+    const auto* node = resolve(id);
+    const auto* owner = resolve(m_owner);
+    if (!node || !owner ||
+        node->key.address.composition_instances != owner->key.address.composition_instances)
+        return false;
+    const auto* emitter = core::stage_particle_emitter(node->attachments);
+    if (!emitter || count < 1 || count > emitter->max_particles)
+        return false;
+    m_particle_bursts.emplace_back(id, count);
+    return true;
+}
+
+void StageControllerContext::flush_particle_bursts(const ControllerParticleBurst& sink)
+{
+    auto bursts = std::exchange(m_particle_bursts, {});
+    if (sink)
+        for (const auto& [id, count] : bursts)
+            sink(id, count);
+}
+
 void StageControllerContext::begin(const core::StageSnapshot& snapshot,
                                    const core::StageEvaluationSamples& samples,
                                    std::shared_ptr<runtime::ControllerCommandBatch> batch) noexcept
@@ -2712,6 +2749,7 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
         return;
     m_activity_completion.reset();
     m_stage_impulses.clear();
+    m_particle_bursts.clear();
     m_preview_signals.clear();
     m_preview_settlement.reset();
     m_snapshot = &snapshot;
@@ -2755,6 +2793,7 @@ void StageControllerContext::retire() noexcept
     if (m_transients)
         m_transients->retire(m_owner);
     m_stage_impulses.clear();
+    m_particle_bursts.clear();
     m_writes.clear();
     m_model_clips.clear();
     m_cursor.reset();
@@ -3993,6 +4032,7 @@ void bind_stage_controller_context(lua_State* state, int environment,
         {"model_clip", model_clip_command<false>},
         {"set_wind", set_model_wind},
         {"trigger_audio", trigger_audio},
+        {"emit_burst", emit_burst},
         {"inject_impulse", inject_impulse},
         {"kick_spring", kick_spring},
         {nullptr, nullptr}};

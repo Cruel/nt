@@ -6478,6 +6478,19 @@ private:
                                 !valid_stage_node_address(instruction.target.address) || !valid)
                                 error("compiled_project.invalid_stage_impulse",
                                       "Invalid Stage impulse target or payload.", instruction_path);
+                        } else if constexpr (std::is_same_v<T, SetParticleEmittingInstruction>) {
+                            if (!m_input.spatial ||
+                                !valid_stage_node_address(instruction.target.address))
+                                error("compiled_project.invalid_particle_emitting",
+                                      "Invalid Particle Emitter emitting target.",
+                                      instruction_path);
+                        } else if constexpr (std::is_same_v<T, TriggerParticleBurstInstruction>) {
+                            if (!m_input.spatial ||
+                                !valid_stage_node_address(instruction.target.address) ||
+                                instruction.count < 1 || instruction.count > max_particle_count)
+                                error("compiled_project.invalid_particle_burst",
+                                      "Invalid Particle Emitter burst target or count.",
+                                      instruction_path);
                         } else if constexpr (std::is_same_v<T, SetStageAudioInstruction>) {
                             const auto* range =
                                 std::get_if<StageAudioLoopRangeWrite>(&instruction.write);

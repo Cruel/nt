@@ -458,6 +458,85 @@ TEST_CASE("Sparse desired Compositing and Deformation values survive Save V1 bes
             json_access::parse(R"({"playing":true})").value();
         CHECK_FALSE(decode_save_state(project, changed, "stale-audio.json"));
     }
+    // Sparse Particle Emitter emitting and rateScale/speedScale round-trip and validation.
+    {
+        const auto particle_project = load_fixture("minimal.json", [](jsoncons::json& document) {
+            auto& interfaces = document["resources"]["materialInterfaces"];
+            interfaces.push_back(
+                json_access::parse(R"({"id":"move","parameters":[],"role":"particle-process"})")
+                    .value());
+            interfaces.push_back(
+                json_access::parse(R"({"id":"spark","parameters":[],"role":"particle-draw"})")
+                    .value());
+            document["stages"].push_back(json_access::parse(R"({
+                    "id":"particle-stage","space":"canvas-2d","nodes":[
+                        {"id":"sparks","particleEmitter":{
+                            "processMaterial":{"material":{"kind":"material","id":"move"},
+                                               "parameters":[],"textures":[]},
+                            "drawMaterial":{"material":{"kind":"material","id":"spark"},
+                                            "parameters":[],"textures":[]}}},
+                        {"id":"plain"}
+                    ]
+                })")
+                                             .value());
+            document["sessionStages"] = json_access::parse(R"([
+                    {"slotId":"fx","stage":{"kind":"stage","id":"particle-stage"}}
+                ])")
+                                            .value();
+        });
+        auto pstate = make_state(particle_project);
+        const StageMountKey pmount{pstate.session_presentation_owner(), id<StageMountSlotId>("fx")};
+        const StageNodeKey emitter_key{pmount, {{}, {id<StageNodeId>("sparks")}}};
+        const StageNodeKey plain_key{pmount, {{}, {id<StageNodeId>("plain")}}};
+        // Unchanged save omits both particleEmitting and particleEmitter.
+        auto empty_save = make_save_state(particle_project, pstate);
+        REQUIRE(empty_save);
+        auto empty_json = encode_save_state(particle_project, empty_save.value());
+        REQUIRE(empty_json);
+        CHECK(empty_json.value()["presentation"]["stageNodes"].empty());
+
+        CHECK_FALSE(pstate.set_stage_node_particle_emitting(particle_project, plain_key, false));
+        CHECK_FALSE(pstate.set_stage_node_parameters(particle_project, emitter_key,
+                                                     {{"particleEmitter.rateScale", 17.}}));
+        CHECK_FALSE(pstate.set_stage_node_parameters(particle_project, emitter_key,
+                                                     {{"particleEmitter.speedScale", -0.1}}));
+        REQUIRE(pstate.set_stage_node_particle_emitting(particle_project, emitter_key, false));
+        REQUIRE(pstate.set_stage_node_parameters(
+            particle_project, emitter_key,
+            {{"particleEmitter.rateScale", 2.5}, {"particleEmitter.speedScale", 0.5}}));
+
+        auto psave = make_save_state(particle_project, pstate);
+        REQUIRE(psave);
+        auto pjson = encode_save_state(particle_project, psave.value());
+        REQUIRE(pjson);
+        const auto& pnode = pjson.value()["presentation"]["stageNodes"][0];
+        CHECK(pnode["particleEmitting"] == false);
+        CHECK(pnode["particleEmitter"] ==
+              json_access::parse(R"({"rateScale":2.5,"speedScale":0.5})").value());
+        auto pdecoded = decode_save_state(particle_project, pjson.value(), "particle-save.json");
+        REQUIRE(pdecoded);
+        auto prestored = test_support::restore_session(particle_project, pdecoded.value());
+        REQUIRE(prestored);
+        CHECK(prestored.value().stage_particle_emitting_state().begin()->second == false);
+        CHECK(std::get<double>(prestored.value().stage_parameter_state().begin()->second.at(
+                  "particleEmitter.rateScale")) == 2.5);
+        CHECK(std::get<double>(prestored.value().stage_parameter_state().begin()->second.at(
+                  "particleEmitter.speedScale")) == 0.5);
+        for (const auto* bad : {"null", "1", R"("true")"}) {
+            auto broken = pjson.value();
+            broken["presentation"]["stageNodes"][0]["particleEmitting"] =
+                json_access::parse(bad).value();
+            CHECK_FALSE(decode_save_state(particle_project, broken, "bad-emitting.json"));
+        }
+        // Clearing particleEmitting omits the member again.
+        REQUIRE(
+            pstate.set_stage_node_particle_emitting(particle_project, emitter_key, std::nullopt));
+        auto cleared_json =
+            encode_save_state(particle_project, make_save_state(particle_project, pstate).value());
+        REQUIRE(cleared_json);
+        CHECK_FALSE(
+            cleared_json.value()["presentation"]["stageNodes"][0].contains("particleEmitting"));
+    }
     CHECK(rejected("compositing", "{}"));
     CHECK(rejected("compositing", "null"));
     CHECK(rejected("compositing", R"({"blurRadius":65})"));

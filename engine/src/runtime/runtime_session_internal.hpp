@@ -610,6 +610,11 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
         if (!m_controller_replay)
             m_presentation.inject_stage_impulse(key, impulse);
     }
+    void trigger_particle_burst(const core::StageNodeKey& key, std::uint32_t count) override
+    {
+        if (!m_controller_replay)
+            m_presentation.trigger_particle_burst(key, count);
+    }
     bool m_controller_replay = false;
     std::size_t m_controller_replay_position = 0;
     ControllerReplayLineage m_controller_replay_lineage;

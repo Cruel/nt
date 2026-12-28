@@ -2375,6 +2375,32 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
   }),
   strict({
     ...sceneInstructionCommon,
+    kind: z.literal('set-particle-emitting'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    emitting: z.boolean().nullable(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('trigger-particle-burst'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    count: z.number().int().min(1).max(65536),
+  }),
+  strict({
+    ...sceneInstructionCommon,
     kind: z.literal('set-composition-inputs'),
     owner: z.enum(['invocation', 'active-room']),
     target: strict({

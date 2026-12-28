@@ -2913,6 +2913,11 @@ Result<PresentationLoweringDraft, Diagnostics> PresentationProjector::prepare(
         if (!desired_audio)
             return Result<PresentationLoweringDraft, Diagnostics>::failure(
                 std::move(desired_audio).error());
+        auto desired_emitting = candidate.value_if()->bind_desired_particle_emitting(
+            state.stage_particle_emitting_state());
+        if (!desired_emitting)
+            return Result<PresentationLoweringDraft, Diagnostics>::failure(
+                std::move(desired_emitting).error());
         candidate.value_if()->bind_audio_triggers(state.stage_audio_triggers());
         candidate.value_if()->bind_blur_reservations(state.stage_blur_reservations());
         if (!desired_motion)

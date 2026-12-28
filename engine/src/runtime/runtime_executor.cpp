@@ -3219,14 +3219,46 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     m_gateway.inject_stage_impulse({mount->key, value.target.address},
                                                    value.impulse);
                     return std::nullopt;
+                } else if constexpr (std::is_same_v<
+                                         T, core::compiled::TriggerParticleBurstInstruction>) {
+                    // Disposable burst cues are suppressed during Semantic Skip.
+                    if (fast_forward)
+                        return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!owner)
+                        return fault(owner.error());
+                    const auto mount = resolve_model_playback_mount(
+                        m_project, m_state, *owner.value_if(), value.target.slot);
+                    if (!mount)
+                        return fault(execution_error("spatial.invalid_particle_burst",
+                                                     "Target Stage mount is unavailable."));
+                    if (enclosing_isolated_scene(m_project, m_state) &&
+                        std::holds_alternative<core::ContinuousStagePresentationOwner>(
+                            mount->key.owner))
+                        return fault(execution_error(
+                            "execution.scene_continuous_stage_isolated",
+                            "An isolated Scene cannot burst a Room Stage Particle Emitter"));
+                    const core::StageNodeKey key{mount->key, value.target.address};
+                    if (auto valid = m_state.validate_particle_burst(m_project, key, value.count);
+                        !valid)
+                        return fault(valid.error());
+                    if (auto advanced =
+                            commit(frame->scene, step, {sequential, core::SceneStepReady{}}))
+                        return advanced;
+                    m_gateway.trigger_particle_burst(key, value.count);
+                    return std::nullopt;
                 } else if constexpr (std::is_same_v<T, core::compiled::SetStageLightInstruction> ||
                                      std::is_same_v<
                                          T, core::compiled::SetStageParametersInstruction> ||
-                                     std::is_same_v<T, core::compiled::SetStageAudioInstruction>) {
+                                     std::is_same_v<T, core::compiled::SetStageAudioInstruction> ||
+                                     std::is_same_v<
+                                         T, core::compiled::SetParticleEmittingInstruction>) {
                     constexpr bool light =
                         std::is_same_v<T, core::compiled::SetStageLightInstruction>;
                     constexpr bool audio =
                         std::is_same_v<T, core::compiled::SetStageAudioInstruction>;
+                    constexpr bool particle =
+                        std::is_same_v<T, core::compiled::SetParticleEmittingInstruction>;
                     auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
                     if (!owner)
                         return fault(owner.error());
@@ -3235,7 +3267,9 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (!mount)
                         return fault(execution_error(light   ? "spatial.invalid_light_target"
                                                      : audio ? "spatial.invalid_audio_target"
-                                                             : "spatial.invalid_parameter_target",
+                                                     : particle
+                                                         ? "spatial.invalid_particle_emitting"
+                                                         : "spatial.invalid_parameter_target",
                                                      "Target Stage mount is unavailable."));
                     if (enclosing_isolated_scene(m_project, m_state) &&
                         std::holds_alternative<core::ContinuousStagePresentationOwner>(
@@ -3251,6 +3285,9 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                             return m_state.set_stage_node_light(m_project, key, value.patch);
                         else if constexpr (audio)
                             return m_state.set_stage_node_audio(m_project, key, value.write);
+                        else if constexpr (particle)
+                            return m_state.set_stage_node_particle_emitting(m_project, key,
+                                                                            value.emitting);
                         else
                             return m_state.set_stage_node_parameters(m_project, key, value.patch);
                     }();
@@ -3264,6 +3301,8 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                     if (source_state.stage_light_state() == m_state.stage_light_state() &&
                         source_state.stage_parameter_state() == m_state.stage_parameter_state() &&
                         source_state.stage_audio_state() == m_state.stage_audio_state() &&
+                        source_state.stage_particle_emitting_state() ==
+                            m_state.stage_particle_emitting_state() &&
                         source_state.stage_audio_triggers() == m_state.stage_audio_triggers())
                         return std::nullopt;
                     stage_pending_presentation(PendingSpatialCutOperation{}, source_state,

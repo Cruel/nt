@@ -1,6 +1,7 @@
 #include "internal.hpp"
 #include "../audio_loop_codec.hpp"
 #include "noveltea/core/model_playback.hpp"
+#include "noveltea/core/particle_spawner.hpp"
 #include "noveltea/core/prepared_model.hpp"
 #include "noveltea/core/stage_node_key.hpp"
 
@@ -2606,14 +2607,21 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
             ModelPlaybackInstruction{std::move(*id), std::move(condition), std::move(*cmd)}};
     }
     const bool stage_impulse = *kind == "inject-stage-impulse";
+    const bool particle_emitting = *kind == "set-particle-emitting";
+    const bool particle_burst = *kind == "trigger-particle-burst";
     const bool stage_parameters = *kind == "set-stage-parameters";
     const bool stage_audio_playing = *kind == "set-stage-audio-playing";
     const bool stage_audio_trigger = *kind == "trigger-stage-audio";
     const bool stage_audio =
         stage_audio_playing || stage_audio_trigger || *kind == "set-stage-audio-loop-range";
-    if (*kind == "set-stage-light" || stage_parameters || stage_audio || stage_impulse) {
+    if (*kind == "set-stage-light" || stage_parameters || stage_audio || stage_impulse ||
+        particle_emitting || particle_burst) {
         if (stage_impulse) {
             SCENE_FIELDS("owner", "target", "impulse");
+        } else if (particle_emitting) {
+            SCENE_FIELDS("owner", "target", "emitting");
+        } else if (particle_burst) {
+            SCENE_FIELDS("owner", "target", "count");
         } else if (stage_audio_playing) {
             SCENE_FIELDS("owner", "target", "playing");
         } else if (stage_audio_trigger) {
@@ -2626,6 +2634,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         const auto* owner_value = decoder.member(value, "owner", pointer);
         const auto* target = decoder.member(value, "target", pointer);
         const char* const patch_name = stage_impulse         ? "impulse"
+                                       : particle_emitting   ? "emitting"
+                                       : particle_burst      ? "count"
                                        : stage_audio_playing ? "playing"
                                        : stage_audio         ? "loopRange"
                                                              : "patch";
@@ -2638,7 +2648,8 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         const auto patch_path = pointer_child(pointer, patch_name);
         if (!owner || !target || !patch ||
             !decoder.object(*target, target_path, {"slotId", "address"}) ||
-            (!stage_parameters && !stage_audio && !stage_impulse &&
+            (!stage_parameters && !stage_audio && !stage_impulse && !particle_emitting &&
+             !particle_burst &&
              !decoder.object(*patch, patch_path,
                              {"enabled", "color", "groundColor", "intensity", "range",
                               "innerConeAngleDeg", "outerConeAngleDeg"})))
@@ -2767,6 +2778,27 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
             }
             decoder.error(k_code_variant, "Invalid Stage impulse.", patch_path);
             return std::nullopt;
+        }
+        if (particle_emitting) {
+            std::optional<bool> emitting;
+            if (!patch->is_null() && !(emitting = decoder.boolean(*patch, patch_path)))
+                return std::nullopt;
+            return SceneInstruction{SetParticleEmittingInstruction{std::move(*id),
+                                                                   std::move(condition),
+                                                                   *owner,
+                                                                   {*slot, std::move(address)},
+                                                                   emitting}};
+        }
+        if (particle_burst) {
+            const auto count = decoder.unsigned_integer<std::uint32_t>(*patch, patch_path);
+            if (!count || *count < 1 || *count > max_particle_count) {
+                decoder.error(k_code_number,
+                              "Particle burst count must be an integer in [1, maxParticles].",
+                              patch_path);
+                return std::nullopt;
+            }
+            return SceneInstruction{TriggerParticleBurstInstruction{
+                std::move(*id), std::move(condition), *owner, {*slot, std::move(address)}, *count}};
         }
         if (stage_audio) {
             StageAudioWrite write;

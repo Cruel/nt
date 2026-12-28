@@ -253,6 +253,38 @@ RoomCompositionDraftAccess::set_stage_node_audio(const std::optional<core::Stage
     return Result::success();
 }
 
+core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_stage_node_particle_emitting(
+    const std::optional<core::StageMountSlotId>& slot, std::string_view path,
+    std::optional<bool> emitting)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    if (!m_active || !m_draft || m_restricted)
+        return Result::failure(
+            gateway_error("stage_resolve.draft_closed", "Stage draft is unavailable in this hook"));
+    std::optional<core::StageMountSlotId> selected = slot;
+    if (!selected) {
+        for (const auto& stage : m_draft->stage_drafts)
+            if (const auto* node = resolve_draft_node(m_draft, stage.slot, path);
+                node && node->particle_emitter) {
+                if (selected)
+                    return Result::failure(
+                        gateway_error("stage_resolve.ambiguous_particle_emitting",
+                                      "Particle Emitter path matches more than one Stage"));
+                selected = stage.slot;
+            }
+    }
+    auto* node = m_active && selected && (!m_stage_slot || *m_stage_slot == *selected)
+                     ? resolve_draft_node(m_draft, *selected, path)
+                     : nullptr;
+    if (!node || !node->particle_emitter)
+        return Result::failure(gateway_error(
+            "stage_resolve.invalid_particle_emitting",
+            "Particle emitting requires an admitted public Particle Emitter and a valid value"));
+    auto& layer = m_stage_slot ? node->stage_particle_emitting : node->room_particle_emitting;
+    layer = emitting;
+    return Result::success();
+}
+
 core::Result<void, core::Diagnostics> RoomCompositionDraftAccess::set_stage_node_humanoid(
     const std::optional<core::StageMountSlotId>& slot, std::string_view path,
     core::compiled::ModelPlaybackAction action, std::optional<core::ModelGazeIntent> gaze,
@@ -2095,6 +2127,22 @@ RuntimeCommandGateway::set_stage_audio(const core::StageId& stage, core::StageNo
     if (!checked)
         return checked;
     return enqueue(SetStageAudioCommand{target->occurrence, target->key, write});
+}
+
+core::Result<void, core::Diagnostics>
+RuntimeCommandGateway::set_particle_emitting(const core::StageId& stage, core::StageNodePath path,
+                                             std::optional<bool> emitting)
+{
+    const auto* target = unique_gameplay_stage_node(stage, {{}, std::move(path)}, std::nullopt);
+    if (!target)
+        return core::Result<void, core::Diagnostics>::failure(
+            gateway_error("spatial.invalid_particle_emitting",
+                          "Particle Emitter target must be a unique mounted gameplay Stage Node"));
+    auto candidate = m_state;
+    auto checked = candidate.set_stage_node_particle_emitting(m_project, target->key, emitting);
+    if (!checked)
+        return checked;
+    return enqueue(SetParticleEmittingCommand{target->occurrence, target->key, emitting});
 }
 
 core::Result<void, core::Diagnostics>

@@ -83,6 +83,13 @@ public:
         if (m_stage_impulse_sink)
             m_stage_impulse_sink(key, impulse);
     }
+    using ParticleBurstSink = std::function<void(const core::StageNodeKey&, std::uint32_t)>;
+    void bind_particle_bursts(ParticleBurstSink sink) { m_particle_burst_sink = std::move(sink); }
+    void trigger_particle_burst(const core::StageNodeKey& key, std::uint32_t count) override
+    {
+        if (m_particle_burst_sink)
+            m_particle_burst_sink(key, count);
+    }
     using StagePlayback = std::function<core::Result<StageMotionPosition, core::Diagnostics>(
         const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
         const PlaybackIdentity* expected, const StageMotionControl* control)>;
@@ -223,6 +230,7 @@ public:
 private:
     StagePlayback m_stage_playback;
     StageImpulseSink m_stage_impulse_sink;
+    ParticleBurstSink m_particle_burst_sink;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile(const core::RuntimePresentationSnapshot& snapshot) override;
     void admit_acoustics(const core::RuntimePresentationSnapshot& snapshot);

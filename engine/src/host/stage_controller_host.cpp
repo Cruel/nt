@@ -342,6 +342,7 @@ std::optional<bool> StageControllerHost::invoke(
         return std::nullopt;
     }
     occurrence.context->flush_stage_impulses(m_stage_impulse_sink);
+    occurrence.context->flush_particle_bursts(m_particle_burst_sink);
     auto signals = occurrence.context->take_preview_signals();
     if (occurrence.context->capture_request() ==
             script::StageControllerContext::CaptureRequest::Release &&

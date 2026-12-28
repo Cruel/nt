@@ -253,8 +253,8 @@ std::optional<ParticleEmitter> decode_particle_emitter(Decoder& decoder, const J
 {
     if (!decoder.object(value, path,
                         {"processMaterial", "drawMaterial", "maxParticles", "emitting", "oneShot",
-                         "burstCount", "rate", "localSpace", "fixedFps", "maxSubsteps", "seed",
-                         "prewarmSteps", "pausePolicy", "pointerBrush"}))
+                         "burstCount", "rate", "rateScale", "speedScale", "localSpace", "fixedFps",
+                         "maxSubsteps", "seed", "prewarmSteps", "pausePolicy", "pointerBrush"}))
         return std::nullopt;
     const auto material = [&](std::string_view key) -> std::optional<MaterialApplication> {
         const auto* item = decoder.member(value, key, path);
@@ -292,6 +292,8 @@ std::optional<ParticleEmitter> decode_particle_emitter(Decoder& decoder, const J
     boolean("oneShot", result.one_shot);
     boolean("localSpace", result.local_space);
     result.rate = number_field(decoder, value, path, "rate", result.rate);
+    result.rate_scale = number_field(decoder, value, path, "rateScale", result.rate_scale);
+    result.speed_scale = number_field(decoder, value, path, "speedScale", result.speed_scale);
     if (const auto* item = field(value, "pausePolicy")) {
         const auto policy = decoder.enumeration<LayoutClockDomain>(
             *item, pointer_child(path, "pausePolicy"),

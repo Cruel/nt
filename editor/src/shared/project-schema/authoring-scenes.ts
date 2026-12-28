@@ -108,6 +108,8 @@ export const sceneStepTypeValues = [
   'set-stage-audio-playing',
   'set-stage-audio-loop-range',
   'trigger-stage-audio',
+  'set-particle-emitting',
+  'trigger-particle-burst',
   'inject-stage-impulse',
   'stage-playback',
   'video-playback',
@@ -749,6 +751,20 @@ const triggerStageAudioStepSchema = strict({
   owner: z.enum(scenePresentationOwnerValues),
   target: stageMotionTargetSchema,
 });
+const setParticleEmittingStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('set-particle-emitting'),
+  owner: z.enum(scenePresentationOwnerValues),
+  target: stageMotionTargetSchema,
+  emitting: z.boolean().nullable().describe('null clears the saved override.'),
+});
+const triggerParticleBurstStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('trigger-particle-burst'),
+  owner: z.enum(scenePresentationOwnerValues),
+  target: stageMotionTargetSchema,
+  count: z.number().int().min(1).max(65536),
+});
 const stageMotionStepSchema = z.discriminatedUnion('mode', [
   strict({
     ...commonRuntimeStep,
@@ -886,6 +902,8 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   setStageAudioPlayingStepSchema,
   setStageAudioLoopRangeStepSchema,
   triggerStageAudioStepSchema,
+  setParticleEmittingStepSchema,
+  triggerParticleBurstStepSchema,
   injectStageImpulseStepSchema,
   strict({
     ...commonRuntimeStep,
@@ -1265,6 +1283,22 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         type,
         owner: 'active-room',
         target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
+      };
+    case 'set-particle-emitting':
+      return {
+        ...common,
+        type,
+        owner: 'active-room',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
+        emitting: true,
+      };
+    case 'trigger-particle-burst':
+      return {
+        ...common,
+        type,
+        owner: 'active-room',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
+        count: 1,
       };
     case 'stage-playback':
       return {

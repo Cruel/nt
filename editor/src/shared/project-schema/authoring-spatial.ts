@@ -452,6 +452,12 @@ export const particleEmitterSchemaFor = <T extends z.ZodType>(material: T) =>
         .max(1_000_000)
         .optional()
         .describe('Particles per second. Defaults to 60.'),
+      rateScale: parameterComponent('particleEmitter', undefined, 'rateScale')
+        .optional()
+        .describe('Multiplies rate in [0, 16]. Defaults to 1.'),
+      speedScale: parameterComponent('particleEmitter', undefined, 'speedScale')
+        .optional()
+        .describe('Multiplies simulation step delta in [0, 16]. Defaults to 1.'),
       localSpace: z
         .boolean()
         .optional()
