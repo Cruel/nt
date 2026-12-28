@@ -107,6 +107,8 @@ struct SimulationStepProgramRequest {
     std::array<float, 32> impulse_positions{};
     std::array<float, 32> impulse_directions{};
     std::uint8_t impulse_count = 0;
+    std::array<float, 4> local_pointer{};
+    std::array<float, 4> local_pointer_state{};
 };
 
 struct RuntimePostprocessPass {

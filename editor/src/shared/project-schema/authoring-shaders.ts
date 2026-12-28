@@ -23,6 +23,8 @@ export const shaderUniformTypeValues = [
 ] as const;
 export const shaderInputBindingValues = [
   'engine.time',
+  'engine.local_pointer',
+  'engine.local_pointer_state',
   'engine.paint_dimensions',
   'engine.reference_to_world_raster_scale',
   'engine.context_logical_to_raster_scale',

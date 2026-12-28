@@ -100,6 +100,10 @@ TEST_CASE("StageControllerContext enforces parameter domains, privacy, transient
     target.attachments.emplace_back(core::Deformation{
         .behavior = weighted,
         .influence = core::DeformationInfluence{core::AssetId::create("weights").value()}});
+    target.reactive_drivers.push_back({core::ReactiveProperty::Position,
+                                       {},
+                                       core::LayoutClockDomain::Gameplay,
+                                       core::ReactiveSpring{100, 1, 10}});
     ctrl_root.children.push_back(target);
 
     auto clip_only = core::StageNode{.id = make_id("clip-only")};
@@ -116,6 +120,7 @@ TEST_CASE("StageControllerContext enforces parameter domains, privacy, transient
     priv_inner.attachments.emplace_back(core::Compositing{.emission = core::Emission{}});
     core::Composition comp{.id = core::CompositionId::create("priv").value(),
                            .nodes = {priv_inner}};
+    comp.nodes.front().reactive_drivers = target.reactive_drivers;
     defs.compositions.emplace(comp.id, comp);
 
     auto comp_mount = core::StageNode{.id = make_id("comp-mount")};
@@ -159,6 +164,17 @@ TEST_CASE("StageControllerContext enforces parameter domains, privacy, transient
         core::ControllerCommandBatchInput{owner_occ, nodes[1].key, {}});
     script::StageControllerContext ctx(owner_occ);
     ctx.begin(snapshot, eval_samples, batch);
+
+    const core::ReactiveSpringKick kick{core::ReactiveProperty::Position, {}, Vec3{1, 0, 0}};
+    CHECK(ctx.queue_stage_impulse(target_occ, kick));
+    CHECK_FALSE(ctx.queue_stage_impulse(priv_occ, kick));
+    CHECK_FALSE(ctx.queue_stage_impulse(stale_occ, kick));
+    std::vector<core::StageOccurrenceId> kicked;
+    ctx.flush_stage_impulses([&](auto node, const auto& impulse) {
+        kicked.push_back(node);
+        CHECK(std::get<core::ReactiveSpringKick>(impulse) == kick);
+    });
+    CHECK(kicked == std::vector{target_occ});
 
     // Valid read/write on owned node across mask, blur, and active weighted slot 'r'.
     CHECK(std::get<double>(*ctx.stage_parameter(target_occ, "compositing.mask.cutoff")) ==

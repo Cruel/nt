@@ -541,6 +541,10 @@ Engine::Impl::Impl()
               const auto found = inputs.find(id);
               return found == inputs.end() ? nullptr : found->second;
           },
+          .controller_stage_impulse = [this](core::StageOccurrenceId node,
+                                             const core::StageImpulse& impulse) {
+              m_stage_presentation.inject_stage_impulse(node, impulse, m_runtime_clock.current());
+          },
       }),
       m_presentation_layouts(m_game_host.runtime_layouts(), m_layout_realizer),
       m_preview_host(host::PreviewHost::Dependencies{
@@ -1475,6 +1479,16 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         // Install the package's gate first so that realization is deferred
         // until both exact revisions have their mandatory leases.
         m_game_host.runtime_presentation().bind_mandatory_asset_gate(&m_mandatory_assets);
+        m_game_host.runtime_presentation().bind_stage_impulses(
+            [this](const core::StageNodeKey& key, const core::StageImpulse& impulse) {
+                const auto* frame = m_stage_presentation.frame();
+                const auto* node =
+                    frame ? core::mounted_stage_node(*frame->snapshot, key) : nullptr;
+                if (node &&
+                    core::accepts_stage_impulse(node->attachments, node->reactive_drivers, impulse))
+                    m_stage_presentation.inject_stage_impulse(node->occurrence, impulse,
+                                                              m_runtime_clock.current());
+            });
         m_game_host.runtime_presentation().bind_stage_playback(
             [this](const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
                    const PlaybackIdentity* expected, const StageMotionControl* control) {
@@ -1710,6 +1724,7 @@ bool Engine::Impl::load_compiled_project(const std::string& logical_path, bool l
         (void)m_game_host.runtime_presentation().bind_snapshot_backend({});
         m_game_host.runtime_presentation().bind_drop_mask_source({});
         m_game_host.runtime_presentation().bind_stage_playback({});
+        m_game_host.runtime_presentation().bind_stage_impulses({});
         m_game_host.runtime_presentation().bind_model_pose_source({});
         m_game_host.runtime_presentation().bind_presentation_id_allocator({});
         m_game_host.runtime_presentation().bind_audio_id_allocator({});
@@ -2748,13 +2763,8 @@ bool Engine::Impl::tick()
              .stage_motion_samples = motion_samples});
         update_presentation_audio_backends(runtime_input_admitted);
     }
-    if (auto* game = m_game_host.running_game()) {
-        const auto outcomes = game->session().take_checkpoint_save_outcomes();
-        if (std::ranges::any_of(outcomes, [](const auto& outcome) {
-                return std::holds_alternative<core::CheckpointWriteSucceeded>(outcome);
-            }))
-            m_stage_presentation.reset_reactive();
-    }
+    if (auto* game = m_game_host.running_game())
+        (void)game->session().take_checkpoint_save_outcomes();
     if (measure_perf)
         perf_checkpoints[4] = SDL_GetPerformanceCounter();
     realize_layouts_and_bind_ui();
@@ -3838,6 +3848,9 @@ void Engine::Impl::handle_events()
         if (routed.pointer_update) {
             m_pointer_position = routed.pointer_update->reference_position;
             m_pointer_valid = routed.pointer_update->valid;
+            m_screen_ui_owns_pointer = routed.runtime_ui_result.consumed ||
+                                       routed.runtime_ui_result.wants_pointer ||
+                                       routed.debug_result.consumed;
         }
 
         bool presentation_pointer_consumed = false;
@@ -4328,19 +4341,35 @@ void Engine::Impl::realize_layouts_and_bind_ui()
     const auto model_pointer = m_pointer_valid ? std::optional{m_pointer_position} : std::nullopt;
     m_stage_presentation.set_model_pointer(model_pointer);
     m_focused_stage.set_model_pointer(model_pointer);
+    const auto* running = m_game_host.running_game();
+    const bool replay = running && running->session().controller_replay_active();
+    if (replay && !m_stage_impulse_replay) {
+        m_stage_presentation.reset_reactive();
+        m_stage_presentation.reset_simulations();
+    }
+    m_stage_impulse_replay = replay;
+    const bool modal_layout = m_game_host.runtime_layouts().evaluate_input_policy().gameplay ==
+                              presentation::GameplayInputDisposition::BlockedByLayout;
+    const bool pressed = (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_LMASK) != 0;
     if (m_pointer_valid) {
         m_stage_presentation.set_ripple_pointer(StagePresentationBackend::RipplePointerState{
             .reference_position = m_pointer_position,
             .admitted = m_stage_hotspots.pointer_admitted(),
-            .capture_active = m_stage_hotspots.capture_active() ||
-                              m_game_host.stage_controller_capture_active() ||
-                              m_input_router.gesture_captured()});
+            .capture_active =
+                m_screen_ui_owns_pointer || modal_layout || m_input_router.gesture_captured(),
+            .pressed = pressed,
+            .replay = replay,
+            .stage_capture_active = m_stage_hotspots.capture_active() ||
+                                    m_game_host.stage_controller_capture_active()});
         m_focused_stage.set_ripple_pointer(StagePresentationBackend::RipplePointerState{
             .reference_position = m_pointer_position,
             .admitted = m_focused_stage_input.pointer_admitted(),
-            .capture_active = m_focused_stage_input.capture_active() ||
-                              m_preview_host.focused_controller_capture_active() ||
-                              m_input_router.gesture_captured()});
+            .capture_active =
+                m_screen_ui_owns_pointer || modal_layout || m_input_router.gesture_captured(),
+            .pressed = pressed,
+            .replay = replay,
+            .stage_capture_active = m_focused_stage_input.capture_active() ||
+                                    m_preview_host.focused_controller_capture_active()});
     } else {
         m_stage_presentation.set_ripple_pointer(std::nullopt);
         m_focused_stage.set_ripple_pointer(std::nullopt);
@@ -5169,6 +5198,9 @@ void Engine::Impl::settle_layout_surface_pointer()
     if (routed.pointer_update) {
         m_pointer_position = routed.pointer_update->reference_position;
         m_pointer_valid = routed.pointer_update->valid;
+        m_screen_ui_owns_pointer = routed.runtime_ui_result.consumed ||
+                                   routed.runtime_ui_result.wants_pointer ||
+                                   routed.debug_result.consumed;
     }
     const Vec2 reference =
         normalized ? transform.normalized_game_viewport_to_reference(*normalized) : Vec2{};

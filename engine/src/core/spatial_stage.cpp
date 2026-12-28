@@ -2124,6 +2124,20 @@ const SimulationAttachment* stage_simulation(std::span<const StageAttachment> at
     return nullptr;
 }
 
+bool accepts_stage_impulse(std::span<const StageAttachment> attachments,
+                           std::span<const ReactiveDriver> drivers, const StageImpulse& impulse)
+{
+    if (const auto* spatial = std::get_if<SpatialImpulse>(&impulse))
+        return stage_simulation(attachments) && valid_spatial_impulse(*spatial);
+    const auto& kick = std::get<ReactiveSpringKick>(impulse);
+    if (!valid_spring_kick(kick))
+        return false;
+    for (std::size_t index = 0; index < drivers.size(); ++index)
+        if (matches_spring_kick(drivers[index], index, kick))
+            return true;
+    return false;
+}
+
 bool valid_simulation(const SimulationAttachment& value)
 {
     const auto within = [](auto number, auto low, auto high) {
@@ -2133,6 +2147,7 @@ bool valid_simulation(const SimulationAttachment& value)
            within(value.height, 16, 1024) && within(value.attachment_count, 1, 4) &&
            within(value.fixed_fps, 15, 120) && within(value.max_substeps, 1, 8) &&
            value.prewarm_steps <= 240 &&
+           (!value.pointer_brush || valid_pointer_brush(*value.pointer_brush)) &&
            (value.pause_policy == LayoutClockDomain::Gameplay ||
             value.pause_policy == LayoutClockDomain::UnscaledPresentation) &&
            valid_stage_parameter(simulation_time_scale_parameter, double{value.time_scale},
@@ -2901,6 +2916,26 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
                           "Flatten bounds require a flattened group and a positive rectangle "
                           "within the local coordinate range");
     const bool canvas = space == StageSpace::Canvas2D;
+    const bool derived_pointer_bounds =
+        (canvas && node.flatten && node.flatten_bounds) ||
+        std::ranges::any_of(node.attachments, [&](const StageAttachment& attachment) {
+            if (canvas)
+                return std::holds_alternative<Visual>(attachment);
+            const auto* mesh = std::get_if<Mesh>(&attachment);
+            return mesh && mesh->primitive == MeshPrimitive::Plane;
+        });
+    const auto needs_bounds = [&](const std::optional<PointerBrush>& brush) {
+        return brush && !brush->interaction_bounds && !derived_pointer_bounds;
+    };
+    const auto* simulation = stage_simulation(node.attachments);
+    if ((simulation && needs_bounds(simulation->pointer_brush)) ||
+        std::ranges::any_of(node.reactive_drivers, [&](const ReactiveDriver& driver) {
+            const auto* spring = std::get_if<ReactiveSpring>(&driver.filter);
+            return spring && needs_bounds(spring->pointer_brush);
+        }))
+        return fail<void>(
+            "spatial.pointer_brush_requires_bounds",
+            "Pointer brush requires interactionBounds on a Node without bounded geometry");
     if ((node.flatten && space == StageSpace::World3D) || (!node.flatten && node.flatten_material))
         return fail<void>("spatial.invalid_flatten", "Flatten is a Canvas-only group operation");
     namespace registry = stage_node_registry;
@@ -7872,17 +7907,21 @@ bool is_pointer_ripple(const std::optional<Deformation>& deformation) noexcept
 }
 } // namespace
 
+namespace {
 std::map<StageOccurrenceId, Vec2>
-resolve_ripple_pointer_uvs(std::span<const RipplePointerOutput> outputs,
-                           std::optional<Vec2> pointer, bool admitted, bool capture_active)
+resolve_pointer_uvs(std::span<const RipplePointerOutput> outputs, std::optional<Vec2> pointer,
+                    bool ripple_only, const std::map<StageOccurrenceId, Rect>& explicit_bounds)
 {
     std::map<StageOccurrenceId, Vec2> result;
-    if (!pointer || !admitted || capture_active || !std::isfinite(pointer->x) ||
-        !std::isfinite(pointer->y))
+    if (!pointer || !std::isfinite(pointer->x) || !std::isfinite(pointer->y))
         return result;
-    // The topmost eligible input-admitting viewport containing the pointer owns pointer authority.
-    // Display-only outputs never acquire authority, and an admitted viewport miss never selects a
-    // lower camera.
+    const auto canvas_uv = [&](StageOccurrenceId node, const Mat4& inverse, const Rect& bounds) {
+        const auto local = transform_point(inverse, {pointer->x, pointer->y, 0});
+        if (bounds.width > 0 && bounds.height > 0 && bounds.contains({local.x, local.y}))
+            result.emplace(node, Vec2{(local.x - bounds.x) / bounds.width,
+                                      (local.y - bounds.y) / bounds.height});
+    };
+    // A miss in the topmost input-admitting viewport never falls through.
     for (auto it = outputs.rbegin(); it != outputs.rend(); ++it) {
         if (!it->admits_input || !it->viewport.contains(*pointer))
             continue;
@@ -7890,49 +7929,81 @@ resolve_ripple_pointer_uvs(std::span<const RipplePointerOutput> outputs,
             const auto& world = *it->world;
             const auto ray =
                 camera_ray(world.projection, world.camera_world, world.viewport, *pointer);
-            if (ray) {
-                for (const auto& draw : world.draws) {
-                    if (!is_pointer_ripple(draw.deformation))
-                        continue;
-                    const auto* plane = std::get_if<Rect>(&draw.shape);
-                    if (!plane)
-                        continue;
-                    if (const auto hit = intersect_rectangle(*ray, draw.world, *plane);
-                        hit && hit->uv)
-                        result.emplace(draw.node, *hit->uv);
-                }
+            if (!ray)
+                break;
+            const auto plane_uv = [&](StageOccurrenceId node, const Mat4& transform, Rect bounds) {
+                if (const auto hit = intersect_rectangle(*ray, transform, bounds); hit && hit->uv)
+                    result.emplace(node, *hit->uv);
+            };
+            for (const auto& draw : world.draws) {
+                if (explicit_bounds.contains(draw.node) ||
+                    (ripple_only ? !is_pointer_ripple(draw.deformation)
+                                 : !std::holds_alternative<Mesh>(draw.attachment)))
+                    continue;
+                if (const auto* plane = std::get_if<Rect>(&draw.shape))
+                    plane_uv(draw.node, draw.world, *plane);
             }
+            for (const auto& node : world.evaluated_nodes)
+                if (const auto bounds = explicit_bounds.find(node.occurrence);
+                    bounds != explicit_bounds.end())
+                    plane_uv(node.occurrence, node.transform.world, bounds->second);
         } else if (it->canvas) {
             const auto& canvas = *it->canvas;
             for (const auto& sprite : canvas.sprites) {
-                if (!is_pointer_ripple(sprite.deformation))
+                if (explicit_bounds.contains(sprite.node) ||
+                    (ripple_only ? !is_pointer_ripple(sprite.deformation)
+                                 : sprite.text.has_value()))
                     continue;
                 if (const auto inverse = inverse_affine(sprite.projected)) {
-                    const auto local = transform_point(*inverse, {pointer->x, pointer->y, 0});
                     const auto& b = sprite.visual.bounds;
                     const auto fit = it->content_rect ? it->content_rect(sprite) : Rect{0, 0, 1, 1};
-                    const Rect content{b.x + b.width * fit.x, b.y + b.height * fit.y,
-                                       b.width * fit.width, b.height * fit.height};
-                    if (content.width > 0 && content.height > 0 &&
-                        content.contains({local.x, local.y}))
-                        result.emplace(sprite.node, Vec2{(local.x - content.x) / content.width,
-                                                         (local.y - content.y) / content.height});
+                    canvas_uv(sprite.node, *inverse,
+                              {b.x + b.width * fit.x, b.y + b.height * fit.y, b.width * fit.width,
+                               b.height * fit.height});
                 }
             }
-            for (const auto& [node, group] : canvas.groups) {
-                if (!is_pointer_ripple(group.deformation) || !group.frame_inverse || !group.bounds)
-                    continue;
-                const auto local =
-                    transform_point(*group.frame_inverse, {pointer->x, pointer->y, 0});
-                const auto& b = *group.bounds;
-                if (b.width > 0 && b.height > 0 && b.contains({local.x, local.y}))
-                    result.emplace(node,
-                                   Vec2{(local.x - b.x) / b.width, (local.y - b.y) / b.height});
-            }
+            for (const auto& [node, group] : canvas.groups)
+                if (!explicit_bounds.contains(node) &&
+                    (!ripple_only || is_pointer_ripple(group.deformation)) && group.frame_inverse &&
+                    group.bounds)
+                    canvas_uv(node, *group.frame_inverse, *group.bounds);
+            if (!explicit_bounds.empty() && it->mounted)
+                for (const auto& evaluated : canvas.evaluated_nodes) {
+                    const auto bounds = explicit_bounds.find(evaluated.occurrence);
+                    if (bounds == explicit_bounds.end())
+                        continue;
+                    const auto node = std::ranges::find(it->mounted->nodes, evaluated.occurrence,
+                                                        &MountedStageNode::occurrence);
+                    if (node == it->mounted->nodes.end())
+                        continue;
+                    const auto view =
+                        canvas_view_matrix(canvas.projection, canvas.camera_world, canvas.viewport,
+                                           node->canvas.zpos, node->canvas.zzoom);
+                    if (view)
+                        if (const auto inverse =
+                                inverse_affine(multiply(*view, evaluated.transform.world)))
+                            canvas_uv(evaluated.occurrence, *inverse, bounds->second);
+                }
         }
         break;
     }
     return result;
+}
+} // namespace
+
+std::map<StageOccurrenceId, Vec2>
+resolve_ripple_pointer_uvs(std::span<const RipplePointerOutput> outputs,
+                           std::optional<Vec2> pointer, bool admitted, bool capture_active)
+{
+    return resolve_pointer_uvs(outputs, admitted && !capture_active ? pointer : std::nullopt, true,
+                               {});
+}
+
+std::map<StageOccurrenceId, Vec2>
+resolve_local_pointer_uvs(std::span<const RipplePointerOutput> outputs, std::optional<Vec2> pointer,
+                          const std::map<StageOccurrenceId, Rect>& explicit_bounds)
+{
+    return resolve_pointer_uvs(outputs, pointer, false, explicit_bounds);
 }
 
 MountedStage::MountedStage(StageMountKey key_value, StageId stage_value, StageSpace space_value)

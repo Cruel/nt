@@ -1565,6 +1565,37 @@ class Validator {
                     counts[static_cast<unsigned>(A::flatten)] = node.contains("flatten") &&
                                                                 node.at("flatten").is_bool() &&
                                                                 node.at("flatten").as<bool>();
+                    const auto field = [](const Json& object, std::string_view key) -> const Json* {
+                        return object.is_object() && object.contains(key) ? &object.at(key)
+                                                                          : nullptr;
+                    };
+                    const auto* mesh = field(node, "mesh");
+                    const auto* primitive = mesh ? field(*mesh, "primitive") : nullptr;
+                    const auto* bindings = field(node, "bindings");
+                    const bool canvas_pointer_bounds =
+                        counts[static_cast<unsigned>(A::visual)] || node.contains("sourceUv") ||
+                        (bindings && (bindings->contains("visual.source") ||
+                                      bindings->contains("visual.tint"))) ||
+                        (counts[static_cast<unsigned>(A::flatten)] &&
+                         node.contains("flattenBounds"));
+                    const bool derived_pointer_bounds =
+                        (!canvas && primitive && *primitive == "plane") ||
+                        (!world && canvas_pointer_bounds);
+                    const auto check_brush = [&](const Json& attachment, const std::string& at) {
+                        const auto* brush = field(attachment, "pointerBrush");
+                        if (brush && brush->is_object() && !brush->contains("interactionBounds") &&
+                            !derived_pointer_bounds)
+                            issue(errors, at + "/pointerBrush/interactionBounds", "semantic." + id,
+                                  "Pointer brush requires interactionBounds on a Node without "
+                                  "bounded geometry.");
+                    };
+                    if (const auto* simulation = field(node, "simulationSurface"))
+                        check_brush(*simulation, location + "/simulationSurface");
+                    if (const auto* drivers = field(node, "reactiveDrivers");
+                        drivers && drivers->is_array())
+                        for (std::size_t j = 0; j < drivers->size(); ++j)
+                            check_brush(drivers->at(j),
+                                        location + "/reactiveDrivers/" + std::to_string(j));
                     const auto local_bounds = [&](const Json& owner, const char* name,
                                                   const std::string& pointer) {
                         const auto edge = [&](const Json& rect, const char* key) {

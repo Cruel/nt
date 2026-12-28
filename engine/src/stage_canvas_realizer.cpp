@@ -574,6 +574,13 @@ QuadCommand canvas_text(const core::CanvasSpriteDraw& draw, const PreparedStageT
 void refresh_canvas_groups(RealizedStageOutput& output, const StageMotionNodeSamples* motion)
 {
     for (auto& group : output.groups) {
+        core::LocalPointerSample sample;
+        if (motion)
+            if (const auto local = motion->local_pointer.find(group.node);
+                local != motion->local_pointer.end())
+                sample = local->second;
+        group.composite.local_pointer = sample.position;
+        group.composite.local_pointer_state = sample.state;
         if (const auto found = output.geometry.groups.find(group.node);
             found != output.geometry.groups.end()) {
             const auto& sampled = found->second;

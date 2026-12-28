@@ -62,6 +62,7 @@ import {
   stageMountOptionsShape,
   spatialLightPatchSchema,
   stageParameterPatchSchema,
+  stageImpulseSchema,
   validateModelPlaybackCommand,
   modelAuthoritativeGazeSchema,
   modelIkCommandIntentSchema,
@@ -103,6 +104,7 @@ export const sceneStepTypeValues = [
   'set-stage-audio-playing',
   'set-stage-audio-loop-range',
   'trigger-stage-audio',
+  'inject-stage-impulse',
   'stage-playback',
   'video-playback',
   'model-playback',
@@ -730,6 +732,13 @@ const setStageAudioLoopRangeStepSchema = strict({
     .nullable()
     .describe("inherit uses the Asset's markers. null clears the saved override."),
 });
+const injectStageImpulseStepSchema = strict({
+  ...commonRuntimeStep,
+  type: z.literal('inject-stage-impulse'),
+  owner: z.enum(scenePresentationOwnerValues),
+  target: stageMotionTargetSchema,
+  impulse: stageImpulseSchema,
+});
 const triggerStageAudioStepSchema = strict({
   ...commonRuntimeStep,
   type: z.literal('trigger-stage-audio'),
@@ -873,6 +882,7 @@ export const sceneStepDataSchema = z.discriminatedUnion('type', [
   setStageAudioPlayingStepSchema,
   setStageAudioLoopRangeStepSchema,
   triggerStageAudioStepSchema,
+  injectStageImpulseStepSchema,
   strict({
     ...commonRuntimeStep,
     type: z.literal('stage-playback'),
@@ -1236,6 +1246,14 @@ function buildDefaultSceneStep(type: SceneStepType, label?: string): SceneStepDa
         owner: 'active-room',
         target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
         loopRange: 'inherit',
+      };
+    case 'inject-stage-impulse':
+      return {
+        ...common,
+        type,
+        owner: 'active-room',
+        target: { slotId: 'default', address: { compositionInstances: [], terminal: ['node'] } },
+        impulse: { kind: 'simulation', u: 0.5, v: 0.5, radius: 0.08, strength: 0.05 },
       };
     case 'trigger-stage-audio':
       return {

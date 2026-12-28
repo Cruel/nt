@@ -1001,6 +1001,10 @@ void apply_motion_node_visual_samples(QuadCommand& command, core::StageOccurrenc
             record_material_readback(readback, node, command);
         return;
     }
+    if (const auto local = motion->local_pointer.find(node); local != motion->local_pointer.end()) {
+        command.local_pointer = local->second.position;
+        command.local_pointer_state = local->second.state;
+    }
     if (const auto op = motion->opacity.find(node);
         op != motion->opacity.end() && visual.base_visible) {
         auto blended = core::blend_motion_value(

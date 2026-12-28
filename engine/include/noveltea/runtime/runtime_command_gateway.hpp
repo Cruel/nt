@@ -32,6 +32,7 @@ class RuntimeProfileProgression;
 class RuntimeCommandGatewayServices {
 public:
     virtual ~RuntimeCommandGatewayServices() = default;
+    virtual void inject_stage_impulse(const core::StageNodeKey&, const core::StageImpulse&) {}
     [[nodiscard]] virtual core::Result<StageMotionPosition, core::Diagnostics>
     stage_playback(const core::StageNodeKey&, core::StageOccurrenceId, const PlaybackIdentity*,
                    const StageMotionControl*)
@@ -566,6 +567,11 @@ public:
     [[nodiscard]] const DeferredRuntimeCommandQueue& command_queue() const noexcept
     {
         return m_commands;
+    }
+    void inject_stage_impulse(const core::StageNodeKey& key, const core::StageImpulse& impulse)
+    {
+        if (m_services)
+            m_services->inject_stage_impulse(key, impulse);
     }
     [[nodiscard]] std::vector<RuntimeEvent> take_events() noexcept;
     [[nodiscard]] const std::vector<RuntimeEvent>& events() const noexcept { return m_events; }

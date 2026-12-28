@@ -100,6 +100,12 @@ public:
     FakePresentationRuntime();
     ~FakePresentationRuntime() override;
 
+    std::vector<std::pair<core::StageNodeKey, core::StageImpulse>> stage_impulses;
+    void inject_stage_impulse(const core::StageNodeKey& key,
+                              const core::StageImpulse& impulse) override
+    {
+        stage_impulses.emplace_back(key, impulse);
+    }
     void detach_operation_completion(core::PresentationOperationId operation) noexcept override;
     std::vector<core::CinematicPlaybackTerminal> take_cinematic_terminals() override;
     core::Result<core::CinematicPlaybackStatus, core::Diagnostics>

@@ -164,6 +164,8 @@ export const renderMaterialPreviewSurface: MaterialPreviewSurfaceRenderer = (
       geometry: previewGeometry(resource),
       semanticInputs: {
         'engine.time': frame.timeSeconds,
+        'engine.local_pointer': [0, 0, 0, 0],
+        'engine.local_pointer_state': [0, 0, 0, 0],
         'engine.transition_progress': (1 - Math.cos(frame.timeSeconds * Math.PI)) / 2,
         'engine.paint_dimensions': [width, height],
         'engine.reference_to_world_raster_scale': [1, 1],

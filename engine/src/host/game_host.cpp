@@ -260,6 +260,16 @@ public:
                                   .message = "Replay audio presentation has not been admitted"}});
     }
 
+    void inject_stage_impulse(const core::StageNodeKey& key,
+                              const core::StageImpulse& impulse) override
+    {
+        if (m_delegate && m_stage_impulses.empty() && !m_host.mandatory_assets_pending()) {
+            m_delegate->inject_stage_impulse(key, impulse);
+        } else if (m_stage_impulses.size() < 4096) {
+            m_stage_impulses.emplace_back(key, impulse);
+        }
+    }
+
     [[nodiscard]] const core::PresentationCheckpointStatus&
     checkpoint_status() const noexcept override
     {
@@ -371,6 +381,7 @@ public:
     void terminate(core::PresentationCancellationReason reason) override
     {
         m_operations.clear();
+        m_stage_impulses.clear();
         m_staged_cursor.reset();
         if (m_active)
             m_host.m_dependencies.runtime_ui.clear_gameplay_cursor();
@@ -430,6 +441,15 @@ public:
         return core::Result<void, core::Diagnostics>::success();
     }
 
+    void flush_stage_impulses()
+    {
+        auto impulses = std::exchange(m_stage_impulses, {});
+        if (m_delegate && m_host.m_running_game &&
+            !m_host.m_running_game->session().controller_replay_active())
+            for (const auto& [key, impulse] : impulses)
+                m_delegate->inject_stage_impulse(key, impulse);
+    }
+
     void detach() noexcept
     {
         m_delegate = nullptr;
@@ -459,6 +479,7 @@ private:
         std::optional<std::uint32_t> hotspot_x;
         std::optional<std::uint32_t> hotspot_y;
     };
+    std::vector<std::pair<core::StageNodeKey, core::StageImpulse>> m_stage_impulses;
     using StagedCursor = std::variant<CursorName, CursorImage>;
     using StagedOperation = std::variant<core::PresentationOperation, core::AudioOperation>;
 
@@ -2097,6 +2118,10 @@ bool GameHost::advance(GameHostAdvanceInput input)
         return true;
     }
 
+    if (m_running_game_presentation_port && !m_pending_runtime_replacement &&
+        !mandatory_assets_pending())
+        m_running_game_presentation_port->flush_stage_impulses();
+
     m_runtime_audio_adapter.advance_audio_sources(input.frame_clock.gameplay_delta,
                                                   input.frame_clock.unscaled_presentation_delta);
 
@@ -2163,6 +2188,12 @@ bool GameHost::advance(GameHostAdvanceInput input)
             if (initialized)
                 m_stage_controllers->set_model_pose_lookup(
                     m_dependencies.controller_model_pose_lookup);
+            m_stage_controllers->set_stage_impulse_sink(
+                [this](core::StageOccurrenceId node, const core::StageImpulse& impulse) {
+                    if (m_dependencies.controller_stage_impulse && m_running_game &&
+                        !m_running_game->session().controller_replay_active())
+                        m_dependencies.controller_stage_impulse(node, impulse);
+                });
             m_stage_controllers->set_audio_trigger([this](core::StageOccurrenceId source) {
                 m_runtime_audio_adapter.trigger_audio_source(source);
             });

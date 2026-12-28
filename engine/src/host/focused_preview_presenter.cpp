@@ -4144,6 +4144,10 @@ bool FocusedPreviewPresenter::set_controller_mode(
             m_dependencies.report(script_error(initialized.error()));
             return false;
         }
+        host->set_stage_impulse_sink([this](core::StageOccurrenceId node,
+                                            const core::StageImpulse& impulse) {
+            m_dependencies.stage.inject_stage_impulse(node, impulse, m_controller_clock.current());
+        });
         host->set_model_pose_lookup(
             [this](core::StageOccurrenceId id) -> std::shared_ptr<const core::ModelPoseInputs> {
                 const auto* frame = m_dependencies.stage.frame();

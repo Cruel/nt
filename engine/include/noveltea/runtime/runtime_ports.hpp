@@ -6,6 +6,7 @@
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/message_realization.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
+#include "noveltea/core/reactive_driver.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
 #include "noveltea/core/runtime_world_types.hpp"
@@ -273,6 +274,7 @@ struct PresentationAcceptance {
 class PresentationRuntimePort {
 public:
     virtual ~PresentationRuntimePort() = default;
+    virtual void inject_stage_impulse(const core::StageNodeKey&, const core::StageImpulse&) {}
     [[nodiscard]] virtual core::Result<StageMotionPosition, core::Diagnostics>
     stage_playback(const core::StageNodeKey&, core::StageOccurrenceId, const PlaybackIdentity*,
                    const StageMotionControl*)

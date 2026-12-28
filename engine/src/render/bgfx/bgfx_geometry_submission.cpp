@@ -569,6 +569,8 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                      .output_pipeline = output,
                      .occurrence_uniform_overrides = binding.material_uniform_overrides,
                      .occurrence_texture_overrides = binding.material_texture_overrides,
+                     .standard_inputs = {.local_pointer = binding.local_pointer,
+                                         .local_pointer_state = binding.local_pointer_state},
                      .prepared = &prepared,
                      .engine_3d = &world,
                      .model_slot = &part},
@@ -678,6 +680,8 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                  .output_pipeline = output,
                  .occurrence_uniform_overrides = binding.material_uniform_overrides,
                  .occurrence_texture_overrides = binding.material_texture_overrides,
+                 .standard_inputs = {.local_pointer = binding.local_pointer,
+                                     .local_pointer_state = binding.local_pointer_state},
                  .prepared = &prepared,
                  .engine_3d = &world},
                 shadow_surfaces, std::nullopt, &diagnostics);
@@ -1183,6 +1187,8 @@ bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMes
                 {.role = ShaderRole::Engine3D,
                  .occurrence_uniform_overrides = binding.material_uniform_overrides,
                  .occurrence_texture_overrides = binding.material_texture_overrides,
+                 .standard_inputs = {.local_pointer = binding.local_pointer,
+                                     .local_pointer_state = binding.local_pointer_state},
                  .prepared = &prepared,
                  .engine_3d = &world,
                  .model_slot = command.model ? &*command.model : nullptr},
@@ -2351,6 +2357,8 @@ bool GeometrySubmission::bind_material_quad(const QuadCommand& command,
     std::vector<ShaderProgramDiagnostic> diagnostics;
     auto inputs = m_shader_standard_inputs;
     inputs.paint_dimensions = {command.rect.width, command.rect.height};
+    inputs.local_pointer = command.local_pointer;
+    inputs.local_pointer_state = command.local_pointer_state;
     if (command.time_seconds)
         inputs.time_seconds = *command.time_seconds;
     inputs.hotspot_bounds = {command.hotspot_bounds.x, command.hotspot_bounds.y,

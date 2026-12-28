@@ -68,8 +68,40 @@ struct PointerParallax {
     double smooth_time_ms = 0;
     bool operator==(const PointerParallax&) const = default;
 };
+struct SpatialImpulse {
+    std::array<float, 4> position{};
+    std::array<float, 4> direction{};
+    bool operator==(const SpatialImpulse&) const = default;
+};
+[[nodiscard]] bool valid_spatial_impulse(const SpatialImpulse& impulse) noexcept;
+
+struct ReactiveSpringKick {
+    ReactiveProperty property;
+    std::string parameter;
+    ReactiveValue impulse;
+    std::optional<std::size_t> driver_index = std::nullopt;
+    bool operator==(const ReactiveSpringKick&) const = default;
+};
+using StageImpulse = std::variant<SpatialImpulse, ReactiveSpringKick>;
+
+struct PointerBrush {
+    std::optional<Rect> interaction_bounds = std::nullopt;
+    float radius = 0.08f;
+    float strength = 0.05f;
+    bool operator==(const PointerBrush&) const = default;
+};
+
+[[nodiscard]] bool valid_pointer_brush(const PointerBrush& brush) noexcept;
+
+struct LocalPointerSample {
+    std::array<float, 4> position{};
+    std::array<float, 4> state{};
+    bool operator==(const LocalPointerSample&) const = default;
+};
+
 struct ReactiveSpring {
     double stiffness, damping_ratio, max_displacement;
+    std::optional<PointerBrush> pointer_brush = std::nullopt;
     bool operator==(const ReactiveSpring&) const = default;
 };
 struct ReactiveSmoothDamp {
@@ -107,6 +139,13 @@ struct ReactiveFilterState {
     std::array<double, 3> value{}, velocity{};
     double elapsed = 0;
 };
+
+[[nodiscard]] std::optional<ReactiveProperty> reactive_property(std::string_view property);
+[[nodiscard]] bool valid_spring_kick(const ReactiveSpringKick& kick);
+[[nodiscard]] bool matches_spring_kick(const ReactiveDriver& driver, std::size_t index,
+                                       const ReactiveSpringKick& kick);
+void kick_reactive_spring(const ReactiveDriver& driver, ReactiveFilterState& state,
+                          const ReactiveValue& impulse);
 
 [[nodiscard]] bool valid_reactive_driver(const ReactiveDriver& driver);
 [[nodiscard]] std::uint64_t reactive_driver_seed(const StageNodeKey& key, std::size_t index);

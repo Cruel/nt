@@ -4526,6 +4526,8 @@ TEST_CASE("Interactive Ripple shares one pointer sample across cameras, live fee
                                          .amplitude = 0.25f,
                                          .wavelength = 0.4f,
                                          .phase = 90}}};
+    plane.reactive_drivers.push_back(
+        {ReactiveProperty::Position, {}, LayoutClockDomain::Gameplay, ReactiveSpring{100, 1, 2}});
     const auto stage_id = id<StageId>("world");
     SpatialDefinitions definitions;
     definitions.stages.emplace(
@@ -4545,6 +4547,7 @@ TEST_CASE("Interactive Ripple shares one pointer sample across cameras, live fee
     const auto snapshot = std::make_shared<const StageSnapshot>(occurrences.snapshot());
     REQUIRE(backend.reconcile(snapshot, PresentationSnapshotRevision::from_number(1), {200, 100}));
 
+    const auto plane_id = snapshot->stages.front().nodes.back().occurrence;
     const auto tick = [&](std::optional<StagePresentationBackend::RipplePointerState> pointer,
                           std::chrono::microseconds time = 1s) {
         backend.set_ripple_pointer(pointer);
@@ -4573,6 +4576,11 @@ TEST_CASE("Interactive Ripple shares one pointer sample across cameras, live fee
 
     // Pointer inside admitting viewport at (62.5, 37.5) -> local UV (0.75, 0.25) shared by all 3!
     tick(StagePresentationBackend::RipplePointerState{.reference_position = {62.5f, 37.5f}});
+    const auto samples = backend.frame()->ambient_samples.local_pointer;
+    REQUIRE(samples.size() == 1);
+    REQUIRE(samples.contains(plane_id));
+    CHECK(samples.at(plane_id).position == std::array<float, 4>{.75f, .25f, 0.f, 0.f});
+    CHECK(samples.at(plane_id).state == std::array<float, 4>{1.f, 0.f, 0.f, 1.f});
     const auto shared_curve = output_curve(0);
     REQUIRE(shared_curve);
     CHECK(shared_curve->kind == CurveSample::Kind::Ripple);
@@ -4593,6 +4601,28 @@ TEST_CASE("Interactive Ripple shares one pointer sample across cameras, live fee
                                                       .capture_active = true});
     CHECK_FALSE(output_curve(0).has_value());
 
+    CHECK(backend.frame()->ambient_samples.local_pointer.empty());
+
+    tick(StagePresentationBackend::RipplePointerState{.reference_position = {62.5f, 37.5f},
+                                                      .replay = true});
+    CHECK(backend.frame()->ambient_samples.local_pointer.empty());
+
+    // The spring's displaced draw still uses the undeformed Input Region.
+    RuntimeClockUpdate kick_clock{.gameplay_time = 1s};
+    backend.inject_stage_impulse(
+        plane_id, ReactiveSpringKick{ReactiveProperty::Position, {}, Vec3{10, 0, 0}}, kick_clock);
+    kick_clock.gameplay_time += 100ms;
+    const auto* current = backend.frame();
+    auto kicked = backend.sample_reactive(*current, current->outputs, kick_clock, std::nullopt);
+    REQUIRE(kicked);
+    const auto& displaced = std::get<WorldMeshBatch>(kicked->outputs.front().world->pass.content);
+    CHECK(displaced.commands.front().world !=
+          std::get<WorldMeshBatch>(current->outputs.front().world->pass.content)
+              .commands.front()
+              .world);
+    CHECK(backend.pick({50, 50}));
+    CHECK_FALSE(backend.pick({90, 50}));
+
     // Departing pointer leaves no persistent impulse.
     tick(StagePresentationBackend::RipplePointerState{.reference_position = {62.5f, 37.5f}});
     REQUIRE(output_curve(0).has_value());
@@ -4612,6 +4642,7 @@ TEST_CASE("Interactive Ripple shares one pointer sample across cameras, live fee
     tick(StagePresentationBackend::RipplePointerState{.reference_position = {62.5f, 37.5f},
                                                       .explicit_preview = true});
     CHECK(output_curve(0) == shared_curve);
+    CHECK(backend.frame()->ambient_samples.local_pointer.empty());
 }
 
 TEST_CASE("World plane Sway moves in local metres under a fixed local mask",

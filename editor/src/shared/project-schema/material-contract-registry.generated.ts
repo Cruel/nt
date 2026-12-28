@@ -43,7 +43,7 @@ export const materialContractPresetIds = [
 ] as const;
 
 export const materialContractFingerprints = {
-  'engine-2d': 'sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe',
+  'engine-2d': 'sha256:84825af836a723228d478628981262446dec4cf82b3f4007173809528973c013',
   'active-text': 'sha256:e99d39089af04deed8dffd0e4cf3c3868b9e6c6f4786d563e6838e03659d3f30',
   'typewriter-fade': 'sha256:99c6a184112baf8a4f3b119bc69d4dd25e2a09bcd1919ed3a441ca55e2d194f0',
   'fade-across': 'sha256:2948b499aa9dfa01e13f4b12be5217c702160c7f136adbdb136dd1b945b68432',
@@ -65,14 +65,14 @@ export const materialContractFingerprints = {
   'transition-rule-mask': 'sha256:7117e4813e8b600449605fc96830a3554842d0992c233d053ebecdf2beba7026',
   'transition-wipe': 'sha256:2564563cc1f8e3adc210fe3cfffac4a78b8a294097452fe48d499e27c0ce614c',
   'transition-iris': 'sha256:a229c35f6328e6c88d46e1d5243ba8e00bc26748fc9dc7530751feb52dc40267',
-  'engine-3d-unlit': 'sha256:f7c68717261cf47c409a181a2b4641fc3739dfecce2c86d3180913a4aed587e8',
-  'engine-3d-pbr': 'sha256:25f7ed0907dfe8d78abf601b63f98289a7ac50a0c31be323c4a9f261ac0aed73',
-  'engine-3d-toon': 'sha256:51445521cd53a1d06057e8808cc653796b3cbae77e7c58fe146c20d1a28dd056',
-  'engine-3d-mtoon': 'sha256:77a429098f29d62d7bb5e1b67396758bc4b87a9fd97e8bf90eb1c41f56716190',
+  'engine-3d-unlit': 'sha256:db9de9daadbf79e9fbd2efa69fd207c509ff3e979061c1429647b479db4e38e7',
+  'engine-3d-pbr': 'sha256:11a756ca71f25a025d69d8c9da2f435149c48a9c3fa2b16b1798b4fbb9d0c659',
+  'engine-3d-toon': 'sha256:d14ca2ba5ca4436f4c2e6a52616ea350a73a7de46a4d7a8764eb164cf0f411b8',
+  'engine-3d-mtoon': 'sha256:9ba9f0ade79bf6afd08e0c3799b9812039d3439a5b4f5e034a85b1c316383a22',
   'simulation-shallow-water':
-    'sha256:f759b328b8db393c169643bde05e069391eff7181124bbf2343a8752682f8652',
+    'sha256:4d1a9b566be7a2c69abc47bcf6cc218b00d5016c81283cfe1c760a2c1edea694',
   'simulation-trail-fade':
-    'sha256:235970e2666cd45c3a108023d35a44901200e492f24c9fef7bd16057c996b732',
+    'sha256:62d61682f08147d2e79e22491dbff82acb59e1e49f47b0c93db7a5ac9ee7f807',
 } as const;
 
 export const materialContractRegistry = {

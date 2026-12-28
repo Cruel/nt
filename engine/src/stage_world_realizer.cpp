@@ -600,6 +600,11 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
                 bind_sprite_material(binding, sprite.visual, sprite, world.geometry.viewport, 1.0f,
                                      clock, true);
                 if (motion) {
+                    if (const auto local = motion->local_pointer.find(draw.node);
+                        local != motion->local_pointer.end()) {
+                        binding.local_pointer = local->second.position;
+                        binding.local_pointer_state = local->second.state;
+                    }
                     const auto params = motion->material_parameters.find(draw.node);
                     if (params != motion->material_parameters.end())
                         apply_material_motion_samples(binding, params->second);

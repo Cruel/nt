@@ -33,6 +33,7 @@ struct StageMotionNodeSamples {
     std::map<StageOccurrenceId, double> deformation_seconds = {};
     // Resolved undeformed artwork UV (y down) per occurrence for pointer-driven ripples.
     std::map<StageOccurrenceId, Vec2> deformation_pointer_uv = {};
+    std::map<StageOccurrenceId, LocalPointerSample> local_pointer = {};
 };
 
 [[nodiscard]] Result<std::optional<std::pair<MotionTrack, MotionTrackRefKind>>, Diagnostics>

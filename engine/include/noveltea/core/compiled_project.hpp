@@ -16,6 +16,7 @@
 #include "noveltea/core/model_humanoid_intent.hpp"
 #include "noveltea/core/motion_loop.hpp"
 #include "noveltea/core/motion_policy.hpp"
+#include "noveltea/core/reactive_driver.hpp"
 #include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_audio.hpp"
 #include "noveltea/core/stage_light.hpp"
@@ -2084,6 +2085,13 @@ struct SetStageAudioInstruction {
     StageMotionInstructionTarget target;
     StageAudioWrite write;
 };
+struct InjectStageImpulseInstruction {
+    SceneStepId id;
+    std::optional<Condition> condition;
+    ScenePresentationOwner owner;
+    StageMotionInstructionTarget target;
+    StageImpulse impulse;
+};
 enum class ModelPlaybackAction : std::uint8_t {
     Play,
     Pause,
@@ -2280,7 +2288,8 @@ using SceneInstruction =
                  MountStageInstruction, UnmountStageInstruction, RunStageActivityInstruction,
                  AudioFilterInstruction, StagePlaybackInstruction, VideoPlaybackInstruction,
                  WaitPlaybackInstruction, ModelPlaybackInstruction, SetStageLightInstruction,
-                 SetStageParametersInstruction, SetStageAudioInstruction, PlayVideoInstruction>;
+                 SetStageParametersInstruction, SetStageAudioInstruction,
+                 InjectStageImpulseInstruction, PlayVideoInstruction>;
 struct SceneEventTimeline {
     std::string track_id;
     std::uint64_t start_ms = 0;

@@ -3195,6 +3195,30 @@ core::FlowRunOutcome RuntimeExecutor::run_until_blocked(std::size_t instruction_
                                      *m_state.blocker()}}
                                : std::optional<core::FlowRunOutcome>{
                                      core::FlowPresentationBoundaryOutcome{}};
+                } else if constexpr (std::is_same_v<
+                                         T, core::compiled::InjectStageImpulseInstruction>) {
+                    if (fast_forward)
+                        return commit(frame->scene, step, {sequential, core::SceneStepReady{}});
+                    auto owner = resolve_scene_presentation_owner(m_state, *frame, value.owner);
+                    if (!owner)
+                        return fault(owner.error());
+                    const auto mount = resolve_model_playback_mount(
+                        m_project, m_state, *owner.value_if(), value.target.slot);
+                    if (!mount)
+                        return fault(execution_error("spatial.invalid_impulse_target",
+                                                     "Target Stage mount is unavailable."));
+                    if (enclosing_isolated_scene(m_project, m_state) &&
+                        std::holds_alternative<core::ContinuousStagePresentationOwner>(
+                            mount->key.owner))
+                        return fault(execution_error(
+                            "execution.scene_continuous_stage_isolated",
+                            "An isolated Scene cannot inject a Room Stage impulse"));
+                    if (auto advanced =
+                            commit(frame->scene, step, {sequential, core::SceneStepReady{}}))
+                        return advanced;
+                    m_gateway.inject_stage_impulse({mount->key, value.target.address},
+                                                   value.impulse);
+                    return std::nullopt;
                 } else if constexpr (std::is_same_v<T, core::compiled::SetStageLightInstruction> ||
                                      std::is_same_v<
                                          T, core::compiled::SetStageParametersInstruction> ||

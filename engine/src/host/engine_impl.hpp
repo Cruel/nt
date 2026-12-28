@@ -309,6 +309,8 @@ struct Engine::Impl final : private presentation::RuntimeSystemLayoutHost {
     uint64_t m_next_frame_counter = 0;
     Vec2 m_pointer_position{};
     bool m_pointer_valid = false;
+    bool m_screen_ui_owns_pointer = false;
+    bool m_stage_impulse_replay = false;
     // Retain host-logical mouse coordinates across reference/viewport changes.
     // Touch positions never synthesize stationary mouse hover.
     std::optional<Vec2> m_panel_host_pointer;

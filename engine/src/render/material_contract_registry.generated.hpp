@@ -82,7 +82,9 @@ inline constexpr std::array<MaterialContractSamplerSlot, 4> role_engine_2d_sampl
     },
 }};
 
-inline constexpr std::array<MaterialContractStandardSemantic, 8> role_engine_2d_standard_semantics{{
+inline constexpr std::array<MaterialContractStandardSemantic, 10> role_engine_2d_standard_semantics{{
+    {.semantic = "engine.local_pointer", .logical_type = "vec4"},
+    {.semantic = "engine.local_pointer_state", .logical_type = "vec4"},
     {.semantic = "engine.premultiplied_textures", .logical_type = "vec4"},
     {.semantic = "engine.time", .logical_type = "float"},
     {.semantic = "engine.paint_dimensions", .logical_type = "vec2"},
@@ -614,7 +616,9 @@ inline constexpr std::array<MaterialContractSamplerSlot, 17> role_engine_3d_samp
     },
 }};
 
-inline constexpr std::array<MaterialContractStandardSemantic, 0> role_engine_3d_standard_semantics{{
+inline constexpr std::array<MaterialContractStandardSemantic, 2> role_engine_3d_standard_semantics{{
+    {.semantic = "engine.local_pointer", .logical_type = "vec4"},
+    {.semantic = "engine.local_pointer_state", .logical_type = "vec4"},
 }};
 
 inline constexpr std::array<MaterialContractInterfaceSlot, 2> role_simulation_attributes{{
@@ -702,7 +706,9 @@ inline constexpr std::array<MaterialContractSamplerSlot, 5> role_simulation_samp
     },
 }};
 
-inline constexpr std::array<MaterialContractStandardSemantic, 0> role_simulation_standard_semantics{{
+inline constexpr std::array<MaterialContractStandardSemantic, 2> role_simulation_standard_semantics{{
+    {.semantic = "engine.local_pointer", .logical_type = "vec4"},
+    {.semantic = "engine.local_pointer_state", .logical_type = "vec4"},
 }};
 
 inline constexpr std::array<MaterialRoleContract, 8> roles{{
@@ -1116,7 +1122,7 @@ inline constexpr std::array<MaterialPresetContract, 26> presets{{
         .label = "Engine 2D",
         .role = "engine-2d",
         .contract_identity = "noveltea.material-preset:engine-2d:1",
-        .contract_fingerprint = "sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
+        .contract_fingerprint = "sha256:84825af836a723228d478628981262446dec4cf82b3f4007173809528973c013",
         .vertex_source = "engine:/vs_quad.sc",
         .fragment_source = "engine:/fs_quad.sc",
         .varying_definition = "engine:/varying.def.sc",
@@ -1477,7 +1483,7 @@ inline constexpr std::array<MaterialPresetContract, 26> presets{{
         .label = "Engine 3D Unlit",
         .role = "engine-3d",
         .contract_identity = "noveltea.material-preset:engine-3d-unlit:1",
-        .contract_fingerprint = "sha256:f7c68717261cf47c409a181a2b4641fc3739dfecce2c86d3180913a4aed587e8",
+        .contract_fingerprint = "sha256:db9de9daadbf79e9fbd2efa69fd207c509ff3e979061c1429647b479db4e38e7",
         .vertex_source = "engine:/world/vs_engine_3d.sc",
         .fragment_source = "engine:/world/fs_engine_3d_unlit.sc",
         .varying_definition = "engine:/world/varying.def.sc",
@@ -1496,7 +1502,7 @@ inline constexpr std::array<MaterialPresetContract, 26> presets{{
         .label = "Engine 3D PBR",
         .role = "engine-3d",
         .contract_identity = "noveltea.material-preset:engine-3d-pbr:1",
-        .contract_fingerprint = "sha256:25f7ed0907dfe8d78abf601b63f98289a7ac50a0c31be323c4a9f261ac0aed73",
+        .contract_fingerprint = "sha256:11a756ca71f25a025d69d8c9da2f435149c48a9c3fa2b16b1798b4fbb9d0c659",
         .vertex_source = "engine:/world/vs_engine_3d.sc",
         .fragment_source = "engine:/world/fs_engine_3d_pbr.sc",
         .varying_definition = "engine:/world/varying.def.sc",
@@ -1515,7 +1521,7 @@ inline constexpr std::array<MaterialPresetContract, 26> presets{{
         .label = "Engine 3D Toon",
         .role = "engine-3d",
         .contract_identity = "noveltea.material-preset:engine-3d-toon:1",
-        .contract_fingerprint = "sha256:51445521cd53a1d06057e8808cc653796b3cbae77e7c58fe146c20d1a28dd056",
+        .contract_fingerprint = "sha256:d14ca2ba5ca4436f4c2e6a52616ea350a73a7de46a4d7a8764eb164cf0f411b8",
         .vertex_source = "engine:/world/vs_engine_3d.sc",
         .fragment_source = "engine:/world/fs_engine_3d_toon.sc",
         .varying_definition = "engine:/world/varying.def.sc",
@@ -1534,7 +1540,7 @@ inline constexpr std::array<MaterialPresetContract, 26> presets{{
         .label = "Engine 3D MToon",
         .role = "engine-3d",
         .contract_identity = "noveltea.material-preset:engine-3d-mtoon:1",
-        .contract_fingerprint = "sha256:77a429098f29d62d7bb5e1b67396758bc4b87a9fd97e8bf90eb1c41f56716190",
+        .contract_fingerprint = "sha256:9ba9f0ade79bf6afd08e0c3799b9812039d3439a5b4f5e034a85b1c316383a22",
         .vertex_source = "engine:/world/vs_engine_3d.sc",
         .fragment_source = "engine:/world/fs_engine_3d_mtoon.sc",
         .varying_definition = "engine:/world/varying.def.sc",
@@ -1553,7 +1559,7 @@ inline constexpr std::array<MaterialPresetContract, 26> presets{{
         .label = "Shallow Water",
         .role = "simulation",
         .contract_identity = "noveltea.material-preset:simulation-shallow-water:1",
-        .contract_fingerprint = "sha256:f759b328b8db393c169643bde05e069391eff7181124bbf2343a8752682f8652",
+        .contract_fingerprint = "sha256:4d1a9b566be7a2c69abc47bcf6cc218b00d5016c81283cfe1c760a2c1edea694",
         .vertex_source = "engine:/simulation/vs_simulation.sc",
         .fragment_source = "engine:/simulation/fs_simulation_shallow_water.sc",
         .varying_definition = "engine:/simulation/varying.def.sc",
@@ -1572,7 +1578,7 @@ inline constexpr std::array<MaterialPresetContract, 26> presets{{
         .label = "Trail Fade",
         .role = "simulation",
         .contract_identity = "noveltea.material-preset:simulation-trail-fade:1",
-        .contract_fingerprint = "sha256:235970e2666cd45c3a108023d35a44901200e492f24c9fef7bd16057c996b732",
+        .contract_fingerprint = "sha256:62d61682f08147d2e79e22491dbff82acb59e1e49f47b0c93db7a5ac9ee7f807",
         .vertex_source = "engine:/simulation/vs_simulation.sc",
         .fragment_source = "engine:/simulation/fs_simulation_trail_fade.sc",
         .varying_definition = "engine:/simulation/varying.def.sc",

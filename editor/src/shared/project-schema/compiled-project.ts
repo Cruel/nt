@@ -69,6 +69,7 @@ import {
   spatialLightSchema,
   spatialLightPatchSchema,
   stageParameterPatchSchema,
+  stageImpulseSchema,
   spatialToneMappingSchema,
   validateModelPlaybackCommand,
 } from './authoring-spatial';
@@ -2333,6 +2334,19 @@ const sceneInstructionSchema = z.discriminatedUnion('kind', [
       }),
     }),
     loopRange: audioLoopOverrideSchema.nullable(),
+  }),
+  strict({
+    ...sceneInstructionCommon,
+    kind: z.literal('inject-stage-impulse'),
+    owner: z.enum(['invocation', 'active-room', 'runtime-session']),
+    target: strict({
+      slotId: id,
+      address: strict({
+        compositionInstances: z.array(z.array(id).min(1).max(128)).max(16),
+        terminal: z.array(id).min(1).max(128),
+      }),
+    }),
+    impulse: stageImpulseSchema,
   }),
   strict({
     ...sceneInstructionCommon,

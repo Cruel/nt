@@ -61,11 +61,23 @@ import {
 
 const finite = z.number().finite();
 const positive = finite.positive();
+const rect = z.object({ x: finite, y: finite, width: positive, height: positive }).strict();
+const pointerBrushSchema = z
+  .object({
+    interactionBounds: rect.optional().describe('Node-local XY bounds, at z = 0 in World3D.'),
+    radius: positive
+      .max(1)
+      .optional()
+      .describe('UV radius of a Simulation impulse. Defaults to 0.08.'),
+    strength: finite.min(-1).max(1).optional().describe('Impulse strength. Defaults to 0.05.'),
+  })
+  .strict();
 const vec2 = z.tuple([finite, finite]);
 const vec3 = z.tuple([finite, finite, finite]);
 const size3 = z.tuple([positive, positive, positive]);
+const reactiveProperties = ['position', 'rotationDeg', 'scale', 'pivot'] as const;
 const reactiveTransformTarget = {
-  property: z.enum(['position', 'rotationDeg', 'scale', 'pivot']),
+  property: z.enum(reactiveProperties),
   clock: z.enum(['gameplay', 'unscaled']).optional(),
 };
 const reactiveMaterialTarget = {
@@ -91,6 +103,58 @@ const reactiveStageVectorTarget = {
   parameter: z.enum(reactiveStageVectorPaths as [string, ...string[]]),
   clock: reactiveTransformTarget.clock,
 };
+const springImpulseFields = {
+  kind: z.literal('spring'),
+  driverIndex: z.number().int().min(1).max(64).optional(),
+};
+const springStageChannel = (paths: string[]) =>
+  z
+    .object({
+      property: z.literal('stageParameter'),
+      parameter: z.enum(paths as [string, ...string[]]),
+    })
+    .strict();
+export const stageImpulseSchema = z.union([
+  z
+    .object({
+      kind: z.literal('simulation'),
+      u: finite.min(0).max(1),
+      v: finite.min(0).max(1),
+      radius: positive.max(1),
+      strength: finite.min(-1).max(1),
+      dirX: finite.optional(),
+      dirY: finite.optional(),
+      dirZ: finite.optional(),
+      flags: finite.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...springImpulseFields,
+      channel: z.object({ property: z.enum(reactiveProperties) }).strict(),
+      velocity: vec3,
+    })
+    .strict(),
+  z
+    .object({
+      ...springImpulseFields,
+      channel: springStageChannel(reactiveStageVectorPaths),
+      velocity: vec2,
+    })
+    .strict(),
+  z
+    .object({
+      ...springImpulseFields,
+      channel: z.union([
+        z
+          .object({ property: z.literal('materialParameter'), parameter: z.string().min(1) })
+          .strict(),
+        springStageChannel(reactiveStageScalarPaths),
+      ]),
+      velocity: finite,
+    })
+    .strict(),
+]);
 const nonnegative = finite.nonnegative();
 const reactiveFilters = <T extends z.ZodRawShape, A extends z.ZodType, B extends z.ZodType>(
   target: T,
@@ -114,6 +178,7 @@ const reactiveFilters = <T extends z.ZodRawShape, A extends z.ZodType, B extends
         stiffness: positive,
         dampingRatio: positive,
         maxDisplacement: positive,
+        pointerBrush: pointerBrushSchema.optional(),
       })
       .strict(),
     z
@@ -152,7 +217,6 @@ export const reactiveDriverSchema = z.union([
   reactiveFilters(reactiveStageScalarTarget, finite, nonnegative),
   reactiveFilters(reactiveStageVectorTarget, vec2, z.tuple([nonnegative, nonnegative])),
 ]);
-const rect = z.object({ x: finite, y: finite, width: positive, height: positive }).strict();
 export const spatialVisualColorSchema = z
   .string()
   .regex(/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u);
@@ -333,6 +397,7 @@ export const simulationSurfaceSchemaFor = <T extends z.ZodType>(material: T) => 
         .enum(['gameplay', 'unscaled'])
         .optional()
         .describe('gameplay, the default, stops with gameplay pause. unscaled keeps running.'),
+      pointerBrush: pointerBrushSchema.optional(),
       timeScale: parameterComponent('simulationSurface', undefined, 'timeScale')
         .optional()
         .describe('0 freezes the field without clearing it. Defaults to 1.'),
@@ -1264,7 +1329,16 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
         visual?: unknown;
         visualOutput?: unknown;
         layoutSurface?: unknown;
+        flatten?: boolean;
+        flattenBounds?: unknown;
+        materialApplication?: unknown;
+        visualColor?: unknown;
+        sourceUv?: unknown;
+        bindings?: Record<string, unknown>;
+        simulationSurface?: { pointerBrush?: z.infer<typeof pointerBrushSchema> };
+        reactiveDrivers?: { pointerBrush?: z.infer<typeof pointerBrushSchema> }[];
         mesh?: {
+          primitive?: string;
           transparent?: boolean;
           castShadows?: boolean;
           materialApplication?: unknown;
@@ -1331,6 +1405,37 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
       const visit = (nodes: Node[], path: (string | number)[]) => {
         nodes.forEach((node, index) => {
           const nodePath = [...path, index];
+          const derivedBounds =
+            (value.space !== 'canvas-2d' && node.mesh?.primitive === 'plane') ||
+            (value.space !== 'world-3d' &&
+              Boolean(
+                (node.flatten && node.flattenBounds) ||
+                node.visual ||
+                node.visualColor ||
+                node.visualOutput ||
+                node.materialApplication ||
+                node.sourceUv ||
+                node.bindings?.['visual.source'] ||
+                node.bindings?.['visual.tint'],
+              ));
+          if (!derivedBounds) {
+            const requireBounds = (
+              brush: z.infer<typeof pointerBrushSchema> | undefined,
+              path: (string | number)[],
+            ) => {
+              if (brush && !brush.interactionBounds)
+                ctx.addIssue({
+                  code: 'custom',
+                  path: [...nodePath, ...path, 'pointerBrush', 'interactionBounds'],
+                  message:
+                    'Pointer brush requires interactionBounds on a Node without bounded geometry.',
+                });
+            };
+            requireBounds(node.simulationSurface?.pointerBrush, ['simulationSurface']);
+            node.reactiveDrivers?.forEach((driver, i) =>
+              requireBounds(driver.pointerBrush, ['reactiveDrivers', i]),
+            );
+          }
           if (billboardViolation(value.space, node))
             ctx.addIssue({
               code: 'custom',

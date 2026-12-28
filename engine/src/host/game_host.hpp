@@ -122,6 +122,8 @@ public:
             controller_transient_admission;
         std::function<std::shared_ptr<const core::ModelPoseInputs>(core::StageOccurrenceId)>
             controller_model_pose_lookup = {};
+        std::function<void(core::StageOccurrenceId, const core::StageImpulse&)>
+            controller_stage_impulse = {};
     };
 
     explicit GameHost(Dependencies dependencies) noexcept;

@@ -341,6 +341,7 @@ std::optional<bool> StageControllerHost::invoke(
             node, attachment, "stage.controller_fault", invoked.error().message));
         return std::nullopt;
     }
+    occurrence.context->flush_stage_impulses(m_stage_impulse_sink);
     auto signals = occurrence.context->take_preview_signals();
     if (occurrence.context->capture_request() ==
             script::StageControllerContext::CaptureRequest::Release &&

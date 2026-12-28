@@ -4,6 +4,8 @@
 #include "noveltea/runtime/runtime_command_gateway.hpp"
 #include "noveltea/script/stage_controller_context.hpp"
 
+#include <catch2/generators/catch_generators.hpp>
+
 namespace noveltea::script::test {
 using namespace runtime_session_fixture;
 
@@ -91,6 +93,64 @@ TEST_CASE("Scene Light cues reconstruct through semantic Rollback", "[lighting]"
     REQUIRE(rewound);
     check(rewound.value()->publish_initial_state());
     CHECK(intensity(*rewound.value()) == 0.5f);
+}
+
+TEST_CASE("Stage impulse Scene cues are transient and suppressed by Semantic Skip",
+          "[stage-impulse]")
+{
+    const bool skip = GENERATE(false, true);
+    Fixture fixture("scene-program.json", {}, [](jsoncons::json& document) {
+        using Json = jsoncons::json;
+        document["stages"].push_back(core::json_access::parse(R"({
+          "id":"tactile","space":"canvas-2d","nodes":[{"id":"spring",
+            "reactiveDrivers":[{"property":"position","type":"spring","stiffness":100,
+                                "dampingRatio":1,"maxDisplacement":10}]}]
+        })")
+                                         .value());
+        document["sessionStages"] = core::json_access::parse(R"([
+          {"slotId":"tactile","stage":{"kind":"stage","id":"tactile"}}
+        ])")
+                                        .value();
+        auto cue = core::json_access::parse(R"({
+          "id":"first-kick","kind":"inject-stage-impulse","owner":"runtime-session",
+          "target":{"slotId":"tactile","address":{"compositionInstances":[],"terminal":["spring"]}},
+          "impulse":{"kind":"spring","channel":{"property":"position"},
+                     "velocity":[10,0,0],"driverIndex":1}
+        })")
+                       .value();
+        auto wait = core::json_access::parse(R"({
+          "id":"first-text","kind":"show-text","autosaveSafePoint":true,"speaker":null,"wait":"input",
+          "text":{"markup":"plain","source":{"kind":"inline","text":"Kick"}}
+        })")
+                        .value();
+        auto second_cue = cue;
+        second_cue["id"] = "second-kick";
+        auto second_wait = wait;
+        second_wait["id"] = "second-text";
+        auto& opening = document["definitions"]["scenes"][1];
+        opening["program"]["events"] =
+            scene_events(Json::array({cue, wait, second_cue, second_wait}));
+        opening["terminal"] = Json::object({{"kind", "complete-game"}});
+        document["flowPrediction"] = nullptr;
+    });
+    const auto check = [](const auto& result) {
+        for (const auto& diagnostic : result.diagnostics)
+            UNSCOPED_INFO(diagnostic.code + ": " + diagnostic.message);
+        REQUIRE(result.diagnostics.empty());
+    };
+    check(dispatch_settled(*fixture.session, core::StartRuntimeInput{}));
+    const auto& impulses = fixture.presentation.stage_impulses;
+    REQUIRE(impulses.size() == 1);
+    const auto& [target, impulse] = impulses.front();
+    CHECK(target.mount.slot.text() == "tactile");
+    CHECK(target.address.terminal.front().text() == "spring");
+    CHECK(std::get<core::ReactiveSpringKick>(impulse) ==
+          core::ReactiveSpringKick{core::ReactiveProperty::Position, {}, Vec3{10, 0, 0}, 0});
+    if (skip)
+        check(dispatch_settled(*fixture.session, core::FastForwardInput{}));
+    else
+        check(dispatch_settled(*fixture.session, core::ContinueInput{}));
+    CHECK(impulses.size() == (skip ? 1u : 2u));
 }
 
 TEST_CASE("Audio Source playback commands clear only on nil and survive Rollback and Save Load",

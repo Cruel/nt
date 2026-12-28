@@ -105,6 +105,19 @@ Change `engine/contracts/stage-controller-api.json`, `bind_stage_controller.cpp`
 `engine/src/host/stage_controller_host.cpp`, which creates the context and starts each callback. Test it in
 `tests/host/stage_controller_contract_tests.cpp`.
 
+### Inject a disposable Stage impulse
+
+`node:inject_impulse({u = 0.5, v = 0.5, radius = 0.08, strength = 0.05})` queues a local UV
+impulse on a Simulation Surface. Optional `dirX`, `dirY`, `dirZ` and `flags` default to zero.
+`node:kick_spring({property = "position"}, {10, 0, 0})` adds velocity to the matching
+ReactiveSpring drivers. Material and Stage Parameter channels also specify `parameter`.
+The optional third argument selects a single driver by its one-based index in the authored list.
+
+Both methods resolve the live Node Handle within the controller's ownership and Composition
+boundary. Requests from a completed callback are delivered to the presentation backend.
+Load, Rollback, static scrub and remount discard the live state. These calls do not generate
+gameplay commands or enter Deterministic Replay.
+
 ### Add a Room hook kind
 
 1. Add it to `ProjectHookKind` in `engine/include/noveltea/runtime/runtime_ports.hpp`.

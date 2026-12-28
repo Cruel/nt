@@ -224,6 +224,10 @@ material_texture_sampler(std::string_view address, std::string_view filter)
 
 [[nodiscard]] std::optional<ShaderInputSemantic> parse_input_semantic(std::string_view semantic)
 {
+    if (semantic == "engine.local_pointer")
+        return ShaderInputSemantic::EngineLocalPointer;
+    if (semantic == "engine.local_pointer_state")
+        return ShaderInputSemantic::EngineLocalPointerState;
     if (semantic == "engine.time")
         return ShaderInputSemantic::EngineTime;
     if (semantic == "engine.paint_dimensions")

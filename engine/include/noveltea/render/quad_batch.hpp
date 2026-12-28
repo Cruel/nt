@@ -148,6 +148,8 @@ struct QuadCommand {
     std::vector<MaterialUniformOverride> material_uniform_overrides;
     std::vector<MaterialTextureOverride> material_texture_overrides;
     std::optional<float> time_seconds;
+    std::array<float, 4> local_pointer{};
+    std::array<float, 4> local_pointer_state{};
     std::optional<Texture> hotspot_mask;
     Rect hotspot_bounds{};
     Size hotspot_image_dimensions{};

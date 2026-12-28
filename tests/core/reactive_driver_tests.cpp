@@ -355,6 +355,20 @@ TEST_CASE("Reactive springs retain analytical responses and vector displacement 
     CHECK(offset.z == 0);
 }
 
+TEST_CASE("ReactiveSpring velocity kicks before the first sample and reset during scrub",
+          "[reactive-driver]")
+{
+    ReactiveFilterState state;
+    const auto driver = scalar_driver(ReactiveSpring{100, 1, 2});
+    kick_reactive_spring(driver, state, 10.0);
+    CHECK(sample(driver, state, 5.0, .1) == Approx(std::exp(-1.0)));
+    kick_reactive_spring(driver, state, std::numeric_limits<double>::max());
+    CHECK(state.velocity[0] == 20.0);
+    CHECK(std::abs(sample(driver, state, 5.0, .1)) <= 2.0);
+    CHECK(sample(driver, state, 5.0, .1, true) == 0.0);
+    CHECK(sample(driver, state, 5.0, .1) == 0.0);
+}
+
 TEST_CASE("Reactive spring moving targets retain velocity across irregular steps",
           "[reactive-driver]")
 {

@@ -128,6 +128,8 @@ void reset_cell(StageSimulationCell& cell, const core::SimulationAttachment& con
     cell.seed = config.seed;
     cell.sampled_at.reset();
     cell.needs_reset = true;
+    cell.impulses = {};
+    cell.brushed_at.reset();
 }
 
 std::vector<MaterialUniformOverride>
@@ -468,6 +470,7 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
         double accumulator_steps = 0.0;
         std::uint32_t seed = 0;
         std::chrono::microseconds sampled_at{0};
+        bool consumed_impulses = false;
     };
     std::vector<SimulationStepRequest> requests;
     std::vector<PendingClock> pending;
@@ -496,6 +499,28 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
                           .accumulator_steps = sim.cell->accumulator_steps,
                           .seed = sim.cell->seed,
                           .sampled_at = now};
+        const auto& driven_scales =
+            reactive_time_scales ? *reactive_time_scales : frame.reactive_simulation_time_scales;
+        const auto driven = driven_scales.find(occurrence);
+        const double scale =
+            std::clamp(driven != driven_scales.end() ? driven->second : sim.time_scale, 0.f, 4.f);
+        const bool discard_impulses =
+            scale == 0.0 ||
+            (clock.gameplay_paused && sim.config.pause_policy == core::LayoutClockDomain::Gameplay);
+        if (discard_impulses)
+            sim.cell->impulses = {};
+        const auto local = frame.ambient_samples.local_pointer.find(occurrence);
+        const auto pointer = local == frame.ambient_samples.local_pointer.end()
+                                 ? core::LocalPointerSample{}
+                                 : local->second;
+        if (!discard_impulses && sim.config.pointer_brush && pointer.state[3] &&
+            sim.cell->brushed_at != clock.unscaled_presentation_time) {
+            const auto& brush = *sim.config.pointer_brush;
+            sim.cell->impulses.push(
+                {pointer.position[0], pointer.position[1], brush.radius, brush.strength},
+                {pointer.position[2], pointer.position[3], 0.f, pointer.state[2]});
+            sim.cell->brushed_at = clock.unscaled_presentation_time;
+        }
         std::uint16_t substeps = 0;
         if (!sim.cell->sampled_at) {
             next.sampled_at = now;
@@ -505,17 +530,7 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
         } else {
             const double dt_sec =
                 std::chrono::duration<double>(now - *sim.cell->sampled_at).count();
-            const auto& driven_scales = reactive_time_scales
-                                            ? *reactive_time_scales
-                                            : frame.reactive_simulation_time_scales;
-            const double base_scale = [&] {
-                if (const auto driven = driven_scales.find(occurrence);
-                    driven != driven_scales.end())
-                    return static_cast<double>(driven->second);
-                return static_cast<double>(sim.time_scale);
-            }();
-            const double scale = std::clamp(base_scale, 0.0, 4.0);
-            if (dt_sec > 0.0 && scale > 0.0) {
+            if (dt_sec > 0.0 && !discard_impulses) {
                 double acc = sim.cell->accumulator_steps +
                              dt_sec * static_cast<double>(sim.config.fixed_fps) * scale;
                 const std::uint16_t max_sub = std::max<std::uint16_t>(1, sim.config.max_substeps);
@@ -536,11 +551,13 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
             const auto uniforms = sim.uniforms;
             const auto textures = sim.textures;
             const auto base_step = sim.cell->step_index;
+            const auto impulses = sim.cell->impulses;
+            next.consumed_impulses = impulses.count != 0;
             const auto seed = sim.cell->seed;
             requests.push_back(SimulationStepRequest{
                 .target = sim.cell->lease,
                 .substeps = substeps,
-                .bind = [config, uniforms, textures, base_step, seed,
+                .bind = [config, uniforms, textures, base_step, seed, impulses, pointer,
                          &renderer](const SimulationSubstep& substep) {
                     const std::uint64_t step_index = base_step + substep.index;
                     SimulationStepProgramRequest request{
@@ -552,7 +569,14 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
                                                            static_cast<double>(config.fixed_fps)),
                         .step_index = step_index,
                         .seed = seed,
+                        .local_pointer = pointer.position,
+                        .local_pointer_state = pointer.state,
                     };
+                    if (substep.index == 0) {
+                        request.impulse_positions = impulses.positions;
+                        request.impulse_directions = impulses.directions;
+                        request.impulse_count = impulses.count;
+                    }
                     return renderer.bind_simulation_step(request, substep);
                 }});
         }
@@ -569,6 +593,8 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
             entry.cell->accumulator_steps = entry.accumulator_steps;
             entry.cell->seed = entry.seed;
             entry.cell->sampled_at = entry.sampled_at;
+            if (entry.consumed_impulses)
+                entry.cell->impulses = {};
         }
     };
     return renderer.step_simulations(requests, std::move(resolved));

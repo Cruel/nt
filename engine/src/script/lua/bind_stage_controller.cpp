@@ -903,6 +903,89 @@ int set_region_admission(lua_State* state)
     return 1;
 }
 
+std::optional<core::ReactiveValue> spring_velocity(lua_State* state, int index)
+{
+    if (const auto scalar = number(state, index))
+        return static_cast<double>(*scalar);
+    if (!lua_istable(state, index))
+        return std::nullopt;
+    const auto count = lua_rawlen(state, index);
+    if (count != 2 && count != 3)
+        return std::nullopt;
+    std::array<float, 3> values{};
+    for (std::size_t i = 0; i < count; ++i) {
+        lua_rawgeti(state, index, static_cast<lua_Integer>(i + 1));
+        const auto component = number(state, -1);
+        lua_pop(state, 1);
+        if (!component)
+            return std::nullopt;
+        values[i] = *component;
+    }
+    if (count == 2)
+        return Vec2{values[0], values[1]};
+    return Vec3{values[0], values[1], values[2]};
+}
+
+int inject_impulse(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    if (!handle || !handle->context->resolve(handle->id))
+        return rejected(state, "spatial.stale_node");
+    if (!lua_istable(state, 2))
+        return rejected(state, "spatial.invalid_impulse");
+    const auto read = [&](const char* key, bool optional = false) {
+        lua_pushstring(state, key);
+        lua_rawget(state, 2);
+        const auto value =
+            optional && lua_isnil(state, -1) ? std::optional{0.f} : number(state, -1);
+        lua_pop(state, 1);
+        return value;
+    };
+    const auto u = read("u"), v = read("v"), radius = read("radius"), strength = read("strength");
+    const auto x = read("dirX", true), y = read("dirY", true), z = read("dirZ", true);
+    const auto flags = read("flags", true);
+    if (!u || !v || !radius || !strength || !x || !y || !z || !flags)
+        return rejected(state, "spatial.invalid_impulse");
+    core::SpatialImpulse impulse{{*u, *v, *radius, *strength}, {*x, *y, *z, *flags}};
+    if (!handle->context->queue_stage_impulse(handle->id, impulse))
+        return rejected(state, "spatial.invalid_impulse");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
+int kick_spring(lua_State* state)
+{
+    const auto* handle = node_handle(state);
+    if (!handle || !handle->context->resolve(handle->id))
+        return rejected(state, "spatial.stale_node");
+    if (!lua_istable(state, 2))
+        return rejected(state, "spatial.invalid_spring_kick");
+    lua_pushliteral(state, "property");
+    lua_rawget(state, 2);
+    const auto name = string_arg(state, -1);
+    const auto property = name ? core::reactive_property(*name) : std::nullopt;
+    lua_pop(state, 1);
+    lua_pushliteral(state, "parameter");
+    lua_rawget(state, 2);
+    const auto parameter = string_arg(state, -1);
+    const bool valid_parameter = parameter || lua_isnil(state, -1);
+    const std::string parameter_name(parameter.value_or(""));
+    lua_pop(state, 1);
+    const auto velocity = spring_velocity(state, 3);
+    std::optional<std::size_t> index;
+    if (!lua_isnoneornil(state, 4)) {
+        if (!lua_isinteger(state, 4) || lua_tointeger(state, 4) < 1 || lua_tointeger(state, 4) > 64)
+            return rejected(state, "spatial.invalid_spring_kick");
+        index = static_cast<std::size_t>(lua_tointeger(state, 4) - 1);
+    }
+    if (!property || !valid_parameter || !velocity ||
+        !handle->context->queue_stage_impulse(
+            handle->id, core::ReactiveSpringKick{*property, parameter_name, *velocity, index}))
+        return rejected(state, "spatial.invalid_spring_kick");
+    lua_pushboolean(state, true);
+    return 1;
+}
+
 int trigger_audio(lua_State* state)
 {
     const auto* handle = node_handle(state);
@@ -2560,6 +2643,34 @@ StageControllerContext::trigger_audio(core::StageOccurrenceId id)
     return core::Result<void, core::Diagnostics>::success();
 }
 
+bool StageControllerContext::queue_stage_impulse(core::StageOccurrenceId id,
+                                                 core::StageImpulse impulse)
+{
+    const auto* node = resolve(id);
+    const auto* owner = resolve(m_owner);
+    if (!node || !owner ||
+        node->key.address.composition_instances != owner->key.address.composition_instances)
+        return false;
+    if (!core::accepts_stage_impulse(node->attachments, node->reactive_drivers, impulse))
+        return false;
+    // Per callback, only the first eight Simulation impulses for a Node can matter.
+    if (std::holds_alternative<core::SpatialImpulse>(impulse) &&
+        std::ranges::count_if(m_stage_impulses, [&](const auto& entry) {
+            return entry.first == id && std::holds_alternative<core::SpatialImpulse>(entry.second);
+        }) >= 8)
+        return true;
+    m_stage_impulses.emplace_back(id, std::move(impulse));
+    return true;
+}
+
+void StageControllerContext::flush_stage_impulses(const ControllerStageImpulse& sink)
+{
+    auto impulses = std::exchange(m_stage_impulses, {});
+    if (sink)
+        for (const auto& [id, impulse] : impulses)
+            sink(id, impulse);
+}
+
 void StageControllerContext::begin(const core::StageSnapshot& snapshot,
                                    const core::StageEvaluationSamples& samples,
                                    std::shared_ptr<runtime::ControllerCommandBatch> batch) noexcept
@@ -2567,6 +2678,7 @@ void StageControllerContext::begin(const core::StageSnapshot& snapshot,
     if (m_retired)
         return;
     m_activity_completion.reset();
+    m_stage_impulses.clear();
     m_preview_signals.clear();
     m_preview_settlement.reset();
     m_snapshot = &snapshot;
@@ -2609,6 +2721,7 @@ void StageControllerContext::retire() noexcept
         m_retire_sfx(m_owner);
     if (m_transients)
         m_transients->retire(m_owner);
+    m_stage_impulses.clear();
     m_writes.clear();
     m_model_clips.clear();
     m_cursor.reset();
@@ -3842,6 +3955,8 @@ void bind_stage_controller_context(lua_State* state, int environment,
         {"model_clip", model_clip_command<false>},
         {"set_wind", set_model_wind},
         {"trigger_audio", trigger_audio},
+        {"inject_impulse", inject_impulse},
+        {"kick_spring", kick_spring},
         {nullptr, nullptr}};
     static const luaL_Reg model_node_methods[] = {
         {"local_matrix", model_matrix<&core::PreparedModelNodePose::local>},

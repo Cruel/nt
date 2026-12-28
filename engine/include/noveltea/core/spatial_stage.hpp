@@ -801,6 +801,7 @@ struct SimulationAttachment {
     std::uint16_t prewarm_steps = 0;
     LayoutClockDomain pause_policy = LayoutClockDomain::Gameplay;
     float time_scale = 1; // 0 freezes the field without clearing it.
+    std::optional<PointerBrush> pointer_brush = std::nullopt;
     bool operator==(const SimulationAttachment&) const = default;
 };
 [[nodiscard]] bool valid_simulation(const SimulationAttachment& simulation);
@@ -809,6 +810,10 @@ inline constexpr std::string_view simulation_time_scale_parameter = "simulationS
 using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText,
                                      DropSurface, StageControllerAttachment, Model, Light,
                                      Compositing, Deformation, AudioSource, SimulationAttachment>;
+
+[[nodiscard]] bool accepts_stage_impulse(std::span<const StageAttachment> attachments,
+                                         std::span<const ReactiveDriver> drivers,
+                                         const StageImpulse& impulse);
 
 [[nodiscard]] StageBlendMode
 stage_blend_mode(std::span<const StageAttachment> attachments) noexcept;
@@ -1931,6 +1936,7 @@ struct RipplePointerOutput {
     const CanvasStageOutputFrame* canvas = nullptr;
     const WorldStageOutputFrame* world = nullptr;
     std::function<Rect(const CanvasSpriteDraw&)> content_rect = {};
+    const MountedStage* mounted = nullptr;
 };
 
 // Resolves one local artwork UV per occurrence from the topmost eligible input-admitting viewport.
@@ -1939,6 +1945,10 @@ struct RipplePointerOutput {
 resolve_ripple_pointer_uvs(std::span<const RipplePointerOutput> outputs,
                            std::optional<Vec2> pointer, bool admitted = true,
                            bool capture_active = false);
+
+[[nodiscard]] std::map<StageOccurrenceId, Vec2>
+resolve_local_pointer_uvs(std::span<const RipplePointerOutput> outputs, std::optional<Vec2> pointer,
+                          const std::map<StageOccurrenceId, Rect>& explicit_bounds = {});
 
 struct StageStackInputOutput {
     const StageMountKey& stage;

@@ -604,6 +604,12 @@ struct RuntimeSession::Impl final : RuntimeCommandGatewayServices {
     std::optional<core::AdvanceDialogueRevealInput> m_pending_locale_cue_reconciliation;
     bool m_running = false;
     bool m_playback = false;
+    void inject_stage_impulse(const core::StageNodeKey& key,
+                              const core::StageImpulse& impulse) override
+    {
+        if (!m_controller_replay)
+            m_presentation.inject_stage_impulse(key, impulse);
+    }
     bool m_controller_replay = false;
     std::size_t m_controller_replay_position = 0;
     ControllerReplayLineage m_controller_replay_lineage;

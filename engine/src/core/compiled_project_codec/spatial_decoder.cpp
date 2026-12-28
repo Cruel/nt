@@ -172,12 +172,30 @@ std::optional<Id> reference_field(Decoder& decoder, const Json& value, const std
     return item ? decode_reference<Id>(decoder, *item, pointer_child(path, key), kind)
                 : std::nullopt;
 }
+std::optional<PointerBrush> decode_pointer_brush(Decoder& decoder, const Json& value,
+                                                 const std::string& path)
+{
+    if (!decoder.object(value, path, {"interactionBounds", "radius", "strength"}))
+        return std::nullopt;
+    PointerBrush brush;
+    if (const auto* bounds = field(value, "interactionBounds"))
+        brush.interaction_bounds =
+            rectangle(decoder, *bounds, pointer_child(path, "interactionBounds"));
+    brush.radius = number_field(decoder, value, path, "radius", brush.radius);
+    brush.strength = number_field(decoder, value, path, "strength", brush.strength);
+    if (!valid_pointer_brush(brush)) {
+        decoder.error(k_code_variant, "Invalid pointer brush bounds, radius or strength.", path);
+        return std::nullopt;
+    }
+    return brush;
+}
+
 std::optional<SimulationAttachment> decode_simulation(Decoder& decoder, const Json& value,
                                                       const std::string& path)
 {
     if (!decoder.object(value, path,
                         {"material", "resolution", "attachmentCount", "fixedFps", "maxSubsteps",
-                         "seed", "prewarmSteps", "pausePolicy", "timeScale"}))
+                         "seed", "prewarmSteps", "pausePolicy", "timeScale", "pointerBrush"}))
         return std::nullopt;
     const auto* material_value = decoder.member(value, "material", path);
     const auto* resolution = decoder.member(value, "resolution", path);
@@ -217,6 +235,10 @@ std::optional<SimulationAttachment> decode_simulation(Decoder& decoder, const Js
         result.pause_policy = *policy;
     }
     result.time_scale = number_field(decoder, value, path, "timeScale", 1);
+    if (const auto* brush = field(value, "pointerBrush"))
+        if (!(result.pointer_brush =
+                  decode_pointer_brush(decoder, *brush, pointer_child(path, "pointerBrush"))))
+            return std::nullopt;
     if (!valid)
         return std::nullopt;
     if (!valid_simulation(result)) {
@@ -1895,7 +1917,7 @@ std::optional<ReactiveDriver> reactive_driver(Decoder& decoder, const Json& valu
     } else if (type == "spring") {
         if (!decoder.object(value, path,
                             {"type", "property", "parameter", "clock", "stiffness", "dampingRatio",
-                             "maxDisplacement"}))
+                             "maxDisplacement", "pointerBrush"}))
             return std::nullopt;
     } else if (type == "smooth-damp") {
         if (!decoder.object(value, path,
@@ -1959,10 +1981,15 @@ std::optional<ReactiveDriver> reactive_driver(Decoder& decoder, const Json& valu
     if (type == "pointer-parallax")
         result.filter = PointerParallax{channel_value("axisScale"), numeric("maxOffset"),
                                         numeric("smoothTimeMs", false)};
-    else if (type == "spring")
-        result.filter = ReactiveSpring{numeric("stiffness"), numeric("dampingRatio"),
-                                       numeric("maxDisplacement")};
-    else if (type == "smooth-damp")
+    else if (type == "spring") {
+        ReactiveSpring spring{numeric("stiffness"), numeric("dampingRatio"),
+                              numeric("maxDisplacement")};
+        if (const auto* brush = field(value, "pointerBrush"))
+            if (!(spring.pointer_brush =
+                      decode_pointer_brush(decoder, *brush, pointer_child(path, "pointerBrush"))))
+                return std::nullopt;
+        result.filter = spring;
+    } else if (type == "smooth-damp")
         result.filter = ReactiveSmoothDamp{
             numeric("smoothTimeMs"),
             field(value, "maxSpeed") ? std::optional{numeric("maxSpeed")} : std::nullopt};

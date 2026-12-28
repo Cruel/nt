@@ -228,6 +228,71 @@ bool step_speech_speaking(SpeechSpeakingState& state, SpeechSyncMode mode, doubl
     return state.speaking;
 }
 
+bool valid_spatial_impulse(const SpatialImpulse& impulse) noexcept
+{
+    const auto [u, v, radius, strength] = impulse.position;
+    return u >= 0.f && u <= 1.f && v >= 0.f && v <= 1.f && radius > 0.f && radius <= 1.f &&
+           std::isfinite(strength) && std::abs(strength) <= 1.f &&
+           std::ranges::all_of(impulse.direction, [](float value) { return std::isfinite(value); });
+}
+
+std::optional<ReactiveProperty> reactive_property(std::string_view property)
+{
+    using P = ReactiveProperty;
+    constexpr std::pair<std::string_view, P> names[] = {{"position", P::Position},
+                                                        {"rotationDeg", P::Rotation},
+                                                        {"scale", P::Scale},
+                                                        {"pivot", P::Pivot},
+                                                        {"materialParameter", P::MaterialParameter},
+                                                        {"stageParameter", P::StageParameter}};
+    for (const auto& [name, value] : names)
+        if (property == name)
+            return value;
+    return std::nullopt;
+}
+
+bool valid_spring_kick(const ReactiveSpringKick& kick)
+{
+    const bool parameterized = kick.property == ReactiveProperty::MaterialParameter ||
+                               kick.property == ReactiveProperty::StageParameter;
+    const auto arity = reactive_arity(
+        {kick.property, kick.parameter, LayoutClockDomain::Gameplay, ReactiveSpring{1, 1, 1}});
+    return arity > 0 && parameterized == !kick.parameter.empty() &&
+           finite_value(kick.impulse, arity) && (!kick.driver_index || *kick.driver_index < 64);
+}
+
+bool matches_spring_kick(const ReactiveDriver& driver, std::size_t index,
+                         const ReactiveSpringKick& kick)
+{
+    return std::holds_alternative<ReactiveSpring>(driver.filter) &&
+           driver.property == kick.property && driver.parameter == kick.parameter &&
+           (!kick.driver_index || index == *kick.driver_index);
+}
+
+void kick_reactive_spring(const ReactiveDriver& driver, ReactiveFilterState& state,
+                          const ReactiveValue& impulse)
+{
+    const auto* spring = std::get_if<ReactiveSpring>(&driver.filter);
+    const auto arity = reactive_arity(driver);
+    if (!spring || arity == 0 || !finite_value(impulse, arity))
+        return;
+    const double limit =
+        std::min(1e6, spring->max_displacement * std::max(1.0, std::sqrt(spring->stiffness)));
+    const auto delta = components(impulse);
+    for (std::size_t i = 0; i < arity; ++i)
+        state.velocity[i] = std::clamp(state.velocity[i] + delta[i], -limit, limit);
+}
+
+bool valid_pointer_brush(const PointerBrush& brush) noexcept
+{
+    const auto& bounds = brush.interaction_bounds;
+    return std::isfinite(brush.strength) && std::abs(brush.strength) <= 1.0f &&
+           brush.radius > 0.f && brush.radius <= 1.f &&
+           (!bounds ||
+            (std::isfinite(bounds->x) && std::isfinite(bounds->y) && std::isfinite(bounds->width) &&
+             std::isfinite(bounds->height) && bounds->width > 0.f && bounds->height > 0.f));
+}
+
 bool valid_reactive_driver(const ReactiveDriver& driver)
 {
     const auto arity = reactive_arity(driver);
@@ -242,7 +307,8 @@ bool valid_reactive_driver(const ReactiveDriver& driver)
                        std::isfinite(filter.smooth_time_ms) && filter.smooth_time_ms >= 0;
             else if constexpr (std::is_same_v<T, ReactiveSpring>)
                 return positive(filter.stiffness) && positive(filter.damping_ratio) &&
-                       positive(filter.max_displacement);
+                       positive(filter.max_displacement) &&
+                       (!filter.pointer_brush || valid_pointer_brush(*filter.pointer_brush));
             else if constexpr (std::is_same_v<T, ReactiveSmoothDamp>)
                 return positive(filter.smooth_time_ms) &&
                        (!filter.max_speed || positive(*filter.max_speed));
@@ -333,11 +399,13 @@ ReactiveValue step_reactive_driver(const ReactiveDriver& driver, ReactiveFilterS
     const bool follows =
         !parallax && !reactive && !std::holds_alternative<NoiseDrift>(driver.filter);
     if (!state.initialized) {
+        const auto velocity = state.velocity;
         state = {};
+        state.velocity = velocity;
         state.initialized = true;
         if (follows)
             state.value = base;
-        if (!reactive)
+        if (!reactive && state.velocity == Components{})
             return neutral;
     }
     dt = std::isfinite(dt) ? std::clamp(dt, 0.0, 0.1) : 0;

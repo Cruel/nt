@@ -703,6 +703,39 @@
           "description": "Writes disposable visibility."
         },
         {
+          "name": "inject_impulse",
+          "params": [
+            {
+              "name": "impulse",
+              "type": "{ u: number, v: number, radius: number, strength: number, dirX?: number, dirY?: number, dirZ?: number, flags?: number }"
+            }
+          ],
+          "returnConvention": "mutation",
+          "authority": "any",
+          "description": "Queues a disposable impulse for the Node's Simulation Surface. The first eight pending impulses are applied in order on the next stepping tick. Paused or frozen Surfaces discard impulses."
+        },
+        {
+          "name": "kick_spring",
+          "params": [
+            {
+              "name": "channel",
+              "type": "{ property: string, parameter?: string }"
+            },
+            {
+              "name": "impulse",
+              "type": "number|number[]"
+            },
+            {
+              "name": "driverIndex",
+              "type": "integer",
+              "optional": true
+            }
+          ],
+          "returnConvention": "mutation",
+          "authority": "any",
+          "description": "Adds disposable velocity to all matching ReactiveSpring drivers, or a single driver at the supplied one-based authored list index. The impulse matches the channel arity."
+        },
+        {
           "name": "trigger_audio",
           "params": [],
           "returnConvention": "mutation",

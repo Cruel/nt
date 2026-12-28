@@ -2081,6 +2081,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     }
     spring_pass.commit(*candidate);
     candidate->ambient_samples.deformation_pointer_uv = resolve_ripple_pointers(*candidate);
+    update_local_pointers(*candidate);
     rebuild_batches(*candidate, false);
     return Result::success(std::move(candidate));
 }
@@ -2171,9 +2172,19 @@ StagePresentationBackend::resolve_ripple_pointers(const RealizedStageFrame& fram
         return {};
     if (m_fixed_sample && !m_ripple_pointer->explicit_preview)
         return {};
+    return core::resolve_ripple_pointer_uvs(
+        pointer_outputs(frame), m_ripple_pointer->reference_position, m_ripple_pointer->admitted,
+        m_ripple_pointer->capture_active || m_ripple_pointer->stage_capture_active);
+}
+
+std::vector<core::RipplePointerOutput>
+StagePresentationBackend::pointer_outputs(const RealizedStageFrame& frame) const
+{
     std::vector<core::RipplePointerOutput> outputs;
     outputs.reserve(frame.outputs.size());
     for (const auto& output : frame.outputs) {
+        const auto stage = std::ranges::find(frame.snapshot->stages, output.geometry.stage,
+                                             &core::MountedStage::key);
         outputs.push_back(core::RipplePointerOutput{
             .stage = output.geometry.stage,
             .viewport = output.geometry.viewport,
@@ -2187,11 +2198,56 @@ StagePresentationBackend::resolve_ripple_pointers(const RealizedStageFrame& fram
                         return *found->second.resource.video_content_rect;
                     return Rect{0, 0, 1, 1};
                 },
+            .mounted = stage == frame.snapshot->stages.end() ? nullptr : &*stage,
         });
     }
-    return core::resolve_ripple_pointer_uvs(outputs, m_ripple_pointer->reference_position,
-                                            m_ripple_pointer->admitted,
-                                            m_ripple_pointer->capture_active);
+    return outputs;
+}
+
+std::map<core::StageOccurrenceId, core::LocalPointerSample>
+StagePresentationBackend::resolve_local_pointers(
+    const RealizedStageFrame& frame, const std::map<core::StageOccurrenceId, Rect>& bounds) const
+{
+    std::map<core::StageOccurrenceId, core::LocalPointerSample> result;
+    if (m_fixed_sample || !m_ripple_pointer || !m_ripple_pointer->admitted ||
+        m_ripple_pointer->capture_active || m_ripple_pointer->replay)
+        return result;
+    const auto outputs = pointer_outputs(frame);
+    const auto current =
+        core::resolve_local_pointer_uvs(outputs, m_ripple_pointer->reference_position, bounds);
+    const auto previous =
+        m_previous_ripple_pointer && m_previous_ripple_pointer->admitted &&
+                !m_previous_ripple_pointer->capture_active && !m_previous_ripple_pointer->replay
+            ? core::resolve_local_pointer_uvs(outputs,
+                                              m_previous_ripple_pointer->reference_position, bounds)
+            : std::map<core::StageOccurrenceId, Vec2>{};
+    const float pressed = m_ripple_pointer->pressed ? 1.f : 0.f;
+    for (const auto& [node, uv] : current) {
+        Vec2 delta{};
+        if (const auto old = previous.find(node); old != previous.end())
+            delta = {uv.x - old->second.x, uv.y - old->second.y};
+        const float dragged = pressed && m_previous_ripple_pointer &&
+                                      m_previous_ripple_pointer->pressed &&
+                                      (delta.x != 0 || delta.y != 0)
+                                  ? 1.f
+                                  : 0.f;
+        result.emplace(node, core::LocalPointerSample{{uv.x, uv.y, delta.x, delta.y},
+                                                      {1.f, pressed, dragged, 1.f}});
+    }
+    return result;
+}
+
+bool StagePresentationBackend::update_local_pointers(RealizedStageFrame& frame) const
+{
+    std::map<core::StageOccurrenceId, Rect> bounds;
+    for (const auto& [node, sim] : frame.simulations)
+        if (sim.config.pointer_brush && sim.config.pointer_brush->interaction_bounds)
+            bounds.emplace(node, *sim.config.pointer_brush->interaction_bounds);
+    auto samples = resolve_local_pointers(frame, bounds);
+    if (samples == frame.ambient_samples.local_pointer)
+        return false;
+    frame.ambient_samples.local_pointer = std::move(samples);
+    return true;
 }
 
 void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool sample_media)
@@ -2208,6 +2264,7 @@ void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool s
     const StageMotionNodeSamples* motion =
         frame.ambient_motions.empty() && frame.deformation_clocks.empty() &&
                 frame.ambient_samples.deformation_pointer_uv.empty() &&
+                frame.ambient_samples.local_pointer.empty() &&
                 frame.ambient_samples.eval.controllers.empty()
             ? nullptr
             : &frame.ambient_samples;
@@ -2856,6 +2913,7 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
     if (!time_ms && !m_fixed_sample)
         return true;
     reset_reactive();
+    reset_simulations();
     reset_speech();
     m_fixed_sample = false;
     for (auto& output : frame.outputs)
@@ -2915,6 +2973,8 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
             std::chrono::milliseconds(*time_ms);
         realize(clock);
         m_fixed_sample = true;
+        if (update_local_pointers(frame))
+            rebuild_batches(frame, false);
     } else {
         // The next live frame establishes fresh epochs in the live clock domain.
         m_clock.reset();
@@ -3091,6 +3151,7 @@ core::Result<void, core::Diagnostics> StagePresentationBackend::reconcile_focuse
         sampler.m_character_audition_live = m_character_audition_live;
         sampler.m_model_pointer = m_model_pointer;
         sampler.m_ripple_pointer = m_ripple_pointer;
+        sampler.m_previous_ripple_pointer = m_previous_ripple_pointer;
         sampler.m_controller_samples = m_controller_samples;
         sampler.m_frames.emplace(snapshot.revision, candidate_frame);
         sampler.m_snapshots.emplace(snapshot.revision, snapshot);
@@ -3377,7 +3438,9 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                         .count()))) {
             if (current) {
                 auto ripple_uvs = resolve_ripple_pointers(*current);
-                if (ripple_uvs != current->ambient_samples.deformation_pointer_uv) {
+                const bool local_changed = update_local_pointers(*current);
+                if (local_changed ||
+                    ripple_uvs != current->ambient_samples.deformation_pointer_uv) {
                     current->ambient_samples.deformation_pointer_uv = std::move(ripple_uvs);
                     rebuild_batches(*current, false);
                     ++m_clock_batch_rebuilds;
@@ -3628,6 +3691,7 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             frame->ambient_samples.deformation_pointer_uv = std::move(ripple_uvs);
             changed = true;
         }
+        changed = update_local_pointers(*frame) || changed;
         if (changed) {
             rebuild_batches(*frame);
             ++m_clock_batch_rebuilds;
@@ -3786,6 +3850,52 @@ void StagePresentationBackend::reset_model_springs() noexcept
     }
 }
 
+void StagePresentationBackend::inject_stage_impulse(core::StageOccurrenceId occurrence,
+                                                    const core::StageImpulse& impulse,
+                                                    const core::RuntimeClockUpdate& clock)
+{
+    const auto* current = frame();
+    if (m_fixed_sample || !current)
+        return;
+    if (const auto* spatial = std::get_if<core::SpatialImpulse>(&impulse)) {
+        const auto found = current->simulations.find(occurrence);
+        if (found == current->simulations.end() || !found->second.cell)
+            return;
+        const auto& sim = found->second;
+        const auto driven = current->reactive_simulation_time_scales.find(occurrence);
+        const float scale = driven == current->reactive_simulation_time_scales.end()
+                                ? sim.time_scale
+                                : driven->second;
+        if (scale <= 0 || (clock.gameplay_paused &&
+                           sim.config.pause_policy == core::LayoutClockDomain::Gameplay)) {
+            sim.cell->impulses = {};
+            return;
+        }
+        sim.cell->impulses.push(spatial->position, spatial->direction);
+        return;
+    }
+    const auto& kick = std::get<core::ReactiveSpringKick>(impulse);
+    for (const auto& stage : current->snapshot->stages) {
+        const auto node =
+            std::ranges::find(stage.nodes, occurrence, &core::MountedStageNode::occurrence);
+        if (node == stage.nodes.end())
+            continue;
+        for (std::size_t i = 0; i < node->reactive_drivers.size(); ++i) {
+            const auto& driver = node->reactive_drivers[i];
+            if (!core::matches_spring_kick(driver, i, kick) ||
+                (clock.gameplay_paused && driver.clock == core::LayoutClockDomain::Gameplay))
+                continue;
+            const auto time = clock_time(clock, driver.clock);
+            auto [it, inserted] =
+                m_reactive.try_emplace(std::pair{occurrence, i}, ReactiveEpoch{driver, {}, time});
+            if (it->second.driver != driver || time < it->second.time)
+                it->second = {driver, {}, time};
+            core::kick_reactive_spring(driver, it->second.filter, kick.impulse);
+        }
+        return;
+    }
+}
+
 void StagePresentationBackend::prune_reactive(const core::StageSnapshot& snapshot)
 {
     std::set<std::pair<core::StageOccurrenceId, std::size_t>> live;
@@ -3906,6 +4016,47 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
             epoch = {driver, {}, time};
         const double dt = std::chrono::duration<double>(time - epoch.time).count();
         epoch.time = time;
+        if (const auto* spring = std::get_if<core::ReactiveSpring>(&driver.filter);
+            spring && spring->pointer_brush && dt > 0 && epoch.brushed_at != time) {
+            const auto& brush = *spring->pointer_brush;
+            auto sample = source.ambient_samples.local_pointer.find(node.occurrence);
+            core::LocalPointerSample local = sample != source.ambient_samples.local_pointer.end()
+                                                 ? sample->second
+                                                 : core::LocalPointerSample{};
+            const auto simulation = source.simulations.find(node.occurrence);
+            const bool simulation_bounds =
+                simulation != source.simulations.end() && simulation->second.config.pointer_brush &&
+                simulation->second.config.pointer_brush->interaction_bounds;
+            if (brush.interaction_bounds || simulation_bounds) {
+                std::map<core::StageOccurrenceId, Rect> bounds;
+                if (brush.interaction_bounds)
+                    bounds.emplace(node.occurrence, *brush.interaction_bounds);
+                const auto explicit_samples = resolve_local_pointers(source, bounds);
+                if (const auto explicit_sample = explicit_samples.find(node.occurrence);
+                    explicit_sample != explicit_samples.end())
+                    local = explicit_sample->second;
+                else
+                    local = {};
+            }
+            if (local.state[3] && (local.position[2] != 0 || local.position[3] != 0)) {
+                const float x = local.position[2] * brush.strength;
+                const float y = local.position[3] * brush.strength;
+                const auto impulse = std::visit(
+                    [&](const auto& v) -> core::ReactiveValue {
+                        using T = std::decay_t<decltype(v)>;
+                        if constexpr (std::is_same_v<T, Vec3>)
+                            return Vec3{x, y, 0.f};
+                        else if constexpr (std::is_same_v<T, Vec2>)
+                            return Vec2{x, y};
+                        else
+                            return static_cast<double>(std::hypot(x, y)) *
+                                   (brush.strength < 0.f ? -1.0 : 1.0);
+                    },
+                    base);
+                core::kick_reactive_spring(driver, epoch.filter, impulse);
+                epoch.brushed_at = time;
+            }
+        }
         const auto* speech_driver = std::get_if<core::SpeechReactive>(&driver.filter);
         auto value = core::step_reactive_driver(
             driver, epoch.filter, base, normalized, dt, core::reactive_driver_seed(node.key, index),

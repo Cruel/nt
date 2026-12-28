@@ -6434,6 +6434,20 @@ private:
                                 error("compiled_project.invalid_stage_parameters",
                                       "Invalid Stage parameter cue target or patch.",
                                       instruction_path);
+                        } else if constexpr (std::is_same_v<T, InjectStageImpulseInstruction>) {
+                            const bool valid = std::visit(
+                                [](const auto& impulse) {
+                                    using I = std::decay_t<decltype(impulse)>;
+                                    if constexpr (std::is_same_v<I, SpatialImpulse>)
+                                        return valid_spatial_impulse(impulse);
+                                    else
+                                        return valid_spring_kick(impulse);
+                                },
+                                instruction.impulse);
+                            if (!m_input.spatial ||
+                                !valid_stage_node_address(instruction.target.address) || !valid)
+                                error("compiled_project.invalid_stage_impulse",
+                                      "Invalid Stage impulse target or payload.", instruction_path);
                         } else if constexpr (std::is_same_v<T, SetStageAudioInstruction>) {
                             const auto* range =
                                 std::get_if<StageAudioLoopRangeWrite>(&instruction.write);

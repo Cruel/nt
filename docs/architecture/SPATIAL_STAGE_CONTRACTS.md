@@ -718,3 +718,33 @@ state (`1..4` attachments, `16..1024` per axis, `15..120` Hz fixed step, `1..8` 
   accumulate backlog while paused or frozen.
 
 Code: `engine/src/stage_simulation.cpp`.
+
+
+### Local pointer and Spatial Impulses
+
+Materials with role `engine-2d`, `engine-3d` or `simulation` may bind
+`engine.local_pointer` as `(u, v, du, dv)` and `engine.local_pointer_state` as
+`(hovered, pressed, dragged, valid)`. The topmost input-admitting viewport projects the
+pointer onto undeformed local geometry. The supported bounds are Canvas Visual artwork,
+bounded flattened Canvas groups and World Plane meshes. Missing bounds, a miss, Screen UI
+or modal capture, static scrub and Deterministic Replay all yield zeros.
+
+A Simulation Surface or a ReactiveSpring can opt into a `pointerBrush`. If the Node
+has no supported bounds, supply `interactionBounds: {x, y, width, height}`. In World3D
+these bounds lie on local XY at `z = 0`. A Simulation brush queues an impulse at the
+hovered UV, with an optional `radius` in `(0, 1]` (default `0.08`) and `strength` in
+`[-1, 1]` (default `0.05`). A spring brush scales local UV movement into a velocity kick.
+The interaction geometry is independent of Input Regions and their picking.
+
+A Simulation Surface retains the first eight queued impulses until the next tick that
+steps. Substep zero gets `u_impulsePos[8]` (`u, v, radius, strength`),
+`u_impulseDir[8]` (`dirX, dirY, dirZ, flags`) and `u_impulseCount` (`count, 0, 0, 0`).
+Consumption commits with frame publication. Gameplay pause and zero time scale discard
+queued and incoming impulses.
+
+The `inject-stage-impulse` Scene step uses the Stage owner and Node target shared by
+other Stage cues. Its `impulse` is either `kind: simulation` with local UV, radius, strength
+and optional direction components and flags, or `kind: spring` with `channel`, `velocity`
+and optional one-based `driverIndex`. Without an index, all ReactiveSpring drivers on the
+channel receive the kick. The cue is skipped during Semantic Skip. Impulse queues and
+spring velocities are disposable and never serialized in Save File V1.

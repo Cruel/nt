@@ -74,6 +74,15 @@ public:
     {
         return m_drop_mask_source ? m_drop_mask_source(snapshot) : core::DropMaskLookup{};
     }
+    using StageImpulseSink =
+        std::function<void(const core::StageNodeKey&, const core::StageImpulse&)>;
+    void bind_stage_impulses(StageImpulseSink sink) { m_stage_impulse_sink = std::move(sink); }
+    void inject_stage_impulse(const core::StageNodeKey& key,
+                              const core::StageImpulse& impulse) override
+    {
+        if (m_stage_impulse_sink)
+            m_stage_impulse_sink(key, impulse);
+    }
     using StagePlayback = std::function<core::Result<StageMotionPosition, core::Diagnostics>(
         const core::StageNodeKey& key, core::StageOccurrenceId occurrence,
         const PlaybackIdentity* expected, const StageMotionControl* control)>;
@@ -213,6 +222,7 @@ public:
 
 private:
     StagePlayback m_stage_playback;
+    StageImpulseSink m_stage_impulse_sink;
     [[nodiscard]] core::Result<void, core::Diagnostics>
     reconcile(const core::RuntimePresentationSnapshot& snapshot) override;
     void admit_acoustics(const core::RuntimePresentationSnapshot& snapshot);

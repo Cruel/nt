@@ -12,6 +12,7 @@
 
 #include <bgfx/bgfx.h>
 #include <bx/math.h>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -1122,6 +1123,35 @@ TEST_CASE("step_stage_simulations runs fixed-step, atomic retry, Reactive Driver
     run_real_step(ref_frame, anchor, false);
     run_real_step(retry_frame, anchor, false);
 
+    // A pointer brush sample at 144 Hz queues an impulse without stepping the 60 Hz field.
+    const core::LocalPointerSample pointer{{.25f, .5f, .1f, 0.f}, {1.f, 1.f, 1.f, 1.f}};
+    auto& ref_sim = ref_frame.simulations.at(occ_ref);
+    auto& retry_sim = retry_frame.simulations.at(occ_retry);
+    ref_frame.ambient_samples.local_pointer.emplace(occ_ref, pointer);
+    retry_frame.ambient_samples.local_pointer.emplace(occ_retry, pointer);
+    ref_sim.config.pointer_brush.emplace();
+    retry_sim.config.pointer_brush.emplace();
+    core::RuntimeClockUpdate pointer_clock;
+    pointer_clock.gameplay_time = pointer_clock.unscaled_presentation_time =
+        std::chrono::microseconds{6944};
+    run_real_step(ref_frame, pointer_clock, false);
+    run_real_step(retry_frame, pointer_clock, false);
+    CHECK(retry_sim.cell->step_index == 0);
+    REQUIRE(retry_sim.cell->impulses.count == 1);
+    CHECK(retry_sim.cell->impulses.positions[0] == .25f);
+    CHECK(retry_sim.cell->impulses.directions[0] == .1f);
+
+    // The next sample has no admitted pointer, as when UI takes capture.
+    ref_frame.ambient_samples.local_pointer.clear();
+    retry_frame.ambient_samples.local_pointer.clear();
+    for (int i = 1; i <= 8; ++i) {
+        const std::array position{.125f * i, .5f, .08f, .08f};
+        ref_sim.cell->impulses.push(position, {});
+        retry_sim.cell->impulses.push(position, {});
+    }
+    REQUIRE(retry_sim.cell->impulses.count == 8);
+    CHECK(retry_sim.cell->impulses.positions[28] == .875f);
+
     // 3.5 ticks at 60 Hz = 58,333 us -> 3 substeps, ~0.5 accumulator remainder.
     core::RuntimeClockUpdate step_clock;
     step_clock.gameplay_time = step_clock.unscaled_presentation_time =
@@ -1134,8 +1164,9 @@ TEST_CASE("step_stage_simulations runs fixed-step, atomic retry, Reactive Driver
     // Late Stage failure discards both GPU buffers and clock state.
     run_real_step(retry_frame, step_clock, true);
     CHECK(retry_frame.simulations.at(occ_retry).cell->step_index == 0);
-    CHECK(retry_frame.simulations.at(occ_retry).cell->accumulator_steps == 0.0);
-    CHECK(retry_frame.simulations.at(occ_retry).cell->sampled_at == std::chrono::microseconds{0});
+    CHECK(retry_sim.cell->accumulator_steps == Catch::Approx(.41664));
+    CHECK(retry_sim.cell->impulses.count == 8);
+    CHECK(retry_frame.simulations.at(occ_retry).cell->sampled_at == pointer_clock.gameplay_time);
     {
         const auto zero_tex = renderer.simulation_texture(retry_lease, 0).texture;
         std::uint32_t zero_pixel = 0xffffffff;
@@ -1155,21 +1186,33 @@ TEST_CASE("step_stage_simulations runs fixed-step, atomic retry, Reactive Driver
     CHECK(std::memcmp(retry_pixels.data(), ref_pixels.data(),
                       retry_pixels.size() * sizeof(float)) == 0);
 
+    CHECK(retry_sim.cell->impulses.count == 0);
+    core::RuntimeClockUpdate next_clock = step_clock;
+    next_clock.gameplay_time = next_clock.unscaled_presentation_time =
+        std::chrono::microseconds{75000};
+    run_real_step(ref_frame, next_clock, false);
+    run_real_step(retry_frame, next_clock, false);
+    REQUIRE(retry_sim.cell->step_index == 4);
+    const auto next_pixels = read_water(retry_lease);
+    CHECK(next_pixels == read_water(ref_lease));
+
     // Reactive Driver timeScale override: 0 freezes without clearing, 2 doubles step rate.
     const std::map<core::StageOccurrenceId, float> reactive_freeze{{occ_retry, 0.0f}};
     core::RuntimeClockUpdate frozen_clock;
     frozen_clock.gameplay_time = frozen_clock.unscaled_presentation_time = std::chrono::seconds{2};
+    retry_sim.cell->impulses.push({.5f, .5f, .1f, .1f}, {});
     run_real_step(retry_frame, frozen_clock, false, &reactive_freeze);
-    CHECK(retry_frame.simulations.at(occ_retry).cell->step_index == 3);
-    CHECK(read_water(retry_lease) == retry_pixels);
+    CHECK(retry_sim.cell->impulses.count == 0);
+    CHECK(retry_sim.cell->step_index == 4);
+    CHECK(read_water(retry_lease) == next_pixels);
 
     const std::map<core::StageOccurrenceId, float> reactive_double{{occ_retry, 2.0f}};
     core::RuntimeClockUpdate doubled_clock;
     doubled_clock.gameplay_time = doubled_clock.unscaled_presentation_time =
         frozen_clock.gameplay_time + std::chrono::microseconds{16667};
     run_real_step(retry_frame, doubled_clock, false, &reactive_double);
-    // 0.5 remainder + 1 frame * 2.0 = 2.5 -> 2 substeps (3 -> 5), no backlog from frozen interval.
-    CHECK(retry_frame.simulations.at(occ_retry).cell->step_index == 5);
+    // 0.5 remainder + 1 frame * 2.0 = 2.5 -> 2 substeps (4 -> 6), no backlog from frozen interval.
+    CHECK(retry_frame.simulations.at(occ_retry).cell->step_index == 6);
 
     // Gameplay vs. Unscaled pausePolicy in one frame.
     const auto occ_gameplay = core::StageOccurrenceId::from_number(10);
@@ -1183,12 +1226,21 @@ TEST_CASE("step_stage_simulations runs fixed-step, atomic retry, Reactive Driver
     stage_detail::activate_stage_simulations(pause_frame, renderer);
     REQUIRE(stage_detail::prewarm_stage_simulations(pause_frame, renderer));
 
+    for (auto& [occurrence, sim] : pause_frame.simulations) {
+        sim.uniforms.push_back({"u_rainRate", 0.f});
+        sim.config.pointer_brush.emplace();
+    }
     run_real_step(pause_frame, anchor, false);
+    pause_frame.ambient_samples.local_pointer.emplace(occ_gameplay, pointer);
+    pause_frame.ambient_samples.local_pointer.emplace(occ_unscaled, pointer);
     core::RuntimeClockUpdate paused_gameplay_clock;
     paused_gameplay_clock.gameplay_time = std::chrono::microseconds{0};
+    paused_gameplay_clock.gameplay_paused = true;
+    pause_frame.simulations.at(occ_gameplay).cell->impulses.push({.5f, .5f, .1f, .1f}, {});
     paused_gameplay_clock.unscaled_presentation_time = std::chrono::microseconds{50000};
     run_real_step(pause_frame, paused_gameplay_clock, false);
     CHECK(pause_frame.simulations.at(occ_gameplay).cell->step_index == 0);
+    CHECK(pause_frame.simulations.at(occ_gameplay).cell->impulses.count == 0);
     {
         const auto zero_tex =
             renderer.simulation_texture(pause_frame.simulations.at(occ_gameplay).cell->lease, 0)

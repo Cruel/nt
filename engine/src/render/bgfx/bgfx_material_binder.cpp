@@ -683,6 +683,10 @@ std::array<float, 4> pack_shader_standard_input(ShaderInputSemantic semantic,
                                                 const QuadCommand* quad_command) noexcept
 {
     switch (semantic) {
+    case ShaderInputSemantic::EngineLocalPointer:
+        return inputs.local_pointer;
+    case ShaderInputSemantic::EngineLocalPointerState:
+        return inputs.local_pointer_state;
     case ShaderInputSemantic::EngineTime:
         return {inputs.time_seconds, 0.0f, 0.0f, 0.0f};
     case ShaderInputSemantic::EngineTransitionProgress:

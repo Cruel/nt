@@ -4673,6 +4673,12 @@ TEST_CASE("Interactive Ripple pointer resolution respects topmost admitting view
     CHECK(hit_top.at(canvas_occ).y == Catch::Approx(0.25f).margin(1e-4));
     CHECK_FALSE(hit_top.contains(param_occ));
 
+    const auto local =
+        resolve_local_pointer_uvs(stack, Vec2{transformed_point.x, transformed_point.y});
+    REQUIRE(local.contains(param_occ));
+    CHECK(local.at(param_occ) == hit_top.at(canvas_occ));
+    CHECK(resolve_local_pointer_uvs(stack, Vec2{65, 75}).at(group_occ) == Vec2{.25f, .75f});
+
     auto fitted = stack;
     fitted[1].content_rect = [](const auto&) { return Rect{0, .2f, 1, .5f}; };
     const auto fitted_hit =
@@ -6126,6 +6132,31 @@ TEST_CASE("Simulation Surface attachment registry, bounds, local bindings and "
             .name = "s_other", .node = {id<StageNodeId>("other")}});
         CHECK(valid_simulation(bad));
     }
+
+    auto brushed = make_sim();
+    brushed.pointer_brush.emplace();
+    auto container = node("brushed");
+    container.attachments.emplace_back(brushed);
+    CHECK_FALSE(validate_stage_node(container, StageSpace::Canvas2D));
+    CHECK_FALSE(validate_stage_node(container, StageSpace::World3D));
+
+    auto visual = container;
+    visual.attachments.emplace_back(Visual{.color = Color{1, 1, 1, 1}, .bounds = {0, 0, 16, 16}});
+    CHECK(validate_stage_node(visual, StageSpace::Canvas2D));
+
+    auto group = container;
+    group.flatten = true;
+    group.flatten_bounds = Rect{0, 0, 16, 16};
+    CHECK(validate_stage_node(group, StageSpace::Canvas2D));
+
+    auto plane = container;
+    plane.attachments.emplace_back(Mesh{.primitive = MeshPrimitive::Plane});
+    CHECK(validate_stage_node(plane, StageSpace::World3D));
+
+    std::get<SimulationAttachment>(container.attachments.front())
+        .pointer_brush->interaction_bounds = Rect{-1, -1, 2, 2};
+    CHECK(validate_stage_node(container, StageSpace::Canvas2D));
+    CHECK(validate_stage_node(container, StageSpace::World3D));
 
     // Valid local binding passes StageOccurrences; missing node or out-of-range attachment fails.
     auto build_stage = [&](const StageNodePath& target_node, std::uint8_t attachment_index) {

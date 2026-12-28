@@ -14,6 +14,8 @@
 #include "noveltea/render/stage_surface_pass.hpp"
 #include "noveltea/vrm/spring_bones.hpp"
 
+#include <algorithm>
+#include <array>
 #include <map>
 #include <memory>
 #include <set>
@@ -224,6 +226,21 @@ struct RealizedStageFrame {
         std::optional<std::chrono::microseconds> started_at = std::nullopt;
     };
     std::map<core::StageOccurrenceId, DeformationClock> deformation_clocks = {};
+    struct SpatialImpulseQueue {
+        std::array<float, 32> positions{};
+        std::array<float, 32> directions{};
+        std::uint8_t count = 0;
+
+        void push(const std::array<float, 4>& position, const std::array<float, 4>& direction)
+        {
+            if (count == positions.size() / position.size())
+                return;
+            std::ranges::copy(position, positions.begin() + 4 * count);
+            std::ranges::copy(direction, directions.begin() + 4 * count);
+            ++count;
+        }
+    };
+
     struct StageSimulationCell {
         SimulationSurfaceLease lease = nullptr;
         std::uint64_t step_index = 0;
@@ -231,6 +248,8 @@ struct RealizedStageFrame {
         std::uint32_t seed = 0;
         std::optional<std::chrono::microseconds> sampled_at = std::nullopt;
         bool needs_reset = true;
+        SpatialImpulseQueue impulses;
+        std::optional<std::chrono::microseconds> brushed_at = std::nullopt;
     };
     struct RealizedStageSimulation {
         core::SimulationAttachment config;
@@ -477,11 +496,15 @@ public:
         bool admitted = true;
         bool capture_active = false;
         bool explicit_preview = false;
+        bool pressed = false;
+        bool replay = false;
+        bool stage_capture_active = false;
         bool operator==(const RipplePointerState&) const = default;
     };
     void set_model_pointer(std::optional<Vec2> pointer) noexcept { m_model_pointer = pointer; }
     void set_ripple_pointer(std::optional<RipplePointerState> pointer) noexcept
     {
+        m_previous_ripple_pointer = m_ripple_pointer;
         m_ripple_pointer = pointer;
     }
     // One live host sample, after ActiveText advances. Never publishes a new
@@ -499,6 +522,8 @@ public:
                     const std::vector<RealizedStageOutput>& neutral,
                     const core::RuntimeClockUpdate& clock, std::optional<Vec2> pointer,
                     const core::SpeechSignalFrame& speech = {});
+    void inject_stage_impulse(core::StageOccurrenceId occurrence, const core::StageImpulse& impulse,
+                              const core::RuntimeClockUpdate& clock);
     void reset_reactive() noexcept { m_reactive.clear(); }
     void reset_speech() noexcept;
     void reset_model_springs() noexcept;
@@ -613,6 +638,12 @@ private:
     [[nodiscard]] SurfaceAllocator group_allocator(const core::StageOutputSnapshot& output) const;
     [[nodiscard]] std::map<core::StageOccurrenceId, Vec2>
     resolve_ripple_pointers(const RealizedStageFrame& frame) const;
+    [[nodiscard]] std::vector<core::RipplePointerOutput>
+    pointer_outputs(const RealizedStageFrame& frame) const;
+    [[nodiscard]] std::map<core::StageOccurrenceId, core::LocalPointerSample>
+    resolve_local_pointers(const RealizedStageFrame& frame,
+                           const std::map<core::StageOccurrenceId, Rect>& bounds) const;
+    bool update_local_pointers(RealizedStageFrame& frame) const;
     void rebuild_batches(RealizedStageFrame& frame, bool sample_media = true);
     void
     retire_unreferenced_streams(const std::vector<std::shared_ptr<RealizedStageFrame>>& retired);
@@ -629,6 +660,7 @@ private:
     std::optional<core::RuntimeClockUpdate> m_clock;
     std::optional<Vec2> m_model_pointer;
     std::optional<RipplePointerState> m_ripple_pointer;
+    std::optional<RipplePointerState> m_previous_ripple_pointer;
     std::map<core::StageOccurrenceId, core::StageControllerSample> m_controller_samples;
     std::vector<RealizedStageOutput> m_input_sample;
     std::shared_ptr<const RealizedStageFrame> m_input_sample_resources;
@@ -654,6 +686,7 @@ private:
         core::ReactiveDriver driver;
         core::ReactiveFilterState filter;
         std::chrono::microseconds time;
+        std::optional<std::chrono::microseconds> brushed_at = std::nullopt;
     };
     std::map<std::pair<core::StageOccurrenceId, std::size_t>, ReactiveEpoch> m_reactive;
     void prune_reactive(const core::StageSnapshot& snapshot);

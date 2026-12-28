@@ -1489,6 +1489,7 @@ void StageTransitionBackend::snap_to_target(core::PresentationOperationRef opera
 }
 void StageTransitionBackend::snap_disposable_model_state() noexcept
 {
+    m_stages.reset_reactive();
     m_stages.reset_model_springs();
     m_stages.reset_output_clocks();
     m_stages.reset_simulations();

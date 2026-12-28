@@ -81,6 +81,8 @@ enum class ShaderInputSemantic {
     EngineViewportPixelDimensions,
     EnginePointerPosition,
     EnginePointerValid,
+    EngineLocalPointer,
+    EngineLocalPointerState,
     RmlUiMediaQueryResolution,
     EnginePremultipliedTextures,
     EngineHotspotBounds,
@@ -109,6 +111,8 @@ struct ShaderStandardInputs {
     Vec2 viewport_pixel_dimensions{};
     Vec2 pointer_position{};
     bool pointer_valid = false;
+    std::array<float, 4> local_pointer{};
+    std::array<float, 4> local_pointer_state{};
     std::array<float, 4> hotspot_bounds{};
     bool hotspot_hovered = false;
     bool hotspot_pressed = false;

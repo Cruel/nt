@@ -398,6 +398,8 @@ Renderer::bind_simulation_step(const SimulationStepProgramRequest& request,
         {.role = ShaderRole::Simulation,
          .occurrence_uniform_overrides = request.uniforms,
          .occurrence_texture_overrides = request.textures,
+         .standard_inputs = {.local_pointer = request.local_pointer,
+                             .local_pointer_state = request.local_pointer_state},
          .simulation = &inputs},
         &diagnostics);
     if (!bound.ok || !bgfx::isValid(bound.program)) {

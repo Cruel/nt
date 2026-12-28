@@ -28,6 +28,8 @@ using ControllerSfx = std::function<core::Result<void, core::Diagnostic>(
     core::StageOccurrenceId, const core::AssetId&, core::LayoutClockDomain, double, double,
     const std::optional<core::ControllerSfxSpatial>&)>;
 using ControllerSfxRetire = std::function<void(core::StageOccurrenceId)>;
+using ControllerStageImpulse =
+    std::function<void(core::StageOccurrenceId, const core::StageImpulse&)>;
 using ControllerAudioTrigger = std::function<void(core::StageOccurrenceId)>;
 
 // One forest per presentation-side controller host. A successful admission is the
@@ -190,6 +192,8 @@ public:
     // Without a trigger, as in a silent preview, a valid request does nothing.
     void set_audio_trigger(ControllerAudioTrigger trigger) { m_audio_trigger = std::move(trigger); }
     [[nodiscard]] core::Result<void, core::Diagnostics> trigger_audio(core::StageOccurrenceId id);
+    [[nodiscard]] bool queue_stage_impulse(core::StageOccurrenceId id, core::StageImpulse impulse);
+    void flush_stage_impulses(const ControllerStageImpulse& sink);
     [[nodiscard]] std::optional<double> opacity(core::StageOccurrenceId id) const;
     [[nodiscard]] bool set_opacity(core::StageOccurrenceId id, double value);
     [[nodiscard]] std::optional<double> text_reveal(core::StageOccurrenceId id) const;
@@ -317,6 +321,7 @@ private:
     ControllerSfx m_sfx;
     ControllerSfxRetire m_retire_sfx;
     ControllerAudioTrigger m_audio_trigger;
+    std::vector<std::pair<core::StageOccurrenceId, core::StageImpulse>> m_stage_impulses;
     core::Diagnostics m_diagnostics;
     bool m_preview = false;
     std::optional<core::CompositionInputs> m_preview_inputs;

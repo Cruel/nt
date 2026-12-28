@@ -85,6 +85,8 @@
         ]
       },
       "standardSemanticAvailability": [
+        { "semantic": "engine.local_pointer", "logicalType": "vec4" },
+        { "semantic": "engine.local_pointer_state", "logicalType": "vec4" },
         { "semantic": "engine.premultiplied_textures", "logicalType": "vec4" },
         { "semantic": "engine.time", "logicalType": "float" },
         { "semantic": "engine.paint_dimensions", "logicalType": "vec2" },
@@ -937,7 +939,10 @@
           }
         ]
       },
-      "standardSemanticAvailability": [],
+      "standardSemanticAvailability": [
+        { "semantic": "engine.local_pointer", "logicalType": "vec4" },
+        { "semantic": "engine.local_pointer_state", "logicalType": "vec4" }
+      ],
       "pipelineState": {
         "blend": "premultiplied-alpha",
         "outputAlpha": "premultiplied"
@@ -1095,7 +1100,10 @@
           }
         ]
       },
-      "standardSemanticAvailability": [],
+      "standardSemanticAvailability": [
+        { "semantic": "engine.local_pointer", "logicalType": "vec4" },
+        { "semantic": "engine.local_pointer_state", "logicalType": "vec4" }
+      ],
       "pipelineState": {
         "blend": "replace",
         "outputAlpha": "data"

@@ -75,6 +75,10 @@ public:
     {
         m_audio_trigger = std::move(trigger);
     }
+    void set_stage_impulse_sink(script::ControllerStageImpulse sink)
+    {
+        m_stage_impulse_sink = std::move(sink);
+    }
     void set_model_pose_lookup(script::StageControllerTransientForest::ModelPoseLookup lookup)
     {
         if (m_transients)
@@ -176,6 +180,7 @@ private:
     script::ControllerSfx m_sfx;
     script::ControllerSfxRetire m_retire_sfx;
     script::ControllerAudioTrigger m_audio_trigger;
+    script::ControllerStageImpulse m_stage_impulse_sink;
     // Borrowed engine-lifetime totals survive disposable Controller host replacement.
     std::pair<std::uint32_t, std::uint32_t>* m_counters;
 };

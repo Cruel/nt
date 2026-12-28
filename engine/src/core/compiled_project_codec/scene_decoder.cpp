@@ -2605,13 +2605,16 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         return SceneInstruction{
             ModelPlaybackInstruction{std::move(*id), std::move(condition), std::move(*cmd)}};
     }
+    const bool stage_impulse = *kind == "inject-stage-impulse";
     const bool stage_parameters = *kind == "set-stage-parameters";
     const bool stage_audio_playing = *kind == "set-stage-audio-playing";
     const bool stage_audio_trigger = *kind == "trigger-stage-audio";
     const bool stage_audio =
         stage_audio_playing || stage_audio_trigger || *kind == "set-stage-audio-loop-range";
-    if (*kind == "set-stage-light" || stage_parameters || stage_audio) {
-        if (stage_audio_playing) {
+    if (*kind == "set-stage-light" || stage_parameters || stage_audio || stage_impulse) {
+        if (stage_impulse) {
+            SCENE_FIELDS("owner", "target", "impulse");
+        } else if (stage_audio_playing) {
             SCENE_FIELDS("owner", "target", "playing");
         } else if (stage_audio_trigger) {
             SCENE_FIELDS("owner", "target");
@@ -2622,9 +2625,10 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         }
         const auto* owner_value = decoder.member(value, "owner", pointer);
         const auto* target = decoder.member(value, "target", pointer);
-        const char* const patch_name = stage_audio_playing ? "playing"
-                                       : stage_audio       ? "loopRange"
-                                                           : "patch";
+        const char* const patch_name = stage_impulse         ? "impulse"
+                                       : stage_audio_playing ? "playing"
+                                       : stage_audio         ? "loopRange"
+                                                             : "patch";
         const auto* patch =
             stage_audio_trigger ? target : decoder.member(value, patch_name, pointer);
         auto owner = owner_value ? decode_scene_presentation_owner(decoder, *owner_value,
@@ -2634,7 +2638,7 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         const auto patch_path = pointer_child(pointer, patch_name);
         if (!owner || !target || !patch ||
             !decoder.object(*target, target_path, {"slotId", "address"}) ||
-            (!stage_parameters && !stage_audio &&
+            (!stage_parameters && !stage_audio && !stage_impulse &&
              !decoder.object(*patch, patch_path,
                              {"enabled", "color", "groundColor", "intensity", "range",
                               "innerConeAngleDeg", "outerConeAngleDeg"})))
@@ -2666,6 +2670,102 @@ decode_scene_instruction(Decoder& decoder, const jsoncons::json& value, std::str
         StageNodeAddress address{std::move(*instance_paths), std::move(*terminal_path)};
         if (!valid_stage_node_address(address)) {
             decoder.error(k_code_type, "Invalid Stage Node target address.", address_path);
+            return std::nullopt;
+        }
+        if (stage_impulse) {
+            const auto* impulse_kind = decoder.member(*patch, "kind", patch_path);
+            const auto name = impulse_kind
+                                  ? decoder.string(*impulse_kind, pointer_child(patch_path, "kind"))
+                                  : std::nullopt;
+            if (name == "simulation" && decoder.object(*patch, patch_path,
+                                                       {"kind", "u", "v", "radius", "strength",
+                                                        "dirX", "dirY", "dirZ", "flags"})) {
+                const auto component = [&](std::string_view key, bool required) {
+                    const auto* item = required ? decoder.member(*patch, key, patch_path)
+                                                : json_access::member(*patch, key);
+                    return item ? static_cast<float>(
+                                      decoder.finite_number(*item, pointer_child(patch_path, key))
+                                          .value_or(0))
+                                : 0.f;
+                };
+                const SpatialImpulse impulse{{component("u", true), component("v", true),
+                                              component("radius", true),
+                                              component("strength", true)},
+                                             {component("dirX", false), component("dirY", false),
+                                              component("dirZ", false), component("flags", false)}};
+                if (valid_spatial_impulse(impulse))
+                    return SceneInstruction{
+                        InjectStageImpulseInstruction{std::move(*id),
+                                                      std::move(condition),
+                                                      *owner,
+                                                      {*slot, std::move(address)},
+                                                      impulse}};
+            } else if (name == "spring" &&
+                       decoder.object(*patch, patch_path,
+                                      {"kind", "channel", "velocity", "driverIndex"})) {
+                const auto* channel = decoder.member(*patch, "channel", patch_path);
+                const auto* velocity = decoder.member(*patch, "velocity", patch_path);
+                const auto channel_path = pointer_child(patch_path, "channel");
+                const auto velocity_path = pointer_child(patch_path, "velocity");
+                if (!channel || !velocity ||
+                    !decoder.object(*channel, channel_path, {"property", "parameter"}))
+                    return std::nullopt;
+                const auto* property_value = decoder.member(*channel, "property", channel_path);
+                const auto property_name =
+                    property_value
+                        ? decoder.string(*property_value, pointer_child(channel_path, "property"))
+                        : std::nullopt;
+                const auto property =
+                    property_name ? reactive_property(*property_name) : std::nullopt;
+                if (!property) {
+                    decoder.error(k_code_variant, "Unknown ReactiveSpring property.", channel_path);
+                    return std::nullopt;
+                }
+                std::string parameter;
+                if (const auto* parameter_value = json_access::member(*channel, "parameter")) {
+                    auto parsed =
+                        decoder.string(*parameter_value, pointer_child(channel_path, "parameter"));
+                    if (!parsed)
+                        return std::nullopt;
+                    parameter = *parsed;
+                }
+                ReactiveValue amount;
+                if (velocity->is_array() && (velocity->size() == 2 || velocity->size() == 3)) {
+                    std::array<float, 3> values{};
+                    for (std::size_t i = 0; i < velocity->size(); ++i) {
+                        const auto entry =
+                            decoder.finite_number((*velocity)[i], pointer_index(velocity_path, i));
+                        if (!entry)
+                            return std::nullopt;
+                        values[i] = static_cast<float>(*entry);
+                    }
+                    amount = velocity->size() == 2
+                                 ? ReactiveValue{Vec2{values[0], values[1]}}
+                                 : ReactiveValue{Vec3{values[0], values[1], values[2]}};
+                } else {
+                    auto scalar = decoder.finite_number(*velocity, velocity_path);
+                    if (!scalar)
+                        return std::nullopt;
+                    amount = *scalar;
+                }
+                std::optional<std::size_t> driver_index;
+                if (const auto* index = json_access::member(*patch, "driverIndex")) {
+                    const auto parsed = decoder.unsigned_integer<std::uint32_t>(
+                        *index, pointer_child(patch_path, "driverIndex"));
+                    if (!parsed || *parsed < 1 || *parsed > 64)
+                        return std::nullopt;
+                    driver_index = *parsed - 1;
+                }
+                ReactiveSpringKick kick{*property, std::move(parameter), amount, driver_index};
+                if (valid_spring_kick(kick))
+                    return SceneInstruction{
+                        InjectStageImpulseInstruction{std::move(*id),
+                                                      std::move(condition),
+                                                      *owner,
+                                                      {*slot, std::move(address)},
+                                                      std::move(kick)}};
+            }
+            decoder.error(k_code_variant, "Invalid Stage impulse.", patch_path);
             return std::nullopt;
         }
         if (stage_audio) {

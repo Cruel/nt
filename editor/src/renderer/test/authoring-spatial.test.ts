@@ -37,6 +37,37 @@ import {
   encodeSparseRecordYaml,
 } from '../../shared/project-workspace/sparse-record-yaml-source';
 
+it('requires brush bounds only when a Node has no bounded artwork', () => {
+  const simulationSurface = {
+    material: { material: { $ref: { collection: 'materials', id: 'water' } } },
+    resolution: { width: 16, height: 16 },
+    pointerBrush: {},
+  };
+  const node = { id: 'brush', simulationSurface };
+  const composition = { kind: 'composition', nodes: [node] };
+  expect(compositionDataSchema.safeParse(composition).success).toBe(false);
+  expect(
+    compositionDataSchema.safeParse({
+      ...composition,
+      nodes: [{ ...node, mesh: { primitive: 'plane', size: [1, 1, 1] } }],
+    }).success,
+  ).toBe(true);
+  expect(
+    compositionDataSchema.safeParse({
+      ...composition,
+      nodes: [
+        {
+          ...node,
+          simulationSurface: {
+            ...simulationSurface,
+            pointerBrush: { interactionBounds: { x: 0, y: 0, width: 1, height: 1 } },
+          },
+        },
+      ],
+    }).success,
+  ).toBe(true);
+});
+
 it('admits authored humanoid Model intents and named explicit chains', () => {
   const ref = (id: string) => ({ $ref: { collection: 'assets', id } });
   const chain = {

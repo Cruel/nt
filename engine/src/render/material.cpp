@@ -709,6 +709,10 @@ std::string_view to_string(ShaderSamplerType type) noexcept
 std::string_view to_string(ShaderInputSemantic semantic) noexcept
 {
     switch (semantic) {
+    case ShaderInputSemantic::EngineLocalPointer:
+        return "engine.local_pointer";
+    case ShaderInputSemantic::EngineLocalPointerState:
+        return "engine.local_pointer_state";
     case ShaderInputSemantic::EngineTime:
         return "engine.time";
     case ShaderInputSemantic::EnginePaintDimensions:
