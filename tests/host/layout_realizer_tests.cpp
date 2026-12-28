@@ -4047,6 +4047,8 @@ TEST_CASE("FocusedPreviewPresenter reconciles same-manifest Stage edits in place
     REQUIRE(completions.back() == std::pair<std::string, std::string>{"new-res-gen", "applied"});
     const auto after_res_gen = world_backend.generation();
     CHECK(after_res_gen > after_asset_gen);
+    REQUIRE(world_backend.fixed_clock());
+    CHECK(world_backend.fixed_clock()->gameplay_time == std::chrono::milliseconds{250});
 
     // 6. Changing shaderMaterials falls back to replacement.
     document["shaderMaterials"] = jsoncons::json::object(

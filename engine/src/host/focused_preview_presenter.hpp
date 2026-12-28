@@ -247,6 +247,7 @@ private:
         std::unique_ptr<assets::MandatoryAssetRequestGroup> asset_group;
         std::unique_ptr<AssetWorldPresentationResourceResolver> prepared_world_resources;
         std::unique_ptr<StagePresentationBackend> prepared_stage;
+        std::optional<std::uint64_t> resume_sample_time_ms;
         // Set once the Stage and its Layouts are staged and admitted.
         std::optional<assets::MandatoryPublicationTransaction> transaction;
         bool workspace_viewport = false;

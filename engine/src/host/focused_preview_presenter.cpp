@@ -4967,15 +4967,20 @@ void FocusedPreviewPresenter::commit_candidate(assets::StructuredAssetLeaseSet l
                !state.static_only && !state.model_preview_fades && !state.character_audition &&
                std::ranges::none_of(state.adapter_flags, [](bool flag) { return flag; });
     };
-    const bool continue_playback =
+    const bool same_preview =
         plain_stage(m_committed) && plain_stage(candidate.state) &&
         m_committed.owner.project_instance_id == candidate.state.owner.project_instance_id &&
         m_committed.owner.record_id == candidate.state.owner.record_id &&
         m_committed.owner.composition_adapter == candidate.state.owner.composition_adapter &&
-        m_committed.authored_sample_time_ms == candidate.state.authored_sample_time_ms &&
-        m_committed.leased_source_generation == candidate.state.leased_source_generation;
+        m_committed.authored_sample_time_ms == candidate.state.authored_sample_time_ms;
+    const bool continue_playback = same_preview && m_committed.leased_source_generation ==
+                                                       candidate.state.leased_source_generation;
     if (continue_playback)
         candidate.state.sample_time_ms = m_committed.sample_time_ms;
+    // Changed sources need new video decoders, and those are only ready at the authored time.
+    // Seek after publication instead of preparing at the playhead.
+    else if (same_preview && !candidate.state.world_catalog.text_style_playback)
+        candidate.resume_sample_time_ms = m_committed.sample_time_ms;
     auto world_result = m_dependencies.stage.prepare_replacement(
         *candidate.prepared_world_resources, *candidate.state.snapshot,
         workspace_viewport.value_or(
@@ -5084,6 +5089,10 @@ void FocusedPreviewPresenter::publish_candidate(
     m_rollback = std::move(m_committed);
     candidate.state.sample_generation = candidate.request.apply_sequence;
     m_committed = std::move(candidate.state);
+    if (candidate.resume_sample_time_ms &&
+        candidate.resume_sample_time_ms != m_committed.sample_time_ms &&
+        m_dependencies.stage.set_focused_preview_sample_time(candidate.resume_sample_time_ms))
+        m_committed.sample_time_ms = candidate.resume_sample_time_ms;
     if (candidate.request.static_only &&
         !m_dependencies.scripts.static_initialization_failure().empty()) {
         m_dependencies.complete(
