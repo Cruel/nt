@@ -1018,14 +1018,23 @@ void RuntimeAudioAdapter::present_videos()
         }
         slot.finished = slot.finished && !rewound;
         // A loop that the track covers wraps on the exact sample. A shorter track waits.
+        // Container/codec rounding can leave a soundtrack a few milliseconds shorter than the
+        // picture; keep it looping smoothly instead of forcing one-shot EOF and restart.
         const auto end = std::min(position.bounds.end_ms, slot.intent.soundtrack.duration_ms);
+        const auto gap_ms =
+            position.bounds.end_ms > end ? position.bounds.end_ms - end : std::uint64_t{0};
         auto wanted = position;
-        wanted.loop = position.loop && end == position.bounds.end_ms;
+        wanted.loop =
+            position.loop && end > position.bounds.start_ms && gap_ms <= kVideoSeekToleranceMs;
         wanted.bounds.end_ms = end;
-        if (position.source_ms >= static_cast<double>(end)) {
+        if (!wanted.loop && position.source_ms >= static_cast<double>(end)) {
             retire_video_voice(slot);
             continue;
         }
+        const double target_ms = wanted.loop && position.source_ms >= static_cast<double>(end)
+                                     ? static_cast<double>(wanted.bounds.start_ms)
+                                     : position.source_ms;
+        wanted.source_ms = target_ms;
         if (!slot.outgoing) {
             slot.gains = video_gains(slot.intent);
             slot.folds = slot.intent.audio.mode && video_spatial(slot.intent).folds();
@@ -1033,7 +1042,7 @@ void RuntimeAudioAdapter::present_videos()
         if (slot.voice) {
             auto& voice = *slot.voice;
             const auto heard = m_audio.track_position_ms(voice.track);
-            if (!heard && !rewound && voice.cursor.same_anchor(cursor->second)) {
+            if (!heard && !voice.loop && !rewound && voice.cursor.same_anchor(cursor->second)) {
                 // The track may run a few milliseconds ahead of the picture at its end.
                 slot.voice.reset();
                 slot.finished = true;
@@ -1042,11 +1051,13 @@ void RuntimeAudioAdapter::present_videos()
             bool restart = !heard || voice.loop != wanted.loop || voice.bounds != wanted.bounds ||
                            voice.folds != slot.folds;
             if (!restart) {
-                double drift = std::abs(*heard - position.source_ms);
-                if (voice.loop)
-                    drift = std::min(
-                        drift,
-                        static_cast<double>(voice.bounds.end_ms - voice.bounds.start_ms) - drift);
+                double drift = std::abs(*heard - target_ms);
+                if (voice.loop) {
+                    const double loop_len =
+                        static_cast<double>(voice.bounds.end_ms - voice.bounds.start_ms);
+                    if (loop_len > 0)
+                        drift = std::min(drift, std::abs(loop_len - drift));
+                }
                 if (!voice.cursor.same_anchor(cursor->second))
                     restart = drift > kVideoSeekToleranceMs;
                 voice.drifting_frames =

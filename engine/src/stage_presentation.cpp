@@ -2788,8 +2788,11 @@ StagePresentationBackend::prepare_replacement(
     candidate->m_model_preview_fades = std::move(model_preview_fades);
     candidate->m_character_audition = std::move(character_audition);
     candidate->m_character_audition_live = candidate->m_character_audition && !sample_time_ms;
+    candidate->m_focused_live_mode = continue_playback && !sample_time_ms && m_focused_live_mode;
     candidate->m_focused_model_live =
-        candidate->m_model_preview_fades.has_value() || candidate->m_character_audition.has_value();
+        candidate->m_model_preview_fades.has_value() ||
+        candidate->m_character_audition.has_value() ||
+        (continue_playback && !sample_time_ms && m_focused_model_live);
     candidate->m_clock = sample_time_ms ? std::optional{core::RuntimeClockUpdate{}}
                                         : (m_fixed_sample ? std::nullopt : m_clock);
     candidate->m_continue_playback = continue_playback;

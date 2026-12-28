@@ -85,6 +85,9 @@ interface CommandStoreState {
   // an external mutation. Do not invalidate released viewport intents until
   // the native result establishes an actual change or uncertainty.
   nativeWorkingSourceProbePending: boolean;
+  // Scoped Save persists the already-admitted working state without altering
+  // Project content, so focused previews can keep their working revision live.
+  nativeSavePending: boolean;
   nativeMutationFailure: string | null;
   reconcileNativeExternalAsync: (
     owners: readonly string[],
@@ -946,6 +949,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
   nativeGraphPatchProof: null,
   nativeMutationPending: false,
   nativeWorkingSourceProbePending: false,
+  nativeSavePending: false,
   nativeMutationFailure: null,
   enableNativeCommandMode: (workingRevision) => {
     if (!Number.isSafeInteger(workingRevision) || workingRevision < 0)
@@ -961,6 +965,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
       nativeGraphPatchProof: null,
       nativeMutationPending: false,
       nativeWorkingSourceProbePending: false,
+      nativeSavePending: false,
       nativeMutationFailure: null,
     });
   },
@@ -1311,7 +1316,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         state.nativeProjectionRevision !== project.projectRevision
       )
         return nativeOnlyResult('Project changed before its native Save could begin.');
-      set({ nativeMutationPending: true, nativeGraphPatchProof: null });
+      set({ nativeMutationPending: true, nativeSavePending: true, nativeGraphPatchProof: null });
       try {
         const saved = await window.noveltea.nativeProjectSaveUnit(
           session,
@@ -1367,7 +1372,11 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
                 : fallback.diagnostics),
             ],
           };
-          set({ nativeMutationPending: false, lastDiagnostics: rejected.diagnostics });
+          set({
+            nativeMutationPending: false,
+            nativeSavePending: false,
+            lastDiagnostics: rejected.diagnostics,
+          });
           return { ...rejected, commentImpacts: saved.commentImpacts };
         }
         if (saved.snapshot.workingRevision < revision)
@@ -1379,6 +1388,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         syncNativeDirtyOwners(saved);
         set({
           nativeMutationPending: false,
+          nativeSavePending: false,
           nativeWorkingRevision: saved.snapshot.workingRevision,
           nativeProjectionRevision: useProjectStore.getState().projectRevision,
           lastDiagnostics: [],
@@ -1391,6 +1401,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         const message = error instanceof Error ? error.message : 'Native Project Save failed.';
         set({
           nativeMutationPending: false,
+          nativeSavePending: false,
           nativeMutationFailure: message,
           lastDiagnostics: [{ severity: 'error', message }],
         });
@@ -1695,6 +1706,7 @@ export const useCommandStore = create<CommandStoreState>()((set, get) => ({
         nativeWorkingSourceProbePending: sameSession
           ? current.nativeWorkingSourceProbePending
           : false,
+        nativeSavePending: sameSession ? current.nativeSavePending : false,
         nativeMutationFailure: sameSession ? current.nativeMutationFailure : null,
       };
     }),

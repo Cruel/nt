@@ -240,7 +240,7 @@ export function StageEditor({
   const trackCount = stage?.data.motionTracks?.length ?? 0;
   const [edit, setEdit] = useState(true);
   const [audioCamera, setAudioCamera] = useState<FocusedAudioCamera>('authored');
-  const audioAuditionRef = useRef<{ lease: PreviewHostLease; generation: number } | null>(null);
+  const audioAuditionRef = useRef<{ lease: PreviewHostLease; stageId: string } | null>(null);
   const [audition, setAudition] = useState<{ request: ModelAudition; durationMs: number } | null>(
     null,
   );
@@ -942,9 +942,7 @@ export function StageEditor({
       proof.result.kind !== rootKind
     )
       return;
-    const configuredSelection = layersRef.current.find(
-      (layer) => layer.key === selectedKeysRef.current.at(-1),
-    );
+    const configuredSelection = layersRef.current.find((layer) => layer.key === selectedKey);
     const selectionPath = configuredSelection
       ? (JSON.parse(configuredSelection.key) as string[])
       : [];
@@ -983,6 +981,7 @@ export function StageEditor({
     workingRevision,
     stageId,
     rootKind,
+    selectedKey,
     selectionEpoch,
     inspection,
   ]);
@@ -1152,19 +1151,20 @@ export function StageEditor({
     lease?.committedFocusedResult()?.sampleGeneration === proof.result.sampleGeneration
       ? proof.result.sampleGeneration
       : undefined;
+  const residentGenerationRef = useRef<number | undefined>(residentGeneration);
+  residentGenerationRef.current = residentGeneration;
   useEffect(() => {
-    if (!lease || !persistentActive || !residentGeneration) return;
+    if (!lease || !persistentActive) return;
     return () => {
       const owned = audioAuditionRef.current;
-      if (owned?.lease !== lease || owned.generation !== residentGeneration) return;
+      if (owned?.lease !== lease || owned.stageId !== stageId) return;
       audioAuditionRef.current = null;
+      const gen = residentGenerationRef.current ?? 0;
       void lease
-        .send((controller) =>
-          controller.setFocusedAudioAudition(residentGeneration, 'stop', 'authored'),
-        )
+        .send((controller) => controller.setFocusedAudioAudition(gen, 'stop', 'authored'))
         .catch(() => undefined);
     };
-  }, [lease, persistentActive, residentGeneration]);
+  }, [lease, persistentActive, stageId]);
   useEffect(() => {
     if (!persistentActive) setAudioCamera('authored');
   }, [persistentActive]);
@@ -1262,7 +1262,7 @@ export function StageEditor({
         ? undefined
         : (JSON.parse(selection.key) as string[]);
     const startsMix = action === 'play' || action === 'solo-source' || action === 'solo-video';
-    if (startsMix) audioAuditionRef.current = { lease, generation: residentGeneration };
+    if (startsMix) audioAuditionRef.current = { lease, stageId };
     void lease
       .send((controller) =>
         action !== 'stop' && !persistentActiveRef.current
@@ -1271,7 +1271,7 @@ export function StageEditor({
       )
       .then(() => {
         const owned = audioAuditionRef.current;
-        if (owned?.lease !== lease || owned.generation !== residentGeneration) return;
+        if (owned?.lease !== lease || owned.stageId !== stageId) return;
         if (action === 'stop') audioAuditionRef.current = null;
         if (startsMix && edit && hasVideo && !playAllVideos) {
           setPlayAllResumesPictures(true);
@@ -1454,23 +1454,6 @@ export function StageEditor({
                   ) : null}
                 </>
               }
-              status={
-                proof && presented && previewLoading ? (
-                  <StagePreviewStatus
-                    showVideoHint={
-                      visibleVideoAssetIds.size > 0 &&
-                      (pendingVideos.length > 0 ||
-                        backgroundTasks.some(
-                          (task) =>
-                            task.assetId &&
-                            visibleVideoAssetIds.has(task.assetId) &&
-                            (task.state === 'queued' || task.state === 'preparing'),
-                        ))
-                    }
-                    compact
-                  />
-                ) : undefined
-              }
               edit={edit}
               space={space}
               treeCollapsed={treeCollapsed}
@@ -1571,15 +1554,26 @@ export function StageEditor({
                 ))}
               </div>
             )}
-            {inspectionSnapshot?.selectionPath.length &&
-            inspectionSnapshot.audioReadouts.length &&
-            JSON.stringify(inspectionSnapshot.selectionPath) === selection?.key ? (
-              <ul className="space-y-1 border-b px-3 py-1 text-xs text-muted-foreground">
-                {inspectionSnapshot.audioReadouts.map((readout) => (
-                  <li key={readout}>{readout}</li>
-                ))}
-              </ul>
-            ) : null}
+            {(() => {
+              const selectedHasAudio = Boolean(
+                selectedAudioNode?.audioSource ||
+                  (selectedAudioNode?.visual?.kind === 'video' && selectedAudioNode.visual.audio),
+              );
+              const matchingAudioReadouts =
+                inspectionSnapshot?.selectionPath.length &&
+                inspectionSnapshot.audioReadouts.length &&
+                JSON.stringify(inspectionSnapshot.selectionPath) === selection?.key
+                  ? inspectionSnapshot.audioReadouts
+                  : null;
+              if (!matchingAudioReadouts && !selectedHasAudio) return null;
+              return (
+                <ul className="min-h-6 space-y-1 border-b px-3 py-1 text-xs text-muted-foreground">
+                  {matchingAudioReadouts?.map((readout) => (
+                    <li key={readout}>{readout}</li>
+                  ))}
+                </ul>
+              );
+            })()}
             <StageRoomContextBar
               missing={missingSurfaces}
               contexts={roomContexts}
@@ -1628,6 +1622,23 @@ export function StageEditor({
             >
               <Panel id="canvas" minSize="100px">
                 <div className="relative flex h-full min-h-0 flex-col">
+                  {proof && presented && previewLoading ? (
+                    <div className="pointer-events-none absolute top-2 right-2 z-20">
+                      <StagePreviewStatus
+                        showVideoHint={
+                          visibleVideoAssetIds.size > 0 &&
+                          (pendingVideos.length > 0 ||
+                            backgroundTasks.some(
+                              (task) =>
+                                task.assetId &&
+                                visibleVideoAssetIds.has(task.assetId) &&
+                                (task.state === 'queued' || task.state === 'preparing'),
+                            ))
+                        }
+                        compact
+                      />
+                    </div>
+                  ) : null}
                   <DerivedPreviewPane
                     simulationControls
                     revealFocusedDocument={presented}
@@ -1960,6 +1971,7 @@ export function StageEditor({
               const inspector = (
                 <div className="space-y-1.5">
                   <NodeInspectorHeader
+                    key={`header:${selection.key}`}
                     collection={collection}
                     recordId={stageId}
                     nodes={stage.data.nodes}
@@ -1985,6 +1997,7 @@ export function StageEditor({
                   )}
 
                   <StageTransformInspector
+                    key={`transform:${selection.key}`}
                     node={node}
                     space={space}
                     project={project}

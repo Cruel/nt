@@ -3647,9 +3647,8 @@ bool FocusedPreviewPresenter::apply_transform_delta(
     m_committed.snapshot->stages = std::move(snapshot);
     owner.revision = delta.next_revision;
     // The Lua environment and its capability generation were not replaced.
-#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-    stop_audio_audition();
-#endif
+    // Direct transform deltas preserve every occurrence and audio lease, so
+    // an active Stage audio audition continues with the updated poses.
     m_latest_apply_sequence = request.apply_sequence;
     m_committed.sample_generation = request.apply_sequence;
     m_committed.sample_request_seq = 0;
@@ -3968,10 +3967,17 @@ bool FocusedPreviewPresenter::set_sample_time(
                     request.text_playback_action == Action::Replay,
                 request.text_playback_action == Action::Click))
             return false;
-    } else if (request.text_playback_action != Action::Sample ||
-               !m_dependencies.stage.set_focused_preview_sample_time(
-                   request.sample_time_ms, request.video_target_node_path))
-        return false;
+    } else {
+        if (request.text_playback_action != Action::Sample)
+            return false;
+        if (!request.video_target_node_path && request.sample_time_ms)
+            m_dependencies.stage.set_focused_model_live(false);
+        if (!m_dependencies.stage.set_focused_preview_sample_time(request.sample_time_ms,
+                                                                  request.video_target_node_path))
+            return false;
+        if (!request.video_target_node_path && !request.sample_time_ms)
+            m_dependencies.stage.set_focused_model_live(true);
+    }
     state.sample_request_seq = request.request_seq;
     // Playing one video parks only that video. The Stage playhead does not move.
     if (!request.video_target_node_path) {
@@ -4103,6 +4109,7 @@ bool FocusedPreviewPresenter::set_audio_audition(std::uint64_t generation,
     if (!m_dependencies.stage.resume_focused_video_samples(
             action == Action::SoloVideo ? occurrence : std::nullopt))
         return false;
+    m_dependencies.stage.set_focused_model_live(true);
     state.sample_time_ms.reset();
 
     auto mix = *frame->snapshot;

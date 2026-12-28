@@ -32,7 +32,7 @@ export function StagePreviewStatus({
       <div
         role="status"
         title={showVideoHint ? t('stageShell.videoPreparationHint') : undefined}
-        className="pointer-events-none mr-1 inline-flex items-center gap-1.5 rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+        className="pointer-events-none inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-border/60 bg-background/90 px-2 text-xs text-muted-foreground shadow-sm"
       >
         <LoaderCircle className="size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
         <span className="font-medium">{t('stageShell.preparingPreview')}</span>

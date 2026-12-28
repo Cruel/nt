@@ -136,7 +136,9 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
     projectSessionId === null ||
     state.nativeProjectSessionId !== projectSessionId ||
     state.nativeProjectionRevision !== projectRevision ||
-    (state.nativeMutationPending && !state.nativeWorkingSourceProbePending) ||
+    (state.nativeMutationPending &&
+      !state.nativeWorkingSourceProbePending &&
+      !state.nativeSavePending) ||
     state.nativeMutationFailure
       ? null
       : state.nativeWorkingRevision,

@@ -136,7 +136,7 @@ export function AcousticSettingsFields({
           disabled={disabled}
           onValueChange={(value) => {
             const model = attenuationModelValues.find((item) => item === value);
-            if (model) setAttenuation({ model });
+            if (model && model !== attenuation.model) setAttenuation({ model });
           }}
         >
           <SelectItem value="inverse">Inverse</SelectItem>

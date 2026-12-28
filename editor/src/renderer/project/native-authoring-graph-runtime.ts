@@ -17,7 +17,7 @@ interface Identity {
   nativeRevision: number;
 }
 
-function currentIdentity(allowWorkingSourceProbe = false): Identity | null {
+function currentIdentity(allowNonContentPending = false): Identity | null {
   const project = useProjectStore.getState();
   const commands = useCommandStore.getState();
   if (
@@ -27,7 +27,10 @@ function currentIdentity(allowWorkingSourceProbe = false): Identity | null {
     commands.nativeProjectSessionId !== project.projectSessionId ||
     commands.nativeProjectionRevision !== project.projectRevision ||
     (commands.nativeMutationPending &&
-      !(allowWorkingSourceProbe && commands.nativeWorkingSourceProbePending)) ||
+      !(
+        allowNonContentPending &&
+        (commands.nativeWorkingSourceProbePending || commands.nativeSavePending)
+      )) ||
     commands.nativeMutationFailure
   )
     return null;
@@ -320,8 +323,9 @@ class NativeRendererGraphService {
     const identity = currentIdentity();
     if (!identity) {
       const probeIdentity = currentIdentity(true);
+      const commands = useCommandStore.getState();
       if (
-        useCommandStore.getState().nativeWorkingSourceProbePending &&
+        (commands.nativeWorkingSourceProbePending || commands.nativeSavePending) &&
         probeIdentity &&
         sameIdentity(probeIdentity, this.requested) &&
         this.resident?.projectRevision === probeIdentity.projectRevision &&
