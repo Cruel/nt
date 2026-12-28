@@ -100,7 +100,7 @@ runtime::RunningGameLoadInput load_input(jsoncons::json gameplay)
       "shaders":{
         "sprite-shader":{"display_name":"Sprite",
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
+          "interface_fingerprint":"sha256:84825af836a723228d478628981262446dec4cf82b3f4007173809528973c013",
           "roles":["engine-2d"],"role_bindings":{},
           "stages":{"vertex":{"compiled":{"glsl-330":{"runtimePath":"project:/shaders/bgfx/glsl-330/sprite.vs.bin","byteHash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","byteSize":1}}},
                     "fragment":{"compiled":{"glsl-330":{"runtimePath":"project:/shaders/bgfx/glsl-330/sprite.fs.bin","byteHash":"sha256:0000000000000000000000000000000000000000000000000000000000000000","byteSize":1}}}},

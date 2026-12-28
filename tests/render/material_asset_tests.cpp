@@ -239,7 +239,7 @@ TEST_CASE("Engine2D renderer sampler accepts source-less independent policy")
       "shaders":{
         "fx":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
+          "interface_fingerprint":"sha256:84825af836a723228d478628981262446dec4cf82b3f4007173809528973c013",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_texColor":{"type":"texture2d","stage":0,"binding":null}},
           "roles":["engine-2d"],
@@ -662,7 +662,7 @@ TEST_CASE("material validation reports refs values and roles")
       "shaders":{
         "soft_noise":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
+          "interface_fingerprint":"sha256:84825af836a723228d478628981262446dec4cf82b3f4007173809528973c013",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_noise":{"type":"texture2d","stage":3,"binding":null}},
           "roles":["engine-2d"],
@@ -679,7 +679,7 @@ TEST_CASE("material validation reports refs values and roles")
       "shaders":{
         "soft_noise":{
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
+          "interface_fingerprint":"sha256:84825af836a723228d478628981262446dec4cf82b3f4007173809528973c013",
           "stages":{"fragment":{"source":"project:/ok.fs.sc"}},
           "samplers":{"s_noise":{"type":"texture2d","stage":3,"binding":null}},
           "roles":["engine-2d"],
@@ -1022,7 +1022,7 @@ TEST_CASE("packaged shader contract fingerprints must match the runtime registry
         "quad":{
           "display_name":"Quad",
           "interface_contract":"noveltea.material-preset:engine-2d:1",
-          "interface_fingerprint":"sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe",
+          "interface_fingerprint":"sha256:84825af836a723228d478628981262446dec4cf82b3f4007173809528973c013",
           "stages":{},
           "uniforms":{},
           "samplers":{},
@@ -1051,7 +1051,7 @@ TEST_CASE("packaged shader contract fingerprints must match the runtime registry
     CHECK(has_code(empty_fingerprint, MaterialDiagnosticCode::MissingRequiredField));
 
     document["shaders"]["quad"]["interface_fingerprint"] =
-        "sha256:42b5daf07a288b15aaca337c4f45d460f89088464b572b1c34f97624e069dffe";
+        "sha256:84825af836a723228d478628981262446dec4cf82b3f4007173809528973c013";
     document["shaders"]["quad"]["interface_contract"] = "";
     const auto empty_contract =
         noveltea::parse_shader_material_project_json(noveltea::core::json_access::dump(document));
