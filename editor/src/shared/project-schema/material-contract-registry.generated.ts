@@ -10,6 +10,7 @@ export const materialContractRoleIds = [
   'hotspot-overlay',
   'transition',
   'engine-3d',
+  'simulation',
 ] as const;
 
 export const materialContractPresetIds = [
@@ -37,6 +38,8 @@ export const materialContractPresetIds = [
   'engine-3d-pbr',
   'engine-3d-toon',
   'engine-3d-mtoon',
+  'simulation-shallow-water',
+  'simulation-trail-fade',
 ] as const;
 
 export const materialContractFingerprints = {
@@ -66,6 +69,10 @@ export const materialContractFingerprints = {
   'engine-3d-pbr': 'sha256:25f7ed0907dfe8d78abf601b63f98289a7ac50a0c31be323c4a9f261ac0aed73',
   'engine-3d-toon': 'sha256:51445521cd53a1d06057e8808cc653796b3cbae77e7c58fe146c20d1a28dd056',
   'engine-3d-mtoon': 'sha256:77a429098f29d62d7bb5e1b67396758bc4b87a9fd97e8bf90eb1c41f56716190',
+  'simulation-shallow-water':
+    'sha256:f759b328b8db393c169643bde05e069391eff7181124bbf2343a8752682f8652',
+  'simulation-trail-fade':
+    'sha256:235970e2666cd45c3a108023d35a44901200e492f24c9fef7bd16057c996b732',
 } as const;
 
 export const materialContractRegistry = {
@@ -166,6 +173,14 @@ export const materialContractRegistry = {
     {
       ...registry.presets[23],
       contractFingerprint: materialContractFingerprints['engine-3d-mtoon'],
+    },
+    {
+      ...registry.presets[24],
+      contractFingerprint: materialContractFingerprints['simulation-shallow-water'],
+    },
+    {
+      ...registry.presets[25],
+      contractFingerprint: materialContractFingerprints['simulation-trail-fade'],
     },
   ],
 } as const;

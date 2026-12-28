@@ -1010,7 +1010,8 @@ detail::decode_material_interface(Decoder& decoder, const jsoncons::json& item,
                                                  {"postprocess", MaterialRole::Postprocess},
                                                  {"hotspot-overlay", MaterialRole::HotspotOverlay},
                                                  {"transition", MaterialRole::Transition},
-                                                 {"engine-3d", MaterialRole::Engine3D}})
+                                                 {"engine-3d", MaterialRole::Engine3D},
+                                                 {"simulation", MaterialRole::Simulation}})
             : std::nullopt;
     auto parameters =
         parameters_value

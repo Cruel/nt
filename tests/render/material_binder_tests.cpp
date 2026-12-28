@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "noveltea/render/material_codec.hpp"
 #include "noveltea/render/material_contract.hpp"
 #include "noveltea/render/quad_batch.hpp"
 #include "render/bgfx/bgfx_material_binder.hpp"
@@ -909,4 +910,96 @@ TEST_CASE(
     bgfx::destroy(white);
     host.shutdown();
     platform.shutdown();
+}
+
+TEST_CASE("simulation presets decode and bind previous state with replacement writes",
+          "[gpu][render][simulation]")
+{
+    using namespace noveltea;
+    using namespace noveltea::bgfx_backend;
+    Platform platform;
+    REQUIRE(platform.initialize(
+        {.title = "Simulation material binding", .width = 32, .height = 32, .vsync = false}));
+    RenderHost host;
+    const auto handles = platform.native_window_handles();
+    REQUIRE(host.initialize({.native_display = handles.display,
+                             .native_window = handles.window,
+                             .native_window_type = handles.type,
+                             .vsync = false},
+                            {32, 32}));
+
+    assets::AssetManager assets;
+    assets.mount_directory("system",
+                           std::filesystem::path(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) / "system");
+    const auto white_pixel = std::uint32_t{0xffffffff};
+    const auto white = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                             bgfx::copy(&white_pixel, sizeof(white_pixel)));
+    REQUIRE(bgfx::isValid(white));
+    {
+        BgfxShaderProgramCache programs(assets);
+        const std::string variant = programs.active_variant();
+        BgfxMaterialBinder binder(assets, programs, white, white);
+        for (const auto* id : {"simulation-shallow-water", "simulation-trail-fade"}) {
+            CAPTURE(id);
+            const auto* preset = material_preset_contract(id);
+            REQUIRE(preset != nullptr);
+            const auto paths =
+                "system:/shaders/bgfx/" + variant + "/" + std::string(preset->program_name);
+            const bool water = preset->id == "simulation-shallow-water";
+            const std::string document =
+                R"({"schema":"noveltea.shader-materials","shaders":{"field":{
+                "interface_contract":")" +
+                std::string(preset->contract_identity) + R"(","interface_fingerprint":")" +
+                std::string(preset->contract_fingerprint) +
+                R"(","stages":{"vertex":{"compiled":{")" + variant + R"(":{"runtimePath":")" +
+                paths + R"(.vs.bin"}}},"fragment":{"compiled":{")" + variant +
+                R"(":{"runtimePath":")" + paths + R"(.fs.bin"}}}},
+                "uniforms":{},"samplers":{"s_prevState0":{"type":"texture2d","stage":0,"binding":null})" +
+                (water ? R"(,"s_boundaryMask":{"type":"texture2d","stage":4,"binding":null})"
+                       : "") +
+                R"(},"roles":["simulation"],"role_bindings":{"simulation":{"vertex":"field","fragment":"field"}}}},
+                "materials":{"field":{"role":"simulation","shader":"field","uniforms":{},"textures":{}}}})";
+            const auto parsed = parse_shader_material_project_json(document);
+            for (const auto& diagnostic : parsed.diagnostics)
+                UNSCOPED_INFO(diagnostic.message);
+            REQUIRE(parsed.project);
+            const auto& project = *parsed.project;
+            const MaterialId material("field");
+            const auto resolution = resolve_material_shader_program(project, material, variant);
+            REQUIRE(resolution.program);
+            const auto program = programs.load_program(*resolution.program);
+            REQUIRE(bgfx::isValid(program));
+
+            SimulationMaterialInputs inputs{.delta_seconds = 1.0f / 60.0f,
+                                            .resolution = {32, 32, 1.f / 32, 1.f / 32},
+                                            .impulse_count = 8};
+            inputs.previous_state[0] = white;
+            PreparedMaterialBindings prepared;
+            std::vector<ShaderProgramDiagnostic> diagnostics;
+            const auto bound = binder.bind_system_material(
+                project, material, program,
+                {.role = ShaderRole::Simulation, .prepared = &prepared, .simulation = &inputs},
+                &diagnostics);
+            for (const auto& diagnostic : diagnostics)
+                UNSCOPED_INFO(diagnostic.message);
+            REQUIRE(bound.ok);
+            CHECK(bound.pipeline_state == (BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A));
+            REQUIRE(prepared.samplers.size() == (water ? 2 : 1));
+            const auto state =
+                std::ranges::find(prepared.samplers, 0, &PreparedMaterialBindings::Sampler::stage);
+            REQUIRE(state != prepared.samplers.end());
+            CHECK(state->texture.idx == white.idx);
+            CHECK(state->flags ==
+                  (BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP));
+            CHECK(std::ranges::count_if(prepared.renderer_uniforms, [](const auto& uniform) {
+                      return uniform.count == 8;
+                  }) == 2);
+            CHECK_FALSE(binder
+                            .bind_system_material(project, material, program,
+                                                  {.role = ShaderRole::Engine2D})
+                            .ok);
+        }
+    }
+    bgfx::destroy(white);
+    host.shutdown();
 }

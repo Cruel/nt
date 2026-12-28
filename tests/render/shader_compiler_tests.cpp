@@ -1183,3 +1183,88 @@ TEST_CASE("shader compiler compiles dual-mode SDR and linear HDR scene fragments
 
     std::filesystem::remove_all(temp);
 }
+
+TEST_CASE("simulation fragments certify raw MRT and renderer impulse arrays across profiles")
+{
+    using namespace noveltea;
+    const auto temp = unique_temp_dir("simulation-contract");
+    auto options = make_options(temp);
+    options.engine_shader_root = std::filesystem::path(NOVELTEA_SOURCE_DIR) / "engine/shaders/bgfx";
+    options.variants = shader_compile_variants_from_names({"glsl-330", "essl-300", "metal"});
+    const auto* preset = material_preset_contract("simulation-trail-fade");
+    REQUIRE(preset != nullptr);
+    const auto fragment = options.project_root / "shaders/field.fs.sc";
+    ShaderSourceProgramRequest request{
+        .vertex_source = std::string(preset->vertex_source),
+        .fragment_source = "project:/shaders/field.fs.sc",
+        .varying_definition = std::string(preset->varying_definition),
+        .interface_contract = std::string(preset->contract_identity),
+        .interface_fingerprint = std::string(preset->contract_fingerprint),
+    };
+    const auto source = [](int stage, std::string_view author_array, std::string_view amount,
+                           int last_attachment) {
+        return "$input v_texcoord0\n"
+               "#include \"bgfx_shader.sh\"\n"
+               "#include \"simulation/simulation_inputs.sc\"\n"
+               "SAMPLER2D(s_prevState2, 2);\n"
+               "SAMPLER2D(s_custom, " +
+               std::to_string(stage) +
+               ");\n"
+               "uniform vec4 u_amount" +
+               std::string(author_array) +
+               ";\n"
+               "void main() {\n"
+               "  vec4 field = texture2D(s_prevState0, v_texcoord0) - "
+               "texture2D(s_prevState2, v_texcoord0) + texture2D(s_custom, v_texcoord0);\n"
+               "  gl_FragData[0] = field * -2.0;\n"
+               "  gl_FragData[1] = field + simulationImpulse(v_texcoord0) + u_impulseDir[0];\n"
+               "  gl_FragData[2] = field * " +
+               std::string(amount) +
+               ";\n"
+               "  gl_FragData[" +
+               std::to_string(last_attachment) +
+               "] = field * 10.0;\n"
+               "}\n";
+    };
+    const ShaderCompilerService compiler;
+    write_text(fragment, source(14, "", "u_amount", 3));
+    const auto accepted = compiler.compile_source_program(request, options);
+    for (const auto& diagnostic : accepted.diagnostics)
+        INFO(diagnostic.message);
+    REQUIRE(accepted.success());
+    REQUIRE(accepted.outputs.size() == 6);
+    for (const auto& output : accepted.outputs) {
+        if (output.stage != ShaderStage::Fragment)
+            continue;
+        for (const auto* name : {"u_impulsePos", "u_impulseDir", "u_impulseCount"}) {
+            const auto input =
+                std::ranges::find(output.reflected_inputs, name, &ShaderReflectedInput::name);
+            REQUIRE(input != output.reflected_inputs.end());
+            CHECK(input->type == "vec4");
+            CHECK(input->array_size == (std::string_view(name) == "u_impulseCount" ? 1 : 8));
+        }
+        CHECK(std::ranges::none_of(output.reflected_inputs,
+                                   [](const auto& input) { return input.name == "s_videoAlpha"; }));
+    }
+
+    for (const int stage : {0, 1, 2, 3, 15}) {
+        CAPTURE(stage);
+        write_text(fragment, source(stage, "", "u_amount", 3));
+        CHECK_FALSE(compiler.compile_source_program(request, options).success());
+    }
+    for (const auto* length : {"[1]", "[2]"}) {
+        write_text(fragment, source(14, length, "u_amount[0]", 3));
+        CHECK_FALSE(compiler.compile_source_program(request, options).success());
+    }
+    write_text(fragment, source(14, "", "u_amount", 4));
+    for (const auto& variant : options.variants) {
+        auto target = options;
+        target.variants = {variant};
+        CAPTURE(variant.name);
+        CHECK_FALSE(compiler.compile_source_program(request, target).success());
+    }
+    write_text(fragment, source(14, "", "u_amount", 3));
+    request.shader_output = MaterialShaderOutput::SdrAndLinearHdr;
+    CHECK_FALSE(compiler.compile_source_program(request, options).success());
+    std::filesystem::remove_all(temp);
+}

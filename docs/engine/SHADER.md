@@ -16,7 +16,7 @@ When a Material uses custom shader source, its stages name source paths directly
 
 ## Alpha output contract
 
-Every Material role requires fragment shader output in **premultiplied RGBA** form. For a straight-alpha color `(r, g, b, a)`, the value written to `gl_FragColor` must be `(r*a, g*a, b*a, a)`. The role contract owns the pipeline state: ordinary composited roles use premultiplied-alpha blending, while postprocess and transition use replacement blending but still require premultiplied output.
+Color Material roles require fragment shader output in **premultiplied RGBA** form. For a straight-alpha color `(r, g, b, a)`, the value written to `gl_FragColor` must be `(r*a, g*a, b*a, a)`. The role contract owns the pipeline state: ordinary composited roles use premultiplied-alpha blending, while postprocess and transition use replacement blending but still require premultiplied output.
 
 Project shaders should include the engine helper and use it at the point where a straight-alpha result becomes fragment output:
 
@@ -35,13 +35,48 @@ void main()
 
 When authoring custom shaders, perform color/effect math in the representation appropriate to the inputs, then ensure the final output satisfies the role's premultiplied contract. Using the helper for straight-alpha final colors is the preferred authoring pattern and avoids dark/bright edge artifacts caused by feeding straight RGB into premultiplied blending.
 
+## Simulation data output
+
+The `simulation` role writes raw numeric state to `gl_FragData[0]` through `gl_FragData[3]`.
+Each attachment stores four floating-point channels. Negative values and values above one are
+valid, and the fourth channel is available for state. A simulation pass uses linear floating-point
+targets with replacement writes and bypasses premultiplication, sRGB conversion, and tone mapping.
+The `shaderOutput` field is unavailable for this role. Material assignments require matching roles.
+
+The renderer supplies `s_prevState0` through `s_prevState3` at stages 0 through 3. Each samples
+its matching previous-state attachment with point filtering and clamp addressing. Author textures
+use stages 4 through 14. Stage 15 is reserved. The simulation vertex interface uses
+`a_position`, `a_texcoord0`, `v_texcoord0`, and `u_modelViewProj`.
+
+| Renderer-owned fragment uniform | Value |
+| --- | --- |
+| `vec4 u_simDeltaTime` | Fixed substep duration in seconds in `.x`. |
+| `vec4 u_simResolution` | Width, height, inverse width, and inverse height. |
+| `vec4 u_simParams` | Simulation time in seconds, step index, numeric seed, and a reserved fourth channel. |
+| `vec4 u_impulsePos[8]` | Local UV in `.xy`, radius relative to the shorter field edge in `.z`, and signed strength in `.w`. |
+| `vec4 u_impulseDir[8]` | Direction in `.xyz` and flags in `.w`. |
+| `vec4 u_impulseCount` | Number of live impulses in `.x`, from 0 to 8. |
+
+A custom fragment under `shaders/` can use any subset of these inputs. Author uniforms use a
+single physical `vec4` each, including parameters exposed as logical floats or vectors. The
+compiler certifies the interface for GLSL 330, ESSL 300, and Metal.
+
+- `simulation-shallow-water` stores height, previous height, and the two height gradients in
+  attachment 0. Wave speed is in texels per second and damping is per second. The optional
+  linear `s_boundaryMask` uses red as water openness, with white for open water and black for
+  reflective shorelines. Intermediate values damp the boundary. Rain rate controls the
+  per-texel rate of small drops.
+- `simulation-trail-fade` advects and decays attachment 0, using a velocity in texels per
+  second and a diffusion radius in texels. It interpolates previous-state taps in the shader
+  and adds impulses to the red channel.
+
 ## Dual-mode SDR and linear HDR scene fragments
 
 Custom `engine-2d` and `engine-3d` fragment shaders default to SDR-only (`shaderOutput: sdr`).
 A custom scene Material can opt into both SDR and linear HDR Stage Outputs with an inherited
 `shaderOutput: sdr-and-linear-hdr` while keeping one compiled program per Material per target
 variant. Replacing a fragment recertifies the new source against the effective `shaderOutput`.
-Non-scene roles, including `postprocess`, remain SDR-only.
+The `shaderOutput` field is available only to scene roles.
 
 The renderer supplies `uniform vec4 u_outputPipeline;` to `engine-2d` and `engine-3d` fragment
 stages:

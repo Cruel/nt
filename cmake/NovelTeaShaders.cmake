@@ -73,6 +73,8 @@ function(noveltea_collect_shader_inputs source_dir out_var)
         "${_cmake_dir}/CompileNovelTeaShaders.cmake"
         "${source_dir}/varying.def.sc"
         "${source_dir}/text.varying.def.sc"
+        "${source_dir}/simulation/varying.def.sc"
+        "${source_dir}/simulation/simulation_inputs.sc"
         "${source_dir}/noveltea_shader.sc"
         "${source_dir}/noveltea_hdr_resolve.sc"
         "${source_dir}/noveltea_bloom.sc"

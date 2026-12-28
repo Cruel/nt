@@ -51,6 +51,11 @@ beforeEach(() => {
     label: 'Post FX',
     data: defaultMaterialData('Post FX', 'postprocess-tint'),
   };
+  project.materials.water = {
+    id: 'water',
+    label: 'Water Field',
+    data: defaultMaterialData('Water Field', 'simulation-shallow-water'),
+  };
   useProjectStore.getState().loadProjectDocument({
     document: project,
     projectPath: '/mock',
@@ -132,7 +137,8 @@ describe('MaterialSelector', () => {
 
     await user.click(screen.getByRole('checkbox', { name: 'Show incompatible' }));
     expect(screen.getByRole('button', { name: /Post FX/ })).toBeDisabled();
-    expect(screen.getByText(/requires engine-2d/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Water Field/ })).toBeDisabled();
+    expect(screen.getByText(/requires engine-2d.*postprocess/i)).toBeInTheDocument();
 
     await user.hover(candidate);
     expect(onValueChange).not.toHaveBeenCalled();
@@ -143,5 +149,14 @@ describe('MaterialSelector', () => {
     await waitFor(() =>
       expect(screen.queryByRole('checkbox', { name: 'Show incompatible' })).not.toBeInTheDocument(),
     );
+  });
+  it('offers simulation Materials in a simulation slot and disables color Materials', async () => {
+    const user = userEvent.setup();
+    renderSelector({ value: null, expectedRole: 'simulation' });
+
+    await user.click(screen.getByRole('button', { name: /choose material/i }));
+    expect(screen.getByRole('button', { name: /Water Field/ })).toBeEnabled();
+    await user.click(screen.getByRole('checkbox', { name: 'Show incompatible' }));
+    expect(screen.getByRole('button', { name: 'Select Panel' })).toBeDisabled();
   });
 });

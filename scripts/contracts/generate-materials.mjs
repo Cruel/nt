@@ -113,6 +113,7 @@ function validateRegistry(registry) {
     'hotspot-overlay',
     'transition',
     'engine-3d',
+    'simulation',
   ];
   const expectedPresetIds = [
     'engine-2d',
@@ -139,11 +140,13 @@ function validateRegistry(registry) {
     'engine-3d-pbr',
     'engine-3d-toon',
     'engine-3d-mtoon',
+    'simulation-shallow-water',
+    'simulation-trail-fade',
   ];
   if (JSON.stringify(roleIds) !== JSON.stringify(expectedRoleIds))
-    fail('roles must define exactly the seven current Material roles in canonical order.');
+    fail('roles must define exactly the eight current Material roles in canonical order.');
   if (JSON.stringify(presetIds) !== JSON.stringify(expectedPresetIds))
-    fail('presets must define exactly the twenty-four current Material presets in canonical order.');
+    fail('presets must define exactly the twenty-six current Material presets in canonical order.');
 
   const roleSet = new Set(roleIds);
   for (const [index, role] of roles.entries()) {
@@ -160,7 +163,7 @@ function validateRegistry(registry) {
     expectArray(role.standardSemanticAvailability, `${base}.standardSemanticAvailability`);
     expectObject(role.pipelineState, `${base}.pipelineState`);
 
-    if (role.id === 'engine-2d' || role.id === 'engine-3d') {
+    if (['engine-2d', 'engine-3d', 'simulation'].includes(role.id)) {
       for (const uniform of reserved.rendererUniforms) {
         if (!['vertex', 'fragment'].includes(uniform.stage))
           fail(`${base}: ${role.id} renderer uniform '${uniform.name}' requires a stage.`);
@@ -244,7 +247,7 @@ function validateRegistry(registry) {
       if (!['optional', 'disabled'].includes(state))
         fail(`${base}.capabilities.uniforms.${slot} has invalid state '${state}'.`);
     }
-    if ((preset.role === 'engine-2d' || preset.role === 'engine-3d') &&
+    if ((['engine-2d', 'engine-3d', 'simulation'].includes(preset.role)) &&
         Object.keys(preset.capabilities.uniforms ?? {}).length !== reservedUniforms.size)
       fail(`${base} must declare every ${preset.role} renderer uniform capability.`);
   }

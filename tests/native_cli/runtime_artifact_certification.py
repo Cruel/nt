@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from zipfile import ZipFile
 
 binary, source = map(lambda p: Path(p).resolve(), sys.argv[1:3])
 
@@ -415,7 +416,78 @@ def check_voice_locale_source_admission():
                    for d in missing["diagnostics"]), missing["diagnostics"][:6]
 
 
+def check_simulation_material_export():
+    with tempfile.TemporaryDirectory(prefix="nt-simulation-material-") as folder:
+        project = Path(folder) / "project"
+        shutil.copytree(source / "tests/projects/spatial-reference-a", project,
+                        ignore=shutil.ignore_patterns(".noveltea"))
+        (project / "shaders" / "field.fs.sc").write_text(
+            """$input v_texcoord0
+#include "bgfx_shader.sh"
+#include "simulation/simulation_inputs.sc"
+SAMPLER2D(s_prevState1, 1);
+uniform vec4 u_scale;
+void main()
+{
+    vec4 previous = texture2D(s_prevState1, v_texcoord0);
+    gl_FragData[0] = previous * u_scale;
+    gl_FragData[1] = vec4(-simulationImpulse(v_texcoord0)) + u_impulseDir[0];
+}
+""", encoding="utf-8")
+        presets = {
+            "water-field": "simulation-shallow-water",
+            "trail-field": "simulation-trail-fade",
+            "custom-field": "simulation-trail-fade",
+        }
+        for name, preset in presets.items():
+            shader = ("  shader: {fragment: {kind: project, path: shaders/field.fs.sc}}\n"
+                      if name == "custom-field" else "")
+            (project / "records" / "materials" / f"{name}.yaml").write_text(
+                f"id: {name}\nlabel: {name}\ndata:\n  displayName: {name}\n"
+                f"  base: {{kind: preset, preset: {preset}}}\n{shader}"
+                "  parameters: {}\n  textures: {}\n", encoding="utf-8")
+
+        prepared = invoke([str(binary), str(project), "--emit-native-physical"])
+        assert prepared["status"] == "prepared", prepared.get("diagnostics", [])[:8]
+        artifact = prepared["artifact"]
+        verified = invoke([str(binary), "--verify-compiled-stdin"], artifact["gameplayJson"])
+        assert verified["verified"], verified.get("diagnostics", [])[:8]
+        package = Path(folder) / "simulation.ntpkg"
+        written = invoke([str(binary), "--write-native-package-stdin"], json.dumps({
+            "project": artifact["compiledProject"],
+            "options": artifact["packageOptions"],
+            "outputPath": str(package),
+        }))
+        assert written.get("success"), written
+
+        with ZipFile(package) as archive:
+            metadata = json.loads(archive.read("shader-materials.json"))
+            variants = {"glsl-330", "essl-300", "metal"}
+            for name, preset in presets.items():
+                material = metadata["materials"][name]
+                assert material["role"] == "simulation" and "shaderOutput" not in material
+                shader = metadata["shaders"][material["shader"]]
+                assert shader["roles"] == ["simulation"]
+                for stage in ("vertex", "fragment"):
+                    compiled = shader["stages"][stage]["compiled"]
+                    assert set(compiled) == variants
+                    suffix = "vs" if stage == "vertex" else "fs"
+                    for variant, entry in compiled.items():
+                        path = entry["runtimePath"]
+                        if name == "custom-field":
+                            assert path.startswith("project:/")
+                            assert path.removeprefix("project:/") in archive.namelist()
+                        else:
+                            program = preset.replace("-", "_")
+                            assert path == f"system:/shaders/bgfx/{variant}/{program}.{suffix}.bin"
+                if name == "custom-field":
+                    assert set(shader["uniforms"]) == {"u_scale"}
+                    assert shader["samplers"]["s_prevState1"]["stage"] == 1
+        print("Simulation Material presets and custom raw MRT shader packaged across three variants")
+
+
 def main():
+    check_simulation_material_export()
     if "--inline-icons-only" in sys.argv[3:]:
         check_inline_icon_export()
         print("Inline icon locale projection and dynamic dependency admission passed")

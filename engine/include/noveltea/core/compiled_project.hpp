@@ -316,6 +316,7 @@ enum class MaterialRole : std::uint8_t {
     HotspotOverlay,
     Transition,
     Engine3D,
+    Simulation,
 };
 enum class MaterialPostprocessScope : std::uint8_t {
     World,

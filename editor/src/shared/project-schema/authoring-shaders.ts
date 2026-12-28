@@ -9,6 +9,7 @@ export const shaderRoleValues = [
   'hotspot-overlay',
   'transition',
   'engine-3d',
+  'simulation',
 ] as const;
 export const shaderStageValues = ['vertex', 'fragment'] as const;
 export const shaderUniformTypeValues = [

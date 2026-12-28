@@ -113,7 +113,7 @@ current.
 - Draw only through bgfx. Never call a graphics API directly.
 - The renderer or export target chooses the shader variant, never a Material.
 - Shaders are source files under `shaders/`, never a Project record or an Asset kind.
-- Every role outputs premultiplied RGBA. Do not premultiply twice.
+- Color roles output premultiplied RGBA. The `simulation` role writes [raw floating-point state](../engine/SHADER.md#simulation-data-output) with replacement writes and point/clamp previous-state sampling.
 - Upload author textures as stored. Only what changes the texture itself may split an upload.
 - Authors never set renderer-owned inputs. Take their names and stages from the registry.
 - Compiler reflection decides which inputs exist. Never parse shader text for them.

@@ -154,6 +154,8 @@ void add_diagnostic(std::vector<MaterialDiagnostic>& diagnostics, MaterialDiagno
         return ShaderRole::Engine2D;
     if (role == "engine-3d")
         return ShaderRole::Engine3D;
+    if (role == "simulation")
+        return ShaderRole::Simulation;
     if (role == "active-text")
         return ShaderRole::ActiveText;
     if (role == "rmlui-decorator")
@@ -1072,6 +1074,40 @@ void parse_shader_definition(std::string_view id, const jsoncons::json& shader_j
                         diagnostics, MaterialDiagnosticCode::InvalidUniformDeclaration,
                         shader_path + "/uniforms/" + uniform.name,
                         "Engine3D renderer uniform cannot be declared as an author input");
+        }
+    }
+    if (contains_role(shader, ShaderRole::Simulation)) {
+        const auto* role = material_role_contract("simulation");
+        const auto presets = material_preset_contracts();
+        const auto preset = std::ranges::find(presets, shader.interface_contract,
+                                              &MaterialPresetContract::contract_identity);
+        if (preset == presets.end() || preset->role != "simulation" || shader.roles.size() != 1 ||
+            !role) {
+            add_diagnostic(diagnostics, MaterialDiagnosticCode::IncompatibleShaderRole, shader_path,
+                           "Simulation shader requires a simulation-only preset contract");
+        } else {
+            std::array<bool, 15> used_stages{};
+            for (const auto& sampler : shader.samplers) {
+                const auto slot = std::ranges::find(role->samplers, sampler.name,
+                                                    &MaterialContractSamplerSlot::name);
+                if (sampler.stage >= used_stages.size() || used_stages[sampler.stage] ||
+                    sampler.binding ||
+                    (slot != role->samplers.end() ? sampler.stage != slot->stage
+                                                  : sampler.stage < 4))
+                    add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidSamplerDeclaration,
+                                   shader_path + "/samplers/" + sampler.name,
+                                   "Simulation sampler violates fixed stage or ownership");
+                else
+                    used_stages[sampler.stage] = true;
+            }
+            for (const auto& uniform : shader.uniforms)
+                if (uniform.binding || std::ranges::find(role->renderer_uniforms, uniform.name,
+                                                         &MaterialContractInterfaceSlot::name) !=
+                                           role->renderer_uniforms.end())
+                    add_diagnostic(
+                        diagnostics, MaterialDiagnosticCode::InvalidUniformDeclaration,
+                        shader_path + "/uniforms/" + uniform.name,
+                        "Simulation renderer uniform cannot be declared as an author input");
         }
     }
     if (contains_role(shader, ShaderRole::Engine2D)) {

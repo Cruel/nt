@@ -11,7 +11,7 @@ import {
 } from '../../shared/project-schema/authoring-material-presets';
 
 describe('Material contract registry projection', () => {
-  it('defines the seven current roles and twenty-four stable V1 preset identities', () => {
+  it('defines the eight current roles and twenty-six stable V1 preset identities', () => {
     expect(materialContractRoleIds).toEqual([
       'engine-2d',
       'active-text',
@@ -20,6 +20,7 @@ describe('Material contract registry projection', () => {
       'hotspot-overlay',
       'transition',
       'engine-3d',
+      'simulation',
     ]);
     expect(materialContractPresetIds).toEqual([
       'engine-2d',
@@ -46,6 +47,8 @@ describe('Material contract registry projection', () => {
       'engine-3d-pbr',
       'engine-3d-toon',
       'engine-3d-mtoon',
+      'simulation-shallow-water',
+      'simulation-trail-fade',
     ]);
     expect(materialPresetIdValues).toEqual(materialContractPresetIds);
 
@@ -81,6 +84,21 @@ describe('Material contract registry projection', () => {
       );
     const canvas = materialContractRegistry.presets.find((preset) => preset.id === 'engine-2d')!;
     expect(canvas.capabilities.samplers).toMatchObject({ s_deformWeights: 'disabled' });
+  });
+
+  it('declares numeric replacement output and point-clamp feedback for simulation', () => {
+    const role = materialContractRegistry.roles.find((candidate) => candidate.id === 'simulation')!;
+    expect(role.pipelineState).toEqual({ blend: 'replace', outputAlpha: 'data' });
+    expect(
+      role.reservedInterface.samplers.filter((slot) => slot.sourceOwnership === 'renderer'),
+    ).toMatchObject(
+      [0, 1, 2, 3].map((stage) => ({
+        name: `s_prevState${stage}`,
+        stage,
+        addressPolicy: ['clamp'],
+        filterPolicy: ['nearest'],
+      })),
+    );
   });
 
   it('projects the canonical renderer-owned Engine2D draw texture contract without exposing it as author configuration', () => {

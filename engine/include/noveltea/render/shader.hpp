@@ -39,6 +39,7 @@ enum class ShaderRole {
     HotspotOverlay,
     Transition,
     Engine3D,
+    Simulation,
 };
 
 enum class ShaderStage {

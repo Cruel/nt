@@ -617,7 +617,95 @@ inline constexpr std::array<MaterialContractSamplerSlot, 17> role_engine_3d_samp
 inline constexpr std::array<MaterialContractStandardSemantic, 0> role_engine_3d_standard_semantics{{
 }};
 
-inline constexpr std::array<MaterialRoleContract, 7> roles{{
+inline constexpr std::array<MaterialContractInterfaceSlot, 2> role_simulation_attributes{{
+    {.name = "a_position", .physical_type = "vec2", .semantic = "POSITION"},
+    {.name = "a_texcoord0", .physical_type = "vec2", .semantic = "TEXCOORD0"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 1> role_simulation_varyings{{
+    {.name = "v_texcoord0", .physical_type = "vec2", .semantic = "TEXCOORD0"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 1> role_simulation_predefined_uniforms{{
+    {.name = "u_modelViewProj", .physical_type = "mat4", .semantic = "bgfx.model_view_projection"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 6> role_simulation_renderer_uniforms{{
+    {.name = "u_simDeltaTime", .physical_type = "vec4", .semantic = "engine.simDeltaTime", .array_size = 1, .stage = "fragment"},
+    {.name = "u_simResolution", .physical_type = "vec4", .semantic = "engine.simResolution", .array_size = 1, .stage = "fragment"},
+    {.name = "u_simParams", .physical_type = "vec4", .semantic = "engine.simParams", .array_size = 1, .stage = "fragment"},
+    {.name = "u_impulsePos", .physical_type = "vec4", .semantic = "engine.impulsePos", .array_size = 8, .stage = "fragment"},
+    {.name = "u_impulseDir", .physical_type = "vec4", .semantic = "engine.impulseDir", .array_size = 8, .stage = "fragment"},
+    {.name = "u_impulseCount", .physical_type = "vec4", .semantic = "engine.impulseCount", .array_size = 1, .stage = "fragment"},
+}};
+
+inline constexpr std::array<MaterialContractSamplerSlot, 5> role_simulation_samplers{{
+    {
+        .name = "s_prevState0",
+        .semantic = "engine.prevState0",
+        .physical_type = "texture2d",
+        .stage = 0,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"nearest", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .observation = "linear-data",
+    },
+    {
+        .name = "s_prevState1",
+        .semantic = "engine.prevState1",
+        .physical_type = "texture2d",
+        .stage = 1,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"nearest", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .observation = "linear-data",
+    },
+    {
+        .name = "s_prevState2",
+        .semantic = "engine.prevState2",
+        .physical_type = "texture2d",
+        .stage = 2,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"nearest", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .observation = "linear-data",
+    },
+    {
+        .name = "s_prevState3",
+        .semantic = "engine.prevState3",
+        .physical_type = "texture2d",
+        .stage = 3,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"nearest", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .observation = "linear-data",
+    },
+    {
+        .name = "s_boundaryMask",
+        .semantic = "material.boundaryMask",
+        .physical_type = "texture2d",
+        .stage = 4,
+        .source_ownership = "author",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"straight", "", ""}, .count = 1},
+        .observation = "linear-data",
+    },
+}};
+
+inline constexpr std::array<MaterialContractStandardSemantic, 0> role_simulation_standard_semantics{{
+}};
+
+inline constexpr std::array<MaterialRoleContract, 8> roles{{
     {
         .id = "engine-2d",
         .attributes = role_engine_2d_attributes,
@@ -707,6 +795,19 @@ inline constexpr std::array<MaterialRoleContract, 7> roles{{
         .pipeline_state = {
             .blend = "premultiplied-alpha",
             .output_alpha = "premultiplied",
+        },
+    },
+    {
+        .id = "simulation",
+        .attributes = role_simulation_attributes,
+        .varyings = role_simulation_varyings,
+        .predefined_uniforms = role_simulation_predefined_uniforms,
+        .renderer_uniforms = role_simulation_renderer_uniforms,
+        .samplers = role_simulation_samplers,
+        .standard_semantics = role_simulation_standard_semantics,
+        .pipeline_state = {
+            .blend = "replace",
+            .output_alpha = "data",
         },
     },
 }};
@@ -982,7 +1083,34 @@ inline constexpr std::array<MaterialContractCapability, 25> preset_engine_3d_mto
     {.slot = "u_mtoonOutlineRotation", .state = "optional"},
 }};
 
-inline constexpr std::array<MaterialPresetContract, 24> presets{{
+inline constexpr std::array<MaterialContractCapability, 2> preset_simulation_shallow_water_sampler_capabilities{{
+    {.slot = "s_prevState0", .state = "optional"},
+    {.slot = "s_boundaryMask", .state = "optional"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 6> preset_simulation_shallow_water_uniform_capabilities{{
+    {.slot = "u_simDeltaTime", .state = "optional"},
+    {.slot = "u_simResolution", .state = "optional"},
+    {.slot = "u_simParams", .state = "optional"},
+    {.slot = "u_impulsePos", .state = "optional"},
+    {.slot = "u_impulseDir", .state = "optional"},
+    {.slot = "u_impulseCount", .state = "optional"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 1> preset_simulation_trail_fade_sampler_capabilities{{
+    {.slot = "s_prevState0", .state = "optional"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 6> preset_simulation_trail_fade_uniform_capabilities{{
+    {.slot = "u_simDeltaTime", .state = "optional"},
+    {.slot = "u_simResolution", .state = "optional"},
+    {.slot = "u_simParams", .state = "optional"},
+    {.slot = "u_impulsePos", .state = "optional"},
+    {.slot = "u_impulseDir", .state = "optional"},
+    {.slot = "u_impulseCount", .state = "optional"},
+}};
+
+inline constexpr std::array<MaterialPresetContract, 26> presets{{
     {
         .id = "engine-2d",
         .label = "Engine 2D",
@@ -1418,6 +1546,44 @@ inline constexpr std::array<MaterialPresetContract, 24> presets{{
             .fixture = "engine-3d-mtoon-cube",
             .geometry = "cube",
             .background = "dark",
+        },
+    },
+    {
+        .id = "simulation-shallow-water",
+        .label = "Shallow Water",
+        .role = "simulation",
+        .contract_identity = "noveltea.material-preset:simulation-shallow-water:1",
+        .contract_fingerprint = "sha256:f759b328b8db393c169643bde05e069391eff7181124bbf2343a8752682f8652",
+        .vertex_source = "engine:/simulation/vs_simulation.sc",
+        .fragment_source = "engine:/simulation/fs_simulation_shallow_water.sc",
+        .varying_definition = "engine:/simulation/varying.def.sc",
+        .program_name = "simulation_shallow_water",
+        .sampler_capabilities = preset_simulation_shallow_water_sampler_capabilities,
+        .uniform_capabilities = preset_simulation_shallow_water_uniform_capabilities,
+        .default_parameters_json = "{\"u_damping\":{\"default\":2,\"label\":\"Damping\",\"type\":\"float\"},\"u_impulseStrength\":{\"default\":1,\"label\":\"Impulse Strength\",\"type\":\"float\"},\"u_rainRate\":{\"default\":0,\"label\":\"Rain Rate\",\"type\":\"float\"},\"u_waveSpeed\":{\"default\":30,\"label\":\"Wave Speed\",\"type\":\"float\"}}",
+        .preview = {
+            .fixture = "simulation-state",
+            .geometry = "quad",
+            .background = "checker",
+        },
+    },
+    {
+        .id = "simulation-trail-fade",
+        .label = "Trail Fade",
+        .role = "simulation",
+        .contract_identity = "noveltea.material-preset:simulation-trail-fade:1",
+        .contract_fingerprint = "sha256:235970e2666cd45c3a108023d35a44901200e492f24c9fef7bd16057c996b732",
+        .vertex_source = "engine:/simulation/vs_simulation.sc",
+        .fragment_source = "engine:/simulation/fs_simulation_trail_fade.sc",
+        .varying_definition = "engine:/simulation/varying.def.sc",
+        .program_name = "simulation_trail_fade",
+        .sampler_capabilities = preset_simulation_trail_fade_sampler_capabilities,
+        .uniform_capabilities = preset_simulation_trail_fade_uniform_capabilities,
+        .default_parameters_json = "{\"u_advection\":{\"default\":[0,0],\"label\":\"Advection\",\"type\":\"vec2\"},\"u_decay\":{\"default\":1,\"label\":\"Decay\",\"type\":\"float\"},\"u_diffusion\":{\"default\":0,\"label\":\"Diffusion\",\"type\":\"float\"},\"u_impulseStrength\":{\"default\":1,\"label\":\"Impulse Strength\",\"type\":\"float\"}}",
+        .preview = {
+            .fixture = "simulation-state",
+            .geometry = "quad",
+            .background = "checker",
         },
     },
 }};

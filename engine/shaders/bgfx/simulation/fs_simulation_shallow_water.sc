@@ -1,0 +1,47 @@
+$input v_texcoord0
+
+#include "bgfx_shader.sh"
+#include "simulation/simulation_inputs.sc"
+
+SAMPLER2D(s_boundaryMask, 4);
+uniform vec4 u_simParams;
+uniform vec4 u_waveSpeed;
+uniform vec4 u_damping;
+uniform vec4 u_impulseStrength;
+uniform vec4 u_rainRate;
+
+float neighborHeight(vec2 uv, float centerHeight)
+{
+    return mix(centerHeight, texture2D(s_prevState0, uv).r, texture2D(s_boundaryMask, uv).r);
+}
+
+void main()
+{
+    vec2 uv = v_texcoord0;
+    vec2 texel = u_simResolution.zw;
+    vec2 state = texture2D(s_prevState0, uv).rg;
+    float left = neighborHeight(uv - vec2(texel.x, 0.0), state.x);
+    float right = neighborHeight(uv + vec2(texel.x, 0.0), state.x);
+    float down = neighborHeight(uv - vec2(0.0, texel.y), state.x);
+    float up = neighborHeight(uv + vec2(0.0, texel.y), state.x);
+    float dt = u_simDeltaTime.x;
+    float openWater = texture2D(s_boundaryMask, uv).r;
+    float laplacian = left + right + down + up - 4.0 * state.x;
+    float retention = exp(-max(u_damping.x, 0.0) * dt);
+    // The damped update bounds the Courant number by sqrt(1 + retention) / 2.
+    float courant = clamp(u_waveSpeed.x * dt, 0.0, 0.499 * sqrt(1.0 + retention));
+    float velocity = (state.x - state.y) * retention;
+    float impulse = simulationImpulse(uv) * u_impulseStrength.x;
+    if (u_rainRate.x > 0.0)
+    {
+        vec2 cell = floor(uv * u_simResolution.xy);
+        vec2 salt = mod(u_simParams.yz, vec2(4093.0, 8191.0));
+        float random = fract(sin(dot(cell, vec2(12.9898, 78.233)) +
+                                 dot(salt, vec2(5.3983, 9.173))) * 43758.5453);
+        impulse += 0.025 * (1.0 - step(u_rainRate.x * dt, random));
+    }
+    float nextHeight = openWater * (state.x + velocity + courant * courant * laplacian + impulse);
+    vec2 gradient = vec2(dFdx(nextHeight), dFdy(nextHeight)) *
+                    sign(vec2(dFdx(uv.x), dFdy(uv.y)));
+    gl_FragData[0] = vec4(nextHeight, openWater * state.x, openWater * gradient);
+}

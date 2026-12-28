@@ -97,6 +97,8 @@ configure_file(embedded_contracts.hpp.in embedded_contracts.hpp @ONLY)
 set(NOVELTEA_MATERIAL_REGISTRY "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/contracts/materials.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NOVELTEA_MATERIAL_REGISTRY}")
 file(READ "${NOVELTEA_MATERIAL_REGISTRY}" NOVELTEA_MATERIAL_REGISTRY_JSON)
+# Keep the embedded literal below the portable C++ string length limit.
+string(REGEX REPLACE "\n[ 	]*" "" NOVELTEA_MATERIAL_REGISTRY_JSON "${NOVELTEA_MATERIAL_REGISTRY_JSON}")
 configure_file(embedded_material_registry.hpp.in embedded_material_registry.hpp @ONLY)
 add_library(noveltea_project_authoring_contracts STATIC contracts.cpp room_map_semantics.cpp localization_operations.cpp)
 set_target_properties(noveltea_project_authoring_contracts PROPERTIES POSITION_INDEPENDENT_CODE ON)

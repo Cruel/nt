@@ -152,6 +152,7 @@ const compiledMaterialRoleSchema = z.enum([
   'hotspot-overlay',
   'transition',
   'engine-3d',
+  'simulation',
 ]);
 const compiledMaterialParameterTypeSchema = z.enum([
   'float',

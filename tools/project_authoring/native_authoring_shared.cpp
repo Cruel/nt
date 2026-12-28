@@ -1144,7 +1144,7 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
              object(preset->at("shader"), "standardUniforms").object_range())
             names.insert(name);
         if (preset->at("role") == "active-text" || preset->at("role") == "engine-3d" ||
-            preset->at("role") == "postprocess")
+            preset->at("role") == "postprocess" || preset->at("role") == "simulation")
             for (const auto& [name, value] : effective.object_range())
                 names.insert(name);
         if (const auto found = driven.find(id); found != driven.end())
@@ -1196,7 +1196,8 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
                     interface["modelTextureChannels"].push_back(name);
             }
         }
-        if (preset->at("role") == "transition" || preset->at("role") == "engine-3d") {
+        if (preset->at("role") == "transition" || preset->at("role") == "engine-3d" ||
+            preset->at("role") == "simulation") {
             Json textures = Json::object();
             for (auto it = chain.rbegin(); it != chain.rend(); ++it)
                 for (const auto& [name, override] : object(**it, "textures").object_range()) {

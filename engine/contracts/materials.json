@@ -942,6 +942,164 @@
         "blend": "premultiplied-alpha",
         "outputAlpha": "premultiplied"
       }
+    },
+    {
+      "id": "simulation",
+      "reservedInterface": {
+        "attributes": [
+          {
+            "name": "a_position",
+            "physicalType": "vec2",
+            "semantic": "POSITION"
+          },
+          {
+            "name": "a_texcoord0",
+            "physicalType": "vec2",
+            "semantic": "TEXCOORD0"
+          }
+        ],
+        "varyings": [
+          {
+            "name": "v_texcoord0",
+            "physicalType": "vec2",
+            "semantic": "TEXCOORD0"
+          }
+        ],
+        "predefinedUniforms": [
+          {
+            "name": "u_modelViewProj",
+            "physicalType": "mat4",
+            "semantic": "bgfx.model_view_projection"
+          }
+        ],
+        "rendererUniforms": [
+          {
+            "name": "u_simDeltaTime",
+            "physicalType": "vec4",
+            "semantic": "engine.simDeltaTime",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_simResolution",
+            "physicalType": "vec4",
+            "semantic": "engine.simResolution",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_simParams",
+            "physicalType": "vec4",
+            "semantic": "engine.simParams",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_impulsePos",
+            "physicalType": "vec4",
+            "semantic": "engine.impulsePos",
+            "arraySize": 8,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_impulseDir",
+            "physicalType": "vec4",
+            "semantic": "engine.impulseDir",
+            "arraySize": 8,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_impulseCount",
+            "physicalType": "vec4",
+            "semantic": "engine.impulseCount",
+            "arraySize": 1,
+            "stage": "fragment"
+          }
+        ],
+        "samplers": [
+          {
+            "name": "s_prevState0",
+            "semantic": "engine.prevState0",
+            "physicalType": "texture2d",
+            "stage": 0,
+            "sourceOwnership": "renderer",
+            "addressPolicy": [
+              "clamp"
+            ],
+            "filterPolicy": [
+              "nearest"
+            ],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_prevState1",
+            "semantic": "engine.prevState1",
+            "physicalType": "texture2d",
+            "stage": 1,
+            "sourceOwnership": "renderer",
+            "addressPolicy": [
+              "clamp"
+            ],
+            "filterPolicy": [
+              "nearest"
+            ],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_prevState2",
+            "semantic": "engine.prevState2",
+            "physicalType": "texture2d",
+            "stage": 2,
+            "sourceOwnership": "renderer",
+            "addressPolicy": [
+              "clamp"
+            ],
+            "filterPolicy": [
+              "nearest"
+            ],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_prevState3",
+            "semantic": "engine.prevState3",
+            "physicalType": "texture2d",
+            "stage": 3,
+            "sourceOwnership": "renderer",
+            "addressPolicy": [
+              "clamp"
+            ],
+            "filterPolicy": [
+              "nearest"
+            ],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_boundaryMask",
+            "semantic": "material.boundaryMask",
+            "physicalType": "texture2d",
+            "stage": 4,
+            "sourceOwnership": "author",
+            "addressPolicy": [
+              "clamp"
+            ],
+            "filterPolicy": [
+              "linear"
+            ],
+            "colorSpacePolicy": [
+              "linear"
+            ],
+            "alphaPolicy": [
+              "straight"
+            ],
+            "observation": "linear-data"
+          }
+        ]
+      },
+      "standardSemanticAvailability": [],
+      "pipelineState": {
+        "blend": "replace",
+        "outputAlpha": "data"
+      }
     }
   ],
   "presets": [
@@ -1932,6 +2090,116 @@
         "fixture": "engine-3d-mtoon-cube",
         "geometry": "cube",
         "background": "dark"
+      }
+    },
+    {
+      "id": "simulation-shallow-water",
+      "label": "Shallow Water",
+      "role": "simulation",
+      "contractIdentity": "noveltea.material-preset:simulation-shallow-water:1",
+      "shader": {
+        "vertexSource": "engine:/simulation/vs_simulation.sc",
+        "fragmentSource": "engine:/simulation/fs_simulation_shallow_water.sc",
+        "varyingDefinition": "engine:/simulation/varying.def.sc",
+        "programName": "simulation_shallow_water",
+        "standardUniforms": {}
+      },
+      "capabilities": {
+        "samplers": {
+          "s_prevState0": "optional",
+          "s_boundaryMask": "optional"
+        },
+        "uniforms": {
+          "u_simDeltaTime": "optional",
+          "u_simResolution": "optional",
+          "u_simParams": "optional",
+          "u_impulsePos": "optional",
+          "u_impulseDir": "optional",
+          "u_impulseCount": "optional"
+        }
+      },
+      "defaultParameters": {
+        "u_waveSpeed": {
+          "type": "float",
+          "default": 30,
+          "label": "Wave Speed"
+        },
+        "u_damping": {
+          "type": "float",
+          "default": 2,
+          "label": "Damping"
+        },
+        "u_impulseStrength": {
+          "type": "float",
+          "default": 1,
+          "label": "Impulse Strength"
+        },
+        "u_rainRate": {
+          "type": "float",
+          "default": 0,
+          "label": "Rain Rate"
+        }
+      },
+      "preview": {
+        "fixture": "simulation-state",
+        "geometry": "quad",
+        "background": "checker"
+      }
+    },
+    {
+      "id": "simulation-trail-fade",
+      "label": "Trail Fade",
+      "role": "simulation",
+      "contractIdentity": "noveltea.material-preset:simulation-trail-fade:1",
+      "shader": {
+        "vertexSource": "engine:/simulation/vs_simulation.sc",
+        "fragmentSource": "engine:/simulation/fs_simulation_trail_fade.sc",
+        "varyingDefinition": "engine:/simulation/varying.def.sc",
+        "programName": "simulation_trail_fade",
+        "standardUniforms": {}
+      },
+      "capabilities": {
+        "samplers": {
+          "s_prevState0": "optional"
+        },
+        "uniforms": {
+          "u_simDeltaTime": "optional",
+          "u_simResolution": "optional",
+          "u_simParams": "optional",
+          "u_impulsePos": "optional",
+          "u_impulseDir": "optional",
+          "u_impulseCount": "optional"
+        }
+      },
+      "defaultParameters": {
+        "u_decay": {
+          "type": "float",
+          "default": 1,
+          "label": "Decay"
+        },
+        "u_advection": {
+          "type": "vec2",
+          "default": [
+            0,
+            0
+          ],
+          "label": "Advection"
+        },
+        "u_diffusion": {
+          "type": "float",
+          "default": 0,
+          "label": "Diffusion"
+        },
+        "u_impulseStrength": {
+          "type": "float",
+          "default": 1,
+          "label": "Impulse Strength"
+        }
+      },
+      "preview": {
+        "fixture": "simulation-state",
+        "geometry": "quad",
+        "background": "checker"
       }
     }
   ]

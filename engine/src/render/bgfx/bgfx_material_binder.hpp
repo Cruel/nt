@@ -226,6 +226,17 @@ struct WorldMaterialPipeline {
 [[nodiscard]] Engine3DMaterialInputs
 pack_world_material_inputs(const WorldMeshBatch& batch, const WorldMeshCommand& command) noexcept;
 
+struct SimulationMaterialInputs {
+    float delta_seconds = 0.f;
+    std::array<float, 4> resolution{};
+    std::array<float, 4> params{};
+    std::array<float, 32> impulse_positions{};
+    std::array<float, 32> impulse_directions{};
+    std::uint8_t impulse_count = 0;
+    std::array<bgfx::TextureHandle, 4> previous_state{
+        {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}};
+};
+
 struct BgfxMaterialBindInputs {
     ShaderRole role = ShaderRole::Engine2D;
     MaterialOutputPipeline output_pipeline = MaterialOutputPipeline::Sdr;
@@ -241,6 +252,7 @@ struct BgfxMaterialBindInputs {
     struct SurfaceSampler {
         std::string_view name;
         bgfx::TextureHandle texture;
+        MaterialTextureSampler filtering = MaterialTextureSampler::ClampLinear;
     };
     std::span<const SurfaceSampler> surface_samplers{};
     uint8_t first_texture_stage = 0;
@@ -249,6 +261,7 @@ struct BgfxMaterialBindInputs {
     const StageTextMaterialResources::Binding* retained_text_binding = nullptr;
     const Engine3DMaterialInputs* engine_3d = nullptr;
     const ModelDrawBuffers* model_slot = nullptr;
+    const SimulationMaterialInputs* simulation = nullptr;
 };
 
 struct BgfxMaterialBindResult {

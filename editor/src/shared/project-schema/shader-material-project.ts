@@ -581,20 +581,10 @@ function buildRuntimeShader(
     const rendererUniformNames = new Set(
       roleContract?.reservedInterface.rendererUniforms.map((uniform) => uniform.name) ?? [],
     );
-    const migratedRendererSamplerContract =
-      resolved.role === 'engine-2d' ||
-      resolved.role === 'active-text' ||
-      resolved.role === 'rmlui-decorator' ||
-      resolved.role === 'postprocess' ||
-      resolved.role === 'hotspot-overlay' ||
-      resolved.role === 'transition' ||
-      resolved.role === 'engine-3d';
     const rendererSamplerNames = new Set(
-      migratedRendererSamplerContract
-        ? (roleContract?.reservedInterface.samplers
-            .filter((sampler) => sampler.sourceOwnership === 'renderer')
-            .map((sampler) => sampler.name) ?? [])
-        : [],
+      roleContract?.reservedInterface.samplers
+        .filter((sampler) => sampler.sourceOwnership === 'renderer')
+        .map((sampler) => sampler.name) ?? [],
     );
     const standardSemanticTypes = new Map(
       roleContract?.standardSemanticAvailability.map((entry) => [

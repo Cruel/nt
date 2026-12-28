@@ -520,6 +520,11 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
                                         variant_name);
                 valid = false;
             }
+            if (role.id == "simulation" && input.register_index == 15) {
+                add_contract_diagnostic(diagnostics, stage, source_path,
+                                        "Simulation sampler stage 15 is reserved.", variant_name);
+                valid = false;
+            }
             if (role.id == "engine-3d" && input.register_index == 15 &&
                 (input.name != "s_skinMatrices" || stage != ShaderStage::Vertex)) {
                 add_contract_diagnostic(
@@ -546,7 +551,8 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
             }
             if (const auto* reserved = find_sampler(role.samplers, input.name)) {
                 const auto capability = sampler_capability(preset, input.name);
-                if (capability == "disabled") {
+                if (capability == "disabled" &&
+                    !(role.id == "simulation" && reserved->source_ownership == "renderer")) {
                     add_contract_diagnostic(diagnostics, stage, source_path,
                                             "Sampler '" + input.name +
                                                 "' is disabled by the selected Material preset.",
@@ -567,7 +573,8 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
                     if (input.register_index == reserved.stage &&
                         ((role.id == "engine-3d" && (reserved.stage < 5 || reserved.stage > 11)) ||
                          reserved.source_ownership == "renderer" ||
-                         sampler_capability(preset, reserved.name) != "disabled")) {
+                         (role.id != "simulation" &&
+                          sampler_capability(preset, reserved.name) != "disabled"))) {
                         add_contract_diagnostic(diagnostics, stage, source_path,
                                                 "Sampler '" + input.name +
                                                     "' uses renderer-reserved stage " +
@@ -688,7 +695,8 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
                                         variant_name);
                 valid = false;
             }
-            if (capability == "disabled" && input != nullptr) {
+            if (capability == "disabled" && input != nullptr &&
+                !(role.id == "simulation" && sampler.source_ownership == "renderer")) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
                                         "Fragment shader declares disabled sampler '" +
                                             std::string(sampler.name) + "'.",
@@ -699,6 +707,58 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
     }
     return valid;
 }
+
+#if NOVELTEA_HAS_EMBEDDED_SHADERC
+[[nodiscard]] bool validate_simulation_preprocessed(
+    const MaterialRoleContract& role, const std::string& source,
+    std::span<const ShaderReflectedInput> reflected, ShaderStage stage,
+    std::string_view variant, const std::filesystem::path& path,
+    std::vector<ShaderCompileDiagnostic>& diagnostics)
+{
+    static const std::regex uniform_array{R"(\buniform\b[^;{}]*?\b(\w+)\s*\[\s*([^\]]*?)\s*\])"};
+    std::vector<std::string> certified_arrays;
+    for (std::sregex_iterator it(source.begin(), source.end(), uniform_array), end; it != end; ++it) {
+        const auto name = (*it)[1].str();
+        if (contains_name(role.predefined_uniforms, name) ||
+            std::ranges::find(reflected, name, &ShaderReflectedInput::name) == reflected.end())
+            continue;
+        const auto slot = std::ranges::find(role.renderer_uniforms, name,
+                                            &MaterialContractInterfaceSlot::name);
+        if (slot == role.renderer_uniforms.end() || slot->array_size == 1 ||
+            (*it)[2].str() != std::to_string(slot->array_size)) {
+            add_contract_diagnostic(diagnostics, stage, path,
+                                    "Invalid simulation uniform array declaration for '" + name + "'.",
+                                    variant);
+            return false;
+        }
+        certified_arrays.push_back(name);
+    }
+    // Metal may reflect only the active prefix of a declared impulse array.
+    for (const auto& slot : role.renderer_uniforms) {
+        if (slot.array_size > 1 &&
+            std::ranges::find(reflected, slot.name, &ShaderReflectedInput::name) != reflected.end() &&
+            std::ranges::find(certified_arrays, slot.name) == certified_arrays.end()) {
+            add_contract_diagnostic(diagnostics, stage, path,
+                                    "Simulation uniform '" + std::string(slot.name) +
+                                        "' requires array size " + std::to_string(slot.array_size) + ".",
+                                    variant);
+            return false;
+        }
+    }
+
+    // Metal shaderc redirects unsupported color targets to its discard variable.
+    static const std::regex invalid_output{
+        R"(\bgl_FragData\s*\[(?!\s*[0-3]\s*\])|\bbgfx_FragData(?:[4-9]|\d{2,})\b)"};
+    if (stage == ShaderStage::Fragment &&
+        (std::regex_search(source, invalid_output) ||
+         (variant == "metal" && source.find("bgfx_VoidFrag") != source.rfind("bgfx_VoidFrag")))) {
+        add_contract_diagnostic(diagnostics, stage, path,
+                                "Simulation output must target attachments 0 through 3.", variant);
+        return false;
+    }
+    return true;
+}
+#endif
 
 [[nodiscard]] std::string stage_suffix(ShaderStage stage)
 {
@@ -2293,13 +2353,15 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                 // cache_entry_matches(). Preserve the sampler-stage evidence
                 // derived from preprocessed includes in that same cache
                 // generation instead of preprocessing on every binary hit.
+                const bool simulation = role_contract && role_contract->id == "simulation";
+                const auto probe_schema = simulation ? "preprocessed-simulation-v1" : "preprocessed-v1";
                 std::vector<std::pair<std::string, std::uint16_t>> sampler_stages;
                 bool have_sampler_stages = false;
                 if (cache_hit) {
                     const auto* entry = core::json_access::member(cache_manifest, package_path);
                     if (entry && entry->is_object() &&
                         core::json_access::value_or(*entry, "samplerStageSchema", std::string{}) ==
-                            "preprocessed-v1" &&
+                            probe_schema &&
                         entry->contains("samplerStages") && entry->at("samplerStages").is_array()) {
                         const auto& stages_json = entry->at("samplerStages");
                         const auto proof =
@@ -2403,10 +2465,21 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                             return AppendStatus::ContractFailed;
                         }
                     }
+                    if (simulation && !validate_simulation_preprocessed(
+                                          *role_contract, preprocessed.payload, reflected->inputs,
+                                          stage.stage, variant.name, stage.source.path, result.diagnostics))
+                        return AppendStatus::ContractFailed;
                     sampler_stages =
                         sampler_stage_declarations(preprocessed.payload, "NOVELTEA_SAMPLER_STAGE(");
                 }
                 for (auto& input : reflected->inputs) {
+                    if (simulation && input.kind == ShaderReflectedInputKind::Uniform) {
+                        const auto slot = std::ranges::find(role_contract->renderer_uniforms,
+                                                            input.name, &MaterialContractInterfaceSlot::name);
+                        if (slot != role_contract->renderer_uniforms.end() && input.array_size > 0 &&
+                            input.array_size < slot->array_size)
+                            input.array_size = slot->array_size;
+                    }
                     if (input.kind != ShaderReflectedInputKind::SampledImage)
                         continue;
                     const auto declaration = std::find_if(
@@ -2481,7 +2554,7 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                 for (const auto& [name, index] : sampler_stages)
                     stage_json.push_back(
                         jsoncons::json::object({{"name", name}, {"stage", index}}));
-                cache_manifest[package_path]["samplerStageSchema"] = "preprocessed-v1";
+                cache_manifest[package_path]["samplerStageSchema"] = probe_schema;
                 cache_manifest[package_path]["samplerStageProof"] =
                     content_hash(cache_key + "\n" + metadata->byte_hash + "\n" +
                                  core::json_access::dump(stage_json));
@@ -2538,7 +2611,7 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
         }
     }
 
-    if (role_contract && role_contract->id == "engine-3d") {
+    if (role_contract && (role_contract->id == "engine-3d" || role_contract->id == "simulation")) {
         // A draw has one texture binding per stage, even when both shader
         // stages sample it. Validate the combined interface for each profile.
         for (const auto& variant : effective_options.variants) {
@@ -2560,7 +2633,9 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                             output.stage, variant.name,
                             source != stages.end() ? source->source.path : std::filesystem::path{},
                             output.output_path, {}, 0,
-                            "Engine3D sampler stage " + std::to_string(input.register_index) +
+                            std::string(role_contract->id == "engine-3d" ? "Engine3D" : "Simulation") +
+                                " sampler stage " +
+                                std::to_string(input.register_index) +
                                 " is shared by '" + std::string(name) + "' and '" + input.name +
                                 "'.");
                     name = input.name;

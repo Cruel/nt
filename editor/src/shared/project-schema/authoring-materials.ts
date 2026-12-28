@@ -755,6 +755,13 @@ export function validateMaterialData(
       const contractSampler = materialContractRegistry.roles
         .find((role) => role.id === resolved.role)
         ?.reservedInterface.samplers.find((sampler) => sampler.name === name);
+      if (resolved.role === 'simulation' && texture.binding != null)
+        diagnostics.push(
+          diagnostic(
+            `${base}/textures/${name}/binding`,
+            'Simulation samplers cannot use color renderer bindings.',
+          ),
+        );
       if (
         texture.source !== undefined &&
         (texture.binding != null || contractSampler?.sourceOwnership === 'renderer')

@@ -428,6 +428,10 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
             }
         const auto& texture = entry.value();
         const bool renderer_owned = sampler && text(sampler, "sourceOwnership") == "renderer";
+        if (role_id == "simulation" && texture.contains("binding") &&
+            !texture.at("binding").is_null())
+            add(result, path + "/binding", "material.texture.binding",
+                "Simulation samplers cannot use color renderer bindings.");
         if (texture.contains("source") &&
             (renderer_owned ||
              (custom && member(&texture, "binding") && !texture.at("binding").is_null())))

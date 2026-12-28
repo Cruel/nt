@@ -644,6 +644,8 @@ std::string_view to_string(ShaderRole role) noexcept
         return "transition";
     case ShaderRole::Engine3D:
         return "engine-3d";
+    case ShaderRole::Simulation:
+        return "simulation";
     }
     return "unknown";
 }

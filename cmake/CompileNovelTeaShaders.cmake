@@ -80,6 +80,8 @@ foreach(_variant IN LISTS NOVELTEA_SHADER_VARIANTS)
                 list(APPEND _args --varyingdef "${NOVELTEA_SHADER_SOURCE_DIR}/text.varying.def.sc")
             elseif(_program MATCHES "^engine_3d_")
                 list(APPEND _args --varyingdef "${NOVELTEA_SHADER_SOURCE_DIR}/world/varying.def.sc")
+            elseif(_program MATCHES "^simulation_")
+                list(APPEND _args --varyingdef "${NOVELTEA_SHADER_SOURCE_DIR}/simulation/varying.def.sc")
             endif()
             if(_noveltea_use_cli)
                 execute_process(
