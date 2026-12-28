@@ -1472,9 +1472,9 @@ void certify(const std::filesystem::path& source)
     const auto clean_sync =
         command(jsoncons::json::object({{"action", "localization-sync"}, {"projectRoot", root}, {"dryRun", true}}));
     require(noveltea::core::json_access::value_or(clean_sync, "ok", false) && !clean_sync.at("changed").as<bool>() &&
-                clean_sync.at("structuredMessageCount") == 976 &&
+                clean_sync.at("structuredMessageCount") == 1037 &&
                 clean_sync.at("preservedMessageIds").size() == 9,
-            "Unchanged Feature Lab localization sync must retain every tracked ID and all 976 "
+            "Unchanged Feature Lab localization sync must retain every tracked ID and all 1037 "
             "structured Messages: " +
                 noveltea::core::json_access::dump(clean_sync).substr(0, 1200));
 

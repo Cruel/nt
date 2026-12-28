@@ -135,14 +135,14 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
     assert suite["runtimeCache"]["status"] == "miss", suite["runtimeCache"]
     assert suite["runtimeCache"]["published"] is True
     counts = suite["native"]["report"]["counts"]
-    assert counts == {"total": 46, "passed": 46, "failed": 0, "blocked": 0, "error": 0}, (
+    assert counts == {"total": 48, "passed": 48, "failed": 0, "blocked": 0, "error": 0}, (
         counts, [(entry["id"], entry["status"]) for entry in
                  suite["native"]["report"]["entries"] if entry["status"] != "passed"])
-    print(f"Cold Feature Lab authored suite: 46/46 passed ({time.monotonic() - phase_start:.2f}s).",
+    print(f"Cold Feature Lab authored suite: 48/48 passed ({time.monotonic() - phase_start:.2f}s).",
           flush=True)
     first = current()
     entries = {entry["id"]: entry for entry in catalog()["entries"]}
-    assert len(entries) == 46 and all(entry["status"] == "runnable" for entry in entries.values())
+    assert len(entries) == 48 and all(entry["status"] == "runnable" for entry in entries.values())
     assert "vn-player-loop-flow" in entries
     # A package command must independently bootstrap cold authoring and
     # physical Shader/Media preparation; a prior Test run must not be required.
@@ -394,5 +394,5 @@ with tempfile.TemporaryDirectory(prefix="noveltea-native-feature-lab-cold-") as 
                   "--allow-localization-warnings", exit_code=None, timeout=220)
     assert not failure["success"] and failure["exitCode"] != 0 and failure["diagnostics"]
     assert hashlib.sha256(package.read_bytes()).hexdigest() == old_hash
-    print("Cold relocated native Feature Lab: 46/46, all Test forms, ZIP readback, "
+    print("Cold relocated native Feature Lab: 48/48, all Test forms, ZIP readback, "
           "profile overrides and failed-output preservation passed.")
