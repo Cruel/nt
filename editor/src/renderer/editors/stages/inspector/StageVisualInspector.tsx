@@ -3,6 +3,9 @@ import { formatVideoTimestamp } from '../StageVideoTransport';
 import { useMemo, type ReactNode } from 'react';
 import { useProjectStore } from '@/project/project-store';
 import { useTranslation } from 'react-i18next';
+import { Switch } from '@/components/ui/switch';
+import { AcousticSettingsFields } from '../../AudioSpatialBindingFields';
+import type { StageVideoAudio } from '../../../../shared/project-schema/authoring-audio';
 import { Button } from '@/components/ui/button';
 import { ColorField } from '@/components/ui/color-field';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
@@ -37,6 +40,11 @@ export interface StageVisualInspectorProps {
   onCreateAnimationFromVideo?: () => void;
   transientScrub?: StageTransientScrubController;
   videoPreview?: ReactNode;
+  videoAudioScope?: {
+    collection: 'stages' | 'compositions' | 'rooms';
+    recordId: string;
+    pathParts: readonly string[];
+  };
   onCommitPatch: (patch: Partial<StageNodeData>) => Promise<boolean>;
 }
 
@@ -52,6 +60,7 @@ export function StageVisualInspector({
   onCreateAnimationFromVideo,
   transientScrub,
   videoPreview,
+  videoAudioScope,
   onCommitPatch,
 }: StageVisualInspectorProps) {
   const { t } = useTranslation('workspace');
@@ -107,6 +116,9 @@ export function StageVisualInspector({
     onCommit: (_next, patch) => onCommitPatch(patch),
   });
   const commit = live.patch;
+  const audio = video?.audio;
+  const setVideoAudio = (next: StageVideoAudio | undefined) =>
+    video ? commit({ visual: { ...video, audio: next } }) : Promise.resolve(false);
 
   const handleModeChange = (nextMode: VisualSourceMode) => {
     if (nextMode === mode) return;
@@ -500,6 +512,76 @@ export function StageVisualInspector({
               <option value="nearest">{t('stageInspector.visual.videoFilteringNearest')}</option>
             </select>
           </label>
+          <fieldset data-workbench-anchor="visual.audio" className="space-y-1">
+            <label className="flex items-center justify-between gap-2">
+              {t('stageInspector.visual.enableAudio')}
+              <Switch
+                checked={audio !== undefined}
+                disabled={disabled}
+                onCheckedChange={(enabled) => void setVideoAudio(enabled ? {} : undefined)}
+              />
+            </label>
+            <ScrubNumberField
+              label={t('stageInspector.visual.audioVolume')}
+              value={audio?.volume ?? 1}
+              min={0}
+              max={1}
+              step={0.01}
+              disabled={disabled || !audio}
+              onCommit={(volume) => setVideoAudio({ ...audio, volume })}
+            />
+            <label className="flex items-center justify-between gap-2">
+              {t('stageInspector.visual.spatializeAudio')}
+              <Switch
+                checked={audio?.mode !== undefined}
+                disabled={disabled || !audio}
+                onCheckedChange={(spatialize) =>
+                  void setVideoAudio({
+                    volume: audio?.volume,
+                    mode: spatialize ? (is2d ? 'pan' : 'spatial') : undefined,
+                  })
+                }
+              />
+            </label>
+            {audio ? (
+              <>
+                {!is2d && audio.mode ? (
+                  <label className="flex items-center justify-between gap-2">
+                    {t('stageInspector.visual.audioMode')}
+                    <select
+                      value={audio.mode}
+                      disabled={disabled}
+                      onChange={(event) =>
+                        void setVideoAudio({
+                          volume: audio.volume,
+                          mode: event.currentTarget.value === 'spatial' ? 'spatial' : 'pan',
+                        })
+                      }
+                    >
+                      <option value="spatial">{t('stageInspector.visual.audioSpatial')}</option>
+                      <option value="pan">{t('stageInspector.visual.audioPan')}</option>
+                    </select>
+                  </label>
+                ) : null}
+                {!is2d && audio.mode === 'spatial' && videoAudioScope ? (
+                  <AcousticSettingsFields
+                    {...videoAudioScope}
+                    value={audio}
+                    disabled={disabled}
+                    onChange={(patch) => void setVideoAudio({ ...audio, ...patch })}
+                  />
+                ) : null}
+                <p className="text-[11px] text-muted-foreground">
+                  {t('stageInspector.visual.audioPlaybackHelp')}
+                </p>
+                {audio.mode && is2d ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {t('stageInspector.visual.audioCanvasHelp')}
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+          </fieldset>
           {onCreateAnimationFromVideo ? (
             <Button
               type="button"

@@ -1543,6 +1543,7 @@ describe('Stage viewport widget gesture transport', () => {
       liveOutputSurfaces: 1,
       surfaces: [],
       diagnostics: [],
+      audioReadouts: [],
       output: null,
     };
     const { api, ccall, send } = harness();

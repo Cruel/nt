@@ -137,6 +137,15 @@ struct FocusedControllerRequest {
     std::optional<CompositionInputs> inputs;
 };
 
+enum class FocusedAudioAction : std::uint8_t {
+    Play,
+    Stop,
+    SoloSource,
+    SoloVideo,
+    Trigger,
+    Restart
+};
+
 struct FocusedPreviewSampleTimeRequest {
     std::uint64_t generation = 0;
     std::uint64_t request_seq = 0;
@@ -646,6 +655,13 @@ struct TypedEditorStagePreviewDocument {
         };
         std::optional<Alpha> alpha = std::nullopt;
         std::optional<Alpha> mask_alpha = std::nullopt;
+        struct Audio {
+            std::string content_hash;
+            std::string asset_id;
+            std::uint64_t duration_ms;
+        };
+        std::optional<Audio> audio = std::nullopt;
+        bool no_source_audio = false;
     };
     std::vector<PreparedVideo> prepared_videos;
     std::vector<TypedEditorLayoutPreviewDocument> layouts;

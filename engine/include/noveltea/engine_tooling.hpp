@@ -29,9 +29,16 @@
 
 namespace noveltea {
 
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+namespace core {
+struct StageAcousticFrame;
+}
+#endif
+
 namespace core::editor {
 struct StageTransformDeltaRequest;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+enum class FocusedAudioAction : std::uint8_t;
 struct StageTransientPatchRequest;
 struct StageTransientClearRequest;
 struct StageViewportInspectionRequest;
@@ -216,6 +223,18 @@ public:
     set_focused_controller_mode(Engine& engine,
                                 const core::editor::FocusedControllerRequest& request);
     static void reset_focused_controller_preview(Engine& engine);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] static bool
+    set_focused_audio_audition(Engine& engine, std::uint64_t generation,
+                               core::editor::FocusedAudioAction action,
+                               std::optional<core::StageOccurrenceId> node, bool workspace,
+                               core::StageViewOverrides views);
+    [[nodiscard]] static const core::StageAcousticFrame*
+    focused_audio_acoustics(const Engine& engine) noexcept;
+    [[nodiscard]] static std::string_view
+    focused_audio_state(const Engine& engine, const core::MountedStageNode& node, bool video);
+    static void stop_focused_audio_audition(Engine& engine) noexcept;
+#endif
     [[nodiscard]] static bool
     set_focused_preview_sample_time(Engine& engine,
                                     const core::editor::FocusedPreviewSampleTimeRequest& request);

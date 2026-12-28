@@ -62,6 +62,8 @@ import type {
 import {
   defaultStageViewportSnap,
   effectiveViewportShortcutBindings,
+  type FocusedAudioAction,
+  type FocusedAudioCamera,
   type StageViewportEditConfig,
   type ViewportBounds,
   defaultStageViewportInspectionOptions,
@@ -72,6 +74,7 @@ import {
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { cameraPreviewVisibilityKey } from '../../../shared/camera-preview-preferences';
 import { useOptionalWorkbenchEditorLocation } from '@/workbench/workbench-editor-location';
+import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { useHotkeyPlatform } from '@/hotkeys/use-command-hotkey-label';
 import { useProjectStore } from '@/project/project-store';
@@ -94,6 +97,7 @@ import {
   editSpatialChildren,
   isActiveViewportCamera,
   isOutputCameraAncestor,
+  locateSpatialNodePointer,
 } from './spatial-record-editing';
 import { InspectorSection } from './inspector/InspectorSection';
 import { NodeInspectorHeader } from './inspector/NodeInspectorHeader';
@@ -227,6 +231,8 @@ export function StageEditor({
   const compositionTestInputs = composition?.testInputs;
   const trackCount = stage?.data.motionTracks?.length ?? 0;
   const [edit, setEdit] = useState(true);
+  const [audioCamera, setAudioCamera] = useState<FocusedAudioCamera>('authored');
+  const audioAuditionRef = useRef<{ lease: PreviewHostLease; generation: number } | null>(null);
   const [audition, setAudition] = useState<{ request: ModelAudition; durationMs: number } | null>(
     null,
   );
@@ -323,6 +329,7 @@ export function StageEditor({
   const [pendingVideos, setPendingVideos] = useState<string[]>([]);
   const [playAllStartedAtMs, setPlayAllStartedAtMs] = useState<number | null>(null);
   const playAllVideos = playAllStartedAtMs !== null;
+  const [playAllResumesPictures, setPlayAllResumesPictures] = useState(false);
   const [videoPreviewPositions, setVideoPreviewPositions] = useState<Record<string, number>>({});
   const [inspection, setInspection] = useState<StageViewportInspectionOptions>(() =>
     defaultStageViewportInspectionOptions(),
@@ -332,6 +339,7 @@ export function StageEditor({
   const inspectionSeqRef = useRef(0);
   useEffect(() => {
     setPlayAllStartedAtMs(null);
+    setPlayAllResumesPictures(false);
     setInspection(defaultStageViewportInspectionOptions());
     setInspectionSnapshot(null);
   }, [edit, stageId]);
@@ -508,6 +516,24 @@ export function StageEditor({
   useEffect(() => {
     selectNodes(selectedKeysRef.current.filter((key) => layers.some((layer) => layer.key === key)));
   }, [layers, selectNodes]);
+  useEffect(
+    () =>
+      registerWorkbenchTargetHandler(tab.id, 'visual.audio', ({ payload }) => {
+        if (
+          !payload ||
+          typeof payload !== 'object' ||
+          !('nodePath' in payload) ||
+          !Array.isArray(payload.nodePath)
+        )
+          return false;
+        const key = JSON.stringify(payload.nodePath);
+        if (!layersRef.current.some((layer) => layer.key === key)) return false;
+        selectNode(key);
+        inspectorPanel.current?.expand();
+        return false;
+      }),
+    [inspectorPanel, selectNode, tab.id],
+  );
   const selection = layers.find((layer) => layer.key === selectedKey);
   const mountedComposition =
     !composition &&
@@ -853,7 +879,7 @@ export function StageEditor({
     cancelPick,
   ]);
   useEffect(() => {
-    if (!edit || !lease || !inspection.output) return;
+    if (!edit || !lease) return;
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
     void lease
@@ -874,7 +900,7 @@ export function StageEditor({
       disposed = true;
       unsubscribe?.();
     };
-  }, [edit, lease, inspection.output, projectInstanceId, stageId]);
+  }, [edit, lease, projectInstanceId, stageId]);
   useEffect(() => {
     if (
       !edit ||
@@ -1098,6 +1124,22 @@ export function StageEditor({
     lease?.committedFocusedResult()?.sampleGeneration === proof.result.sampleGeneration
       ? proof.result.sampleGeneration
       : undefined;
+  useEffect(() => {
+    if (!lease || !persistentActive || !residentGeneration) return;
+    return () => {
+      const owned = audioAuditionRef.current;
+      if (owned?.lease !== lease || owned.generation !== residentGeneration) return;
+      audioAuditionRef.current = null;
+      void lease
+        .send((controller) =>
+          controller.setFocusedAudioAudition(residentGeneration, 'stop', 'authored'),
+        )
+        .catch(() => undefined);
+    };
+  }, [lease, persistentActive, residentGeneration]);
+  useEffect(() => {
+    if (!persistentActive) setAudioCamera('authored');
+  }, [persistentActive]);
   const generation = proof?.projectRevision === projectRevision ? residentGeneration : undefined;
   const transientScrubIdentity = useMemo<StageTransientScrubIdentity | null>(() => {
     if (!proof || !residentGeneration) return null;
@@ -1156,6 +1198,71 @@ export function StageEditor({
         {composition ? 'Composition' : 'Stage'} not found.
       </div>
     );
+  const createAnimationFromVideo = async (path: readonly string[]) => {
+    try {
+      const currentOwner = spatialEditOwner(
+        useProjectStore.getState().admittedProject,
+        collection,
+        stageId,
+      );
+      if (!currentOwner) return;
+      const { node } = locateSpatialNodePointer(currentOwner, path);
+      if (node.visual?.kind !== 'video') return;
+      const discardsAudio = node.visual.audio !== undefined;
+      if (discardsAudio && !window.confirm(t('stageInspector.visual.discardAudioWarning'))) return;
+      const { result } = await promoteStageVideoNodeToAnimation(
+        collection,
+        stageId,
+        path,
+        discardsAudio,
+      );
+      setError(
+        result.ok
+          ? null
+          : (result.diagnostics[0]?.message ?? 'Create Animation from Video rejected.'),
+      );
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
+  const auditionAudio = (action: FocusedAudioAction) => {
+    if (!lease || !residentGeneration || !persistentActiveRef.current) return;
+    if (action === 'stop' && !audioAuditionRef.current) return;
+    const nodePath =
+      action === 'play' || action === 'stop' || !selection
+        ? undefined
+        : (JSON.parse(selection.key) as string[]);
+    const startsMix = action === 'play' || action === 'solo-source' || action === 'solo-video';
+    if (startsMix) audioAuditionRef.current = { lease, generation: residentGeneration };
+    void lease
+      .send((controller) =>
+        action !== 'stop' && !persistentActiveRef.current
+          ? Promise.resolve()
+          : controller.setFocusedAudioAudition(residentGeneration, action, audioCamera, nodePath),
+      )
+      .then(() => {
+        const owned = audioAuditionRef.current;
+        if (owned?.lease !== lease || owned.generation !== residentGeneration) return;
+        if (action === 'stop') audioAuditionRef.current = null;
+        if (startsMix && edit && hasVideo && !playAllVideos) {
+          setPlayAllResumesPictures(true);
+          setPlayAllStartedAtMs(performance.now());
+        }
+        setError(null);
+      })
+      .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
+  };
+  const selectedAudioNode = selectedKeys.length === 1 ? selection?.node : undefined;
+  const audioActions: FocusedAudioAction[] = ['play', 'stop'];
+  if (selectedAudioNode?.audioSource) {
+    audioActions.push('solo-source');
+    if (selectedAudioNode.audioSource.playback === 'one-shot') audioActions.push('trigger');
+    if (selectedAudioNode.audioSource.playback === 'interval') audioActions.push('restart');
+  }
+  if (selectedAudioNode?.visual?.kind === 'video' && selectedAudioNode.visual.audio)
+    audioActions.push('solo-video');
+
   const activity = !composition ? stageActivityContracts(stage.data.nodes)[0] : undefined;
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -1215,19 +1322,7 @@ export function StageEditor({
                   }
                 : undefined
             }
-            onCreateAnimationFromVideo={(path) => {
-              void promoteStageVideoNodeToAnimation(collection, stageId, path)
-                .then(({ result }) => {
-                  setError(
-                    result.ok
-                      ? null
-                      : (result.diagnostics[0]?.message ?? 'Create Animation from Video rejected.'),
-                  );
-                })
-                .catch((reason) =>
-                  setError(reason instanceof Error ? reason.message : String(reason)),
-                );
-            }}
+            onCreateAnimationFromVideo={createAnimationFromVideo}
             onError={setError}
           />
         </Panel>
@@ -1236,7 +1331,11 @@ export function StageEditor({
           <main className="flex h-full min-h-0 min-w-0 flex-col">
             <StageViewportToolbar
               onTogglePreview={() => {
-                if (!edit) setAudition(null);
+                auditionAudio('stop');
+                if (!edit) {
+                  setAudioCamera('authored');
+                  setAudition(null);
+                }
                 setEdit(!edit);
               }}
               extraControls={
@@ -1287,6 +1386,7 @@ export function StageEditor({
                       onClick={() => {
                         if (!lease || !residentGeneration) return;
                         const nextPlayAll = !playAllVideos;
+                        setPlayAllResumesPictures(false);
                         setPlayAllStartedAtMs(nextPlayAll ? performance.now() : null);
                         if (!nextPlayAll) setVideoPreviewPositions({});
                         const seq = nextVideoPreviewSampleSeq();
@@ -1410,6 +1510,48 @@ export function StageEditor({
               onChangeInspection={setInspection}
               onResetInspection={() => setInspection(defaultStageViewportInspectionOptions())}
             />
+            {layers.some(
+              ({ node }) =>
+                node.audioSource || (node.visual?.kind === 'video' && node.visual.audio),
+            ) && (
+              <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1 text-xs">
+                <select
+                  aria-label={t('stageInspector.visual.auditionCamera')}
+                  className="rounded border border-input bg-background px-1"
+                  value={audioCamera}
+                  onChange={(event) =>
+                    setAudioCamera(
+                      event.currentTarget.value === 'workspace' ? 'workspace' : 'authored',
+                    )
+                  }
+                >
+                  <option value="authored">{t('stageInspector.visual.authoredAudioCamera')}</option>
+                  <option value="workspace">
+                    {t('stageInspector.visual.workspaceAudioCamera')}
+                  </option>
+                </select>
+                {audioActions.map((action) => (
+                  <button
+                    key={action}
+                    type="button"
+                    className="rounded px-2 py-1 hover:bg-accent disabled:opacity-50"
+                    disabled={!lease || !residentGeneration || !persistentActive}
+                    onClick={() => auditionAudio(action)}
+                  >
+                    {t(`stageInspector.visual.audioAction.${action}`)}
+                  </button>
+                ))}
+              </div>
+            )}
+            {inspectionSnapshot?.selectionPath.length &&
+            inspectionSnapshot.audioReadouts.length &&
+            JSON.stringify(inspectionSnapshot.selectionPath) === selection?.key ? (
+              <ul className="space-y-1 border-b px-3 py-1 text-xs text-muted-foreground">
+                {inspectionSnapshot.audioReadouts.map((readout) => (
+                  <li key={readout}>{readout}</li>
+                ))}
+              </ul>
+            ) : null}
             <StageRoomContextBar
               missing={missingSurfaces}
               contexts={roomContexts}
@@ -1867,24 +2009,27 @@ export function StageEditor({
                           });
                         }}
                         onCreateAnimationFromVideo={
-                          nodeReadOnly
-                            ? undefined
-                            : () => {
-                                void promoteStageVideoNodeToAnimation(collection, stageId, nodePath)
-                                  .then(({ result }) => {
-                                    setError(
-                                      result.ok
-                                        ? null
-                                        : (result.diagnostics[0]?.message ??
-                                            'Create Animation from Video rejected.'),
-                                    );
-                                  })
-                                  .catch((reason) =>
-                                    setError(
-                                      reason instanceof Error ? reason.message : String(reason),
-                                    ),
-                                  );
+                          nodeReadOnly ? undefined : () => createAnimationFromVideo(nodePath)
+                        }
+                        videoAudioScope={
+                          owner && !nodeReadOnly
+                            ? {
+                                ...(owner.inline
+                                  ? { collection: 'rooms', recordId: stageId.split(':')[1]! }
+                                  : { collection, recordId: stageId }),
+                                pathParts: [
+                                  ...(owner.inline
+                                    ? ['stages', '@' + stageId.split(':')[2]!, 'inline']
+                                    : []),
+                                  ...nodePath.flatMap((id, index) => [
+                                    index === 0 ? 'nodes' : 'children',
+                                    '@' + id,
+                                  ]),
+                                  'visual',
+                                  'audio',
+                                ],
                               }
+                            : undefined
                         }
                         transientScrub={nodeReadOnly ? undefined : transientScrub}
                         videoPreview={
@@ -1900,6 +2045,9 @@ export function StageEditor({
                               generation={residentGeneration}
                               positionMs={videoPreviewPositions[selection.key] ?? 0}
                               playAllStartedAtMs={playAllStartedAtMs}
+                              playAllOffsetMs={
+                                playAllResumesPictures ? videoPreviewPositions[selection.key] : 0
+                              }
                               onPositionChange={(nextMs) =>
                                 setVideoPreviewPositions((previous) => ({
                                   ...previous,

@@ -396,6 +396,47 @@ export function resolveProjectDiagnosticTarget(
     return target(buildLayoutDetailTabForRecord(id, recordLabel(project, 'layouts', id)), anchor);
   }
 
+  if (
+    (collection === 'stages' || collection === 'compositions') &&
+    scope === 'data' &&
+    field === 'nodes'
+  ) {
+    const record = project[collection][id];
+    let siblings = record?.data.nodes;
+    const nodePath: string[] = [];
+    let offset = 4;
+    while (Array.isArray(siblings) && offset < segments.length) {
+      const selector = segments[offset++];
+      const index = indexedSegment(selector);
+      const node =
+        index === null
+          ? siblings.find((item) => item.id === selector?.replace(/^@/, ''))
+          : siblings[index];
+      if (!node) break;
+      nodePath.push(node.id);
+      if (segments[offset] === 'children') {
+        offset++;
+        siblings = node.children ?? [];
+        continue;
+      }
+      if (
+        node.visual?.kind === 'video' &&
+        segments[offset] === 'visual' &&
+        segments[offset + 1] === 'audio'
+      ) {
+        const tab = buildDefaultRecordTab({
+          id,
+          label: recordLabel(project, collection, id),
+          collection,
+          entityId: id,
+          type: collection === 'stages' ? 'stage' : 'composition',
+        });
+        if (tab) return rowTarget(tab, 'visual.audio', { nodePath });
+      }
+      break;
+    }
+  }
+
   if (collection === 'stages' && project.stages[id] && scope === 'data' && field === 'outputs') {
     const tab = buildDefaultRecordTab({
       id,

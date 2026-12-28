@@ -628,8 +628,7 @@ Engine::Impl::Impl()
           .enable_controller_audio = [this]() -> core::DiagnosticResult<void> {
               if (m_audio_enabled)
                   return core::DiagnosticResult<void>::success();
-              // Derived hosts start visual-only. An explicit Controller
-              // Play with admitted SFX is the sole lazy audio opt-in.
+              // Derived hosts open audio only on an explicit preview playback request.
               if (!m_preview_widget || !m_initialized)
                   return core::DiagnosticResult<void>::failure(
                       {.code = "stage.sfx_backend_unavailable",
@@ -5495,7 +5494,7 @@ void Engine::Impl::render()
                     transition->operation, transition->kind == WorldTransitionVisualKind::Fade,
                     transition->progress};
             if (focused)
-                m_preview_host.present_focused_controller_acoustics(std::move(frame));
+                m_preview_host.present_focused_preview_acoustics(std::move(frame), clocks);
             else
                 m_game_host.present_stage_acoustics(std::move(frame));
         };
@@ -7182,6 +7181,34 @@ bool EngineTooling::set_focused_controller_mode(
     impl.m_focused_stage_sampled_frame.reset();
     return true;
 }
+
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+bool EngineTooling::set_focused_audio_audition(Engine& engine, std::uint64_t generation,
+                                               core::editor::FocusedAudioAction action,
+                                               std::optional<core::StageOccurrenceId> node,
+                                               bool workspace, core::StageViewOverrides views)
+{
+    return focused_stage_view(engine) && engine.m_impl->m_preview_host.set_focused_audio_audition(
+                                             generation, action, node, workspace, std::move(views));
+}
+
+const core::StageAcousticFrame*
+EngineTooling::focused_audio_acoustics(const Engine& engine) noexcept
+{
+    return engine.m_impl->m_preview_host.focused_audio_acoustics();
+}
+
+std::string_view EngineTooling::focused_audio_state(const Engine& engine,
+                                                    const core::MountedStageNode& node, bool video)
+{
+    return engine.m_impl->m_preview_host.focused_audio_state(node, video);
+}
+
+void EngineTooling::stop_focused_audio_audition(Engine& engine) noexcept
+{
+    engine.m_impl->m_preview_host.stop_focused_audio_audition();
+}
+#endif
 
 void EngineTooling::reset_focused_controller_preview(Engine& engine)
 {

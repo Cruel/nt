@@ -2897,6 +2897,59 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
     return true;
 }
 
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+bool StagePresentationBackend::resume_focused_video_samples(
+    std::optional<core::StageOccurrenceId> play_video)
+{
+    if (!m_revision)
+        return false;
+    const auto found_frame = m_frames.find(*m_revision);
+    if (found_frame == m_frames.end() || !found_frame->second->snapshot)
+        return false;
+    auto& committed = *found_frame->second;
+    const bool fixed = m_fixed_sample;
+    const auto parked = m_video_preview_samples;
+    if (!fixed && parked.empty() && !play_video)
+        return true;
+    const auto clock = m_clock.value_or(core::RuntimeClockUpdate{});
+    const auto current = stage_video_cursors(committed, clock);
+    if (!set_focused_preview_sample_time(std::nullopt))
+        return false;
+    auto& sprites = committed.sprites;
+    for (const auto& stage : committed.snapshot->stages)
+        for (const auto& node : stage.nodes) {
+            const auto sampled = current.find(node.occurrence);
+            if (sampled == current.end())
+                continue;
+            const bool scrubbed = node.key.address.composition_instances.empty() &&
+                                  parked.contains(node.key.address.terminal);
+            const bool play_selected = play_video == node.occurrence;
+            if (!fixed && !scrubbed && !play_selected)
+                continue;
+            const auto audible = core::audible_stage_video(node.attachments);
+            const auto found = sprites.find({node.occurrence, audible->attachment});
+            if (found == sprites.end())
+                continue;
+            auto& sprite = found->second;
+            const auto& cursor = sampled->second;
+            const auto elapsed =
+                cursor.paused
+                    ? 0.L
+                    : std::chrono::duration<long double, std::milli>(cursor.elapsed).count();
+            sprite.motion_anchor_ms = cursor.anchor_ms + elapsed * cursor.speed;
+            sprite.motion_paused = !scrubbed && !play_selected && cursor.paused;
+            if (play_selected)
+                sprite.playback.stopped = false;
+            if (scrubbed) {
+                sprite.playback.speed.reset();
+                sprite.playback.loop.reset();
+            }
+            sprite.started_at.reset();
+        }
+    return true;
+}
+#endif
+
 void StagePresentationBackend::set_focused_model_live(bool live)
 {
     if (!m_focused_replacement || !m_revision ||

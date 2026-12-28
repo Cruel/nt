@@ -10,6 +10,7 @@
 #include "native_authoring_shared.hpp"
 #include "native_runtime_materials.hpp"
 #include "native_runtime_media.hpp"
+#include "native_runtime_paths.hpp"
 #include "native_runtime_physical.hpp"
 #include "source_authority.hpp"
 
@@ -2500,6 +2501,8 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         // RML/CSS literal references), but read the selected locale's pinned
         // physical bytes and image sampling policy.
         auto media_project = project;
+        Json audio_to_prepare = Json::array();
+        std::map<std::string, std::string> audio_resource_paths;
         if (media_project.contains("localization") && media_project.at("localization").is_object())
             media_project["localization"]["assets"] = Json::object();
         std::set<core::AssetId> explicit_region_masks;
@@ -2607,6 +2610,17 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 entry["retainAlphaCoverage"] = true;
                 if (explicit_region_masks.contains(id))
                     entry["retainRegionMaskCoverage"] = true;
+            }
+            if (interactive && kind == core::compiled::AssetKind::Audio &&
+                requires_prepared_audio(physical_path)) {
+                media_project["assets"][id.text()]["data"]["source"] = physical_asset.at("source");
+                audio_resource_paths.emplace(id.text(), path);
+                audio_to_prepare.push_back(
+                    Json::object({{"assetId", id.text()},
+                                  {"kind", "audio"},
+                                  {"packagePath", std::string(prepared_audio_package_prefix) +
+                                                      id.text() + ".flac"}}));
+                continue;
             }
             staging.stage_resource_from_staged_source(path, physical_path, std::move(entry));
         }
@@ -2766,6 +2780,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         // Project selected direct visuals to placeholders while their media is pending.
         // Ready pictures are admitted by asset identity and share the preparation cache.
         std::set<std::string> direct_seen;
+        std::set<std::string> audible_seen;
         const auto project_direct = [&](const auto& self, Json& nodes) -> void {
             for (auto& node : nodes.array_range()) {
                 if (node.contains("children"))
@@ -2780,8 +2795,11 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     continue;
                 if (stage_placeholder(id))
                     visual = Json::object({{"kind", "image"}, {"image", visual.at("video")}});
-                else
+                else {
                     direct_seen.insert(id);
+                    if (interactive && visual.contains("audio"))
+                        audible_seen.insert(id);
+                }
                 if (visual.is_object() && visual.contains("transparency") &&
                     visual.at("transparency").is_object() &&
                     json_access::value_or(visual.at("transparency"), "mode", std::string{}) ==
@@ -2809,7 +2827,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         // transport. This is the same encoded VP9/alpha representation
         // consumed by package playback and the editor presenter.
         Json media = Json::object(
-            {{"fileEntries", Json::array()},
+            {{"fileEntries", std::move(audio_to_prepare)},
              {"packageOptions",
               Json::object({{"fileEntries", Json::array()}, {"textEntries", Json::array()}})},
              {"manifestPreview", Json::object({{"entryCount", 0}, {"assetCount", 0}})},
@@ -2818,6 +2836,7 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
         try {
             MediaPreparationOptions media_options;
             media_options.focused_direct_videos.assign(direct_seen.begin(), direct_seen.end());
+            media_options.focused_audible_videos.assign(audible_seen.begin(), audible_seen.end());
             media_options.ffmpeg_threads = resolve_background_ffmpeg_threads();
             prepare_native_runtime_media(media, media_project, staging.revisions, media_source_root,
                                          cancelled, root, {}, private_dir, std::nullopt,
@@ -2848,6 +2867,27 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                      item.at("message").as<std::string>()};
             warning.severity = core::ErrorSeverity::Warning;
             result.diagnostics.push_back(std::move(warning));
+        }
+        for (const auto& file : media.at("fileEntries").array_range()) {
+            if (file.at("kind") != "prepared-audio")
+                continue;
+            const auto id = file.at("assetId").as<std::string>();
+            const auto src = fs::path(file.at("source").as<std::string>());
+            const auto relative = src.lexically_relative(root);
+            if (relative.empty() || *relative.begin() == "..")
+                throw Failure(6, "Prepared audio cache escaped the Project root.");
+            const auto path = checked_path(root, relative.generic_string());
+            std::error_code size_error;
+            const auto size = fs::file_size(path, size_error);
+            if (size_error || size == 0 || size > Limits{}.max_resource_bytes)
+                throw Failure(6, "Prepared audio cache file size is invalid.");
+            staging.stage_resource_from_file(audio_resource_paths.at(id), path,
+                                             static_cast<std::size_t>(size),
+                                             file.at("expectedSha256").as<std::string>(),
+                                             Json::object({{"resourceId", "asset:" + id},
+                                                           {"sourceKind", "authoring-asset"},
+                                                           {"assetId", id},
+                                                           {"kind", "audio"}}));
         }
         std::map<std::string, std::pair<std::string, std::string>> staged_media;
         Json prepared_videos = Json::array();
@@ -2887,16 +2927,18 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                     const auto file_size = fs::file_size(staged_path, size_error);
                     if (size_error || file_size == 0 || file_size > Limits{}.max_resource_bytes)
                         throw Failure(6, "Prepared media cache file size is invalid.");
+                    Json resource = Json::object({{"resourceId", "asset:" + id},
+                                                  {"sourceKind", "prepared-media"},
+                                                  {"assetId", id},
+                                                  {"kind", kind}});
+                    if (kind != "audio") {
+                        resource["sampling"] = "linear";
+                        resource["width"] = width;
+                        resource["height"] = height;
+                    }
                     staging.stage_resource_from_file(relative_key, staged_path,
                                                      static_cast<std::size_t>(file_size),
-                                                     expected_hash,
-                                                     Json::object({{"resourceId", "asset:" + id},
-                                                                   {"sourceKind", "prepared-media"},
-                                                                   {"assetId", id},
-                                                                   {"kind", kind},
-                                                                   {"sampling", "linear"},
-                                                                   {"width", width},
-                                                                   {"height", height}}));
+                                                     expected_hash, std::move(resource));
                     staged_media.emplace(relative_key, std::make_pair(id, expected_hash));
                 };
                 stage_media(video.at("path").as<std::string>(), stream_id, "video",
@@ -2928,6 +2970,20 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                                                                {"assetId", mask_id},
                                                                {"width", mask.at("width")},
                                                                {"height", mask.at("height")}});
+                }
+                if (interactive && entry.contains("cinematicAudio")) {
+                    const auto& audio = entry.at("cinematicAudio");
+                    focused_video["audio"] = Json::null();
+                    if (!audio.is_null()) {
+                        const auto hash = audio.at("contentHash").as<std::string>();
+                        const auto id = "prepared-video-" + hash + "-audio";
+                        stage_media(audio.at("path").as<std::string>(), id, "audio", Json::null(),
+                                    Json::null());
+                        focused_video["audio"] =
+                            Json::object({{"contentHash", hash},
+                                          {"assetId", id},
+                                          {"durationMs", audio.at("durationMs")}});
+                    }
                 }
                 prepared_videos.push_back(std::move(focused_video));
             }

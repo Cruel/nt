@@ -242,10 +242,31 @@ public:
     {
         m_focused_presenter->clear_controller_input();
     }
-    void present_focused_controller_acoustics(core::StageAcousticFrame frame)
+    void present_focused_preview_acoustics(core::StageAcousticFrame frame,
+                                           const core::RuntimeClockUpdate& clock)
     {
-        m_focused_presenter->present_controller_acoustics(std::move(frame));
+        m_focused_presenter->present_preview_acoustics(std::move(frame), clock);
     }
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    bool set_focused_audio_audition(std::uint64_t generation,
+                                    core::editor::FocusedAudioAction action,
+                                    std::optional<core::StageOccurrenceId> node, bool workspace,
+                                    core::StageViewOverrides views)
+    {
+        return m_focused_presenter->set_audio_audition(generation, action, node, workspace,
+                                                       std::move(views));
+    }
+    [[nodiscard]] const core::StageAcousticFrame* focused_audio_acoustics() const noexcept
+    {
+        return m_focused_presenter->audition_acoustics();
+    }
+    [[nodiscard]] std::string_view focused_audio_state(const core::MountedStageNode& node,
+                                                       bool video) const
+    {
+        return m_focused_presenter->audition_state(node, video);
+    }
+    void stop_focused_audio_audition() noexcept { m_focused_presenter->stop_audio_audition(); }
+#endif
     void reset_focused_controller_preview() { m_focused_presenter->reset_controller_preview(); }
     void update_focused_preview();
     void clear_focused_preview() noexcept;

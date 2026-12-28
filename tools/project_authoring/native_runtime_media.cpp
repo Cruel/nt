@@ -2773,7 +2773,8 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
     std::set<std::string> direct_logical_videos(options.focused_direct_videos.begin(),
                                                 options.focused_direct_videos.end());
     std::set<std::string> external_mask_logical_videos;
-    std::set<std::string> stage_audio_logical_videos;
+    std::set<std::string> stage_audio_logical_videos(options.focused_audible_videos.begin(),
+                                                     options.focused_audible_videos.end());
     const auto collect_external_masks_from_nodes = [&](const auto& self,
                                                        const Json& nodes) -> void {
         if (!nodes.is_array())

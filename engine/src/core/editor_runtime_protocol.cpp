@@ -2723,12 +2723,16 @@ decode_focused_editor_document_request_text(std::string_view request_text,
                         error("editor_preview.invalid_manifest_identity",
                               "Prepared Model image requires its canonical identity.", path));
             } else if (entry.source_kind == "prepared-media") {
+                const bool sound = entry.kind == "audio";
+                const bool media_shape =
+                    sound ? !entry.width && !entry.height && !entry.sampling &&
+                                entry.logical_path.ends_with("/audio.flac")
+                          : (entry.kind == "video" || entry.kind == "video-alpha") && entry.width &&
+                                entry.height && entry.sampling == "linear";
                 if (!entry.asset_id || !entry.asset_id->starts_with("prepared-video-") ||
-                    entry.resource_id != "asset:" + *entry.asset_id ||
-                    (entry.kind != "video" && entry.kind != "video-alpha") || !entry.width ||
-                    !entry.height || entry.sampling != "linear" || entry.retain_alpha_coverage ||
-                    entry.retain_region_mask_coverage || entry.shader_id || entry.shader_stage ||
-                    entry.shader_variant ||
+                    entry.resource_id != "asset:" + *entry.asset_id || !media_shape ||
+                    entry.retain_alpha_coverage || entry.retain_region_mask_coverage ||
+                    entry.shader_id || entry.shader_stage || entry.shader_variant ||
                     !entry.logical_path.starts_with("project:/.noveltea/build/prepared-media/"))
                     diagnostics.push_back(error(
                         "editor_preview.invalid_manifest_identity",
@@ -3809,8 +3813,8 @@ decode_editor_stage_preview_document_json(const jsoncons::json& document,
                 [&](const auto& value, const auto& path)
                     -> std::optional<TypedEditorStagePreviewDocument::PreparedVideo> {
                     if (!decoder.object(value, path,
-                                        {"alpha", "assetId", "contentHash", "height", "maskAlpha",
-                                         "samples", "streamAssetId", "width"}))
+                                        {"alpha", "assetId", "audio", "contentHash", "height",
+                                         "maskAlpha", "samples", "streamAssetId", "width"}))
                         return std::nullopt;
                     const auto* asset_value = decoder.member(value, "assetId", path);
                     const auto* hash_value = decoder.member(value, "contentHash", path);
@@ -3927,6 +3931,38 @@ decode_editor_stage_preview_document_json(const jsoncons::json& document,
                     };
                     auto alpha = decode_alpha("alpha");
                     auto mask_alpha = decode_alpha("maskAlpha");
+                    std::optional<TypedEditorStagePreviewDocument::PreparedVideo::Audio> audio;
+                    bool no_source_audio = false;
+                    if (const auto* track = json_access::member(value, "audio")) {
+                        no_source_audio = track->is_null();
+                        if (!no_source_audio) {
+                            const auto audio_path = path + "/audio";
+                            if (!decoder.object(*track, audio_path,
+                                                {"assetId", "contentHash", "durationMs"}))
+                                return std::nullopt;
+                            const auto* id_value = decoder.member(*track, "assetId", audio_path);
+                            const auto* hash_value =
+                                decoder.member(*track, "contentHash", audio_path);
+                            const auto* duration_value =
+                                decoder.member(*track, "durationMs", audio_path);
+                            if (!id_value || !hash_value || !duration_value)
+                                return std::nullopt;
+                            auto audio_hash =
+                                decoder.string(*hash_value, audio_path + "/contentHash", true);
+                            auto audio_id =
+                                decoder.string(*id_value, audio_path + "/assetId", true);
+                            auto duration = decoder.unsigned_integer<std::uint64_t>(
+                                *duration_value, audio_path + "/durationMs");
+                            if (!audio_hash || !is_valid_hash(*audio_hash) || !duration ||
+                                *duration == 0 ||
+                                audio_id != "prepared-video-" + *audio_hash + "-audio") {
+                                decoder.error(wire::k_code_variant,
+                                              "Invalid prepared video soundtrack.", audio_path);
+                                return std::nullopt;
+                            }
+                            audio = {std::move(*audio_hash), std::move(*audio_id), *duration};
+                        }
+                    }
                     if (!asset || !hash || !stream_id || !width || !height || !samples)
                         return std::nullopt;
                     return TypedEditorStagePreviewDocument::PreparedVideo{std::move(*asset),
@@ -3936,7 +3972,9 @@ decode_editor_stage_preview_document_json(const jsoncons::json& document,
                                                                           *height,
                                                                           std::move(*samples),
                                                                           std::move(alpha),
-                                                                          std::move(mask_alpha)};
+                                                                          std::move(mask_alpha),
+                                                                          std::move(audio),
+                                                                          no_source_audio};
                 }))
             result.prepared_videos = std::move(*decoded);
         decoder.duplicate_ids(result.prepared_videos, "/preparedVideos",
@@ -4753,6 +4791,10 @@ encode_stage_viewport_inspection_snapshot_text(const StageViewportInspectionSnap
     for (const auto& message : snapshot.diagnostics)
         diagnostics_json.push_back(message);
 
+    jsoncons::json audio_json = jsoncons::json::array();
+    for (const auto& readout : snapshot.audio_readouts)
+        audio_json.push_back(readout);
+
     jsoncons::json output_json = jsoncons::json::null();
     if (snapshot.output) {
         const auto& output = *snapshot.output;
@@ -4785,6 +4827,7 @@ encode_stage_viewport_inspection_snapshot_text(const StageViewportInspectionSnap
 
     jsoncons::json object = jsoncons::json::object({
         {"output", std::move(output_json)},
+        {"audioReadouts", std::move(audio_json)},
         {"projectInstanceId", snapshot.project_instance_id},
         {"recordId", snapshot.record_id},
         {"revision", snapshot.revision},

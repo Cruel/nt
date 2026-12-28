@@ -21,6 +21,7 @@ import { toJsonValue } from '@/project/json-value';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultRoomData } from '../../shared/project-schema/authoring-rooms';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
+import { WorkbenchEditorLocationProvider } from '@/workbench/workbench-editor-location';
 import { useWorkbenchStore } from '@/workbench/workbench-store';
 import { usePendingInputStore } from '@/workbench/pending-input-store';
 import {
@@ -50,6 +51,7 @@ const host = vi.hoisted(() => ({
   clear: vi.fn().mockResolvedValue(undefined),
   inspection: vi.fn().mockResolvedValue(null),
   controller: vi.fn().mockResolvedValue(undefined),
+  audioAudition: vi.fn().mockResolvedValue(undefined),
   sample: vi.fn().mockResolvedValue(undefined),
   transientPatch: vi
     .fn<(patch: StageTransientPatch) => Promise<void>>()
@@ -85,6 +87,7 @@ vi.mock('@/preview/DerivedPreviewPane', () => {
         clearStageViewportOverlays: host.clear,
         setFocusedPreviewSampleTime: host.sample,
         setFocusedControllerMode: host.controller,
+        setFocusedAudioAudition: host.audioAudition,
         applyStageTransientPatch: host.transientPatch,
         clearStageTransientPatch: host.transientClear,
         markStageTransientCommitted: host.transientCommitted,
@@ -485,6 +488,7 @@ describe('Stage editor viewport command boundary', () => {
     host.clear.mockClear();
     host.sample.mockClear();
     host.controller.mockClear();
+    host.audioAudition.mockClear();
     host.transientPatch.mockClear();
     host.transientClear.mockClear();
     host.transientCommitted.mockClear();
@@ -666,6 +670,56 @@ describe('Stage editor viewport command boundary', () => {
     expect(host.transientClear.mock.lastCall![0].requestSeq).toBeGreaterThan(
       host.transientPatch.mock.lastCall![0].requestSeq,
     );
+  });
+
+  it('stops an audition when a visible Stage loses workbench focus', async () => {
+    const project = structuredClone(useProjectStore.getState().admittedProject!);
+    project.assets.tone = {
+      id: 'tone',
+      label: 'Tone',
+      data: {
+        kind: 'audio',
+        source: { type: 'project-file', path: 'assets/audio/tone.wav' },
+        aliases: [],
+        extension: '.wav',
+        imageMetadata: null,
+        contentHash: 'sha256:' + 'e'.repeat(64),
+      },
+    };
+    project.stages.hall!.data.nodes[0]!.audioSource = {
+      asset: { $ref: { collection: 'assets', id: 'tone' } },
+      playback: 'loop',
+    };
+    admitNativeRendererCommandFixture(project);
+    const groupId = useWorkbenchStore.getState().activeGroupId;
+    render(
+      <WorkbenchEditorLocationProvider
+        location={{ tabId: tab.id, groupId, isVisible: true, isActiveInGroup: true }}
+      >
+        <StageEditor tab={tab} />
+      </WorkbenchEditorLocationProvider>,
+    );
+    const audition = screen.getByRole('button', { name: 'Audition Audio' });
+    await waitFor(() => expect(audition).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('Audition Camera'), { target: { value: 'workspace' } });
+    fireEvent.click(audition);
+    await waitFor(() =>
+      expect(host.audioAudition).toHaveBeenLastCalledWith(
+        expect.any(Number),
+        'play',
+        'workspace',
+        undefined,
+      ),
+    );
+    const firstGeneration = host.audioAudition.mock.lastCall![0];
+    try {
+      act(() => useWorkbenchStore.setState({ activeGroupId: 'another-group' }));
+      await waitFor(() => expect(audition).toBeDisabled());
+      expect(host.audioAudition).toHaveBeenLastCalledWith(firstGeneration, 'stop', 'authored');
+      expect(useProjectStore.getState().admittedProject).toEqual(project);
+    } finally {
+      act(() => useWorkbenchStore.setState({ activeGroupId: groupId }));
+    }
   });
 
   it('authors speech-reactive transform drivers through native history', async () => {

@@ -1511,6 +1511,69 @@ void certify_cinematic_video_audio_preparation(const fs::path& projects_dir)
                 shared_manifest.at("videos"),
             "Audible Stage video must ship the soundtrack that a cinematic ships.");
 
+    // Focused previews have no compiled Project resource catalog.
+    cli::MediaPreparationOptions focused_audio;
+    focused_audio.focused_direct_videos = {"opaque-colors"};
+    focused_audio.focused_audible_videos = {"opaque-colors"};
+    auto focused_artifact = make_empty_media_artifact();
+    cli::prepare_native_runtime_media(focused_artifact, silent_anim_project, revisions,
+                                      project_root, {}, {}, {}, {}, std::nullopt, nullptr, 0,
+                                      focused_audio);
+    const auto focused_manifest = extract_prepared_manifest(focused_artifact);
+    require(focused_manifest.at("videos").at(0).at("cinematicAudio") == ca &&
+                count_kind("video_encode") == 0 && count_kind("audio_encode") == 0,
+            "Focused audition must reuse the exact prepared soundtrack without re-encoding.");
+
+    Fixture focused_fixture(projects_dir / "spatial-reference-a");
+    const auto focused_root = focused_fixture.directory / "project";
+    const auto muxed = read_file_bytes(project_root / muxed_en_rel);
+    write_file_bytes(focused_root / muxed_en_rel, muxed);
+    write_file_bytes(focused_root / "records/assets/audible-video.yaml",
+                     "id: audible-video\nlabel: Audible Video\ndata:\n  kind: video\n"
+                     "  source: {type: project-file, path: " +
+                         muxed_en_rel +
+                         "}\n"
+                         "  extension: .mkv\n  imageMetadata: null\n  contentHash: " +
+                         authoring::exact_source_revision(muxed) + "\n");
+    write_file_bytes(focused_root / "records/stages/audible-video.yaml", R"(id: audible-video
+label: Audible Video
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080]}
+    - id: movie
+      bounds: {x: 0, "y": 0, width: 96, height: 64}
+      visual: {kind: video, video: audible-video, startMs: 0, endMs: null, speed: 1, autoplay: true, loop: true, audio: {}}
+)");
+    std::string focused_error;
+    const auto session = authoring::ProjectSession::open_editor(focused_root, focused_error);
+    require(bool(session), focused_error);
+    const auto snapshot = session->prepare_focused_working(0, "stage", "audible-video");
+    require(snapshot.accepted, snapshot.error);
+    for (const bool interactive : {false, true}) {
+        const auto output = focused_fixture.directory / (interactive ? "editor" : "capture");
+        fs::create_directory(output);
+        cli::FocusedStageOptions opts{.id = "audible-video", .request_id = "confirm-soundtrack"};
+        if (interactive)
+            opts.context = cli::FocusedPreparationContext::InteractiveEditor;
+        const auto candidate = cli::prepare_focused_stage(snapshot, focused_root, output, opts);
+        require(bool(candidate.prepared), candidate.diagnostics.empty()
+                                              ? "Focused soundtrack preparation failed."
+                                              : candidate.diagnostics.front().message);
+        const auto& prepared = *candidate.prepared;
+        const auto track =
+            std::ranges::find_if(prepared.request.resources, [](const auto& resource) {
+                return resource.kind == "audio" && resource.source_kind == "prepared-media";
+            });
+        require((track != prepared.request.resources.end()) == interactive,
+                "Only interactive focused documents may stage the video soundtrack.");
+        if (interactive)
+            require(read_file_bytes(prepared.resource_root / track->logical_path.substr(9))
+                        .starts_with("fLaC"),
+                    "Focused soundtrack must point to the pinned FLAC bytes.");
+    }
+
     // 3. Silent cinematic video prepares opaque.webm cleanly with NO cinematicAudio.
     reset_log();
     auto silent_cinematic_project = jsoncons::json::object(

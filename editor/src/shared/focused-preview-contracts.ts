@@ -459,6 +459,20 @@ const shaderManifestEntrySchema = strict({
     });
 });
 
+const preparedMediaShape = (entry: {
+  kind: 'video' | 'video-alpha' | 'audio';
+  sampling?: 'linear';
+  width?: number;
+  height?: number;
+  logicalPath: string;
+}) =>
+  entry.kind === 'audio'
+    ? entry.width === undefined &&
+      entry.height === undefined &&
+      entry.sampling === undefined &&
+      entry.logicalPath.endsWith('/audio.flac')
+    : entry.width !== undefined && entry.height !== undefined && entry.sampling === 'linear';
+
 const preparedMediaManifestEntrySchema = strict({
   ...manifestBase,
   fetchProjectRelativePath: safeProjectRelativePathSchema.optional(),
@@ -466,10 +480,10 @@ const preparedMediaManifestEntrySchema = strict({
   resourceId: z.string().regex(/^asset:.+$/),
   sourceKind: z.literal('prepared-media'),
   assetId: z.string().min(1),
-  kind: z.enum(['video', 'video-alpha']),
-  sampling: z.literal('linear'),
-  width: z.number().int().min(1).max(8192),
-  height: z.number().int().min(1).max(8192),
+  kind: z.enum(['video', 'video-alpha', 'audio']),
+  sampling: z.literal('linear').optional(),
+  width: z.number().int().min(1).max(8192).optional(),
+  height: z.number().int().min(1).max(8192).optional(),
 }).superRefine((entry, context) => {
   if (Boolean(entry.pinnedFetchPath) === Boolean(entry.fetchProjectRelativePath))
     context.addIssue({
@@ -478,6 +492,7 @@ const preparedMediaManifestEntrySchema = strict({
       message: 'Exactly one focused fetch authority is required.',
     });
   if (
+    !preparedMediaShape(entry) ||
     !entry.assetId.startsWith('prepared-video-') ||
     !entry.logicalPath.startsWith('project:/.noveltea/build/prepared-media/') ||
     (!entry.pinnedFetchPath && entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`)
@@ -591,12 +606,13 @@ export const nativePreviewResourceManifestEntrySchema = z.union([
     resourceId: z.string().regex(/^asset:prepared-video-.+$/),
     sourceKind: z.literal('prepared-media'),
     assetId: z.string().startsWith('prepared-video-'),
-    kind: z.enum(['video', 'video-alpha']),
-    sampling: z.literal('linear'),
-    width: z.number().int().min(1).max(8192),
-    height: z.number().int().min(1).max(8192),
+    kind: z.enum(['video', 'video-alpha', 'audio']),
+    sampling: z.literal('linear').optional(),
+    width: z.number().int().min(1).max(8192).optional(),
+    height: z.number().int().min(1).max(8192).optional(),
   }).refine(
     (entry) =>
+      preparedMediaShape(entry) &&
       entry.resourceId === `asset:${entry.assetId}` &&
       entry.logicalPath.startsWith('project:/.noveltea/build/prepared-media/'),
   ),

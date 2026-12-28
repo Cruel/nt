@@ -16,6 +16,8 @@ import {
   type PreviewMode,
   type PreviewShortcutMode,
   type FocusedControllerAction,
+  type FocusedAudioAction,
+  type FocusedAudioCamera,
   type FocusedControllerInputs,
   type FocusedControllerState,
   type StageViewportEditConfig,
@@ -818,6 +820,19 @@ export function usePreviewTransport({
           },
         ),
       setPreviewMode: (mode: PreviewMode) => send({ type: 'set-preview-mode', mode }),
+      setFocusedAudioAudition: (
+        generation: number,
+        action: FocusedAudioAction,
+        camera: FocusedAudioCamera,
+        nodePath?: string[],
+      ) =>
+        send({
+          type: 'set-focused-audio-audition',
+          generation,
+          action,
+          camera,
+          ...(nodePath ? { nodePath } : {}),
+        }),
       setFocusedControllerMode: (
         generation: number,
         requestSeq: number,

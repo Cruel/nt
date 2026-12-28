@@ -433,6 +433,10 @@ public:
     [[nodiscard]] bool set_focused_preview_sample_time(
         std::optional<std::uint64_t> time_ms,
         const std::optional<std::vector<core::StageNodeId>>& video_target_node_path = std::nullopt);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] bool
+    resume_focused_video_samples(std::optional<core::StageOccurrenceId> play_video);
+#endif
     void set_focused_model_live(bool live);
     [[nodiscard]] bool sample_focused_text_playback(std::uint64_t time_ms, bool seek, bool click);
     [[nodiscard]] const core::RuntimeClockUpdate* fixed_clock() const noexcept

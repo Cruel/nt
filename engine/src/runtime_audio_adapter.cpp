@@ -106,12 +106,6 @@ core::StereoGains scaled(core::StereoGains gains, float weight) noexcept
     return {gains.left * weight, gains.right * weight};
 }
 
-assets::AudioAssetRequest soundtrack_request(std::string path)
-{
-    return {
-        .path = std::move(path), .mode = AudioLoadMode::Stream, .kind = AudioClipKind::Ambience};
-}
-
 // SplitMix64. Disposable playback must not draw from the saved gameplay random state.
 std::uint64_t next_random(std::uint64_t& state) noexcept
 {
@@ -122,6 +116,24 @@ std::uint64_t next_random(std::uint64_t& state) noexcept
 }
 
 } // namespace
+
+assets::AudioAssetRequest
+RuntimeAudioAdapter::audio_source_request(std::string path, core::compiled::AudioPurpose purpose)
+{
+    return {.path = std::move(path), .mode = AudioLoadMode::Auto, .kind = audio_kind(purpose)};
+}
+
+assets::AudioAssetRequest RuntimeAudioAdapter::video_soundtrack_request(std::string path)
+{
+    return {
+        .path = std::move(path), .mode = AudioLoadMode::Stream, .kind = AudioClipKind::Ambience};
+}
+
+const assets::AssetLease<assets::AudioAsset>*
+RuntimeAudioAdapter::attached_lease(const assets::AudioAssetRequest& request) const
+{
+    return m_local_leases ? m_local_leases(request) : m_typed_assets.leased_audio_on_owner(request);
+}
 
 RuntimeAudioAdapter::~RuntimeAudioAdapter()
 {
@@ -170,8 +182,9 @@ void RuntimeAudioAdapter::begin_replacement()
 {
     if (m_retained_predecessor)
         return;
-    auto predecessor = std::make_unique<RuntimeAudioAdapter>(
-        m_audio, m_assets, m_typed_assets, m_controller_track_prefix, m_controller_leases);
+    auto predecessor = std::make_unique<RuntimeAudioAdapter>(m_audio, m_assets, m_typed_assets,
+                                                             m_controller_track_prefix,
+                                                             m_local_leases, m_track_prefix);
     predecessor->m_detached = true;
     swap_session_state(*predecessor);
     m_mix_settings = predecessor->m_mix_settings;
@@ -444,8 +457,8 @@ RuntimeAudioAdapter::play_controller_sfx(core::StageOccurrenceId owner, const co
         return Result::failure(audio_error("stage.sfx_asset_unavailable", "Unknown SFX Asset"));
     const assets::AudioAssetRequest request{
         .path = *path, .mode = AudioLoadMode::Auto, .kind = AudioClipKind::Sfx};
-    const auto* lease = m_controller_leases ? m_controller_leases(request)
-                                            : m_typed_assets.leased_audio_on_owner(request);
+    const auto* lease =
+        m_local_leases ? m_local_leases(request) : m_typed_assets.leased_audio_on_owner(request);
     if (!lease)
         return Result::failure(
             audio_error("stage.sfx_asset_unavailable", "SFX Asset is not resident"));
@@ -752,11 +765,8 @@ RuntimeAudioAdapter::prepare_sources(const core::StageSnapshot* stages) const
             });
             if (current == m_sources.end()) {
                 const auto path = m_assets.resolve(source->asset, source->purpose);
-                const auto* lease = path ? m_typed_assets.leased_audio_on_owner(
-                                               {.path = *path,
-                                                .mode = AudioLoadMode::Auto,
-                                                .kind = audio_kind(source->purpose)})
-                                         : nullptr;
+                const auto* lease =
+                    path ? attached_lease(audio_source_request(*path, source->purpose)) : nullptr;
                 if (!lease)
                     return Result::failure({audio_error("runtime_audio.source_lease_missing",
                                                         "Audio Source clip is not resident")});
@@ -873,8 +883,7 @@ RuntimeAudioAdapter::prepare_videos(const core::StageSnapshot* stages) const
                     return slot.intent.source == next.source &&
                            slot.intent.soundtrack.path == next.soundtrack.path;
                 })) {
-                const auto* lease =
-                    m_typed_assets.leased_audio_on_owner(soundtrack_request(next.soundtrack.path));
+                const auto* lease = attached_lease(video_soundtrack_request(next.soundtrack.path));
                 // The next revision collects it.
                 if (!lease && next.soundtrack.installed_live)
                     continue;
@@ -1056,7 +1065,7 @@ void RuntimeAudioAdapter::present_videos()
 void RuntimeAudioAdapter::start_video_voice(VideoSlot& slot, const VideoPosition& position,
                                             const core::StageVideoCursor& cursor)
 {
-    VideoVoice voice{.track = "noveltea.runtime.video." + std::to_string(m_next_desired_track++),
+    VideoVoice voice{.track = m_track_prefix + "video." + std::to_string(m_next_desired_track++),
                      .bounds = position.bounds,
                      .loop = position.loop,
                      .folds = slot.folds,
@@ -1101,8 +1110,7 @@ void RuntimeAudioAdapter::refresh_video_locale(VideoSlot& slot)
         return;
     // The picture's language came first, and its admission leased this soundtrack.
     const auto* lease =
-        soundtrack ? m_typed_assets.leased_audio_on_owner(soundtrack_request(soundtrack->path))
-                   : nullptr;
+        soundtrack ? attached_lease(video_soundtrack_request(soundtrack->path)) : nullptr;
     if (!lease)
         return;
     retire_video_voice(slot);
@@ -1129,6 +1137,16 @@ void RuntimeAudioAdapter::trigger_audio_source(core::StageOccurrenceId source) n
             slot.requested = true;
 }
 
+void RuntimeAudioAdapter::restart_audio_interval(core::StageOccurrenceId source) noexcept
+{
+    for (auto& slot : m_sources)
+        if (slot.intent.attached == source &&
+            slot.source.playback == core::AudioSourcePlayback::Interval) {
+            retire_source_voice(slot);
+            schedule_source(slot);
+        }
+}
+
 void RuntimeAudioAdapter::advance_audio_sources(std::chrono::microseconds gameplay,
                                                 std::chrono::microseconds unscaled)
 {
@@ -1143,6 +1161,31 @@ void RuntimeAudioAdapter::advance_audio_sources(std::chrono::microseconds gamepl
         }
     service_sources();
 }
+
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+std::string_view RuntimeAudioAdapter::audition_playback_state(core::StageOccurrenceId node,
+                                                              bool video) const
+{
+    if (video) {
+        const auto slot = std::ranges::find_if(
+            m_videos, [&](const auto& value) { return value.intent.source == node; });
+        if (slot == m_videos.end())
+            return "Silent";
+        return slot->voice && m_audio.track_active(slot->voice->track) ? "Playing" : "Silent";
+    }
+    const auto loop =
+        std::ranges::find_if(m_desired, [&](const auto& value) { return value.attached == node; });
+    if (loop != m_desired.end() && m_audio.track_active(loop->track))
+        return "Playing";
+    const auto slot = std::ranges::find_if(
+        m_sources, [&](const auto& value) { return value.intent.attached == node; });
+    if (slot == m_sources.end())
+        return "Silent";
+    if (slot->voice && m_audio.track_active(slot->voice->track))
+        return "Playing";
+    return slot->delay ? "Waiting for interval" : "Ready to trigger";
+}
+#endif
 
 std::size_t RuntimeAudioAdapter::attached_voice_count() const noexcept
 {
@@ -1321,7 +1364,7 @@ bool RuntimeAudioAdapter::fire_source(SourceSlot& slot)
                         std::to_string(core::max_attached_audio_voices) +
                         " Audio Sources are already playing");
     SourceVoice voice{slot.intent,
-                      "noveltea.runtime.source." + std::to_string(m_next_desired_track++), 1.0,
+                      m_track_prefix + "source." + std::to_string(m_next_desired_track++), 1.0,
                       m_source_admission};
     if (slot.source.pitch_jitter > 0) {
         const double unit = static_cast<double>(next_random(slot.random) >> 11U) /
@@ -2501,11 +2544,12 @@ std::vector<RuntimeAudioPreparationFailure> RuntimeAudioAdapter::take_preparatio
     return failures;
 }
 
-core::Diagnostics RuntimeAudioAdapter::take_async_diagnostics()
+core::Diagnostics RuntimeAudioAdapter::take_async_diagnostics(bool include_backend)
 {
     auto diagnostics = std::move(m_async_diagnostics);
     m_async_diagnostics.clear();
-    core::append_diagnostics(diagnostics, m_audio.take_diagnostics());
+    if (include_backend)
+        core::append_diagnostics(diagnostics, m_audio.take_diagnostics());
     return diagnostics;
 }
 
@@ -2584,7 +2628,8 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
                              "Desired audio Asset cannot be resolved")});
         const assets::AudioAssetRequest request{
             .path = *path, .mode = AudioLoadMode::Auto, .kind = audio_kind(candidate.purpose)};
-        const auto* published = m_typed_assets.leased_audio_on_owner(request);
+        const auto* published = intent.attached ? attached_lease(request)
+                                                : m_typed_assets.leased_audio_on_owner(request);
         if (published == nullptr) {
             return core::Result<void, core::Diagnostics>::failure(
                 {audio_error("runtime_audio.desired_lease_missing",
@@ -2598,7 +2643,7 @@ core::Result<void, core::Diagnostics> RuntimeAudioAdapter::prepare_desired(
             });
         starts.push_back(PendingStart{
             intent, *published,
-            (intent.attached ? "noveltea.runtime.attached."
+            (intent.attached ? m_track_prefix + "attached."
                              : "noveltea.runtime.desired." + candidate.instance.text() + ".") +
                 std::to_string(m_next_desired_track++),
             range_for(candidate)});

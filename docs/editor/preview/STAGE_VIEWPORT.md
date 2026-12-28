@@ -100,6 +100,11 @@ A hidden preview must keep rendering at full speed, because loading spans many f
 preview with `opacity: 0`, `visibility: hidden` or an opaque cover. Chromium limits an iframe it does not draw
 to about one frame per second, which adds seconds to the load.
 
+The direct video Inspector stores **Enable Audio**, **Volume** and **Spatialize** on the placement.
+An enabled soundtrack starts in stereo at volume 1. Canvas spatialization uses projected pan. World
+offers pan or spatial mixing with distance and cone controls. Creating an Animation from an enabled
+video asks for confirmation, and Undo restores the original placement and its soundtrack settings.
+
 A Stage with videos waits up to half a second for already-converted videos to be confirmed, so it is built once
 instead of once with placeholders and again with the videos. The wait ends when a video starts converting, and
 each video is waited for only once.

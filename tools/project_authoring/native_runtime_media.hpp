@@ -35,6 +35,7 @@ struct MediaPreparationOptions {
     std::function<bool()> cancelled;
     std::function<void(const MediaPreparationProgress&)> on_progress;
     std::vector<std::string> focused_direct_videos;
+    std::vector<std::string> focused_audible_videos;
     unsigned ffmpeg_threads = 1;
     std::chrono::milliseconds ffmpeg_timeout = std::chrono::minutes(3);
     std::uint64_t max_diagnostic_bytes = 64ull * 1024 * 1024;

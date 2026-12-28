@@ -2703,6 +2703,7 @@ it('validates selection- and revision-scoped viewport inspection commands and sn
           },
         ],
         diagnostics: [],
+        audioReadouts: [],
         output: report,
       },
     });

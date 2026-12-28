@@ -1674,6 +1674,183 @@ private:
     RuntimeAudioAdapter m_voices;
 };
 
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+class FocusedPreviewPresenter::StageAudition final : public RuntimeAudioAssetResolver {
+public:
+    StageAudition(AudioSystem& audio, assets::AssetManager& assets, core::StageSnapshot snapshot,
+                  const FocusedState& state, bool workspace, core::StageViewOverrides views)
+        : m_assets(assets), m_source_generation(assets.source_generation_on_owner()),
+          m_stage(std::move(snapshot)), m_workspace(workspace), m_views(std::move(views)),
+          m_voices(
+              audio, *this, assets, "noveltea.focused.audition.sfx.",
+              [this](const assets::AudioAssetRequest& request) {
+                  return m_leases.find_audio(
+                      assets::make_audio_cache_key(request, m_source_generation));
+              },
+              "noveltea.focused.audition.")
+    {
+        std::set<assets::AssetCacheKey> keys;
+        std::vector<assets::StructuredAssetRequestDescriptor> requests;
+        const auto add = [&](assets::AudioAssetRequest request) {
+            auto key = assets::make_audio_cache_key(request, m_source_generation);
+            if (keys.insert(key).second)
+                requests.push_back({.request = std::move(request), .cache_key = std::move(key)});
+        };
+        for (const auto& mount : m_stage.stages) {
+            for (const auto& node : mount.nodes) {
+                if (const auto* source = core::stage_audio_source(node.attachments);
+                    source && source->playing) {
+                    const auto resource =
+                        std::ranges::find_if(state.manifest_resources, [&](const auto& entry) {
+                            return entry.source_kind == "authoring-asset" &&
+                                   entry.kind == "audio" && entry.asset_id == source->asset.text();
+                        });
+                    if (resource != state.manifest_resources.end()) {
+                        m_paths.emplace(source->asset, resource->logical_path);
+                        add(RuntimeAudioAdapter::audio_source_request(resource->logical_path,
+                                                                      source->purpose));
+                    }
+                }
+                if (const auto video = core::audible_stage_video(node.attachments)) {
+                    const auto& id = video->video->video;
+                    const auto prepared = std::ranges::find(state.world_catalog.prepared_videos, id,
+                                                            &core::PreparedVideo::asset);
+                    if (prepared != state.world_catalog.prepared_videos.end() &&
+                        prepared->cinematic_audio) {
+                        const auto& track = *prepared->cinematic_audio;
+                        const auto path = "project:/" + track.path;
+                        m_soundtracks.emplace(
+                            id, RuntimeVideoSoundtrack{
+                                    .path = path,
+                                    .duration_ms = track.duration_ms,
+                                    .picture_ms =
+                                        core::prepared_video_duration_ms(*prepared).value_or(0)});
+                        add(RuntimeAudioAdapter::video_soundtrack_request(path));
+                    }
+                }
+            }
+        }
+        m_pending =
+            std::make_unique<assets::MandatoryAssetRequestGroup>(m_assets, std::move(requests));
+    }
+
+    std::optional<std::string> resolve(const core::AssetId& asset,
+                                       core::compiled::AudioPurpose) const override
+    {
+        const auto found = m_paths.find(asset);
+        return found == m_paths.end() ? std::nullopt : std::optional{found->second};
+    }
+
+    std::optional<RuntimeVideoSoundtrack>
+    video_soundtrack(const core::AssetId& asset) const override
+    {
+        const auto found = m_soundtracks.find(asset);
+        return found == m_soundtracks.end() ? std::nullopt : std::optional{found->second};
+    }
+
+    bool request(core::editor::FocusedAudioAction action, core::StageOccurrenceId occurrence)
+    {
+        const bool enabled = std::ranges::any_of(m_stage.stages, [&](const auto& stage) {
+            return std::ranges::any_of(stage.nodes, [&](const auto& node) {
+                const auto* source = core::stage_audio_source(node.attachments);
+                return node.occurrence == occurrence && source && source->playing;
+            });
+        });
+        if (!enabled)
+            return false;
+        if (action == core::editor::FocusedAudioAction::Trigger)
+            m_triggers.insert(occurrence);
+        else
+            m_restarts.insert(occurrence);
+        return true;
+    }
+
+    bool present(core::StageAcousticFrame frame, const core::RuntimeClockUpdate& clock,
+                 core::Diagnostics& diagnostics)
+    {
+        if (m_assets.source_generation_on_owner() != m_source_generation)
+            return false;
+        if (!m_workspace) {
+            for (auto& mount : frame.mounts)
+                mount.view.reset();
+            frame = core::refresh_stage_acoustics(frame, frame.snapshot);
+        } else {
+            for (auto& mount : frame.mounts) {
+                if (!mount.view)
+                    continue;
+                const auto view = m_views.find(mount.view->camera);
+                if (view == m_views.end())
+                    continue;
+                mount.view->projection = view->second.projection;
+                mount.view->camera_world = view->second.world;
+                const auto stage =
+                    std::ranges::find(frame.snapshot->stages, mount.key, &core::MountedStage::key);
+                if (stage != frame.snapshot->stages.end())
+                    core::elect_stage_listener(*stage, frame.reference_size, mount);
+            }
+        }
+        if (m_pending) {
+            m_pending->poll_on_owner();
+            if (m_pending->state_on_owner() == assets::MandatoryAssetGroupState::Pending)
+                return true;
+            auto leases = m_pending->take_ready_leases_on_owner();
+            if (!leases) {
+                diagnostics = m_pending->progress_on_owner().diagnostics;
+                return false;
+            }
+            m_leases = std::move(*leases);
+            m_pending.reset();
+            m_voices.present_acoustics(frame, std::nullopt);
+            auto prepared = m_voices.prepare_desired({}, {}, false, {}, false, &m_stage);
+            if (!prepared) {
+                diagnostics = std::move(prepared).error();
+                return false;
+            }
+            auto committed = m_voices.commit_prepared_desired();
+            if (!committed) {
+                diagnostics = std::move(committed).error();
+                return false;
+            }
+        }
+        m_voices.set_gameplay_paused(clock.gameplay_paused);
+        m_voices.present_acoustics(std::move(frame), std::nullopt);
+        for (const auto& occurrence : m_triggers)
+            m_voices.trigger_audio_source(occurrence);
+        for (const auto& occurrence : m_restarts)
+            m_voices.restart_audio_interval(occurrence);
+        m_triggers.clear();
+        m_restarts.clear();
+        m_voices.advance_audio_sources(clock.gameplay_delta, clock.unscaled_presentation_delta);
+        diagnostics = m_voices.take_async_diagnostics(false);
+        return true;
+    }
+
+    const core::StageAcousticFrame* acoustics() const noexcept
+    {
+        return m_voices.audition_acoustics().snapshot ? &m_voices.audition_acoustics() : nullptr;
+    }
+
+    std::string_view playback_state(core::StageOccurrenceId node, bool video) const
+    {
+        return m_pending ? "Preparing audio" : m_voices.audition_playback_state(node, video);
+    }
+
+private:
+    assets::AssetManager& m_assets;
+    assets::AssetSourceGeneration m_source_generation;
+    core::StageSnapshot m_stage;
+    bool m_workspace;
+    core::StageViewOverrides m_views;
+    std::map<core::AssetId, std::string> m_paths;
+    std::map<core::AssetId, RuntimeVideoSoundtrack> m_soundtracks;
+    std::set<core::StageOccurrenceId> m_triggers;
+    std::set<core::StageOccurrenceId> m_restarts;
+    std::unique_ptr<assets::MandatoryAssetRequestGroup> m_pending;
+    assets::StructuredAssetLeaseSet m_leases;
+    RuntimeAudioAdapter m_voices;
+};
+#endif
+
 FocusedPreviewPresenter::FocusedPreviewPresenter(Dependencies dependencies) noexcept
     : m_dependencies(std::move(dependencies)),
       m_publication_scope(m_dependencies.assets, assets::AssetLeaseLookupScope::FocusedPreview),
@@ -1721,6 +1898,9 @@ void FocusedPreviewPresenter::route_captured_runtime_input(core::RuntimeInputMes
 
 void FocusedPreviewPresenter::clear() noexcept
 {
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    stop_audio_audition();
+#endif
     reset_controller_preview();
     supersede_candidate();
     m_dependencies.layouts.clear_focused_preview();
@@ -2175,13 +2355,29 @@ core::Result<void, core::Diagnostics> append_focused_prepared_videos(
                 entry.mask_alpha->content_hash, mask->logical_path.substr(9),
                 entry.mask_alpha->width, entry.mask_alpha->height};
         }
+        std::optional<core::PreparedVideoAudio> audio;
+        if (entry.audio) {
+            const auto resource = std::ranges::find_if(request.resources, [&](const auto& value) {
+                return value.source_kind == "prepared-media" && value.kind == "audio" &&
+                       value.asset_id == entry.audio->asset_id &&
+                       value.content_hash == "sha256:" + entry.audio->content_hash;
+            });
+            if (resource == request.resources.end())
+                return Result::failure(
+                    {error("editor_preview.prepared_video_audio_missing",
+                           "Focused video soundtrack is outside the focused manifest.")});
+            audio = {entry.audio->content_hash, resource->logical_path.substr(9),
+                     entry.audio->duration_ms};
+        }
         catalog.prepared_videos.push_back(core::PreparedVideo{
             .asset = entry.asset,
             .content_hash = entry.content_hash,
             .browser_video = {stream->logical_path.substr(9), entry.width, entry.height},
             .samples = entry.samples,
             .alpha_webp = std::move(alpha_webp),
-            .mask_alpha_webp = std::move(mask_alpha_webp)});
+            .mask_alpha_webp = std::move(mask_alpha_webp),
+            .cinematic_audio = std::move(audio),
+            .no_source_audio = entry.no_source_audio});
     }
     return Result::success();
 }
@@ -3442,6 +3638,9 @@ bool FocusedPreviewPresenter::apply_transform_delta(
     m_committed.snapshot->stages = std::move(snapshot);
     owner.revision = delta.next_revision;
     // The Lua environment and its capability generation were not replaced.
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    stop_audio_audition();
+#endif
     m_latest_apply_sequence = request.apply_sequence;
     m_committed.sample_generation = request.apply_sequence;
     m_committed.sample_request_seq = 0;
@@ -3610,6 +3809,10 @@ bool FocusedPreviewPresenter::set_sample_time(
         request.generation != m_latest_apply_sequence ||
         request.request_seq <= state.sample_request_seq)
         return false;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (request.sample_time_ms)
+        stop_audio_audition();
+#endif
     reset_controller_preview();
     using Action = core::editor::FocusedPreviewSampleTimeRequest::TextPlaybackAction;
     if (state.world_catalog.text_style_playback) {
@@ -3658,11 +3861,126 @@ void FocusedPreviewPresenter::notify_controller_state() const
                                                 m_controller_settlement);
 }
 
-void FocusedPreviewPresenter::present_controller_acoustics(core::StageAcousticFrame frame)
+void FocusedPreviewPresenter::present_preview_acoustics(core::StageAcousticFrame frame,
+                                                        const core::RuntimeClockUpdate& clock)
 {
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    if (m_stage_audition) {
+        core::Diagnostics diagnostics;
+        if (!m_stage_audition->present(frame, clock, diagnostics))
+            stop_audio_audition();
+        if (!diagnostics.empty())
+            m_dependencies.report(std::move(diagnostics));
+    }
+#else
+    (void)clock;
+#endif
     if (m_controller_audio)
         m_controller_audio->voices().present_acoustics(std::move(frame), std::nullopt);
 }
+
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+const core::StageAcousticFrame* FocusedPreviewPresenter::audition_acoustics() const noexcept
+{
+    return m_stage_audition ? m_stage_audition->acoustics() : nullptr;
+}
+
+std::string_view FocusedPreviewPresenter::audition_state(const core::MountedStageNode& node,
+                                                         bool video) const
+{
+    if (video) {
+        const auto audible = core::audible_stage_video(node.attachments);
+        if (audible) {
+            const auto prepared =
+                std::ranges::find(m_committed.world_catalog.prepared_videos, audible->video->video,
+                                  &core::PreparedVideo::asset);
+            if (prepared == m_committed.world_catalog.prepared_videos.end())
+                return "Soundtrack unavailable while the video is preparing";
+            if (prepared->no_source_audio)
+                return "This video has no audio track";
+            if (audible->video->speed != 1)
+                return "Muted outside 1×";
+        }
+    }
+    return m_stage_audition ? m_stage_audition->playback_state(node.occurrence, video)
+                            : "Audition off";
+}
+
+void FocusedPreviewPresenter::stop_audio_audition() noexcept { m_stage_audition.reset(); }
+
+bool FocusedPreviewPresenter::set_audio_audition(std::uint64_t generation,
+                                                 core::editor::FocusedAudioAction action,
+                                                 std::optional<core::StageOccurrenceId> occurrence,
+                                                 bool workspace, core::StageViewOverrides views)
+{
+    using Action = core::editor::FocusedAudioAction;
+    if (action == Action::Stop) {
+        stop_audio_audition();
+        return true;
+    }
+    const auto* frame = m_dependencies.stage.frame();
+    auto& state = m_committed;
+    if (!frame || !frame->snapshot || state.static_only || state.hotspot_focus || !generation ||
+        generation != state.sample_generation || generation != m_latest_apply_sequence ||
+        !m_dependencies.controller_audio || !m_dependencies.enable_controller_audio)
+        return false;
+    const core::MountedStageNode* selected = nullptr;
+    if (occurrence)
+        for (const auto& stage : frame->snapshot->stages) {
+            const auto node =
+                std::ranges::find(stage.nodes, *occurrence, &core::MountedStageNode::occurrence);
+            if (node != stage.nodes.end()) {
+                selected = &*node;
+                break;
+            }
+        }
+    const auto* source = selected ? core::stage_audio_source(selected->attachments) : nullptr;
+    if (action == Action::Trigger || action == Action::Restart) {
+        const auto mode = action == Action::Trigger ? core::AudioSourcePlayback::OneShot
+                                                    : core::AudioSourcePlayback::Interval;
+        if (!m_stage_audition || !source || source->playback != mode)
+            return false;
+        return m_stage_audition->request(action, *occurrence);
+    }
+    if ((action == Action::SoloSource && !source) ||
+        (action == Action::SoloVideo &&
+         (!selected || !core::audible_stage_video(selected->attachments))))
+        return false;
+    auto enabled = m_dependencies.enable_controller_audio();
+    if (!enabled) {
+        m_dependencies.report({std::move(enabled).error()});
+        return false;
+    }
+
+    if (!m_dependencies.stage.resume_focused_video_samples(
+            action == Action::SoloVideo ? occurrence : std::nullopt))
+        return false;
+    state.sample_time_ms.reset();
+
+    auto mix = *frame->snapshot;
+    if (action != Action::Play)
+        for (auto& stage : mix.stages)
+            for (auto& node : stage.nodes) {
+                const auto audible = core::audible_stage_video(node.attachments);
+                const bool video_only =
+                    action == Action::SoloVideo && node.occurrence == occurrence;
+                const bool source_only =
+                    action == Action::SoloSource && node.occurrence == occurrence;
+                if (audible && !video_only)
+                    std::erase_if(node.attachments, [](const auto& attachment) {
+                        return std::holds_alternative<core::Visual>(attachment);
+                    });
+                for (auto& attachment : node.attachments)
+                    if (auto* audio = std::get_if<core::AudioSource>(&attachment))
+                        audio->playing = source_only;
+            }
+    stop_audio_audition();
+    m_stage_audition =
+        std::make_unique<StageAudition>(*m_dependencies.controller_audio, m_dependencies.assets,
+                                        std::move(mix), state, workspace, std::move(views));
+    return true;
+}
+#endif
 
 void FocusedPreviewPresenter::reset_controller_preview()
 {

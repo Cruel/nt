@@ -154,6 +154,15 @@ export interface StageViewportInspectionSurfaceEntry {
   depth: boolean;
 }
 
+export type FocusedAudioAction =
+  | 'play'
+  | 'stop'
+  | 'solo-source'
+  | 'solo-video'
+  | 'trigger'
+  | 'restart';
+export type FocusedAudioCamera = 'authored' | 'workspace';
+
 export interface StageViewportInspectionSnapshot {
   projectInstanceId: string;
   recordId: string;
@@ -187,6 +196,7 @@ export interface StageViewportInspectionSnapshot {
   liveOutputSurfaces: number;
   surfaces: StageViewportInspectionSurfaceEntry[];
   diagnostics: string[];
+  audioReadouts: string[];
   output: StageOutputInspectionReport | null;
 }
 
@@ -381,6 +391,8 @@ export function isStageViewportInspectionSnapshot(
     value.surfaces.every((entry) => isStageViewportInspectionSurfaceEntry(entry)) &&
     Array.isArray(value.diagnostics) &&
     value.diagnostics.every((entry) => typeof entry === 'string') &&
+    Array.isArray(value.audioReadouts) &&
+    value.audioReadouts.every((entry) => typeof entry === 'string') &&
     (value.output === null || isStageOutputInspectionReport(value.output))
   );
 }
@@ -2038,6 +2050,15 @@ export type EditorToPreviewMessage =
       requestSeq: number;
       action: FocusedControllerAction;
       inputs?: FocusedControllerInputs;
+    }
+  | {
+      version: 1;
+      type: 'set-focused-audio-audition';
+      requestId: string;
+      generation: number;
+      action: FocusedAudioAction;
+      camera: FocusedAudioCamera;
+      nodePath?: string[];
     }
   | { version: 1; type: 'set-preview-mode'; requestId: string; mode: PreviewMode }
   | { version: 1; type: 'reset-stage-workspace-camera'; requestId: string }
@@ -3874,6 +3895,29 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
             Number.isSafeInteger(value.sampleTimeMs) &&
             value.sampleTimeMs >= 0 &&
             value.sampleTimeMs <= 86_400_000))
+      );
+    case 'set-focused-audio-audition':
+      return (
+        Object.keys(value).every((key) =>
+          ['version', 'type', 'requestId', 'generation', 'action', 'camera', 'nodePath'].includes(
+            key,
+          ),
+        ) &&
+        typeof value.generation === 'number' &&
+        Number.isSafeInteger(value.generation) &&
+        value.generation > 0 &&
+        (value.camera === 'authored' || value.camera === 'workspace') &&
+        (value.action === 'play' || value.action === 'stop'
+          ? value.nodePath === undefined
+          : ['solo-source', 'solo-video', 'trigger', 'restart'].some(
+              (action) => action === value.action,
+            ) &&
+            Array.isArray(value.nodePath) &&
+            value.nodePath.length > 0 &&
+            value.nodePath.length <= 128 &&
+            value.nodePath.every(
+              (part) => typeof part === 'string' && part.length > 0 && part.length <= 256,
+            ))
       );
     case 'set-focused-controller-mode':
       return (

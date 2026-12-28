@@ -65,15 +65,16 @@ public:
 
 class RuntimeAudioAdapter final {
 public:
-    using ControllerLeaseLookup = std::function<const assets::AssetLease<assets::AudioAsset>*(
+    using LocalLeaseLookup = std::function<const assets::AssetLease<assets::AudioAsset>*(
         const assets::AudioAssetRequest&)>;
     RuntimeAudioAdapter(AudioSystem& audio, const RuntimeAudioAssetResolver& assets,
                         assets::AssetManager& typed_assets,
                         std::string controller_track_prefix = "noveltea.controller.sfx.",
-                        ControllerLeaseLookup controller_leases = {}) noexcept
+                        LocalLeaseLookup local_leases = {},
+                        std::string track_prefix = "noveltea.runtime.") noexcept
         : m_audio(audio), m_assets(assets), m_typed_assets(typed_assets),
           m_controller_track_prefix(std::move(controller_track_prefix)),
-          m_controller_leases(std::move(controller_leases))
+          m_local_leases(std::move(local_leases)), m_track_prefix(std::move(track_prefix))
     {
     }
     ~RuntimeAudioAdapter();
@@ -94,7 +95,7 @@ public:
     [[nodiscard]] bool causal_preparation_pending() const noexcept;
     [[nodiscard]] bool voice_operation_pending(core::AudioOperationId operation) const noexcept;
     [[nodiscard]] std::vector<RuntimeAudioPreparationFailure> take_preparation_failures();
-    [[nodiscard]] core::Diagnostics take_async_diagnostics();
+    [[nodiscard]] core::Diagnostics take_async_diagnostics(bool include_backend = true);
     void set_mix_settings(core::compiled::AudioMixSettings settings) noexcept;
     void set_gameplay_paused(bool paused) noexcept;
     // Cinematic background audio mix holds compose across concurrent cinematics
@@ -129,9 +130,21 @@ public:
     // Fires a mounted one-shot Audio Source with the next frame. An occurrence without one is
     // ignored.
     void trigger_audio_source(core::StageOccurrenceId source) noexcept;
+    void restart_audio_interval(core::StageOccurrenceId source) noexcept;
+    [[nodiscard]] static assets::AudioAssetRequest
+    audio_source_request(std::string path, core::compiled::AudioPurpose purpose);
+    [[nodiscard]] static assets::AudioAssetRequest video_soundtrack_request(std::string path);
     // Runs interval delays and starts due one-shots and intervals.
     void advance_audio_sources(std::chrono::microseconds gameplay,
                                std::chrono::microseconds unscaled);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] const core::StageAcousticFrame& audition_acoustics() const noexcept
+    {
+        return m_acoustics;
+    }
+    [[nodiscard]] std::string_view audition_playback_state(core::StageOccurrenceId node,
+                                                           bool video) const;
+#endif
     // Playback positions of audible Stage video voices, on the source timeline.
     struct VideoVoiceSample {
         core::StageOccurrenceId source;
@@ -485,7 +498,7 @@ private:
     void swap_session_state(RuntimeAudioAdapter& other) noexcept;
     [[nodiscard]] bool owns_shared_bus_state() const noexcept
     {
-        return !m_retained_predecessor && !m_detached;
+        return !m_retained_predecessor && !m_detached && m_track_prefix == "noveltea.runtime.";
     }
     void reconstruct_bus_filters() noexcept;
 
@@ -493,7 +506,10 @@ private:
     const RuntimeAudioAssetResolver& m_assets;
     assets::AssetManager& m_typed_assets;
     std::string m_controller_track_prefix;
-    ControllerLeaseLookup m_controller_leases;
+    LocalLeaseLookup m_local_leases;
+    std::string m_track_prefix;
+    [[nodiscard]] const assets::AssetLease<assets::AudioAsset>*
+    attached_lease(const assets::AudioAssetRequest& request) const;
     bool m_controller_paused = false;
     std::vector<ActiveTrack> m_active;
     std::vector<RealizedDesiredTrack> m_desired;

@@ -13,6 +13,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <iomanip>
+#include <sstream>
 #include <map>
 #include <optional>
 #include <set>
@@ -548,10 +550,85 @@ void isolate_inspected_output(StageDrawPlan& plan, const RealizedStageFrame& fra
     plan.overlays.clear();
 }
 
+static void append_audio_readouts(
+    std::vector<std::string>& readouts, const RealizedStageFrame& frame,
+    const core::MountedStageNode& node, const core::StageAcousticFrame* audition,
+    const std::function<std::string_view(const core::MountedStageNode&, bool)>& audio_state)
+{
+    const auto* source = core::stage_audio_source(node.attachments);
+    const auto video = core::audible_stage_video(node.attachments);
+    if (!source && !video)
+        return;
+    std::optional<core::StageAcousticFrame> viewport;
+    if (!audition) {
+        viewport = stage_acoustic_frame(frame, frame.outputs, {});
+        audition = &*viewport;
+    }
+    const auto target = core::resolve_stage_acoustic_occurrence(*audition, node.occurrence);
+    const auto* mount = target ? core::find_acoustic_mount(*audition, *target) : nullptr;
+    if (!target || !mount)
+        return;
+    const auto append = [&](std::string_view name, std::optional<core::AcousticMode> mode,
+                            core::AcousticAttenuation attenuation, core::AcousticCone cone,
+                            float volume, bool soundtrack) {
+        auto result = core::evaluate_acoustics({.pose = target->pose,
+                                                .mode = mode.value_or(core::AcousticMode::Pan),
+                                                .attenuation = attenuation,
+                                                .cone = cone,
+                                                .canvas = target->canvas},
+                                               mount->listener);
+        if (!result)
+            return;
+        if (!mode) {
+            result->gains = mount->listener ? core::StereoGains{1, 1} : core::StereoGains{0, 0};
+            result->pan = 0;
+        }
+        std::ostringstream text;
+        text << std::fixed << std::setprecision(3) << name << " · "
+             << (!mode                                                   ? "Stereo"
+                 : result->effective_mode == core::AcousticMode::Spatial ? "Spatial"
+                                                                         : "Pan");
+        if (audio_state)
+            text << " · " << audio_state(node, soundtrack);
+        if (result->distance)
+            text << " · Distance " << *result->distance << " m";
+        if (mode)
+            text << " · Pan " << result->pan;
+        if (mode && result->effective_mode == core::AcousticMode::Spatial)
+            text << " · Cone gain " << result->cone_gain;
+        text << " · Pre-ramp, pre-filter targets L " << result->gains.left * volume << " / R "
+             << result->gains.right * volume;
+        readouts.push_back(text.str());
+    };
+    if (source) {
+        const auto level = mount->levels.find(node.occurrence);
+        append("Audio Source", source->mode,
+               source->attenuation.value_or(core::AcousticAttenuation{}),
+               source->cone.value_or(core::AcousticCone{}),
+               level == mount->levels.end() ? source->gain : level->second.final.gain, false);
+    }
+    if (video)
+        append("Soundtrack", video->audio->mode,
+               video->audio->attenuation.value_or(core::AcousticAttenuation{}),
+               video->audio->cone.value_or(core::AcousticCone{}), video->audio->volume, true);
+    if (!mount->listener)
+        readouts.push_back(
+            mount->listener_unavailable
+                ? "The selected Audio Listener has no usable pose. This mount is silent."
+                : "This mount is silent without a listening viewport Camera or an explicit Audio "
+                  "Listener.");
+    if (target->canvas && ((source && source->mode == core::AcousticMode::Spatial) ||
+                           (video && video->audio->mode == core::AcousticMode::Spatial)))
+        readouts.push_back(
+            "Canvas uses projected pan. World distance and cone settings are inactive.");
+}
+
 [[nodiscard]] core::editor::StageViewportInspectionSnapshot
 build_stage_viewport_inspection_snapshot(
     const RealizedStageFrame& frame, const core::editor::StageViewportInspectionRequest& request,
-    bool standalone_composition, const HdrCapabilityDiagnostics& capability)
+    bool standalone_composition, const HdrCapabilityDiagnostics& capability,
+    const core::StageAcousticFrame* audition,
+    const std::function<std::string_view(const core::MountedStageNode&, bool)>& audio_state)
 {
     core::editor::StageViewportInspectionSnapshot snap;
     snap.project_instance_id = request.project_instance_id;
@@ -637,6 +714,7 @@ build_stage_viewport_inspection_snapshot(
     const core::MountedStageNode* node =
         (address && frame.snapshot) ? find_mounted_node(*frame.snapshot, *address) : nullptr;
     if (node) {
+        append_audio_readouts(snap.audio_readouts, frame, *node, audition, audio_state);
         snap.selection_resolved = true;
         const auto target = node->occurrence;
         for (const auto& attachment : node->attachments) {

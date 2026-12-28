@@ -1254,8 +1254,8 @@ public:
 
     explicit StageVideoMixer(std::vector<Video> placements,
                              core::StageSpace space = core::StageSpace::Canvas2D,
-                             bool listener = true)
-        : videos(std::move(placements))
+                             bool listener = true, bool detached_preview = false)
+        : videos(std::move(placements)), detached(detached_preview)
     {
         auto source = std::make_shared<assets::MemoryAssetSource>();
         source->add("project:/movie.wav", position_wav(3000));
@@ -1285,9 +1285,13 @@ public:
         group.poll_on_owner();
         auto ready = group.take_ready_leases_on_owner();
         REQUIRE(ready);
-        auto transaction = leases->begin_transaction_on_owner(std::move(*ready),
-                                                              assets.source_generation_on_owner());
-        REQUIRE(transaction.commit_on_owner(false));
+        if (detached) {
+            local_leases = std::move(*ready);
+        } else {
+            auto transaction = leases->begin_transaction_on_owner(
+                std::move(*ready), assets.source_generation_on_owner());
+            REQUIRE(transaction.commit_on_owner(false));
+        }
 
         const bool world = space == core::StageSpace::World3D;
         core::Stage stage{id<core::StageId>("room"), space, {}, {}};
@@ -1335,7 +1339,16 @@ public:
     void start()
     {
         adapter.reset();
-        adapter = std::make_unique<RuntimeAudioAdapter>(*audio, *this, assets);
+        if (detached)
+            adapter = std::make_unique<RuntimeAudioAdapter>(
+                *audio, *this, assets, "preview.sfx.",
+                [this](const assets::AudioAssetRequest& request) {
+                    return local_leases.find_audio(
+                        assets::make_audio_cache_key(request, assets.source_generation_on_owner()));
+                },
+                "preview.");
+        else
+            adapter = std::make_unique<RuntimeAudioAdapter>(*audio, *this, assets);
         publish();
     }
     void publish()
@@ -1482,6 +1495,8 @@ public:
     std::vector<float> pcm;
     bool missing_is_live = false;
     bool translated = false;
+    bool detached = false;
+    assets::StructuredAssetLeaseSet local_leases;
 };
 
 } // namespace
@@ -1491,10 +1506,11 @@ TEST_CASE("Stage video soundtracks stay with the picture in rendered PCM",
 {
     // A starting voice reads whole milliseconds, and a mixer block lasts one drawn frame.
     constexpr double tolerance_ms = 3;
-    const auto report = [](const char* what, double error, double limit = tolerance_ms) {
+    const auto report = [tolerance_ms](const char* what, double error,
+                                       std::optional<double> limit = std::nullopt) {
         INFO(what << ": worst sync error " << error << " ms");
         std::printf("stage-video-audio %s: worst sync error %.3f ms\n", what, error);
-        CHECK(error < limit);
+        CHECK(error < limit.value_or(tolerance_ms));
     };
 
     SECTION("trims, wraps and seeks")
@@ -1523,7 +1539,7 @@ TEST_CASE("Stage video soundtracks stay with the picture in rendered PCM",
     }
     SECTION("speed, pause and restoration")
     {
-        StageVideoMixer sim({{}});
+        StageVideoMixer sim({StageVideoMixer::Video{}});
         report("start", sim.sync_error(30));
         sim.control(0).speed = 2;
         sim.frame();
@@ -1579,7 +1595,7 @@ TEST_CASE("Stage video soundtracks stay with the picture in rendered PCM",
     }
     SECTION("output that the platform withholds")
     {
-        StageVideoMixer sim({{}});
+        StageVideoMixer sim({StageVideoMixer::Video{}});
         sim.frame();
         sim.audio->pause();
         for (int i = 0; i < 30; ++i)
@@ -1592,7 +1608,7 @@ TEST_CASE("Stage video soundtracks stay with the picture in rendered PCM",
     }
     SECTION("a language change")
     {
-        StageVideoMixer sim({{}});
+        StageVideoMixer sim({StageVideoMixer::Video{}});
         report("first language", sim.sync_error(20));
         const auto started = sim.mixer->stats().voices_started;
         sim.translated = true;
@@ -1602,7 +1618,7 @@ TEST_CASE("Stage video soundtracks stay with the picture in rendered PCM",
     }
     SECTION("a device clock that is one percent off")
     {
-        StageVideoMixer sim({{}});
+        StageVideoMixer sim({StageVideoMixer::Video{}});
         const double error = std::max(sim.sync_error(1200, 1, 808), sim.sync_error(1200, 1, 792));
         std::printf("stage-video-audio device drift: worst sync error %.3f ms\n", error);
         // The 40 ms limit, and up to 8 ms that the mixer reads ahead of what it reports.
@@ -1629,6 +1645,25 @@ TEST_CASE("Stage video soundtracks mix each placement once", "[audio][engine][st
         sim.frame();
         CHECK(sim.peak() > 0);
         CHECK(sim.voices() == 1);
+    }
+    SECTION("focused audition uses private leases and releases its synchronized voice on close")
+    {
+        StageVideoMixer sim({{}}, core::StageSpace::Canvas2D, true, true);
+        sim.control(0, 650);
+        CHECK(sim.sync_error(10) < 3);
+        sim.audio->set_bus_volume(AudioBus::Ambience, 0);
+        for (int i = 0; i < 5; ++i)
+            sim.frame();
+        CHECK(sim.peak() == 0);
+        sim.audio->set_bus_volume(AudioBus::Ambience, 1);
+        sim.frame();
+        CHECK(sim.peak() > 0);
+        sim.adapter.reset();
+        sim.local_leases = {};
+        CHECK(sim.mixer->read_headless_pcm(sim.pcm));
+        CHECK(sim.peak() == 0);
+        sim.audio->update(0);
+        CHECK(sim.voices() == 0);
     }
     SECTION("no listener")
     {
@@ -1744,7 +1779,7 @@ TEST_CASE("Stage video soundtracks mix each placement once", "[audio][engine][st
     }
     SECTION("teardown")
     {
-        StageVideoMixer sim({{}});
+        StageVideoMixer sim({StageVideoMixer::Video{}});
         sim.frame();
         CHECK(sim.voices() == 1);
         sim.stages = {};

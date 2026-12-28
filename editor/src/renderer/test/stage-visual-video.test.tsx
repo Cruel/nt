@@ -102,6 +102,75 @@ it('chooses a Video Asset without an Animation and commits direct playback setti
   expect(screen.getByText(/stageInspector\.visual\.videoTrimSummary/)).toBeTruthy();
 });
 
+it.each([
+  ['canvas-2d', 'pan'],
+  ['world-3d', 'spatial'],
+] as const)('authors soundtrack settings for one %s placement', (space, mode) => {
+  const project = makeVideoProject();
+  const initial = {
+    kind: 'video' as const,
+    video: { $ref: { collection: 'assets' as const, id: 'clip' } },
+    startMs: 0,
+    endMs: null,
+    autoplay: true,
+    speed: 1,
+    loop: true,
+  };
+  const commit = vi.fn().mockResolvedValue(true);
+  const props = { space, project, surfaces: [], disabled: false, canFocusRegions: false };
+  const view = render(
+    <StageVisualInspector
+      {...props}
+      node={{ id: 'first', visual: initial }}
+      onCommitPatch={commit}
+    />,
+  );
+  const display = (audio: typeof initial) => {
+    view.rerender(
+      <StageVisualInspector
+        {...props}
+        node={{ id: 'first', visual: audio }}
+        onCommitPatch={commit}
+      />,
+    );
+  };
+  expect(screen.getByRole('switch', { name: 'stageInspector.visual.enableAudio' })).toHaveAttribute(
+    'aria-checked',
+    'false',
+  );
+  expect(
+    screen.getByRole('switch', { name: 'stageInspector.visual.spatializeAudio' }),
+  ).toHaveAttribute('aria-checked', 'false');
+  expect(screen.getByLabelText('stageInspector.visual.audioVolume')).toBeDisabled();
+  fireEvent.click(screen.getByRole('switch', { name: 'stageInspector.visual.enableAudio' }));
+  expect(commit).toHaveBeenLastCalledWith({ visual: { ...initial, audio: {} } });
+  const enabled = commit.mock.lastCall![0].visual;
+  display(enabled);
+  const spatialize = screen.getByRole('switch', { name: 'stageInspector.visual.spatializeAudio' });
+  expect(spatialize).toHaveAttribute('aria-checked', 'false');
+  fireEvent.click(spatialize);
+  expect(commit).toHaveBeenLastCalledWith({ visual: { ...initial, audio: { mode } } });
+  display(commit.mock.lastCall![0].visual);
+  const volume = screen.getByLabelText('stageInspector.visual.audioVolume');
+  fireEvent.focus(volume);
+  fireEvent.change(volume, { target: { value: '0.35' } });
+  fireEvent.blur(volume);
+  expect(commit).toHaveBeenLastCalledWith({
+    visual: { ...initial, audio: { mode, volume: 0.35 } },
+  });
+  view.rerender(
+    <StageVisualInspector
+      {...props}
+      node={{ id: 'second', visual: initial }}
+      onCommitPatch={commit}
+    />,
+  );
+  expect(screen.getByRole('switch', { name: 'stageInspector.visual.enableAudio' })).toHaveAttribute(
+    'aria-checked',
+    'false',
+  );
+});
+
 it('previews selected video transport around trim boundaries and Play All without mutating authored settings', async () => {
   const project = makeVideoProject();
   const authoredVisual = {
@@ -473,6 +542,7 @@ it('creates Animation from Video Asset and promotes a Stage Node in one undoable
             loop: false,
             transparency: { mode: 'auto' },
             filtering: 'linear',
+            audio: { volume: 0.4, mode: 'pan' },
           },
         },
         {
@@ -525,8 +595,13 @@ it('creates Animation from Video Asset and promotes a Stage Node in one undoable
   });
 
   // 2. Stage Node promotion: creates a distinct Animation and swaps ONLY clip-a's visual in one undoable edit.
-  const promoted = await act(async () =>
+  const rejected = await act(async () =>
     promoteStageVideoNodeToAnimation('stages', 'hall', ['clip-a']),
+  );
+  expect(rejected.result.ok).toBe(false);
+  expect(rejected.result.diagnostics[0]?.message).toContain('Confirm discarding');
+  const promoted = await act(async () =>
+    promoteStageVideoNodeToAnimation('stages', 'hall', ['clip-a'], true),
   );
   expect(promoted.result.ok).toBe(true);
   expect(promoted.animationId).toBe('clip-2');
@@ -607,6 +682,7 @@ it('creates Animation from Video Asset and promotes a Stage Node in one undoable
     loop: false,
     transparency: { mode: 'auto' },
     filtering: 'linear',
+    audio: { volume: 0.4, mode: 'pan' },
   });
   expect(afterUndo.stages.hall.data.nodes[1]?.visual).toEqual(siblingNode.visual);
 

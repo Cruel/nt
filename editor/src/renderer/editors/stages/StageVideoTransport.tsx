@@ -141,6 +141,7 @@ export function StageVideoTransport({
   onPositionChange,
   onScrubStart,
   playAllStartedAtMs = null,
+  playAllOffsetMs = 0,
   onError,
 }: {
   project: AuthoringProject | null | undefined;
@@ -153,6 +154,7 @@ export function StageVideoTransport({
   onPositionChange?: (positionMs: number) => void;
   onScrubStart?: () => void;
   playAllStartedAtMs?: number | null;
+  playAllOffsetMs?: number;
   onError: (message: string) => void;
 }) {
   const { t } = useTranslation('workspace');
@@ -271,7 +273,7 @@ export function StageVideoTransport({
       Number.isFinite(selectedVideo.speed) && selectedVideo.speed > 0 ? selectedVideo.speed : 1;
     const looping = selectedVideo.loop;
     const update = (now: number) => {
-      const elapsed = Math.max(0, (now - playAllStartedAtMs) * rate);
+      const elapsed = playAllOffsetMs + Math.max(0, (now - playAllStartedAtMs) * rate);
       const next = looping
         ? Math.floor(elapsed) % clipDurationMs
         : Math.min(clipDurationMs, Math.round(elapsed));
@@ -282,7 +284,7 @@ export function StageVideoTransport({
     };
     update(performance.now());
     return () => cancelAnimationFrame(frame);
-  }, [playAllActive, playAllStartedAtMs, selectedVideo, clipDurationMs]);
+  }, [playAllActive, playAllStartedAtMs, playAllOffsetMs, selectedVideo, clipDurationMs]);
 
   useEffect(() => {
     if (playAllActive || !playing || !selectedKey || !lease || !generation || clipDurationMs <= 0) {

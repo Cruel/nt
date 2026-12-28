@@ -241,3 +241,56 @@ describe('preview widget focused command ingress', () => {
     ]);
   });
 });
+
+it('routes focused audition only for the active visible document', () => {
+  const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
+  const start = widget.indexOf('function stopFocusedAudioAudition(');
+  const end = widget.indexOf('function setFocusedPreviewSampleTime(', start);
+  const ccall = vi.fn().mockReturnValue(1);
+  const send = vi.fn();
+  const context = {
+    Module: { ccall },
+    document: { hidden: false },
+    nativeExportAvailable: () => true,
+    previewActivityActive: true,
+    previewActivityVisible: true,
+    focusedApplySequence: 4,
+    protocolVersion: 1,
+    runtimeReady: true,
+    send,
+  };
+  vm.runInNewContext(widget.slice(start, end), context);
+  const { setFocusedAudioAudition, stopFocusedAudioAudition } = context as typeof context & {
+    setFocusedAudioAudition(message: Record<string, unknown>): void;
+    stopFocusedAudioAudition(): void;
+  };
+  const solo = {
+    requestId: 'audition',
+    action: 'solo-video',
+    camera: 'workspace',
+    generation: 4,
+    nodePath: ['mounted', 'composition:', 'video'],
+  };
+  expect(() => setFocusedAudioAudition({ ...solo, generation: 3 })).toThrow('stale');
+  expect(() => setFocusedAudioAudition({ ...solo, nodePath: [] })).toThrow('invalid');
+  context.previewActivityActive = false;
+  expect(() => setFocusedAudioAudition(solo)).toThrow('stale');
+  expect(ccall).not.toHaveBeenCalled();
+  context.previewActivityActive = true;
+  setFocusedAudioAudition(solo);
+  expect(JSON.parse(ccall.mock.lastCall![3][0])).toEqual({
+    action: 'solo-video',
+    camera: 'workspace',
+    generation: 4,
+    nodePath: solo.nodePath,
+  });
+  expect(send).toHaveBeenLastCalledWith({
+    version: 1,
+    type: 'command-result',
+    requestId: 'audition',
+    ok: true,
+  });
+  context.previewActivityVisible = false;
+  stopFocusedAudioAudition();
+  expect(JSON.parse(ccall.mock.lastCall![3][0])).toEqual({ action: 'stop' });
+});

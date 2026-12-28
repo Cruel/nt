@@ -80,6 +80,8 @@ void set_host_active(bool active)
         if (g_engine)
             EngineTooling::reset_focused_controller_preview(*g_engine);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+        if (g_engine)
+            EngineTooling::stop_focused_audio_audition(*g_engine);
         stop_workspace_zoom();
 #endif
         emscripten_pause_main_loop();

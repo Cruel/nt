@@ -1557,17 +1557,149 @@ QuadBatch selection_overlay_for_output(const RealizedStageFrame& frame, std::siz
     return batch;
 }
 
+void append_audio_guides(QuadBatch& batch, const RealizedStageOutput& output,
+                         const core::StageAcousticFrame& acoustics)
+{
+    const auto stage = std::ranges::find(acoustics.snapshot->stages, output.geometry.stage,
+                                         &core::MountedStage::key);
+    const auto mount =
+        std::ranges::find(acoustics.mounts, output.geometry.stage, &core::StageAcousticMount::key);
+    if (stage == acoustics.snapshot->stages.end() || mount == acoustics.mounts.end())
+        return;
+    constexpr Color source_color{.38f, .82f, 1, .85f};
+    constexpr Color listener_color{.83f, .95f, .50f, .85f};
+    const Rect clip = output.geometry.viewport;
+    const auto marker = [&](Vec2 center, Color color) {
+        constexpr float radius = 6.f;
+        const std::array<Vec2, 4> points{{{center.x, center.y - radius},
+                                          {center.x + radius, center.y},
+                                          {center.x, center.y + radius},
+                                          {center.x - radius, center.y}}};
+        for (std::size_t side = 0; side < points.size(); ++side)
+            line(batch, points[side], points[(side + 1) % points.size()], color, clip);
+    };
+    bool has_source = false;
+    for (const auto& node : stage->nodes) {
+        const auto* source = core::stage_audio_source(node.attachments);
+        const auto video = core::audible_stage_video(node.attachments);
+        if (!source && !video)
+            continue;
+        has_source = true;
+        const auto target = core::resolve_stage_acoustic_occurrence(acoustics, node.occurrence);
+        if (!target)
+            continue;
+        const auto mode = source ? std::optional{source->mode} : video->audio->mode;
+        const auto attenuation = (source ? source->attenuation : video->audio->attenuation)
+                                     .value_or(core::AcousticAttenuation{});
+        const auto cone =
+            (source ? source->cone : video->audio->cone).value_or(core::AcousticCone{});
+        if (output.world) {
+            const auto& geometry = output.world->geometry;
+            if (const auto point = project_world_point(geometry, target->pose.position))
+                marker(*point, source_color);
+            if (!selected(node) || mode != core::AcousticMode::Spatial)
+                continue;
+            constexpr int sides = 48;
+            constexpr float turn = 2 * std::numbers::pi_v<float>;
+            const auto ring = [&](float radius, const auto& point, bool dashed) {
+                if (radius <= 0)
+                    return;
+                for (int side = 0; side < sides; ++side) {
+                    const float a = turn * static_cast<float>(side) / sides;
+                    const float b = turn * static_cast<float>(side + 1) / sides;
+                    if (!dashed || side % 2 == 0)
+                        world_helper_segment(batch, geometry, point(radius, a), point(radius, b),
+                                             source_color);
+                }
+            };
+            const auto range_point = [&](float radius, float angle) {
+                const auto p = target->pose.position;
+                return Vec3{p.x + radius * std::cos(angle), p.y, p.z + radius * std::sin(angle)};
+            };
+            ring(attenuation.min_distance, range_point, false);
+            ring(attenuation.max_distance, range_point, true);
+            if (attenuation.silence_distance)
+                ring(*attenuation.silence_distance, range_point, true);
+            const auto world = core::local_matrix(
+                {.position = target->pose.position, .rotation = target->pose.rotation});
+            if (!world)
+                continue;
+            for (const float opening : {cone.inner_degrees, cone.outer_degrees}) {
+                if (opening >= 360)
+                    continue;
+                // Audio stores the full opening, while Spot Lights store the half-angle.
+                const float half_angle = opening * std::numbers::pi_v<float> / 360.f;
+                const float length = attenuation.min_distance;
+                const auto cone_point = [&](float radius, float angle) {
+                    return core::transform_point(*world, {radius * std::cos(angle),
+                                                          radius * std::sin(angle),
+                                                          -length * std::cos(half_angle)});
+                };
+                const float radius = length * std::sin(half_angle);
+                ring(radius, cone_point, false);
+                for (int side = 0; side < 4; ++side)
+                    world_helper_segment(batch, geometry, target->pose.position,
+                                         cone_point(radius, turn * static_cast<float>(side) / 4),
+                                         source_color);
+                if (cone.inner_degrees == cone.outer_degrees)
+                    break;
+            }
+        } else {
+            const auto& canvas = output.geometry;
+            const auto view = core::canvas_view_matrix(canvas.projection, canvas.camera_world, clip,
+                                                       node.canvas.zpos, node.canvas.zzoom);
+            if (view) {
+                const auto point = core::transform_point(*view, target->pose.position);
+                marker({point.x, point.y}, source_color);
+            }
+            if (!selected(node) || !mount->listener || !mode)
+                continue;
+            const auto mix = core::evaluate_acoustics(
+                {.pose = target->pose, .mode = *mode, .canvas = target->canvas}, mount->listener);
+            if (mix) {
+                const Rect lens = mount->listener->viewport;
+                const float y = lens.y + lens.height - 14;
+                const float x = lens.x + lens.width * (mix->pan + 1) * .5f;
+                line(batch, {lens.x, y}, {lens.x + lens.width, y}, listener_color, clip);
+                marker({x, y}, source_color);
+            }
+        }
+    }
+    if (!has_source || !mount->listener)
+        return;
+    const auto& listener = *mount->listener;
+    if (output.world) {
+        const auto& geometry = output.world->geometry;
+        if (const auto point = project_world_point(geometry, listener.pose.position))
+            marker(*point, listener_color);
+        if (const auto world = core::local_matrix(
+                {.position = listener.pose.position, .rotation = listener.pose.rotation}))
+            world_helper_segment(batch, geometry, listener.pose.position,
+                                 core::transform_point(*world, {0, 0, -1}), listener_color);
+    } else {
+        const Rect lens = listener.viewport;
+        const std::array<Vec2, 4> corners{{{lens.x + 2, lens.y + 2},
+                                           {lens.x + lens.width - 2, lens.y + 2},
+                                           {lens.x + lens.width - 2, lens.y + lens.height - 2},
+                                           {lens.x + 2, lens.y + lens.height - 2}}};
+        for (std::size_t side = 0; side < corners.size(); ++side)
+            line(batch, corners[side], corners[(side + 1) % corners.size()], listener_color, clip);
+    }
+}
+
 QuadBatch selection_overlay(const RealizedStageFrame& frame)
 {
     QuadBatch batch;
     if (!frame.snapshot)
         return batch;
+    const auto acoustics = stage_acoustic_frame(frame, frame.outputs, {});
     for (std::size_t i = 0; i < frame.outputs.size(); ++i) {
         const auto& output = frame.outputs[i];
         if (output.surface)
             continue;
         if (!output_overlapped_by_later(frame, i)) {
             auto part = selection_overlay_for_output(frame, i);
+            append_audio_guides(part, output, acoustics);
             for (auto& command : part.commands())
                 batch.draw(command);
         }
@@ -3095,6 +3227,66 @@ EMSCRIPTEN_KEEPALIVE int noveltea_preview_set_focused_controller_mode(const char
                                                                                              : 0;
 }
 
+EMSCRIPTEN_KEEPALIVE int noveltea_preview_set_focused_audio_audition(const char* encoded)
+{
+    using Action = core::editor::FocusedAudioAction;
+    if (!g_engine || !encoded)
+        return 0;
+    auto message = core::json_access::parse(encoded);
+    if (!message || !message->is_object() || message->size() > 4)
+        return 0;
+    const auto action_text = core::json_access::member_as<std::string>(*message, "action");
+    if (action_text == "stop") {
+        EngineTooling::stop_focused_audio_audition(*g_engine);
+        return 1;
+    }
+    const auto actions =
+        std::array{std::pair{"play", Action::Play}, std::pair{"solo-source", Action::SoloSource},
+                   std::pair{"solo-video", Action::SoloVideo},
+                   std::pair{"trigger", Action::Trigger}, std::pair{"restart", Action::Restart}};
+    const auto action = std::ranges::find_if(
+        actions, [&](const auto& choice) { return action_text == choice.first; });
+    const auto generation = core::json_access::member_as<std::uint64_t>(*message, "generation");
+    const auto camera = core::json_access::member_as<std::string>(*message, "camera");
+    if (action == actions.end() || !generation || !camera ||
+        (*camera != "authored" && *camera != "workspace"))
+        return 0;
+    const auto view = EngineTooling::focused_stage_view(*g_engine);
+    if (!view || !view->frame->snapshot)
+        return 0;
+    std::optional<core::StageOccurrenceId> occurrence;
+    if (action->second != Action::Play) {
+        const auto* path = core::json_access::member(*message, "nodePath");
+        if (!path)
+            return 0;
+        const auto address = parse_address(core::json_access::dump(*path).c_str(),
+                                           view->composition_owner.has_value());
+        if (!address)
+            return 0;
+        for (const auto& stage : view->frame->snapshot->stages) {
+            const auto node = std::ranges::find_if(
+                stage.nodes, [&](const auto& node) { return node.key.address == *address; });
+            if (node != stage.nodes.end()) {
+                occurrence = node->occurrence;
+                break;
+            }
+        }
+        if (!occurrence)
+            return 0;
+    }
+    core::StageViewOverrides views;
+    if (*camera == "workspace" && !view->frame->workspace_viewport && retained_workspace &&
+        retained_workspace->project == view->project_instance_id &&
+        retained_workspace->record == view->record_id &&
+        retained_workspace->generation == view->generation)
+        views = retained_workspace->views;
+    return EngineTooling::set_focused_audio_audition(*g_engine, *generation, action->second,
+                                                     occurrence, *camera == "workspace",
+                                                     std::move(views))
+               ? 1
+               : 0;
+}
+
 EMSCRIPTEN_KEEPALIVE int noveltea_preview_set_focused_sample_time(const char* encoded)
 {
     if (!g_engine || !encoded)
@@ -3194,7 +3386,11 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_inspection_set(const char* en
     last_inspection_seq = req.request_seq;
     auto snapshot = editor_inspection::build_stage_viewport_inspection_snapshot(
         *view->frame, *inspection_request, view->composition_owner.has_value(),
-        EngineTooling::renderer(*g_engine).hdr_capability());
+        EngineTooling::renderer(*g_engine).hdr_capability(),
+        EngineTooling::focused_audio_acoustics(*g_engine),
+        [](const core::MountedStageNode& node, bool video) {
+            return EngineTooling::focused_audio_state(*g_engine, node, video);
+        });
     snapshot.output = EngineTooling::focused_stage_output_report(*g_engine, *inspection_request);
     result_json = core::editor::encode_stage_viewport_inspection_snapshot_text(snapshot);
     return result_json.c_str();
@@ -3228,7 +3424,11 @@ EMSCRIPTEN_KEEPALIVE const char* noveltea_viewport_inspection_snapshot()
     }
     auto snapshot = editor_inspection::build_stage_viewport_inspection_snapshot(
         *view->frame, effective, view->composition_owner.has_value(),
-        EngineTooling::renderer(*g_engine).hdr_capability());
+        EngineTooling::renderer(*g_engine).hdr_capability(),
+        EngineTooling::focused_audio_acoustics(*g_engine),
+        [](const core::MountedStageNode& node, bool video) {
+            return EngineTooling::focused_audio_state(*g_engine, node, video);
+        });
     snapshot.output = EngineTooling::focused_stage_output_report(*g_engine, effective);
     result_json = core::editor::encode_stage_viewport_inspection_snapshot_text(snapshot);
     return result_json.c_str();

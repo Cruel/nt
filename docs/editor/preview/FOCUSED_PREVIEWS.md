@@ -148,6 +148,21 @@ Stage, Composition and Room Preview can run Stage Controllers with `set-focused-
 Derived previews start without audio (`audio=0`), because many open audio devices in one process can fail
 together. Play opts in. Controllers that use sounds open the device when played.
 
+**Audition Audio** starts a mix of effective Audio Sources and enabled direct video soundtracks. The
+Camera selector uses the authored lens or the workspace lens for the Stage's listener. An explicit
+Audio Listener supplies its pose with the selected Camera's lens. A mount with no available listener
+stays silent. Select a Node to solo its Audio Source or its video soundtrack. A one-shot needs a
+trigger. Restarting an interval begins a fresh wait.
+
+The selected Node's acoustic readout shows the evaluator's targets before ramping, filters and bus
+processing. World guides show range rings, full-opening cones and listener orientation. Canvas
+guides show listening bounds and projected pan. A video with no track stays silent, and its soundtrack
+mutes outside 1×. Scrubbing stops audition. Starting it again joins the video at the sampled picture.
+
+Audition keeps its own mixer voices and prepared resource leases for the focused document. Leaving
+the focused tab, closing it, replacing the document or returning to Edit stops the mix. Static CLI
+captures stay silent. Audio, video and bus controls use the same playback paths as the game.
+
 ## Tests
 
 - `focused-preview-coordinator.test.ts`, `focused-stage-preview.test.ts`,

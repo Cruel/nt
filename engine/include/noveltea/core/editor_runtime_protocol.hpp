@@ -369,6 +369,8 @@ struct StageViewportInspectionSnapshot {
     std::vector<std::string> diagnostics;
     std::optional<StageOutputInspectionReport> output = std::nullopt;
 
+    std::vector<std::string> audio_readouts = {};
+
     bool operator==(const StageViewportInspectionSnapshot&) const = default;
 };
 

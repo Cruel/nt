@@ -156,8 +156,18 @@ public:
                                                 const std::optional<core::SpatialHitResult>& hit);
     void update_controller_pointer(std::optional<Vec2> pointer);
     void clear_controller_input() noexcept;
-    // Positions spatial Controller effects. Nothing else in a focused preview is spatial yet.
-    void present_controller_acoustics(core::StageAcousticFrame frame);
+    void present_preview_acoustics(core::StageAcousticFrame frame,
+                                   const core::RuntimeClockUpdate& clock);
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    [[nodiscard]] bool set_audio_audition(std::uint64_t generation,
+                                          core::editor::FocusedAudioAction action,
+                                          std::optional<core::StageOccurrenceId> occurrence,
+                                          bool workspace, core::StageViewOverrides views);
+    [[nodiscard]] const core::StageAcousticFrame* audition_acoustics() const noexcept;
+    [[nodiscard]] std::string_view audition_state(const core::MountedStageNode& node,
+                                                  bool video) const;
+    void stop_audio_audition() noexcept;
+#endif
     void reset_controller_preview();
     void update();
     void clear() noexcept;
@@ -335,6 +345,10 @@ private:
     PassiveInputSink m_passive_input;
     class ControllerAudio;
     std::unique_ptr<ControllerAudio> m_controller_audio;
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    class StageAudition;
+    std::unique_ptr<StageAudition> m_stage_audition;
+#endif
     std::unique_ptr<StageControllerHost> m_controller_host;
     std::shared_ptr<runtime::RuntimeQueryProvider> m_controller_queries;
     core::RuntimeClock m_controller_clock;

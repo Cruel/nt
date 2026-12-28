@@ -5257,6 +5257,14 @@ TEST_CASE("Interval Audio Sources wait on their clock and never catch up", "[spa
     CHECK_FALSE(host.advance(99, 0));
     CHECK(host.advance(101, 0));
 
+    const auto restarted = host.backend->next_voice - 1;
+    host.adapter->restart_audio_interval(host.node("source1").occurrence);
+    CHECK(host.backend->stereo_gains.at(restarted) == core::StereoGains{0, 0});
+    CHECK(host.backend->active.at(unscaled));
+    host.audio->update(1);
+    CHECK_FALSE(host.advance(99, 0));
+    CHECK(host.advance(101, 0));
+
     // A replaced clip starts a fresh delay, and a silent Stage still fires.
     const auto replaced = host.backend->next_voice - 1;
     host.source_of("source1").purpose = core::compiled::AudioPurpose::SoundEffect;

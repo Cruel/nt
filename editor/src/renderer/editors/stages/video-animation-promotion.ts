@@ -129,6 +129,7 @@ export async function promoteStageVideoNodeToAnimation(
   collection: 'stages' | 'compositions',
   recordId: string,
   nodePath: readonly string[],
+  allowDiscardAudio = false,
 ): Promise<{
   result: CommandExecutionResult;
   animationId: string;
@@ -166,6 +167,12 @@ export async function promoteStageVideoNodeToAnimation(
         throw new Error('Selected node no longer has a direct Video visual.');
       }
       const video = node.visual;
+      if (video.video.$ref.id !== initialVideoAssetId) {
+        throw new Error('Video Asset changed before promotion was applied.');
+      }
+      if (video.audio !== undefined && !allowDiscardAudio) {
+        throw new Error('Confirm discarding the video soundtrack before creating an Animation.');
+      }
       const built = buildAnimationFromVideo(project, video.video.$ref.id, {
         startMs: video.startMs,
         endMs: video.endMs,

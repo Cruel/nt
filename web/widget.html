@@ -367,7 +367,7 @@
         });
         return;
       }
-      inspectsStageOutput = Boolean(message.inspection.output);
+      inspectsStageOutput = Boolean(message.inspection.output || JSON.parse(raw).audioReadouts?.length);
       lastStageInspection = raw;
       send({
         version: protocolVersion,
@@ -1163,6 +1163,7 @@ thead, tbody, tfoot {
       applyPreviewFramePacing();
       applyPreviewHostActivity();
       if (!previewActivityActive || !previewActivityVisible) {
+        stopFocusedAudioAudition();
         cancelStageDrag();
         setFpsCounterText(0, 0, fpsCap);
       } else if (!wasVisible && previewActivityVisible) {
@@ -1702,6 +1703,30 @@ thead, tbody, tfoot {
       send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
     }
 
+    function stopFocusedAudioAudition() {
+      if (runtimeReady && nativeExportAvailable('noveltea_preview_set_focused_audio_audition'))
+        Module.ccall('noveltea_preview_set_focused_audio_audition', 'number', ['string'], ['{"action":"stop"}']);
+    }
+
+    function setFocusedAudioAudition(message) {
+      const { generation, action, camera, nodePath } = message;
+      const validTarget = action === 'play' || action === 'stop'
+        ? nodePath === undefined
+        : ['solo-source', 'solo-video', 'trigger', 'restart'].includes(action) &&
+          Array.isArray(nodePath) && nodePath.length > 0 && nodePath.length <= 128 &&
+          nodePath.every((part) => typeof part === 'string' && part.length > 0 && part.length <= 256);
+      if (!Number.isSafeInteger(generation) || generation <= 0 || generation !== focusedApplySequence ||
+          (action !== 'stop' && (!previewActivityActive || !previewActivityVisible || document.hidden)) ||
+          !validTarget || !['authored', 'workspace'].includes(camera) ||
+          !nativeExportAvailable('noveltea_preview_set_focused_audio_audition')) {
+        throw new Error('Focused audio audition request is stale or invalid.');
+      }
+      const encoded = JSON.stringify({ generation, action, camera, nodePath });
+      if (!Module.ccall('noveltea_preview_set_focused_audio_audition', 'number', ['string'], [encoded]))
+        throw new Error('Focused audio audition requires a live preview and an available source.');
+      send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+    }
+
     function setFocusedPreviewSampleTime(message) {
       const targetPath = message.videoTargetNodePath;
       const validTarget =
@@ -2101,11 +2126,15 @@ thead, tbody, tfoot {
             throw new Error('Focused preview private Model image identity is invalid.');
           }
         } else if (entry.sourceKind === 'prepared-media') {
+          const validShape = entry.kind === 'audio'
+            ? entry.width === undefined && entry.height === undefined && entry.sampling === undefined &&
+              entry.logicalPath.endsWith('/audio.flac')
+            : ['video', 'video-alpha'].includes(entry.kind) && entry.sampling === 'linear' &&
+              Number.isInteger(entry.width) && entry.width >= 1 && entry.width <= 8192 &&
+              Number.isInteger(entry.height) && entry.height >= 1 && entry.height <= 8192;
           if (typeof entry.assetId !== 'string' || !entry.assetId.startsWith('prepared-video-') ||
-              entry.resourceId !== `asset:${entry.assetId}` || !['video', 'video-alpha'].includes(entry.kind) ||
-              !Number.isInteger(entry.width) || entry.width < 1 || entry.width > 8192 ||
-              !Number.isInteger(entry.height) || entry.height < 1 || entry.height > 8192 ||
-              entry.sampling !== 'linear' || entry.retainAlphaCoverage ||
+              entry.resourceId !== `asset:${entry.assetId}` || !validShape ||
+              entry.retainAlphaCoverage || entry.retainRegionMaskCoverage ||
               !entry.logicalPath.startsWith('project:/.noveltea/build/prepared-media/') ||
               (!hasPinnedFetchPath && entry.logicalPath !== `project:/${entry.fetchProjectRelativePath}`)) {
             throw new Error('Focused preview private video stream identity is invalid.');
@@ -3184,6 +3213,8 @@ thead, tbody, tfoot {
           markStageTransientCommitted(message);
         } else if (message.type === 'set-focused-controller-mode') {
           setFocusedControllerMode(message);
+        } else if (message.type === 'set-focused-audio-audition') {
+          setFocusedAudioAudition(message);
         } else if (message.type === 'set-focused-preview-sample-time') {
           setFocusedPreviewSampleTime(message);
         } else if (message.type === 'request-preview-state') {
@@ -3287,6 +3318,7 @@ thead, tbody, tfoot {
       }
     }, { capture: true });
     document.addEventListener('visibilitychange',()=>{
+      if (document.hidden) stopFocusedAudioAudition();
       if (document.hidden && stageEditConfiguration && !stageEditConfiguration.hostInput) cancelStageDrag();
     });
     window.addEventListener('wheel',(event)=>{
