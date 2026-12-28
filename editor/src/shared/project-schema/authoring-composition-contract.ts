@@ -45,10 +45,7 @@ export const compositionSurfaceExportSchema = z
     export: compositionName.optional(),
   })
   .strict();
-export const compositionSurfacesSchema = z.record(
-  compositionName,
-  compositionSurfaceExportSchema,
-);
+export const compositionSurfacesSchema = z.record(compositionName, compositionSurfaceExportSchema);
 export const compositionBindingsSchema = z.record(z.string().min(1), compositionName);
 export const motionTrackRefSchema = z
   .object({
