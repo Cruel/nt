@@ -435,6 +435,10 @@ The declared rule for whether an audio instance follows gameplay pause, follows 
 **Audio Source**:
 A Stage Node attachment that plays an audio Asset from the Node's position. A cue can also use a Node as its origin without an Audio Source attached.
 
+**Stage Video Soundtrack**:
+The embedded audio of a Video Asset, played by a direct Stage video that opts in. It follows that placement's Stage Playback Instance and is neither an Audio Source nor Cinematic Playback.
+_Avoid_: Video Audio Source
+
 **Audio Listener**:
 The point of view from which the player hears one mounted Stage. Its Camera normally supplies that point of view, and the Stage can designate another Node.
 

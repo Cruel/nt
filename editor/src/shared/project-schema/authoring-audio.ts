@@ -298,6 +298,30 @@ const intervalMs = z
   .min(audioSourceBounds.intervalMs[0])
   .max(audioSourceBounds.intervalMs[1]);
 
+/** The embedded soundtrack of a direct Stage video. An empty block plays ordinary stereo. */
+export const stageVideoAudioSchema = nativeOperation(
+  'audio.stage-video',
+  strict({
+    volume: z.number().min(0).max(1).optional().describe('0 to 1. Defaults to 1.'),
+    mode: z
+      .enum(acousticModeValues)
+      .optional()
+      .describe(
+        'Tracks this Node. pan only moves the sound left and right, spatial also applies distance and cone in World Stages. Omit it for ordinary stereo.',
+      ),
+    attenuation: audioAttenuationSchema.optional(),
+    cone: audioConeSchema.optional(),
+  }).superRefine((audio, context) => {
+    const issue = (path: string[], message: string) =>
+      context.addIssue({ code: 'custom', path, message });
+    validateAcousticSettings(audio, issue);
+    if (audio.mode === 'spatial') return;
+    for (const field of ['attenuation', 'cone'] as const)
+      if (audio[field]) issue([field], `Only spatial mode can use ${field}. Set mode to spatial.`);
+  }),
+);
+export type StageVideoAudio = z.infer<typeof stageVideoAudioSchema>;
+
 /** The sound of one Stage Node. Its gain and pitch also accept runtime writers. */
 export function audioSourceSchemaFor<A extends z.ZodType>(
   asset: A,

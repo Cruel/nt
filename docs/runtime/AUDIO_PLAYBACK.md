@@ -19,7 +19,7 @@ handle or a file path.
 - The `sc2:` projection still hashes the Scene field under its former name, and a Dialogue cue omits an
   absent binding, so existing identities did not change. No reader accepts the former name.
 
-## Three kinds of audio
+## Four kinds of audio
 
 **Transient** playback is an operation. Each `audio.play()` is a separate sound. `audio.stop(purpose)`
 affects only transient sounds of the same owner. UI sound is always disposable, ignores gameplay
@@ -30,6 +30,8 @@ the reserved instance `background-music`. Saves keep the asset, volume, fade pol
 and `loopRange`, but not `startMs` or the current position.
 
 **Attached** loops, one-shots and intervals come from an **Audio Source** on a Stage Node. See [Audio Sources](#audio-sources).
+
+**Stage video soundtracks** follow the picture of a direct Stage video. See [Stage video audio](#stage-video-audio).
 
 Ending an owner stops its transient sounds and removes its loops and filters.
 
@@ -187,6 +189,38 @@ drawable and inside a Composition, but not on the Composition mount itself.
 - None of this is saved. A trigger travels to the adapter as a serial on the mounted Node
   (`SessionState::stage_audio_triggers`), so refreshing a Stage does not fire it again.
 
+## Stage video audio
+
+`visual.audio` on a direct `kind: video` Visual plays the video's own soundtrack. Without it the video is
+silent. Animation motions and masks have no such field.
+
+| Field | Values |
+| --- | --- |
+| `volume` | 0 to 1, 1 by default |
+| `mode` | Omit it for ordinary stereo. `pan` or `spatial` tracks the Node, as for a binding. |
+| `attenuation`, `cone` | Only with `mode: spatial` |
+
+- The video keeps the only clock. Each drawn frame hands the adapter one `StageVideoCursor` per audible video,
+  drawn or hidden, and `RuntimeAudioAdapter::present_videos` keeps at most one voice at that position. No audio
+  state is saved: Load and Rollback restore the video, and the voice joins it.
+- A voice plays only while the picture runs at 1x. A pause, stop, other speed or withheld browser output ends it,
+  and the next audible frame starts a new voice at the current picture position. Starts and ends ramp over 5 ms.
+- A seek, range or restart that moves the picture more than 20 ms starts a new voice, and so do four frames in a row
+  more than 40 ms apart. The picture never waits for or follows the sound.
+- A loop wraps on the exact sample when the soundtrack covers it. A shorter soundtrack stays silent until the
+  picture returns to a part that it covers.
+- It uses the Ambience bus with its filters, ducking and player volume. A Stage without a listener is silent, also
+  in stereo, while playback goes on. Culling and the number of views change nothing.
+- `spatial` in a World Stage folds to mono. `pan`, and `spatial` on a Canvas, keep both channels.
+- Every mounted audible video with a soundtrack counts as one of the 32 voices. The limit of a revision counts
+  every mounted audible video, also a paused one or one without a track, because a later control cannot be refused
+  for lack of a voice.
+- Commands for desired audio, Audio Sources and cinematics do not reach it. Use the video's playback controls.
+- A placeholder is silent. A soundtrack that finishes preparing during Play starts with the next Stage revision.
+  Focused editor previews are silent.
+- The runtime uses the same extracted file as Cinematic Playback. See
+  [Media Preparation & Stream Separation](CINEMATIC_PLAYBACK.md).
+
 ## Volume and ducking
 
 - Six buses share five player volumes: UI Sound uses the Sound Effect volume.
@@ -245,6 +279,8 @@ are not repeated on the backend.
   cues, Lua options and Room visits in `tests/script/typed_runtime_session_audio_tests.cpp`
 - Audio Source voices: `[spatial-audio]` in `tests/script/runtime_audio_adapter_tests.cpp`; the voice limit in
   `tests/core/composition_contract_tests.cpp`; levels in `tests/core/stage_acoustics_tests.cpp`
+- Stage video audio: `[stage-video-audio]`. Rendered PCM against the picture in
+  `tests/host/miniaudio_build_mode_tests.cpp`, cursors in `tests/render/world_transition_tests.cpp`
 - `noveltea_host_tests`: `tests/script/runtime_audio_adapter_tests.cpp`,
   `tests/host/miniaudio_build_mode_tests.cpp`
 - Preview audio and the backend: `tests/host/audio_preview_adapter_tests.cpp`,

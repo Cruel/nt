@@ -9,7 +9,8 @@
 
 namespace noveltea::core {
 class CompiledProject;
-}
+struct PreparedMediaCatalog;
+} // namespace noveltea::core
 
 namespace noveltea::host {
 
@@ -25,7 +26,18 @@ public:
 
     void install(const core::CompiledProject& project, std::string_view active_locale = {},
                  std::optional<std::string_view> voice_locale = std::nullopt);
-    void clear() noexcept { m_assets.clear(); }
+    // Call after `install`, with the same locale.
+    void install_videos(const core::CompiledProject& project,
+                        const core::PreparedMediaCatalog& media,
+                        std::string_view active_locale = {});
+    void install_live_video(const core::CompiledProject& project,
+                            const core::PreparedMediaCatalog& media,
+                            std::string_view active_locale);
+    void clear() noexcept
+    {
+        m_assets.clear();
+        m_soundtracks.clear();
+    }
 
     [[nodiscard]] std::optional<std::string>
     resolve(const core::AssetId& asset, core::compiled::AudioPurpose purpose) const override;
@@ -33,6 +45,8 @@ public:
     [[nodiscard]] std::optional<core::compiled::AudioLoopRange>
     physical_loop_range(const core::AssetId& asset,
                         core::compiled::AudioPurpose purpose) const override;
+    [[nodiscard]] std::optional<RuntimeVideoSoundtrack>
+    video_soundtrack(const core::AssetId& video) const override;
 
 private:
     struct PhysicalAudio {
@@ -40,6 +54,7 @@ private:
         std::optional<core::compiled::AudioLoopRange> loop_range;
     };
     std::map<std::pair<core::AssetId, core::compiled::AudioPurpose>, PhysicalAudio> m_assets;
+    std::map<core::AssetId, RuntimeVideoSoundtrack> m_soundtracks;
 };
 
 } // namespace noveltea::host

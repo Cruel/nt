@@ -401,6 +401,9 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                 if (compositing.empty())
                     node.erase("compositing");
             }
+            if (node.contains("visual") && node.at("visual").contains("audio") &&
+                field_or(node.at("visual").at("audio"), "volume", 0.0) == 1.0)
+                node.at("visual").at("audio").erase("volume");
             for (const auto* kind : {"mesh", "model"})
                 if (node.contains(kind))
                     for (const auto* key : {"castShadows", "receiveShadows"})

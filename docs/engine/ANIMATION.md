@@ -1,7 +1,8 @@
 # Animation and Stage video
 
 An **Animation** is a reusable record that plays raster frames or a range of a video. A **Stage video** plays a
-Video Asset directly on a Stage Node, without an Animation. Both are silent.
+Video Asset directly on a Stage Node, without an Animation. Animations are silent. A Stage video can opt into its soundtrack with
+[`visual.audio`](../runtime/AUDIO_PLAYBACK.md#stage-video-audio).
 
 - Record shape and limits:
   [`authoring-animations.ts`](../../editor/src/shared/project-schema/authoring-animations.ts)
@@ -87,7 +88,7 @@ plays and loops at normal speed.
 In the editor, Stages with videos open on a still frame. The transport bar plays or scrubs the selected video
 without changing its authored settings, and **Play All** plays the whole Stage. **Create Animation from
 Video** replaces the Visual of one Node with a new Animation in a single undo step, keeping its other
-settings.
+settings. The Animation is silent, so an `audio` block is dropped.
 
 ## Video markers and Replace Source
 

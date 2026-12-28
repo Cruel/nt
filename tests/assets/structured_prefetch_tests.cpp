@@ -1780,6 +1780,55 @@ TEST_CASE("placeholder video satisfies deferred gate with fallback texture and c
     gate.clear_package_on_owner();
 }
 
+TEST_CASE("an audible Stage video demands the soundtrack of the active language",
+          "[assets][structured-prefetch][video][stage-video-audio]")
+{
+    auto package = video_animation_collector_package();
+    const assets::AssetSourceGeneration generation{41};
+    const auto collect = [&](std::optional<core::VideoAudio> audio, const char* locale) {
+        core::RuntimePresentationSnapshot snapshot;
+        snapshot.current_room = id<core::RoomId>("hall");
+        core::StageNode node{.id = id<core::StageNodeId>("tv")};
+        core::Visual visual;
+        visual.source = core::compiled::VideoVisual{.video = id<core::AssetId>("video-source")};
+        visual.video_audio = audio;
+        node.attachments.emplace_back(std::move(visual));
+        mount_asset_stage(snapshot, {std::move(node)});
+        assets::MandatoryAssetDependencyContext context;
+        context.current_presentation = &snapshot;
+        const auto index =
+            assets::StructuredAssetDependencyIndex::build(package, "glsl-330", generation, locale);
+        return assets::MandatoryAssetDependencyCollector(index).collect(context);
+    };
+    const auto soundtrack = [&](const auto& collected, char hash) {
+        return find_request<assets::AudioAssetRequest>(
+                   collected.requests,
+                   [&](const auto& audio) {
+                       return audio.path == "project:/assets/.prepared-media/" +
+                                                std::string(64, hash) + "/audio.flac";
+                   })
+            .has_value();
+    };
+    auto& videos = const_cast<core::PreparedMediaCatalog&>(package.prepared_media()).videos;
+    const auto missing = collect(core::VideoAudio{}, "en");
+    CHECK(has_code(missing.diagnostics, "assets.prefetch_missing_video_soundtrack"));
+    videos[0].cinematic_audio = {std::string(64, 'c'),
+                                 "assets/.prepared-media/" + std::string(64, 'c') + "/audio.flac",
+                                 200};
+    videos[1].cinematic_audio = {std::string(64, 'd'),
+                                 "assets/.prepared-media/" + std::string(64, 'd') + "/audio.flac",
+                                 150};
+    const auto english = collect(core::VideoAudio{}, "en");
+    CHECK(soundtrack(english, 'd'));
+    CHECK_FALSE(soundtrack(english, 'c'));
+    CHECK(soundtrack(collect(core::VideoAudio{}, "es"), 'c'));
+    CHECK_FALSE(soundtrack(collect(std::nullopt, "en"), 'd'));
+    videos[1].cinematic_audio.reset();
+    videos[1].no_source_audio = true;
+    CHECK_FALSE(has_code(collect(core::VideoAudio{}, "en").diagnostics,
+                         "assets.prefetch_missing_video_soundtrack"));
+}
+
 TEST_CASE("opaque video Animation uses prepared frames through mandatory world realization",
           "[assets][structured-prefetch][animation][video]")
 {

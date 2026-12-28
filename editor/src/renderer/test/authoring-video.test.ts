@@ -5,6 +5,7 @@ import {
   diagnoseVideoAssetTimelines,
   estimateVideoEncodedSizeRangeBytes,
   fitVideoDimensions,
+  isAudibleStageVideoAsset,
   playVideoQualityModeSchema,
   projectSourceMarkerToClipTime,
   resolveEffectiveVideoEncoding,
@@ -446,6 +447,66 @@ describe('authoring-video settings and precedence', () => {
     expect(diagnoseVideoAssetTimelines(project as never, 'clip', { clip: 2000 })).toEqual([]);
     expect(diagnoseVideoAssetTimelines(project as never, 'clip', { clip: 10000 })).toEqual([]);
     expect(validateAnimationData(project, 'anim1', project.animations.anim1.data)).toEqual([]);
+  });
+
+  it('plays the soundtrack only of a direct Video visual with an audio block', () => {
+    const video = {
+      kind: 'video',
+      video: { $ref: { collection: 'assets', id: 'clip' } },
+      startMs: 0,
+      endMs: null,
+      autoplay: true,
+      speed: 1,
+      loop: true,
+    };
+    const cone = { innerDegrees: 60, outerDegrees: 120, outerGain: 0 };
+    for (const audio of [
+      {},
+      { volume: 0 },
+      { mode: 'pan' },
+      { volume: 0.5, mode: 'spatial', cone },
+    ]) {
+      const visual = { ...video, audio };
+      expect(visualSchema.parse(visual)).toEqual(visual);
+      expect(
+        compiledVisualSchema.safeParse({ ...visual, video: { kind: 'asset', id: 'clip' } }).success,
+      ).toBe(true);
+    }
+    for (const audio of [
+      null,
+      { volume: 1.1 },
+      { mode: 'stereo' },
+      { cone },
+      { mode: 'pan', cone },
+      { bus: 'music' },
+    ])
+      expect(visualSchema.safeParse({ ...video, audio }).success).toBe(false);
+    expect(
+      visualSchema.safeParse({
+        kind: 'image',
+        image: { $ref: { collection: 'assets', id: 'picture' } },
+        audio: {},
+      }).success,
+    ).toBe(false);
+
+    const project = createAuthoringProject() as unknown as {
+      stages: Record<string, unknown>;
+      localization: { assets: Record<string, unknown> };
+    };
+    const place = (visual: unknown) => {
+      project.stages = {
+        room: { data: { nodes: [{ id: 'cabinet', children: [{ id: 'tv', visual }] }] } },
+      };
+    };
+    project.localization.assets = {
+      fr: { clip: { asset: { $ref: { collection: 'assets', id: 'clip-fr' } } } },
+    };
+    place(video);
+    expect(isAudibleStageVideoAsset(project as never, 'clip')).toBe(false);
+    place({ ...video, audio: {} });
+    expect(isAudibleStageVideoAsset(project as never, 'clip')).toBe(true);
+    expect(isAudibleStageVideoAsset(project as never, 'clip-fr')).toBe(true);
+    expect(isAudibleStageVideoAsset(project as never, 'other')).toBe(false);
   });
 
   it('supports sparse optional video transparency and filtering defaults plus external mask validation', () => {

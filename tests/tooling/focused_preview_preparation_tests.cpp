@@ -1496,6 +1496,21 @@ void certify_cinematic_video_audio_preparation(const fs::path& projects_dir)
     require(count_kind("video_encode") == 0 && count_kind("audio_encode") == 0,
             "Warm cinematic video + audio cache must incur 0 encodes.");
 
+    // An audible Stage use shares both artifacts with the cinematic.
+    auto stage_audio_artifact = make_empty_media_artifact();
+    stage_audio_artifact["compiledProject"] = core::json_access::parse(R"({
+        "resources":{"assets":[{"id":"opaque-colors","kind":"video","directVideo":true,
+                                "stageVideoAudio":true}]}
+    })")
+                                                  .value();
+    cli::prepare_native_runtime_media(stage_audio_artifact, silent_anim_project, revisions,
+                                      project_root, {});
+    require(count_kind("video_encode") == 0 && count_kind("audio_encode") == 0,
+            "Audible Stage video must reuse the cinematic picture and soundtrack.");
+    require(extract_prepared_manifest(stage_audio_artifact).at("videos") ==
+                shared_manifest.at("videos"),
+            "Audible Stage video must ship the soundtrack that a cinematic ships.");
+
     // 3. Silent cinematic video prepares opaque.webm cleanly with NO cinematicAudio.
     reset_log();
     auto silent_cinematic_project = jsoncons::json::object(
@@ -1518,6 +1533,18 @@ void certify_cinematic_video_audio_preparation(const fs::path& projects_dir)
     require(silent_cin_manifest.at("videos").size() == 1 &&
                 !silent_cin_manifest.at("videos").at(0).contains("cinematicAudio"),
             "Silent cinematic video must prepare without cinematicAudio.");
+    auto trackless_artifact = make_empty_media_artifact();
+    trackless_artifact["compiledProject"] = core::json_access::parse(R"({
+        "resources":{"assets":[{"id":"silent-movie","kind":"video","directVideo":true,
+                                "stageVideoAudio":true}]}
+    })")
+                                                .value();
+    cli::prepare_native_runtime_media(trackless_artifact, silent_cinematic_project, revisions,
+                                      project_root, {});
+    const auto trackless_manifest = extract_prepared_manifest(trackless_artifact);
+    require(trackless_manifest.at("videos").at(0).contains("cinematicAudio") &&
+                trackless_manifest.at("videos").at(0).at("cinematicAudio").is_null(),
+            "Audible Stage video without a track must say so in the manifest.");
 
     // 4. Localized cinematic videos extract distinct localized cinematicAudio artifacts.
     auto loc_project = jsoncons::json::object(
@@ -1553,6 +1580,15 @@ void certify_cinematic_video_audio_preparation(const fs::path& projects_dir)
                 loc_manifest.at("videos").at(0).at("cinematicAudio").at("contentHash") !=
                     loc_manifest.at("videos").at(1).at("cinematicAudio").at("contentHash"),
             "Localized cinematic videos must prepare distinct localized cinematicAudio artifacts.");
+    auto loc_stage_artifact = make_empty_media_artifact();
+    loc_stage_artifact["compiledProject"] = loc_artifact.at("compiledProject");
+    auto& loc_stage_asset = loc_stage_artifact["compiledProject"]["resources"]["assets"][0];
+    loc_stage_asset["cinematic"] = false;
+    loc_stage_asset["directVideo"] = true;
+    loc_stage_asset["stageVideoAudio"] = true;
+    cli::prepare_native_runtime_media(loc_stage_artifact, loc_project, revisions, project_root, {});
+    require(extract_prepared_manifest(loc_stage_artifact).at("videos") == loc_manifest.at("videos"),
+            "Audible Stage video must prepare the soundtrack of every language.");
 
     // 5. External-audio cinematic play-video prepares picture only (omits cinematicAudio) and
     //    reuses the cached opaque.webm with 0 video encodes when the external dub changes.

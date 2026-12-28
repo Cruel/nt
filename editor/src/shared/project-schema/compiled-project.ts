@@ -43,6 +43,7 @@ import {
   validateAudioCueBinding,
   validateAudioSpatialBinding,
   audioStartMsSchema,
+  stageVideoAudioSchema,
   validateAudioCueTiming,
 } from './authoring-audio';
 import { MAX_REFERENCE_RESOLUTION_DIMENSION } from './project-display-contract';
@@ -139,6 +140,7 @@ export const compiledVisualSchema = z.discriminatedUnion('kind', [
     video: assetReferenceSchema,
     ...compiledVideoPlacementFields,
     transparency: compiledVideoTransparencySchema.optional(),
+    audio: stageVideoAudioSchema.optional(),
   }).refine((v) => v.endMs === null || v.endMs > v.startMs),
 ]);
 const compiledMaterialRoleSchema = z.enum([
@@ -2953,6 +2955,7 @@ export const assetResourceSchema = z
       localized: z.array(localizedAssetRealizationSchema).optional(),
       cinematic: z.boolean().optional(),
       directVideo: z.boolean().optional(),
+      stageVideoAudio: z.boolean().optional(),
       subtitles: z
         .array(strict({ locale: z.string().min(1), asset: assetReferenceSchema }))
         .optional(),

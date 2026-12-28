@@ -128,6 +128,32 @@ TEST_CASE("Audio Spatial Bindings retain their pre-cutover Save Contract identit
     }
 }
 
+TEST_CASE("Stage video volume 1 is the omitted value in the Save Contract", "[audio]")
+{
+    auto document =
+        noveltea::core::json_access::parse(
+            read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                 "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"))
+            .value();
+    document["stages"][0]["nodes"].push_back(
+        noveltea::core::json_access::parse(R"({"id":"tv","visual":{"kind":"video",
+            "video":{"kind":"asset","id":"movie"},"startMs":0,"endMs":null,"autoplay":true,
+            "speed":1,"loop":true}})")
+            .value());
+    auto& visual =
+        document["stages"][0]["nodes"][document["stages"][0]["nodes"].size() - 1]["visual"];
+    const auto contract = [&](const char* audio) {
+        visual["audio"] = noveltea::core::json_access::parse(audio).value();
+        return noveltea::cli::compiled_project_save_contract(document);
+    };
+    const auto silent = noveltea::cli::compiled_project_save_contract(document);
+    const auto stereo = contract("{}");
+    CHECK(stereo != silent);
+    CHECK(contract(R"({"volume":1})") == stereo);
+    CHECK(contract(R"({"volume":0.5})") != stereo);
+    CHECK(contract(R"({"mode":"pan"})") != stereo);
+}
+
 TEST_CASE("World3D lighting defaults preserve the native and editor Save Contract", "[lighting]")
 {
     auto document =

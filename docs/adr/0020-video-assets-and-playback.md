@@ -1,6 +1,6 @@
 # Allow direct Video Asset placement and separate cinematic playback
 
-Amended: 2026-12-27 (#988 / #1003 — accepted design, pending implementation: allow direct Stage video placements to opt into their embedded soundtrack and optional spatialization via [ADR 0025](0025-stage-local-spatial-audio.md), while keeping silent-by-default placement, silent Animation motions and masks, shared video-only picture + separate audio preparation, and dedicated Cinematic Playback).
+Amended: 2026-12-27 (#988 / #1003 — allow direct Stage video placements to opt into their embedded soundtrack and optional spatialization via [ADR 0025](0025-stage-local-spatial-audio.md), while keeping silent-by-default placement, silent Animation motions and masks, shared video-only picture + separate audio preparation, and dedicated Cinematic Playback).
 
 Direct placement on a Stage will reference a Video Asset. Automatically creating an Animation for
 each clip would add records for authors to name, maintain and share even when they only want to
@@ -30,9 +30,6 @@ reference the same source.
   are not persisted across Hydration and must be re-registered if needed.
 
 ## Amendment: Opt-in embedded audio on direct Stage videos
-
-Accepted design, pending implementation in #1003 (under #988). Current runtime builds keep all
-direct Stage video placements silent until #1003 lands.
 
 - A direct `kind: video` Stage Visual (including inline Stages and Nodes inside Compositions) may
   opt into its embedded soundtrack via `visual.audio` (omitted = silent). An empty block enables

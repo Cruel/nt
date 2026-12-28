@@ -1912,6 +1912,140 @@ TEST_CASE("Stage Sprite motion controls retain compatible epochs and reset on re
     CHECK(world.motion_position(key, clock).error() == StageMotionControlError::MissingOccurrence);
 }
 
+TEST_CASE("audible Stage video cursors follow the picture through controls, hiding and restoration",
+          "[stage-video-audio]")
+{
+    MotionWorldResources resources;
+    auto video = std::make_shared<DeferredVideoStream>();
+    video->final_ready = true;
+    resources.inspection_video = video;
+    const auto movie = id<StageNodeId>("movie"), view = id<StageNodeId>("camera");
+    const StageMount mount{
+        {RoomPresentationOwner{id<RoomId>("room")}, id<StageMountSlotId>("main")},
+        id<StageId>("room")};
+    const auto compose = [&](StageOccurrences& occurrences, bool visible, bool audible = true) {
+        StageNode camera{.id = view};
+        camera.attachments.emplace_back(Camera{Canvas2D{}});
+        StageNode node{.id = movie, .visible = visible};
+        Visual visual;
+        visual.source = compiled::VideoVisual{.video = id<AssetId>("clue"), .loop = true};
+        if (audible)
+            visual.video_audio = VideoAudio{};
+        node.attachments.emplace_back(std::move(visual));
+        // Two views draw the same placement.
+        SpatialDefinitions definitions;
+        definitions.stages.emplace(
+            mount.stage, Stage{mount.stage,
+                               StageSpace::Canvas2D,
+                               {camera, node},
+                               {{{{}, {view}}, ViewportOutput{}},
+                                {{{}, {view}}, ViewportOutput{.bounds = {0.5F, 0, 0.5F, 1}}}}});
+        REQUIRE(occurrences.recompose(definitions, {mount}));
+        return std::make_shared<StageSnapshot>(occurrences.snapshot());
+    };
+    StagePresentationBackend world(resources);
+    StageTransitionBackend transitions(world);
+    StageOccurrences occurrences;
+    std::uint64_t revision = 0;
+    const auto publish = [&](StagePresentationBackend& backend,
+                             std::shared_ptr<const StageSnapshot> stages) {
+        const auto result = backend.reconcile(
+            std::move(stages), PresentationSnapshotRevision::from_number(++revision), {640, 360});
+        INFO((result ? std::string{} : result.error().front().message));
+        REQUIRE(result);
+    };
+    publish(world, compose(occurrences, true));
+    REQUIRE(world.frame()->sprites.size() == 1);
+    const auto key = world.frame()->sprites.begin()->first;
+    RuntimeClockUpdate clock;
+    const auto cursor = [&](StagePresentationBackend& backend) {
+        backend.realize(clock);
+        REQUIRE(backend.sampled_clock());
+        const auto acoustics =
+            stage_acoustic_frame(*backend.frame(), {}, {}, {}, backend.sampled_clock());
+        REQUIRE(acoustics.videos.size() == 1);
+        return acoustics.videos.begin()->second;
+    };
+    // Independent of the picture's own rounding.
+    const auto position = [](const StageVideoCursor& value) {
+        const double first = value.range ? value.range->start_ms : 0;
+        const double last = value.range ? value.range->end_ms : 100;
+        double at = value.anchor_ms;
+        if (!value.paused)
+            at += std::chrono::duration<double, std::milli>(value.elapsed).count() * value.speed;
+        return value.loop && at >= last ? first + std::fmod(at - first, last - first)
+                                        : std::min(at, last);
+    };
+    const auto follows = [&](StagePresentationBackend& backend) {
+        const auto value = cursor(backend);
+        CHECK(std::abs(position(value) - static_cast<double>(video->requested_time_ms)) <= 1);
+        return value;
+    };
+    const auto pass = [&](int ms) { clock.gameplay_time += std::chrono::milliseconds{ms}; };
+    follows(world);
+    pass(37);
+    const auto running = follows(world);
+    CHECK_FALSE(running.paused);
+    pass(90);
+    CHECK(follows(world).same_anchor(running));
+    for (const StageMotionControl& control :
+         {StageMotionControl{StageMotionSeekTime{62}}, StageMotionControl{StageMotionSeekFrame{1}},
+          StageMotionControl{StageMotionRange{30, 80}}, StageMotionControl{StageMotionSpeed{2}},
+          StageMotionControl{StageMotionSpeed{1}}, StageMotionControl{StageMotionPause{}},
+          StageMotionControl{StageMotionResume{}}, StageMotionControl{StageMotionRestart{}},
+          StageMotionControl{StageMotionStop{}}, StageMotionControl{StageMotionPlay{}}}) {
+        REQUIRE(transitions.control_motion(key, control, clock));
+        pass(7);
+        const auto value = follows(world);
+        CHECK(value.speed == (std::holds_alternative<StageMotionSpeed>(control)
+                                  ? std::get<StageMotionSpeed>(control).speed
+                                  : 1.0));
+        CHECK(value.paused == (std::holds_alternative<StageMotionPause>(control) ||
+                               std::holds_alternative<StageMotionStop>(control)));
+    }
+
+    // Hiding keeps the position running, and showing the Node joins it.
+    const double shown = position(cursor(world));
+    publish(world, compose(occurrences, false));
+    CHECK(world.frame()->sprites.empty());
+    pass(10);
+    CHECK(position(cursor(world)) == Catch::Approx(shown + 10));
+    publish(world, compose(occurrences, true));
+    pass(5);
+    CHECK(position(follows(world)) == Catch::Approx(shown + 15));
+
+    // A restored video plays from its saved position, also before its Node is first drawn.
+    const bool paused = GENERATE(false, true), visible = GENERATE(false, true);
+    if (paused)
+        REQUIRE(transitions.control_motion(key, StageMotionPause{}, clock));
+    const auto status = world.motion_position(key, clock);
+    REQUIRE(status);
+    StageOccurrences fresh;
+    auto restored = compose(fresh, visible);
+    const auto& nodes = restored->stages.front().nodes;
+    const auto node = std::ranges::find_if(nodes, [&](const auto& value) {
+        return value.key.address == StageNodeAddress{{}, {movie}};
+    });
+    REQUIRE(node != nodes.end());
+    restored->controlled_playback.emplace(node->key, status.value().snapshot());
+    StagePresentationBackend loaded(resources);
+    clock.gameplay_time += std::chrono::seconds{10};
+    publish(loaded, restored);
+    const auto first = cursor(loaded);
+    CHECK(first.paused == paused);
+    CHECK(position(first) == Catch::Approx(shown + 15));
+    pass(6);
+    CHECK(position(cursor(loaded)) == Catch::Approx(shown + (paused ? 15 : 21)));
+    if (!visible) {
+        publish(loaded, compose(fresh, true));
+        CHECK(position(follows(loaded)) == Catch::Approx(shown + (paused ? 15 : 21)));
+    }
+
+    publish(world, compose(occurrences, true, false));
+    world.realize(clock);
+    CHECK(stage_acoustic_frame(*world.frame(), {}, {}, {}, world.sampled_clock()).videos.empty());
+}
+
 TEST_CASE("Stage playback clips address variable duration samples and reject stale handles")
 {
     MotionWorldResources resources;

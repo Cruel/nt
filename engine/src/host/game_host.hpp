@@ -204,6 +204,8 @@ public:
         return m_runtime_presentation.mandatory_assets_failed();
     }
     void poll_runtime_presentation();
+    // Play may finish preparing a video after the game started.
+    void refresh_live_video_soundtracks();
     void enqueue_runtime_input(core::RuntimeInputMessage input);
     void enqueue_runtime_input(GameSessionGeneration session_generation,
                                BackendGeneration backend_generation,

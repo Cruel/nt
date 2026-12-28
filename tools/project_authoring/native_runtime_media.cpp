@@ -2542,6 +2542,8 @@ Json prepare_single_runtime_video(const fs::path& root, const std::string& asset
             if (auto entry =
                     append_cinematic_audio(audio->directory, audio->metadata, artifact, paths))
                 prepared["cinematicAudio"] = std::move(*entry);
+            else
+                prepared["cinematicAudio"] = Json::null();
         }
     }
     Json files = Json::array();
@@ -2711,6 +2713,7 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
         std::string source_path;
         std::vector<PreparedVideoReference> references;
         bool cinematic = false;
+        bool stage_audio = false;
         bool external_mask = false;
     };
     std::map<std::string, AssetDemand> required_videos;
@@ -2770,6 +2773,7 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
     std::set<std::string> direct_logical_videos(options.focused_direct_videos.begin(),
                                                 options.focused_direct_videos.end());
     std::set<std::string> external_mask_logical_videos;
+    std::set<std::string> stage_audio_logical_videos;
     const auto collect_external_masks_from_nodes = [&](const auto& self,
                                                        const Json& nodes) -> void {
         if (!nodes.is_array())
@@ -2833,6 +2837,10 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
             const auto logical = asset.at("id").as<std::string>();
             if (json_access::value_or(asset, "directVideo", false))
                 direct_logical_videos.insert(logical);
+            if (json_access::value_or(asset, "stageVideoAudio", false)) {
+                direct_logical_videos.insert(logical);
+                stage_audio_logical_videos.insert(logical);
+            }
             if (json_access::value_or(asset, "cinematic", false))
                 cinematic_logical_videos.insert(logical);
             if (!asset.contains("localized"))
@@ -2932,8 +2940,10 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
             if (!assets.contains(target) || assets.at(target).at("data").at("kind") != "video")
                 throw VideoError("Missing required Video Asset '" + target + "'.",
                                  MediaFailureKind::InvalidContent);
-            required_videos[target].source_path =
+            auto& demand = required_videos[target];
+            demand.source_path =
                 assets.at(target).at("data").at("source").at("path").as<std::string>();
+            demand.stage_audio |= stage_audio_logical_videos.contains(asset_id);
         }
     }
     for (const auto& asset_id : external_mask_logical_videos) {
@@ -3000,11 +3010,11 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
             const auto package_start = artifact.at("packageOptions").at("fileEntries").size();
             const auto files_start = artifact.at("fileEntries").size();
             bool cache_miss = false;
-            auto prepared =
-                prepare_video(asset_id, demand.source_path, demand.references, revisions, root,
-                              artifact, cancelled, cache_root, read_cache_root, ensure_work_guard,
-                              added_package_paths, cache_budget_bytes, referenced_keys,
-                              active_leases, recipe, options, false, demand.cinematic, &cache_miss);
+            auto prepared = prepare_video(
+                asset_id, demand.source_path, demand.references, revisions, root, artifact,
+                cancelled, cache_root, read_cache_root, ensure_work_guard, added_package_paths,
+                cache_budget_bytes, referenced_keys, active_leases, recipe, options, false,
+                demand.cinematic || demand.stage_audio, &cache_miss);
             if (cache_miss) {
                 deferred_videos.push_back(asset_id);
                 continue;
@@ -3029,7 +3039,7 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                     continue;
                 }
             }
-            if (demand.cinematic) {
+            if (demand.cinematic || demand.stage_audio) {
                 if (const auto audio = prepare_flac_audio(
                         FlacSource::Cinematic, demand.source_path, revisions, root, cancelled,
                         cache_root, read_cache_root, ensure_work_guard, cache_budget_bytes,
@@ -3037,6 +3047,8 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                     if (auto entry = append_cinematic_audio(audio->directory, audio->metadata,
                                                             artifact, added_package_paths))
                         prepared["cinematicAudio"] = std::move(*entry);
+                    else if (demand.stage_audio)
+                        prepared["cinematicAudio"] = Json::null();
                 }
                 if (cache_miss) {
                     // A cached picture without its soundtrack cannot be published on its own.
@@ -3048,6 +3060,8 @@ void prepare_native_runtime_media(Json& artifact, const Json& project, const Jso
                     deferred_videos.push_back(asset_id);
                     continue;
                 }
+            }
+            if (demand.cinematic) {
                 const auto& video_data = assets.at(asset_id).at("data");
                 if (video_data.contains("videoSubtitles") &&
                     video_data.at("videoSubtitles").is_array() &&

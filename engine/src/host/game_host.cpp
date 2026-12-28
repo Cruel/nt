@@ -581,6 +581,9 @@ void GameHost::set_runtime_user_settings(core::RuntimeUserSettings settings) noe
     if (audio_locale_changed && m_running_game) {
         m_project_audio_assets.install(m_running_game->package().project(),
                                        m_running_game->runtime_locale(), preferences.voice_locale);
+        m_project_audio_assets.install_videos(m_running_game->package().project(),
+                                              m_running_game->package().prepared_media(),
+                                              m_running_game->runtime_locale());
     }
 }
 
@@ -984,6 +987,9 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
         m_project_audio_assets.install(m_running_game->package().project(),
                                        m_running_game->runtime_locale(),
                                        m_runtime_user_settings.preferences().voice_locale);
+        m_project_audio_assets.install_videos(m_running_game->package().project(),
+                                              m_running_game->package().prepared_media(),
+                                              m_running_game->runtime_locale());
         m_dependencies.script_certifier.synchronize_project_data_assets(
             m_running_game->package().project());
         if (hooks.restore_previous_resources) {
@@ -1018,6 +1024,9 @@ GameHost::load_compiled_project(GameHostLoadRequest request,
     m_project_audio_assets.install(m_running_game->package().project(),
                                    m_running_game->runtime_locale(),
                                    m_runtime_user_settings.preferences().voice_locale);
+    m_project_audio_assets.install_videos(m_running_game->package().project(),
+                                          m_running_game->package().prepared_media(),
+                                          m_running_game->runtime_locale());
     m_dependencies.script_certifier.synchronize_project_data_assets(
         m_running_game->package().project());
 
@@ -2207,6 +2216,14 @@ GameHost::stage_controller_samples() const noexcept
 {
     static const std::map<core::StageOccurrenceId, core::StageControllerSample> empty;
     return m_stage_controllers ? m_stage_controllers->samples() : empty;
+}
+
+void GameHost::refresh_live_video_soundtracks()
+{
+    if (m_running_game)
+        m_project_audio_assets.install_live_video(m_running_game->package().project(),
+                                                  m_running_game->package().prepared_media(),
+                                                  m_running_game->runtime_locale());
 }
 
 void GameHost::present_stage_acoustics(core::StageAcousticFrame frame)

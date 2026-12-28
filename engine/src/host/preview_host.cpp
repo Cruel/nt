@@ -597,6 +597,7 @@ bool PreviewHost::install_prepared_video(core::PreparedVideo video,
     }
     if (m_dependencies.world_resources)
         m_dependencies.world_resources->install_prepared_video(std::move(video));
+    m_dependencies.game_host.refresh_live_video_soundtracks();
     auto notified =
         m_dependencies.game_host.runtime_presentation().notify_prepared_video_installed(asset_id);
     if (!notified) {

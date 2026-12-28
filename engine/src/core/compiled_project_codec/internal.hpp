@@ -13,6 +13,10 @@
 #include <unordered_set>
 #include <utility>
 
+namespace noveltea::core {
+struct VideoAudio;
+}
+
 namespace noveltea::core::compiled::wire::detail {
 
 constexpr std::string_view k_code_missing = "compiled_project.missing_field";
@@ -352,7 +356,9 @@ std::shared_ptr<const ModelSpawnCatalog>
 decode_model_spawn_catalog(Decoder&, const jsoncons::json&, std::string_view, const AssetId&);
 std::optional<AnimationResource> decode_animation(Decoder&, const jsoncons::json&,
                                                   std::string_view);
-std::optional<Visual> decode_visual(Decoder&, const jsoncons::json&, std::string_view);
+// Only a Stage Visual takes a soundtrack, so other callers reject `audio`.
+std::optional<Visual> decode_visual(Decoder&, const jsoncons::json&, std::string_view,
+                                    std::optional<core::VideoAudio>* video_audio = nullptr);
 std::optional<LayoutResource> decode_layout(Decoder&, const jsoncons::json&, std::string_view);
 std::optional<MaterialInterfaceResource> decode_material_interface(Decoder&, const jsoncons::json&,
                                                                    const std::string&);

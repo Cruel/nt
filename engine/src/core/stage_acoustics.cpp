@@ -258,7 +258,8 @@ StageAcousticFrame refresh_stage_acoustics(const StageAcousticFrame& live,
     StageAcousticFrame result{.snapshot = std::move(snapshot),
                               .reference_size = live.reference_size,
                               .inputs = live.inputs,
-                              .mounts = {}};
+                              .mounts = {},
+                              .videos = live.videos};
     if (!result.snapshot)
         return result;
     const Rect whole{0, 0, live.reference_size.width, live.reference_size.height};

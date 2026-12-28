@@ -110,6 +110,26 @@ audioSource:
 - `audio.stop` and `audio.seek` do not reach it. A Node that mounts a Composition cannot have one; put it on a
   Node inside.
 
+## Sound of a Stage video
+
+```yaml
+visual:
+  kind: video
+  video: tv-show
+  startMs: 0
+  endMs: null
+  autoplay: true
+  speed: 1
+  loop: true
+  audio: { volume: 0.7, mode: spatial, attenuation: { minDistance: 1, maxDistance: 8 } }
+```
+
+- Without `audio` the video is silent. `audio: {}` plays ordinary stereo at full volume.
+- `mode: pan` or `mode: spatial` tracks the Node. `attenuation` and `cone` need `spatial`.
+- The sound follows the video's own trim, loop, pause, seek and speed controls. It is silent at any speed but 1.
+- It uses the Ambience bus, and each audible video counts toward the 32 loops, also while paused.
+- For cutscenes, dubs and subtitles use Cinematic Playback. Animation motions stay silent.
+
 ## Smooth Voice Ducking
 
 - `VoiceDuckingSettings` (`enabled`, `musicGain`, `ambienceGain`, `attackMs` default `80`,
@@ -166,7 +186,8 @@ NovelTea separates **video-only picture placement** from **synchronized Cinemati
 placing a looping visual never unexpectedly starts an audio track:
 
 - **Silent Stage Video placement:** A Stage Visual Node may reference a Video Asset directly
-  (no wrapper Animation needed). Always silent; never packages embedded source audio.
+  (no wrapper Animation needed). Silent unless it has an `audio` block (see above); silent uses never
+  package embedded source audio.
 - **Silent Animation video motions:** Use an Animation record when you need reusable named motions
   and timeline markers. Still strictly silent.
 - **Explicit Stage playback controls:** Obtain a live handle via
@@ -184,8 +205,8 @@ placing a looping visual never unexpectedly starts an audio track:
 - **Callbacks:** `:on(event, callback)` must not yield and is never saved.
 - **Shipped synchronized Cinematic Playback:**
   - **Prepared media:** Video pictures stay video-only (`opaque.webm` + optional `alpha.webp`).
-    Only Video Assets used cinematically (Scene `play-video` or Lua cinematic playback) extract a
-    separate 48 kHz stereo FLAC (`cinematicAudio`) and optional canonical `cinematicSubtitles`
+    Only Video Assets used cinematically (Scene `play-video` or Lua cinematic playback) or by an
+    audible Stage video extract a separate 48 kHz stereo FLAC (`cinematicAudio`) and optional canonical `cinematicSubtitles`
     (`.srt`/`.vtt` imported as `kind: text` Assets linked via `videoSubtitles: [{ locale, asset }]`,
     resolved independently via locale fallback). Silent-only Video Assets fail packaging if
     unexpected cinematic audio or subtitles appear.

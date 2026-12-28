@@ -110,6 +110,7 @@ struct AudioPlaybackDesc {
     bool loop = false;
     std::optional<double> start_normalized_position;
     bool start_paused = false;
+    // Without `loop`, playback ends at the end of this range. That needs a start or `seekable`.
     std::optional<core::compiled::AudioLoopRange> loop_range = std::nullopt;
     std::optional<std::uint64_t> start_ms = std::nullopt;
     bool seekable = false;
@@ -139,6 +140,7 @@ struct AudioTrackDesc {
     AudioTrackReplaceMode replace_mode = AudioTrackReplaceMode::Replace;
     std::optional<double> start_normalized_position;
     bool start_paused = false;
+    // Without `loop`, playback ends at the end of this range. That needs a start or `seekable`.
     std::optional<core::compiled::AudioLoopRange> loop_range = std::nullopt;
     std::optional<std::uint64_t> start_ms = std::nullopt;
     bool seekable = false;

@@ -688,7 +688,9 @@ Result<LoadedCompiledPackage, Diagnostics> assemble_compiled_package(
 
     std::unordered_set<AssetId> required_videos;
     std::unordered_set<AssetId> cinematic_videos;
-    const auto add_video_realizations = [&](const AssetId& logical, bool cinematic) {
+    std::unordered_set<AssetId> stage_audio_videos;
+    const auto add_video_realizations = [&](const AssetId& logical, bool cinematic,
+                                            bool stage_audio = false) {
         bool selected = false;
         for (const auto& locale : project.localization().locales) {
             if (!locale.supported)
@@ -699,11 +701,15 @@ Result<LoadedCompiledPackage, Diagnostics> assemble_compiled_package(
             required_videos.insert(physical);
             if (cinematic)
                 cinematic_videos.insert(physical);
+            if (stage_audio)
+                stage_audio_videos.insert(physical);
         }
         if (!selected) {
             required_videos.insert(logical);
             if (cinematic)
                 cinematic_videos.insert(logical);
+            if (stage_audio)
+                stage_audio_videos.insert(logical);
         }
     };
     for (const auto& animation : project.animations()) {
@@ -726,8 +732,9 @@ Result<LoadedCompiledPackage, Diagnostics> assemble_compiled_package(
     for (const auto& asset : project.assets()) {
         if (asset.kind == compiled::AssetKind::Video && asset.cinematic)
             add_video_realizations(asset.id, true);
-        if (asset.kind == compiled::AssetKind::Video && asset.direct_video)
-            add_video_realizations(asset.id, false);
+        if (asset.kind == compiled::AssetKind::Video &&
+            (asset.direct_video || asset.stage_video_audio))
+            add_video_realizations(asset.id, false, asset.stage_video_audio);
     }
     std::unordered_set<std::string> media_paths;
     std::unordered_set<AssetId> prepared_video_assets;
@@ -798,8 +805,16 @@ Result<LoadedCompiledPackage, Diagnostics> assemble_compiled_package(
                     "package inventory matching the video dimensions.",
                     pointer);
         }
+        if (stage_audio_videos.contains(prepared.asset) && !prepared.cinematic_audio &&
+            !prepared.no_source_audio)
+            add_assembly_error(diagnostics, "runtime_package.missing_video_soundtrack",
+                               "Video Asset '" + prepared.asset.text() +
+                                   "' plays its soundtrack on a Stage, but its prepared media "
+                                   "neither has one nor says that the source is silent.",
+                               pointer + "/cinematicAudio");
         if (prepared.cinematic_audio) {
-            if (!cinematic_videos.contains(prepared.asset)) {
+            if (!cinematic_videos.contains(prepared.asset) &&
+                !stage_audio_videos.contains(prepared.asset)) {
                 add_assembly_error(diagnostics, "runtime_package.unexpected_cinematic_audio",
                                    "Silent-only Video Asset '" + prepared.asset.text() +
                                        "' must not ship extracted cinematic audio.",

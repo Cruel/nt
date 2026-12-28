@@ -31,6 +31,15 @@ struct RuntimeAudioPreparationFailure {
     core::Diagnostic diagnostic;
 };
 
+// The prepared soundtrack of one localized Source Video.
+struct RuntimeVideoSoundtrack {
+    std::string path;
+    std::uint64_t duration_ms = 0;
+    std::uint64_t picture_ms = 0;
+    // Prepared while the game runs, so a revision may have collected its assets without it.
+    bool installed_live = false;
+};
+
 class RuntimeAudioAssetResolver {
 public:
     virtual ~RuntimeAudioAssetResolver() = default;
@@ -43,6 +52,13 @@ public:
     {
         (void)asset;
         (void)purpose;
+        return std::nullopt;
+    }
+    // Empty for a source without a track, and for a video that is not prepared yet.
+    [[nodiscard]] virtual std::optional<RuntimeVideoSoundtrack>
+    video_soundtrack(const core::AssetId& video) const
+    {
+        (void)video;
         return std::nullopt;
     }
 };
@@ -116,7 +132,14 @@ public:
     // Runs interval delays and starts due one-shots and intervals.
     void advance_audio_sources(std::chrono::microseconds gameplay,
                                std::chrono::microseconds unscaled);
-    // Voices of Audio Sources, without fading tails.
+    // Playback positions of audible Stage video voices, on the source timeline.
+    struct VideoVoiceSample {
+        core::StageOccurrenceId source;
+        double picture_ms;
+        double audio_ms;
+    };
+    [[nodiscard]] std::vector<VideoVoiceSample> video_voice_samples() const;
+    // Voices of Audio Sources, without fading tails. A mounted audible video always keeps one.
     [[nodiscard]] std::size_t attached_voice_count() const noexcept;
     // Moves every bound voice to the final poses of the frame about to be drawn.
     void present_acoustics(core::StageAcousticFrame frame, const std::optional<core::RoomId>& room);
@@ -257,6 +280,57 @@ private:
         std::optional<assets::AssetRequestHandle<assets::AudioAsset>> locale_request = std::nullopt;
         bool drop_reported = false;
     };
+    // What a revision asks of one direct Stage video with a soundtrack.
+    struct VideoIntent {
+        core::StageOccurrenceId source;
+        core::StageNodeKey key;
+        core::compiled::VideoVisual video;
+        core::VideoAudio audio;
+        core::LayoutClockDomain clock;
+        RuntimeVideoSoundtrack soundtrack;
+        // Absent when the published slot already holds this soundtrack.
+        std::optional<assets::AssetLease<assets::AudioAsset>> lease = std::nullopt;
+    };
+    struct VideoVoice {
+        AudioTrackId track;
+        core::compiled::AudioLoopRange bounds; // Source milliseconds.
+        bool loop = false;
+        bool folds = false;
+        core::StageVideoCursor cursor;
+        unsigned drifting_frames = 0;
+    };
+    // Follows the Stage Playback Instance of one mounted video. It never owns a position: every
+    // discontinuity starts a new voice where the picture is.
+    struct VideoSlot {
+        VideoIntent intent;
+        std::optional<VideoVoice> voice = std::nullopt;
+        std::optional<AudioTrackId> tail = std::nullopt;
+        // Source position of the last frame, to notice when a wrap returns to a finished track.
+        double last_ms = 0;
+        bool finished = false;
+        bool play_reported = false;
+    };
+    // Where the picture is on the source timeline, and the part that plays from there.
+    struct VideoPosition {
+        double source_ms;
+        core::compiled::AudioLoopRange bounds;
+        bool loop;
+        bool playing;
+    };
+    [[nodiscard]] core::Result<std::vector<VideoIntent>, core::Diagnostics>
+    prepare_videos(const core::StageSnapshot* stages) const;
+    void commit_videos(std::vector<VideoIntent> videos) noexcept;
+    void present_videos();
+    void start_video_voice(VideoSlot& slot, const VideoPosition& position,
+                           const core::StageVideoCursor& cursor);
+    void retire_video_voice(VideoSlot& slot) noexcept;
+    void refresh_video_locale(VideoSlot& slot);
+    [[nodiscard]] bool video_paused(const VideoSlot& slot) const noexcept;
+    [[nodiscard]] static VideoPosition video_position(const VideoIntent& intent,
+                                                      const core::StageVideoCursor& cursor);
+    [[nodiscard]] SpatialVoice video_spatial(const VideoIntent& intent) const;
+    [[nodiscard]] core::StereoGains video_gains(const VideoIntent& intent) const;
+
     // Bounds the physical voices that retriggers add to the logical ones.
     static constexpr std::size_t max_source_tails = 32;
 
@@ -272,6 +346,7 @@ private:
         std::vector<core::DesiredAudioFilter> filters;
         std::vector<PreparedFilterUpdate> updates;
         std::vector<SourceIntent> sources;
+        std::vector<VideoIntent> videos;
     };
 
     struct LiveSeek {
@@ -382,6 +457,7 @@ private:
     std::vector<RealizedDesiredTrack> m_desired;
     std::vector<core::PresentationDesiredAudio> m_dormant;
     std::vector<SourceSlot> m_sources; // In Stage Node key order.
+    std::vector<VideoSlot> m_videos;
     std::uint64_t m_fired_trigger = 0;
     std::vector<core::DesiredAudioFilter> m_effective_filters;
     bool m_has_filter_state = false;

@@ -1201,6 +1201,65 @@ TEST_CASE("prepared media validates separate cinematic audio and keeps silent us
         CHECK_FALSE(decode_compiled_project(document, "invalid-trim.json"));
     }
 
+    SECTION("audible Stage video ships the shared soundtrack or states that there is none")
+    {
+        auto document = read_json("minimal");
+        document["resources"]["assets"].push_back(json_access::parse(R"({
+            "id":"video-source","kind":"video","path":"assets/video/source.mov",
+            "aliases":[],"directVideo":true,"stageVideoAudio":true})")
+                                                      .value());
+        document["stages"][0]["nodes"].push_back(json_access::parse(R"({
+            "id":"tv","bounds":{"x":0,"y":0,"width":640,"height":360},
+            "visual":{"kind":"video","video":{"kind":"asset","id":"video-source"},
+                      "startMs":0,"endMs":250,"speed":1,"loop":true,"autoplay":true,
+                      "audio":{"volume":0.5,"mode":"pan"}}})")
+                                                     .value());
+        const auto decode = [&](std::string_view audio) {
+            auto changed = document;
+            changed["stages"][0]["nodes"][changed["stages"][0]["nodes"].size() - 1]["visual"]
+                   ["audio"] = json_access::parse(audio).value();
+            return decode_compiled_project(changed, "stage-audio.json");
+        };
+        for (const auto* valid :
+             {"{}", R"({"volume":0})", R"({"mode":"pan"})",
+              R"({"mode":"spatial","cone":{"innerDegrees":60,"outerDegrees":120,"outerGain":0}})"})
+            CHECK(decode(valid));
+        for (const auto* invalid :
+             {"null", R"({"volume":1.5})", R"({"volume":-1})", R"({"mode":"stereo"})",
+              R"({"mode":"pan","cone":{"innerDegrees":60,"outerDegrees":120,"outerGain":0}})",
+              R"({"cone":{"innerDegrees":60,"outerDegrees":120,"outerGain":0}})", R"({"pitch":1})"})
+            CHECK_FALSE(decode(invalid));
+
+        const auto assemble = [&](const std::optional<jsoncons::json>& audio, bool ship) {
+            auto project = decode_compiled_project(document, "stage-audio.json");
+            REQUIRE(project);
+            auto catalog = decode_prepared_media_catalog_json(
+                json_access::dump(make_catalog(audio)), "prepared-media.json");
+            REQUIRE(catalog);
+            auto entries = package_manifest_for(project.value(), false);
+            entries["entries"].push_back(
+                jsoncons::json::object({{"path", video_path}, {"size", 10}}));
+            if (ship)
+                entries["entries"].push_back(
+                    jsoncons::json::object({{"path", audio_path}, {"size", 20}}));
+            auto manifest = decode_runtime_package_manifest(entries);
+            REQUIRE(manifest);
+            return assemble_compiled_package(std::move(project).value(), manifest.value(),
+                                             std::nullopt, inventory_for(manifest.value()),
+                                             std::move(catalog).value());
+        };
+        const auto shipped = assemble(valid_audio, true);
+        REQUIRE(shipped);
+        CHECK(shipped.value().prepared_media().videos.front().cinematic_audio->path == audio_path);
+        const auto trackless = assemble(jsoncons::json::null(), false);
+        REQUIRE(trackless);
+        CHECK(trackless.value().prepared_media().videos.front().no_source_audio);
+        const auto missing = assemble(std::nullopt, false);
+        REQUIRE_FALSE(missing);
+        CHECK(has_code(missing.error(), "runtime_package.missing_video_soundtrack"));
+        CHECK_FALSE(assemble(valid_audio, false));
+    }
+
     SECTION("external-audio cinematic play-video shares one picture across localized dubs and "
             "rejects embedded cinematicAudio")
     {

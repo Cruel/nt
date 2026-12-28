@@ -5,7 +5,9 @@
 #include "noveltea/core/acoustic_evaluator.hpp"
 #include "noveltea/core/audio_spatial_source.hpp"
 #include "noveltea/core/spatial_stage.hpp"
+#include "noveltea/core/stage_playback.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -41,6 +43,23 @@ struct StageAcousticMount {
     bool listener_unavailable = false;
 };
 
+// Transport of one audible direct Stage video at one presentation sample. Positions are in the
+// trimmed placement, as the Stage Playback Instance counts them.
+struct StageVideoCursor {
+    double anchor_ms = 0;
+    std::chrono::microseconds elapsed{0}; // Since the anchor, on the clock of the Visual.
+    std::chrono::microseconds anchored_at{0};
+    double speed = 1;
+    bool loop = true;
+    bool paused = false;
+    std::optional<StageMotionRange> range = std::nullopt;
+    // Seeks and other controls move the anchor. A running clock does not.
+    [[nodiscard]] bool same_anchor(const StageVideoCursor& other) const noexcept
+    {
+        return anchor_ms == other.anchor_ms && anchored_at == other.anchored_at;
+    }
+};
+
 // Poses of every mounted Stage at one presentation sample. Disposable: nothing here may reach
 // picking, saves, Replay or Flow.
 struct StageAcousticFrame {
@@ -50,6 +69,8 @@ struct StageAcousticFrame {
     // advancing any clock.
     StageEvaluationSamples inputs;
     std::vector<StageAcousticMount> mounts;
+    // One per mounted audible video, drawn or not.
+    std::map<StageOccurrenceId, StageVideoCursor> videos = {};
 };
 
 [[nodiscard]] StageEvaluationSamples stage_acoustic_inputs(const StageEvaluationSamples& samples);

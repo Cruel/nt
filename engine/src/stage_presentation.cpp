@@ -2069,7 +2069,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
     prepare_dormant_motions(candidate->dormant_motions, candidate->sprites, *candidate->snapshot,
                             previous ? &previous->sprites : nullptr,
                             previous ? &previous->dormant_motions : nullptr,
-                            m_focused_replacement && !refresh_resources);
+                            m_focused_replacement && !refresh_resources, playback_by_sprite);
     if (metadata && !metadata->hotspots.empty()) {
         auto prepared =
             prepare_highlights(*candidate, refresh_resources ? nullptr : previous, *metadata);
@@ -3700,7 +3700,8 @@ void StagePresentationBackend::prune_reactive(const core::StageSnapshot& snapsho
 core::StageAcousticFrame stage_acoustic_frame(const RealizedStageFrame& frame,
                                               std::span<const RealizedStageOutput> outputs,
                                               const StageReactivePoses& reactive,
-                                              const StageReactiveAudio& reactive_audio)
+                                              const StageReactiveAudio& reactive_audio,
+                                              const core::RuntimeClockUpdate* clock)
 {
     core::StageAcousticFrame result{.snapshot = frame.snapshot,
                                     .reference_size = frame.viewport,
@@ -3709,6 +3710,8 @@ core::StageAcousticFrame stage_acoustic_frame(const RealizedStageFrame& frame,
                                     .mounts = {}};
     if (!frame.snapshot)
         return result;
+    if (clock)
+        result.videos = stage_video_cursors(frame, *clock);
     for (const auto& stage : frame.snapshot->stages) {
         core::StageAcousticMount mount{.key = stage.key};
         const auto append = [&](std::span<const core::EvaluatedStageNode> nodes) {

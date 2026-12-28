@@ -677,9 +677,10 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
     sprites.emplace(key, std::move(sprite));
     return Result::success();
 }
-void prepare_dormant_motions(DormantMotions& dormant, const Sprites& sprites,
-                             const core::StageSnapshot& snapshot, const Sprites* previous,
-                             const DormantMotions* previous_dormant, bool retain_video_streams)
+void prepare_dormant_motions(
+    DormantMotions& dormant, const Sprites& sprites, const core::StageSnapshot& snapshot,
+    const Sprites* previous, const DormantMotions* previous_dormant, bool retain_video_streams,
+    const std::map<StageSpriteKey, const ControlledStagePlayback*>& controls)
 {
     for (const auto& stage : snapshot.stages) {
         for (const auto& node : stage.nodes) {
@@ -727,10 +728,63 @@ void prepare_dormant_motions(DormantMotions& dormant, const Sprites& sprites,
                         }
                     }
                 }
+                // A restored soundtrack plays before its Node is ever drawn. The identity makes the
+                // picture join that clock when it appears instead of restoring again.
+                if (const auto saved = controls.find(key);
+                    saved != controls.end() && visual->video_audio && !epoch.playback.identity) {
+                    const auto& control = *saved->second;
+                    epoch.playback = {.range = control.range,
+                                      .speed = control.speed,
+                                      .loop = control.loop,
+                                      .stopped = control.stopped,
+                                      .identity = std::make_shared<PlaybackIdentity>()};
+                    epoch.paused = control.paused;
+                    epoch.anchor_ms =
+                        (control.range ? control.range->start_ms : 0) + control.time_ms;
+                    epoch.started_at.reset();
+                }
                 dormant.emplace(key, std::move(epoch));
             }
         }
     }
+}
+
+std::map<core::StageOccurrenceId, core::StageVideoCursor>
+stage_video_cursors(const RealizedStageFrame& frame, const core::RuntimeClockUpdate& clock)
+{
+    std::map<core::StageOccurrenceId, core::StageVideoCursor> result;
+    for (const auto& stage : frame.snapshot->stages)
+        for (const auto& node : stage.nodes) {
+            const auto audible = core::audible_stage_video(node.attachments);
+            if (!audible)
+                continue;
+            const auto add = [&](std::optional<long double> anchor,
+                                 std::optional<std::chrono::microseconds> started, bool paused,
+                                 const StagePlaybackOverrides& playback) {
+                // An unsampled epoch starts with the next clock update.
+                const auto now = clock_time(clock, audible->clock);
+                result.emplace(
+                    node.occurrence,
+                    core::StageVideoCursor{.anchor_ms = static_cast<double>(anchor.value_or(0)),
+                                           .elapsed = elapsed_since(now, started),
+                                           .anchored_at = started.value_or(now),
+                                           .speed = playback.speed.value_or(audible->video->speed),
+                                           .loop = playback.loop.value_or(audible->video->loop),
+                                           .paused = paused || playback.stopped,
+                                           .range = playback.range});
+            };
+            const StageSpriteKey key{node.occurrence, audible->attachment};
+            if (const auto sprite = frame.sprites.find(key); sprite != frame.sprites.end()) {
+                // A placeholder only simulates the picture, so it stays silent.
+                if (!sprite->second.resource.is_placeholder_video)
+                    add(sprite->second.motion_anchor_ms, sprite->second.started_at,
+                        sprite->second.motion_paused, sprite->second.playback);
+            } else if (const auto hidden = frame.dormant_motions.find(key);
+                       hidden != frame.dormant_motions.end())
+                add(hidden->second.anchor_ms, hidden->second.started_at, hidden->second.paused,
+                    hidden->second.playback);
+        }
+    return result;
 }
 void bind_sprite_material(QuadCommand& command, const core::Visual& visual,
                           const StageSpriteResource& sprite, Rect viewport, float zoom,

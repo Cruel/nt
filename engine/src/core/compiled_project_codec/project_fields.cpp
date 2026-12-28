@@ -1,5 +1,6 @@
 #include "internal.hpp"
 #include "noveltea/core/prepared_model_paths.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "../audio_loop_codec.hpp"
 #include "../motion_policy_codec.hpp"
 
@@ -1611,7 +1612,7 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
     } else if (*kind == AssetKind::Video) {
         decoder.object(value, pointer,
                        {"aliases", "cinematic", "directVideo", "id", "kind", "localized",
-                        "markerOverrides", "markers", "path", "subtitles"});
+                        "markerOverrides", "markers", "path", "stageVideoAudio", "subtitles"});
     } else if (*kind == AssetKind::Model) {
         decoder.object(value, pointer,
                        {"aliases", "id", "kind", "localized", "path", "modelSpawn", "modelVrm"});
@@ -1725,6 +1726,14 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
         if (!parsed)
             return std::nullopt;
         direct_video = *parsed;
+    }
+    bool stage_video_audio = false;
+    if (const auto* audio_value = json_access::member(value, "stageVideoAudio");
+        *kind == AssetKind::Video && audio_value) {
+        auto parsed = decoder.boolean(*audio_value, pointer_child(pointer, "stageVideoAudio"));
+        if (!parsed)
+            return std::nullopt;
+        stage_video_audio = *parsed;
     }
     std::vector<VideoSubtitleTrack> subtitles;
     if (const auto* subtitles_value = json_access::member(value, "subtitles");
@@ -1856,11 +1865,34 @@ std::optional<AssetResource> decode_asset(Decoder& decoder, const jsoncons::json
                          direct_video,
                          std::move(subtitles),
                          std::move(video_markers),
-                         std::move(video_marker_overrides)};
+                         std::move(video_marker_overrides),
+                         stage_video_audio};
+}
+
+static std::optional<core::VideoAudio>
+decode_video_audio(Decoder& decoder, const jsoncons::json& value, const std::string& path)
+{
+    if (!decoder.object(value, path, {"volume", "mode", "attenuation", "cone"}))
+        return std::nullopt;
+    core::VideoAudio audio;
+    if (const auto* item = json_access::member(value, "volume")) {
+        const auto volume = decoder.finite_number(*item, pointer_child(path, "volume"));
+        if (!volume)
+            return std::nullopt;
+        audio.volume = static_cast<float>(*volume);
+    }
+    if (!decode_acoustic_settings(decoder, value, path, audio.mode, audio.attenuation, audio.cone))
+        return std::nullopt;
+    if (!core::valid_video_audio(audio)) {
+        decoder.error(k_code_variant, "Invalid video audio volume or acoustic settings.", path);
+        return std::nullopt;
+    }
+    return audio;
 }
 
 std::optional<Visual> decode_visual(Decoder& decoder, const jsoncons::json& value,
-                                    std::string_view pointer)
+                                    std::string_view pointer,
+                                    std::optional<core::VideoAudio>* video_audio)
 {
     if (!value.is_object()) {
         decoder.error(k_code_type, "Visual must be an object.", std::string(pointer));
@@ -1884,10 +1916,20 @@ std::optional<Visual> decode_visual(Decoder& decoder, const jsoncons::json& valu
         return Visual{ImageVisual{std::move(*image)}};
     }
     if (*kind == "video") {
-        if (!decoder.object(value, pointer,
-                            {"kind", "video", "startMs", "endMs", "autoplay", "speed", "loop",
-                             "transparency", "filtering"}))
+        const auto* audio_value = video_audio ? json_access::member(value, "audio") : nullptr;
+        if (audio_value ? !decoder.object(value, pointer,
+                                          {"kind", "video", "startMs", "endMs", "autoplay", "speed",
+                                           "loop", "transparency", "filtering", "audio"})
+                        : !decoder.object(value, pointer,
+                                          {"kind", "video", "startMs", "endMs", "autoplay", "speed",
+                                           "loop", "transparency", "filtering"}))
             return std::nullopt;
+        if (audio_value) {
+            *video_audio =
+                decode_video_audio(decoder, *audio_value, pointer_child(pointer, "audio"));
+            if (!*video_audio)
+                return std::nullopt;
+        }
         const auto* asset = decoder.member(value, "video", pointer);
         const auto* start = decoder.member(value, "startMs", pointer);
         const auto* end = decoder.member(value, "endMs", pointer);

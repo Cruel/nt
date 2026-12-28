@@ -153,6 +153,7 @@ const std::set<std::string> implemented_operations{"value.default",
                                                    "audio.dialogue-binding",
                                                    "audio.spatial-binding",
                                                    "audio.stage-source",
+                                                   "audio.stage-video",
                                                    "asset.attachment-path",
                                                    "asset.validate",
                                                    "character.blink-range",
@@ -973,6 +974,18 @@ class Validator {
                 validate_spatial_binding(*value, [&](const char* member, const char* text) {
                     issue(errors, path + member, "semantic." + id, text);
                 });
+        } else if (id == "audio.stage-video") {
+            if (value && value->is_object() && errors.empty()) {
+                const auto report = [&](const std::string& member, const std::string& text) {
+                    issue(errors, path + member, "semantic." + id, text);
+                };
+                validate_acoustic_settings(*value, report);
+                if (!value->contains("mode") || value->at("mode") != "spatial")
+                    for (const std::string field : {"attenuation", "cone"})
+                        if (value->contains(field))
+                            report("/" + field,
+                                   "Only spatial mode can use " + field + ". Set mode to spatial.");
+            }
         } else if (id == "audio.stage-source") {
             if (errors.empty()) {
                 const auto report = [&](const std::string& member, const std::string& text) {

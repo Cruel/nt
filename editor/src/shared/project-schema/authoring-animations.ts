@@ -4,6 +4,7 @@ import { withSchemaDocumentation } from './schema-documentation';
 import { entityIdSchema } from './authoring-common';
 import { animationRefSchema, assetRefSchema } from './authoring-flow';
 import { parseAssetData } from './authoring-assets';
+import { stageVideoAudioSchema } from './authoring-audio';
 import type { AuthoringProject } from './authoring-project';
 import type { ProjectValidationDiagnosticLike } from './project-diagnostic-projection';
 
@@ -228,6 +229,9 @@ export const visualSchema = withSchemaDocumentation(
         kind: z.literal('video'),
         video: assetRefSchema,
         ...videoPlacementFields,
+        audio: stageVideoAudioSchema
+          .optional()
+          .describe('Plays the soundtrack of the video. Omit it for a silent video.'),
       }).refine((v) => v.endMs === null || v.endMs > v.startMs, {
         path: ['endMs'],
         message: 'Video end must follow its start.',

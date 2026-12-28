@@ -204,10 +204,13 @@ prepare_sprite(Sprites& sprites, const Sprites* previous, const DormantMotions* 
                StageSpriteKey key, const core::Visual& visual, bool world, bool panel_material,
                SpriteResourceResolver& resources, bool refresh_resources, bool retain_video_stream,
                const Clock& clock, const ControlledStagePlayback* playback);
-void prepare_dormant_motions(DormantMotions& dormant, const Sprites& sprites,
-                             const core::StageSnapshot& snapshot, const Sprites* previous,
-                             const DormantMotions* previous_dormant,
-                             bool retain_video_streams = false);
+void prepare_dormant_motions(
+    DormantMotions& dormant, const Sprites& sprites, const core::StageSnapshot& snapshot,
+    const Sprites* previous, const DormantMotions* previous_dormant, bool retain_video_streams,
+    const std::map<StageSpriteKey, const ControlledStagePlayback*>& controls);
+// Hidden Nodes have no Sprite, so their clock comes from the dormant epoch.
+[[nodiscard]] std::map<core::StageOccurrenceId, core::StageVideoCursor>
+stage_video_cursors(const RealizedStageFrame& frame, const core::RuntimeClockUpdate& clock);
 QuadCommand canvas_sprite(const core::CanvasSpriteDraw& draw, StageSpriteResource& sprite,
                           const core::CanvasStageOutputFrame& geometry, Size viewport,
                           const Clock& clock, core::Diagnostics& diagnostics, bool sample_media,

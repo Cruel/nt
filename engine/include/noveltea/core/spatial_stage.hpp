@@ -113,6 +113,16 @@ struct StageSurfaceSource {
 // Mirrors logical top-left UVs. Backend texture origin is handled at submission.
 [[nodiscard]] Rect reflect_surface_uv(const StageSurfaceSource& source, Rect uv) noexcept;
 
+// Opt-in soundtrack of a direct Video Visual. The Stage Playback Instance owns its clock.
+struct VideoAudio {
+    float volume = 1;
+    std::optional<AcousticMode> mode = std::nullopt; // Ordinary stereo when empty.
+    std::optional<AcousticAttenuation> attenuation = std::nullopt;
+    std::optional<AcousticCone> cone = std::nullopt;
+    bool operator==(const VideoAudio&) const = default;
+};
+[[nodiscard]] bool valid_video_audio(const VideoAudio& audio);
+
 struct Visual {
     std::optional<compiled::Visual> source;
     std::optional<compiled::MaterialApplication> material;
@@ -130,6 +140,8 @@ struct Visual {
     bool base_visible = true;
     std::optional<SpriteSpeakingTrack> speaking_track = std::nullopt;
     std::optional<StageSurfaceSource> surface = std::nullopt; // Replaces source.
+    // Kept beside the source, so a new mix never looks like a new picture.
+    std::optional<VideoAudio> video_audio = std::nullopt;
     bool operator==(const Visual&) const = default;
 };
 
@@ -808,6 +820,15 @@ stage_visual_mask(std::span<const StageAttachment> attachments) noexcept;
 
 [[nodiscard]] const AudioSource*
 stage_audio_source(std::span<const StageAttachment> attachments) noexcept;
+// The direct Video Visual of a Node that opts into its soundtrack.
+struct AudibleStageVideo {
+    std::size_t attachment;
+    const compiled::VideoVisual* video;
+    const VideoAudio* audio;
+    LayoutClockDomain clock;
+};
+[[nodiscard]] std::optional<AudibleStageVideo>
+audible_stage_video(std::span<const StageAttachment> attachments) noexcept;
 [[nodiscard]] float stage_blur_radius(std::span<const StageAttachment> attachments) noexcept;
 [[nodiscard]] const Deformation*
 stage_deformation(std::span<const StageAttachment> attachments) noexcept;

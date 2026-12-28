@@ -100,6 +100,7 @@ import {
 } from '../../../shared/project-schema/authoring-project';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
 import { parseTestData } from '../../../shared/project-schema/authoring-tests';
+import { isAudibleStageVideoAsset } from '../../../shared/project-schema/authoring-video';
 import {
   parseVariableData,
   parseVariableValueText,
@@ -2815,8 +2816,9 @@ function FullGamePreviewTransportBar({
   );
 }
 
-function isCinematicVideoAsset(project: AuthoringProject | null, assetId: string): boolean {
+function videoAssetNeedsSoundtrack(project: AuthoringProject | null, assetId: string): boolean {
   if (!project) return false;
+  if (isAudibleStageVideoAsset(project, assetId)) return true;
   for (const scene of Object.values(project.scenes)) {
     const events = (
       scene.data as { events?: Array<{ type?: string; video?: { $ref?: { id?: string } } }> }
@@ -2903,7 +2905,7 @@ function PlayDeferredVideoWaitOverlay({
             .nativeProjectStageRuntimeVideo(
               projectSessionId,
               assetId,
-              isCinematicVideoAsset(project, assetId),
+              videoAssetNeedsSoundtrack(project, assetId),
             )
             .catch((error: unknown) => ({
               status: 'failed' as const,
@@ -3043,7 +3045,7 @@ function PlayDeferredVideoWaitOverlay({
             .nativeProjectStageRuntimeVideo(
               projectSessionId,
               assetId,
-              isCinematicVideoAsset(project, assetId),
+              videoAssetNeedsSoundtrack(project, assetId),
             )
             .catch(() => null);
           if (!active || !result || result.status !== 'ready') continue;

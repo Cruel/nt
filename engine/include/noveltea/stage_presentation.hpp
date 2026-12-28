@@ -182,7 +182,8 @@ struct RealizedStageFrame;
 [[nodiscard]] core::StageAcousticFrame
 stage_acoustic_frame(const RealizedStageFrame& frame, std::span<const RealizedStageOutput> outputs,
                      const StageReactivePoses& reactive,
-                     const StageReactiveAudio& reactive_audio = {});
+                     const StageReactiveAudio& reactive_audio = {},
+                     const core::RuntimeClockUpdate* clock = nullptr);
 
 [[nodiscard]] CanvasOutputComposition
 compose_canvas_groups(const RealizedStageOutput& output, const CanvasHighlight* highlight = nullptr,
@@ -504,6 +505,11 @@ public:
     [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> rebuild_counts() const noexcept
     {
         return {m_retained_structure_rebuilds, m_clock_batch_rebuilds};
+    }
+    // The clock of the last sampled frame.
+    [[nodiscard]] const core::RuntimeClockUpdate* sampled_clock() const noexcept
+    {
+        return m_clock ? &*m_clock : nullptr;
     }
     [[nodiscard]] bool restore_revision(core::PresentationSnapshotRevision revision) noexcept;
     void retain_only(std::span<const core::PresentationSnapshotRevision> revisions);

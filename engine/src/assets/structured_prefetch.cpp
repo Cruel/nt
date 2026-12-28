@@ -428,6 +428,29 @@ struct StructuredAssetDependencyIndex::Impl {
         output.add(audio_descriptor(*asset, channel, source_generation));
     }
 
+    void append_soundtrack(DescriptorAccumulator& output, const core::compiled::VideoVisual& video,
+                           core::Diagnostics& collection_diagnostics) const
+    {
+        const auto* asset = find_asset(video.video);
+        const auto found = prepared_videos.find(asset ? asset->id : video.video);
+        // The picture reports a video that is not prepared.
+        if (found == prepared_videos.end() || found->second->no_source_audio)
+            return;
+        if (!found->second->cinematic_audio) {
+            add_diagnostic(collection_diagnostics, "assets.prefetch_missing_video_soundtrack",
+                           "Video '" + video.video.text() +
+                               "' plays its soundtrack on a Stage, but the soundtrack was not "
+                               "prepared");
+            return;
+        }
+        AudioAssetRequest request{.path =
+                                      logical_project_path(found->second->cinematic_audio->path),
+                                  .mode = AudioLoadMode::Stream,
+                                  .kind = AudioClipKind::Ambience};
+        const auto key = make_audio_cache_key(request, source_generation);
+        output.add({.request = std::move(request), .cache_key = key});
+    }
+
     void append_visual(DescriptorAccumulator& output, const core::compiled::Visual& visual,
                        core::Diagnostics& collection_diagnostics, std::string_view context,
                        bool retain_alpha_coverage = false) const
@@ -1887,11 +1910,15 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
         // A hidden Stage still plays, so this does not share the drawing walk above.
         if (snapshot->stages)
             for (const auto& stage : snapshot->stages->stages)
-                for (const auto& node : stage.nodes)
+                for (const auto& node : stage.nodes) {
                     if (const auto* source = core::stage_audio_source(node.attachments);
                         source && source->playing)
                         m_index.m_impl->append_audio(current, source->asset, source->purpose,
                                                      current_diagnostics, "mounted Audio Source");
+                    if (const auto audible = core::audible_stage_video(node.attachments))
+                        m_index.m_impl->append_soundtrack(current, *audible->video,
+                                                          current_diagnostics);
+                }
     }
     for (const auto role : context.required_system_layouts) {
         const auto found = std::find_if(

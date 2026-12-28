@@ -11,7 +11,8 @@ verified picture encode for the same Video Asset source.
 
 - **Separate cinematic audio artifact:** When a Video Asset is referenced by a cinematic use (a
   Scene `play-video` Event or a Lua-referenced cinematic Video Asset marked `cinematic: true` in the
-  compiled project) and its source contains an audio stream, native media preparation extracts a
+  compiled project) or by a Stage video with
+  [`visual.audio`](AUDIO_PLAYBACK.md#stage-video-audio) (`stageVideoAudio: true`), and its source contains an audio stream, native media preparation extracts a
   deterministic 48 kHz stereo FLAC artifact under its own content-addressed path
   (`assets/.prepared-media/<sha256>/audio.flac`) and records optional
   `cinematicAudio: { contentHash, path, durationMs }` on the `videos[]` entry in
@@ -22,6 +23,9 @@ verified picture encode for the same Video Asset source.
   `runtime_package.unexpected_cinematic_audio`.
 - **Silent cinematic sources:** A cinematic Video Asset whose source has no audio track prepares its
   video-only picture with `cinematicAudio` omitted and plays cleanly on the gameplay clock.
+- **Audible Stage videos without a track:** preparation writes `cinematicAudio: null`. An audible Stage
+  video that has neither a soundtrack nor this marker fails assembly with
+  `runtime_package.missing_video_soundtrack`.
 - **Localization:** Localized Video Asset variants resolve both their localized picture entry and
   their localized `cinematicAudio` entry per supported locale. When a cinematic selects
   `audioSource: "external"` with an `audioAsset`, the Audio Asset resolves independently through

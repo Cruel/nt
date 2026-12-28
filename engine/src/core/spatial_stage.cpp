@@ -1837,6 +1837,26 @@ bool apply_stage_audio(AudioSource& source, const StageAudioOverride& value)
     return true;
 }
 
+std::optional<AudibleStageVideo>
+audible_stage_video(std::span<const StageAttachment> attachments) noexcept
+{
+    for (std::size_t i = 0; i < attachments.size(); ++i)
+        if (const auto* visual = std::get_if<Visual>(&attachments[i]);
+            visual && visual->source && visual->video_audio)
+            if (const auto* video = std::get_if<compiled::VideoVisual>(&*visual->source))
+                return AudibleStageVideo{i, video, &*visual->video_audio, visual->clock};
+    return std::nullopt;
+}
+
+bool valid_video_audio(const VideoAudio& audio)
+{
+    return audio.volume >= 0 && audio.volume <= 1 &&
+           (!audio.mode || *audio.mode <= AcousticMode::Spatial) &&
+           (audio.mode == AcousticMode::Spatial || (!audio.attenuation && !audio.cone)) &&
+           (!audio.attenuation || valid_attenuation(*audio.attenuation)) &&
+           (!audio.cone || valid_cone(*audio.cone));
+}
+
 bool valid_audio_source(const AudioSource& source)
 {
     const auto accepts = [](std::string_view path, float value) {
@@ -4003,14 +4023,18 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
         return Result<StageOccurrences, Diagnostics>::failure(std::move(resolved_surfaces).error());
     std::size_t attached_voices = 0;
     for (const auto& stage : next.stages)
-        for (const auto& node : stage.nodes)
+        for (const auto& node : stage.nodes) {
             if (const auto* source = stage_audio_source(node.attachments);
                 source && source->playback == AudioSourcePlayback::Loop && source->playing)
                 ++attached_voices;
+            // A control may start a paused video without a new revision, so it counts too.
+            if (audible_stage_video(node.attachments))
+                ++attached_voices;
+        }
     if (attached_voices > max_attached_audio_voices)
         return fail<StageOccurrences>("spatial.audio_source_limit",
                                       "Mounted Stages play " + std::to_string(attached_voices) +
-                                          " looping Audio Sources; at most " +
+                                          " looping Audio Sources and audible videos; at most " +
                                           std::to_string(max_attached_audio_voices) +
                                           " can play at once");
     next.motion_tracks = definitions.motion_tracks;

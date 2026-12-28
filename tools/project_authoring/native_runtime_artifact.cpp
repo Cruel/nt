@@ -678,6 +678,7 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
         std::set<std::string> external_audio_only_videos;
         std::set<std::string> cinematic_videos;
         std::set<std::string> direct_videos;
+        std::set<std::string> stage_audio_videos;
         const auto collect_direct_videos = [&](const auto& self,
                                                const std::vector<core::StageNode>& nodes) -> void {
             for (const auto& node : nodes) {
@@ -688,6 +689,8 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                     if (const auto* video =
                             std::get_if<core::compiled::VideoVisual>(&*visual->source)) {
                         direct_videos.insert(video->video.text());
+                        if (visual->video_audio)
+                            stage_audio_videos.insert(video->video.text());
                         referenced.insert(video->video.text());
                         if (video->transparency.mode ==
                                 core::compiled::VideoTransparencyMode::ExternalMask &&
@@ -968,6 +971,10 @@ Json prepare_native_runtime_artifact(const Json& project, const Json& compiled_p
                     entry["directVideo"] = true;
                 else
                     entry.erase("directVideo");
+                if (stage_audio_videos.contains(id))
+                    entry["stageVideoAudio"] = true;
+                else
+                    entry.erase("stageVideoAudio");
                 if (cinematic_videos.contains(id))
                     entry["cinematic"] = true;
                 else

@@ -128,7 +128,9 @@ export const preparedMediaManifestSchema = strict({
         contentHash: z.string().regex(/^[0-9a-f]{64}$/u),
         path: z.string().min(1),
         durationMs: z.number().int().positive(),
-      }).optional(),
+      })
+        .nullable()
+        .optional(),
       cinematicSubtitles: z
         .array(
           strict({

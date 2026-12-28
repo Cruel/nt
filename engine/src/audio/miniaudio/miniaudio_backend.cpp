@@ -692,8 +692,7 @@ public:
                 continuous.initialize_decoded(clip.pcm_frames);
             if (result == MA_SUCCESS) {
                 bool fallback = false;
-                const auto range =
-                    continuous.frame_range(desc.loop ? desc.loop_range : std::nullopt, fallback);
+                const auto range = continuous.frame_range(desc.loop_range, fallback);
                 if (fallback)
                     report_audio_warning("audio.loop_range_out_of_bounds", clip.path,
                                          "Loop range exceeds decoded duration; using full file");

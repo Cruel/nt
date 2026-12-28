@@ -145,6 +145,8 @@ struct PreparedVideo {
     std::optional<PreparedVideoAlpha> mask_alpha_webp = std::nullopt;
     std::optional<PreparedVideoAudio> cinematic_audio = std::nullopt;
     std::vector<PreparedVideoSubtitle> cinematic_subtitles = {};
+    // The soundtrack was asked for and the source has none, so silence is not a missing file.
+    bool no_source_audio = false;
     [[nodiscard]] const PreparedVideoSubtitle* find_subtitle(std::string_view locale) const noexcept
     {
         for (const auto& track : cinematic_subtitles)

@@ -348,6 +348,20 @@ TEST_CASE("Audio Source bindings are occurrence-local and mounted voices are cap
     CHECK(occurrences.snapshot().stages.size() == 2);
     CHECK(occurrences.snapshot().stages.front().nodes[1].occurrence == nodes[1].occurrence);
 
+    // An audible video takes a voice too. A silent one does not.
+    {
+        auto videos = definitions;
+        StageNode movie{.id = id<StageNodeId>("m0")};
+        Visual picture{.source = compiled::VideoVisual{.video = id<AssetId>("movie")}};
+        movie.attachments.emplace_back(picture);
+        videos.stages.at(id<StageId>("third")).nodes = {movie};
+        CHECK(StageOccurrences{}.recompose(videos, {first, second, third}));
+        picture.video_audio = VideoAudio{.volume = 0};
+        movie.attachments = {picture};
+        videos.stages.at(id<StageId>("third")).nodes = {movie};
+        CHECK_FALSE(StageOccurrences{}.recompose(videos, {first, second, third}));
+    }
+
     const auto rejected = [&](auto change) {
         auto changed = definitions;
         change(changed.compositions.at(component).nodes.front());

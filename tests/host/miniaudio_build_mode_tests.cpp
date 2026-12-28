@@ -1191,6 +1191,478 @@ TEST_CASE("Phase 5B idle DSP probe distinguishes bypass from active filter work"
                 static_cast<unsigned long long>(active[2]));
 }
 
+namespace {
+
+// Two milliseconds-to-level ramps that keep the source position readable from any mixed sample.
+constexpr double ramp_ms = 3000;
+std::vector<std::uint8_t> position_wav(std::uint32_t duration_ms)
+{
+    auto bytes = pcm_wav(48'000, duration_ms * 48 * 2);
+    bytes[22] = 2;                      // Channels.
+    bytes[28] = 0x00, bytes[29] = 0xEE; // 192,000 bytes a second.
+    bytes[30] = 0x02, bytes[31] = 0x00;
+    bytes[32] = 4; // Bytes a frame.
+    const auto data = bytes.size() - std::size_t{duration_ms} * 48 * 4;
+    for (std::size_t frame = 0; frame < std::size_t{duration_ms} * 48; ++frame) {
+        const auto level =
+            static_cast<std::int16_t>(4000 + 24000.0 * static_cast<double>(frame) / (ramp_ms * 48));
+        const std::array<std::int16_t, 2> stereo{level, static_cast<std::int16_t>(-level / 2)};
+        for (std::size_t channel = 0; channel < 2; ++channel) {
+            const auto value = static_cast<std::uint16_t>(stereo[channel]);
+            bytes[data + frame * 4 + channel * 2] = static_cast<std::uint8_t>(value & 0xFF);
+            bytes[data + frame * 4 + channel * 2 + 1] = static_cast<std::uint8_t>(value >> 8);
+        }
+    }
+    return bytes;
+}
+
+// Real mixer behind a Stage of videos. The transport stands in for the Stage Playback Instance.
+class StageVideoMixer final : public RuntimeAudioAssetResolver {
+public:
+    static constexpr double frame_ms = 1000.0 / 60.0;
+    static constexpr std::size_t frame_samples = 800;
+
+    struct Video {
+        core::VideoAudio audio = {};
+        std::uint64_t start_ms = 0;
+        std::optional<std::uint64_t> end_ms = std::nullopt;
+        bool loop = true;
+        const char* asset = "movie";
+    };
+
+    explicit StageVideoMixer(std::vector<Video> placements,
+                             core::StageSpace space = core::StageSpace::Canvas2D,
+                             bool listener = true)
+        : videos(std::move(placements))
+    {
+        auto source = std::make_shared<assets::MemoryAssetSource>();
+        source->add("project:/movie.wav", position_wav(3000));
+        source->add("project:/short.wav", position_wav(1200));
+        assets.mount("project", source);
+        auto owned = make_miniaudio_backend({.enable_device = false});
+        mixer = owned.get();
+        audio = std::make_unique<AudioSystem>(std::move(owned));
+        REQUIRE(audio->initialize(
+            assets, {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+        assets.bind_audio_loader(audio.get());
+        const std::uint64_t mib = 64 * 1024 * 1024;
+        REQUIRE(assets.configure_async_requests(
+            executor, std::make_shared<assets::AssetResidencyManager>(
+                          assets::ResidencyBudget{mib, mib, mib, mib, mib})));
+        leases.emplace(assets, assets::AssetLeaseLookupScope::Runtime);
+        std::vector<assets::StructuredAssetRequestDescriptor> requests;
+        for (const char* path : {"project:/movie.wav", "project:/short.wav"}) {
+            const assets::AudioAssetRequest request{
+                .path = path, .mode = AudioLoadMode::Stream, .kind = AudioClipKind::Ambience};
+            requests.push_back({.request = request,
+                                .cache_key = assets::make_audio_cache_key(
+                                    request, assets.source_generation_on_owner())});
+        }
+        assets::MandatoryAssetRequestGroup group(assets, std::move(requests));
+        REQUIRE(executor.run_until_idle(256));
+        group.poll_on_owner();
+        auto ready = group.take_ready_leases_on_owner();
+        REQUIRE(ready);
+        auto transaction = leases->begin_transaction_on_owner(std::move(*ready),
+                                                              assets.source_generation_on_owner());
+        REQUIRE(transaction.commit_on_owner(false));
+
+        const bool world = space == core::StageSpace::World3D;
+        core::Stage stage{id<core::StageId>("room"), space, {}, {}};
+        core::StageNode camera{.id = id<core::StageNodeId>("camera")};
+        if (world)
+            camera.attachments.emplace_back(core::Camera{core::Perspective3D{}});
+        else
+            camera.attachments.emplace_back(core::Camera{core::Canvas2D{}});
+        stage.nodes.push_back(camera);
+        for (std::size_t i = 0; i < videos.size(); ++i) {
+            const auto& video = videos[i];
+            core::StageNode node{.id = id<core::StageNodeId>(name(i).c_str())};
+            node.transform.position = world ? Vec3{0, 0, -2} : Vec3{960, 540, 0};
+            core::Visual visual;
+            visual.source = core::compiled::VideoVisual{.video = id<core::AssetId>(video.asset),
+                                                        .start_ms = video.start_ms,
+                                                        .end_ms = video.end_ms,
+                                                        .loop = video.loop};
+            visual.video_audio = video.audio;
+            node.attachments.emplace_back(std::move(visual));
+            stage.nodes.push_back(std::move(node));
+        }
+        if (listener)
+            stage.outputs.push_back(
+                {{{}, {id<core::StageNodeId>("camera")}}, core::ViewportOutput{}});
+        const auto mounted =
+            occurrences.recompose({.stages = {{stage.id, stage}}, .compositions = {}},
+                                  std::vector<core::StageMount>{{key, stage.id}});
+        REQUIRE(mounted);
+        stages = occurrences.snapshot();
+        transports.resize(videos.size());
+        for (std::size_t i = 0; i < videos.size(); ++i)
+            transports[i].loop = videos[i].loop;
+        start();
+    }
+
+    ~StageVideoMixer() override
+    {
+        adapter.reset();
+        executor.begin_shutdown();
+        (void)executor.dispatch_owner_completions(std::numeric_limits<std::size_t>::max());
+    }
+
+    // Load and Rollback rebuild the adapter and keep only the transports.
+    void start()
+    {
+        adapter.reset();
+        adapter = std::make_unique<RuntimeAudioAdapter>(*audio, *this, assets);
+        publish();
+    }
+    void publish()
+    {
+        REQUIRE(adapter->prepare_desired({}, {}, false, {}, false, &stages));
+        REQUIRE(adapter->commit_prepared_desired());
+    }
+
+    std::optional<std::string> resolve(const core::AssetId&,
+                                       core::compiled::AudioPurpose) const override
+    {
+        return std::nullopt;
+    }
+    std::optional<RuntimeVideoSoundtrack>
+    video_soundtrack(const core::AssetId& video) const override
+    {
+        if (video.text() == "missing")
+            return RuntimeVideoSoundtrack{"project:/missing.wav", 3000, 3000, missing_is_live};
+        if (video.text() == "trackless")
+            return std::nullopt;
+        if (video.text() == "movie" && !translated)
+            return RuntimeVideoSoundtrack{"project:/movie.wav", 3000, 3000};
+        if (video.text() == "short" || video.text() == "movie")
+            return RuntimeVideoSoundtrack{"project:/short.wav", 1200, 3000};
+        return std::nullopt;
+    }
+
+    // Where the picture is at the current time, before the trim start.
+    [[nodiscard]] double picture_ms(std::size_t index = 0) const
+    {
+        const auto& cursor = transports[index];
+        const auto& video = videos[index];
+        const double end = static_cast<double>(video.end_ms.value_or(3000) - video.start_ms);
+        const double first = cursor.range ? static_cast<double>(cursor.range->start_ms) : 0;
+        const double last = cursor.range ? static_cast<double>(cursor.range->end_ms) : end;
+        const double passed =
+            cursor.paused
+                ? 0
+                : std::chrono::duration<double, std::milli>(now - cursor.anchored_at).count() *
+                      cursor.speed;
+        const double at = cursor.anchor_ms + passed;
+        return cursor.loop && at >= last ? first + std::fmod(at - first, last - first)
+                                         : std::min(at, last);
+    }
+    // Applies one control where the picture now is, or at the given position.
+    core::StageVideoCursor& control(std::size_t index, std::optional<double> position = {})
+    {
+        const double at = position.value_or(picture_ms(index));
+        auto& transport = transports[index];
+        transport.anchor_ms = at;
+        transport.anchored_at = now;
+        return transport;
+    }
+    // Plays frames and returns the largest distance between heard sound and picture. The block
+    // ends one sample before the next frame, so both are read there.
+    double sync_error(std::size_t frame_count, float gain = 1, std::size_t samples = frame_samples)
+    {
+        double worst = 0;
+        const auto& video = videos.front();
+        for (std::size_t i = 0; i < frame_count; ++i) {
+            frame(samples);
+            const auto& range = transports.front().range;
+            const double length =
+                range ? static_cast<double>(range->end_ms - range->start_ms)
+                      : static_cast<double>(video.end_ms.value_or(3000) - video.start_ms);
+            double error =
+                std::abs(heard_ms(gain) - (static_cast<double>(video.start_ms) + picture_ms()));
+            if (transports.front().loop)
+                error = std::min(error, std::abs(length - error));
+            worst = std::max(worst, error);
+        }
+        return worst;
+    }
+    // Draws one frame, then lets the device play `samples` until the next one.
+    const std::vector<float>& frame(std::size_t samples = frame_samples)
+    {
+        auto acoustics =
+            core::refresh_stage_acoustics({}, std::make_shared<core::StageSnapshot>(stages));
+        for (std::size_t i = 0; i < transports.size(); ++i) {
+            auto cursor = transports[i];
+            cursor.elapsed = now - cursor.anchored_at;
+            acoustics.videos.emplace(node(i).occurrence, cursor);
+        }
+        adapter->present_acoustics(std::move(acoustics), std::nullopt);
+        pcm.assign(samples * 2, 0);
+        REQUIRE(mixer->read_headless_pcm(pcm));
+        audio->update(static_cast<float>(frame_ms / 1000));
+        now = std::chrono::microseconds{++frames * 1'000'000 / 60};
+        return pcm;
+    }
+    core::MountedStageNode& node(std::size_t index)
+    {
+        auto& nodes = stages.stages.front().nodes;
+        const core::StageNodeAddress address{{}, {id<core::StageNodeId>(name(index).c_str())}};
+        const auto found = std::ranges::find_if(
+            nodes, [&](const auto& value) { return value.key.address == address; });
+        REQUIRE(found != nodes.end());
+        return *found;
+    }
+    // Source position heard at the end of the last frame, past any 5 ms gain ramp.
+    [[nodiscard]] double heard_ms(float gain = 1) const
+    {
+        const double level = pcm[pcm.size() - 2] / gain * 32768.0;
+        return (level - 4000) / 24000 * ramp_ms;
+    }
+    [[nodiscard]] float peak() const
+    {
+        float result = 0;
+        for (const float sample : pcm)
+            result = std::max(result, std::abs(sample));
+        return result;
+    }
+    [[nodiscard]] std::uint32_t voices() const { return mixer->stats().voices_active; }
+    static std::string name(std::size_t index) { return "video" + std::to_string(index); }
+    template<class T> static T id(const char* text) { return T::create(text).value(); }
+
+    std::vector<Video> videos;
+    assets::AssetManager assets;
+    jobs::InlineJobExecutor executor;
+    AudioBackend* mixer = nullptr;
+    std::unique_ptr<AudioSystem> audio;
+    std::optional<assets::MandatoryPublicationScope> leases;
+    core::StageOccurrences occurrences;
+    core::StageMountKey key{core::RoomPresentationOwner{id<core::RoomId>("room")},
+                            id<core::StageMountSlotId>("main")};
+    core::StageSnapshot stages;
+    std::vector<core::StageVideoCursor> transports;
+    std::unique_ptr<RuntimeAudioAdapter> adapter;
+    std::chrono::microseconds now{0};
+    std::uint64_t frames = 0;
+    std::vector<float> pcm;
+    bool missing_is_live = false;
+    bool translated = false;
+};
+
+} // namespace
+
+TEST_CASE("Stage video soundtracks stay with the picture in rendered PCM",
+          "[audio][engine][stage-video-audio]")
+{
+    // A starting voice reads whole milliseconds, and a mixer block lasts one drawn frame.
+    constexpr double tolerance_ms = 3;
+    const auto report = [](const char* what, double error, double limit = tolerance_ms) {
+        INFO(what << ": worst sync error " << error << " ms");
+        std::printf("stage-video-audio %s: worst sync error %.3f ms\n", what, error);
+        CHECK(error < limit);
+    };
+
+    SECTION("trims, wraps and seeks")
+    {
+        StageVideoMixer sim({{.start_ms = 700, .end_ms = 1200}});
+        report("trimmed loop, 40 wraps", sim.sync_error(1200));
+        CHECK(sim.voices() == 1);
+        double worst = 0;
+        for (const double target : {10.0, 480.0, 250.0, 60.0, 0.0, 499.0, 100.0}) {
+            sim.control(0, target);
+            worst = std::max(worst, sim.sync_error(20));
+        }
+        // A seek under 20 ms keeps the running voice.
+        report("seeks", worst, 20);
+
+        sim.control(0, 120).range = StageMotionRange{100, 300};
+        report("ranged loop", sim.sync_error(120));
+        sim.control(0).range.reset();
+        report("range cleared", sim.sync_error(60));
+        // An unchanged revision is not a new start.
+        const auto started = sim.mixer->stats().voices_started;
+        sim.publish();
+        report("unchanged revision", sim.sync_error(30));
+        CHECK(sim.mixer->stats().voices_started == started);
+        CHECK(sim.voices() == 1);
+    }
+    SECTION("speed, pause and restoration")
+    {
+        StageVideoMixer sim({{}});
+        report("start", sim.sync_error(30));
+        sim.control(0).speed = 2;
+        sim.frame();
+        for (int i = 0; i < 30; ++i) {
+            sim.frame();
+            REQUIRE(sim.peak() == 0);
+        }
+        sim.control(0).speed = 1;
+        report("back to 1x", sim.sync_error(30));
+        sim.control(0).paused = true;
+        sim.frame();
+        sim.frame();
+        CHECK(sim.peak() == 0);
+        // Load keeps only the position, and a paused picture stays paused.
+        sim.start();
+        for (int i = 0; i < 10; ++i) {
+            sim.frame();
+            REQUIRE(sim.peak() == 0);
+        }
+        sim.control(0).paused = false;
+        report("resume after restoration", sim.sync_error(30));
+        sim.start();
+        report("restoration while playing", sim.sync_error(30));
+    }
+    SECTION("a track shorter than the picture")
+    {
+        StageVideoMixer sim({{.start_ms = 1000, .end_ms = 1500, .asset = "short"}});
+        for (int wrap = 0; wrap < 4; ++wrap) {
+            // Audible for 200 ms of every 500 ms.
+            report("short track", sim.sync_error(11));
+            sim.frame();
+            sim.frame();
+            for (int i = 0; i < 16; ++i) {
+                sim.frame();
+                REQUIRE(sim.peak() == 0);
+            }
+            sim.frame(); // The wrap falls inside this frame.
+        }
+    }
+    SECTION("a video that plays once")
+    {
+        StageVideoMixer sim({{.start_ms = 200, .end_ms = 700, .loop = false}});
+        report("one-shot", sim.sync_error(29));
+        for (int i = 0; i < 3; ++i)
+            sim.frame();
+        for (int i = 0; i < 30; ++i) {
+            sim.frame();
+            REQUIRE(sim.peak() == 0);
+        }
+        CHECK(sim.voices() == 0);
+        sim.control(0, 0);
+        report("replay", sim.sync_error(20));
+    }
+    SECTION("output that the platform withholds")
+    {
+        StageVideoMixer sim({{}});
+        sim.frame();
+        sim.audio->pause();
+        for (int i = 0; i < 30; ++i)
+            sim.frame();
+        CHECK(sim.voices() <= 1);
+        sim.audio->resume();
+        sim.frame();
+        report("unlock", sim.sync_error(30));
+        CHECK(sim.voices() == 1);
+    }
+    SECTION("a language change")
+    {
+        StageVideoMixer sim({{}});
+        report("first language", sim.sync_error(20));
+        const auto started = sim.mixer->stats().voices_started;
+        sim.translated = true;
+        sim.adapter->begin_locale_audio_transition(2);
+        report("second language", sim.sync_error(20));
+        CHECK(sim.mixer->stats().voices_started == started + 1);
+    }
+    SECTION("a device clock that is one percent off")
+    {
+        StageVideoMixer sim({{}});
+        const double error = std::max(sim.sync_error(1200, 1, 808), sim.sync_error(1200, 1, 792));
+        std::printf("stage-video-audio device drift: worst sync error %.3f ms\n", error);
+        // The 40 ms limit, and up to 8 ms that the mixer reads ahead of what it reports.
+        CHECK(error > tolerance_ms);
+        CHECK(error < 50);
+    }
+}
+
+TEST_CASE("Stage video soundtracks mix each placement once", "[audio][engine][stage-video-audio]")
+{
+    SECTION("two placements and channels")
+    {
+        StageVideoMixer sim({{.audio = {.volume = 0.5F}}, {.audio = {.volume = 0.25F}}});
+        for (int i = 0; i < 20; ++i)
+            sim.frame();
+        sim.control(1).paused = true;
+        sim.frame();
+        CHECK(sim.sync_error(20, 0.5F) < 3);
+        // The right channel of the file is the inverted half of the left one.
+        CHECK(sim.pcm.back() == Catch::Approx(-sim.pcm[sim.pcm.size() - 2] / 2).margin(1e-3));
+        sim.control(0).paused = true;
+        sim.control(1).paused = false;
+        sim.frame();
+        sim.frame();
+        CHECK(sim.peak() > 0);
+        CHECK(sim.voices() == 1);
+    }
+    SECTION("no listener")
+    {
+        StageVideoMixer sim({{}}, core::StageSpace::Canvas2D, false);
+        for (int i = 0; i < 20; ++i) {
+            sim.frame();
+            REQUIRE(sim.peak() == 0);
+        }
+        const auto voices = sim.adapter->video_voice_samples();
+        REQUIRE(voices.size() == 1);
+        CHECK(std::abs(voices[0].audio_ms - voices[0].picture_ms) < 30);
+    }
+    SECTION("a source that moves around the listener")
+    {
+        StageVideoMixer sim({{.audio = {.mode = core::AcousticMode::Spatial}}},
+                            core::StageSpace::World3D);
+        const auto balance = [&](float x) {
+            sim.stages.desired[sim.node(0).key].position = Vec3{x, 0, -2};
+            for (int i = 0; i < 10; ++i)
+                sim.frame();
+            return std::pair{std::abs(sim.pcm[sim.pcm.size() - 2]), std::abs(sim.pcm.back())};
+        };
+        const auto [left_l, left_r] = balance(-3);
+        const auto [right_l, right_r] = balance(3);
+        CHECK(left_l > left_r * 1.5F);
+        CHECK(right_r > right_l * 1.5F);
+        CHECK(sim.voices() == 1);
+    }
+    SECTION("a rejected revision keeps the published mix")
+    {
+        StageVideoMixer sim({{}, {.asset = "trackless"}});
+        CHECK(sim.sync_error(10) < 3);
+        CHECK(sim.adapter->attached_voice_count() == 1);
+        const auto started = sim.mixer->stats().voices_started;
+        auto candidate = sim.stages;
+        for (auto& attachment : sim.node(1).attachments)
+            if (auto* visual = std::get_if<core::Visual>(&attachment))
+                visual->source = core::compiled::VideoVisual{
+                    .video = sim.id<core::AssetId>("missing"), .loop = true};
+        std::swap(candidate, sim.stages);
+        const auto rejected = sim.adapter->prepare_desired({}, {}, false, {}, false, &candidate);
+        REQUIRE_FALSE(rejected);
+        CHECK(rejected.error().front().code == "runtime_audio.video_lease_missing");
+        sim.adapter->discard_prepared_desired();
+        CHECK(sim.sync_error(10) < 3);
+        CHECK(sim.mixer->stats().voices_started == started);
+        // One that finished preparing during Play waits for the next revision instead.
+        sim.missing_is_live = true;
+        REQUIRE(sim.adapter->prepare_desired({}, {}, false, {}, false, &candidate));
+        REQUIRE(sim.adapter->commit_prepared_desired());
+        CHECK(sim.sync_error(10) < 3);
+        CHECK(sim.adapter->attached_voice_count() == 1);
+    }
+    SECTION("teardown")
+    {
+        StageVideoMixer sim({{}});
+        sim.frame();
+        CHECK(sim.voices() == 1);
+        sim.stages = {};
+        sim.transports.clear();
+        sim.publish();
+        sim.frame();
+        sim.frame();
+        CHECK(sim.peak() == 0);
+        CHECK(sim.voices() == 0);
+        CHECK(sim.adapter->attached_voice_count() == 0);
+    }
+}
+
 TEST_CASE("Phase 5B checkpoint reconstruction restores real mixer output and localized loops",
           "[phase5b][rollback][audio]")
 {

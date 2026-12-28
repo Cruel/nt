@@ -812,7 +812,9 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
                 }
             }
             std::optional<PreparedVideoAudio> cinematic_audio;
-            if (const auto* audio = json_access::member(*value, "cinematicAudio")) {
+            const auto* audio = json_access::member(*value, "cinematicAudio");
+            const bool no_source_audio = audio && audio->is_null();
+            if (audio && !no_source_audio) {
                 const auto ap = pointer + "/cinematicAudio";
                 if (decoder.object(*audio, ap, {"contentHash", "path", "durationMs"})) {
                     const auto* audio_hash_value = decoder.required(*audio, "contentHash", ap);
@@ -963,7 +965,7 @@ decode_prepared_media_catalog_json(std::string_view text, std::string source_pat
                 output.videos.push_back(
                     {std::move(*asset), std::move(*hash), std::move(*browser_video),
                      std::move(samples), std::move(alpha_webp), std::move(mask_alpha_webp),
-                     std::move(cinematic_audio), std::move(cinematic_subtitles)});
+                     std::move(cinematic_audio), std::move(cinematic_subtitles), no_source_audio});
         }
     } else if (videos_value) {
         decoder.error("type", "Expected an array.", "/videos");

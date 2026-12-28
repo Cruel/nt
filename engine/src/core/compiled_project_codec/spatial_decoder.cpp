@@ -2370,7 +2370,11 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
         result.bindings.contains("visual.source") || result.bindings.contains("visual.tint")) {
         core::Visual visual;
         if (const auto* item = field(value, "visual"))
-            visual.source = decode_visual(decoder, *item, pointer_child(path, "visual"));
+            visual.source =
+                decode_visual(decoder, *item, pointer_child(path, "visual"), &visual.video_audio);
+        if (visual.video_audio && result.bindings.contains("visual.source"))
+            decoder.error(k_code_variant, "A bound Visual source cannot have video audio.",
+                          pointer_child(pointer_child(path, "visual"), "audio"));
         if (const auto* item = field(value, "visualOutput"))
             visual.surface = surface_source(decoder, *item, pointer_child(path, "visualOutput"));
         if (const auto* item = field(value, "visualColor"))

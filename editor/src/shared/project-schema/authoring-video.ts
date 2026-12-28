@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AuthoringProject } from './authoring-project';
 
 const strict = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
 
@@ -451,6 +452,40 @@ function resolveRealizedAssetIdForLocale(
     current = project.localization?.locales?.[current]?.parentLocale ?? null;
   }
   return assetId;
+}
+
+/** Whether a Stage placement plays the soundtrack of this file, or of an Asset it translates. */
+export function isAudibleStageVideoAsset(
+  project: Pick<AuthoringProject, 'stages' | 'compositions' | 'rooms' | 'localization'>,
+  assetId: string,
+): boolean {
+  type Node = {
+    visual?: { kind?: string; audio?: unknown; video?: { $ref?: { id?: string } } };
+    children?: Node[];
+  };
+  const plays = (id: string | undefined) =>
+    id !== undefined &&
+    (id === assetId ||
+      Object.values(project.localization?.assets ?? {}).some((targets) => {
+        const target = targets[id];
+        return target && 'asset' in target && target.asset.$ref.id === assetId;
+      }));
+  const audible = (node: Node | undefined): boolean =>
+    !!node &&
+    ((node.visual?.kind === 'video' &&
+      node.visual.audio !== undefined &&
+      plays(node.visual.video?.$ref?.id)) ||
+      (node.children ?? []).some(audible));
+  for (const record of [
+    ...Object.values(project.stages ?? {}),
+    ...Object.values(project.compositions ?? {}),
+  ])
+    if (((record.data as { nodes?: Node[] })?.nodes ?? []).some(audible)) return true;
+  return Object.values(project.rooms ?? {}).some((room) =>
+    (
+      (room.data as { stages?: { inline?: { background?: Node; nodes?: Node[] } }[] })?.stages ?? []
+    ).some(({ inline }) => audible(inline?.background) || (inline?.nodes ?? []).some(audible)),
+  );
 }
 
 function walkStageNodesForVideoTrims(
