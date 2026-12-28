@@ -253,13 +253,14 @@ extern "C"
     const auto start = [&] {
         // One decoded and one streamed voice in eight is muted. Quiet voices keep the sum below
         // full scale.
-        const auto voice =
-            backend->play(clips[started % 2], {.bus = AudioBus::Ambience,
-                                               .volume = started % 8 % 7 ? 0.02F : 0.0F,
-                                               .stereo_gains = core::StereoGains{0, 0},
-                                               .mono_fold = true,
-                                               .loop = true,
-                                               .seekable = true});
+        AudioPlaybackDesc desc;
+        desc.bus = AudioBus::Ambience;
+        desc.volume = started % 8 % 7 ? 0.02F : 0.0F;
+        desc.stereo_gains = core::StereoGains{0, 0};
+        desc.mono_fold = true;
+        desc.loop = true;
+        desc.seekable = true;
+        const auto voice = backend->play(clips[started % 2], desc);
         ++started;
         voices.push_back(voice);
         return static_cast<bool>(voice);
