@@ -112,11 +112,11 @@
     },
     "shared": {
       "disposition": "shared native Scene/Dialogue field controls; local Model playback command drafts including humanoid intents and external VRMA selection with automatic validated atomic owner-scoped commits",
-      "evidence": "src/renderer/test/scene-editor.test.tsx, src/renderer/test/dialogue-editor.test.tsx, src/renderer/test/model-playback-fields.test.tsx"
+      "evidence": "src/renderer/test/scene-editor.test.tsx, src/renderer/test/dialogue-editor.test.tsx, src/renderer/test/model-playback-fields.test.tsx, src/renderer/test/stage-audio-fields.test.tsx"
     },
     "scenes": {
       "disposition": "native fields and semantic timeline/event operations including automatic validated atomic Model playback instruction commits",
-      "evidence": "src/renderer/test/scene-editor.test.tsx"
+      "evidence": "src/renderer/test/scene-editor.test.tsx, src/renderer/test/stage-audio-fields.test.tsx"
     },
     "scripts": {
       "disposition": "source-backed script buffer; explicit Apply",
@@ -267,6 +267,15 @@
       "onCommit": 1,
       "onValueChange": 7
     },
+    "AudioLoopRangeFields.tsx": {
+      "onChange": 1,
+      "onValueChange": 1
+    },
+    "AudioSpatialBindingFields.tsx": {
+      "onChange": 2,
+      "onPick": 5,
+      "onValueChange": 6
+    },
     "characters/CharacterEditor.tsx": {
       "onChange": 45,
       "onClick": 26,
@@ -292,7 +301,7 @@
       "onClick": 9
     },
     "dialogues/DialogueEditor.tsx": {
-      "onChange": 55,
+      "onChange": 56,
       "onCheckedChange": 23,
       "onClick": 31,
       "onCommit": 6,
@@ -538,19 +547,23 @@
     },
     "scenes/SceneEditor.tsx": {
       "onBlur": 1,
-      "onChange": 77,
+      "onChange": 78,
       "onCheckedChange": 23,
       "onClick": 22,
       "onCommit": 7,
-      "onValueChange": 80
+      "onValueChange": 76
     },
     "scenes/SceneStageFields.tsx": {
       "onClick": 1,
       "onValue": 10,
       "onValueChange": 6
     },
+    "scenes/StageAudioFields.tsx": {
+      "onChange": 2,
+      "onValueChange": 1
+    },
     "scenes/StagePlaybackFields.tsx": {
-      "onChange": 8,
+      "onChange": 9,
       "onCheckedChange": 5,
       "onValueChange": 6
     },
@@ -649,9 +662,6 @@
       "onCommit": 1,
       "onScrub": 4,
       "onScrubCancel": 4
-    },
-    "stages/inspector/StageImageSelect.tsx": {
-      "onChange": 1
     },
     "stages/inspector/StageLayoutSurfaceInspector.tsx": {
       "onBlur": 1,
@@ -780,7 +790,7 @@
       "onChangeOrientation": 1,
       "onChangeSnap": 1,
       "onClick": 11,
-      "onCommit": 10,
+      "onCommit": 11,
       "onCommitLayering": 1,
       "onCommitPatch": 1,
       "onCommitTransform": 1,
@@ -801,7 +811,7 @@
       "onPositionChange": 1,
       "onPreviewVisibility": 2,
       "onRegion": 1,
-      "onRemove": 16,
+      "onRemove": 17,
       "onRenamed": 1,
       "onResetInspection": 1,
       "onResetView": 1,
@@ -856,7 +866,7 @@
       "onValueChange": 5
     },
     "stages/StageRootInspector.tsx": {
-      "onChange": 2,
+      "onChange": 3,
       "onClick": 1,
       "onError": 2
     },
@@ -1002,6 +1012,14 @@
       "onPointerCancel": 1,
       "onPointerDown": 1,
       "onPointerUp": 1
+    },
+    "stages/inspector/StageAssetSelect.tsx": {
+      "onChange": 1
+    },
+    "stages/inspector/StageAudioSourceInspector.tsx": {
+      "onChange": 5,
+      "onCheckedChange": 1,
+      "onCommit": 1
     }
   }
 }

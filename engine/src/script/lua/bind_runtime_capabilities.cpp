@@ -1530,13 +1530,13 @@ parse_stage_audio_arguments(sol::variadic_args args, StageAudioField field, std:
                                        "explicitly to clear the override"));
     StageAudioArguments result;
     for (std::size_t i = 0; i < names; ++i) {
-        const sol::object name = args.get<sol::object>(receiver + static_cast<int>(i));
+        const sol::object name = args[receiver + static_cast<int>(i)];
         if (name.get_type() != sol::type::string)
             return Result::failure(
                 invalid(std::string(code), "Audio playback targets are strings"));
         result.names.push_back(name.as<std::string>());
     }
-    const sol::object value = args.get<sol::object>(count - 1);
+    const sol::object value = args[count - 1];
     const bool clear = filter_nil(value);
     if (field == StageAudioField::Playing) {
         if (!clear && value.get_type() != sol::type::boolean)
