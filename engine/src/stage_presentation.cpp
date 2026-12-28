@@ -2395,13 +2395,15 @@ const RealizedStageFrame* StagePresentationBackend::frame() const noexcept
 core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sample_disposable(
     const core::StageTransformSamples& transforms, const core::StageViewOverrides& views,
     const core::StageBoundsSamples& bounds,
-    const core::StageEvaluationSamples::ModelMotionSamples& models)
+    const core::StageEvaluationSamples::ModelMotionSamples& models,
+    const core::StageEvaluationSamples::StageParameterSamples& parameters)
 {
     const auto* committed = frame();
     if (!committed)
         return failure<RealizedStageFrame>("stage.preview_sample_missing",
                                            "No committed Stage frame to sample");
-    return sample_disposable(*committed, transforms, views, bounds, std::nullopt, {}, models);
+    return sample_disposable(*committed, transforms, views, bounds, std::nullopt, {}, models,
+                             parameters);
 }
 
 core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sample_disposable(
@@ -2410,7 +2412,8 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
     std::optional<Size> camera_preview_viewport,
     const std::function<RenderSurfaceLease(Rect, bool, RenderSurfaceFormat)>&
         camera_preview_surface,
-    const core::StageEvaluationSamples::ModelMotionSamples& models)
+    const core::StageEvaluationSamples::ModelMotionSamples& models,
+    const core::StageEvaluationSamples::StageParameterSamples& parameters)
 {
     using Result = core::Result<RealizedStageFrame, core::Diagnostics>;
     if (!source.snapshot)
@@ -2483,6 +2486,8 @@ core::Result<RealizedStageFrame, core::Diagnostics> StagePresentationBackend::sa
     evaluation.disposable = transforms;
     evaluation.model_disposable = models;
     sampled.ambient_samples.eval.model_disposable = models;
+    evaluation.parameter_disposable = parameters;
+    sampled.ambient_samples.eval.parameter_disposable = parameters;
     ModelVisualPass spring_pass(sampled, m_clock, false);
     const auto spring_sampler = spring_pass.sampler();
     const auto damping_sampler = spring_pass.damping_sampler();

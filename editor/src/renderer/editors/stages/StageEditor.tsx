@@ -50,6 +50,7 @@ import {
 } from '@/preview/use-stage-transient-scrub';
 import { subscribeStageViewportEvents } from '@/preview/stage-viewport-events';
 import {
+  applyStageParameterOverlay,
   StageViewportTransactionQueue,
   type StageViewportDrag,
 } from '@/preview/stage-viewport-transaction';
@@ -67,6 +68,7 @@ import {
   defaultStageViewportInspectionOptions,
   type StageViewportInspectionOptions,
   type StageViewportInspectionSnapshot,
+  type ViewportStageParameters,
   type ViewportTransform,
 } from '../../../shared/preview-protocol';
 import { usePreferencesStore } from '@/stores/preferences-store';
@@ -434,6 +436,7 @@ export function StageEditor({
     key: string;
     transform?: ViewportTransform;
     bounds?: ViewportBounds;
+    stageParameters?: ViewportStageParameters;
   } | null>(null);
   const [, queueChanged] = useState(0);
   const [tool, setTool] = useState<NonNullable<StageViewportEditConfig['tool']>>('select');
@@ -622,6 +625,17 @@ export function StageEditor({
       selection?.node.text?.bounds ??
       selection?.node.bounds)
     : undefined;
+  const stageParameterReadout = selectedKey
+    ? (() => {
+        const queued = queueRef.current?.stageParameterReadout(JSON.parse(selectedKey) as string[]);
+        const live = activeReadout?.key === selectedKey ? activeReadout.stageParameters : undefined;
+        return queued || live ? { ...queued, ...live } : undefined;
+      })()
+    : undefined;
+  const liveEffectOverlay =
+    selection && stageParameterReadout
+      ? applyStageParameterOverlay(selection.node, stageParameterReadout)
+      : null;
   useEffect(() => {
     if (!lease || !edit || !projectInstanceId || !space) return;
     let active: { id: string; key: string; transaction: StageViewportDrag } | null = null;
@@ -795,6 +809,8 @@ export function StageEditor({
             });
           } else if (event.intent?.kind === 'bounds') {
             setActiveReadout({ key, bounds: event.intent.bounds });
+          } else if (event.intent?.kind === 'stage-parameter') {
+            setActiveReadout({ key, stageParameters: event.intent.parameters });
           } else if (event.intent?.kind === 'attachment' || event.intent?.kind === 'model-node') {
             // Native viewport readout and helper geometry are authoritative.
             setActiveReadout(null);
@@ -2311,7 +2327,11 @@ export function StageEditor({
                         node={node}
                         space={space}
                         project={project}
-                        compositing={node.compositing}
+                        compositing={
+                          liveEffectOverlay?.field === 'compositing' && liveEffectOverlay.compositing
+                            ? liveEffectOverlay.compositing
+                            : node.compositing
+                        }
                         surfaces={surfaceIds}
                         siblings={siblings}
                         disabled={nodeReadOnly}
@@ -2365,7 +2385,11 @@ export function StageEditor({
                         key={`deformation:${selection.key}`}
                         world={space === 'world-3d'}
                         project={project}
-                        deformation={node.deformation}
+                        deformation={
+                          liveEffectOverlay?.field === 'deformation' && liveEffectOverlay.deformation
+                            ? liveEffectOverlay.deformation
+                            : node.deformation
+                        }
                         disabled={nodeReadOnly}
                         transientScrub={nodeReadOnly ? undefined : transientScrub}
                         onCommit={async (nextDeformation) => {

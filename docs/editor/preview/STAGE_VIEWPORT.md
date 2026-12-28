@@ -125,6 +125,11 @@ each video is waited for only once.
 
 - **Pivot** (Canvas) changes pivot and position together so the picture does not move. They are saved as a pair.
 - **Bounds** resizes with eight handles. The result needs a full document, not a delta.
+- **Mask and Deformation** handles edit Visual Mask offset, rotation and scale, deformation pivots,
+  directions, angles, scales and amplitudes, parameter-mode Interactive Ripple centers and radii, and
+  individual populated Weighted Transform slots on writable Canvas artwork, flattened groups and World
+  planes. Live drags update disposable Stage Parameters and synchronize the Inspector; release commits
+  one undoable edit, and bound or motion-driven parameters hide their handles.
 - **Dropping** an image, Animation, video or Composition onto a Canvas creates one node at that point. A drop
   made against an old revision is refused.
 - **Lights** are shown as icons and guides. Their properties are edited in the Inspector.

@@ -3309,7 +3309,8 @@ void Engine::Impl::draw_focused_camera_preview()
     auto rendered = m_focused_stage.sample_disposable(
         *frame, current ? sample->transforms : core::StageTransformSamples{}, {},
         current ? sample->bounds : core::StageBoundsSamples{}, authored, allocate,
-        current ? sample->models : core::StageEvaluationSamples::ModelMotionSamples{});
+        current ? sample->models : core::StageEvaluationSamples::ModelMotionSamples{},
+        current ? sample->parameters : core::StageEvaluationSamples::StageParameterSamples{});
     if (!rendered)
         return;
     m_camera_preview_surfaces.resize(slot);
@@ -5334,14 +5335,15 @@ void Engine::Impl::render()
                 sample.transforms.clear();
                 sample.bounds.clear();
                 sample.models.clear();
+                sample.parameters.clear();
             }
             auto views = resolve_workspace_views(*stage_frame, sample.views);
             if (sample.transforms.empty() && sample.bounds.empty() && sample.models.empty() &&
-                views.empty()) {
+                sample.parameters.empty() && views.empty()) {
                 m_focused_stage_samples.reset();
             } else {
-                auto sampled = stage_backend.sample_disposable(sample.transforms, views,
-                                                               sample.bounds, sample.models);
+                auto sampled = stage_backend.sample_disposable(
+                    sample.transforms, views, sample.bounds, sample.models, sample.parameters);
                 if (sampled)
                     tooling_stage_frame = std::move(sampled).value();
                 else
@@ -7226,7 +7228,8 @@ float EngineTooling::focused_stage_reference_per_logical_pixel(const Engine& eng
 bool EngineTooling::set_focused_stage_samples(
     Engine& engine, std::uint64_t generation, core::StageTransformSamples samples,
     core::StageViewOverrides views, core::StageBoundsSamples bounds,
-    core::StageEvaluationSamples::ModelMotionSamples models)
+    core::StageEvaluationSamples::ModelMotionSamples models,
+    core::StageEvaluationSamples::StageParameterSamples parameters)
 {
     const auto view = focused_stage_view(engine);
     if (!view || view->generation != generation)
@@ -7245,7 +7248,8 @@ bool EngineTooling::set_focused_stage_samples(
                                   std::move(keyed_views),
                                   std::move(bounds),
                                   view->composition_owner.has_value(),
-                                  std::move(models)};
+                                  std::move(models),
+                                  std::move(parameters)};
     engine.m_impl->m_focused_stage_sampled_frame.reset();
     return true;
 }
@@ -7447,7 +7451,7 @@ const RealizedStageFrame* EngineTooling::focused_stage_sampled_frame(const Engin
         const auto& sample = *impl.m_focused_stage_samples;
         auto sampled = impl.m_focused_stage.sample_disposable(
             sample.transforms, resolve_workspace_views(*view->frame, sample.views), sample.bounds,
-            sample.models);
+            sample.models, sample.parameters);
         if (!sampled)
             return nullptr;
         impl.m_focused_stage_sampled_frame = std::move(sampled).value();

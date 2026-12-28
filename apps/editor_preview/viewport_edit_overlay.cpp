@@ -1879,6 +1879,38 @@ bool ViewportEditOverlay::can_transform(const core::MountedStage& stage,
             !writes_channel(samples->finite));
 }
 
+bool ViewportEditOverlay::can_edit_stage_parameter(
+    const core::MountedStage& stage, const core::MountedStageNode& node, std::string_view parameter,
+    const core::StageEvaluationSamples* samples) const
+{
+    if (!writable(stage, node))
+        return false;
+    if (node.transform_bindings.contains(std::string(parameter)))
+        return false;
+    if (!core::stage_parameter(node.attachments, node.flatten, parameter))
+        return false;
+    for (const auto& driver : node.reactive_drivers)
+        if (driver.property == core::ReactiveProperty::StageParameter &&
+            driver.parameter == parameter)
+            return false;
+    if (!samples)
+        return true;
+    const auto writes_parameter =
+        [&](const core::StageEvaluationSamples::StageParameterSamples& layer) {
+            const auto found = layer.find(node.occurrence);
+            return found != layer.end() && found->second.contains(std::string(parameter));
+        };
+    if (writes_parameter(samples->parameter_motion_replace) ||
+        writes_parameter(samples->parameter_motion_finite) ||
+        writes_parameter(samples->parameter_motion_additive))
+        return false;
+    if (const auto controller = samples->controllers.find(node.occurrence);
+        controller != samples->controllers.end() &&
+        controller->second.stage_parameters.contains(std::string(parameter)))
+        return false;
+    return true;
+}
+
 bool ViewportEditOverlay::begin_canvas_move(const core::MountedStage& stage,
                                             const core::CanvasStageOutputFrame& output,
                                             core::StageOccurrenceId occurrence, Vec2 pointer,
@@ -2764,6 +2796,22 @@ bool ViewportEditOverlay::begin_world_group_transform(
 std::optional<ViewportEditOverlay::Readout> ViewportEditOverlay::readout() const
 {
     char summary[192];
+    if (m_effect) {
+        const auto found = m_effect->sample.parameters.find(m_effect->parameter);
+        if (found != m_effect->sample.parameters.end()) {
+            if (const auto* number = std::get_if<double>(&found->second)) {
+                const bool angle = m_effect->kind == EffectHandleKind::MaskRotation ||
+                                   m_effect->kind == EffectHandleKind::DeformAngle ||
+                                   m_effect->kind == EffectHandleKind::WeightedRotation;
+                std::snprintf(summary, sizeof(summary), angle ? "%.1f°" : "%.2f", *number);
+            } else if (const auto* vec = std::get_if<std::array<double, 2>>(&found->second)) {
+                std::snprintf(summary, sizeof(summary), "%.2f, %.2f", (*vec)[0], (*vec)[1]);
+            } else {
+                summary[0] = '\0';
+            }
+            return Readout{m_effect->label, summary, false};
+        }
+    }
     if (m_resize) {
         if (const auto& attachment = m_resize->sample.attachment) {
             if (const auto* box = std::get_if<core::InputBox>(&attachment->geometry)) {
@@ -2815,6 +2863,197 @@ std::optional<ViewportEditOverlay::Readout> ViewportEditOverlay::readout() const
 
 bool ViewportEditOverlay::update(Vec2 pointer, std::uint64_t generation, CanvasModifiers modifiers)
 {
+    if (m_effect) {
+        if (m_effect->generation != generation) {
+            cancel();
+            return false;
+        }
+        auto& e = *m_effect;
+        std::optional<Vec2> cur_local;
+        if (e.world) {
+            const auto local =
+                world_text_pointer(e.world->projection, e.world->camera_world, e.world->viewport,
+                                   e.world->world_to_local, pointer);
+            if (local)
+                cur_local = Vec2{local->x, local->y};
+        } else {
+            const auto local =
+                core::transform_point(e.reference_to_local, {pointer.x, pointer.y, 0});
+            if (std::isfinite(local.x) && std::isfinite(local.y))
+                cur_local = Vec2{local.x, local.y};
+        }
+        if (!cur_local)
+            return false;
+        const auto snap = m_snap.value_or(ViewportSnapConfig{false, 8, 15, .1f});
+        const bool do_snap = snap.enabled != modifiers.ctrl_or_cmd;
+        const auto snap_val = [&](double v, double step) {
+            return do_snap && step > 0 ? std::round(v / step) * step : v;
+        };
+        const Vec2 delta_local{cur_local->x - e.start_local.x, cur_local->y - e.start_local.y};
+        const double w = e.rect.width;
+        const double h = e.rect.height;
+        const double up = e.y_up ? -1.0 : 1.0;
+        const auto local_to_uv = [&](Vec2 p) -> std::array<double, 2> {
+            return {
+                (static_cast<double>(p.x) - e.rect.x) / w,
+                e.y_up ? 1.0 - (static_cast<double>(p.y) - e.rect.y) / h
+                       : (static_cast<double>(p.y) - e.rect.y) / h,
+            };
+        };
+        core::StageParameterValue next = e.original;
+        switch (e.kind) {
+        case EffectHandleKind::MaskOffset: {
+            const auto orig = std::get<std::array<double, 2>>(e.original);
+            if (e.mask_local_coords) {
+                next = std::array<double, 2>{
+                    snap_val(orig[0] + delta_local.x, snap.move_step),
+                    snap_val(orig[1] + delta_local.y, snap.move_step),
+                };
+            } else {
+                const double du = static_cast<double>(delta_local.x) / w;
+                const double dv = up * static_cast<double>(delta_local.y) / h;
+                next = std::array<double, 2>{
+                    snap_val(orig[0] + du, 0.05),
+                    snap_val(orig[1] + dv, 0.05),
+                };
+            }
+            break;
+        }
+        case EffectHandleKind::MaskRotation:
+        case EffectHandleKind::DeformAngle:
+        case EffectHandleKind::WeightedRotation: {
+            const double dx = static_cast<double>(cur_local->x) - e.origin_local.x;
+            const double dy = static_cast<double>(cur_local->y) - e.origin_local.y;
+            if (std::hypot(dx, dy) < 1e-4)
+                return false;
+            const float cur_angle = static_cast<float>(std::atan2(dy, dx));
+            float step = cur_angle - e.previous_pointer_angle;
+            while (step > std::numbers::pi_v<float>)
+                step -= 2.f * std::numbers::pi_v<float>;
+            while (step < -std::numbers::pi_v<float>)
+                step += 2.f * std::numbers::pi_v<float>;
+            e.previous_pointer_angle = cur_angle;
+            e.accumulated_angle_degrees += step * 180.f / std::numbers::pi_v<float>;
+            const double orig = std::get<double>(e.original);
+            double angle = orig + e.accumulated_angle_degrees;
+            if (do_snap)
+                angle = std::round(angle / snap.rotate_step_degrees) * snap.rotate_step_degrees;
+            next = angle;
+            break;
+        }
+        case EffectHandleKind::MaskScale: {
+            const double rad =
+                static_cast<double>(e.reference_angle_degrees) * std::numbers::pi / 180.0;
+            const double c = std::cos(rad), s = std::sin(rad);
+            const double dx = static_cast<double>(cur_local->x) - e.origin_local.x;
+            const double dy = static_cast<double>(cur_local->y) - e.origin_local.y;
+            const double mx = c * dx + s * dy;
+            const double my = -s * dx + c * dy;
+            double sx = 2.0 * e.corner_sign.x * mx / w;
+            double sy = 2.0 * e.corner_sign.y * my / h;
+            if (modifiers.shift) {
+                const auto orig = std::get<std::array<double, 2>>(e.original);
+                const double ratio =
+                    std::max(sx / std::max(orig[0], 1e-4), sy / std::max(orig[1], 1e-4));
+                sx = orig[0] * ratio;
+                sy = orig[1] * ratio;
+            }
+            sx = std::max(0.01, snap_val(sx, snap.scale_step));
+            sy = std::max(0.01, snap_val(sy, snap.scale_step));
+            next = std::array<double, 2>{sx, sy};
+            break;
+        }
+        case EffectHandleKind::DeformPivot:
+        case EffectHandleKind::RippleCenter:
+        case EffectHandleKind::WeightedPivot: {
+            const auto orig = std::get<std::array<double, 2>>(e.original);
+            const auto start_uv = local_to_uv(e.start_local);
+            const auto cur_uv = local_to_uv(*cur_local);
+            next = std::array<double, 2>{
+                snap_val(orig[0] + (cur_uv[0] - start_uv[0]), 0.05),
+                snap_val(orig[1] + (cur_uv[1] - start_uv[1]), 0.05),
+            };
+            break;
+        }
+        case EffectHandleKind::DeformDirection: {
+            const double dx = static_cast<double>(cur_local->x) - e.origin_local.x;
+            const double dy = static_cast<double>(cur_local->y) - e.origin_local.y;
+            const double len = std::hypot(dx, dy);
+            if (!(len > 1e-4))
+                return false;
+            double angle = std::atan2(dy, dx);
+            if (do_snap && snap.rotate_step_degrees > 0) {
+                const double step_rad = snap.rotate_step_degrees * std::numbers::pi / 180.0;
+                angle = std::round(angle / step_rad) * step_rad;
+            }
+            next = std::array<double, 2>{std::cos(angle), std::sin(angle)};
+            break;
+        }
+        case EffectHandleKind::DeformAmplitude: {
+            if (std::holds_alternative<std::array<double, 2>>(e.original)) {
+                const auto orig = std::get<std::array<double, 2>>(e.original);
+                next = std::array<double, 2>{
+                    snap_val(orig[0] + delta_local.x, snap.move_step),
+                    snap_val(orig[1] + delta_local.y, snap.move_step),
+                };
+            } else {
+                const double proj =
+                    (static_cast<double>(cur_local->x) - e.origin_local.x) * e.direction_unit.x +
+                    (static_cast<double>(cur_local->y) - e.origin_local.y) * e.direction_unit.y;
+                next = std::max(0.0, snap_val(proj, snap.move_step));
+            }
+            break;
+        }
+        case EffectHandleKind::RippleRadius: {
+            const double dist = std::hypot(static_cast<double>(cur_local->x) - e.origin_local.x,
+                                           static_cast<double>(cur_local->y) - e.origin_local.y);
+            next = std::max(0.0, snap_val(dist, snap.move_step));
+            break;
+        }
+        case EffectHandleKind::DeformScale: {
+            double sx = 2.0 * (static_cast<double>(cur_local->x) - e.origin_local.x) / w;
+            double sy = 2.0 * (static_cast<double>(cur_local->y) - e.origin_local.y) / h;
+            if (modifiers.shift) {
+                const double u = std::max(sx, sy);
+                sx = sy = u;
+            }
+            sx = std::max(0.0, snap_val(sx, snap.scale_step));
+            sy = std::max(0.0, snap_val(sy, snap.scale_step));
+            next = std::array<double, 2>{sx, sy};
+            break;
+        }
+        case EffectHandleKind::WeightedTranslation: {
+            const auto orig = std::get<std::array<double, 2>>(e.original);
+            next = std::array<double, 2>{
+                snap_val(orig[0] + delta_local.x, snap.move_step),
+                snap_val(orig[1] + delta_local.y, snap.move_step),
+            };
+            break;
+        }
+        case EffectHandleKind::WeightedScale: {
+            const double rad =
+                static_cast<double>(e.reference_angle_degrees) * std::numbers::pi / 180.0;
+            const double c = std::cos(rad), s = std::sin(rad);
+            const double dx = static_cast<double>(cur_local->x) - e.origin_local.x;
+            const double dy = static_cast<double>(cur_local->y) - e.origin_local.y;
+            const double mx = c * dx + s * dy;
+            const double my = -s * dx + c * dy;
+            double sx = 4.0 * mx / w;
+            double sy = 4.0 * my / h;
+            if (modifiers.shift) {
+                const double u = std::abs(sx) >= std::abs(sy) ? sx : sy;
+                sx = sy = u;
+            }
+            sx = snap_val(sx, snap.scale_step);
+            sy = snap_val(sy, snap.scale_step);
+            next = std::array<double, 2>{sx, sy};
+            break;
+        }
+        }
+        next = core::constrain_stage_parameter(e.parameter, next, e.original);
+        e.sample.parameters.insert_or_assign(e.parameter, next);
+        return true;
+    }
     if (m_resize) {
         if (m_resize->generation != generation) {
             cancel();
@@ -3421,6 +3660,7 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
     released.erase(released.begin(), released.begin() + retired.size());
     auto drags = m_drags;
     auto resize = m_resize;
+    auto effect = m_effect;
     const auto resolve = [&](const core::AuthoredStageNodeId& source, core::StageOccurrenceId prior,
                              std::optional<EditOperation> operation = std::nullopt,
                              bool group = false) -> std::optional<core::StageOccurrenceId> {
@@ -3479,6 +3719,23 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
                 return false;
             entry.bounds->occurrence = *occurrence;
         }
+        if (entry.effect) {
+            auto occurrence = resolve(entry.effect->source, entry.effect->occurrence);
+            if (!occurrence)
+                return false;
+            bool all_editable = false;
+            for (const auto& stage : snapshot.stages)
+                for (const auto& node : stage.nodes)
+                    if (node.occurrence == *occurrence) {
+                        all_editable =
+                            std::ranges::all_of(entry.effect->parameters, [&](const auto& item) {
+                                return can_edit_stage_parameter(stage, node, item.first);
+                            });
+                    }
+            if (!all_editable)
+                return false;
+            entry.effect->occurrence = *occurrence;
+        }
         entry.generation = next;
     }
     for (auto& drag : drags) {
@@ -3516,12 +3773,792 @@ bool ViewportEditOverlay::rebind(const core::StageSnapshot& snapshot, std::uint6
         resize->sample.occurrence = *occurrence;
         resize->generation = next;
     }
+    if (effect) {
+        auto occurrence = resolve(effect->sample.source, effect->sample.occurrence);
+        if (!occurrence || effect->generation != previous)
+            return false;
+        bool editable = false;
+        for (const auto& stage : snapshot.stages)
+            for (const auto& node : stage.nodes)
+                if (node.occurrence == *occurrence)
+                    editable = can_edit_stage_parameter(stage, node, effect->parameter);
+        if (!editable)
+            return false;
+        effect->sample.occurrence = *occurrence;
+        effect->generation = next;
+    }
     m_released = std::move(released);
     m_drags = std::move(drags);
     m_resize = std::move(resize);
+    m_effect = std::move(effect);
     if (m_group_driver)
         m_group_driver->generation = next;
     return true;
+}
+
+namespace {
+struct EffectSurface {
+    Rect rect{};
+    bool y_up = false;
+    core::Mat4 local_to_reference = core::identity_matrix;
+    core::Mat4 reference_to_local = core::identity_matrix;
+    const core::WorldStageOutputFrame* world_output = nullptr;
+    core::Mat4 local_to_world = core::identity_matrix;
+    core::Mat4 world_to_local = core::identity_matrix;
+
+    [[nodiscard]] Vec2 uv_to_local(Vec2 uv) const noexcept
+    {
+        return {
+            rect.x + uv.x * rect.width,
+            y_up ? rect.y + (1.f - uv.y) * rect.height : rect.y + uv.y * rect.height,
+        };
+    }
+    [[nodiscard]] std::optional<Vec2> project(Vec2 local) const noexcept
+    {
+        if (world_output) {
+            const auto world_pos = core::transform_point(local_to_world, {local.x, local.y, 0});
+            return project_world_point(*world_output, world_pos);
+        }
+        const auto ref = core::transform_point(local_to_reference, {local.x, local.y, 0});
+        if (!std::isfinite(ref.x) || !std::isfinite(ref.y))
+            return std::nullopt;
+        return Vec2{ref.x, ref.y};
+    }
+    [[nodiscard]] std::optional<Vec2> unproject(Vec2 pointer) const noexcept
+    {
+        if (world_output) {
+            const auto local =
+                world_text_pointer(world_output->projection, world_output->camera_world,
+                                   world_output->viewport, world_to_local, pointer);
+            return local ? std::optional<Vec2>{Vec2{local->x, local->y}} : std::nullopt;
+        }
+        const auto local = core::transform_point(reference_to_local, {pointer.x, pointer.y, 0});
+        if (!std::isfinite(local.x) || !std::isfinite(local.y))
+            return std::nullopt;
+        return Vec2{local.x, local.y};
+    }
+};
+
+std::optional<EffectSurface>
+resolve_canvas_effect_surface(const core::CanvasStageOutputFrame& output,
+                              const core::MountedStageNode& node)
+{
+    if (node.flatten) {
+        const auto group = output.groups.find(node.occurrence);
+        if (group == output.groups.end() || !group->second.frame_inverse)
+            return std::nullopt;
+        const Rect rect =
+            group->second.bounds.value_or(group->second.shared_bounds.value_or(output.viewport));
+        if (!(rect.width > 0) || !(rect.height > 0))
+            return std::nullopt;
+        return EffectSurface{rect, false, group->second.frame, *group->second.frame_inverse};
+    }
+    for (const auto& sprite : output.sprites) {
+        if (sprite.node != node.occurrence)
+            continue;
+        const Rect rect = sprite.visual.bounds;
+        if (!(rect.width > 0) || !(rect.height > 0))
+            continue;
+        const auto inverse = core::inverse_affine(sprite.projected);
+        if (!inverse)
+            continue;
+        return EffectSurface{rect, false, sprite.projected, *inverse};
+    }
+    return std::nullopt;
+}
+
+std::optional<EffectSurface> resolve_world_effect_surface(const core::WorldStageOutputFrame& output,
+                                                          const core::MountedStageNode& node)
+{
+    for (const auto& draw : output.draws) {
+        if (draw.node != node.occurrence)
+            continue;
+        const auto* rect = std::get_if<Rect>(&draw.shape);
+        if (!rect || !(rect->width > 0) || !(rect->height > 0))
+            continue;
+        const auto inverse = core::inverse_affine(draw.world);
+        if (!inverse)
+            continue;
+        EffectSurface surface{};
+        surface.rect = *rect;
+        surface.y_up = true;
+        surface.world_output = &output;
+        surface.local_to_world = draw.world;
+        surface.world_to_local = *inverse;
+        return surface;
+    }
+    return std::nullopt;
+}
+
+Vec2 normalize_or(Vec2 v, Vec2 fallback) noexcept
+{
+    const float len = std::hypot(v.x, v.y);
+    return len > 1e-5f && std::isfinite(len) ? Vec2{v.x / len, v.y / len} : fallback;
+}
+
+std::vector<ViewportEditOverlay::EffectHandle>
+build_effect_handles(const ViewportEditOverlay& overlay, const core::MountedStage& stage,
+                     const EffectSurface& surface, const core::MountedStageNode& node,
+                     std::uint64_t generation, float reference_per_logical,
+                     const core::StageEvaluationSamples* samples)
+{
+    std::vector<ViewportEditOverlay::EffectHandle> handles;
+    if (!overlay.writable(stage, node))
+        return handles;
+
+    const auto displayed = overlay.displayed_parameter_samples(generation);
+    const auto displayed_it = displayed.find(node.occurrence);
+    const auto eval_params =
+        samples ? core::evaluate_stage_parameters(node, *samples) : node.desired_parameters;
+
+    const auto apply_effective = [&](auto& target) {
+        core::apply_stage_parameters(target, eval_params);
+        if (displayed_it != displayed.end())
+            core::apply_stage_parameters(target, displayed_it->second);
+    };
+    const auto can_edit = [&](std::string_view parameter) {
+        return overlay.can_edit_stage_parameter(stage, node, parameter, samples);
+    };
+    const float w = surface.rect.width;
+    const float h = surface.rect.height;
+    const float min_dim = std::min(w, h);
+    const float up = surface.y_up ? -1.f : 1.f;
+    const auto add_segment = [&](std::vector<std::array<Vec2, 2>>& guides, Vec2 a, Vec2 b) {
+        const auto pa = surface.project(a);
+        const auto pb = surface.project(b);
+        if (pa && pb)
+            guides.push_back({*pa, *pb});
+    };
+
+    // 1. Visual Mask handles
+    if (const auto* authored_mask = core::stage_visual_mask(node.attachments)) {
+        auto mask = *authored_mask;
+        apply_effective(mask);
+        const bool local_coords =
+            mask.coordinates == stage_node_registry::VisualMaskCoordinates::local;
+        const Vec2 center_base = surface.uv_to_local({0.5f, 0.5f});
+        const Vec2 mask_center{
+            center_base.x + (local_coords ? mask.offset.x : mask.offset.x * w),
+            center_base.y + (local_coords ? mask.offset.y : up * mask.offset.y * h),
+        };
+        const float rad = mask.rotation * std::numbers::pi_v<float> / 180.f;
+        const float c = std::cos(rad), s = std::sin(rad);
+        const auto mask_pt = [&](Vec2 m) -> Vec2 {
+            return {mask_center.x + c * m.x - s * m.y, mask_center.y + s * m.x + c * m.y};
+        };
+        const float hw = 0.5f * w * mask.scale.x;
+        const float hh = 0.5f * h * mask.scale.y;
+        const std::array<Vec2, 4> corners{
+            mask_pt({-hw, -hh}),
+            mask_pt({hw, -hh}),
+            mask_pt({hw, hh}),
+            mask_pt({-hw, hh}),
+        };
+        const std::array<Vec2, 4> corner_signs{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}};
+        if (can_edit("compositing.mask.offset")) {
+            if (const auto pt = surface.project(mask_center)) {
+                ViewportEditOverlay::EffectHandle handle{
+                    ViewportEditOverlay::EffectHandleKind::MaskOffset,
+                    "compositing.mask.offset",
+                    "Mask Offset",
+                    *pt,
+                    "move",
+                };
+                for (std::size_t i = 0; i < 4; ++i)
+                    add_segment(handle.guide_segments, corners[i], corners[(i + 1) % 4]);
+                handles.push_back(std::move(handle));
+            }
+        }
+        if (can_edit("compositing.mask.scale")) {
+            for (std::size_t i = 0; i < 4; ++i) {
+                if (const auto pt = surface.project(corners[i])) {
+                    handles.push_back({
+                        ViewportEditOverlay::EffectHandleKind::MaskScale,
+                        "compositing.mask.scale",
+                        "Mask Scale",
+                        *pt,
+                        (i == 0 || i == 2) ? "nwse-resize" : "nesw-resize",
+                        {},
+                        -1,
+                        corner_signs[i],
+                    });
+                }
+            }
+        }
+        if (can_edit("compositing.mask.rotation")) {
+            const Vec2 top_mid = mask_pt({0, surface.y_up ? hh : -hh});
+            const auto p_center = surface.project(mask_center);
+            const auto p_top = surface.project(top_mid);
+            if (p_center && p_top) {
+                Vec2 screen_dir{p_top->x - p_center->x, p_top->y - p_center->y};
+                screen_dir = normalize_or(screen_dir, {0.f, -1.f});
+                const float stalk = 22.f * reference_per_logical;
+                const Vec2 rot_pt{p_top->x + screen_dir.x * stalk, p_top->y + screen_dir.y * stalk};
+                handles.push_back({
+                    ViewportEditOverlay::EffectHandleKind::MaskRotation,
+                    "compositing.mask.rotation",
+                    "Mask Rotation",
+                    rot_pt,
+                    "grab",
+                    {{*p_top, rot_pt}},
+                });
+            }
+        }
+    }
+
+    // 2. Deformation handles
+    if (const auto* authored_deform = core::stage_deformation(node.attachments)) {
+        auto deform = *authored_deform;
+        apply_effective(deform);
+        const float guide_len = std::max(0.25f * min_dim, 1e-3f);
+        if (const auto* sway = std::get_if<core::SwayDeformation>(&deform.behavior)) {
+            const Vec2 anchor = surface.uv_to_local(sway->anchor);
+            const Vec2 dir = normalize_or(sway->direction, {1, 0});
+            const Vec2 perp{-dir.y, dir.x};
+            if (can_edit("deformation.sway.anchor")) {
+                if (const auto pt = surface.project(anchor))
+                    handles.push_back({ViewportEditOverlay::EffectHandleKind::DeformPivot,
+                                       "deformation.sway.anchor", "Sway Anchor", *pt, "move"});
+            }
+            if (can_edit("deformation.sway.direction")) {
+                const Vec2 tip{anchor.x + dir.x * guide_len, anchor.y + dir.y * guide_len};
+                if (const auto pt = surface.project(tip)) {
+                    ViewportEditOverlay::EffectHandle h{
+                        ViewportEditOverlay::EffectHandleKind::DeformDirection,
+                        "deformation.sway.direction", "Sway Direction", *pt, "grab"};
+                    add_segment(h.guide_segments, anchor, tip);
+                    handles.push_back(std::move(h));
+                }
+            }
+            if (can_edit("deformation.sway.amplitude")) {
+                const float dist = sway->amplitude > 0 ? sway->amplitude : 0.15f * min_dim;
+                const Vec2 tip{anchor.x + perp.x * dist, anchor.y + perp.y * dist};
+                if (const auto pt = surface.project(tip)) {
+                    ViewportEditOverlay::EffectHandle h{
+                        ViewportEditOverlay::EffectHandleKind::DeformAmplitude,
+                        "deformation.sway.amplitude", "Sway Amplitude", *pt, "grab"};
+                    add_segment(h.guide_segments, anchor, tip);
+                    handles.push_back(std::move(h));
+                }
+            }
+        } else if (const auto* bend = std::get_if<core::BendDeformation>(&deform.behavior)) {
+            const Vec2 pivot = surface.uv_to_local(bend->pivot);
+            const Vec2 axis = normalize_or(bend->axis, {0, 1});
+            if (can_edit("deformation.bend.pivot")) {
+                if (const auto pt = surface.project(pivot))
+                    handles.push_back({ViewportEditOverlay::EffectHandleKind::DeformPivot,
+                                       "deformation.bend.pivot", "Bend Pivot", *pt, "move"});
+            }
+            if (can_edit("deformation.bend.axis")) {
+                const Vec2 tip{pivot.x + axis.x * guide_len, pivot.y + axis.y * guide_len};
+                if (const auto pt = surface.project(tip)) {
+                    ViewportEditOverlay::EffectHandle h{
+                        ViewportEditOverlay::EffectHandleKind::DeformDirection,
+                        "deformation.bend.axis", "Bend Axis", *pt, "grab"};
+                    add_segment(h.guide_segments, pivot, tip);
+                    handles.push_back(std::move(h));
+                }
+            }
+            if (can_edit("deformation.bend.angle")) {
+                const float rad = bend->angle * std::numbers::pi_v<float> / 180.f;
+                const float c = std::cos(rad), s = std::sin(rad);
+                const Vec2 rot_axis{c * axis.x - s * axis.y, s * axis.x + c * axis.y};
+                const float r = guide_len * 1.15f;
+                const Vec2 tip{pivot.x + rot_axis.x * r, pivot.y + rot_axis.y * r};
+                if (const auto pt = surface.project(tip)) {
+                    ViewportEditOverlay::EffectHandle h{
+                        ViewportEditOverlay::EffectHandleKind::DeformAngle,
+                        "deformation.bend.angle", "Bend Angle", *pt, "grab"};
+                    add_segment(h.guide_segments, pivot, tip);
+                    handles.push_back(std::move(h));
+                }
+            }
+        } else if (const auto* wave = std::get_if<core::WaveDeformation>(&deform.behavior)) {
+            const Vec2 center = surface.uv_to_local({0.5f, 0.5f});
+            const Vec2 dir = normalize_or(wave->direction, {1, 0});
+            const Vec2 perp{-dir.y, dir.x};
+            if (can_edit("deformation.wave.direction")) {
+                const Vec2 tip{center.x + dir.x * guide_len, center.y + dir.y * guide_len};
+                if (const auto pt = surface.project(tip)) {
+                    ViewportEditOverlay::EffectHandle h{
+                        ViewportEditOverlay::EffectHandleKind::DeformDirection,
+                        "deformation.wave.direction", "Wave Direction", *pt, "grab"};
+                    add_segment(h.guide_segments, center, tip);
+                    handles.push_back(std::move(h));
+                }
+            }
+            if (can_edit("deformation.wave.amplitude")) {
+                const float dist = wave->amplitude > 0 ? wave->amplitude : 0.15f * min_dim;
+                const Vec2 tip{center.x + perp.x * dist, center.y + perp.y * dist};
+                if (const auto pt = surface.project(tip)) {
+                    ViewportEditOverlay::EffectHandle h{
+                        ViewportEditOverlay::EffectHandleKind::DeformAmplitude,
+                        "deformation.wave.amplitude", "Wave Amplitude", *pt, "grab"};
+                    add_segment(h.guide_segments, center, tip);
+                    handles.push_back(std::move(h));
+                }
+            }
+        } else if (const auto* expand = std::get_if<core::ExpandDeformation>(&deform.behavior)) {
+            const Vec2 pivot = surface.uv_to_local(expand->pivot);
+            if (can_edit("deformation.expand.pivot")) {
+                if (const auto pt = surface.project(pivot))
+                    handles.push_back({ViewportEditOverlay::EffectHandleKind::DeformPivot,
+                                       "deformation.expand.pivot", "Expand Pivot", *pt, "move"});
+            }
+            if (can_edit("deformation.expand.scale")) {
+                const Vec2 tip{pivot.x + 0.5f * w * expand->scale.x,
+                               pivot.y + 0.5f * h * expand->scale.y};
+                if (const auto pt = surface.project(tip)) {
+                    ViewportEditOverlay::EffectHandle h{
+                        ViewportEditOverlay::EffectHandleKind::DeformScale,
+                        "deformation.expand.scale", "Expand Scale", *pt, "nwse-resize"};
+                    add_segment(h.guide_segments, pivot, tip);
+                    handles.push_back(std::move(h));
+                }
+            }
+        } else if (const auto* map =
+                       std::get_if<core::DisplacementMapDeformation>(&deform.behavior)) {
+            const Vec2 center = surface.uv_to_local({0.5f, 0.5f});
+            if (can_edit("deformation.displacementMap.amplitude")) {
+                const bool zero = std::hypot(map->amplitude.x, map->amplitude.y) < 1e-4f;
+                const Vec2 tip{center.x + (zero ? 0.2f * w : map->amplitude.x),
+                               center.y + (zero ? 0.f : map->amplitude.y)};
+                if (const auto pt = surface.project(tip)) {
+                    ViewportEditOverlay::EffectHandle h{
+                        ViewportEditOverlay::EffectHandleKind::DeformAmplitude,
+                        "deformation.displacementMap.amplitude", "Displacement Amplitude", *pt,
+                        "move"};
+                    add_segment(h.guide_segments, center, tip);
+                    handles.push_back(std::move(h));
+                }
+            }
+        } else if (const auto* ripple =
+                       std::get_if<core::InteractiveRippleDeformation>(&deform.behavior)) {
+            const bool param_center = ripple->center_mode == core::RippleCenterMode::parameter;
+            const Vec2 center =
+                surface.uv_to_local(param_center ? ripple->center : Vec2{0.5f, 0.5f});
+            if (param_center && can_edit("deformation.interactiveRipple.center")) {
+                if (const auto pt = surface.project(center)) {
+                    ViewportEditOverlay::EffectHandle h{
+                        ViewportEditOverlay::EffectHandleKind::RippleCenter,
+                        "deformation.interactiveRipple.center", "Ripple Center", *pt, "move"};
+                    if (ripple->radius > 0) {
+                        constexpr int segments = 24;
+                        for (int i = 0; i < segments; ++i) {
+                            const float a0 = 2.f * std::numbers::pi_v<float> * i / segments;
+                            const float a1 = 2.f * std::numbers::pi_v<float> * (i + 1) / segments;
+                            add_segment(h.guide_segments,
+                                        {center.x + ripple->radius * std::cos(a0),
+                                         center.y + ripple->radius * std::sin(a0)},
+                                        {center.x + ripple->radius * std::cos(a1),
+                                         center.y + ripple->radius * std::sin(a1)});
+                        }
+                    }
+                    handles.push_back(std::move(h));
+                }
+            }
+            if (can_edit("deformation.interactiveRipple.radius")) {
+                const float r = ripple->radius > 0 ? ripple->radius : 0.2f * min_dim;
+                const Vec2 tip{center.x + r, center.y};
+                if (const auto pt = surface.project(tip)) {
+                    ViewportEditOverlay::EffectHandle h{
+                        ViewportEditOverlay::EffectHandleKind::RippleRadius,
+                        "deformation.interactiveRipple.radius", "Ripple Radius", *pt, "ew-resize"};
+                    add_segment(h.guide_segments, center, tip);
+                    handles.push_back(std::move(h));
+                }
+            }
+            if (can_edit("deformation.interactiveRipple.amplitude")) {
+                const float amp = ripple->amplitude > 0 ? ripple->amplitude : 0.15f * min_dim;
+                const Vec2 tip{center.x, center.y + (surface.y_up ? amp : -amp)};
+                if (const auto pt = surface.project(tip)) {
+                    ViewportEditOverlay::EffectHandle h{
+                        ViewportEditOverlay::EffectHandleKind::DeformAmplitude,
+                        "deformation.interactiveRipple.amplitude", "Ripple Amplitude", *pt,
+                        "ns-resize"};
+                    add_segment(h.guide_segments, center, tip);
+                    handles.push_back(std::move(h));
+                }
+            }
+        } else if (const auto* weighted =
+                       std::get_if<core::WeightedTransformDeformation>(&deform.behavior)) {
+            constexpr std::array<char, 4> channel_names{'r', 'g', 'b', 'a'};
+            constexpr std::array<const char*, 4> channel_labels{"R", "G", "B", "A"};
+            for (std::size_t slot_index = 0; slot_index < weighted->slots.size(); ++slot_index) {
+                if (!weighted->slots[slot_index])
+                    continue;
+                const auto& slot = *weighted->slots[slot_index];
+                const std::string prefix =
+                    std::string("deformation.weightedTransform.") + channel_names[slot_index] + ".";
+                const std::string slot_tag = std::string("Slot ") + channel_labels[slot_index];
+                const Vec2 pivot = surface.uv_to_local(slot.pivot);
+                const Vec2 translated{pivot.x + slot.translation.x, pivot.y + slot.translation.y};
+                const float rad = slot.rotation * std::numbers::pi_v<float> / 180.f;
+                const float c = std::cos(rad), s = std::sin(rad);
+                if (can_edit(prefix + "pivot")) {
+                    if (const auto pt = surface.project(pivot))
+                        handles.push_back({ViewportEditOverlay::EffectHandleKind::WeightedPivot,
+                                           prefix + "pivot",
+                                           slot_tag + " Pivot",
+                                           *pt,
+                                           "move",
+                                           {},
+                                           static_cast<std::int8_t>(slot_index)});
+                }
+                if (can_edit(prefix + "translation")) {
+                    const bool zero = std::hypot(slot.translation.x, slot.translation.y) < 1e-3f;
+                    const auto p_pivot = surface.project(pivot);
+                    const auto p_trans = surface.project(translated);
+                    if (p_pivot && p_trans) {
+                        Vec2 pt = *p_trans;
+                        if (zero)
+                            pt.x += 18.f * reference_per_logical;
+                        handles.push_back(
+                            {ViewportEditOverlay::EffectHandleKind::WeightedTranslation,
+                             prefix + "translation",
+                             slot_tag + " Translation",
+                             pt,
+                             "move",
+                             {{*p_pivot, pt}},
+                             static_cast<std::int8_t>(slot_index)});
+                    }
+                }
+                if (can_edit(prefix + "rotation")) {
+                    const Vec2 up_local{surface.y_up ? -s : s, surface.y_up ? c : -c};
+                    const Vec2 tip{translated.x + up_local.x * 0.2f * min_dim,
+                                   translated.y + up_local.y * 0.2f * min_dim};
+                    if (const auto pt = surface.project(tip)) {
+                        ViewportEditOverlay::EffectHandle h{
+                            ViewportEditOverlay::EffectHandleKind::WeightedRotation,
+                            prefix + "rotation",
+                            slot_tag + " Rotation",
+                            *pt,
+                            "grab",
+                            {},
+                            static_cast<std::int8_t>(slot_index)};
+                        add_segment(h.guide_segments, translated, tip);
+                        handles.push_back(std::move(h));
+                    }
+                }
+                if (can_edit(prefix + "scale")) {
+                    const Vec2 local_off{0.25f * w * slot.scale.x, 0.25f * h * slot.scale.y};
+                    const Vec2 tip{translated.x + c * local_off.x - s * local_off.y,
+                                   translated.y + s * local_off.x + c * local_off.y};
+                    if (const auto pt = surface.project(tip)) {
+                        ViewportEditOverlay::EffectHandle h{
+                            ViewportEditOverlay::EffectHandleKind::WeightedScale,
+                            prefix + "scale",
+                            slot_tag + " Scale",
+                            *pt,
+                            "nwse-resize",
+                            {},
+                            static_cast<std::int8_t>(slot_index)};
+                        add_segment(h.guide_segments, translated, tip);
+                        handles.push_back(std::move(h));
+                    }
+                }
+            }
+        }
+    }
+
+    return handles;
+}
+} // namespace
+
+std::vector<ViewportEditOverlay::EffectHandle> ViewportEditOverlay::effect_handles(
+    const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
+    const core::MountedStageNode& node, std::uint64_t generation, float reference_per_logical,
+    const core::StageEvaluationSamples* samples) const
+{
+    if (stage.space != core::StageSpace::Canvas2D || stage.key != output.stage)
+        return {};
+    const auto surface = resolve_canvas_effect_surface(output, node);
+    if (!surface)
+        return {};
+    return build_effect_handles(*this, stage, *surface, node, generation, reference_per_logical,
+                                samples);
+}
+
+std::vector<ViewportEditOverlay::EffectHandle> ViewportEditOverlay::effect_handles(
+    const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+    const core::MountedStageNode& node, std::uint64_t generation, float reference_per_logical,
+    const core::StageEvaluationSamples* samples) const
+{
+    if (stage.space != core::StageSpace::World3D || stage.key != output.stage)
+        return {};
+    const auto surface = resolve_world_effect_surface(output, node);
+    if (!surface)
+        return {};
+    return build_effect_handles(*this, stage, *surface, node, generation, reference_per_logical,
+                                samples);
+}
+
+std::optional<ViewportEditOverlay::EffectHandle>
+ViewportEditOverlay::hit_effect_handle(std::span<const EffectHandle> handles, Vec2 pointer,
+                                       float radius) const
+{
+    const float limit = radius * radius;
+    std::optional<EffectHandle> best;
+    float best_distance = limit;
+    for (const auto& handle : handles) {
+        const float dx = pointer.x - handle.point.x;
+        const float dy = pointer.y - handle.point.y;
+        const float dist = dx * dx + dy * dy;
+        if (dist <= best_distance) {
+            best_distance = dist;
+            best = handle;
+        }
+    }
+    return best;
+}
+
+bool ViewportEditOverlay::begin_effect_drag(const core::MountedStage& stage,
+                                            const core::CanvasStageOutputFrame& output,
+                                            core::StageOccurrenceId occurrence, Vec2 pointer,
+                                            const EffectHandle& handle, std::uint64_t generation,
+                                            const core::StageEvaluationSamples* samples)
+{
+    if (dragging() || stage.space != core::StageSpace::Canvas2D || stage.key != output.stage ||
+        !output.viewport.contains(pointer))
+        return false;
+    const auto node =
+        std::ranges::find(stage.nodes, occurrence, &core::MountedStageNode::occurrence);
+    if (node == stage.nodes.end() ||
+        !can_edit_stage_parameter(stage, *node, handle.parameter, samples))
+        return false;
+    const auto surface = resolve_canvas_effect_surface(output, *node);
+    if (!surface)
+        return false;
+    const auto start_local = surface->unproject(pointer);
+    if (!start_local)
+        return false;
+    const auto displayed = displayed_parameter_samples(generation);
+    const auto displayed_it = displayed.find(occurrence);
+    const auto eval_params =
+        samples ? core::evaluate_stage_parameters(*node, *samples) : node->desired_parameters;
+    auto orig = core::stage_parameter(node->attachments, node->flatten, handle.parameter);
+    if (const auto it = eval_params.find(handle.parameter); it != eval_params.end())
+        orig = it->second;
+    if (displayed_it != displayed.end())
+        if (const auto it = displayed_it->second.find(handle.parameter);
+            it != displayed_it->second.end())
+            orig = it->second;
+    if (!orig)
+        return false;
+
+    EffectDrag drag{
+        .sample = {node->authored, occurrence, {{handle.parameter, *orig}}},
+        .kind = handle.kind,
+        .parameter = handle.parameter,
+        .label = handle.label,
+        .original = *orig,
+        .rect = surface->rect,
+        .y_up = false,
+        .reference_to_local = surface->reference_to_local,
+        .start_local = *start_local,
+        .corner_sign = handle.corner_sign,
+        .generation = generation,
+    };
+
+    const auto apply_effective = [&](auto& target) {
+        core::apply_stage_parameters(target, eval_params);
+        if (displayed_it != displayed.end())
+            core::apply_stage_parameters(target, displayed_it->second);
+    };
+    if (const auto* authored_mask = core::stage_visual_mask(node->attachments);
+        authored_mask && (handle.kind == EffectHandleKind::MaskOffset ||
+                          handle.kind == EffectHandleKind::MaskRotation ||
+                          handle.kind == EffectHandleKind::MaskScale)) {
+        auto mask = *authored_mask;
+        apply_effective(mask);
+        drag.mask_local_coords =
+            mask.coordinates == stage_node_registry::VisualMaskCoordinates::local;
+        const Vec2 base = surface->uv_to_local({0.5f, 0.5f});
+        drag.origin_local = {
+            base.x + (drag.mask_local_coords ? mask.offset.x : mask.offset.x * surface->rect.width),
+            base.y +
+                (drag.mask_local_coords ? mask.offset.y : mask.offset.y * surface->rect.height),
+        };
+        drag.reference_angle_degrees = mask.rotation;
+    } else if (const auto* authored_deform = core::stage_deformation(node->attachments)) {
+        auto deform = *authored_deform;
+        apply_effective(deform);
+        if (const auto* sway = std::get_if<core::SwayDeformation>(&deform.behavior)) {
+            drag.origin_local = surface->uv_to_local(sway->anchor);
+            const Vec2 dir = normalize_or(sway->direction, {1, 0});
+            drag.direction_unit = {-dir.y, dir.x};
+        } else if (const auto* bend = std::get_if<core::BendDeformation>(&deform.behavior)) {
+            drag.origin_local = surface->uv_to_local(bend->pivot);
+        } else if (const auto* wave = std::get_if<core::WaveDeformation>(&deform.behavior)) {
+            drag.origin_local = surface->uv_to_local({0.5f, 0.5f});
+            const Vec2 dir = normalize_or(wave->direction, {1, 0});
+            drag.direction_unit = {-dir.y, dir.x};
+        } else if (const auto* expand = std::get_if<core::ExpandDeformation>(&deform.behavior)) {
+            drag.origin_local = surface->uv_to_local(expand->pivot);
+        } else if (const auto* ripple =
+                       std::get_if<core::InteractiveRippleDeformation>(&deform.behavior)) {
+            const bool param_center = ripple->center_mode == core::RippleCenterMode::parameter;
+            drag.origin_local =
+                surface->uv_to_local(param_center ? ripple->center : Vec2{0.5f, 0.5f});
+            drag.direction_unit = {0.f, -1.f};
+        } else if (const auto* weighted =
+                       std::get_if<core::WeightedTransformDeformation>(&deform.behavior);
+                   weighted && handle.slot >= 0 && handle.slot < 4 &&
+                   weighted->slots[static_cast<std::size_t>(handle.slot)]) {
+            const auto& slot = *weighted->slots[static_cast<std::size_t>(handle.slot)];
+            const Vec2 pivot = surface->uv_to_local(slot.pivot);
+            drag.origin_local = {pivot.x + slot.translation.x, pivot.y + slot.translation.y};
+            drag.reference_angle_degrees = slot.rotation;
+        }
+    }
+    drag.previous_pointer_angle =
+        static_cast<float>(std::atan2(static_cast<double>(start_local->y) - drag.origin_local.y,
+                                      static_cast<double>(start_local->x) - drag.origin_local.x));
+    m_effect = std::move(drag);
+    return true;
+}
+
+bool ViewportEditOverlay::begin_effect_drag(const core::MountedStage& stage,
+                                            const core::WorldStageOutputFrame& output,
+                                            core::StageOccurrenceId occurrence, Vec2 pointer,
+                                            const EffectHandle& handle, std::uint64_t generation,
+                                            const core::StageEvaluationSamples* samples)
+{
+    if (dragging() || stage.space != core::StageSpace::World3D || stage.key != output.stage ||
+        !output.viewport.contains(pointer))
+        return false;
+    const auto node =
+        std::ranges::find(stage.nodes, occurrence, &core::MountedStageNode::occurrence);
+    if (node == stage.nodes.end() ||
+        !can_edit_stage_parameter(stage, *node, handle.parameter, samples))
+        return false;
+    const auto surface = resolve_world_effect_surface(output, *node);
+    if (!surface)
+        return false;
+    const auto start_local = surface->unproject(pointer);
+    if (!start_local)
+        return false;
+    const auto displayed = displayed_parameter_samples(generation);
+    const auto displayed_it = displayed.find(occurrence);
+    const auto eval_params =
+        samples ? core::evaluate_stage_parameters(*node, *samples) : node->desired_parameters;
+    auto orig = core::stage_parameter(node->attachments, node->flatten, handle.parameter);
+    if (const auto it = eval_params.find(handle.parameter); it != eval_params.end())
+        orig = it->second;
+    if (displayed_it != displayed.end())
+        if (const auto it = displayed_it->second.find(handle.parameter);
+            it != displayed_it->second.end())
+            orig = it->second;
+    if (!orig)
+        return false;
+
+    EffectDrag drag{
+        .sample = {node->authored, occurrence, {{handle.parameter, *orig}}},
+        .kind = handle.kind,
+        .parameter = handle.parameter,
+        .label = handle.label,
+        .original = *orig,
+        .rect = surface->rect,
+        .y_up = true,
+        .world = EffectDrag::WorldProjection{output.projection, output.camera_world,
+                                             output.viewport, surface->world_to_local},
+        .start_local = *start_local,
+        .corner_sign = handle.corner_sign,
+        .generation = generation,
+    };
+
+    const auto apply_effective = [&](auto& target) {
+        core::apply_stage_parameters(target, eval_params);
+        if (displayed_it != displayed.end())
+            core::apply_stage_parameters(target, displayed_it->second);
+    };
+    if (const auto* authored_mask = core::stage_visual_mask(node->attachments);
+        authored_mask && (handle.kind == EffectHandleKind::MaskOffset ||
+                          handle.kind == EffectHandleKind::MaskRotation ||
+                          handle.kind == EffectHandleKind::MaskScale)) {
+        auto mask = *authored_mask;
+        apply_effective(mask);
+        drag.mask_local_coords =
+            mask.coordinates == stage_node_registry::VisualMaskCoordinates::local;
+        const Vec2 base = surface->uv_to_local({0.5f, 0.5f});
+        drag.origin_local = {
+            base.x + (drag.mask_local_coords ? mask.offset.x : mask.offset.x * surface->rect.width),
+            base.y +
+                (drag.mask_local_coords ? mask.offset.y : -mask.offset.y * surface->rect.height),
+        };
+        drag.reference_angle_degrees = mask.rotation;
+    } else if (const auto* authored_deform = core::stage_deformation(node->attachments)) {
+        auto deform = *authored_deform;
+        apply_effective(deform);
+        if (const auto* sway = std::get_if<core::SwayDeformation>(&deform.behavior)) {
+            drag.origin_local = surface->uv_to_local(sway->anchor);
+            const Vec2 dir = normalize_or(sway->direction, {1, 0});
+            drag.direction_unit = {-dir.y, dir.x};
+        } else if (const auto* bend = std::get_if<core::BendDeformation>(&deform.behavior)) {
+            drag.origin_local = surface->uv_to_local(bend->pivot);
+        } else if (const auto* wave = std::get_if<core::WaveDeformation>(&deform.behavior)) {
+            drag.origin_local = surface->uv_to_local({0.5f, 0.5f});
+            const Vec2 dir = normalize_or(wave->direction, {1, 0});
+            drag.direction_unit = {-dir.y, dir.x};
+        } else if (const auto* expand = std::get_if<core::ExpandDeformation>(&deform.behavior)) {
+            drag.origin_local = surface->uv_to_local(expand->pivot);
+        } else if (const auto* ripple =
+                       std::get_if<core::InteractiveRippleDeformation>(&deform.behavior)) {
+            const bool param_center = ripple->center_mode == core::RippleCenterMode::parameter;
+            drag.origin_local =
+                surface->uv_to_local(param_center ? ripple->center : Vec2{0.5f, 0.5f});
+            drag.direction_unit = {0.f, 1.f};
+        } else if (const auto* weighted =
+                       std::get_if<core::WeightedTransformDeformation>(&deform.behavior);
+                   weighted && handle.slot >= 0 && handle.slot < 4 &&
+                   weighted->slots[static_cast<std::size_t>(handle.slot)]) {
+            const auto& slot = *weighted->slots[static_cast<std::size_t>(handle.slot)];
+            const Vec2 pivot = surface->uv_to_local(slot.pivot);
+            drag.origin_local = {pivot.x + slot.translation.x, pivot.y + slot.translation.y};
+            drag.reference_angle_degrees = slot.rotation;
+        }
+    }
+    drag.previous_pointer_angle =
+        static_cast<float>(std::atan2(static_cast<double>(start_local->y) - drag.origin_local.y,
+                                      static_cast<double>(start_local->x) - drag.origin_local.x));
+    m_effect = std::move(drag);
+    return true;
+}
+
+std::optional<ViewportEditOverlay::EffectSample>
+ViewportEditOverlay::effect_sample(std::uint64_t generation) const
+{
+    if (!m_effect || m_effect->generation != generation)
+        return std::nullopt;
+    return m_effect->sample;
+}
+
+std::optional<ViewportEditOverlay::EffectSample>
+ViewportEditOverlay::promote_effect(std::string id, std::uint64_t generation)
+{
+    if (!m_effect || m_effect->generation != generation || id.empty())
+        return std::nullopt;
+    auto sample = m_effect->sample;
+    m_released.push_back(Released{std::move(id), generation, {}, std::nullopt, sample});
+    m_effect.reset();
+    return sample;
+}
+
+core::StageEvaluationSamples::StageParameterSamples
+ViewportEditOverlay::displayed_parameter_samples(std::uint64_t generation) const
+{
+    core::StageEvaluationSamples::StageParameterSamples result;
+    const auto merge = [&](const EffectSample& sample) {
+        auto& target = result[sample.occurrence];
+        for (const auto& [path, value] : sample.parameters)
+            target.insert_or_assign(path, value);
+    };
+    for (const auto& entry : m_released)
+        if (entry.generation == generation && entry.effect)
+            merge(*entry.effect);
+    if (m_effect && m_effect->generation == generation)
+        merge(m_effect->sample);
+    return result;
 }
 
 } // namespace noveltea::editor_preview

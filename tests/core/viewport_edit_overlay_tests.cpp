@@ -3492,3 +3492,254 @@ TEST_CASE("3D navigation switches orthographic workspace cameras to framing-matc
     CHECK(view.world[13] == Approx(0.85f).margin(1e-4f));
     CHECK(view.world[14] == Approx(expected_distance).margin(1e-3f));
 }
+
+TEST_CASE("ViewportEditOverlay edits mask, deformation, ripple and Weighted Transform slots on "
+          "Canvas artwork, flattened groups and World planes",
+          "[viewport-edit]")
+{
+    using noveltea::editor_preview::ViewportEditOverlay;
+    const auto find_handle = [](const std::vector<ViewportEditOverlay::EffectHandle>& handles,
+                                std::string_view parameter) {
+        return std::ranges::find_if(handles,
+                                    [&](const auto& h) { return h.parameter == parameter; });
+    };
+
+    // 1. Canvas artwork with mirrored scale (-2, 1) and Camera offset: Visual Mask +
+    // WeightedTransform
+    {
+        SpatialDefinitions source;
+        const auto stage_id = id<StageId>("canvas-fx");
+        StageNode camera{.id = id<StageNodeId>("cam")};
+        camera.transform.position = {100.f, 50.f, 0.f};
+        camera.attachments.emplace_back(Camera{Canvas2D{{640.f, 360.f}}});
+
+        StageNode hero{.id = id<StageNodeId>("hero")};
+        hero.transform.position = {320.f, 180.f, 0.f};
+        hero.transform.scale = {-2.f, 1.f, 1.f}; // Mirrored horizontally!
+        hero.grid_mesh = GridMesh{4, 4};
+        hero.attachments.emplace_back(
+            Visual{.source = compiled::ImageVisual{id<AssetId>("mask-img")},
+                   .bounds = {0.f, 0.f, 200.f, 100.f}});
+        Compositing comp{};
+        comp.mask =
+            VisualMask{.source = id<AssetId>("mask-img"),
+                       .coordinates = noveltea::stage_node_registry::VisualMaskCoordinates::artwork,
+                       .offset = {0.f, 0.f},
+                       .scale = {1.f, 1.f},
+                       .rotation = 0.f};
+        hero.attachments.emplace_back(comp);
+        WeightedTransformDeformation wt{};
+        wt.slots[0] = WeightedTransformSlot{
+            .pivot = {0.5f, 0.5f}, .translation = {0.f, 0.f}, .scale = {1.f, 1.f}, .rotation = 0.f};
+        wt.slots[1] = WeightedTransformSlot{.pivot = {0.25f, 0.25f},
+                                            .translation = {10.f, 5.f},
+                                            .scale = {1.5f, 1.5f},
+                                            .rotation = 30.f};
+        hero.attachments.emplace_back(Deformation{
+            .behavior = wt, .influence = DeformationInfluence{.image = id<AssetId>("mask-img")}});
+
+        source.stages.emplace(stage_id, Stage{stage_id,
+                                              StageSpace::Canvas2D,
+                                              {camera, hero},
+                                              {{{{}, {camera.id}}, ViewportOutput{}}}});
+        StageOccurrences occurrences;
+        const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                                id<StageMountSlotId>("main")},
+                               stage_id};
+        REQUIRE(occurrences.recompose(source, {mount}));
+        const auto& snapshot = occurrences.snapshot();
+        const auto& stage = snapshot.stages.front();
+        const auto out =
+            evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 640, 360}, {});
+        REQUIRE(out);
+        const auto& node = stage.nodes[1];
+
+        ViewportEditOverlay overlay;
+        const auto handles = overlay.effect_handles(stage, out.value(), node, 1);
+        const auto mask_off = find_handle(handles, "compositing.mask.offset");
+        const auto mask_rot = find_handle(handles, "compositing.mask.rotation");
+        const auto mask_scale = find_handle(handles, "compositing.mask.scale");
+        const auto wt_r_trans = find_handle(handles, "deformation.weightedTransform.r.translation");
+        const auto wt_g_pivot = find_handle(handles, "deformation.weightedTransform.g.pivot");
+        REQUIRE(mask_off != handles.end());
+        REQUIRE(mask_rot != handles.end());
+        REQUIRE(mask_scale != handles.end());
+        REQUIRE(wt_r_trans != handles.end());
+        REQUIRE(wt_g_pivot != handles.end());
+        // Unpopulated slots B and A must not emit handles.
+        CHECK(find_handle(handles, "deformation.weightedTransform.b.pivot") == handles.end());
+        CHECK(find_handle(handles, "deformation.weightedTransform.a.pivot") == handles.end());
+
+        // Drag MaskOffset +40px in screen X. Because hero has scale.x = -2 and width = 200,
+        // +40 screen px = -20 local px = -0.10 artwork offset.x!
+        REQUIRE(overlay.begin_effect_drag(stage, out.value(), node.occurrence, mask_off->point,
+                                          *mask_off, 1));
+        REQUIRE(overlay.update({mask_off->point.x + 40.f, mask_off->point.y}, 1));
+        const auto sample = overlay.effect_sample(1);
+        REQUIRE(sample.has_value());
+        const auto off_val =
+            std::get<std::array<double, 2>>(sample->parameters.at("compositing.mask.offset"));
+        CHECK(off_val[0] == Approx(-0.1).margin(1e-3));
+        CHECK(off_val[1] == Approx(0.0).margin(1e-3));
+        CHECK(overlay.readout().has_value());
+
+        // Authored node is never mutated during speculative drag.
+        CHECK(stage_visual_mask(node.attachments)->offset.x == Approx(0.f));
+
+        // Disposable StageParameterSamples flow into evaluate_stage_parameters.
+        StageEvaluationSamples eval_samples{};
+        eval_samples.parameter_disposable = overlay.displayed_parameter_samples(1);
+        const auto evaluated_params = evaluate_stage_parameters(node, eval_samples);
+        CHECK(std::get<std::array<double, 2>>(evaluated_params.at("compositing.mask.offset"))[0] ==
+              Approx(-0.1).margin(1e-3));
+
+        // Cancel drops speculative state cleanly.
+        overlay.cancel();
+        CHECK_FALSE(overlay.editing_effect());
+        CHECK(overlay.displayed_parameter_samples(1).empty());
+
+        // Drag WeightedTransform slot R translation and promote; slot G stays untouched.
+        REQUIRE(overlay.begin_effect_drag(stage, out.value(), node.occurrence, wt_r_trans->point,
+                                          *wt_r_trans, 1));
+        REQUIRE(overlay.update({wt_r_trans->point.x - 40.f, wt_r_trans->point.y + 15.f}, 1));
+        const auto promoted = overlay.promote_effect("fx-1", 1);
+        REQUIRE(promoted.has_value());
+        const auto tr = std::get<std::array<double, 2>>(
+            promoted->parameters.at("deformation.weightedTransform.r.translation"));
+        CHECK(tr[0] == Approx(20.0).margin(1e-3)); // -40 screen px / -2 scale = +20 local!
+        CHECK(tr[1] == Approx(15.0).margin(1e-3));
+        CHECK_FALSE(overlay.displayed_parameter_samples(1).empty());
+
+        // Rebind to generation 2, then retire "fx-1".
+        REQUIRE(overlay.rebind(snapshot, 1, 2, {}));
+        CHECK_FALSE(overlay.displayed_parameter_samples(2).empty());
+        REQUIRE(overlay.rebind(snapshot, 2, 3, {"fx-1"}));
+        CHECK(overlay.displayed_parameter_samples(3).empty());
+    }
+
+    // 2. Canvas flattened group + InteractiveRipple (parameter vs pointer mode) + binding guards
+    {
+        SpatialDefinitions source;
+        const auto stage_id = id<StageId>("flatten-fx");
+        StageNode camera{.id = id<StageNodeId>("cam")};
+        camera.attachments.emplace_back(Camera{Canvas2D{{640.f, 360.f}}});
+
+        StageNode group{.id = id<StageNodeId>("grp")};
+        group.flatten = true;
+        group.flatten_bounds = Rect{100.f, 50.f, 200.f, 100.f};
+        group.grid_mesh = GridMesh{4, 4};
+        group.attachments.emplace_back(Deformation{.behavior = InteractiveRippleDeformation{
+                                                       .center_mode = RippleCenterMode::parameter,
+                                                       .center = {0.5f, 0.5f},
+                                                       .radius = 60.f,
+                                                       .amplitude = 12.f,
+                                                   }});
+        StageNode child{.id = id<StageNodeId>("child")};
+        child.attachments.emplace_back(
+            Visual{.source = compiled::ImageVisual{id<AssetId>("mask-img")},
+                   .bounds = {100.f, 50.f, 200.f, 100.f}});
+        group.children.push_back(child);
+
+        source.stages.emplace(stage_id, Stage{stage_id,
+                                              StageSpace::Canvas2D,
+                                              {camera, group},
+                                              {{{{}, {camera.id}}, ViewportOutput{}}}});
+        StageOccurrences occurrences;
+        const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                                id<StageMountSlotId>("main")},
+                               stage_id};
+        REQUIRE(occurrences.recompose(source, {mount}));
+        const auto& snapshot = occurrences.snapshot();
+        const auto& stage = snapshot.stages.front();
+        const auto out =
+            evaluate_canvas_output(stage, snapshot.outputs.front(), {0, 0, 640, 360}, {});
+        REQUIRE(out);
+        const auto& grp_node = stage.nodes[1];
+
+        ViewportEditOverlay overlay;
+        const auto handles = overlay.effect_handles(stage, out.value(), grp_node, 1);
+        const auto center = find_handle(handles, "deformation.interactiveRipple.center");
+        const auto radius = find_handle(handles, "deformation.interactiveRipple.radius");
+        REQUIRE(center != handles.end());
+        REQUIRE(radius != handles.end());
+        CHECK(center->point.x == Approx(200.f).margin(1e-3f));
+        CHECK(center->point.y == Approx(100.f).margin(1e-3f));
+
+        // Motion-driven parameter must not expose a handle or start a drag.
+        StageEvaluationSamples driven{};
+        driven
+            .parameter_motion_replace[grp_node.occurrence]["deformation.interactiveRipple.center"] =
+            std::array<double, 2>{0.2, 0.8};
+        const auto filtered = overlay.effect_handles(stage, out.value(), grp_node, 1, 1.f, &driven);
+        CHECK(find_handle(filtered, "deformation.interactiveRipple.center") == filtered.end());
+        CHECK(find_handle(filtered, "deformation.interactiveRipple.radius") != filtered.end());
+        CHECK_FALSE(overlay.begin_effect_drag(stage, out.value(), grp_node.occurrence,
+                                              center->point, *center, 1, &driven));
+    }
+
+    // 3. World3D plane: Bend pivot/axis/angle + VisualMask local y_up coordinates
+    {
+        SpatialDefinitions source;
+        const auto stage_id = id<StageId>("world-fx");
+        StageNode camera{.id = id<StageNodeId>("cam")};
+        camera.transform.position = {0.f, 0.f, 5.f};
+        camera.attachments.emplace_back(Camera{Perspective3D{45.f, 0.1f, 100.f}});
+
+        StageNode plane{.id = id<StageNodeId>("plane")};
+        plane.grid_mesh = GridMesh{4, 4};
+        Mesh plane_mesh{};
+        plane_mesh.primitive = MeshPrimitive::Plane;
+        plane_mesh.size = {2.f, 2.f, 1.f};
+        plane_mesh.transparent = true;
+        plane.attachments.emplace_back(plane_mesh);
+        Compositing comp{};
+        comp.mask =
+            VisualMask{.source = id<AssetId>("mask-img"),
+                       .coordinates = noveltea::stage_node_registry::VisualMaskCoordinates::local,
+                       .offset = {0.f, 0.f},
+                       .scale = {1.f, 1.f},
+                       .rotation = 0.f};
+        plane.attachments.emplace_back(comp);
+        plane.attachments.emplace_back(Deformation{
+            .behavior = BendDeformation{.axis = {0.f, 1.f}, .pivot = {0.5f, 0.5f}, .angle = 0.f}});
+
+        source.stages.emplace(stage_id, Stage{stage_id,
+                                              StageSpace::World3D,
+                                              {camera, plane},
+                                              {{{{}, {camera.id}}, ViewportOutput{}}}});
+        StageOccurrences occurrences;
+        const StageMount mount{{ShellPresentationOwner{ShellPresentationScopeId::from_number(1)},
+                                id<StageMountSlotId>("main")},
+                               stage_id};
+        REQUIRE(occurrences.recompose(source, {mount}));
+        const auto& snapshot = occurrences.snapshot();
+        const auto& stage = snapshot.stages.front();
+        const auto out =
+            evaluate_world_output(stage, snapshot.outputs.front(), {0, 0, 960, 540}, {});
+        REQUIRE(out);
+        const auto& plane_node = stage.nodes[1];
+
+        ViewportEditOverlay overlay;
+        const auto handles = overlay.effect_handles(stage, out.value(), plane_node, 1);
+        const auto mask_off = find_handle(handles, "compositing.mask.offset");
+        const auto bend_pivot = find_handle(handles, "deformation.bend.pivot");
+        const auto bend_axis = find_handle(handles, "deformation.bend.axis");
+        const auto bend_angle = find_handle(handles, "deformation.bend.angle");
+        REQUIRE(mask_off != handles.end());
+        REQUIRE(bend_pivot != handles.end());
+        REQUIRE(bend_axis != handles.end());
+        REQUIRE(bend_angle != handles.end());
+
+        // Dragging UP on screen (-Y in screen space) on a y_up World plane moves local
+        // mask.offset.y POSITIVE!
+        REQUIRE(overlay.begin_effect_drag(stage, out.value(), plane_node.occurrence,
+                                          mask_off->point, *mask_off, 1));
+        REQUIRE(overlay.update({mask_off->point.x + 25.f, mask_off->point.y - 25.f}, 1));
+        const auto sample = overlay.effect_sample(1);
+        REQUIRE(sample.has_value());
+        const auto off =
+            std::get<std::array<double, 2>>(sample->parameters.at("compositing.mask.offset"));
+        CHECK(off[0] > 0.0);
+        CHECK(off[1] > 0.0);
+    }
+}

@@ -2473,6 +2473,18 @@ StageParameterOverride evaluate_stage_parameters(const MountedStageNode& node,
             result.insert_or_assign(path, constrain_stage_parameter(path, value, *base));
         }
     }
+    if (const auto disposable = samples.parameter_disposable.find(node.occurrence);
+        disposable != samples.parameter_disposable.end()) {
+        for (const auto& [path, value] : disposable->second) {
+            const auto found = result.find(path);
+            const auto base = found != result.end()
+                                  ? std::optional{found->second}
+                                  : stage_parameter(node.attachments, node.flatten, path);
+            if (!base)
+                continue;
+            result.insert_or_assign(path, constrain_stage_parameter(path, value, *base));
+        }
+    }
     return result;
 }
 
