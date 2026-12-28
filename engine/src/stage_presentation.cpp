@@ -2780,11 +2780,10 @@ StagePresentationBackend::prepare_replacement(
         candidate->m_fixed_sample = true;
     }
     if (candidate->m_simulation_admitter && !candidate->frame()->simulations.empty()) {
-        auto sims =
-            candidate->m_simulation_admitter(*candidate->m_frames.at(*candidate->m_revision));
+        auto sims = candidate->m_simulation_admitter(candidate_frame);
         if (!sims)
             return Result::failure(std::move(sims).error());
-        candidate->rebuild_batches(*candidate->m_frames.at(*candidate->m_revision), false);
+        candidate->rebuild_batches(candidate_frame, false);
     }
     if (admit) {
         auto admitted = admit(*candidate->frame());

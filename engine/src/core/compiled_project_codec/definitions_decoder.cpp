@@ -2726,7 +2726,10 @@ decode_simulation_texture(Decoder& decoder, const jsoncons::json& item, const st
     if (!decoder.object(item, pointer, {"name", "simulationSurface", "filter"}))
         return std::nullopt;
     const auto source_pointer = pointer_child(pointer, "simulationSurface");
-    const auto& source = item.at("simulationSurface");
+    const auto* source_value = decoder.member(item, "simulationSurface", pointer);
+    if (!source_value)
+        return std::nullopt;
+    const auto& source = *source_value;
     if (!decoder.object(source, source_pointer, {"node", "export", "attachment"}))
         return std::nullopt;
     const auto* name_value = decoder.member(item, "name", pointer);
