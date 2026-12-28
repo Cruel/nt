@@ -64,6 +64,11 @@ async function writeFixtureTree(root) {
       '',
       '\t\t\tcase TextureFormat::D24:',
       '',
+      '\tstatic void frameBufferValidate()',
+      '\t{',
+      '\t\tGLenum complete = glCheckFramebufferStatus(GL_FRAMEBUFFER);',
+      '\t}',
+      '',
     ].join('\n'),
   };
 
@@ -74,7 +79,7 @@ async function writeFixtureTree(root) {
   }
 }
 
-test('pinned Emscripten bgfx patch enforces float framebuffer extension checks, stays idempotent, and rejects drift', async () => {
+test('pinned Emscripten bgfx patch enforces float framebuffer extension checks, skips release framebuffer validation, stays idempotent, and rejects drift', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'nt-bgfx-emscripten-'));
   try {
     await writeFixtureTree(root);
@@ -97,12 +102,24 @@ test('pinned Emscripten bgfx patch enforces float framebuffer extension checks, 
       once,
       /case TextureFormat::RGBA32F:\n\t\t\t\treturn !_srgb\n\t\t\t\t\t&& \(emscripten_webgl_enable_extension\(ctx, "EXT_color_buffer_float"\)\n\t\t\t\t\t \|\| emscripten_webgl_enable_extension\(ctx, "WEBGL_color_buffer_float"\) \);/
     );
+    assert.match(
+      once,
+      /static void frameBufferValidate\(\)\n\t\{\n#if BX_PLATFORM_EMSCRIPTEN && !BX_CONFIG_DEBUG\n\t\treturn;\n#endif\n\t\tGLenum complete/
+    );
 
     const mtimeBeforeSecond = (await stat(rendererGl)).mtimeMs;
     const second = run();
     assert.equal(second.status, 0, second.stderr);
     assert.equal(await readFile(rendererGl, 'utf8'), once);
     assert.equal((await stat(rendererGl)).mtimeMs, mtimeBeforeSecond);
+
+    await writeFile(rendererGl, once.replace(/\tstatic void frameBufferValidate[^]*/, ''));
+    const validationDrift = run();
+    assert.notEqual(validationDrift.status, 0);
+    assert.match(
+      validationDrift.stderr,
+      /Unable to patch bgfx release framebuffer validation for Emscripten/
+    );
 
     await writeFile(rendererGl, 'case TextureFormat::RGBA16F: return true;\n');
     const drift = run();
