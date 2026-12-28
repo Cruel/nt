@@ -1957,6 +1957,8 @@ bool validate_native_downstream(NativeDownstreamValidationCache& state,
                         program["interfaceContract"] = effective_material.at("interfaceContract");
                         program["interfaceFingerprint"] =
                             effective_material.at("interfaceFingerprint");
+                        if (effective_material.contains("parameterLut"))
+                            program["parameterLut"] = true;
                         const auto key =
                             "preset-" + effective_material.at("preset").as<std::string>();
                         material_programs[id][key] = std::move(program);
