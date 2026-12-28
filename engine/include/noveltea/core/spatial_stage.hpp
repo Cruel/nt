@@ -785,6 +785,8 @@ inline constexpr std::uint32_t max_audio_interval_ms = 86'400'000;
 // Voices of Audio Sources across every mounted Stage, silent and muted ones included. Loops are
 // mandatory, so only they can reject a revision. One-shots and intervals share what is left.
 inline constexpr std::size_t max_attached_audio_voices = 32;
+// Both sides of a whole-Stage transition, with a source on both sides counted once.
+inline constexpr std::size_t max_overlapping_audio_voices = 2 * max_attached_audio_voices;
 
 using StageAttachment =
     std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText, DropSurface,

@@ -55,7 +55,8 @@ public:
     void set_track_volume(const AudioTrackId& track_id, float volume);
     void set_track_paused(const AudioTrackId& track_id, bool paused);
     void set_track_pan(const AudioTrackId& track_id, float pan);
-    void set_track_stereo_gains(const AudioTrackId& track_id, core::StereoGains gains);
+    void set_track_stereo_gains(const AudioTrackId& track_id, core::StereoGains gains,
+                                bool through_silence = false);
     void set_track_pitch(const AudioTrackId& track_id, float pitch);
     [[nodiscard]] bool prepare_track_filter(const AudioTrackId& track_id);
     [[nodiscard]] bool set_track_filter(const AudioTrackId& track_id,

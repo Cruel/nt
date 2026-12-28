@@ -854,11 +854,12 @@ public:
             it->second->gain.set(core::balance_gains(pan));
     }
 
-    void set_stereo_gains(AudioVoiceHandle voice, core::StereoGains gains) override
+    void set_stereo_gains(AudioVoiceHandle voice, core::StereoGains gains,
+                          bool through_silence = false) override
     {
         auto it = m_voices.find(voice.id);
         if (it != m_voices.end() && it->second)
-            it->second->gain.set(gains);
+            it->second->gain.set(gains, through_silence);
     }
 
     void set_pitch(AudioVoiceHandle voice, float pitch) override

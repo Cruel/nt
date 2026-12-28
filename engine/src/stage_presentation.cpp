@@ -3697,11 +3697,10 @@ void StagePresentationBackend::prune_reactive(const core::StageSnapshot& snapsho
     std::erase_if(m_reactive, [&](const auto& entry) { return !live.contains(entry.first); });
 }
 
-core::StageAcousticFrame stage_acoustic_frame(const RealizedStageFrame& frame,
-                                              std::span<const RealizedStageOutput> outputs,
-                                              const StageReactivePoses& reactive,
-                                              const StageReactiveAudio& reactive_audio,
-                                              const core::RuntimeClockUpdate* clock)
+core::StageAcousticFrame
+stage_acoustic_frame(const RealizedStageFrame& frame, std::span<const RealizedStageOutput> outputs,
+                     const StageReactivePoses& reactive, const StageReactiveAudio& reactive_audio,
+                     const core::RuntimeClockUpdate* clock, const RealizedStageFrame* outgoing)
 {
     core::StageAcousticFrame result{.snapshot = frame.snapshot,
                                     .reference_size = frame.viewport,
@@ -3712,6 +3711,8 @@ core::StageAcousticFrame stage_acoustic_frame(const RealizedStageFrame& frame,
         return result;
     if (clock)
         result.videos = stage_video_cursors(frame, *clock);
+    if (clock && outgoing && outgoing->snapshot)
+        result.videos.merge(stage_video_cursors(*outgoing, *clock));
     for (const auto& stage : frame.snapshot->stages) {
         core::StageAcousticMount mount{.key = stage.key};
         const auto append = [&](std::span<const core::EvaluatedStageNode> nodes) {

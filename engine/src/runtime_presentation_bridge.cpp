@@ -21,6 +21,21 @@ bool has_audio_sources(const core::StageSnapshot* stages)
            });
 }
 
+// Room Camera blends and tracks move one mix, so they have no envelope.
+std::optional<core::StageAcousticTransition>
+acoustic_transition(const core::CoordinatedOperationDelivery& delivery)
+{
+    const auto* finite = std::get_if<core::FinitePresentationOperation>(&delivery.operation);
+    const auto* whole =
+        finite ? std::get_if<core::WholeStageFiniteEffect>(&finite->effect) : nullptr;
+    using Kind = core::compiled::TransitionKind;
+    if (!whole || (whole->kind != Kind::Fade && whole->kind != Kind::Dissolve &&
+                   whole->kind != Kind::Material))
+        return std::nullopt;
+    return core::StageAcousticTransition{.operation = delivery.metadata.operation,
+                                         .through_silence = whole->kind == Kind::Fade};
+}
+
 bool live_lifecycle(const core::PresentationOperationLifecycle& lifecycle) noexcept
 {
     return std::holds_alternative<core::PresentationOperationAccepted>(lifecycle.state) ||
@@ -735,6 +750,7 @@ void RuntimePresentationBridge::snap_audio_filters() noexcept
     // disposable Model dynamics. Snapshot admission resets those on the
     // candidate before publication, so internal audio-only calls bypass this.
     m_audio.snap_filters();
+    m_audio.skip_audio_sources();
     if (m_world_transition_backend)
         m_world_transition_backend->snap_disposable_model_state();
 }
@@ -768,7 +784,9 @@ RuntimePresentationFastForwardResult RuntimePresentationBridge::fast_forward_one
     // Ordinary pointer input also probes this path. Only an actual Skip
     // may interrupt admitted Audio Filter ramps.
     m_audio.snap_filters();
+    m_audio.skip_audio_sources();
     const auto operation = *advanced_value->operation;
+    m_audio.settle_stage_transition(operation);
     if (const auto* audio = std::get_if<core::AudioOperationId>(&operation))
         m_audio.retire_operation(*audio);
     bool cinematic_skipped = false;
@@ -1100,6 +1118,8 @@ RuntimePresentationBridge::reconcile(const core::RuntimePresentationSnapshot& sn
         if (std::exchange(m_readmit_cinematic_media, false) &&
             include_undelivered_cinematic_media(snapshot.revision))
             started = m_mandatory_asset_gate->poll_on_owner();
+        m_pending_skip =
+            snapshot.snap_audio_filters || (m_pending_mandatory_snapshot && m_pending_skip);
         m_pending_mandatory_snapshot = snapshot;
         m_pending_snapshot_operation = m_reconciling_operation;
         if (m_pending_snapshot_operation ||
@@ -1196,11 +1216,13 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
         }
     }
     const bool reconstruct_audio = !m_published_snapshot;
+    const bool skip = std::exchange(m_pending_skip, false);
     // Frames drawn while assets loaded still show the predecessor.
     admit_acoustics(candidate);
-    auto audio = m_audio.prepare_desired(candidate.desired_audio, candidate.effective_audio_filters,
-                                         reconstruct_audio, candidate.audio_filter_transitions,
-                                         candidate.snap_audio_filters, candidate.stages.get());
+    auto audio = m_audio.prepare_desired(
+        candidate.desired_audio, candidate.effective_audio_filters, reconstruct_audio,
+        candidate.audio_filter_transitions, skip, candidate.stages.get(),
+        stage_delivery ? acoustic_transition(*stage_delivery) : std::nullopt);
     if (!audio) {
         m_pending_mandatory_snapshot.reset();
         return audio;
@@ -1236,7 +1258,7 @@ core::Result<void, core::Diagnostics> RuntimePresentationBridge::commit_pending_
         for (const auto id : group)
             m_coordinator.mark_delivered(id);
     m_published_snapshot = candidate;
-    if (candidate.snap_audio_filters && !reconstruct_audio)
+    if (skip && !reconstruct_audio)
         m_audio.snap_filters();
     m_audio.cancel_inactive_owners(candidate.active_audio_owners);
     if (m_cinematic_host)

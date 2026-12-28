@@ -441,6 +441,28 @@ TEST_CASE("miniaudio stereo gains start exact and ramp over 240 mixer frames", "
     CHECK(backend.stats().backend_errors == 0);
 }
 
+TEST_CASE("miniaudio reaches silence when several gains fall into one block",
+          "[spatial-audio][stage-transition]")
+{
+    const auto block = GENERATE(std::size_t{7}, std::size_t{1024});
+    CAPTURE(block);
+    StereoMixer mixer;
+    auto& backend = *mixer.backend;
+    const auto voice = backend.play(mixer.clip("project:/dc.wav"), {.loop = true});
+    REQUIRE(voice);
+    (void)mixer.read(480, block);
+    // The mixer sees neither of the first two values on its own.
+    backend.set_stereo_gains(voice, {0.2F, 0.2F});
+    backend.set_stereo_gains(voice, {0.5F, 0.5F}, true);
+    backend.set_stereo_gains(voice, {0.6F, 0.6F});
+    const auto pcm = mixer.read(600, block);
+    const auto level = [&](std::size_t frame) { return pcm[frame * 2] * 2; };
+    CHECK(level(119) == Catch::Approx(0.5).margin(1e-3));
+    CHECK(level(239) == Catch::Approx(0).margin(1e-6));
+    CHECK(level(359) == Catch::Approx(0.3).margin(1e-3));
+    CHECK(level(599) == Catch::Approx(0.6).margin(1e-3));
+}
+
 TEST_CASE("miniaudio gain ramp survives filter attach and clear, before bus volume",
           "[spatial-audio]")
 {
@@ -1395,14 +1417,25 @@ public:
         for (std::size_t i = 0; i < transports.size(); ++i) {
             auto cursor = transports[i];
             cursor.elapsed = now - cursor.anchored_at;
-            acoustics.videos.emplace(node(i).occurrence, cursor);
+            acoustics.videos.emplace(i == 0 && departed ? *departed : node(i).occurrence, cursor);
         }
+        acoustics.transition = transition;
         adapter->present_acoustics(std::move(acoustics), std::nullopt);
         pcm.assign(samples * 2, 0);
         REQUIRE(mixer->read_headless_pcm(pcm));
         audio->update(static_cast<float>(frame_ms / 1000));
         now = std::chrono::microseconds{++frames * 1'000'000 / 60};
         return pcm;
+    }
+    // Commits the Stages without the first placement, which leaves through this transition.
+    void leave_first(core::StageAcousticTransition with)
+    {
+        departed = node(0).occurrence;
+        auto& nodes = stages.stages.front().nodes;
+        std::erase_if(nodes, [&](const auto& value) { return value.occurrence == *departed; });
+        REQUIRE(adapter->prepare_desired({}, {}, false, {}, false, &stages, with));
+        REQUIRE(adapter->commit_prepared_desired());
+        transition = std::move(with);
     }
     core::MountedStageNode& node(std::size_t index)
     {
@@ -1441,6 +1474,8 @@ public:
                             id<core::StageMountSlotId>("main")};
     core::StageSnapshot stages;
     std::vector<core::StageVideoCursor> transports;
+    std::optional<core::StageAcousticTransition> transition = std::nullopt;
+    std::optional<core::StageOccurrenceId> departed = std::nullopt;
     std::unique_ptr<RuntimeAudioAdapter> adapter;
     std::chrono::microseconds now{0};
     std::uint64_t frames = 0;
@@ -1646,6 +1681,66 @@ TEST_CASE("Stage video soundtracks mix each placement once", "[audio][engine][st
         REQUIRE(sim.adapter->commit_prepared_desired());
         CHECK(sim.sync_error(10) < 3);
         CHECK(sim.adapter->attached_voice_count() == 1);
+    }
+    SECTION("a Dissolve keeps the outgoing picture and sound together")
+    {
+        // The second placement stays and is silent, so the mix is the outgoing one alone.
+        const auto operation = core::PresentationOperationId::from_number(1);
+        StageVideoMixer sim({{.end_ms = 500}, {.audio = {.volume = 0}}});
+        CHECK(sim.sync_error(20) < 3);
+        const auto started = sim.mixer->stats().voices_started;
+        sim.leave_first({operation, false, 0});
+        CHECK(sim.adapter->overlapping_voice_count() == 2);
+        // Past a wrap of the trimmed loop.
+        CHECK(sim.sync_error(20) < 3);
+        sim.transition->progress = 0.5F;
+        sim.frame();
+        CHECK(sim.sync_error(10, std::numbers::sqrt2_v<float> / 2) < 3);
+        CHECK(sim.mixer->stats().voices_started == started);
+        sim.transition.reset();
+        sim.frame();
+        sim.frame();
+        sim.frame();
+        CHECK(sim.peak() < 1e-4F);
+        CHECK(sim.voices() == 1);
+    }
+    SECTION("a shared video keeps one voice through a Fade")
+    {
+        const auto operation = core::PresentationOperationId::from_number(1);
+        StageVideoMixer sim({{}});
+        CHECK(sim.sync_error(10) < 3);
+        const auto started = sim.mixer->stats().voices_started;
+        REQUIRE(sim.adapter->prepare_desired({}, {}, false, {}, false, &sim.stages,
+                                             core::StageAcousticTransition{operation, true, 0}));
+        REQUIRE(sim.adapter->commit_prepared_desired());
+        sim.transition = core::StageAcousticTransition{operation, true, 0.25F};
+        CHECK(sim.sync_error(5, 0.5F) < 3);
+        // One frame goes from below the midpoint to above it.
+        sim.transition->progress = 0.75F;
+        sim.frame();
+        CHECK(std::abs(sim.pcm[239 * 2]) < 1e-6F);
+        CHECK(sim.sync_error(5, 0.5F) < 3);
+        sim.transition.reset();
+        CHECK(sim.sync_error(5) < 3);
+        CHECK(sim.mixer->stats().voices_started == started);
+    }
+    SECTION("Skip joins the picture it lands on")
+    {
+        StageVideoMixer sim({{}});
+        CHECK(sim.sync_error(5) < 3);
+        const auto started = sim.mixer->stats().voices_started;
+        // Two Rooms pass within a frame. Each mounts the video anew.
+        for (const std::uint64_t occurrence : {8001, 8002}) {
+            sim.node(0).occurrence = core::StageOccurrenceId::from_number(occurrence);
+            sim.control(0, 1000);
+            REQUIRE(sim.adapter->prepare_desired({}, {}, false, {}, true, &sim.stages));
+            REQUIRE(sim.adapter->commit_prepared_desired());
+        }
+        sim.frame();
+        CHECK(sim.mixer->stats().voices_started == started);
+        CHECK(sim.sync_error(5) < 3);
+        CHECK(sim.mixer->stats().voices_started == started + 1);
+        CHECK(sim.voices() == 1);
     }
     SECTION("teardown")
     {

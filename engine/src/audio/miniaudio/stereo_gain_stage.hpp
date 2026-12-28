@@ -46,9 +46,14 @@ public:
 
     [[nodiscard]] ma_node* node() noexcept { return &m_node; }
 
-    void set(core::StereoGains gains) noexcept
+    // `through_silence` first ramps to zero for one full ramp, whatever is set meanwhile. A caller
+    // cannot do that itself, because several updates can fall between two mixer blocks.
+    void set(core::StereoGains gains, bool through_silence = false) noexcept
     {
-        m_published.store(pack(sanitized(gains)), std::memory_order_relaxed);
+        // Published before the gains, so the mixer never sees the new gains without the dip.
+        if (through_silence)
+            m_dips.fetch_add(1, std::memory_order_relaxed);
+        m_published.store(pack(sanitized(gains)), std::memory_order_release);
     }
 
 private:
@@ -82,7 +87,15 @@ private:
                         ma_uint32* output_frames) noexcept
     {
         auto& self = *static_cast<Node*>(node)->owner;
-        const auto target = unpack(self.m_published.load(std::memory_order_relaxed));
+        const auto published = unpack(self.m_published.load(std::memory_order_acquire));
+        if (const auto dips = self.m_dips.load(std::memory_order_relaxed); dips != self.m_dip) {
+            self.m_dip = dips;
+            self.m_dip_frames = self.m_ramp_frames;
+            self.m_from = self.m_current;
+            self.m_target = {0, 0};
+            self.m_elapsed = 0;
+        }
+        const auto target = self.m_dip_frames ? core::StereoGains{0, 0} : published;
         if (target != self.m_target) {
             self.m_from = self.m_current;
             self.m_target = target;
@@ -103,6 +116,11 @@ private:
             }
             samples[0] *= self.m_current.left;
             samples[1] *= self.m_current.right;
+            if (self.m_dip_frames && --self.m_dip_frames == 0) {
+                self.m_from = self.m_current = {0, 0};
+                self.m_target = published;
+                self.m_elapsed = 0;
+            }
         }
     }
 
@@ -113,9 +131,12 @@ private:
     bool m_initialized = false;
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     std::atomic<std::uint64_t> m_published{0};
+    std::atomic<std::uint32_t> m_dips{0};
     // Audio thread only after initialization.
     ma_uint32 m_ramp_frames = 1;
     ma_uint32 m_elapsed = 0;
+    std::uint32_t m_dip = 0;
+    ma_uint32 m_dip_frames = 0; // Left until the gains may rise again.
     core::StereoGains m_from;
     core::StereoGains m_current;
     core::StereoGains m_target;

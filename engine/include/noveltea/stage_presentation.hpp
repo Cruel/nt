@@ -183,7 +183,9 @@ struct RealizedStageFrame;
 stage_acoustic_frame(const RealizedStageFrame& frame, std::span<const RealizedStageOutput> outputs,
                      const StageReactivePoses& reactive,
                      const StageReactiveAudio& reactive_audio = {},
-                     const core::RuntimeClockUpdate* clock = nullptr);
+                     const core::RuntimeClockUpdate* clock = nullptr,
+                     // The source of a whole-Stage transition. Its videos keep running.
+                     const RealizedStageFrame* outgoing = nullptr);
 
 [[nodiscard]] CanvasOutputComposition
 compose_canvas_groups(const RealizedStageOutput& output, const CanvasHighlight* highlight = nullptr,

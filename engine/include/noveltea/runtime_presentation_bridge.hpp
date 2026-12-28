@@ -272,6 +272,8 @@ private:
     CinematicVideoPlaybackHost* m_cinematic_host = nullptr;
     assets::MandatoryAssetGate* m_mandatory_asset_gate = nullptr;
     std::optional<core::RuntimePresentationSnapshot> m_pending_mandatory_snapshot;
+    // The pending snapshot, or one that it replaced before publication, came from a Skip.
+    bool m_pending_skip = false;
     std::optional<core::RuntimePresentationSnapshot> m_published_snapshot;
     bool m_hold_mandatory_commit = false;
     std::uint64_t m_locale_transition_generation = 0;

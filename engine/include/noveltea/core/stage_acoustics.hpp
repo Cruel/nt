@@ -4,6 +4,7 @@
 
 #include "noveltea/core/acoustic_evaluator.hpp"
 #include "noveltea/core/audio_spatial_source.hpp"
+#include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_playback.hpp"
 
@@ -60,6 +61,14 @@ struct StageVideoCursor {
     }
 };
 
+// A whole-Stage transition at one presentation sample.
+struct StageAcousticTransition {
+    PresentationOperationRef operation;
+    // Fade through color. Dissolve and Material overlap both sides at equal power.
+    bool through_silence = false;
+    float progress = 0; // Eased, as the picture uses it.
+};
+
 // Poses of every mounted Stage at one presentation sample. Disposable: nothing here may reach
 // picking, saves, Replay or Flow.
 struct StageAcousticFrame {
@@ -69,8 +78,9 @@ struct StageAcousticFrame {
     // advancing any clock.
     StageEvaluationSamples inputs;
     std::vector<StageAcousticMount> mounts;
-    // One per mounted audible video, drawn or not.
+    // One per mounted audible video, drawn or not. During a transition also the outgoing ones.
     std::map<StageOccurrenceId, StageVideoCursor> videos = {};
+    std::optional<StageAcousticTransition> transition = std::nullopt;
 };
 
 [[nodiscard]] StageEvaluationSamples stage_acoustic_inputs(const StageEvaluationSamples& samples);

@@ -221,6 +221,40 @@ silent. Animation motions and masks have no such field.
 - The runtime uses the same extracted file as Cinematic Playback. See
   [Media Preparation & Stream Separation](CINEMATIC_PLAYBACK.md).
 
+## Stage transitions and Skip
+
+A whole-Stage transition overlaps the attached voices of both sides: Audio Sources and Stage video soundtracks.
+`p` is the eased progress of the picture, from `StageAcousticFrame::transition`.
+
+| Transition | Outgoing | Incoming | Mounted on both sides |
+| --- | --- | --- | --- |
+| Dissolve, Material | `cos(πp/2)` | `sin(πp/2)` | 1 |
+| Fade through color | `max(1 − 2p, 0)` | `max(2p − 1, 0)` | `abs(1 − 2p)` |
+
+- The bridge passes the operation to `prepare_desired()`. The handoff starts when the revision commits, so a rejected
+  Room, and a session replacement that fails, leave the old mix as it was.
+- Outgoing voices keep their lease and the last mix of the pose and listener they left. No Controller runs for them.
+  They are matched by occurrence, so a later revision cannot adopt them. An outgoing video keeps following its own
+  picture, whose cursor comes from the retained source frame.
+- The handoff ends with the first drawn frame that has no transition, with a Skip, on reset, or when another
+  transition starts. That one continues from the level a voice had reached.
+- One frame can skip the midpoint of a Fade, and several frames can fall into one mixer block. The first frame past
+  the midpoint therefore sets `through_silence`, which makes the mixer hold a full 5 ms ramp to zero before any rise.
+- The weight is part of the stereo gains, before filters, so bus reverb tails ring on. Cues, desired loops and
+  Controller effects are not attached: they keep their own fades and limits.
+- Room Camera blends and tracks have no weights. The one mix follows the drawn Camera, also in the first frame.
+- Each side is limited to 32 voices, so at most 64 overlap (`max_overlapping_audio_voices`). A source on both sides
+  counts once. The outgoing side does not use up the 32 voices of the new one.
+- Cut has no overlap. Voices end over their usual short fade.
+
+A **Skip** settles directly on the final soundscape.
+
+- A skipped operation ends its handoff at once, without the dip.
+- A skipped revision fires no triggers and restarts pending interval delays. A trigger dropped here does not fire later.
+- Unchanged loops play on. New loops and videos stay silent until two frames were drawn without another skipped
+  revision, so Rooms passed on the way are never heard. A Skip that a pending load delays still counts as one.
+- Sounds that already play finish, and cues keep their own skip behavior.
+
 ## Volume and ducking
 
 - Six buses share five player volumes: UI Sound uses the Sound Effect volume.
@@ -279,6 +313,8 @@ are not repeated on the backend.
   cues, Lua options and Room visits in `tests/script/typed_runtime_session_audio_tests.cpp`
 - Audio Source voices: `[spatial-audio]` in `tests/script/runtime_audio_adapter_tests.cpp`; the voice limit in
   `tests/core/composition_contract_tests.cpp`; levels in `tests/core/stage_acoustics_tests.cpp`
+- Transitions and Skip: `[stage-transition]` in `tests/script/runtime_audio_adapter_tests.cpp` and
+  `tests/host/miniaudio_build_mode_tests.cpp`
 - Stage video audio: `[stage-video-audio]`. Rendered PCM against the picture in
   `tests/host/miniaudio_build_mode_tests.cpp`, cursors in `tests/render/world_transition_tests.cpp`
 - `noveltea_host_tests`: `tests/script/runtime_audio_adapter_tests.cpp`,

@@ -139,8 +139,12 @@ public:
         double audio_ms;
     };
     [[nodiscard]] std::vector<VideoVoiceSample> video_voice_samples() const;
-    // Voices of Audio Sources, without fading tails. A mounted audible video always keeps one.
+    // Voices of Audio Sources, without fading tails and without the outgoing side of a transition.
+    // A mounted audible video always keeps one.
     [[nodiscard]] std::size_t attached_voice_count() const noexcept;
+    // Adds the outgoing side. Both sides had to fit alone, so this stays within
+    // core::max_overlapping_audio_voices.
+    [[nodiscard]] std::size_t overlapping_voice_count() const noexcept;
     // Moves every bound voice to the final poses of the frame about to be drawn.
     void present_acoustics(core::StageAcousticFrame frame, const std::optional<core::RoomId>& room);
     // Resolves the sources of newly admitted cues against the revision that admitted them, before
@@ -157,7 +161,13 @@ public:
                     const std::vector<core::DesiredAudioFilter>& effective_filters,
                     bool reconstruct = false,
                     std::span<const core::AudioFilterTransitionHint> transitions = {},
-                    bool snap = false, const core::StageSnapshot* stages = nullptr);
+                    bool snap = false, const core::StageSnapshot* stages = nullptr,
+                    std::optional<core::StageAcousticTransition> transition = std::nullopt);
+    // An accepted semantic Skip that publishes nothing: drops pending triggers and restarts pending
+    // interval delays.
+    void skip_audio_sources() noexcept;
+    // Ends this transition at once, as Skip does. Unknown operations are ignored.
+    void settle_stage_transition(core::PresentationOperationRef operation) noexcept;
     [[nodiscard]] core::Result<void, core::Diagnostics> commit_prepared_desired();
     void discard_prepared_desired() noexcept;
     void snap_filters() noexcept;
@@ -248,6 +258,10 @@ private:
         std::string physical_path;
         bool locale_suspended = false;
         std::optional<core::compiled::AudioLoopRange> physical_loop_range = std::nullopt;
+        // Attached loops only.
+        core::StereoGains gains{0, 0}; // Last mix, without the transition.
+        bool outgoing = false;
+        bool held = false; // Started by a Skip that has not settled.
     };
 
     struct SourceVoice {
@@ -255,6 +269,7 @@ private:
         AudioTrackId track;
         double jitter_ratio = 1;
         std::uint64_t admission = 0;
+        core::StereoGains gains{0, 0}; // Last mix, without the transition.
     };
     // What a revision asks of one one-shot or enabled interval.
     struct SourceIntent {
@@ -279,7 +294,9 @@ private:
         std::optional<std::chrono::microseconds> delay = std::nullopt;
         std::optional<assets::AssetRequestHandle<assets::AudioAsset>> locale_request = std::nullopt;
         bool drop_reported = false;
+        bool outgoing = false;
     };
+    struct PreparedDesired;
     // What a revision asks of one direct Stage video with a soundtrack.
     struct VideoIntent {
         core::StageOccurrenceId source;
@@ -309,7 +326,26 @@ private:
         double last_ms = 0;
         bool finished = false;
         bool play_reported = false;
+        core::StereoGains gains{0, 0}; // Last mix, without the transition.
+        bool folds = false;
+        bool outgoing = false;
     };
+    // The published whole-Stage transition. Departed voices stay in their containers, marked
+    // `outgoing`, and keep the last mix of the poses and listener that they left. Only their
+    // occurrences identify them, so no later revision can rebind them.
+    struct StageMix {
+        core::StageAcousticTransition state;
+        std::vector<core::StageOccurrenceId> shared; // Mounted on both sides.
+    };
+    [[nodiscard]] static float transition_weight(const std::optional<StageMix>& mix,
+                                                 core::StageOccurrenceId source,
+                                                 bool outgoing) noexcept;
+    void follow_transition(const std::optional<core::StageAcousticTransition>& sample) noexcept;
+    void retire_outgoing() noexcept;
+    // Sends every attached gain to the mixer. `rising_through_silence` marks the crossing of the
+    // midpoint of a Fade, which one frame can skip.
+    void mix_attached(bool rising_through_silence) noexcept;
+    void release_held_loops() noexcept;
     // Where the picture is on the source timeline, and the part that plays from there.
     struct VideoPosition {
         double source_ms;
@@ -319,7 +355,7 @@ private:
     };
     [[nodiscard]] core::Result<std::vector<VideoIntent>, core::Diagnostics>
     prepare_videos(const core::StageSnapshot* stages) const;
-    void commit_videos(std::vector<VideoIntent> videos) noexcept;
+    void commit_videos(std::vector<VideoIntent> videos, const PreparedDesired& prepared) noexcept;
     void present_videos();
     void start_video_voice(VideoSlot& slot, const VideoPosition& position,
                            const core::StageVideoCursor& cursor);
@@ -347,6 +383,9 @@ private:
         std::vector<PreparedFilterUpdate> updates;
         std::vector<SourceIntent> sources;
         std::vector<VideoIntent> videos;
+        std::vector<core::StageOccurrenceId> audible_nodes; // Sorted.
+        std::optional<StageMix> transition;
+        bool skip = false;
     };
 
     struct LiveSeek {
@@ -407,14 +446,17 @@ private:
                                                     const core::AudioSource& source);
     [[nodiscard]] core::Result<std::vector<SourceIntent>, core::Diagnostics>
     prepare_sources(const core::StageSnapshot* stages) const;
-    void commit_sources(std::vector<SourceIntent> sources);
+    void commit_sources(std::vector<SourceIntent> sources, const PreparedDesired& prepared);
+    // True when a voice without a place in the new revision belongs to its transition.
+    [[nodiscard]] bool departs(core::StageOccurrenceId source, bool outgoing,
+                               const PreparedDesired& prepared) const noexcept;
     void service_sources();
     // False when the firing was dropped.
     bool fire_source(SourceSlot& slot);
     void retire_source_voice(SourceSlot& slot) noexcept;
     void schedule_source(SourceSlot& slot) noexcept;
     void poll_source_locale(SourceSlot& slot);
-    void present_source(const SourceVoice& voice);
+    void present_source(SourceVoice& voice);
     [[nodiscard]] float source_pitch(const SourceVoice& voice) const;
     [[nodiscard]] bool
     attached_paused(const core::PresentationDesiredAudio& desired) const noexcept;
@@ -458,6 +500,11 @@ private:
     std::vector<core::PresentationDesiredAudio> m_dormant;
     std::vector<SourceSlot> m_sources; // In Stage Node key order.
     std::vector<VideoSlot> m_videos;
+    std::optional<StageMix> m_transition;
+    std::vector<core::StageOccurrenceId> m_audible_nodes; // Of the published Stages, sorted.
+    // Frames until voices that a Skip started may sound. Every skipped revision restarts it, so a
+    // run of Skips never sounds the Rooms it passes.
+    unsigned m_skip_hold = 0;
     std::uint64_t m_fired_trigger = 0;
     std::vector<core::DesiredAudioFilter> m_effective_filters;
     bool m_has_filter_state = false;

@@ -5488,7 +5488,12 @@ void Engine::Impl::render()
                                : neutral,
                 reactive_frame ? reactive_frame->reactive_poses : StageReactivePoses{},
                 reactive_frame ? reactive_frame->reactive_audio : StageReactiveAudio{},
-                stage_backend.sampled_clock());
+                stage_backend.sampled_clock(),
+                transition ? stage_backend.frame(transition->source) : nullptr);
+            if (transition)
+                frame.transition = core::StageAcousticTransition{
+                    transition->operation, transition->kind == WorldTransitionVisualKind::Fade,
+                    transition->progress};
             if (focused)
                 m_preview_host.present_focused_controller_acoustics(std::move(frame));
             else

@@ -185,8 +185,11 @@ public:
     }
     void set_pan(AudioVoiceHandle voice, float pan) override { pans[voice.id] = pan; }
     void set_pitch(AudioVoiceHandle voice, float pitch) override { pitches[voice.id] = pitch; }
-    void set_stereo_gains(AudioVoiceHandle voice, core::StereoGains gains) override
+    void set_stereo_gains(AudioVoiceHandle voice, core::StereoGains gains,
+                          bool through_silence = false) override
     {
+        if (through_silence)
+            ++dips[voice.id];
         stereo_gains[voice.id] = gains;
     }
     bool set_voice_loop_range(AudioVoiceHandle voice,
@@ -215,6 +218,7 @@ public:
         std::uint64_t generation;
     };
     std::unordered_map<std::uint32_t, core::StereoGains> stereo_gains;
+    std::unordered_map<std::uint32_t, unsigned> dips;
     std::unordered_map<std::uint32_t, float> pitches;
     std::vector<SeekRequest> seek_requests;
     std::unordered_map<std::uint32_t, bool> seekable_voices;
@@ -4660,6 +4664,40 @@ public:
         REQUIRE(adapter->commit_prepared_desired());
         present();
     }
+    // Commits a revision without drawing it.
+    void commit(std::optional<core::StageAcousticTransition> transition, bool skip = false)
+    {
+        admit();
+        REQUIRE(adapter->prepare_desired({}, {}, false, {}, skip, &stages, transition));
+        REQUIRE(adapter->commit_prepared_desired());
+    }
+    static core::StageAcousticTransition transition(std::uint64_t id, bool through_silence,
+                                                    float progress = 0)
+    {
+        return {core::PresentationOperationId::from_number(id), through_silence, progress};
+    }
+    void draw(std::optional<core::StageAcousticTransition> transition)
+    {
+        auto frame =
+            core::refresh_stage_acoustics({}, std::make_shared<core::StageSnapshot>(stages));
+        frame.transition = std::move(transition);
+        adapter->present_acoustics(std::move(frame), std::nullopt);
+    }
+    // Replaces every source by `count` new ones, as another Stage would.
+    void replace_sources(std::uint64_t first, std::uint64_t count, bool playing = true)
+    {
+        std::erase_if(stages.stages.front().nodes, [](const auto& value) {
+            return value.occurrence.number() >= 1000 && value.occurrence.number() < 9000;
+        });
+        for (std::uint64_t i = 0; i < count; ++i)
+            mount_source(first + i,
+                         {.asset = spatial_id<core::AssetId>("audio-voice"), .playing = playing});
+    }
+    [[nodiscard]] float loudness(std::uint32_t voice) const
+    {
+        const auto gains = backend->stereo_gains.at(voice);
+        return std::max(gains.left, gains.right);
+    }
     core::AudioOperation
     cue(std::uint64_t number,
         std::optional<core::compiled::AudioSpatialSampling> sampling = {}) const
@@ -5403,4 +5441,286 @@ TEST_CASE("World bindings attenuate and fold while a Canvas keeps panning in ste
     host.play(panned);
     const auto diagnostics = host.adapter->take_async_diagnostics();
     CHECK(diagnostics.size() == (world ? 1 : 0));
+}
+
+TEST_CASE("A Stage transition hands its Audio Sources over", "[spatial-audio][stage-transition]")
+{
+    SpatialAudioHarness host(true);
+    host.attach("guide");
+    host.replace_sources(1, 1);
+    host.publish();
+    const auto leaving = host.backend->next_voice - 1, shared = leaving - 1;
+    REQUIRE(host.backend->active_voice_count() == 2);
+    const auto before = host.stages;
+
+    SECTION("a rejected candidate changes nothing")
+    {
+        const auto gains = host.backend->stereo_gains;
+        host.replace_sources(2, 1);
+        host.admit();
+        REQUIRE(host.adapter->prepare_desired({}, {}, false, {}, false, &host.stages,
+                                              host.transition(1, false)));
+        host.adapter->discard_prepared_desired();
+        host.stages = before;
+        host.draw({});
+        CHECK(host.backend->stereo_gains.at(leaving) == gains.at(leaving));
+        CHECK(host.backend->stereo_gains.at(shared) == gains.at(shared));
+        CHECK(host.adapter->overlapping_voice_count() == 2);
+
+        // So does a replacement session that fails while the transition runs.
+        host.replace_sources(2, 1);
+        host.commit(host.transition(1, false));
+        host.draw(host.transition(1, false, 0.5F));
+        const auto running = host.backend->stereo_gains;
+        host.adapter->begin_replacement();
+        host.adapter->finish_replacement(false);
+        CHECK(host.adapter->overlapping_voice_count() == 3);
+        host.draw(host.transition(1, false, 0.5F));
+        CHECK(host.backend->stereo_gains.at(leaving) == running.at(leaving));
+    }
+    SECTION("weights")
+    {
+        const bool fade = GENERATE(false, true);
+        CAPTURE(fade);
+        const float full = host.loudness(leaving);
+        host.replace_sources(2, 1);
+        host.commit(host.transition(1, fade));
+        const auto entering = host.backend->next_voice - 1;
+        CHECK(entering == leaving + 1);
+        CHECK(host.loudness(entering) == 0);
+        CHECK(host.adapter->attached_voice_count() == 2);
+        CHECK(host.adapter->overlapping_voice_count() == 3);
+        for (const float p : {0.F, 0.25F, 0.5F, 0.75F, 1.F}) {
+            CAPTURE(p);
+            // The listener moves on, but the outgoing mix keeps the pose it had.
+            host.stages.desired[{host.key, host.address("camera")}].position = Vec3{-200 * p, 0, 0};
+            host.draw(host.transition(1, fade, p));
+            const float angle = p * std::numbers::pi_v<float> / 2;
+            const auto near = [&](float value) { return Catch::Approx(value).margin(1e-5); };
+            CHECK(host.loudness(leaving) ==
+                  near(full * (fade ? std::max(1 - 2 * p, 0.F) : std::cos(angle))));
+            CHECK(host.loudness(entering) ==
+                  near(fade ? std::max(2 * p - 1, 0.F) : std::sin(angle)));
+            CHECK(host.loudness(shared) == near(fade ? std::abs(1 - 2 * p) : 1.F));
+        }
+        // Only the first frame past the midpoint of a Fade forces the dip.
+        CHECK(host.backend->dips[shared] == (fade ? 1 : 0));
+        CHECK(host.backend->dips[entering] == (fade ? 1 : 0));
+        CHECK(host.backend->dips[leaving] == 0);
+
+        // A later revision of the same Room neither ends the handoff nor adopts the old voice.
+        host.commit({});
+        CHECK(host.adapter->overlapping_voice_count() == 3);
+        host.draw({});
+        host.audio->update(1.0F);
+        CHECK_FALSE(host.backend->active.at(leaving));
+        CHECK(host.backend->next_voice - 1 == entering);
+        CHECK(host.adapter->overlapping_voice_count() == 2);
+        CHECK(host.loudness(entering) == Catch::Approx(1));
+    }
+    SECTION("a Fade that ends from its first half still passes through silence")
+    {
+        host.replace_sources(2, 1);
+        host.commit(host.transition(1, true));
+        host.draw(host.transition(1, true, 0.4F));
+        host.draw({});
+        CHECK(host.backend->dips[shared] == 1);
+        CHECK(host.loudness(shared) == Catch::Approx(1));
+    }
+    SECTION("a second transition retires the first outgoing side")
+    {
+        host.replace_sources(2, 1);
+        host.commit(host.transition(1, false));
+        host.draw(host.transition(1, false, 0.5F));
+        const auto middle = host.backend->next_voice - 1;
+        const float reached = host.loudness(middle);
+        host.replace_sources(3, 1);
+        host.commit(host.transition(2, false));
+        host.draw(host.transition(2, false));
+        CHECK(host.adapter->overlapping_voice_count() == 3);
+        CHECK(host.loudness(leaving) == 0);
+        CHECK(host.loudness(middle) == Catch::Approx(reached));
+    }
+    SECTION("Cut and teardown release everything")
+    {
+        host.stages.stages.clear();
+        host.commit({});
+        CHECK(host.adapter->overlapping_voice_count() == 0);
+        host.audio->update(1.0F);
+        CHECK(host.backend->active_voice_count() == 0);
+        host.stages = before;
+        host.publish();
+        host.stages.stages.clear();
+        host.commit(host.transition(1, false));
+        CHECK(host.adapter->overlapping_voice_count() == 2);
+        host.adapter->reset();
+        CHECK(host.backend->active_voice_count() == 0);
+    }
+}
+
+TEST_CASE("A Stage transition overlaps at most 64 attached voices",
+          "[spatial-audio][stage-transition]")
+{
+    SpatialAudioHarness host(true);
+    // One muted source stays on both sides and counts once.
+    host.attach("guide");
+    host.node("guide").desired_parameters["audioSource.gain"] = 0.;
+    host.replace_sources(100, 31);
+    host.publish();
+    CHECK(host.adapter->attached_voice_count() == 32);
+    host.replace_sources(200, 31);
+    host.commit(host.transition(1, false));
+    CHECK(host.adapter->attached_voice_count() == 32);
+    CHECK(host.adapter->overlapping_voice_count() == 63);
+    host.draw({});
+
+    host.replace_sources(300, 32);
+    host.mount_source(400, host.one_shot());
+    host.remove("guide");
+    host.commit(host.transition(2, false));
+    CHECK(host.adapter->overlapping_voice_count() == core::max_overlapping_audio_voices);
+    // The outgoing side leaves no room for a one-shot, and never lends its own.
+    host.trigger("source400");
+    host.commit({});
+    CHECK(host.adapter->overlapping_voice_count() == core::max_overlapping_audio_voices);
+    const auto diagnostics = host.adapter->take_async_diagnostics();
+    REQUIRE(diagnostics.size() == 1);
+    CHECK(diagnostics.front().code == "runtime_audio.source_voice_limit");
+    host.draw({});
+    host.audio->update(1.0F);
+    CHECK(host.backend->active_voice_count() == 32);
+}
+
+TEST_CASE("Skip settles on the soundscape it reaches", "[spatial-audio][stage-transition]")
+{
+    SpatialAudioHarness host(true);
+    host.attach("guide");
+    host.replace_sources(1, 1);
+    host.mount_source(50, host.drip(100, 100));
+    host.publish();
+    const auto shared = host.backend->next_voice - 2, leaving = shared + 1;
+    CHECK_FALSE(host.advance(90, 90));
+
+    // The first Skip ends a running Dissolve without a dip.
+    const auto drip = host.node("source50");
+    const auto enter = [&](std::uint64_t source) {
+        host.replace_sources(source, 1);
+        host.stages.stages.front().nodes.push_back(drip);
+        host.mount_source(60, host.one_shot());
+        host.trigger("source60");
+    };
+    enter(2);
+    host.node("source60").audio_trigger = 0;
+    host.commit(host.transition(1, false));
+    host.draw(host.transition(1, false, 0.5F));
+    host.adapter->settle_stage_transition(core::PresentationOperationId::from_number(9));
+    CHECK(host.adapter->overlapping_voice_count() == 3);
+    host.adapter->settle_stage_transition(core::PresentationOperationId::from_number(1));
+    CHECK(host.adapter->overlapping_voice_count() == 2);
+    CHECK(host.loudness(leaving) == 0);
+    CHECK(host.loudness(leaving + 1) == Catch::Approx(1));
+    CHECK(host.backend->dips.empty());
+
+    // Rooms passed in one frame, or in one frame each, never sound.
+    std::vector<std::uint32_t> passed;
+    for (const bool drawn : {false, true, false}) {
+        enter(10 + passed.size());
+        host.commit({}, true);
+        passed.push_back(host.backend->next_voice - 1);
+        if (drawn)
+            host.draw({});
+        CHECK(host.backend->paused_voices.at(passed.back()));
+        host.adapter->set_gameplay_paused(false);
+        CHECK(host.backend->paused_voices.at(passed.back()));
+    }
+    host.audio->update(1.0F);
+    host.draw({});
+    host.draw({});
+    CHECK(host.backend->active_voice_count() == 2);
+    CHECK(host.backend->active.at(shared));
+    CHECK_FALSE(host.backend->paused_voices.at(shared));
+    CHECK_FALSE(host.backend->paused_voices.at(passed.back()));
+    // The skipped trigger is gone, and the interval waits in full again.
+    host.commit({});
+    CHECK(host.backend->next_voice - 1 == passed.back());
+    CHECK_FALSE(host.advance(90, 90));
+    CHECK(host.advance(20, 20));
+}
+
+TEST_CASE("The presentation bridge publishes a Room transition and its Skip to Stage audio",
+          "[spatial-audio][stage-transition]")
+{
+    SpatialAudioHarness host(true);
+    const auto package = cinematic_test_package();
+    assets::MandatoryAssetGate gate(host.assets);
+    REQUIRE(gate.bind_package_on_owner(package, "glsl-330",
+                                       host.assets.source_generation_on_owner(), "en"));
+    RuntimePresentationBridge bridge(*host.adapter);
+    bridge.bind_mandatory_asset_gate(&gate);
+    bool reject = false;
+    REQUIRE(bridge.bind_snapshot_backend(
+        [&](const core::RuntimePresentationSnapshot&,
+            const RuntimePresentationBridge::SnapshotAdmission& admit,
+            const core::CoordinatedOperationDelivery*) -> core::Result<void, core::Diagnostics> {
+            if (reject)
+                return core::Result<void, core::Diagnostics>::failure(
+                    {{.code = "test.snapshot_rejected", .message = "Candidate rejected"}});
+            return admit ? admit() : core::Result<void, core::Diagnostics>::success();
+        }));
+    const auto settle = [&] {
+        REQUIRE(host.executor.run_until_idle(64));
+        return bridge.flush();
+    };
+    const auto snapshot = [&](std::uint64_t revision) {
+        core::RuntimePresentationSnapshot value;
+        value.revision = core::PresentationSnapshotRevision::from_number(revision);
+        value.stages = std::make_shared<core::StageSnapshot>(host.stages);
+        return value;
+    };
+    const auto navigate = [&](std::uint64_t revision, std::uint64_t source) {
+        host.replace_sources(source, 1);
+        const auto operation = core::PresentationOperationId::from_number(revision);
+        REQUIRE(bridge.reconcile_operation_snapshot(snapshot(revision), operation));
+        REQUIRE(bridge.accept(core::PresentationOperation{core::SceneTransitionGroupOperation{
+            .common = {.id = operation,
+                       .duration = std::chrono::milliseconds{100},
+                       .skippable = true,
+                       .revisions = {core::PresentationSnapshotRevision::from_number(1),
+                                     core::PresentationSnapshotRevision::from_number(revision)}},
+            .kind = core::compiled::TransitionKind::Fade,
+            .color = "#000000",
+            .completion = core::PresentationFlowCompletion{
+                core::flow_frame_id(host.state.flow_stack().back()),
+                std::bit_cast<core::PresentationFlowBlockerHandle>(revision)}}}));
+        return settle();
+    };
+    host.replace_sources(1, 1);
+    REQUIRE(bridge.reconcile_snapshot(snapshot(1)));
+    REQUIRE(settle().diagnostics.empty());
+    host.draw({});
+    const auto leaving = host.backend->next_voice - 1;
+    REQUIRE(host.adapter->attached_voice_count() == 1);
+
+    // A Room that the picture rejects never takes the old one's sound.
+    const float full = host.loudness(leaving);
+    const auto published = host.stages;
+    reject = true;
+    const auto refused = navigate(2, 2);
+    REQUIRE(refused.operation_publication);
+    CHECK_FALSE(refused.operation_publication->admitted);
+    reject = false;
+    host.stages = published;
+    host.draw({});
+    CHECK(host.adapter->overlapping_voice_count() == 1);
+    CHECK(host.loudness(leaving) == full);
+
+    CHECK(navigate(3, 3).diagnostics.empty());
+    CHECK(host.adapter->overlapping_voice_count() == 2);
+    host.draw(host.transition(3, true, 0.25F));
+    CHECK(host.loudness(leaving) == Catch::Approx(full / 2));
+    const auto skipped = bridge.fast_forward_one();
+    CHECK(skipped.disposition ==
+          core::PresentationFastForwardDisposition::CompletedSkippableOperation);
+    CHECK(host.adapter->overlapping_voice_count() == 1);
+    CHECK(host.loudness(leaving) == 0);
 }

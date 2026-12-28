@@ -272,7 +272,8 @@ void AudioSystem::set_track_pan(const AudioTrackId& track_id, float pan)
         m_backend->set_pan(voice.voice, clamped);
 }
 
-void AudioSystem::set_track_stereo_gains(const AudioTrackId& track_id, core::StereoGains gains)
+void AudioSystem::set_track_stereo_gains(const AudioTrackId& track_id, core::StereoGains gains,
+                                         bool through_silence)
 {
     if (!m_backend || !m_initialized)
         return;
@@ -280,7 +281,7 @@ void AudioSystem::set_track_stereo_gains(const AudioTrackId& track_id, core::Ste
     if (found == m_tracks.end())
         return;
     for (auto& voice : found->second)
-        m_backend->set_stereo_gains(voice.voice, gains);
+        m_backend->set_stereo_gains(voice.voice, gains, through_silence);
 }
 
 void AudioSystem::set_track_pitch(const AudioTrackId& track_id, float pitch)

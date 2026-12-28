@@ -67,11 +67,14 @@ public:
         (void)voice;
         (void)pan;
     }
-    // Retargets the same short ramp as set_pan. Both channels change together.
-    virtual void set_stereo_gains(AudioVoiceHandle voice, core::StereoGains gains)
+    // Retargets the same short ramp as set_pan. Both channels change together. `through_silence`
+    // guarantees a full ramp at zero before the gains rise.
+    virtual void set_stereo_gains(AudioVoiceHandle voice, core::StereoGains gains,
+                                  bool through_silence = false)
     {
         (void)voice;
         (void)gains;
+        (void)through_silence;
     }
     // Source pitch on a live voice. Invalid pitches are ignored; others are bounded.
     virtual void set_pitch(AudioVoiceHandle voice, float pitch)

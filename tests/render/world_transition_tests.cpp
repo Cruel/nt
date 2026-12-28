@@ -2041,8 +2041,16 @@ TEST_CASE("audible Stage video cursors follow the picture through controls, hidi
         CHECK(position(follows(loaded)) == Catch::Approx(shown + (paused ? 15 : 21)));
     }
 
+    // The outgoing side of a transition keeps its cursor while its picture still runs.
+    const double left_at = position(cursor(world));
+    const auto outgoing = *world.frame();
     publish(world, compose(occurrences, true, false));
+    pass(5);
     world.realize(clock);
+    const auto during =
+        stage_acoustic_frame(*world.frame(), {}, {}, {}, world.sampled_clock(), &outgoing);
+    REQUIRE(during.videos.size() == 1);
+    CHECK(position(during.videos.begin()->second) == Catch::Approx(left_at + (paused ? 0 : 5)));
     CHECK(stage_acoustic_frame(*world.frame(), {}, {}, {}, world.sampled_clock()).videos.empty());
 }
 
