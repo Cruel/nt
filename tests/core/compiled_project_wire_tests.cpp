@@ -4031,6 +4031,116 @@ TEST_CASE("compiled project public decoder rejects semantic linking failures")
         document["resources"]["materialInterfaces"][3]["shaderOutput"] = "sdr-and-linear-hdr";
         CHECK_FALSE(noveltea::core::decode_compiled_project(document, "bad-post.json"));
     }
+
+    SECTION("CompositionContract.surfaces and exported simulationSurface texture bindings decode")
+    {
+        auto document = fixture("scene-program");
+        document["resources"]["materialInterfaces"].push_back(
+            noveltea::core::json_access::parse(R"json({
+                "id": "sim-water",
+                "parameters": [],
+                "role": "simulation"
+            })json")
+                .value());
+        document["resources"]["materialInterfaces"].push_back(
+            noveltea::core::json_access::parse(R"json({
+                "id": "water-2d",
+                "parameters": [],
+                "role": "engine-2d"
+            })json")
+                .value());
+        document["compositions"] = noveltea::core::json_access::parse(R"json([
+            {
+                "id": "puddle-core",
+                "nodes": [
+                    {
+                        "id": "sim",
+                        "simulationSurface": {
+                            "material": {
+                                "material": {"kind": "material", "id": "sim-water"},
+                                "parameters": [],
+                                "textures": []
+                            },
+                            "resolution": {"width": 64, "height": 64},
+                            "attachmentCount": 2,
+                            "fixedFps": 60,
+                            "maxSubsteps": 4,
+                            "seed": 1,
+                            "prewarmSteps": 0,
+                            "pausePolicy": "gameplay"
+                        }
+                    }
+                ],
+                "surfaces": {
+                    "height": {"node": "sim"}
+                }
+            },
+            {
+                "id": "puddle-outer",
+                "nodes": [
+                    {
+                        "id": "inner",
+                        "composition": {"kind": "composition", "id": "puddle-core"}
+                    }
+                ],
+                "surfaces": {
+                    "water": {"node": "inner", "export": "height"}
+                }
+            }
+        ])json")
+                                       .value();
+        document["stages"][0]["nodes"].push_back(noveltea::core::json_access::parse(R"json({
+            "id": "puddle",
+            "composition": {"kind": "composition", "id": "puddle-outer"}
+        })json")
+                                                     .value());
+        document["stages"][0]["nodes"].push_back(noveltea::core::json_access::parse(R"json({
+            "id": "downstream",
+            "simulationSurface": {
+                "material": {
+                    "material": {"kind": "material", "id": "sim-water"},
+                    "parameters": [],
+                    "textures": [
+                        {
+                            "name": "s_upstream",
+                            "simulationSurface": {
+                                "node": "puddle",
+                                "export": "water",
+                                "attachment": 1
+                            },
+                            "filter": "linear"
+                        }
+                    ]
+                },
+                "resolution": {"width": 64, "height": 64},
+                "attachmentCount": 1,
+                "fixedFps": 60,
+                "maxSubsteps": 4,
+                "seed": 2,
+                "prewarmSteps": 0,
+                "pausePolicy": "gameplay"
+            }
+        })json")
+                                                     .value());
+
+        auto decoded = noveltea::core::decode_compiled_project(document, "comp-surfaces.json");
+        if (!decoded)
+            UNSCOPED_INFO(decoded.error().front().message);
+        REQUIRE(decoded);
+        REQUIRE(decoded.value().spatial() != nullptr);
+        const auto& outer = decoded.value().spatial()->compositions.at(
+            CompositionId::create("puddle-outer").value());
+        REQUIRE(outer.contract.surfaces.contains("water"));
+        CHECK(outer.contract.surfaces.at("water").node ==
+              StageNodePath{StageNodeId::create("inner").value()});
+        CHECK(outer.contract.surfaces.at("water").export_name ==
+              std::optional<std::string>{"height"});
+
+        // Reject missing intermediate export.
+        auto bad = document;
+        bad["compositions"][1]["surfaces"] = jsoncons::json::object();
+        CHECK_FALSE(noveltea::core::decode_compiled_project(bad, "missing-export.json"));
+    }
 }
 
 } // namespace noveltea::core::compiled::wire

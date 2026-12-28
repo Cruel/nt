@@ -243,6 +243,8 @@ struct RealizedStageFrame {
         float time_scale = 1.0f;
     };
     std::map<core::StageOccurrenceId, RealizedStageSimulation> simulations = {};
+    // Topological execution order of simulations (producers before consumers).
+    std::vector<core::StageOccurrenceId> simulation_order = {};
     // Disposable epochs of output passes, one per mounted Stage. Hidden outputs keep theirs.
     struct OutputClock {
         std::optional<std::chrono::microseconds> gameplay_start = std::nullopt;

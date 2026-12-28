@@ -182,9 +182,10 @@ std::optional<SimulationAttachment> decode_simulation(Decoder& decoder, const Js
     const auto* material_value = decoder.member(value, "material", path);
     const auto* resolution = decoder.member(value, "resolution", path);
     const auto resolution_path = pointer_child(path, "resolution");
-    auto material = material_value ? decode_material_application(decoder, *material_value,
-                                                                 pointer_child(path, "material"))
-                                   : std::nullopt;
+    auto material = material_value
+                        ? decode_material_application(decoder, *material_value,
+                                                      pointer_child(path, "material"), true)
+                        : std::nullopt;
     if (!material || !resolution ||
         !decoder.object(*resolution, resolution_path, {"width", "height"}))
         return std::nullopt;
@@ -1784,6 +1785,53 @@ CompositionContract composition_contract(Decoder& decoder, const Json& value,
                         if (auto decoded = composition_type(decoder, type, fp))
                             signal.emplace(key, std::move(*decoded));
                 }
+            }
+    }
+    if (const auto* surfaces = field(value, "surfaces")) {
+        const auto p = pointer_child(path, "surfaces");
+        if (!surfaces->is_object())
+            decoder.error(k_code_type, "Expected Composition surface export declarations.", p);
+        else
+            for (const auto& entry : surfaces->object_range()) {
+                const auto name = std::string(entry.key());
+                const auto& declaration = entry.value();
+                const auto sp = pointer_child(p, name);
+                if (!decoder.object(declaration, sp, {"node", "export"}))
+                    continue;
+                const auto* node_value = decoder.member(declaration, "node", sp);
+                const auto node_pointer = pointer_child(sp, "node");
+                const auto node_text =
+                    node_value ? decoder.string(*node_value, node_pointer, true) : std::nullopt;
+                if (!node_text)
+                    continue;
+                CompositionSurfaceExport exported;
+                bool valid_path = true;
+                std::size_t start = 0;
+                while (start <= node_text->size()) {
+                    const auto slash = node_text->find('/', start);
+                    const auto part = node_text->substr(start, slash == std::string::npos
+                                                                   ? node_text->size() - start
+                                                                   : slash - start);
+                    auto id = decoder.id<StageNodeId>(Json(part), node_pointer);
+                    if (!id) {
+                        valid_path = false;
+                        break;
+                    }
+                    exported.node.push_back(std::move(*id));
+                    if (slash == std::string::npos)
+                        break;
+                    start = slash + 1;
+                }
+                if (!valid_path)
+                    continue;
+                if (const auto* child_export = field(declaration, "export")) {
+                    const auto child_name =
+                        decoder.string(*child_export, pointer_child(sp, "export"), true);
+                    if (!child_name)
+                        continue;
+                    exported.export_name = *child_name;
+                }
+                result.surfaces.emplace(name, std::move(exported));
             }
     }
     if (auto valid = validate_composition_contract(result, path); !valid)
@@ -3907,8 +3955,9 @@ std::shared_ptr<const SpatialDefinitions> decode_spatial_definitions(Decoder& de
         auto compositions = decoder.array<Composition>(
             *values, "/compositions",
             [&](const Json& value, const std::string& path) -> std::optional<Composition> {
-                if (!decoder.object(value, path,
-                                    {"id", "nodes", "motionTracks", "inputs", "signals"}))
+                if (!decoder.object(
+                        value, path,
+                        {"id", "nodes", "motionTracks", "inputs", "signals", "surfaces"}))
                     return std::nullopt;
                 const auto* id_value = decoder.member(value, "id", path);
                 const auto* node_values = decoder.member(value, "nodes", path);

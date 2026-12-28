@@ -842,12 +842,16 @@ stage_visual_mask(std::span<const StageAttachment> attachments) noexcept;
 [[nodiscard]] const AudioSource*
 stage_audio_source(std::span<const StageAttachment> attachments) noexcept;
 struct StageNode;
+struct MountedStage;
 struct MountedStageNode;
 // Every Material Application that draws this Node. A Simulation Surface's own Material is not one.
 [[nodiscard]] std::vector<const compiled::MaterialApplication*>
 stage_node_materials(const StageNode& node);
 [[nodiscard]] std::vector<const compiled::MaterialApplication*>
 stage_node_materials(const MountedStageNode& node);
+[[nodiscard]] std::optional<StageOccurrenceId> resolve_mounted_simulation_surface(
+    const MountedStage& stage, const MountedStageNode& consumer,
+    const compiled::MaterialApplicationSimulationOverride& binding) noexcept;
 [[nodiscard]] const SimulationAttachment*
 stage_simulation(std::span<const StageAttachment> attachments) noexcept;
 // The direct Video Visual of a Node that opts into its soundtrack.
@@ -1254,6 +1258,9 @@ struct MountedStage {
     ToneMapping tone_mapping = default_stage_tone_mapping(space);
     Vec3 spring_wind = {};
     std::optional<StageNodeAddress> audio_listener = std::nullopt;
+    // Maps (mounted Composition occurrence, public export name) -> terminal Simulation Surface.
+    std::map<std::pair<StageOccurrenceId, std::string>, StageOccurrenceId>
+        composition_surface_exports = {};
     bool operator==(const MountedStage&) const = default;
 };
 

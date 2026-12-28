@@ -3932,6 +3932,8 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
         }
         if (lowered.contains("signals") && lowered["signals"].empty())
             lowered.erase("signals");
+        if (lowered.contains("surfaces") && lowered["surfaces"].empty())
+            lowered.erase("surfaces");
         if (lowered.contains("outputs")) {
             for (auto& output : lowered["outputs"].array_range()) {
                 if (!output.contains("postprocess"))

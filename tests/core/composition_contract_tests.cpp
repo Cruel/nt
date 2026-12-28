@@ -1002,3 +1002,37 @@ TEST_CASE("Composition forwarding respects the exact spatial expansion limits", 
         CHECK(rejected.error().front().code == "spatial.node_limit");
     }
 }
+
+TEST_CASE("CompositionContract validates surface export declarations", "[composition]")
+{
+    CompositionContract contract;
+    contract.surfaces.emplace("water", CompositionSurfaceExport{.node = {id<StageNodeId>("sim")}});
+    contract.surfaces.emplace("nested", CompositionSurfaceExport{.node = {id<StageNodeId>("child")},
+                                                                 .export_name = "water"});
+    CHECK(validate_composition_contract(contract));
+
+    {
+        auto bad = contract;
+        bad.surfaces.emplace("bad/name",
+                             CompositionSurfaceExport{.node = {id<StageNodeId>("sim")}});
+        const auto res = validate_composition_contract(bad);
+        REQUIRE_FALSE(res);
+        CHECK(res.error().front().code == "composition.contract");
+    }
+    {
+        auto bad = contract;
+        bad.surfaces.emplace("empty", CompositionSurfaceExport{.node = {}});
+        const auto res = validate_composition_contract(bad);
+        REQUIRE_FALSE(res);
+        CHECK(res.error().front().code == "composition.contract");
+    }
+    {
+        auto bad = contract;
+        bad.surfaces.emplace(
+            "bad-child",
+            CompositionSurfaceExport{.node = {id<StageNodeId>("child")}, .export_name = "a.b"});
+        const auto res = validate_composition_contract(bad);
+        REQUIRE_FALSE(res);
+        CHECK(res.error().front().code == "composition.contract");
+    }
+}

@@ -939,6 +939,11 @@ public:
     // Output indices after expand(): surface producers before their consumers, then
     // viewports in authored order.
     const std::vector<std::size_t>& output_order() const noexcept { return m_output_order; }
+    const std::map<std::pair<std::size_t, std::string>, std::size_t>&
+    surface_exports() const noexcept
+    {
+        return m_surface_exports;
+    }
 
     Result<void, Diagnostics> validate_composition(const Composition& composition,
                                                    const CompositionInputs& overrides)
@@ -976,7 +981,8 @@ public:
         if (!visit(composition.nodes, composition.id, {}, {}, std::nullopt, 0,
                    &composition.contract, inputs.value(), path + "/nodes"))
             return Result<void, Diagnostics>::failure(std::move(m_errors));
-        if (!validate_text_motion_targets() || !validate_simulation_bindings())
+        if (!validate_text_motion_targets() ||
+            !validate_simulation_bindings(&composition.contract, path))
             return Result<void, Diagnostics>::failure(std::move(m_errors));
         return Result<void, Diagnostics>::success();
     }
@@ -1056,33 +1062,187 @@ private:
         return true;
     }
 
-    // References are local to the definition that authored them, so they share its instances.
-    bool validate_simulation_bindings()
+    std::optional<std::size_t> find_expanded_node(const StageNodeAddress& address) const
     {
-        for (const auto& node : m_nodes)
-            for (const auto* application : stage_node_materials(node.effective()))
-                for (const auto& binding : application->simulations) {
-                    const StageNodeAddress address{node.address.composition_instances,
-                                                   binding.node};
-                    const auto producer =
-                        std::ranges::find(m_nodes, address, &ExpandedNode::address);
-                    const auto* simulation =
-                        producer == m_nodes.end()
-                            ? nullptr
-                            : stage_simulation(producer->effective().attachments);
-                    if (!simulation || binding.attachment >= simulation->attachment_count) {
-                        m_errors.push_back(
-                            {.code = simulation ? "spatial.simulation_attachment_range"
-                                                : "spatial.missing_simulation_surface",
-                             .message =
-                                 (simulation ? "Texture binding reads an attachment that the "
-                                               "Simulation Surface does not have: "
-                                             : "Texture binding names a Node without a "
-                                               "Simulation Surface: ") +
-                                 address_text(address)});
+        const auto found = std::ranges::find(m_nodes, address, &ExpandedNode::address);
+        if (found == m_nodes.end())
+            return std::nullopt;
+        return static_cast<std::size_t>(found - m_nodes.begin());
+    }
+
+    std::optional<std::size_t> resolve_exported_surface(std::vector<StageNodePath> instances,
+                                                        StageNodePath mount_path,
+                                                        std::string export_name,
+                                                        std::string_view json_pointer = "")
+    {
+        for (std::size_t hop = 0; hop <= max_composition_depth; ++hop) {
+            const StageNodeAddress mount_address{instances, mount_path};
+            const auto mount_index = find_expanded_node(mount_address);
+            if (!mount_index || !m_nodes[*mount_index].effective().composition) {
+                m_errors.push_back(
+                    {.code = "spatial.missing_simulation_surface_export",
+                     .message = "Simulation Surface export requires a local Composition mount: " +
+                                address_text(mount_address),
+                     .json_pointer = std::string(json_pointer)});
+                return std::nullopt;
+            }
+            const auto& composition_id = *m_nodes[*mount_index].effective().composition;
+            const auto comp = m_definitions.compositions.find(composition_id);
+            if (comp == m_definitions.compositions.end()) {
+                m_errors.push_back({.code = "spatial.missing_composition",
+                                    .message = "Unknown Composition: " + composition_id.text(),
+                                    .json_pointer = std::string(json_pointer)});
+                return std::nullopt;
+            }
+            const auto exported = comp->second.contract.surfaces.find(export_name);
+            if (exported == comp->second.contract.surfaces.end()) {
+                m_errors.push_back({.code = "spatial.missing_simulation_surface_export",
+                                    .message = "Composition '" + composition_id.text() +
+                                               "' does not export Simulation Surface '" +
+                                               export_name + "'",
+                                    .json_pointer = std::string(json_pointer)});
+                return std::nullopt;
+            }
+            instances.push_back(std::move(mount_path));
+            if (!exported->second.export_name) {
+                const StageNodeAddress terminal_address{instances, exported->second.node};
+                const auto terminal_index = find_expanded_node(terminal_address);
+                if (!terminal_index ||
+                    !stage_simulation(m_nodes[*terminal_index].effective().attachments)) {
+                    m_errors.push_back({.code = "spatial.missing_simulation_surface",
+                                        .message = "Composition surface export '" + export_name +
+                                                   "' does not name a Simulation Surface: " +
+                                                   address_text(terminal_address),
+                                        .json_pointer = std::string(json_pointer)});
+                    return std::nullopt;
+                }
+                return terminal_index;
+            }
+            mount_path = exported->second.node;
+            export_name = *exported->second.export_name;
+        }
+        m_errors.push_back({.code = "spatial.composition_depth",
+                            .message = "Composition surface export chain exceeds depth limit",
+                            .json_pointer = std::string(json_pointer)});
+        return std::nullopt;
+    }
+
+    std::optional<std::size_t>
+    resolve_simulation_binding(const ExpandedNode& consumer,
+                               const compiled::MaterialApplicationSimulationOverride& binding)
+    {
+        std::optional<std::size_t> producer_index;
+        if (binding.export_name) {
+            producer_index = resolve_exported_surface(consumer.address.composition_instances,
+                                                      binding.node, *binding.export_name);
+            if (!producer_index)
+                return std::nullopt;
+        } else {
+            const StageNodeAddress address{consumer.address.composition_instances, binding.node};
+            producer_index = find_expanded_node(address);
+            if (!producer_index ||
+                !stage_simulation(m_nodes[*producer_index].effective().attachments)) {
+                m_errors.push_back({.code = "spatial.missing_simulation_surface",
+                                    .message = "Texture binding names a Node without a "
+                                               "Simulation Surface: " +
+                                               address_text(address)});
+                return std::nullopt;
+            }
+        }
+        const auto* simulation = stage_simulation(m_nodes[*producer_index].effective().attachments);
+        if (!simulation || binding.attachment >= simulation->attachment_count) {
+            m_errors.push_back({.code = "spatial.simulation_attachment_range",
+                                .message = "Texture binding reads an attachment that the "
+                                           "Simulation Surface does not have: " +
+                                           address_text(m_nodes[*producer_index].address)});
+            return std::nullopt;
+        }
+        return producer_index;
+    }
+
+    // References are local to the definition that authored them, or target an explicit
+    // public surface export on a local mounted Composition.
+    bool validate_simulation_bindings(const CompositionContract* root_contract = nullptr,
+                                      std::string_view root_path = "")
+    {
+        m_surface_exports.clear();
+        if (root_contract) {
+            for (const auto& [name, entry] : root_contract->surfaces) {
+                const auto pointer = composition_pointer_child(
+                    composition_pointer_child(root_path, "surfaces"), name);
+                if (!entry.export_name) {
+                    const StageNodeAddress address{{}, entry.node};
+                    const auto terminal = find_expanded_node(address);
+                    if (!terminal ||
+                        !stage_simulation(m_nodes[*terminal].effective().attachments)) {
+                        m_errors.push_back({.code = "spatial.missing_simulation_surface",
+                                            .message = "Composition surface export '" + name +
+                                                       "' does not name a Simulation Surface: " +
+                                                       address_text(address),
+                                            .json_pointer = pointer});
                         return false;
                     }
+                } else if (!resolve_exported_surface({}, entry.node, *entry.export_name, pointer)) {
+                    return false;
                 }
+            }
+        }
+        for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+            const auto& effective = m_nodes[i].effective();
+            if (!effective.composition)
+                continue;
+            const auto comp = m_definitions.compositions.find(*effective.composition);
+            if (comp == m_definitions.compositions.end())
+                continue;
+            for (const auto& [name, _] : comp->second.contract.surfaces) {
+                const auto terminal = resolve_exported_surface(
+                    m_nodes[i].address.composition_instances, m_nodes[i].address.terminal, name);
+                if (!terminal)
+                    return false;
+                m_surface_exports.emplace(std::pair{i, name}, *terminal);
+            }
+        }
+
+        std::vector<std::size_t> sim_nodes;
+        std::map<std::size_t, std::size_t> sim_index_by_node;
+        for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+            if (stage_simulation(m_nodes[i].effective().attachments)) {
+                sim_index_by_node.emplace(i, sim_nodes.size());
+                sim_nodes.push_back(i);
+            }
+        }
+        std::vector<std::vector<std::size_t>> sim_inputs(sim_nodes.size());
+        for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+            const auto& node = m_nodes[i];
+            const auto* own_sim = stage_simulation(node.effective().attachments);
+            for (const auto* application : stage_node_materials(node.effective())) {
+                const bool is_sim_material = own_sim && application == &own_sim->material;
+                for (const auto& binding : application->simulations) {
+                    const auto producer = resolve_simulation_binding(node, binding);
+                    if (!producer)
+                        return false;
+                    if (is_sim_material) {
+                        const auto consumer_it = sim_index_by_node.find(i);
+                        const auto producer_it = sim_index_by_node.find(*producer);
+                        if (consumer_it != sim_index_by_node.end() &&
+                            producer_it != sim_index_by_node.end())
+                            sim_inputs[consumer_it->second].push_back(producer_it->second);
+                    }
+                }
+            }
+        }
+        const auto order = place_producers(sim_inputs);
+        if (order.size() < sim_nodes.size()) {
+            std::string names;
+            for (std::size_t i = 0; i < sim_nodes.size(); ++i)
+                if (std::ranges::find(order, i) == order.end())
+                    names +=
+                        (names.empty() ? "" : ", ") + address_text(m_nodes[sim_nodes[i]].address);
+            m_errors.push_back(
+                {.code = "spatial.simulation_cycle",
+                 .message = "Simulation Surfaces form a dependency cycle: " + names});
+            return false;
+        }
         return true;
     }
 
@@ -1396,6 +1556,7 @@ private:
     std::size_t m_node_limit;
     std::size_t m_composition_depth_offset;
     std::vector<std::size_t> m_output_order;
+    std::map<std::pair<std::size_t, std::string>, std::size_t> m_surface_exports;
     bool m_preview_host = false;
     std::set<CompositionId> m_active_compositions;
     bool m_activity_controller_seen = false;
@@ -1906,6 +2067,8 @@ std::vector<const compiled::MaterialApplication*> collect_node_materials(const N
             add(mesh->material);
         else if (const auto* surface = std::get_if<LayoutSurface>(&attachment))
             add(surface->material);
+        else if (const auto* simulation = std::get_if<SimulationAttachment>(&attachment))
+            result.push_back(&simulation->material);
         else if (const auto* model = std::get_if<Model>(&attachment))
             for (const auto& [slot, override] : model->material_overrides)
                 add(override.application);
@@ -1923,6 +2086,36 @@ std::vector<const compiled::MaterialApplication*> stage_node_materials(const Mou
     return collect_node_materials(node);
 }
 
+std::optional<StageOccurrenceId> resolve_mounted_simulation_surface(
+    const MountedStage& stage, const MountedStageNode& consumer,
+    const compiled::MaterialApplicationSimulationOverride& binding) noexcept
+{
+    const StageNodeAddress target_address{consumer.key.address.composition_instances, binding.node};
+    const auto found_node = std::ranges::find_if(stage.nodes, [&](const auto& candidate) {
+        return candidate.key.mount == consumer.key.mount && candidate.key.address == target_address;
+    });
+    if (found_node == stage.nodes.end())
+        return std::nullopt;
+    if (!binding.export_name) {
+        const auto* simulation = stage_simulation(found_node->attachments);
+        if (!simulation || binding.attachment >= simulation->attachment_count)
+            return std::nullopt;
+        return found_node->occurrence;
+    }
+    const auto exported =
+        stage.composition_surface_exports.find({found_node->occurrence, *binding.export_name});
+    if (exported == stage.composition_surface_exports.end())
+        return std::nullopt;
+    const auto terminal =
+        std::ranges::find(stage.nodes, exported->second, &MountedStageNode::occurrence);
+    if (terminal == stage.nodes.end())
+        return std::nullopt;
+    const auto* simulation = stage_simulation(terminal->attachments);
+    if (!simulation || binding.attachment >= simulation->attachment_count)
+        return std::nullopt;
+    return terminal->occurrence;
+}
+
 const SimulationAttachment* stage_simulation(std::span<const StageAttachment> attachments) noexcept
 {
     for (const auto& attachment : attachments)
@@ -1936,11 +2129,10 @@ bool valid_simulation(const SimulationAttachment& value)
     const auto within = [](auto number, auto low, auto high) {
         return number >= low && number <= high;
     };
-    // Chained simulations need a dependency order, so a step reads only Image Assets.
-    return !value.material.material.text().empty() && value.material.simulations.empty() &&
-           within(value.width, 16, 1024) && within(value.height, 16, 1024) &&
-           within(value.attachment_count, 1, 4) && within(value.fixed_fps, 15, 120) &&
-           within(value.max_substeps, 1, 8) && value.prewarm_steps <= 240 &&
+    return !value.material.material.text().empty() && within(value.width, 16, 1024) &&
+           within(value.height, 16, 1024) && within(value.attachment_count, 1, 4) &&
+           within(value.fixed_fps, 15, 120) && within(value.max_substeps, 1, 8) &&
+           value.prewarm_steps <= 240 &&
            (value.pause_policy == LayoutClockDomain::Gameplay ||
             value.pause_policy == LayoutClockDomain::UnscaledPresentation) &&
            valid_stage_parameter(simulation_time_scale_parameter, double{value.time_scale},
@@ -4111,6 +4303,11 @@ Result<StageOccurrences, Diagnostics> StageOccurrences::prepare_with_composition
                                                             input->second.viewport_handle});
                 }
             }
+        }
+        for (const auto& [export_key, terminal_index] : expansion.surface_exports()) {
+            mounted.composition_surface_exports.emplace(
+                std::pair{mounted.nodes[export_key.first].occurrence, export_key.second},
+                mounted.nodes[terminal_index].occurrence);
         }
         for (const auto index : expansion.output_order()) {
             const auto& output = stage.outputs[index];

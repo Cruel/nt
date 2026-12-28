@@ -11,6 +11,7 @@ import {
   compositionBindingsSchema,
   compiledCompositionSchemas,
   compositionSignalsSchema,
+  compositionSurfacesSchema,
 } from './authoring-composition-contract';
 import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
 import {
@@ -3852,7 +3853,7 @@ const stageNodeWireFields = strict({
   compositing: compositingSchemaFor(assetReferenceSchema).optional(),
   deformation: deformationSchemaFor(assetReferenceSchema).optional(),
   audioSource: stageAudioSourceSchemaFor(assetReferenceSchema).optional(),
-  simulationSurface: simulationSurfaceSchemaFor(spatialMaterialApplicationSchema).optional(),
+  simulationSurface: simulationSurfaceSchemaFor(stageNodeMaterialApplicationSchema).optional(),
   camera: spatialCameraSchema.optional(),
   inputRegion: spatialInputRegionSchema.optional(),
   inputRegions: z.array(spatialInputRegionSchema.extend({ id })).max(128).optional(),
@@ -4113,6 +4114,7 @@ export const compiledProjectWireSchema = strict({
           motionTracks: z.array(compiledMotionTrackSchema).optional(),
           inputs: compiledCompositionSchemas.inputs.optional(),
           signals: compositionSignalsSchema.optional(),
+          surfaces: compositionSurfacesSchema.optional(),
         }),
       ),
     )

@@ -681,10 +681,28 @@ state (`1..4` attachments, `16..1024` per axis, `15..120` Hz fixed step, `1..8` 
 `uint32` `seed`, `0..240` `prewarmSteps`, and `gameplay` or `unscaled` `pausePolicy`). It adds no
 `compiledFeatures` flag and never derives `spatial-3d` on pure 2D Canvas Stages.
 
-- **Local bindings:** `MaterialApplication` texture overrides on the same Stage or Composition
-  definition may reference `{ simulationSurface: { node: "<localNodePath>", attachment?: 0..3 },
-  filter?: "nearest" | "linear" }`. Chained simulation steps are rejected at this layer; a simulation
-  Material reads only Image Assets and its own previous state.
+- **Local and exported bindings:** `MaterialApplication` texture overrides on a Stage or Composition
+  Node (including another `Simulation Surface`'s Material) may reference
+  `{ simulationSurface: { node: "<localNodePath>", export?: "<publicSurfaceName>", attachment?: 0..3 }, filter?: "nearest" | "linear" }`:
+  - Omitting `export` targets a local `Simulation Surface` on `node` within the same Stage or
+    Composition instance; private paths into mounted Compositions are rejected.
+  - Providing `export` targets a public surface declared in `CompositionContract.surfaces` on the
+    local Composition mount at `node`. Each entry maps a public name to `{ node, export? }`: with
+    `node` alone it names a local `Simulation Surface`; with `export` it re-exports a public surface
+    from a local child Composition mount. Multi-hop re-exports alias the same terminal live
+    occurrence with zero extra pool slot or simulation step, and derive `attachmentCount` from that
+    terminal surface.
+- **Occurrence isolation:** multiple mounted instances of the same Composition allocate independent
+  persistent MRT slots keyed by live `StageOccurrenceId` (with `StageNodeKey` for durable
+  addressing), guaranteeing zero cross-instance state bleed across renders, transitions and
+  recomposition.
+- **Acyclic simulation DAG:** `Simulation Surface` → `Simulation Surface` chaining (including across
+  exported Composition surfaces) is validated for acyclicity at compile time and candidate
+  admission; self-loops and cycles are rejected atomically. Pre-Stage stepping and `prewarmSteps`
+  execute in topological order so every producer finishes all of its tick's substeps (or prewarm
+  steps) first and downstream consumers always read the producer's final settled tick state. A
+  paused (`pausePolicy`) or frozen (`timeScale == 0`) producer runs `0` substeps and holds its last
+  published buffer while unscaled downstream consumers continue stepping and reading it.
 - **Parameter control:** `simulationSurface.timeScale` (`[0, 4]`, default `1`) is a durable numeric
   Stage Parameter usable from authored values, Composition bindings, Motion Tracks, Scene, Lua,
   Reactive Drivers and Stage Controllers. `timeScale == 0` freezes stepping without clearing buffers.

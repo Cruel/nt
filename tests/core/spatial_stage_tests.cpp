@@ -6124,7 +6124,7 @@ TEST_CASE("Simulation Surface attachment registry, bounds, local bindings and "
         bad = make_sim();
         bad.material.simulations.push_back(compiled::MaterialApplicationSimulationOverride{
             .name = "s_other", .node = {id<StageNodeId>("other")}});
-        CHECK_FALSE(valid_simulation(bad));
+        CHECK(valid_simulation(bad));
     }
 
     // Valid local binding passes StageOccurrences; missing node or out-of-range attachment fails.
@@ -6286,4 +6286,217 @@ TEST_CASE("Simulation Surface timeScale evaluates cleanly and round-trips throug
     auto bad_encoded = encoded.value();
     bad_encoded["presentation"]["stageNodes"][0]["simulationSurface"] = jsoncons::json::object();
     CHECK_FALSE(decode_save_state(project_with_sim, bad_encoded, "sim-param-empty.json"));
+}
+
+TEST_CASE("Composition surface exports, grandchild re-exports, isolation and simulation DAG "
+          "acyclicity",
+          "[spatial]")
+{
+    auto make_sim = [](std::uint8_t attachments = 2) {
+        return SimulationAttachment{
+            .material = compiled::MaterialApplication{.material = id<MaterialId>("sim-water")},
+            .width = 64,
+            .height = 64,
+            .attachment_count = attachments,
+            .fixed_fps = 60,
+            .max_substeps = 4,
+        };
+    };
+    auto recompose_stage = [&](const SpatialDefinitions& d,
+                               const StageId& sid) -> Result<StageSnapshot, Diagnostics> {
+        StageOccurrences occ;
+        if (auto res = occ.recompose(d, {mount(shell(), "main", sid.text().c_str())}); !res)
+            return Result<StageSnapshot, Diagnostics>::failure(std::move(res).error());
+        return Result<StageSnapshot, Diagnostics>::success(occ.snapshot());
+    };
+    auto make_visual = [](StageNodePath target, std::optional<std::string> exp = std::nullopt,
+                          std::uint8_t attachment = 0, bool linear = false) {
+        Visual visual;
+        visual.bounds = {0, 0, 100, 100};
+        visual.material = compiled::MaterialApplication{.material = id<MaterialId>("water-2d")};
+        visual.material->simulations.push_back(
+            compiled::MaterialApplicationSimulationOverride{.name = "s_state0",
+                                                            .node = std::move(target),
+                                                            .export_name = std::move(exp),
+                                                            .attachment = attachment,
+                                                            .linear = linear});
+        return visual;
+    };
+
+    // Grandchild -> Child (re-export) -> Parent Stage (two isolated instances + consumer).
+    SpatialDefinitions defs;
+    {
+        Composition grandchild{id<CompositionId>("puddle-core"), {}};
+        auto sim_node = node("sim");
+        sim_node.attachments.emplace_back(make_sim(2));
+        grandchild.nodes.push_back(std::move(sim_node));
+        grandchild.contract.surfaces.emplace(
+            "height", CompositionSurfaceExport{.node = {id<StageNodeId>("sim")}});
+        defs.compositions.emplace(grandchild.id, std::move(grandchild));
+    }
+    {
+        Composition child{id<CompositionId>("puddle-wrapper"), {}};
+        auto mount = node("inner");
+        mount.composition = id<CompositionId>("puddle-core");
+        child.nodes.push_back(std::move(mount));
+        child.contract.surfaces.emplace(
+            "surface",
+            CompositionSurfaceExport{.node = {id<StageNodeId>("inner")}, .export_name = "height"});
+        defs.compositions.emplace(child.id, std::move(child));
+    }
+
+    Stage stage{id<StageId>("pond-stage"), StageSpace::Canvas2D, {}, {}};
+    auto cam = node("cam");
+    cam.attachments.emplace_back(Camera{Canvas2D{{200, 200}, 1}});
+    stage.nodes.push_back(std::move(cam));
+    auto mount_a = node("puddle-a");
+    mount_a.composition = id<CompositionId>("puddle-wrapper");
+    stage.nodes.push_back(std::move(mount_a));
+    auto mount_b = node("puddle-b");
+    mount_b.composition = id<CompositionId>("puddle-wrapper");
+    stage.nodes.push_back(std::move(mount_b));
+    auto draw_a = node("draw-a");
+    draw_a.attachments.emplace_back(make_visual({id<StageNodeId>("puddle-a")}, "surface", 1, true));
+    stage.nodes.push_back(std::move(draw_a));
+    auto draw_b = node("draw-b");
+    draw_b.attachments.emplace_back(
+        make_visual({id<StageNodeId>("puddle-b")}, "surface", 0, false));
+    stage.nodes.push_back(std::move(draw_b));
+    defs.stages.emplace(stage.id, stage);
+
+    const auto mounted_res = recompose_stage(defs, stage.id);
+    REQUIRE(mounted_res);
+    const auto& mounted = mounted_res.value().stages.front();
+
+    // Exactly two live Simulation Surface occurrences (no extra slot for re-exports).
+    std::vector<StageOccurrenceId> sim_occs;
+    const MountedStageNode* draw_a_node = nullptr;
+    const MountedStageNode* draw_b_node = nullptr;
+    for (const auto& n : mounted.nodes) {
+        if (stage_simulation(n.attachments))
+            sim_occs.push_back(n.occurrence);
+        if (n.key.address.composition_instances.empty() &&
+            n.key.address.terminal == StageNodePath{id<StageNodeId>("draw-a")})
+            draw_a_node = &n;
+        if (n.key.address.composition_instances.empty() &&
+            n.key.address.terminal == StageNodePath{id<StageNodeId>("draw-b")})
+            draw_b_node = &n;
+    }
+    REQUIRE(sim_occs.size() == 2);
+    CHECK(sim_occs[0] != sim_occs[1]);
+    REQUIRE(draw_a_node != nullptr);
+    REQUIRE(draw_b_node != nullptr);
+    const auto resolved_a = resolve_mounted_simulation_surface(
+        mounted, *draw_a_node,
+        std::get<Visual>(draw_a_node->attachments.front()).material->simulations.front());
+    const auto resolved_b = resolve_mounted_simulation_surface(
+        mounted, *draw_b_node,
+        std::get<Visual>(draw_b_node->attachments.front()).material->simulations.front());
+    REQUIRE(resolved_a.has_value());
+    REQUIRE(resolved_b.has_value());
+    CHECK(*resolved_a != *resolved_b);
+    CHECK(*resolved_a == sim_occs[0]);
+    CHECK(*resolved_b == sim_occs[1]);
+
+    // Reject missing intermediate export.
+    {
+        auto bad_defs = defs;
+        bad_defs.compositions.at(id<CompositionId>("puddle-wrapper")).contract.surfaces.clear();
+        const auto bad = recompose_stage(bad_defs, stage.id);
+        REQUIRE_FALSE(bad);
+        CHECK(bad.error().front().code == "spatial.missing_simulation_surface_export");
+    }
+
+    // Reject private descendant path without export.
+    {
+        auto bad_defs = defs;
+        auto& bad_stage = bad_defs.stages.at(stage.id);
+        bad_stage.nodes.back().attachments = {make_visual(
+            {id<StageNodeId>("puddle-b"), id<StageNodeId>("inner"), id<StageNodeId>("sim")},
+            std::nullopt, 0)};
+        const auto bad = recompose_stage(bad_defs, stage.id);
+        REQUIRE_FALSE(bad);
+        CHECK(bad.error().front().code == "spatial.missing_simulation_surface");
+    }
+
+    // Reject out-of-range attachment on exported surface (terminal has 2 attachments: 0..1).
+    {
+        auto bad_defs = defs;
+        auto& bad_stage = bad_defs.stages.at(stage.id);
+        bad_stage.nodes.back().attachments = {
+            make_visual({id<StageNodeId>("puddle-b")}, "surface", 2)};
+        const auto bad = recompose_stage(bad_defs, stage.id);
+        REQUIRE_FALSE(bad);
+        CHECK(bad.error().front().code == "spatial.simulation_attachment_range");
+    }
+
+    // Reject direct self-loop.
+    {
+        SpatialDefinitions cycle_defs;
+        Stage s{id<StageId>("cycle"), StageSpace::Canvas2D, {}, {}};
+        auto sim_node = node("a");
+        auto sim = make_sim(1);
+        sim.material.simulations.push_back(compiled::MaterialApplicationSimulationOverride{
+            .name = "s_in", .node = {id<StageNodeId>("a")}});
+        sim_node.attachments.emplace_back(sim);
+        s.nodes.push_back(std::move(sim_node));
+        cycle_defs.stages.emplace(s.id, s);
+        const auto bad = recompose_stage(cycle_defs, s.id);
+        REQUIRE_FALSE(bad);
+        CHECK(bad.error().front().code == "spatial.simulation_cycle");
+    }
+
+    // Reject 2-node cycle.
+    {
+        SpatialDefinitions cycle_defs;
+        Stage s{id<StageId>("cycle-2"), StageSpace::Canvas2D, {}, {}};
+        auto node_a = node("a");
+        auto sim_a = make_sim(1);
+        sim_a.material.simulations.push_back(compiled::MaterialApplicationSimulationOverride{
+            .name = "s_in", .node = {id<StageNodeId>("b")}});
+        node_a.attachments.emplace_back(sim_a);
+        auto node_b = node("b");
+        auto sim_b = make_sim(1);
+        sim_b.material.simulations.push_back(compiled::MaterialApplicationSimulationOverride{
+            .name = "s_in", .node = {id<StageNodeId>("a")}});
+        node_b.attachments.emplace_back(sim_b);
+        s.nodes.push_back(std::move(node_a));
+        s.nodes.push_back(std::move(node_b));
+        cycle_defs.stages.emplace(s.id, s);
+        const auto bad = recompose_stage(cycle_defs, s.id);
+        REQUIRE_FALSE(bad);
+        CHECK(bad.error().front().code == "spatial.simulation_cycle");
+    }
+
+    // Acyclic chaining across Composition exports succeeds; cycles inside exported Compositions
+    // are rejected deterministically.
+    {
+        auto chain_defs = defs;
+        auto& chain_stage = chain_defs.stages.at(stage.id);
+        auto downstream = node("downstream-sim");
+        auto sim = make_sim(1);
+        sim.material.simulations.push_back(
+            compiled::MaterialApplicationSimulationOverride{.name = "s_in",
+                                                            .node = {id<StageNodeId>("puddle-a")},
+                                                            .export_name = "surface",
+                                                            .attachment = 0});
+        downstream.attachments.emplace_back(sim);
+        chain_stage.nodes.push_back(std::move(downstream));
+        CHECK(recompose_stage(chain_defs, stage.id));
+
+        // Now add a cycle inside the exported Composition (two mutually dependent sims).
+        auto& core = chain_defs.compositions.at(id<CompositionId>("puddle-core"));
+        auto& sim_a = std::get<SimulationAttachment>(core.nodes[0].attachments[0]);
+        sim_a.material.simulations.push_back(compiled::MaterialApplicationSimulationOverride{
+            .name = "s_back", .node = {id<StageNodeId>("sim2")}});
+        auto sim2_node = node("sim2");
+        auto sim2 = make_sim(1);
+        sim2.material.simulations.push_back(compiled::MaterialApplicationSimulationOverride{
+            .name = "s_fwd", .node = {id<StageNodeId>("sim")}});
+        sim2_node.attachments.emplace_back(sim2);
+        core.nodes.push_back(std::move(sim2_node));
+        const auto bad = recompose_stage(chain_defs, stage.id);
+        REQUIRE_FALSE(bad);
+        CHECK(bad.error().front().code == "spatial.simulation_cycle");
+    }
 }

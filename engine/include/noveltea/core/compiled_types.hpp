@@ -173,10 +173,12 @@ struct MaterialApplicationTextureOverride {
     bool operator==(const MaterialApplicationTextureOverride&) const = default;
 };
 
-// Samples a live Simulation Surface of the same Stage or Composition definition.
+// Samples a live Simulation Surface of the same Stage or Composition definition,
+// or an explicitly exported surface on a local mounted Composition.
 struct MaterialApplicationSimulationOverride {
     std::string name;
     StageNodePath node;
+    std::optional<std::string> export_name = std::nullopt;
     std::uint8_t attachment = 0;
     bool linear = false;
     bool operator==(const MaterialApplicationSimulationOverride&) const = default;

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { entityIdSchema } from './authoring-common';
+import { localStageNodePathSchema } from './authoring-material-applications';
 
 const finite = z.number().finite();
 const positive = finite.positive();
@@ -37,6 +38,16 @@ export const compositionInputTypeSchema = z.object(compositionTypeFields).strict
 export const compositionSignalsSchema = z.record(
   compositionName,
   z.record(compositionName, compositionInputTypeSchema),
+);
+export const compositionSurfaceExportSchema = z
+  .object({
+    node: localStageNodePathSchema,
+    export: compositionName.optional(),
+  })
+  .strict();
+export const compositionSurfacesSchema = z.record(
+  compositionName,
+  compositionSurfaceExportSchema,
 );
 export const compositionBindingsSchema = z.record(z.string().min(1), compositionName);
 export const motionTrackRefSchema = z

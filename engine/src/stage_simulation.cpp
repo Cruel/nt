@@ -14,14 +14,6 @@ namespace {
 using StageSimulationCell = RealizedStageFrame::StageSimulationCell;
 using RealizedStageSimulation = RealizedStageFrame::RealizedStageSimulation;
 
-core::StageNodeKey producer_key(const core::MountedStageNode& consumer,
-                                const core::compiled::MaterialApplicationSimulationOverride& ref)
-{
-    return core::StageNodeKey{
-        consumer.key.mount,
-        core::StageNodeAddress{consumer.key.address.composition_instances, ref.node}};
-}
-
 void upsert_simulation_override(std::vector<MaterialTextureOverride>& target,
                                 const std::string& name, const SimulationSurfaceLease& lease,
                                 std::uint8_t attachment, bool linear)
@@ -38,17 +30,95 @@ void upsert_simulation_override(std::vector<MaterialTextureOverride>& target,
 }
 
 void bind_application_overrides(
-    const core::compiled::MaterialApplication& application, const core::MountedStageNode& consumer,
-    const std::map<core::StageNodeKey, const RealizedStageSimulation*>& by_key,
+    const core::MountedStage& stage, const core::compiled::MaterialApplication& application,
+    const core::MountedStageNode& consumer,
+    const std::map<core::StageOccurrenceId, RealizedStageSimulation>& simulations,
     std::vector<MaterialTextureOverride>& target)
 {
     for (const auto& binding : application.simulations) {
-        const auto found = by_key.find(producer_key(consumer, binding));
-        if (found == by_key.end() || !found->second->cell || !found->second->cell->lease)
+        const auto producer = core::resolve_mounted_simulation_surface(stage, consumer, binding);
+        if (!producer)
             continue;
-        upsert_simulation_override(target, binding.name, found->second->cell->lease,
+        const auto found = simulations.find(*producer);
+        if (found == simulations.end() || !found->second.cell || !found->second.cell->lease)
+            continue;
+        upsert_simulation_override(target, binding.name, found->second.cell->lease,
                                    binding.attachment, binding.linear);
     }
+}
+
+core::Result<void, core::Diagnostics>
+validate_and_order_stage_simulations(RealizedStageFrame& frame)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    frame.simulation_order.clear();
+    if (frame.simulations.empty())
+        return Result::success();
+    if (!frame.snapshot) {
+        frame.simulation_order.reserve(frame.simulations.size());
+        for (const auto& [occurrence, _] : frame.simulations)
+            frame.simulation_order.push_back(occurrence);
+        return Result::success();
+    }
+
+    struct SimNodeRef {
+        const core::MountedStage* stage = nullptr;
+        const core::MountedStageNode* node = nullptr;
+        const core::SimulationAttachment* attachment = nullptr;
+    };
+    std::vector<SimNodeRef> nodes;
+    std::map<core::StageOccurrenceId, std::size_t> index_by_occ;
+    for (const auto& stage : frame.snapshot->stages) {
+        for (const auto& node : stage.nodes) {
+            if (!frame.simulations.contains(node.occurrence))
+                continue;
+            const auto* simulation = core::stage_simulation(node.attachments);
+            if (!simulation)
+                continue;
+            index_by_occ.emplace(node.occurrence, nodes.size());
+            nodes.push_back({&stage, &node, simulation});
+        }
+    }
+
+    std::vector<std::vector<std::size_t>> inputs(nodes.size());
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        for (const auto& binding : nodes[i].attachment->material.simulations) {
+            const auto producer =
+                core::resolve_mounted_simulation_surface(*nodes[i].stage, *nodes[i].node, binding);
+            if (!producer)
+                return failure<void>("stage.missing_simulation_surface",
+                                     "Simulation Surface texture binding could not be resolved");
+            const auto found = index_by_occ.find(*producer);
+            if (found == index_by_occ.end())
+                return failure<void>("stage.missing_simulation_surface",
+                                     "Simulation Surface producer is not mounted");
+            inputs[i].push_back(found->second);
+        }
+    }
+
+    std::vector<std::size_t> order;
+    order.reserve(nodes.size());
+    std::vector<bool> placed(nodes.size(), false);
+    while (order.size() < nodes.size()) {
+        std::size_t next = 0;
+        while (next < nodes.size() &&
+               (placed[next] ||
+                !std::ranges::all_of(inputs[next], [&](auto dep) { return placed[dep]; })))
+            ++next;
+        if (next == nodes.size())
+            return failure<void>("stage.simulation_cycle",
+                                 "Simulation Surfaces form a dependency cycle");
+        placed[next] = true;
+        order.push_back(next);
+    }
+
+    frame.simulation_order.reserve(frame.simulations.size());
+    for (const auto idx : order)
+        frame.simulation_order.push_back(nodes[idx].node->occurrence);
+    for (const auto& [occurrence, _] : frame.simulations)
+        if (!index_by_occ.contains(occurrence))
+            frame.simulation_order.push_back(occurrence);
+    return Result::success();
 }
 
 void reset_cell(StageSimulationCell& cell, const core::SimulationAttachment& config) noexcept
@@ -92,13 +162,12 @@ bool simulation_has_linear_consumer(const core::MountedStage& stage,
                                     const core::MountedStageNode& producer)
 {
     for (const auto& consumer : stage.nodes) {
-        if (consumer.key.mount != producer.key.mount ||
-            consumer.key.address.composition_instances !=
-                producer.key.address.composition_instances)
+        if (consumer.key.mount != producer.key.mount)
             continue;
         for (const auto* application : core::stage_node_materials(consumer))
             for (const auto& binding : application->simulations)
-                if (binding.linear && binding.node == producer.key.address.terminal)
+                if (binding.linear && core::resolve_mounted_simulation_surface(
+                                          stage, consumer, binding) == producer.occurrence)
                     return true;
     }
     return false;
@@ -110,6 +179,7 @@ core::Result<void, core::Diagnostics> prepare_stage_simulations(RealizedStageFra
 {
     using Result = core::Result<void, core::Diagnostics>;
     candidate.simulations.clear();
+    candidate.simulation_order.clear();
     if (!candidate.snapshot)
         return Result::success();
     for (const auto& stage : candidate.snapshot->stages) {
@@ -154,6 +224,11 @@ core::Result<void, core::Diagnostics> prepare_stage_simulations(RealizedStageFra
             candidate.simulations.emplace(node.occurrence, std::move(realized));
         }
     }
+    if (auto ordered = validate_and_order_stage_simulations(candidate); !ordered) {
+        candidate.simulations.clear();
+        candidate.simulation_order.clear();
+        return ordered;
+    }
     refresh_stage_simulation_time_scales(candidate);
     return Result::success();
 }
@@ -161,16 +236,6 @@ core::Result<void, core::Diagnostics> prepare_stage_simulations(RealizedStageFra
 void bind_stage_simulation_textures(RealizedStageFrame& frame)
 {
     if (!frame.snapshot || frame.simulations.empty())
-        return;
-    std::map<core::StageNodeKey, const RealizedStageSimulation*> by_key;
-    for (const auto& stage : frame.snapshot->stages) {
-        for (const auto& node : stage.nodes) {
-            if (const auto found = frame.simulations.find(node.occurrence);
-                found != frame.simulations.end())
-                by_key.emplace(node.key, &found->second);
-        }
-    }
-    if (by_key.empty())
         return;
     for (const auto& stage : frame.snapshot->stages) {
         for (const auto& node : stage.nodes) {
@@ -180,22 +245,34 @@ void bind_stage_simulation_textures(RealizedStageFrame& frame)
                     if (visual->material && !visual->material->simulations.empty()) {
                         if (const auto sprite = frame.sprites.find({node.occurrence, i});
                             sprite != frame.sprites.end())
-                            bind_application_overrides(*visual->material, node, by_key,
+                            bind_application_overrides(stage, *visual->material, node,
+                                                       frame.simulations,
                                                        sprite->second.texture_bindings);
                     }
                 } else if (const auto* mesh = std::get_if<core::Mesh>(&attachment)) {
                     if (mesh->material && !mesh->material->simulations.empty()) {
                         if (const auto sprite = frame.sprites.find({node.occurrence, i});
                             sprite != frame.sprites.end())
-                            bind_application_overrides(*mesh->material, node, by_key,
+                            bind_application_overrides(stage, *mesh->material, node,
+                                                       frame.simulations,
                                                        sprite->second.texture_bindings);
                     }
                 } else if (const auto* surface = std::get_if<core::LayoutSurface>(&attachment)) {
                     if (surface->material && !surface->material->simulations.empty()) {
                         if (const auto sprite = frame.sprites.find({node.occurrence, i});
                             sprite != frame.sprites.end())
-                            bind_application_overrides(*surface->material, node, by_key,
+                            bind_application_overrides(stage, *surface->material, node,
+                                                       frame.simulations,
                                                        sprite->second.texture_bindings);
+                    }
+                } else if (const auto* simulation =
+                               std::get_if<core::SimulationAttachment>(&attachment)) {
+                    if (!simulation->material.simulations.empty()) {
+                        if (const auto realized = frame.simulations.find(node.occurrence);
+                            realized != frame.simulations.end())
+                            bind_application_overrides(stage, simulation->material, node,
+                                                       frame.simulations,
+                                                       realized->second.textures);
                     }
                 } else if (const auto* model = std::get_if<core::Model>(&attachment)) {
                     const auto realized = frame.models.find(node.occurrence);
@@ -206,7 +283,8 @@ void bind_stage_simulation_textures(RealizedStageFrame& frame)
                             continue;
                         const auto material = realized->second.materials.find(slot);
                         if (material != realized->second.materials.end())
-                            bind_application_overrides(*override.application, node, by_key,
+                            bind_application_overrides(stage, *override.application, node,
+                                                       frame.simulations,
                                                        material->second.texture_bindings);
                     }
                 }
@@ -215,7 +293,8 @@ void bind_stage_simulation_textures(RealizedStageFrame& frame)
                 for (auto& output : frame.outputs) {
                     for (auto& group : output.groups) {
                         if (group.node == node.occurrence)
-                            bind_application_overrides(*node.flatten_material, node, by_key,
+                            bind_application_overrides(stage, *node.flatten_material, node,
+                                                       frame.simulations,
                                                        group.composite.material_texture_overrides);
                     }
                 }
@@ -259,8 +338,12 @@ core::Result<void, core::Diagnostics> admit_stage_simulations(RealizedStageFrame
                                                               Renderer& renderer)
 {
     using Result = core::Result<void, core::Diagnostics>;
-    if (candidate.simulations.empty())
+    if (candidate.simulations.empty()) {
+        candidate.simulation_order.clear();
         return Result::success();
+    }
+    if (auto ordered = validate_and_order_stage_simulations(candidate); !ordered)
+        return ordered;
     std::vector<SimulationAdmissionEntry> entries;
     std::vector<StageSimulationCell*> cells;
     entries.reserve(candidate.simulations.size());
@@ -311,7 +394,20 @@ core::Result<void, core::Diagnostics> prewarm_stage_simulations(const RealizedSt
         return Result::success();
     std::vector<SimulationStepRequest> requests;
     std::vector<std::pair<std::shared_ptr<StageSimulationCell>, std::uint64_t>> completed;
-    for (const auto& [_, sim] : frame.simulations) {
+    std::vector<core::StageOccurrenceId> fallback_order;
+    const auto& order = [&]() -> const std::vector<core::StageOccurrenceId>& {
+        if (!frame.simulation_order.empty())
+            return frame.simulation_order;
+        fallback_order.reserve(frame.simulations.size());
+        for (const auto& [occurrence, _] : frame.simulations)
+            fallback_order.push_back(occurrence);
+        return fallback_order;
+    }();
+    for (const auto occurrence : order) {
+        const auto found = frame.simulations.find(occurrence);
+        if (found == frame.simulations.end())
+            continue;
+        const auto& sim = found->second;
         if (!sim.cell || !sim.cell->lease || !sim.cell->needs_reset)
             continue;
         renderer.clear_simulation(sim.cell->lease);
@@ -378,7 +474,20 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
     requests.reserve(frame.simulations.size());
     pending.reserve(frame.simulations.size());
 
-    for (const auto& [occurrence, sim] : frame.simulations) {
+    std::vector<core::StageOccurrenceId> fallback_order;
+    const auto& order = [&]() -> const std::vector<core::StageOccurrenceId>& {
+        if (!frame.simulation_order.empty())
+            return frame.simulation_order;
+        fallback_order.reserve(frame.simulations.size());
+        for (const auto& [occurrence, _] : frame.simulations)
+            fallback_order.push_back(occurrence);
+        return fallback_order;
+    }();
+    for (const auto occurrence : order) {
+        const auto found = frame.simulations.find(occurrence);
+        if (found == frame.simulations.end())
+            continue;
+        const auto& sim = found->second;
         if (!sim.cell || !sim.cell->lease || sim.cell->needs_reset)
             continue;
         const auto now = clock_time(clock, sim.config.pause_policy);

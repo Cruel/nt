@@ -1400,4 +1400,506 @@ TEST_CASE("Engine2D and Engine3D consumers sample live simulation textures, shar
     world_surface.reset();
     renderer.set_shader_material_project(nullptr);
 }
+
+TEST_CASE("Multi-instance Composition isolation, exported surface sampling and chained "
+          "simulation DAG readback",
+          "[gpu][simulation]")
+{
+    SimulationFixture fixture;
+    auto& renderer = fixture.renderer;
+    const std::string variant = renderer.active_shader_variant();
+    const std::string base = "system:/shaders/bgfx/" + variant + "/";
+    const auto* water_preset = material_preset_contract("simulation-shallow-water");
+    REQUIRE(water_preset != nullptr);
+
+    fixture.assets.mount_directory(
+        "fixture", std::filesystem::path(NOVELTEA_SIMULATION_FIXTURE_SHADER).parent_path());
+    const std::string fixture_fs =
+        "fixture:/" + std::filesystem::path(NOVELTEA_SIMULATION_FIXTURE_SHADER).filename().string();
+
+    ShaderMaterialProject materials;
+    // 1. Raw-data DAG simulation fixture shader (state0 += u_delta, state3 += s_upstream).
+    // Producer declares only s_state0..3; consumer also declares s_upstream on stage 4.
+    {
+        ShaderDefinition prod_shader;
+        prod_shader.id = ShaderId("sim-dag-producer");
+        prod_shader.roles = {ShaderRole::Simulation};
+        prod_shader.stages = {
+            {.stage = noveltea::ShaderStage::Vertex,
+             .compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + "quad.vs.bin")}},
+            {.stage = noveltea::ShaderStage::Fragment,
+             .compiled = {ShaderCompiledBinaryRef::trusted_system(variant, fixture_fs)}}};
+        prod_shader.uniforms = {{.name = "u_delta",
+                                 .type = ShaderUniformType::Vec4,
+                                 .default_value = std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f}}};
+        prod_shader.samplers = {{.name = "s_prevState0", .stage = 0},
+                                {.name = "s_prevState1", .stage = 1},
+                                {.name = "s_prevState2", .stage = 2},
+                                {.name = "s_prevState3", .stage = 3}};
+        MaterialDefinition prod_mat;
+        prod_mat.id = MaterialId("sim-dag-producer");
+        prod_mat.role = ShaderRole::Simulation;
+        prod_mat.shader = prod_shader.id;
+
+        ShaderDefinition cons_shader = prod_shader;
+        cons_shader.id = ShaderId("sim-dag-consumer");
+        cons_shader.uniforms[0].default_value = std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f};
+        cons_shader.samplers.push_back({.name = "s_upstream", .stage = 4});
+        MaterialDefinition cons_mat;
+        cons_mat.id = MaterialId("sim-dag-consumer");
+        cons_mat.role = ShaderRole::Simulation;
+        cons_mat.shader = cons_shader.id;
+
+        materials.shaders.push_back(std::move(prod_shader));
+        materials.materials.push_back(std::move(prod_mat));
+        materials.shaders.push_back(std::move(cons_shader));
+        materials.materials.push_back(std::move(cons_mat));
+    }
+    // 2. Shallow-water preset for multi-instance Composition isolation.
+    {
+        const std::string water_paths = base + std::string(water_preset->program_name);
+        ShaderDefinition water_shader;
+        water_shader.id = ShaderId("sim-water");
+        water_shader.roles = {ShaderRole::Simulation};
+        water_shader.interface_contract = std::string(water_preset->contract_identity);
+        water_shader.interface_fingerprint = std::string(water_preset->contract_fingerprint);
+        water_shader.stages = {{.stage = noveltea::ShaderStage::Vertex,
+                                .compiled = {ShaderCompiledBinaryRef::trusted_system(
+                                    variant, water_paths + ".vs.bin")}},
+                               {.stage = noveltea::ShaderStage::Fragment,
+                                .compiled = {ShaderCompiledBinaryRef::trusted_system(
+                                    variant, water_paths + ".fs.bin")}}};
+        water_shader.uniforms = {
+            {.name = "u_waveSpeed", .type = ShaderUniformType::Float, .default_value = 12.0f},
+            {.name = "u_damping", .type = ShaderUniformType::Float, .default_value = 0.2f},
+            {.name = "u_impulseStrength", .type = ShaderUniformType::Float, .default_value = 1.0f},
+            {.name = "u_rainRate", .type = ShaderUniformType::Float, .default_value = 60.0f},
+        };
+        water_shader.samplers = {{.name = "s_prevState0", .stage = 0},
+                                 {.name = "s_boundaryMask", .stage = 4}};
+        MaterialDefinition mat;
+        mat.id = MaterialId("sim-water");
+        mat.role = ShaderRole::Simulation;
+        mat.shader = water_shader.id;
+        materials.shaders.push_back(std::move(water_shader));
+        materials.materials.push_back(std::move(mat));
+    }
+    // 3. 2D display material sampling an exported simulation surface via s_state0.
+    {
+        ShaderDefinition display_shader;
+        display_shader.id = ShaderId("display-dag");
+        display_shader.roles = {ShaderRole::Engine2D};
+        display_shader.stages = {
+            {.stage = noveltea::ShaderStage::Vertex,
+             .compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + "quad.vs.bin")}},
+            {.stage = noveltea::ShaderStage::Fragment,
+             .compiled = {ShaderCompiledBinaryRef::trusted_system(variant, fixture_fs)}}};
+        display_shader.uniforms = {{.name = "u_delta",
+                                    .type = ShaderUniformType::Vec4,
+                                    .default_value = std::array<float, 4>{0, 0, 0, 1.0f}}};
+        display_shader.samplers = {{.name = "s_state0", .stage = 0}};
+        MaterialDefinition mat;
+        mat.id = MaterialId("display-2d");
+        mat.role = ShaderRole::Engine2D;
+        mat.shader = display_shader.id;
+        materials.shaders.push_back(std::move(display_shader));
+        materials.materials.push_back(std::move(mat));
+    }
+
+    PinnedTestMaterials pinned(fixture.assets, materials, variant);
+    renderer.set_shader_material_project(&materials);
+
+    constexpr std::uint16_t size = 16;
+    const auto shell_owner = []() -> core::PresentationOwner {
+        return core::ShellPresentationOwner{core::ShellPresentationScopeId::from_number(1)};
+    };
+    auto read_attachment_center = [&](const SimulationSurfaceLease& lease, std::uint8_t att) {
+        const auto tex = renderer.simulation_texture(lease, att).texture;
+        Pixels pixels(size * size * 4, -1.0f);
+        read_texture(tex, size, bgfx::TextureFormat::RGBA32F, pixels.data());
+        const std::size_t center = ((size / 2) * size + (size / 2)) * 4;
+        return std::array<float, 4>{pixels[center], pixels[center + 1], pixels[center + 2],
+                                    pixels[center + 3]};
+    };
+    auto max_height = [&](const SimulationSurfaceLease& lease) {
+        const auto tex = renderer.simulation_texture(lease, 0).texture;
+        Pixels pixels(size * size * 4, 0.0f);
+        read_texture(tex, size, bgfx::TextureFormat::RGBA32F, pixels.data());
+        float peak = 0.0f;
+        for (std::size_t i = 0; i < pixels.size(); i += 4)
+            peak = std::max(peak, std::abs(pixels[i]));
+        return peak;
+    };
+
+    auto make_sim_attachment = [&](const char* mat_id, std::uint8_t attachments, std::uint16_t fps,
+                                   std::uint16_t max_sub, std::uint32_t seed, std::uint16_t prewarm,
+                                   core::LayoutClockDomain policy, float time_scale = 1.0f) {
+        return core::SimulationAttachment{
+            .material =
+                core::compiled::MaterialApplication{.material =
+                                                        core::MaterialId::create(mat_id).value()},
+            .width = size,
+            .height = size,
+            .attachment_count = attachments,
+            .fixed_fps = fps,
+            .max_substeps = max_sub,
+            .seed = seed,
+            .prewarm_steps = prewarm,
+            .pause_policy = policy,
+            .time_scale = time_scale,
+        };
+    };
+
+    // Part A: Two mounted instances of the same shallow-water Composition maintain completely
+    // independent wave states with zero cross-instance bleed.
+    {
+        core::SpatialDefinitions defs;
+        core::Composition water_comp{core::CompositionId::create("water-puddle").value(), {}};
+        core::StageNode sim_node{.id = core::StageNodeId::create("sim").value()};
+        sim_node.attachments.emplace_back(make_sim_attachment(
+            "sim-water", 1, 60, 4, 77, 0, core::LayoutClockDomain::Gameplay, 1.0f));
+        water_comp.nodes.push_back(std::move(sim_node));
+        water_comp.contract.surfaces.emplace(
+            "water",
+            core::CompositionSurfaceExport{.node = {core::StageNodeId::create("sim").value()}});
+        defs.compositions.emplace(water_comp.id, std::move(water_comp));
+
+        core::Stage stage{
+            core::StageId::create("two-puddles").value(), core::StageSpace::Canvas2D, {}, {}};
+        core::StageNode mount_a{.id = core::StageNodeId::create("puddle-a").value()};
+        mount_a.composition = core::CompositionId::create("water-puddle").value();
+        core::StageNode mount_b{.id = core::StageNodeId::create("puddle-b").value()};
+        mount_b.composition = core::CompositionId::create("water-puddle").value();
+        stage.nodes.push_back(std::move(mount_a));
+        stage.nodes.push_back(std::move(mount_b));
+        defs.stages.emplace(stage.id, stage);
+
+        core::StageOccurrences occurrences;
+        REQUIRE(occurrences.recompose(
+            defs, {core::StageMount{
+                      .key = core::StageMountKey{shell_owner(),
+                                                 core::StageMountSlotId::create("main").value()},
+                      .stage = stage.id}}));
+
+        RealizedStageFrame frame;
+        frame.snapshot = std::make_shared<core::StageSnapshot>(occurrences.snapshot());
+        std::optional<core::StageOccurrenceId> occ_a;
+        std::optional<core::StageOccurrenceId> occ_b;
+        for (const auto& node : frame.snapshot->stages.front().nodes) {
+            const auto* sim = core::stage_simulation(node.attachments);
+            if (!sim)
+                continue;
+            RealizedStageFrame::RealizedStageSimulation realized{.config = *sim};
+            realized.cell = std::make_shared<RealizedStageFrame::StageSimulationCell>();
+            realized.cell->seed = sim->seed;
+            realized.cell->needs_reset = true;
+            if (node.key.address.composition_instances.front() ==
+                core::StageNodePath{core::StageNodeId::create("puddle-a").value()}) {
+                occ_a = node.occurrence;
+                realized.time_scale = 1.0f;
+            } else {
+                occ_b = node.occurrence;
+                // Keep puddle-b frozen at timeScale=0 to prove zero bleed from puddle-a.
+                realized.time_scale = 0.0f;
+            }
+            frame.simulations.emplace(node.occurrence, std::move(realized));
+        }
+        REQUIRE(occ_a.has_value());
+        REQUIRE(occ_b.has_value());
+        CHECK(*occ_a != *occ_b);
+        REQUIRE(stage_detail::admit_stage_simulations(frame, renderer));
+        stage_detail::activate_stage_simulations(frame, renderer);
+        const auto prewarm_res = stage_detail::prewarm_stage_simulations(frame, renderer);
+        if (!prewarm_res) {
+            for (const auto& d : prewarm_res.error())
+                UNSCOPED_INFO(d.code << ": " << d.message);
+        }
+        REQUIRE(prewarm_res);
+
+        auto run_water_tick = [&](const core::RuntimeClockUpdate& clock) {
+            renderer.begin_frame();
+            REQUIRE(stage_detail::step_stage_simulations(frame, clock, renderer));
+            REQUIRE(fixture.draw_stage(false));
+            renderer.end_frame();
+        };
+        core::RuntimeClockUpdate clock{};
+        run_water_tick(clock);
+        clock.gameplay_time = clock.unscaled_presentation_time = std::chrono::microseconds{58333};
+        run_water_tick(clock);
+
+        CHECK(frame.simulations.at(*occ_a).cell->step_index == 3);
+        CHECK(frame.simulations.at(*occ_b).cell->step_index == 0);
+        CHECK(max_height(frame.simulations.at(*occ_a).cell->lease) > 0.001f);
+        // Frozen puddle-b still holds its zero initial texture with zero bleed from puddle-a.
+        const auto b_tex =
+            renderer.simulation_texture(frame.simulations.at(*occ_b).cell->lease, 0).texture;
+        std::uint32_t b_zero = 0xffffffff;
+        read_texture(b_tex, 1, bgfx::TextureFormat::RGBA8, &b_zero);
+        CHECK(b_zero == 0);
+    }
+
+    // Part B: Grandchild re-export sampling + chained Simulation Surface DAG execution
+    // (unequal prewarmSteps topological order, producer final-tick-state visibility,
+    // mixed gameplay/unscaled pausePolicy, timeScale == 0 frozen producer reads,
+    // parent drawable zero-extra-step sampling, and atomic candidate cycle rejection).
+    core::SpatialDefinitions defs;
+    {
+        core::Composition core_comp{core::CompositionId::create("dag-core").value(), {}};
+        core::StageNode sim_node{.id = core::StageNodeId::create("sim").value()};
+        sim_node.attachments.emplace_back(make_sim_attachment(
+            "sim-dag-producer", 4, 120, 4, 10, 4, core::LayoutClockDomain::Gameplay, 1.0f));
+        core_comp.nodes.push_back(std::move(sim_node));
+        core_comp.contract.surfaces.emplace(
+            "height",
+            core::CompositionSurfaceExport{.node = {core::StageNodeId::create("sim").value()}});
+        defs.compositions.emplace(core_comp.id, std::move(core_comp));
+    }
+    {
+        core::Composition wrapper{core::CompositionId::create("dag-wrapper").value(), {}};
+        core::StageNode inner{.id = core::StageNodeId::create("inner").value()};
+        inner.composition = core::CompositionId::create("dag-core").value();
+        wrapper.nodes.push_back(std::move(inner));
+        wrapper.contract.surfaces.emplace(
+            "surface",
+            core::CompositionSurfaceExport{.node = {core::StageNodeId::create("inner").value()},
+                                           .export_name = "height"});
+        defs.compositions.emplace(wrapper.id, std::move(wrapper));
+    }
+
+    core::Stage stage{
+        core::StageId::create("dag-stage").value(), core::StageSpace::Canvas2D, {}, {}};
+    {
+        core::StageNode mount_a{.id = core::StageNodeId::create("producer-mount").value()};
+        mount_a.composition = core::CompositionId::create("dag-wrapper").value();
+        stage.nodes.push_back(std::move(mount_a));
+
+        // Downstream consumer at 30 Hz (1 substep per 33.3 ms) reading producer-mount's
+        // 120 Hz producer (4 substeps per 33.3 ms) through grandchild re-export.
+        core::StageNode downstream{.id = core::StageNodeId::create("downstream").value()};
+        auto consumer_sim =
+            make_sim_attachment("sim-dag-consumer", 4, 30, 1, 99, 1,
+                                core::LayoutClockDomain::UnscaledPresentation, 1.0f);
+        consumer_sim.material.simulations.push_back(
+            core::compiled::MaterialApplicationSimulationOverride{
+                .name = "s_upstream",
+                .node = {core::StageNodeId::create("producer-mount").value()},
+                .export_name = "surface",
+                .attachment = 0,
+                .linear = false});
+        downstream.attachments.emplace_back(std::move(consumer_sim));
+        stage.nodes.push_back(std::move(downstream));
+
+        // Parent drawable sampling producer-mount's exported surface.
+        core::StageNode draw_a{.id = core::StageNodeId::create("draw-a").value()};
+        core::Visual vis;
+        vis.bounds = {0, 0, 64, 64};
+        vis.material = core::compiled::MaterialApplication{
+            .material = core::MaterialId::create("display-2d").value()};
+        vis.material->simulations.push_back(core::compiled::MaterialApplicationSimulationOverride{
+            .name = "s_state0",
+            .node = {core::StageNodeId::create("producer-mount").value()},
+            .export_name = "surface",
+            .attachment = 0,
+            .linear = false});
+        draw_a.attachments.emplace_back(std::move(vis));
+        stage.nodes.push_back(std::move(draw_a));
+    }
+    defs.stages.emplace(stage.id, stage);
+
+    core::StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(
+        defs, {core::StageMount{
+                  .key = core::StageMountKey{shell_owner(),
+                                             core::StageMountSlotId::create("main").value()},
+                  .stage = stage.id}}));
+
+    RealizedStageFrame frame;
+    frame.snapshot = std::make_shared<core::StageSnapshot>(occurrences.snapshot());
+
+    std::optional<core::StageOccurrenceId> occ_prod;
+    std::optional<core::StageOccurrenceId> occ_down;
+    std::optional<core::StageOccurrenceId> occ_draw;
+    for (const auto& node : frame.snapshot->stages.front().nodes) {
+        if (const auto* sim = core::stage_simulation(node.attachments)) {
+            RealizedStageFrame::RealizedStageSimulation realized{.config = *sim};
+            realized.cell = std::make_shared<RealizedStageFrame::StageSimulationCell>();
+            realized.cell->seed = sim->seed;
+            realized.cell->needs_reset = true;
+            realized.time_scale = sim->time_scale;
+            if (!node.key.address.composition_instances.empty())
+                occ_prod = node.occurrence;
+            else
+                occ_down = node.occurrence;
+            frame.simulations.emplace(node.occurrence, std::move(realized));
+        }
+        if (node.key.address.composition_instances.empty() &&
+            node.key.address.terminal ==
+                core::StageNodePath{core::StageNodeId::create("draw-a").value()}) {
+            occ_draw = node.occurrence;
+            (void)frame.sprites[StageSpriteKey{node.occurrence, 0}];
+        }
+    }
+    REQUIRE(occ_prod.has_value());
+    REQUIRE(occ_down.has_value());
+    REQUIRE(occ_draw.has_value());
+    REQUIRE(frame.simulations.size() == 2);
+
+    // Admit + activate: exactly 2 live slots (no extra slot for grandchild re-export).
+    REQUIRE(stage_detail::admit_stage_simulations(frame, renderer));
+    stage_detail::activate_stage_simulations(frame, renderer);
+    CHECK(renderer.simulation_diagnostics().slots == 2);
+
+    // Verify topological order puts producer before downstream.
+    const auto pos_prod = std::ranges::find(frame.simulation_order, *occ_prod);
+    const auto pos_down = std::ranges::find(frame.simulation_order, *occ_down);
+    REQUIRE(pos_prod != frame.simulation_order.end());
+    REQUIRE(pos_down != frame.simulation_order.end());
+    CHECK(pos_prod < pos_down);
+
+    // Verify parent drawable bound to the exact same lease as producer's terminal occurrence.
+    const auto& draw_bindings = frame.sprites.at({*occ_draw, 0}).texture_bindings;
+    REQUIRE(draw_bindings.size() == 1);
+    REQUIRE(draw_bindings[0].simulation.has_value());
+    CHECK(draw_bindings[0].simulation->lease == frame.simulations.at(*occ_prod).cell->lease);
+
+    const auto near = [](float value, float expected) {
+        return std::abs(value - expected) < 1e-3f;
+    };
+
+    // 1. Unequal prewarmSteps topological ordering:
+    //    producer prewarms 4 steps -> state0.r == 4.0 BEFORE downstream prewarms 1 step.
+    //    downstream runs 1 step -> state0.a == 1.0, state3.r == 4.0.
+    const auto prewarm_res = stage_detail::prewarm_stage_simulations(frame, renderer);
+    if (!prewarm_res) {
+        for (const auto& d : prewarm_res.error())
+            UNSCOPED_INFO(d.code << ": " << d.message);
+    }
+    REQUIRE(prewarm_res);
+    CHECK(near(read_attachment_center(frame.simulations.at(*occ_prod).cell->lease, 0)[0], 4.0f));
+    CHECK(near(read_attachment_center(frame.simulations.at(*occ_down).cell->lease, 0)[3], 1.0f));
+    CHECK(near(read_attachment_center(frame.simulations.at(*occ_down).cell->lease, 3)[0], 4.0f));
+
+    auto run_tick = [&](const core::RuntimeClockUpdate& clock) {
+        renderer.begin_frame();
+        auto stepped = stage_detail::step_stage_simulations(frame, clock, renderer);
+        if (!stepped) {
+            for (const auto& d : stepped.error())
+                UNSCOPED_INFO(d.code << ": " << d.message);
+        }
+        REQUIRE(stepped);
+        REQUIRE(fixture.draw_stage(false));
+        renderer.end_frame();
+    };
+
+    core::RuntimeClockUpdate clock{};
+    run_tick(clock);
+
+    // 2. Producer final-tick-state visibility:
+    //    Advance both clocks by 33,334 us (1/30 s):
+    //    - producer (120 Hz, maxSubsteps=4) runs 4 substeps -> state0.r == 8.0.
+    //    - downstream (30 Hz, maxSubsteps=1) runs 1 substep -> state0.a == 2.0, reads producer's
+    //      final settled 8.0 (never intermediate substeps 5, 6, or 7) -> state3.r == 8.0.
+    clock.gameplay_time = std::chrono::microseconds{33334};
+    clock.unscaled_presentation_time = std::chrono::microseconds{33334};
+    run_tick(clock);
+    CHECK(near(read_attachment_center(frame.simulations.at(*occ_prod).cell->lease, 0)[0], 8.0f));
+    CHECK(near(read_attachment_center(frame.simulations.at(*occ_down).cell->lease, 0)[3], 2.0f));
+    CHECK(near(read_attachment_center(frame.simulations.at(*occ_down).cell->lease, 3)[0], 8.0f));
+
+    // 3. Mixed gameplay / unscaled pause policy:
+    //    Freeze gameplay_time while advancing unscaled_presentation_time by another 33,334 us:
+    //    - producer (Gameplay) runs 0 substeps and holds 8.0.
+    //    - downstream (UnscaledPresentation) runs 1 substep -> state0.a == 3.0, state3.r == 8.0.
+    clock.unscaled_presentation_time = std::chrono::microseconds{66668};
+    run_tick(clock);
+    CHECK(near(read_attachment_center(frame.simulations.at(*occ_prod).cell->lease, 0)[0], 8.0f));
+    CHECK(near(read_attachment_center(frame.simulations.at(*occ_down).cell->lease, 0)[3], 3.0f));
+    CHECK(near(read_attachment_center(frame.simulations.at(*occ_down).cell->lease, 3)[0], 8.0f));
+
+    // 4. timeScale == 0 frozen producer reads:
+    //    Freeze producer via timeScale = 0 while advancing BOTH clocks by 33,334 us:
+    //    - producer runs 0 substeps and holds 8.0 without clearing.
+    //    - downstream runs 1 substep -> state0.a == 4.0, state3.r == 8.0.
+    frame.simulations.at(*occ_prod).time_scale = 0.0f;
+    clock.gameplay_time = std::chrono::microseconds{66668};
+    clock.unscaled_presentation_time = std::chrono::microseconds{100002};
+    run_tick(clock);
+    CHECK(near(read_attachment_center(frame.simulations.at(*occ_prod).cell->lease, 0)[0], 8.0f));
+    CHECK(near(read_attachment_center(frame.simulations.at(*occ_down).cell->lease, 0)[3], 4.0f));
+    CHECK(near(read_attachment_center(frame.simulations.at(*occ_down).cell->lease, 3)[0], 8.0f));
+
+    // 5. Parent drawable renders exported Composition surface with zero extra simulation step.
+    const auto readback_color =
+        bgfx::createTexture2D(64, 64, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    REQUIRE(bgfx::isValid(readback_color));
+    const auto readback_fb = bgfx::createFrameBuffer(1, &readback_color, false);
+    REQUIRE(bgfx::isValid(readback_fb));
+    renderer.begin_frame();
+    {
+        QuadBatch batch;
+        QuadCommand cmd;
+        cmd.rect = {0, 0, 64, 64};
+        cmd.uv = {0, 0, 1, 1};
+        cmd.color = {1, 1, 1, 1};
+        cmd.material = MaterialId("display-2d");
+        cmd.material_texture_overrides = draw_bindings;
+        batch.draw(std::move(cmd));
+        bgfx::setViewFrameBuffer(ViewWorldTargetContent, readback_fb);
+        bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x00000000);
+        renderer.draw_stage_canvas(batch, {0, 0, 64, 64}, WorldCompositionPass::Ordinary);
+    }
+    CHECK(renderer.simulation_diagnostics().frame_views == 0);
+    renderer.end_frame();
+    {
+        std::vector<std::uint8_t> bytes(64 * 64 * 4, 0);
+        read_texture(readback_color.idx, 64, bgfx::TextureFormat::RGBA8, bytes.data());
+        const std::size_t idx = (32 * 64 + 32) * 4;
+        // state0.r == 8.0 clamps to 255 in RGBA8.
+        CHECK(bytes[idx] == 255);
+    }
+    bgfx::destroy(readback_fb);
+    bgfx::destroy(readback_color);
+
+    // 6. Candidate admission rejects a cyclic simulation DAG atomically without touching the pool.
+    {
+        const auto active_before = renderer.simulation_diagnostics().slots;
+        RealizedStageFrame cyclic;
+        auto snap = std::make_shared<core::StageSnapshot>();
+        core::MountedStage ms{
+            core::StageMountKey{shell_owner(), core::StageMountSlotId::create("cyc").value()},
+            core::StageId::create("cyc").value(), core::StageSpace::Canvas2D};
+        auto sim_a = make_sim_attachment("sim-dag-consumer", 4, 60, 1, 1, 0,
+                                         core::LayoutClockDomain::Gameplay);
+        sim_a.material.simulations.push_back(core::compiled::MaterialApplicationSimulationOverride{
+            .name = "s_upstream", .node = {core::StageNodeId::create("b").value()}});
+        auto sim_b = make_sim_attachment("sim-dag-consumer", 4, 60, 1, 2, 0,
+                                         core::LayoutClockDomain::Gameplay);
+        sim_b.material.simulations.push_back(core::compiled::MaterialApplicationSimulationOverride{
+            .name = "s_upstream", .node = {core::StageNodeId::create("a").value()}});
+        const auto occ1 = core::StageOccurrenceId::from_number(9001);
+        const auto occ2 = core::StageOccurrenceId::from_number(9002);
+        ms.nodes.push_back(
+            core::MountedStageNode{.key = {ms.key, {{}, {core::StageNodeId::create("a").value()}}},
+                                   .authored = {ms.stage, {core::StageNodeId::create("a").value()}},
+                                   .occurrence = occ1,
+                                   .attachments = {sim_a}});
+        ms.nodes.push_back(
+            core::MountedStageNode{.key = {ms.key, {{}, {core::StageNodeId::create("b").value()}}},
+                                   .authored = {ms.stage, {core::StageNodeId::create("b").value()}},
+                                   .occurrence = occ2,
+                                   .attachments = {sim_b}});
+        snap->stages.push_back(std::move(ms));
+        cyclic.snapshot = std::move(snap);
+        cyclic.simulations.emplace(occ1,
+                                   RealizedStageFrame::RealizedStageSimulation{.config = sim_a});
+        cyclic.simulations.emplace(occ2,
+                                   RealizedStageFrame::RealizedStageSimulation{.config = sim_b});
+        const auto rejected = stage_detail::admit_stage_simulations(cyclic, renderer);
+        REQUIRE_FALSE(rejected);
+        CHECK(rejected.error().front().code == "stage.simulation_cycle");
+        CHECK(renderer.simulation_diagnostics().slots == active_before);
+    }
+
+    renderer.set_shader_material_project(nullptr);
+}
 #endif

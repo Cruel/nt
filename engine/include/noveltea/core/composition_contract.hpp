@@ -53,9 +53,16 @@ struct CompositionInput {
 
 using CompositionSignal = std::map<std::string, CompositionInputType>;
 
+struct CompositionSurfaceExport {
+    StageNodePath node;
+    std::optional<std::string> export_name = std::nullopt;
+    bool operator==(const CompositionSurfaceExport&) const = default;
+};
+
 struct CompositionContract {
     std::map<std::string, CompositionInput> inputs;
     std::map<std::string, CompositionSignal> signals;
+    std::map<std::string, CompositionSurfaceExport> surfaces = {};
     bool operator==(const CompositionContract&) const = default;
 };
 

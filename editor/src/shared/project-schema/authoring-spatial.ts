@@ -54,6 +54,7 @@ import {
   compositionSchemas,
   compositionInputTypeSchema,
   compositionSignalsSchema,
+  compositionSurfacesSchema,
   compositionBindingsSchema,
   motionTrackRefSchema,
 } from './authoring-composition-contract';
@@ -1098,7 +1099,7 @@ const nodeFields = z
     compositing: compositingSchemaFor(assetRefSchema).optional(),
     deformation: deformationSchemaFor(assetRefSchema).optional(),
     audioSource: stageAudioSourceSchemaFor(assetRefSchema).optional(),
-    simulationSurface: simulationSurfaceSchemaFor(materialApplicationSchema).optional(),
+    simulationSurface: simulationSurfaceSchemaFor(stageMaterialApplicationSchema).optional(),
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
     inputRegions: z.array(stageNamedInputRegionSchema).max(128).optional(),
@@ -1524,6 +1525,7 @@ export const compositionDataSchema = validateActivityScope(
       motionTracks: z.array(motionTrackSchema).optional(),
       inputs: compositionSchemas.inputs.optional(),
       signals: compositionSignalsSchema.optional(),
+      surfaces: compositionSurfacesSchema.optional(),
     })
     .strict(),
 );

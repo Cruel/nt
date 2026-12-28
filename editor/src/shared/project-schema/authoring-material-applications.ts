@@ -81,8 +81,16 @@ export const localStageNodePathSchema = z
 export const simulationTextureOverrideShape = {
   simulationSurface: strict({
     node: localStageNodePathSchema.describe(
-      'Path of a Node with a Simulation Surface in this Stage or Composition.',
+      'Path of a Node with a Simulation Surface in this Stage or Composition, or a local Composition mount when export is set.',
     ),
+    export: z
+      .string()
+      .min(1)
+      .regex(/^[^./~]+$/u, 'Use a public Composition surface export name without ".", "/" or "~".')
+      .optional()
+      .describe(
+        'Public surface export declared in CompositionContract.surfaces on the mounted Composition at node.',
+      ),
     attachment: z
       .number()
       .int()

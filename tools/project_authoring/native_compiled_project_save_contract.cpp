@@ -543,7 +543,7 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                 if (record.contains("motionTracks") && record.at("motionTracks").empty())
                     record.erase("motionTracks");
                 if (std::string_view(field) == "compositions") {
-                    for (const auto* key : {"inputs", "signals"})
+                    for (const auto* key : {"inputs", "signals", "surfaces"})
                         if (record.contains(key) && record.at(key).empty())
                             record.erase(key);
                     const auto canonicalize_styles = [](Json& declaration) {

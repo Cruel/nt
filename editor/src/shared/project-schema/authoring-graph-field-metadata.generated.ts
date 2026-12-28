@@ -788,6 +788,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/compositions/*/data/nodes/*/flattenMaterialApplication/parameters/*/source/value/g',
   '/compositions/*/data/nodes/*/flattenMaterialApplication/parameters/*/source/value/r',
   '/compositions/*/data/nodes/*/flattenMaterialApplication/parameters/*/type',
+  '/compositions/*/data/nodes/*/flattenMaterialApplication/textures/*/filter',
+  '/compositions/*/data/nodes/*/flattenMaterialApplication/textures/*/simulationSurface/attachment',
+  '/compositions/*/data/nodes/*/flattenMaterialApplication/textures/*/simulationSurface/export',
+  '/compositions/*/data/nodes/*/flattenMaterialApplication/textures/*/simulationSurface/node',
   '/compositions/*/data/nodes/*/flattenMaterialApplication/textures/*/source/$ref/collection',
   '/compositions/*/data/nodes/*/flattenMaterialApplication/textures/*/source/$ref/id',
   '/compositions/*/data/nodes/*/gridMesh/columns',
@@ -910,6 +914,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/compositions/*/data/nodes/*/layoutSurface/materialApplication/parameters/*/source/value/g',
   '/compositions/*/data/nodes/*/layoutSurface/materialApplication/parameters/*/source/value/r',
   '/compositions/*/data/nodes/*/layoutSurface/materialApplication/parameters/*/type',
+  '/compositions/*/data/nodes/*/layoutSurface/materialApplication/textures/*/filter',
+  '/compositions/*/data/nodes/*/layoutSurface/materialApplication/textures/*/simulationSurface/attachment',
+  '/compositions/*/data/nodes/*/layoutSurface/materialApplication/textures/*/simulationSurface/export',
+  '/compositions/*/data/nodes/*/layoutSurface/materialApplication/textures/*/simulationSurface/node',
   '/compositions/*/data/nodes/*/layoutSurface/materialApplication/textures/*/source/$ref/collection',
   '/compositions/*/data/nodes/*/layoutSurface/materialApplication/textures/*/source/$ref/id',
   '/compositions/*/data/nodes/*/layoutSurface/surface',
@@ -941,6 +949,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/compositions/*/data/nodes/*/materialApplication/parameters/*/source/value/g',
   '/compositions/*/data/nodes/*/materialApplication/parameters/*/source/value/r',
   '/compositions/*/data/nodes/*/materialApplication/parameters/*/type',
+  '/compositions/*/data/nodes/*/materialApplication/textures/*/filter',
+  '/compositions/*/data/nodes/*/materialApplication/textures/*/simulationSurface/attachment',
+  '/compositions/*/data/nodes/*/materialApplication/textures/*/simulationSurface/export',
+  '/compositions/*/data/nodes/*/materialApplication/textures/*/simulationSurface/node',
   '/compositions/*/data/nodes/*/materialApplication/textures/*/source/$ref/collection',
   '/compositions/*/data/nodes/*/materialApplication/textures/*/source/$ref/id',
   '/compositions/*/data/nodes/*/mesh/castShadows',
@@ -956,6 +968,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/compositions/*/data/nodes/*/mesh/materialApplication/parameters/*/source/value/g',
   '/compositions/*/data/nodes/*/mesh/materialApplication/parameters/*/source/value/r',
   '/compositions/*/data/nodes/*/mesh/materialApplication/parameters/*/type',
+  '/compositions/*/data/nodes/*/mesh/materialApplication/textures/*/filter',
+  '/compositions/*/data/nodes/*/mesh/materialApplication/textures/*/simulationSurface/attachment',
+  '/compositions/*/data/nodes/*/mesh/materialApplication/textures/*/simulationSurface/export',
+  '/compositions/*/data/nodes/*/mesh/materialApplication/textures/*/simulationSurface/node',
   '/compositions/*/data/nodes/*/mesh/materialApplication/textures/*/source/$ref/collection',
   '/compositions/*/data/nodes/*/mesh/materialApplication/textures/*/source/$ref/id',
   '/compositions/*/data/nodes/*/mesh/output/flipX',
@@ -1034,6 +1050,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/compositions/*/data/nodes/*/model/materialOverrides/*/textureOverrides/normal/$ref/id',
   '/compositions/*/data/nodes/*/model/materialOverrides/*/textureOverrides/occlusion/$ref/collection',
   '/compositions/*/data/nodes/*/model/materialOverrides/*/textureOverrides/occlusion/$ref/id',
+  '/compositions/*/data/nodes/*/model/materialOverrides/*/textures/*/filter',
+  '/compositions/*/data/nodes/*/model/materialOverrides/*/textures/*/simulationSurface/attachment',
+  '/compositions/*/data/nodes/*/model/materialOverrides/*/textures/*/simulationSurface/export',
+  '/compositions/*/data/nodes/*/model/materialOverrides/*/textures/*/simulationSurface/node',
   '/compositions/*/data/nodes/*/model/materialOverrides/*/textures/*/source/$ref/collection',
   '/compositions/*/data/nodes/*/model/materialOverrides/*/textures/*/source/$ref/id',
   '/compositions/*/data/nodes/*/model/morphWeights/*',
@@ -1086,6 +1106,33 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/compositions/*/data/nodes/*/reactiveDrivers/*/threshold',
   '/compositions/*/data/nodes/*/reactiveDrivers/*/type',
   '/compositions/*/data/nodes/*/scrollPerSecond/*',
+  '/compositions/*/data/nodes/*/simulationSurface/attachmentCount',
+  '/compositions/*/data/nodes/*/simulationSurface/fixedFps',
+  '/compositions/*/data/nodes/*/simulationSurface/material/material/$ref/collection',
+  '/compositions/*/data/nodes/*/simulationSurface/material/material/$ref/id',
+  '/compositions/*/data/nodes/*/simulationSurface/material/parameters/*/source/facet',
+  '/compositions/*/data/nodes/*/simulationSurface/material/parameters/*/source/kind',
+  '/compositions/*/data/nodes/*/simulationSurface/material/parameters/*/source/property',
+  '/compositions/*/data/nodes/*/simulationSurface/material/parameters/*/source/value',
+  '/compositions/*/data/nodes/*/simulationSurface/material/parameters/*/source/value/*',
+  '/compositions/*/data/nodes/*/simulationSurface/material/parameters/*/source/value/a',
+  '/compositions/*/data/nodes/*/simulationSurface/material/parameters/*/source/value/b',
+  '/compositions/*/data/nodes/*/simulationSurface/material/parameters/*/source/value/g',
+  '/compositions/*/data/nodes/*/simulationSurface/material/parameters/*/source/value/r',
+  '/compositions/*/data/nodes/*/simulationSurface/material/parameters/*/type',
+  '/compositions/*/data/nodes/*/simulationSurface/material/textures/*/filter',
+  '/compositions/*/data/nodes/*/simulationSurface/material/textures/*/simulationSurface/attachment',
+  '/compositions/*/data/nodes/*/simulationSurface/material/textures/*/simulationSurface/export',
+  '/compositions/*/data/nodes/*/simulationSurface/material/textures/*/simulationSurface/node',
+  '/compositions/*/data/nodes/*/simulationSurface/material/textures/*/source/$ref/collection',
+  '/compositions/*/data/nodes/*/simulationSurface/material/textures/*/source/$ref/id',
+  '/compositions/*/data/nodes/*/simulationSurface/maxSubsteps',
+  '/compositions/*/data/nodes/*/simulationSurface/pausePolicy',
+  '/compositions/*/data/nodes/*/simulationSurface/prewarmSteps',
+  '/compositions/*/data/nodes/*/simulationSurface/resolution/height',
+  '/compositions/*/data/nodes/*/simulationSurface/resolution/width',
+  '/compositions/*/data/nodes/*/simulationSurface/seed',
+  '/compositions/*/data/nodes/*/simulationSurface/timeScale',
   '/compositions/*/data/nodes/*/sourceUv/height',
   '/compositions/*/data/nodes/*/sourceUv/width',
   '/compositions/*/data/nodes/*/sourceUv/x',
@@ -1156,6 +1203,8 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/compositions/*/data/signals/*/*/allowedStyles/*',
   '/compositions/*/data/signals/*/*/type',
   '/compositions/*/data/signals/*/*/values/*',
+  '/compositions/*/data/surfaces/*/export',
+  '/compositions/*/data/surfaces/*/node',
   '/compositions/*/description',
   '/compositions/*/id',
   '/compositions/*/label',
@@ -6299,6 +6348,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/rooms/*/data/stages/*/inline/background/materialApplication/parameters/*/source/value/g',
   '/rooms/*/data/stages/*/inline/background/materialApplication/parameters/*/source/value/r',
   '/rooms/*/data/stages/*/inline/background/materialApplication/parameters/*/type',
+  '/rooms/*/data/stages/*/inline/background/materialApplication/textures/*/filter',
+  '/rooms/*/data/stages/*/inline/background/materialApplication/textures/*/simulationSurface/attachment',
+  '/rooms/*/data/stages/*/inline/background/materialApplication/textures/*/simulationSurface/export',
+  '/rooms/*/data/stages/*/inline/background/materialApplication/textures/*/simulationSurface/node',
   '/rooms/*/data/stages/*/inline/background/materialApplication/textures/*/source/$ref/collection',
   '/rooms/*/data/stages/*/inline/background/materialApplication/textures/*/source/$ref/id',
   '/rooms/*/data/stages/*/inline/background/plane',
@@ -6785,6 +6838,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/rooms/*/data/stages/*/inline/nodes/*/flattenMaterialApplication/parameters/*/source/value/g',
   '/rooms/*/data/stages/*/inline/nodes/*/flattenMaterialApplication/parameters/*/source/value/r',
   '/rooms/*/data/stages/*/inline/nodes/*/flattenMaterialApplication/parameters/*/type',
+  '/rooms/*/data/stages/*/inline/nodes/*/flattenMaterialApplication/textures/*/filter',
+  '/rooms/*/data/stages/*/inline/nodes/*/flattenMaterialApplication/textures/*/simulationSurface/attachment',
+  '/rooms/*/data/stages/*/inline/nodes/*/flattenMaterialApplication/textures/*/simulationSurface/export',
+  '/rooms/*/data/stages/*/inline/nodes/*/flattenMaterialApplication/textures/*/simulationSurface/node',
   '/rooms/*/data/stages/*/inline/nodes/*/flattenMaterialApplication/textures/*/source/$ref/collection',
   '/rooms/*/data/stages/*/inline/nodes/*/flattenMaterialApplication/textures/*/source/$ref/id',
   '/rooms/*/data/stages/*/inline/nodes/*/gridMesh/columns',
@@ -6907,6 +6964,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/rooms/*/data/stages/*/inline/nodes/*/layoutSurface/materialApplication/parameters/*/source/value/g',
   '/rooms/*/data/stages/*/inline/nodes/*/layoutSurface/materialApplication/parameters/*/source/value/r',
   '/rooms/*/data/stages/*/inline/nodes/*/layoutSurface/materialApplication/parameters/*/type',
+  '/rooms/*/data/stages/*/inline/nodes/*/layoutSurface/materialApplication/textures/*/filter',
+  '/rooms/*/data/stages/*/inline/nodes/*/layoutSurface/materialApplication/textures/*/simulationSurface/attachment',
+  '/rooms/*/data/stages/*/inline/nodes/*/layoutSurface/materialApplication/textures/*/simulationSurface/export',
+  '/rooms/*/data/stages/*/inline/nodes/*/layoutSurface/materialApplication/textures/*/simulationSurface/node',
   '/rooms/*/data/stages/*/inline/nodes/*/layoutSurface/materialApplication/textures/*/source/$ref/collection',
   '/rooms/*/data/stages/*/inline/nodes/*/layoutSurface/materialApplication/textures/*/source/$ref/id',
   '/rooms/*/data/stages/*/inline/nodes/*/layoutSurface/surface',
@@ -6938,6 +6999,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/rooms/*/data/stages/*/inline/nodes/*/materialApplication/parameters/*/source/value/g',
   '/rooms/*/data/stages/*/inline/nodes/*/materialApplication/parameters/*/source/value/r',
   '/rooms/*/data/stages/*/inline/nodes/*/materialApplication/parameters/*/type',
+  '/rooms/*/data/stages/*/inline/nodes/*/materialApplication/textures/*/filter',
+  '/rooms/*/data/stages/*/inline/nodes/*/materialApplication/textures/*/simulationSurface/attachment',
+  '/rooms/*/data/stages/*/inline/nodes/*/materialApplication/textures/*/simulationSurface/export',
+  '/rooms/*/data/stages/*/inline/nodes/*/materialApplication/textures/*/simulationSurface/node',
   '/rooms/*/data/stages/*/inline/nodes/*/materialApplication/textures/*/source/$ref/collection',
   '/rooms/*/data/stages/*/inline/nodes/*/materialApplication/textures/*/source/$ref/id',
   '/rooms/*/data/stages/*/inline/nodes/*/mesh/castShadows',
@@ -6953,6 +7018,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/rooms/*/data/stages/*/inline/nodes/*/mesh/materialApplication/parameters/*/source/value/g',
   '/rooms/*/data/stages/*/inline/nodes/*/mesh/materialApplication/parameters/*/source/value/r',
   '/rooms/*/data/stages/*/inline/nodes/*/mesh/materialApplication/parameters/*/type',
+  '/rooms/*/data/stages/*/inline/nodes/*/mesh/materialApplication/textures/*/filter',
+  '/rooms/*/data/stages/*/inline/nodes/*/mesh/materialApplication/textures/*/simulationSurface/attachment',
+  '/rooms/*/data/stages/*/inline/nodes/*/mesh/materialApplication/textures/*/simulationSurface/export',
+  '/rooms/*/data/stages/*/inline/nodes/*/mesh/materialApplication/textures/*/simulationSurface/node',
   '/rooms/*/data/stages/*/inline/nodes/*/mesh/materialApplication/textures/*/source/$ref/collection',
   '/rooms/*/data/stages/*/inline/nodes/*/mesh/materialApplication/textures/*/source/$ref/id',
   '/rooms/*/data/stages/*/inline/nodes/*/mesh/output/flipX',
@@ -7031,6 +7100,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/rooms/*/data/stages/*/inline/nodes/*/model/materialOverrides/*/textureOverrides/normal/$ref/id',
   '/rooms/*/data/stages/*/inline/nodes/*/model/materialOverrides/*/textureOverrides/occlusion/$ref/collection',
   '/rooms/*/data/stages/*/inline/nodes/*/model/materialOverrides/*/textureOverrides/occlusion/$ref/id',
+  '/rooms/*/data/stages/*/inline/nodes/*/model/materialOverrides/*/textures/*/filter',
+  '/rooms/*/data/stages/*/inline/nodes/*/model/materialOverrides/*/textures/*/simulationSurface/attachment',
+  '/rooms/*/data/stages/*/inline/nodes/*/model/materialOverrides/*/textures/*/simulationSurface/export',
+  '/rooms/*/data/stages/*/inline/nodes/*/model/materialOverrides/*/textures/*/simulationSurface/node',
   '/rooms/*/data/stages/*/inline/nodes/*/model/materialOverrides/*/textures/*/source/$ref/collection',
   '/rooms/*/data/stages/*/inline/nodes/*/model/materialOverrides/*/textures/*/source/$ref/id',
   '/rooms/*/data/stages/*/inline/nodes/*/model/morphWeights/*',
@@ -7083,6 +7156,33 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/threshold',
   '/rooms/*/data/stages/*/inline/nodes/*/reactiveDrivers/*/type',
   '/rooms/*/data/stages/*/inline/nodes/*/scrollPerSecond/*',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/attachmentCount',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/fixedFps',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/material/$ref/collection',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/material/$ref/id',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/parameters/*/source/facet',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/parameters/*/source/kind',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/parameters/*/source/property',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/parameters/*/source/value',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/parameters/*/source/value/*',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/parameters/*/source/value/a',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/parameters/*/source/value/b',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/parameters/*/source/value/g',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/parameters/*/source/value/r',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/parameters/*/type',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/textures/*/filter',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/textures/*/simulationSurface/attachment',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/textures/*/simulationSurface/export',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/textures/*/simulationSurface/node',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/textures/*/source/$ref/collection',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/material/textures/*/source/$ref/id',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/maxSubsteps',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/pausePolicy',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/prewarmSteps',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/resolution/height',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/resolution/width',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/seed',
+  '/rooms/*/data/stages/*/inline/nodes/*/simulationSurface/timeScale',
   '/rooms/*/data/stages/*/inline/nodes/*/sourceUv/height',
   '/rooms/*/data/stages/*/inline/nodes/*/sourceUv/width',
   '/rooms/*/data/stages/*/inline/nodes/*/sourceUv/x',
@@ -8536,6 +8636,7 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/scenes/*/data/events/*/patch/intensity',
   '/scenes/*/data/events/*/patch/outerConeAngleDeg',
   '/scenes/*/data/events/*/patch/range',
+  '/scenes/*/data/events/*/patch/simulationSurface.timeScale',
   '/scenes/*/data/events/*/pausePolicy',
   '/scenes/*/data/events/*/paused',
   '/scenes/*/data/events/*/persistence',
@@ -9456,6 +9557,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/stages/*/data/nodes/*/flattenMaterialApplication/parameters/*/source/value/g',
   '/stages/*/data/nodes/*/flattenMaterialApplication/parameters/*/source/value/r',
   '/stages/*/data/nodes/*/flattenMaterialApplication/parameters/*/type',
+  '/stages/*/data/nodes/*/flattenMaterialApplication/textures/*/filter',
+  '/stages/*/data/nodes/*/flattenMaterialApplication/textures/*/simulationSurface/attachment',
+  '/stages/*/data/nodes/*/flattenMaterialApplication/textures/*/simulationSurface/export',
+  '/stages/*/data/nodes/*/flattenMaterialApplication/textures/*/simulationSurface/node',
   '/stages/*/data/nodes/*/flattenMaterialApplication/textures/*/source/$ref/collection',
   '/stages/*/data/nodes/*/flattenMaterialApplication/textures/*/source/$ref/id',
   '/stages/*/data/nodes/*/gridMesh/columns',
@@ -9578,6 +9683,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/stages/*/data/nodes/*/layoutSurface/materialApplication/parameters/*/source/value/g',
   '/stages/*/data/nodes/*/layoutSurface/materialApplication/parameters/*/source/value/r',
   '/stages/*/data/nodes/*/layoutSurface/materialApplication/parameters/*/type',
+  '/stages/*/data/nodes/*/layoutSurface/materialApplication/textures/*/filter',
+  '/stages/*/data/nodes/*/layoutSurface/materialApplication/textures/*/simulationSurface/attachment',
+  '/stages/*/data/nodes/*/layoutSurface/materialApplication/textures/*/simulationSurface/export',
+  '/stages/*/data/nodes/*/layoutSurface/materialApplication/textures/*/simulationSurface/node',
   '/stages/*/data/nodes/*/layoutSurface/materialApplication/textures/*/source/$ref/collection',
   '/stages/*/data/nodes/*/layoutSurface/materialApplication/textures/*/source/$ref/id',
   '/stages/*/data/nodes/*/layoutSurface/surface',
@@ -9609,6 +9718,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/stages/*/data/nodes/*/materialApplication/parameters/*/source/value/g',
   '/stages/*/data/nodes/*/materialApplication/parameters/*/source/value/r',
   '/stages/*/data/nodes/*/materialApplication/parameters/*/type',
+  '/stages/*/data/nodes/*/materialApplication/textures/*/filter',
+  '/stages/*/data/nodes/*/materialApplication/textures/*/simulationSurface/attachment',
+  '/stages/*/data/nodes/*/materialApplication/textures/*/simulationSurface/export',
+  '/stages/*/data/nodes/*/materialApplication/textures/*/simulationSurface/node',
   '/stages/*/data/nodes/*/materialApplication/textures/*/source/$ref/collection',
   '/stages/*/data/nodes/*/materialApplication/textures/*/source/$ref/id',
   '/stages/*/data/nodes/*/mesh/castShadows',
@@ -9624,6 +9737,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/stages/*/data/nodes/*/mesh/materialApplication/parameters/*/source/value/g',
   '/stages/*/data/nodes/*/mesh/materialApplication/parameters/*/source/value/r',
   '/stages/*/data/nodes/*/mesh/materialApplication/parameters/*/type',
+  '/stages/*/data/nodes/*/mesh/materialApplication/textures/*/filter',
+  '/stages/*/data/nodes/*/mesh/materialApplication/textures/*/simulationSurface/attachment',
+  '/stages/*/data/nodes/*/mesh/materialApplication/textures/*/simulationSurface/export',
+  '/stages/*/data/nodes/*/mesh/materialApplication/textures/*/simulationSurface/node',
   '/stages/*/data/nodes/*/mesh/materialApplication/textures/*/source/$ref/collection',
   '/stages/*/data/nodes/*/mesh/materialApplication/textures/*/source/$ref/id',
   '/stages/*/data/nodes/*/mesh/output/flipX',
@@ -9702,6 +9819,10 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/stages/*/data/nodes/*/model/materialOverrides/*/textureOverrides/normal/$ref/id',
   '/stages/*/data/nodes/*/model/materialOverrides/*/textureOverrides/occlusion/$ref/collection',
   '/stages/*/data/nodes/*/model/materialOverrides/*/textureOverrides/occlusion/$ref/id',
+  '/stages/*/data/nodes/*/model/materialOverrides/*/textures/*/filter',
+  '/stages/*/data/nodes/*/model/materialOverrides/*/textures/*/simulationSurface/attachment',
+  '/stages/*/data/nodes/*/model/materialOverrides/*/textures/*/simulationSurface/export',
+  '/stages/*/data/nodes/*/model/materialOverrides/*/textures/*/simulationSurface/node',
   '/stages/*/data/nodes/*/model/materialOverrides/*/textures/*/source/$ref/collection',
   '/stages/*/data/nodes/*/model/materialOverrides/*/textures/*/source/$ref/id',
   '/stages/*/data/nodes/*/model/morphWeights/*',
@@ -9754,6 +9875,33 @@ export const GRAPH_FIELD_PATHS: readonly string[] = Object.freeze([
   '/stages/*/data/nodes/*/reactiveDrivers/*/threshold',
   '/stages/*/data/nodes/*/reactiveDrivers/*/type',
   '/stages/*/data/nodes/*/scrollPerSecond/*',
+  '/stages/*/data/nodes/*/simulationSurface/attachmentCount',
+  '/stages/*/data/nodes/*/simulationSurface/fixedFps',
+  '/stages/*/data/nodes/*/simulationSurface/material/material/$ref/collection',
+  '/stages/*/data/nodes/*/simulationSurface/material/material/$ref/id',
+  '/stages/*/data/nodes/*/simulationSurface/material/parameters/*/source/facet',
+  '/stages/*/data/nodes/*/simulationSurface/material/parameters/*/source/kind',
+  '/stages/*/data/nodes/*/simulationSurface/material/parameters/*/source/property',
+  '/stages/*/data/nodes/*/simulationSurface/material/parameters/*/source/value',
+  '/stages/*/data/nodes/*/simulationSurface/material/parameters/*/source/value/*',
+  '/stages/*/data/nodes/*/simulationSurface/material/parameters/*/source/value/a',
+  '/stages/*/data/nodes/*/simulationSurface/material/parameters/*/source/value/b',
+  '/stages/*/data/nodes/*/simulationSurface/material/parameters/*/source/value/g',
+  '/stages/*/data/nodes/*/simulationSurface/material/parameters/*/source/value/r',
+  '/stages/*/data/nodes/*/simulationSurface/material/parameters/*/type',
+  '/stages/*/data/nodes/*/simulationSurface/material/textures/*/filter',
+  '/stages/*/data/nodes/*/simulationSurface/material/textures/*/simulationSurface/attachment',
+  '/stages/*/data/nodes/*/simulationSurface/material/textures/*/simulationSurface/export',
+  '/stages/*/data/nodes/*/simulationSurface/material/textures/*/simulationSurface/node',
+  '/stages/*/data/nodes/*/simulationSurface/material/textures/*/source/$ref/collection',
+  '/stages/*/data/nodes/*/simulationSurface/material/textures/*/source/$ref/id',
+  '/stages/*/data/nodes/*/simulationSurface/maxSubsteps',
+  '/stages/*/data/nodes/*/simulationSurface/pausePolicy',
+  '/stages/*/data/nodes/*/simulationSurface/prewarmSteps',
+  '/stages/*/data/nodes/*/simulationSurface/resolution/height',
+  '/stages/*/data/nodes/*/simulationSurface/resolution/width',
+  '/stages/*/data/nodes/*/simulationSurface/seed',
+  '/stages/*/data/nodes/*/simulationSurface/timeScale',
   '/stages/*/data/nodes/*/sourceUv/height',
   '/stages/*/data/nodes/*/sourceUv/width',
   '/stages/*/data/nodes/*/sourceUv/x',
@@ -11125,97 +11273,98 @@ export const GRAPH_FIELD_EFFECT_CODES =
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonynoooonoonoooooooooonoosssssssssoooooooooooo' +
-  'oooooooooooovoooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooooonoooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooonooooooonnoonoooooonsoonnsssssssssovsnnooonnooooonnsssssssssoooooooooooooo' +
-  'oooooooooovoooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooooonoooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooonoooooonnsssssssssovsnnnooooonoooooooooooooooooonnooooooooooooooonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
-  'nooooonnnnnnnnnnnnnnnnoyopooooooooooooooooooooooooooooooooooooooooooooooooooooooooonooooooooooooooooooooooonoooooooooooo' +
+  'oooonynoooonoonoooooooooonoosssssssssoooooooooooooooooooooooovoooooooooooooooooooooooooooooooooooooonooooooooooooosooooo' +
+  'oooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonyononoooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooonooooooonnoonoooooonsoonn' +
+  'sssssssssovsnnooonnooooonnsssssssssoooooooooooooooooooooooovoooooooooooooooooooooooooooooooooooooonooooooooooooosooooooo' +
+  'oooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooonoooooonnsssssssssovsnnnooooonoooooooooooooooooonnoooo' +
+  'ooooooooooonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnooooonnnnnnnnnnnnnnnnoyopooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooonooooooooooooooooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooosoooooooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooonooooooooooooooooooooooooo' +
-  'ooooooooooooooonsssssssssovsnooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooonooonnoooono' +
-  'oooooooooonooooonyonooooooooooooooooooooooooooooooooooosoooonnnnsnnnoonnoonsnnnnsssssssssnnnnyonlooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonooooonsssssssss' +
-  'ovsnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonoo' +
-  'nsssssssssovsnnyonoooooononooooooooooonnoooooooooooonoonnnyonoooooooooooooooooooooooooooooooooooooooooooooooonynoooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooonnnnnoooonsssssssssovsnoooosssssssssoooooooooooooooooooooooovoooooooooo' +
-  'oooooooooooooooooooooooooooonooooooooooooosooooooooooonooononooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooonnonooonooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooosoooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosoooooooooo' +
+  'onyononoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooonooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooosoooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosoooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooosssssssssoooooooooooooooooooooooonoooooooooooooooooooooooooooooooooo' +
-  'oooonooooooooooooosooooooooooonooosssssssssoooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooonooooooooooooo' +
-  'sooooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooo' +
-  'oooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooonooooooooooo' +
+  'ooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooonsssssssssovsnooooooooooooooooooooooooooosoooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooonooonnoooonooooooooooonooooonyonooooooooooooooooooooooooooooooooooosoooonnnnsnnnoon' +
+  'noonsnnnnsssssssssnnnnyonloooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooonooooonsssssssssovsnooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooonoonsssssssssovsnnyonoooooononooooooooooonnoooooooooooonoonnnyonoooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooonynooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnnnnoooonsssssssssovs' +
+  'noooosssssssssoooooooooooooooooooooooovoooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooooonooononoooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooonnonooonooooooooooooooooooooooooonooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosoooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooosoooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosoooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooosoooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooosssssssssoooooooooo' +
+  'oooooooooooooonoooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooooonooosssssssssoooooooooooooooooooooooonooo' +
+  'ooooooooooooooooooooooooooooooooooonooooooooooooosooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooo' +
+  'oooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonn' +
-  'oooooooononnooooooooooooonsooosoooooooooooooooooooosssssssvnoooooooooooooooooooooooosooooooooooooooooooooooooooooooooooo' +
-  'ooonooooooooooooooooooooooooooooonnononoonoonoonnnoooooooooooooossssosssssvooooonooooooooooosnoonsnooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooonooooooooooooosooooooooooosossssosoosooosoovosnooooooonooooooooooooooooooooo' +
-  'oooooooonnnooooossoooooooooooooosoooonossooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooosoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooossssov' +
-  'snnoooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooonooooooooooooonooooooooooononsoooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnoooooooononnoooooooo' +
+  'ooooonsooosoooooooooooooooooooosssssssvnoooooooooooooooooooooooosoooooooooooooooooooooooooooooooooooooonoooooooooooooooo' +
+  'ooooooooooooonnononoonoonoonnnoooooooooooooossssosssssvooooonooooooooooosnoonsnooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooonooooooooooooosooooooooooosossssosoosooosoovosnooooooonooooooooooooooooooooooooooooonnnooooossoo' +
+  'oooooooooooosoooonossoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooos' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooossssovsnnooooooooooooooooo' +
+  'ooooooonoooooooooooooooooooooooooooooooooooooonooooooooooooonooooooooooononsoooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooosssssssssovsnnnoonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'onooonnnnnoyopnnnonooooooovsooooooooooooooonyonoooooooooooooooooooooooooonnooonoooooooooooooooooooooooonnnnnnnnnnnnnnnoo' +
+  'oooooooonnnnooooonnoooooonoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooo' +
+  'oooooooooooonnoooooonooooonnnooooooooooooonnoooooooooonnnnnooooooooonnsnnnnooooooooooonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
+  'nnnoooooooooooooooooooooooooooooooooooooonnnnnnoooonnonooonoooooooooonnnnnnooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooonynoonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn' +
+  'nnnnnnnnnnnnnnnnnnnnnononnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnnnnn' +
+  'oooooooooonooonnooooooooononnnnnnnnnnnnnnnnnnnooooooooooonnnnnyonnoooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooosssssssssovsnnnoonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooonooonnnnnoyopnnnonooooooovsooooooooooooooonyonoooooooooooooooooooooooooonnooonoooooooooooooooooooooo' +
-  'oonnnnnnnnnnnnnnnoooooooooonnnnooooonnoooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooosooooooooooooooonnoooooonooooonnnooooooooooooonnoooooooooonnnnnooooooooonnsnnnnooooooooooonnnnnnnnnnnnnnn' +
-  'nnnnnnnnnnnnnnnnnnnnnnoooooooooooooooooooooooooooooooooooooonnnnnnoooonnonooonoooooooooonnnnnnoooooooooooooooooooooooooo' +
   'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooonynoonnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnononnnn' +
-  'nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnsnnnnnnnoooooooooonooonnooooooooonon' +
-  'nnnnnnnnnnnnnnnnnnooooooooooonnnnnyonnoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooonnonnnoyonnsssssssssovsnnssssssssnoooooooooooooooooooooooonoooooooooooooo' +
-  'oooooooooooooooooooooooosooooooooooooonooooooooooooooonooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooooooooonoooo' +
-  'oooooooooooooooooooooooooooooooooooosssssssssovssnooooooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooooo' +
-  'oooooooooooonnnnoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
-  'ooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooonyon';
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooonnonnnoyonnsssssssssovsnnssssssssnooooooooooo' +
+  'ooooooooooooonoooooooooooooooooooooooooooooooooooooosooooooooooooonooooooooooooooonooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooosoooooooooooooooooonooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooonoooooooooooooooooooooooooooooooooooooooosssssssssovssnooooooooooooooooooooooooooonoooooooooooooo' +
+  'oooooooooooooooooooooooooooooooooooooooonnnnoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo' +
+  'ooooooooooooooooooooooooooooooooooooooooooooooooosooooooooooooooooooooooooooooooooooooooooooooooonyon';
 export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>> = Object.freeze({
   animations: 'bd5627ba',
   archetypes: '20458452',
   assets: '7f7bef8e',
   bootstrapModule: 'd01eb484',
   characters: 'f9d27ba7',
-  compositions: '3cb8490c',
+  compositions: 'a56e5528',
   dialogues: 'a012245c',
   entrypoint: 'a61673d4',
   export: 'a3c1d6b3',
@@ -11233,13 +11382,13 @@ export const GENERATED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>
   profileProperties: '7610ba84',
   profiles: '1bd1be66',
   project: 'da3be83d',
-  rooms: '23ffc02a',
-  scenes: '618d3c32',
+  rooms: '0ed7f9ce',
+  scenes: '9270dff4',
   schema: '63fb9bb9',
   scripts: 'ed763f32',
   sessionStages: '664fb502',
   settings: '9abfe215',
-  stages: 'a0ce8851',
+  stages: '3da3bf63',
   tests: 'e24b04c2',
   traits: '371bbceb',
   typography: '7fd73b83',
@@ -11254,7 +11403,7 @@ export const REVIEWED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>>
   assets: '7f7bef8e',
   bootstrapModule: 'd01eb484',
   characters: 'f9d27ba7',
-  compositions: '3cb8490c',
+  compositions: 'a56e5528',
   dialogues: 'a012245c',
   entrypoint: 'a61673d4',
   export: 'a3c1d6b3',
@@ -11272,13 +11421,13 @@ export const REVIEWED_GRAPH_FIELD_FINGERPRINTS: Readonly<Record<string, string>>
   profileProperties: '7610ba84',
   profiles: '1bd1be66',
   project: 'da3be83d',
-  rooms: '23ffc02a',
-  scenes: '618d3c32',
+  rooms: '0ed7f9ce',
+  scenes: '9270dff4',
   schema: '63fb9bb9',
   scripts: 'ed763f32',
   sessionStages: '664fb502',
   settings: '9abfe215',
-  stages: 'a0ce8851',
+  stages: '3da3bf63',
   tests: 'e24b04c2',
   traits: '371bbceb',
   typography: '7fd73b83',

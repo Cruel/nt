@@ -211,6 +211,18 @@ Result<void, Diagnostics> validate_composition_contract(const CompositionContrac
                 return checked;
         }
     }
+    for (const auto& [name, surface] : contract.surfaces) {
+        const auto p = composition_pointer_child(composition_pointer_child(path, "surfaces"), name);
+        if (!valid_name(name))
+            return invalid(p, "Invalid Composition surface export name");
+        if (surface.node.empty() ||
+            std::ranges::any_of(surface.node, [](const auto& id) { return id.text().empty(); }))
+            return invalid(composition_pointer_child(p, "node"),
+                           "Composition surface export requires a local Stage Node path");
+        if (surface.export_name && !valid_name(*surface.export_name))
+            return invalid(composition_pointer_child(p, "export"),
+                           "Invalid child Composition surface export name");
+    }
     return Result<void, Diagnostics>::success();
 }
 
