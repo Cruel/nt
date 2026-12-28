@@ -59,14 +59,15 @@ Verify against current code before expanding scope; these capabilities already e
 
 ```mermaid
 flowchart LR
+    classDef done fill:#1b4332,stroke:#52b788,stroke-width:2px,color:#ffffff
     classDef next fill:#1d3557,stroke:#457b9d,stroke-width:2px,color:#ffffff
     classDef queued fill:#2b2d42,stroke:#8d99ae,stroke-dasharray: 5 5,color:#edf2f4
 
-    COMP["<b>1. Visual Compositing &amp;<br/>Grid Deformation</b><br/>BlendMode · Masks · Clip/Blur · 2D/3D Grids"]:::next
-    HDR["<b>2. Internal HDR Color Pipeline &amp;<br/>Stage-Output Postprocess</b><br/>RGBA16F · Linear→Bloom→ToneMap · Output Chains"]:::next
-    GPU["<b>3. Stateful GPU Runtime</b><br/>Wave 1: Ping-Pong Pool &amp; Field Sims<br/>Wave 2: GPU Particles, LUT Curves &amp; Preview"]:::queued
+    COMP["<b>1. Visual Compositing &amp;<br/>Grid Deformation</b><br/>BlendMode · Masks · Clip/Blur · 2D/3D Grids"]:::done
+    HDR["<b>2. Internal HDR Color Pipeline &amp;<br/>Stage-Output Postprocess</b><br/>RGBA16F · Linear→Bloom→ToneMap · Output Chains"]:::done
+    GPU["<b>3. Stateful GPU Runtime</b><br/>Wave 1: Ping-Pong Pool &amp; Field Sims<br/>Wave 2: GPU Particles, LUT Curves &amp; Preview"]:::next
     COORD["<b>4. Parameter Coordination &amp;<br/>Integrated Diorama Witness</b><br/>Composition Input Tracks · Unified Binding UI"]:::queued
-    AUDIO["<b>5. 3D Positional Audio</b><br/>AudioSource · Camera Listener · Pan Tracking"]:::next
+    AUDIO["<b>5. 3D Positional Audio</b><br/>AudioSource · Camera Listener · Pan Tracking"]:::done
 
     COMP --> GPU
     HDR --> GPU
@@ -78,11 +79,11 @@ flowchart LR
 
 | Spec | Dependencies | Readiness | Core Focus |
 |---|---|---|---|
-| **[1. Visual Compositing & Grid Deformation](COMPOSITING_AND_GRID_DEFORMATION.md)** | None | **Delivered (#906–#923); [V2 #924](https://github.com/Cruel/nt/issues/924)** | Registered Compositing and Deformation attachments, explicit Canvas isolation, live Stage Outputs, shared grids, typed numeric control, native inspection overlays and a dedicated reference Project. |
-| **2. Internal HDR Color Pipeline & Stage-Output Postprocess** | Coordinate shared contracts with Spec 1 | **Delivered (#958–#974); [V2 #975](https://github.com/Cruel/nt/issues/975)** | Per-output Canvas and World HDR, Compositing emission, visible-brightness bloom, one SDR resolve, ordered Stage Output Postprocess Chains and strict SDR parity. |
-| **3. Stateful GPU Runtime (Field Simulations, Particles, Curves & Impulses)** | Soft dependency on **Spec 1** (`BlendMode`, linear masks) & **Spec 2** (`RenderHost` float target capabilities) | Grill once Specs 1 & 2 `RenderHost` contracts settle | **Wave 1:** Multi-substep ping-pong MRT float pool, data-output Material contract, occurrence-scoped `Simulation Surface`s, pointer-UV & spatial impulse queue, `ReactiveSpring` impulses. **Wave 2:** `particle-process` role, `Particle Emitter`, particle-compatible draw contract, standard configurable preset, inline 1D LUT curve/gradient Material params, stateful Material previewer. |
+| **[1. Visual Compositing & Grid Deformation](COMPOSITING_AND_GRID_DEFORMATION.md)** | None | **Certified (#906–#924)** | Registered Compositing and Deformation attachments, explicit Canvas isolation, live Stage Outputs, shared grids, typed numeric control, native inspection overlays and a dedicated reference Project. |
+| **2. Internal HDR Color Pipeline & Stage-Output Postprocess** | Coordinate shared contracts with Spec 1 | **Certified (#958–#975)** | Per-output Canvas and World HDR, Compositing emission, visible-brightness bloom, one SDR resolve, ordered Stage Output Postprocess Chains and strict SDR parity. |
+| **3. Stateful GPU Runtime (Field Simulations, Particles, Curves & Impulses)** | Soft dependency on **Spec 1** (`BlendMode`, linear masks) & **Spec 2** (`RenderHost` float target capabilities) | **[Spec #1004 published](https://github.com/Cruel/nt/issues/1004) ([ADR 0026](../../adr/0026-stateful-gpu-simulations-and-particles.md))** | **Wave 1:** Dedicated ping-pong MRT float pool, 64-view Simulation band, data-output `simulation` role (`shallow-water` + `trail-fade`), occurrence-scoped `Simulation Surface`s & `CompositionContract` exports, disposable local pointer-UV, 8-slot `Spatial Impulse` queue & `ReactiveSpring` kicks. **Wave 2:** 3-`vec4` `particle-process` + `particle-draw` roles, `Particle Emitter`, standard configurable preset, inline 1D `Curve`/`Gradient` `s_paramLut` params, native stateful preview & `gpu-simulation-reference` V2 witness. |
 | **4. Parameter Coordination, Unified Binding & Integrated Reference Witness** | After **Specs 1–3** land their attachments | Queue as final integration spec *(numeric `Composition` input tracks can split earlier if desired)* | Motion Track channels for numeric `Composition` inputs & new attachment params, unified Editor binding control with full Authoritative/Finite/Controller/Disposable precedence, and the capstone **integrated illustrated-environment reference project** (V2 witness + reusable diorama `Composition`s). |
-| **5. 3D Positional Audio (`AudioSource`)** | None | **[Spec #988 published](https://github.com/Cruel/nt/issues/988)** | Audio Source attachments, one logical Audio Listener per mounted Stage and Audio Spatial Bindings for cues. |
+| **5. 3D Positional Audio (`AudioSource`)** | None | **Delivered (#991–#1002)** | Audio Source attachments, one logical Audio Listener per mounted Stage and Audio Spatial Bindings for cues. |
 
 > **Schema cutover coordination:** Even when specs are architecturally independent (such as **3D Positional Audio** or **Internal HDR** alongside **Visual Compositing**), serialize atomic cutovers touching `engine/contracts/stage-node-attachments.json`, `contracts.tsv`, compiled-project wire, Save File V1, or `feature-lab` under `SCHEMA_VERSION_POLICY.md`.
 
@@ -110,7 +111,7 @@ flowchart LR
 
 ### 2. Internal HDR Color Pipeline & Stage-Output Postprocess
 
-[Parent specification #957](https://github.com/Cruel/nt/issues/957) owns delivery and acceptance. [ADR 0024](../../adr/0024-stage-output-color-and-postprocessing.md) records the agreed Stage Output boundary, unlit color policy and distinction between authored chains and saved Postprocess Effects. Implementation is delivered; [#975](https://github.com/Cruel/nt/issues/975) records integrated certification.
+[Parent specification #957](https://github.com/Cruel/nt/issues/957) owns delivery and acceptance. [ADR 0024](../../adr/0024-stage-output-color-and-postprocessing.md) records the agreed Stage Output boundary, unlit color policy and distinction between authored chains and saved Postprocess Effects. Implementation (#958–#974) and integrated certification ([#975](https://github.com/Cruel/nt/issues/975)) are complete on `master`.
 
 #### Output boundary
 
@@ -180,55 +181,58 @@ At resolve, the direct core of an Add draw over empty space is capped at scene c
 
 ### 3. Stateful GPU Runtime: Field Simulations, Particles, Curves & Tactile Impulses
 
-**Primary Goals:**
-1. Provide a single portable, programmable WebGL2-safe GPU simulation runtime (multi-substep ping-pong MRT float surfaces) backing **both** 2D spatial field PDEs (`Simulation Surface`) and custom shader-driven GPU particles (`Particle Emitter`)—with no CPU particle-shader drift and a clean upgrade seam to WebGPU compute later.
-2. Give non-shader authors a first-class configurable particle preset with inline 1D curve/gradient parameters and interactive Material preview controls, while letting shader authors write custom simulation/particle behavior over raw numeric data surfaces.
+[Parent specification #1004](https://github.com/Cruel/nt/issues/1004) owns delivery and acceptance as one cohesive specification delivered in two sequential waves (Wave 1: Simulation Foundation, Field PDEs & Tactile Impulses; Wave 2: GPU Particles, 1D Curve/Gradient LUTs & Stateful Preview) under one integrated V2 certification gate. [ADR 0026](../../adr/0026-stateful-gpu-simulations-and-particles.md) records the settled pool/view-ledger, data-output Material, sampler-ceiling, compute-ready particle bus and preview authority decisions; `CONTEXT.md` defines **Simulation Surface**, **Particle Emitter**, **Spatial Impulse** and exported `Composition Contract` surfaces. Implementation is pending.
 
-**Recommended Delivery Split Within This Spec:**
-- **Wave 1 (Simulation Foundation & Field PDEs):** Multi-substep ping-pong `RenderHost` pool, data-output Material contract, `simulation` role, occurrence-scoped `Simulation Surface` attachment, pointer-UV & spatial impulse queue, `ReactiveSpring` impulse kicks, stateful preview controls.
-- **Wave 2 (GPU Particles & LUT Curves):** `particle-process` role, `Particle Emitter` attachment, particle-compatible draw contract, standard configurable particle preset, inline 1D LUT curve & gradient Material parameter types, emitter preview & diagnostics.
+#### Persistent ping-pong pool, view ledger and capabilities
 
-**Planned Scope:**
-- **Multi-Substep Ping-Pong MRT `RenderHost` Pool & Capability Policy:**
-  - Double-buffered MRT float targets (`RGBA32F` preferred, `RGBA16F` fallback, mandatory `BGFX_SAMPLER_POINT | BGFX_SAMPLER_UVW_CLAMP` on state reads).
-  - Solve `render_surface_pool.hpp:238`'s `render_pass.multiple_producers` constraint for slow frames needing multiple fixed substeps (`A → B → A → B → Display`) via versioned logical surface generations or an internally ordered simulation pass, with explicit `maxSubsteps`, `prewarmSteps` budgets, and single-advance-per-tick sharing across multiple cameras/Materials.
-  - Explicit capability fallback policy when a WebGL2/GLES 3.0 device supports neither `RGBA32F` nor `RGBA16F` color attachments (`EXT_color_buffer_float` / `EXT_color_buffer_half_float`): fail closed with diagnostic, optional authored fallback Material/Composition, or encoded `RGBA8` mode for selected built-in presets (no CPU implementation of arbitrary shaders).
-  - Strict `Disposable` lifecycle: **passive Save leaves live simulations untouched** (ADR `0017` precedent); Load, Rollback, Semantic Skip, remount, and static scrub reset cleanly (with optional deterministic seeded `prewarmSteps` on mount).
-- **First-Class Data-Output Material Contract:**
-  - Explicitly distinguish raw numeric data roles (`simulation`, `particle-process`) from color roles (`docs/engine/SHADER.md:49` premultiplied RGBA): allow negative values, arbitrary W channel, replacement writes, and zero premultiplication or sRGB conversion.
-- **Occurrence-Scoped Field Simulations (`simulation` Material Role + `Simulation Surface` Attachment):**
-  - `Simulation Surface` attachment (valid on drawable or non-drawable container nodes) declaring `material`, `resolution`, `updateRate`, `maxSubsteps`, `prewarmSteps`, and an **occurrence-scoped** output surface name (so three mounted fountain `Composition` instances run three independent live simulations, with explicit `Composition` export and validated cross-instance dependencies where needed).
-  - Engine-provided `s_prevState`, `u_simDeltaTime`, `u_simResolution`, `u_impulses[]`, plus author uniforms and linear boundary masks. Built-in shallow-water wave PDE starter preset.
-- **Programmable GPU Particles (`particle-process` Role + `Particle Emitter` Attachment):**
-  - No separate top-level `Particle System` record collection; multi-emitter effects compose via `Composition`s.
-  - `Particle Emitter` primary drawable attachment (`2D Canvas` and `3D World`) owning `maxParticles` (`W × H`), `emitting`, `oneShot`, `localSpace`, `fixedFps`, `seed`, `prewarmSteps`, `processMaterial`, and `drawMaterial`.
-  - CPU ring-buffer spawn cursor (`u_spawnWindow`) for exact rate control, one-shot bursts, and Lua `emit_burst(n)`.
-  - Backend-agnostic `shaderc` contract (`nt_particle_process.sh` / `nt_particle_draw.sh`) over a 16-byte-aligned 3-`vec4` state bus (`state0..2`) with standard convention + raw-channel override freedom, author `nt_particle_spawn` / `nt_particle_step` hooks, explicit-LOD mask helpers, and static quad-pool vertex texture fetch (`texture2DLod`)—preserving a localized `RenderHost` upgrade seam to WebGPU compute later.
-  - **Explicit particle-compatible draw contract:** Define the exact vertex/varying interface for particle rendering (position, rotation, scale, color, normalized lifetime, custom channels, sprite-sheet atlas frame, and compatibility rules for custom vertex shaders) rather than promising arbitrary `Engine2D`/`Engine3D` vertex shaders.
-  - **Standard Configurable Particle Preset & Inline 1D Curve/Gradient Material Parameters:**
-    - Ship a Godot `ParticleProcessMaterial`-class built-in preset exposing emission shapes (including mask-based emission), lifetime & random ranges, initial direction/speed/spread, gravity/acceleration/damping/turbulence, rotation/scale/color/opacity curves, sprite-sheet animation, simple collision masks (bounce/kill), and local/world space.
-    - Introduce inline 1D **Curve** and **Gradient** Material parameter types with compact Inspector editors, baked to tiny 1D LUT textures for GPU sampling (scoped to Material parameters first; generalizable to bindings/audio later if needed).
-- **Tactile Spatial Interaction & Impulse Plumbing:**
-  - Per-node `Disposable` local pointer uniform (last ray-hit `(u, v)`, pointer velocity `(du, dv)`, press/drag state) exposed to Materials on hovered/dragged surfaces.
-  - Bounded per-tick spatial impulse queue (`vec4(u, v, radius, strength)`) bound automatically to `Simulation` and `Particle Process` Materials—fed by pointer drags, Lua `Stage Controller` calls (`inject_impulse(...)`), or Scene cues.
-  - Impulse kick API on `ReactiveSpring` drivers (brushing curtains/lanterns injects angular/linear velocity without hand-rolling springs in Lua).
-- **Stateful Material & Emitter Preview Controls:**
-  - Extend `docs/editor/preview/MATERIAL_PREVIEW_RENDERER.md` and Stage preview tooling for stateful roles with `Play` / `Pause` / `Restart` / `Step`, speed multiplier, seed, prewarm step count, debug visualization mode (e.g., height/velocity/age field), interactive `Inject Impulse`, and live resource stats (particle count, resolution, GPU memory, pass count).
+- Add a dedicated `RenderHost`-owned 16-slot persistent MRT float pool (up to 4 attachments per slot, plus shared transient multi-substep scratch charged against the existing 768 MiB `EffectWorkingSet`), separate from the 32-slot public `RenderSurfacePool` so simulations and emitters never starve Stage feeds or shadow maps.
+- Reclaim 64 views from `native_video_view_capacity` (`168 → 104`) into a dedicated pre-Stage Simulation view band within the existing 1,024-view ledger (keeping 16 shadows, 24 × 20 LayoutSurface views and 96 Stage producer views untouched). Candidate admission validates aggregate worst-case demand ($\sum \text{maxSubsteps} \le 64$ across active non-frozen occurrences; frozen outgoing transition occurrences cost 0 views and continuous mounts count once) and fails atomically on overflow.
+- Preserve `complete_sample` frame atomicity: each active persistent slot keeps its last published read buffer untouched and writes its final tick output into a distinct unpublished final buffer while multi-substep intermediates ping-pong through shared transient MRT scratch storage reusable between occurrences (charging published, unpublished and transient scratch storage against the 768 MiB working set). Swap published buffers only after the entire frame's simulation and Stage passes succeed. Candidate admission allocates separate candidate slots (counted during overlap) so failed candidates leave live published buffers untouched.
+- Support deterministic seeded `prewarmSteps` up to `240` (default `0`), executed in topological order on mount, restore, static `sampleTimeMs` scrub and headless `noveltea render` in bounded simulation-only chunk frames (`<= 64` views per silent `bgfx::frame()`).
+- Probe float renderability and linear filterability independently without relying on `bgfx::isTextureValid` for filtering: internal state reads always use `POINT | CLAMP`; `s_paramLut` always uses `RGBA16F` (normalized `RGBA8` fallback); `Simulation Surface`s with any `filter: linear` consumer conservatively select `RGBA16F` unless an explicit backend capability signal or verified sampling probe establishes `RGBA32F` linear filtering (falling back to `POINT` with one warning only if `RGBA16F` linear filtering is unavailable). Prefer `RGBA32F` otherwise, tiering down to `RGBA16F`, and on zero-float-RT devices skip stepping with one deduplicated warning, bind a 1×1 zero texture and draw zero particles (no `RGBA8` preset branch, fallback texture schema field or CPU shader mirror).
+- Document and test the explicit `RGBA16F` fallback precision envelope (`fixedFps` in `[15, 60]` Hz, particle `lifetime <= 16 s` with `<= 10%` cumulative error beyond one tick of quantization across every integer frequency in `[15, 60]` Hz using a precision-safe accumulation strategy, `localSpace: true` with per-substep displacement `> 0.5 × ULP(|coord|)`).
+- Introduce no new `compiledFeatures` flag; pure `2D Canvas` usage never derives `spatial-3d` and unused projects allocate zero float targets or simulation views.
 
-**Existing Code Seams to Read Before Grilling:**
-- `engine/src/render/bgfx/render_host.cpp`, `engine/src/render/bgfx/render_surface_pool.hpp` (`schedule_render_passes`), `engine/src/render/bgfx/bgfx_material_binder.cpp`
-- `engine/include/noveltea/core/reactive_driver.hpp`, `engine/include/noveltea/core/spatial_stage.hpp`
-- `engine/contracts/materials.json`, `engine/contracts/stage-node-attachments.json`
-- `docs/engine/SHADER.md`, `docs/editor/preview/MATERIAL_PREVIEW_RENDERER.md`, `docs/adr/0010-stage-controllers-and-activities.md`
+#### Data-output Material contract, `Simulation Surface` and `Composition` exports
 
-**Pre-Grilling Decision Frontier:**
-1. **Multi-substep scheduler design:** Versioned logical surface generations in `schedule_render_passes` vs. an internally ordered multi-step simulation pass owned by `StageSurfaceExecutor`? Lock `maxSubsteps`, `prewarmSteps` caps, and single-advance-per-tick sharing across multiple outputs/Materials.
-2. **Float-RT unavailability policy:** On WebGL2/GLES 3.0 devices lacking `EXT_color_buffer_float` and `EXT_color_buffer_half_float`, confirm exact failure/fallback behavior (diagnostic fail-closed, optional authored fallback Material/Composition, and whether built-in heightfield/particle presets offer an encoded `RGBA8` mode).
-3. **Particle draw contract & `shaderc` portability:** Lock the exact particle-compatible draw contract (new `particle-draw` role vs. opt-in particle vertex mode on `Engine2D`/`Engine3D`), the 3-`vec4` `NtParticle` bus, and static validation forbidding fragment-only intrinsics (`dFdx`/`dFdy`, `gl_FragCoord`, `discard`) inside `nt_particle_spawn` / `nt_particle_step`.
-4. **Occurrence-scoped surface identity & Composition exports:** Define how `Simulation Surface` outputs are addressed within a `Stage` vs. inside a mounted `Composition` instance (avoiding collisions across multiple instances while allowing explicit export to parent Materials).
-5. **Static scrub & `noveltea render` determinism:** Exact policy for `Particle Emitter` and `Simulation Surface` during static `sampleTimeMs` scrubbing and headless `noveltea render` (neutral clear vs. deterministic seeded `prewarmSteps` capture).
-6. **Pointer-UV & impulse routing:** Guarantee pointer hits into `Simulation Surface` / `Particle Emitter` remain strictly `Disposable` without disturbing gameplay `Input Region` arbitration, Screen UI precedence, or Replay determinism.
-7. **Feature gating (`compiledFeatures`):** Decide whether ping-pong GPU simulations/particles derive a dedicated optional flag (e.g., `gpu-simulation`) for lean 2D player templates.
+- Add raw numeric data Material roles (`simulation` and `particle-process`) bypassing `SHADER.md`'s premultiplied-RGBA color contract: arbitrary signed/unbounded floats across `gl_FragData[0..3]`, replacement writes (`BGFX_STATE_WRITE_RGBA`), zero blending/sRGB/tone-map and mandatory `POINT | CLAMP` state reads.
+- Register `Simulation Surface` as a non-drawable singleton Stage Node attachment (`2D Canvas` and `3D World`) declaring `material`, `resolution` (`16..1024` per axis), `attachmentCount` (`1..4`, default `1`), `fixedFps` (`15..120`, default `60`), `maxSubsteps` (`1..8`, default `4`), `seed` (default `0`), `prewarmSteps` (`0..240`, default `0`), `pausePolicy` (`gameplay` | `unscaled`) and optional `pointerBrush` config.
+- Ship two built-in `simulation` starter presets in `engine/contracts/materials.json`: `simulation-shallow-water` (damped 2D wave heightfield + gradients + optional shoreline `boundaryMask` and micro-drops) and `simulation-trail-fade` (advect/decay trail buffer).
+- Bind live simulation textures via explicit scoped overrides `{ simulationSurface: { node: "<localNodePath>", export?: "<publicSurfaceName>", attachment?: 0..3 }, filter?: "nearest" | "linear" }` (omitting `export` targets a local `Simulation Surface`; providing `export` targets a public surface on a mounted Composition instance). Validate acyclic simulation DAGs; producers finish all tick substeps first so downstream consumers observe the producer's final settled tick state (paused or `timeScale = 0` producers hold their frozen texture). Extend `CompositionContract` with declarative `surfaces` exports.
+
+#### Tactile local pointer, `Spatial Impulse` queue and `ReactiveSpring` kicks
+
+- Expose per-node strictly `Disposable` local pointer semantics (`engine.local_pointer` = `vec4(u, v, du, dv)` and `engine.local_pointer_state` = `vec4(hovered, pressed, dragged, valid)`) to `engine-2d`, `engine-3d`, `simulation` and `particle-process` Materials, suppressed whenever Screen UI or modal capture owns the pointer and neutral on static scrub/Replay. Derive interaction UV geometry from existing Canvas `Visual`, flattened group bounds or World `Plane` Mesh when present; require explicit `interactionBounds` (`Rect`, local XY at `z = 0` in World3D) whenever `pointerBrush` is enabled on an unbounded node (empty container or `Particle Emitter`); emit `valid = 0` for shader-only reads on unbounded nodes.
+- Provide a bounded per-occurrence `Spatial Impulse` queue (max 8 impulses per tick, physically packed as `u_impulsePos[8]` = `(u, v, radius, strength)`, `u_impulseDir[8]` = `(dirX, dirY, dirZ, flags)` and `u_impulseCount`) fed by opt-in `pointerBrush`, Stage Controller Lua (`node:inject_impulse(...)`) and disposable Scene cues (`inject-stage-impulse`). Retain queued impulses across zero-substep accumulator frames (e.g. 60 Hz sim under 144 Hz render) until consumed once on substep 0 of the next actual stepping tick; drop queued impulses when paused or frozen (`timeScale = 0`).
+- Add `ReactiveSpring` velocity kicks into `ReactiveFilterState::velocity` via Stage Controller Lua (`node:kick_spring(channel, impulse, driverIndex?)`), Scene `inject-stage-impulse` and opt-in `ReactiveSpring` `pointerBrush` — strictly `Disposable`, never saved, replayed or allowed to shift gameplay picking.
+
+#### GPU particles (`Particle Emitter`, `particle-process`, `particle-draw`) and 1D LUT parameters
+
+- Register `Particle Emitter` as a primary drawable singleton attachment (`2D Canvas` and `3D World`) owning `maxParticles` (up to `65,536` = `256×256`, default `1,024` = `32×32`), `emitting`, `oneShot`, `burstCount` (default `maxParticles`), `rate`, `localSpace`, `fixedFps` (`15..120`, default `60`), `maxSubsteps`, `seed`, `prewarmSteps`, `pausePolicy`, `processMaterial` (`particle-process`), `drawMaterial` (`particle-draw`) and CPU ring-buffer spawn cursor (`u_spawnWindow`, wrapping modulo `maxParticles` to overwrite oldest slots). `oneShot` emits `burstCount` on mount, restore or `emitting: false → true` only; explicit `emit_burst(n)` / `trigger-particle-burst` emit only the exact requested count `n` without rearming `burstCount` and still work while `emitting = false`.
+- Standardize the 16-byte-aligned 3-`vec4` (`state0..2`) `NtParticle` bus (`(pos.xyz, age_sec)`, `(vel.xyz, lifetime_sec)`, `(rotation_rad, scale, seed_or_color_t, custom_or_frame)`) with compute-ready `engine:/nt_particle_process.sh` author hooks (`nt_particle_spawn` / `nt_particle_step`) and static compiler rejection of fragment-only intrinsics (`dFdx`, `dFdy`, `fwidth`, `gl_FragCoord`, `discard`).
+- Add a dedicated `particle-draw` role supporting `shaderOutput: sdr | sdr-and-linear-hdr`, quad-pool vertex `texture2DLod` fetch (`s_particleState0..2`), Compositing Blend Modes, Visual Mask and built-in `particle-draw-standard` (`billboard`, `velocity-aligned`, `fixed-quad`, flipbook) plus `particle-process-standard` (point/box/circle/sphere/edge/mask emission shapes with bounded 16-probe LOD-0 rejection sampling leaving dead slots on empty/sparse masks, ranges, gravity/damping/turbulence, LUT curves over lifetime, 2D bounce/kill collision masks, `localSpace`/`worldSpace`).
+- Add inline 1D `Curve` and `Gradient` types to `MaterialParameterType` (up to 16 stops each, compact Inspector editors), baked per occurrence into one shared `128 × N` `s_paramLut` strip texture (`RGBA16F` with normalized `RGBA8` fallback, `CLAMP | LINEAR`) with each parameter keeping its `vec4` uniform `(rowV, minVal, maxVal, active)`.
+- Sampler stage allocation inside WebGL 2's 16-stage ceiling (reserving `s_paramLut` conditionally only when a Material declares at least one `Curve` or `Gradient`, preserving existing author stages otherwise and diagnosing collisions at compile time):
+  - `simulation`: `0..3` `s_prevState0..3`, `4..14` author/simulation textures, `15` conditional `s_paramLut`.
+  - `particle-process`: `0..2` `s_particleState0..2`, `3..14` author/mask/simulation textures, `15` conditional `s_paramLut`.
+  - `particle-draw`: `0` `s_texColor`, `1..3` `s_particleState0..2`, `4..13` author textures, `14` `s_visualMask`, `15` conditional `s_paramLut`.
+  - `engine-2d`, `active-text`, `rmlui-decorator`, `postprocess`, `hotspot-overlay`, `transition`: `12` conditional `s_paramLut` (stage 12 stays free for author samplers when no LUT parameter is declared).
+  - `engine-3d`: `10` conditional `s_paramLut` on `unlit` / `pbr` / `toon` (stage 10 stays free for author samplers when no LUT parameter is declared); explicitly disabled on `engine-3d-mtoon` (which already occupies `0..15`).
+
+#### Mutability, six-axis invariance, native preview and V2 witness
+
+- Expose durable numeric Stage Parameters (`particleEmitter.rateScale` `[0, 16]`, `particleEmitter.speedScale` `[0, 16]`, `simulationSurface.timeScale` `[0, 4]`) through `StageParameterState`, Scene/Lua/MotionTrack/Composition/ReactiveDriver/Controller routes, and durable discrete `particleEmitter.emitting` via `set-particle-emitting`, `noveltea.stages.set_particle_emitting`, Stage/Room resolve hooks and sparse optional `particleEmitting` on Save File V1 `stageNodes` rows (omitted when absent/cleared so unchanged projects retain bit-identical `sc2:` hashes). Keep `trigger-particle-burst` / `node:emit_burst(n)` and `inject-stage-impulse` / `node:inject_impulse(...)` / `node:kick_spring(...)` strictly disposable and suppressed on Semantic Skip.
+- Preserve six-axis invariance: passive Save leaves live simulations/particles untouched; Load, Rollback, Semantic Skip and remount reset cleanly (running `prewarmSteps` when active); outgoing Room transitions retain frozen last-stepped buffers until transition end while continuous mounts coast; static scrub and `noveltea render` reset to seed and run `prewarmSteps` deterministically.
+- Preview `simulation`, `particle-process` and `particle-draw` exclusively via native `FocusedPreviewPresenter` (and `noveltea render material <id> --prewarm <steps>`), with Play/Pause/Restart/Step, speed (`0.25×`–`2×`), seed, prewarm, debug views (`Final`, `Raw State 0..3`, `Velocity / Age`), interactive `Inject Impulse` / `Emit Burst`, live resource stats and CMake-gated `ViewportEditOverlay` emitter gizmos.
+- Certify under a dedicated permanent V2 reference Project (`tests/projects/gpu-simulation-reference/`) covering: (1) multi-instance shallow-water Composition isolation, exported surfaces, shoreline boundary masks, `simulation-trail-fade` and pointer/Lua/Scene impulses; (2) 2D masked rain + bounce/kill + flipbook + 1D LUTs and 3D HDR blooming sparks + custom `particle-process`/`particle-draw` shaders; (3) `ReactiveSpring` kicks, 6-axis invariance, `prewarmSteps` determinism, Room transition retention, forced `RGBA16F` envelope & forced zero-float-RT fallback, and 16-slot/64-view/768 MiB budget diagnostics. Retain `tests/projects/feature-lab` as the regression baseline.
+
+**Delivery order.** Wave 1 starts with [#1005](https://github.com/Cruel/nt/issues/1005) (persistent MRT pool, 64-view band, atomicity and float tiers) and [#1006](https://github.com/Cruel/nt/issues/1006) (`simulation` role and starter presets) in parallel, converging in [#1007](https://github.com/Cruel/nt/issues/1007) (`Simulation Surface` attachment and lifecycle). [#1008](https://github.com/Cruel/nt/issues/1008) (Composition exports and DAG) and [#1009](https://github.com/Cruel/nt/issues/1009) (local pointer-UV, Spatial Impulses and `ReactiveSpring` kicks) run in parallel after #1007, followed by [#1010](https://github.com/Cruel/nt/issues/1010) (native preview, transport UI and CLI prewarm) and [#1011](https://github.com/Cruel/nt/issues/1011) (Wave 1 Editor authoring). Wave 2 runs [#1012](https://github.com/Cruel/nt/issues/1012) (1D Curve/Gradient `s_paramLut` + Inspector editors) → [#1013](https://github.com/Cruel/nt/issues/1013) (`particle-process`/`particle-draw` roles and standard presets) → [#1014](https://github.com/Cruel/nt/issues/1014) (`Particle Emitter`, spawning, half-float envelope and 2D/3D GPU rendering), fanning out into [#1015](https://github.com/Cruel/nt/issues/1015) (durable controls, Save V1 `particleEmitting`, Motion Tracks and burst APIs) and [#1016](https://github.com/Cruel/nt/issues/1016) (particle native preview, CLI and gizmos), with [#1017](https://github.com/Cruel/nt/issues/1017) (Wave 2 Editor authoring) after #1015. [#1018](https://github.com/Cruel/nt/issues/1018) owns V2 certification across all thirteen implementation tickets.
+
+**Implementation entry points:**
+- `engine/src/render/bgfx/render_host.cpp`, `engine/src/render/bgfx/bgfx_renderer_internal.hpp`, `engine/src/render/bgfx/bgfx_stage_surface_executor.cpp`, `engine/src/render/bgfx/bgfx_material_binder.cpp`
+- `engine/include/noveltea/core/reactive_driver.hpp`, `engine/include/noveltea/core/spatial_stage.hpp`, `engine/include/noveltea/core/composition_contract.hpp`, `engine/include/noveltea/core/stage_parameter.hpp`
+- `engine/contracts/materials.json`, `engine/contracts/stage-node-attachments.json`, `engine/contracts/stage-controller-api.json`
+- `tools/editor_tool/shader_compiler.cpp`, `engine/src/host/focused_preview_presenter.cpp`, `apps/editor_preview/viewport_edit_bridge.cpp`
 
 ---
 
@@ -242,7 +246,7 @@ At resolve, the direct core of an Add draw over empty space is capped at scene c
 **Planned Scope:**
 - **Expanded `MotionTrack` & `Composition` Input Targets:**
   - Allow `MotionTrack` channels (and Scene cues) to animate numeric `Composition` inputs directly, propagating through `CompositionBindings` into child Materials, Compositing and Deformation parameters, `Particle Emitter` multipliers, and `Simulation Surface` parameters.
-  - Reuse the typed Compositing and Deformation targets delivered by Spec 1 and Audio Source gain and pitch from Spec 5. Add remaining `MotionProperty` targets for emitter rate/speed multiplier and simulation parameters.
+  - Reuse the typed Compositing and Deformation targets delivered by Spec 1, Audio Source gain and pitch from Spec 5, and direct `particleEmitter.rateScale` / `particleEmitter.speedScale` / `simulationSurface.timeScale` targets from Spec 3 (#1004). Focus Spec 4 on numeric `Composition` input tracks, binding response mapping and unified Inspector binding controls.
 - **Unified Parameter Binding Control & Evaluation Precedence:**
   - Consistent per-parameter Inspector menu (`Set Value`, `Bind Composition Input`, `Bind Property`, `Add Motion Track`, `Add Reactive Driver`, `Reset Override`) showing only type- and domain-compatible sources.
   - Preserve ADR `0005`'s exact separation of saved bindings/desired values, finite operation terminal state, and `Disposable` elapsed phase across the full evaluation order:
@@ -268,7 +272,7 @@ At resolve, the direct core of an Add draw over empty space is capped at scene c
 
 ### 5. 3D Positional Audio (`AudioSource` & Audio Spatial Binding)
 
-[Parent specification #988](https://github.com/Cruel/nt/issues/988) owns delivery and acceptance. [ADR 0025](../../adr/0025-stage-local-spatial-audio.md) records why each mounted Stage has its own logical Audio Listener, why live sound follows Reactive Drivers and how attached playback avoids duplicate saved ownership. Implementation is pending.
+[Parent specification #988](https://github.com/Cruel/nt/issues/988) owns delivery and acceptance. [ADR 0025](../../adr/0025-stage-local-spatial-audio.md) records why each mounted Stage has its own logical Audio Listener, why live sound follows Reactive Drivers and how attached playback avoids duplicate saved ownership. Implementation (#991–#1002) is delivered on `master`.
 
 #### Authoring contract
 
@@ -430,4 +434,4 @@ Tracked here so nothing from the archived roadmap or adjacent discussions is los
 - **Built-in system Layout visual shell redesign** (tracked in `docs/archive/reports/BUILT_IN_LAYOUT_AUDIT.md`).
 - **Tracked engineering follow-ups:** `#817` (compiler parity discrepancy), `#839` (procedural test consolidation), `#840` (60 FPS VRM spring headroom).
 
-<!-- not-in-repo: renderer_webgpu.cpp -->
+<!-- not-in-repo: renderer_webgpu.cpp tests/projects/gpu-simulation-reference/ -->

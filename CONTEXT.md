@@ -297,7 +297,7 @@ A spatially homogeneous presentation root owning one coordinate space (`2D Canva
 A name within a presentation owner's scope for a placement of a Stage. Two slots can refer to the same Stage definition, and different Rooms can use different slot names for a shared continuous Stage.
 
 **Stage Node**:
-A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner projected via `SavedPresentationOwner`, Stage mount slot, ordered Composition instance path, and terminal node ID/path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, models, text, cameras, lights, input regions, world-projected layouts, drop surfaces, or a Stage Controller.
+A hierarchical spatial node within a Stage carrying three distinct identity layers — authored record/node identity, durable restorable occurrence key (owner projected via `SavedPresentationOwner`, Stage mount slot, ordered Composition instance path, and terminal node ID/path), and live handle generation (preserved across recomposition, invalidated on unmount/remount) — plus a 2D/3D transform and optional typed attachments such as visuals, meshes, models, text, cameras, lights, input regions, world-projected layouts, drop surfaces, audio sources, simulation surfaces, particle emitters, or a Stage Controller.
 _Avoid_: VisualNode, TextNode
 
 **Video Asset**:
@@ -355,7 +355,7 @@ _Avoid_: Minigame Mode
 An immutable reusable Stage Node subtree (stored under `records/compositions/`) that may be instantiated multiple times—including nested instances up to a bounded depth—with independent stage- and instance-qualified identities, static asset dependency closure, and an encapsulated Composition Contract.
 
 **Composition Contract**:
-The declared typed boundary of a Composition's mount inputs and optional Composition Signals. Mounting Stages parameterize a Composition through its declared inputs rather than overriding arbitrary private descendant nodes.
+The declared typed boundary of a Composition's mount inputs, optional Composition Signals, and optional exported Simulation Surfaces. Mounting Stages parameterize a Composition through its declared inputs and sample only declared exported surfaces rather than reaching into arbitrary private descendant nodes.
 
 **Composition Signal**:
 An optional named, typed semantic message emitted outward from a mounted Composition instance (from an internal Input Region or a finite coordinator-owned Motion Track marker) to its owning Room, Stage, or Scene. Internal pointer and visual mechanics remain private to the Composition; ambient looping tracks never emit gameplay signals.
@@ -378,6 +378,15 @@ An ordered sequence of postprocess Material Applications authored for one Stage 
 
 **Render Surface**:
 A pooled offscreen rendering target owned by the graphics host that may receive a Stage camera output, flattened Stage Node subtree, or world-projected Layout and be sampled as a Material texture input under validated acyclic producer-before-consumer scheduling.
+
+**Simulation Surface**:
+A disposable, occurrence-scoped persistent GPU data field attached to a Stage Node that advances over time from its previous state and can be sampled by Materials or exported from a Composition.
+
+**Particle Emitter**:
+A primary drawable Stage Node attachment that simulates and renders a bounded pool of disposable GPU-driven particles in 2D Canvas or 3D World space.
+
+**Spatial Impulse**:
+A transient, disposable localized stimulus from pointer interaction, a Stage Controller, or a Scene cue injected into a Simulation Surface, Particle Emitter, or Reactive Spring without mutating authoritative gameplay state.
 
 **Compositing**:
 An optional Stage Node attachment that controls how a drawable or flattened subtree combines with its backdrop. It can also limit the visible area of a node's children.
