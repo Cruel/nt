@@ -127,7 +127,9 @@ struct Fixture {
         REQUIRE(platform.initialize(
             {.title = "Particles", .width = view_size, .height = view_size, .vsync = false}));
         assets.mount_directory("system", std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system");
+#if defined(NOVELTEA_PARTICLE_FIXTURE_SHADERS)
         assets.mount_directory("system", NOVELTEA_PARTICLE_FIXTURE_SHADERS);
+#endif
         const auto handles = platform.native_window_handles();
         const auto presentation = make_presentation_metrics(
             platform.surface(), {.reference = {.size = {view_size, view_size}}});
@@ -206,10 +208,12 @@ struct Fixture {
         };
         standard("process", "particle-process-standard", "particle_process_standard");
         standard("draw", "particle-draw-standard", "particle_draw_standard");
+#if defined(NOVELTEA_PARTICLE_FIXTURE_SHADERS)
         add("custom-process", "particle-process-standard",
             system + "particle_process_standard.vs.bin", "system:/particle_process.fs.bin");
         add("custom-draw", "particle-draw-standard", "system:/particle_draw.vs.bin",
             "system:/particle_draw.fs.bin");
+#endif
         auto parsed = parse_shader_material_project_json(
             R"({"schema":"noveltea.shader-materials","shaders":{)" + shaders +
             R"(},"materials":{)" + definitions + "}}");
@@ -602,6 +606,7 @@ TEST_CASE("Particle emission follows emitting, oneShot, bursts and pause", "[gpu
     CHECK_FALSE(stage_detail::request_particle_burst(room.frame(), room.node("camera")));
 }
 
+#if defined(NOVELTEA_PARTICLE_FIXTURE_SHADERS)
 TEST_CASE("Custom particle shaders see seconds in both float formats", "[gpu][particles]")
 {
     struct Sample {
@@ -713,6 +718,7 @@ TEST_CASE("Half-float particles keep their lifetime at every step rate", "[gpu][
         }
     }
 }
+#endif
 
 TEST_CASE("Canvas particles honor emission masks, collision masks, sheets and LUTs",
           "[gpu][particles]")
@@ -915,7 +921,7 @@ TEST_CASE("Spatial Impulses push particles in the space of their emitter", "[gpu
             particles.one_shot = true;
             particles.local_space = local;
             particles.pointer_brush = PointerBrush{
-                .radius = .5f, .strength = 1, .interaction_bounds = Rect{-10, -10, 20, 20}};
+                .interaction_bounds = Rect{-10, -10, 20, 20}, .radius = .5f, .strength = 1};
             const Vec3 place{4, 6, 0};
             Room room(fixture, world ? world_stage({emitter_node(particles, place)}, std::nullopt)
                                      : canvas_stage({emitter_node(particles, place)}));
