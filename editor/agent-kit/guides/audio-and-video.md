@@ -1,8 +1,8 @@
 # Audio and Video Authoring Contract
 
 Read this guide for desired vs. transient audio, smooth Voice Ducking, intro-to-loop markers,
-seeking, owner-scoped Audio Filters, unified Speech Signals, silent Stage/Animation Video, and
-shipped synchronized Cinematic Playback. Exact Lua signatures live in
+seeking, positional sound on Stages, owner-scoped Audio Filters, unified Speech Signals, Stage Video
+with or without sound, and shipped synchronized Cinematic Playback. Exact Lua signatures live in
 [`../reference/lua-api.md`](../reference/lua-api.md) and [`../types/noveltea.lua`](../types/noveltea.lua);
 see [`../examples/audio-voice-speech.md`](../examples/audio-voice-speech.md) for a runnable
 voice/speech witness.
@@ -29,6 +29,17 @@ local bus = {kind = "bus", purpose = "music"}
 local filter = {kind = "low-pass", cutoff_hz = 1200, order = 2}
 assert(audio.set_filter(bus, filter, {owner = "session", fade_ms = 150}))
 ```
+
+## Who hears a Stage
+
+- A Stage has one listener: its first visible viewport Camera in authored order. A Camera that draws to a
+  Render Surface never listens, so a Stage with only such Cameras is silent.
+- To listen from another place, set `audioListener` on the Stage to a Node it owns, not one inside a Composition:
+  `audioListener: { compositionInstances: [], terminal: [ears] }`. While that Node is unavailable, the Stage is
+  silent. Its sounds still advance.
+- Several viewports do not double a sound. Hiding a Node does not mute its sound.
+- In a Stage transition, attached sounds and Stage video soundtracks fade with the picture. A sound mounted on
+  both sides plays on. Cues and desired loops keep their own fades.
 
 ## Placing a cue on a Stage
 
@@ -180,7 +191,7 @@ visual:
   use hangover/release decay; natural Voice EOF hard-stops Character (`voice` mode) or decays
   `speech-reactive` drivers; Load/Rollback/manual stop/scrub reset both immediately to `0`.
 
-## Video: silent visual placement vs. shipped Cinematic Playback
+## Video: Stage placement vs. shipped Cinematic Playback
 
 NovelTea separates **video-only picture placement** from **synchronized Cinematic Playback** so
 placing a looping visual never unexpectedly starts an audio track:

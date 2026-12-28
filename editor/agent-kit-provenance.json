@@ -51,8 +51,8 @@
       ]
     },
     "guides/audio-and-video.md": {
-      "reviewed": "2026-12-24",
-      "strategy": "Invariant-first agent guide covering desired vs. transient audio, smooth Voice Ducking, intro/loop markers, Disposable seeking, Audio Filters, Speech Signal, silent Stage/Animation Video, and shipped synchronized Cinematic Playback.",
+      "reviewed": "2026-12-27",
+      "strategy": "Invariant-first agent guide covering desired vs. transient audio, smooth Voice Ducking, intro/loop markers, Disposable seeking, Audio Filters, Speech Signal, positional sound on Stages, Stage Video with optional sound, and shipped synchronized Cinematic Playback.",
       "sources": [
         {
           "source": "noveltea",
@@ -71,7 +71,7 @@
         },
         {
           "input": "docs/adr/0020-video-assets-and-playback.md",
-          "sha256": "f97e6f3fe94df75584c57e7f6a18da8c1579a003e5c2e3e0f2d7293882d383dd"
+          "sha256": "e0dece1bfc96cbf0c27d2082ee62c720bff41ac10d36dab91a97c86fb71ad671"
         },
         {
           "input": "docs/adr/0021-video-preparation.md",
@@ -95,7 +95,7 @@
         },
         {
           "input": "engine/contracts/lua-api.json#types.AudioLoopOptions",
-          "sha256": "8e271deb506d524042c82024fcf50b23acbc055641442f23bf48edc069f323fa"
+          "sha256": "44bf1623a1258472096d177c48e79d67500e75759395738177bcfd6f2862364b"
         },
         {
           "input": "engine/contracts/lua-api.json#types.AudioPassFilter",
@@ -103,7 +103,7 @@
         },
         {
           "input": "engine/contracts/lua-api.json#types.AudioPlayOptions",
-          "sha256": "1b5415dc1ca468744c0331de60622b2267f0929f5cee722e5e709df37a2eb0b9"
+          "sha256": "1bb4e00cf5c74d7ca9bd516b42a3bb6db0dd493dcbc394758e03dec223ce3945"
         },
         {
           "input": "engine/contracts/lua-api.json#types.AudioReverbFilter",
@@ -286,11 +286,11 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-rooms.ts",
-          "sha256": "3a3b0bb03418fa5681d5a5dcb890d5fd1aa74960529f9c2d79a089de6fc63be9"
+          "sha256": "f4208a056e4b25d8967e35b0795a38b97ec1ae0573a43d024f9e973b95024fbb"
         },
         {
           "input": "editor/src/shared/project-schema/authoring-spatial.ts",
-          "sha256": "6cdcc79de20d74bd3855de49b4c4592c32bacf810e78c969b1fefba15f3b28d1"
+          "sha256": "254e2833073cac1f8e04c1091c9b356c5d7922c94be67b4f320f480e636cde19"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.models",
@@ -326,7 +326,7 @@
         },
         {
           "input": "engine/contracts/stage-node-attachments.json",
-          "sha256": "72336a32311c87a6a0f88d9fa7492f710521329af7b0d966526a329d22a65363"
+          "sha256": "3933079c1e630e3694bb31bdfcd8a0a0308b548ae98f315d1fd9a3b4a0e8de18"
         }
       ]
     },
@@ -384,11 +384,11 @@
         },
         {
           "input": "editor/src/shared/project-schema/authoring-dialogues.ts",
-          "sha256": "ef8cba5f5dfa95fc1034cd856aa9f5beb20b17c930aad840a6365b82e2b7bede"
+          "sha256": "609c7fd481795391a5f4b0ed3a840eb95428c06652eb4abc51a0f801553b0a73"
         },
         {
           "input": "editor/src/shared/project-schema/authoring-scenes.ts",
-          "sha256": "006de4dcafefe0c57afebde715649bb7d3b5c8aeed66730e6342498296309115"
+          "sha256": "8f05889626f798825bc0e52e157b2fd32bae7f976a728549bf42c7ed569125eb"
         },
         {
           "input": "engine/contracts/lua-api.json#namespaces.profile",
@@ -819,7 +819,7 @@
       ]
     },
     "technical/STAGE_CONTROLLERS.md": {
-      "reviewed": "2026-12-26",
+      "reviewed": "2026-12-27",
       "strategy": "Document Stage Controller and modal Stage Activity behavioral rules (isolation, Ambient vs. Activity authority, atomic batch rollback, save/rollback teardown, resource allowlists, input routing) while delegating exact API shapes and budgets to engine/contracts/stage-controller-api.json.",
       "sources": [
         {
@@ -837,7 +837,7 @@
         },
         {
           "input": "engine/contracts/stage-controller-api.json",
-          "sha256": "de5be220e080ca685b04747a7514de992d6ec522b3423a96e4f5f754f8096a72"
+          "sha256": "8b772ef7003b66ef57db7973e65bde5b25bf596d5ba56386dd6eabad26e7011a"
         }
       ]
     },

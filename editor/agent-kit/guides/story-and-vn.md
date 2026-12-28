@@ -53,6 +53,8 @@ shapes live in [`../reference/records/characters.md`](../reference/records/chara
   `set-stage-parameters` (typed Compositing and Deformation number, vector and color patches), `set-stage-audio-playing`,
   `set-stage-audio-loop-range`, `trigger-stage-audio`, `set-composition-inputs`,
   `stage-playback`, `video-playback`, and `wait` (`waitKind: playback`).
+- An `audio-cue`, and a Dialogue `voice` or `sound-effect` cue, can take a position from `spatialBinding`. See
+  [`audio-and-video.md`](audio-and-video.md).
 - `call-interaction` binds exact live subject identities (Interactable **Instances**, never
   Definitions).
 - Detached Scenes declare explicit lifetime ownership: `flow` (ends with initiating Flow),

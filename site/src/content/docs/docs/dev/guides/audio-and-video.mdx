@@ -1,6 +1,6 @@
 ---
 title: Audio, speech reactivity, and video
-description: Author looping music, smooth Voice Ducking, Audio Filters, speaker-attributed Speech Signals, silent video visuals, and synchronized cinematics.
+description: Author looping music, smooth Voice Ducking, Audio Filters, sound placed on a Stage, speaker-attributed Speech Signals, Stage video, and synchronized cinematics.
 sidebar:
   order: 8
 ---
@@ -16,6 +16,14 @@ NovelTea manages audio and video with explicit separation between **durable desi
 - **Smooth Voice Ducking:** Active voice cues smoothly duck `music` and `ambience` orthogonally to user volume sliders using configurable `attackMs`, `releaseMs`, and `holdMs` (with per-cue `duck: false` opt-out for barks or non-dialogue audio).
 - **Audio Filters (`HPF → LPF → Reverb`):** Apply owner-scoped filters to a bus or exact desired audio instance from Scenes, Dialogues, or Lua (`noveltea.audio.set_filter`, `clear_filter`, `filter_state`). Live order changes crossfade smoothly.
 - **Seeking:** `noveltea.audio.seek` updates the Disposable playback cursor without mutating durable desired audio records.
+
+## Sound with a position
+
+- **Audio Source:** Add `audioSource` to a Stage Node for a sound that belongs to a place, such as a fountain. It can loop, play when triggered, or repeat at random intervals.
+- **Placed cues:** Add `spatialBinding` to a Scene or Dialogue cue to play it from a Stage Node or a Character.
+- **Listener:** The first visible viewport Camera hears the Stage. Set `audioListener` on the Stage to listen from another Node.
+
+World Stages can use distance, direction and pan. Canvas Stages use pan only.
 
 ## Speaker-attributed Speech Signals
 
@@ -34,11 +42,11 @@ This checked example from `tests/doc-examples/audio-voice-speech/` defines a spe
 
 <DocExampleExcerpt project="audio-voice-speech" file="records/scenes/start.yaml" title="Scene combining voice playback, speech attribution, and audio filtering" />
 
-## Silent video vs. synchronized cinematics
+## Stage video vs. synchronized cinematics
 
 NovelTea distinguishes two video workflows:
 
-- **Silent looping/decorative video:** Use video Assets inside Stage Nodes or Animations for moving backgrounds, monitors, or ambient loops.
+- **Stage video:** Use video Assets inside Stage Nodes or Animations for moving backgrounds, monitors, or ambient loops. They are silent by default. A video placed directly on a Stage Node can play its own soundtrack with an `audio` block, for example a television. Animations stay silent.
 - **Synchronized Cinematic Playback:** Use the shipped cinematic playback Lua API (`noveltea.presentation.play_video`, `play_video_and_wait`, `set_video_volume`, `set_video_muted`, and `stage_playback` handles) for audio-synced cutscenes with playback control.
 
 Check exact signatures, return conventions, and capability-profile permissions in the generated [Runtime Lua API reference](../../reference/lua-api/#audio) and [presentation namespace](../../reference/lua-api/#presentation).

@@ -55,6 +55,8 @@ and two-bone IK chains. These calls operate on a mounted Model. Stage Controller
   target's `exclude`, or the feed is rejected as feedback. Feeds are display-only.
   Add `mount: <slotId>` to show the output of another Stage mounted in the same Room, Session or
   Scene. Every Room that mounts the showing Stage must then provide that slot and output.
+- `audioSource` gives a Node its own sound, beside any drawable, and `audioListener` on the Stage chooses who hears it.
+  See [`audio-and-video.md`](audio-and-video.md).
 - `composition` mounts are containers: no primary drawable, `camera`, `light`, `layoutSurface`, or
   `canvasLayout` on the mounting Node.
 - Composable non-drawables (`inputRegions`, `dropSurface`, `light`, `camera`, `controller`,
