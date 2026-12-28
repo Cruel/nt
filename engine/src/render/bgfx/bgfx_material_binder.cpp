@@ -772,7 +772,9 @@ bgfx::UniformHandle BgfxMaterialBinder::uniform_handle(std::string_view name,
             return BGFX_INVALID_HANDLE;
         bgfx::UniformInfo info;
         bgfx::getUniformInfo(found->second, info);
-        return info.type == type && info.num == count ? found->second
+        // bgfx shares uniforms by name and keeps the largest array. An engine effect may have
+        // registered an array under a name that a Material uses for one value.
+        return info.type == type && info.num >= count ? found->second
                                                       : bgfx::UniformHandle{bgfx::kInvalidHandle};
     }
     const auto handle = bgfx::createUniform(key.c_str(), type, count);
