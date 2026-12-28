@@ -673,7 +673,8 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
                     "Clip binding requires an audio Asset input and a local Audio Source");
             std::get<AudioSource>(*it).asset = std::get<AssetId>(value);
         } else if (target.starts_with("compositing.") || target.starts_with("deformation.") ||
-                   target.starts_with("audioSource.")) {
+                   target.starts_with("audioSource.") ||
+                   target == simulation_time_scale_parameter) {
             std::optional<StageParameterValue> parameter;
             if (type.kind == K::Vec2) {
                 const auto v = std::get<Vec2>(value);
@@ -691,7 +692,8 @@ Result<void, Diagnostics> apply_composition_bindings(StageNode& node,
                 !stage_parameter_descriptor(
                     target, stage_node_registry::ParameterWriter::compositionInput) ||
                 !set_stage_parameter(node.attachments, node.flatten, target, *parameter))
-                return reject("Invalid Compositing, Deformation or Audio Source input binding");
+                return reject("Invalid Compositing, Deformation, Audio Source or "
+                              "Simulation Surface input binding");
         } else if (target.starts_with("transform.") &&
                    (type.kind == K::Vec2 || type.kind == K::Vec3)) {
             const auto update = [&](Vec3& field) {
@@ -887,7 +889,7 @@ public:
         if (!visit(stage.nodes, stage.id, {}, {}, std::nullopt, initial_depth, nullptr, {},
                    record_path(m_definitions.stages, stage.id, "stages") + "/nodes"))
             return Result<std::vector<ExpandedNode>, Diagnostics>::failure(std::move(m_errors));
-        if (!validate_text_motion_targets())
+        if (!validate_text_motion_targets() || !validate_simulation_bindings())
             return Result<std::vector<ExpandedNode>, Diagnostics>::failure(std::move(m_errors));
         std::set<StageNodeAddress> cameras;
         for (const auto& node : m_nodes)
@@ -974,7 +976,7 @@ public:
         if (!visit(composition.nodes, composition.id, {}, {}, std::nullopt, 0,
                    &composition.contract, inputs.value(), path + "/nodes"))
             return Result<void, Diagnostics>::failure(std::move(m_errors));
-        if (!validate_text_motion_targets())
+        if (!validate_text_motion_targets() || !validate_simulation_bindings())
             return Result<void, Diagnostics>::failure(std::move(m_errors));
         return Result<void, Diagnostics>::success();
     }
@@ -1051,6 +1053,36 @@ private:
         }
         for (const auto producer : order)
             m_output_order.push_back(producers[producer].output);
+        return true;
+    }
+
+    // References are local to the definition that authored them, so they share its instances.
+    bool validate_simulation_bindings()
+    {
+        for (const auto& node : m_nodes)
+            for (const auto* application : stage_node_materials(node.effective()))
+                for (const auto& binding : application->simulations) {
+                    const StageNodeAddress address{node.address.composition_instances,
+                                                   binding.node};
+                    const auto producer =
+                        std::ranges::find(m_nodes, address, &ExpandedNode::address);
+                    const auto* simulation =
+                        producer == m_nodes.end()
+                            ? nullptr
+                            : stage_simulation(producer->effective().attachments);
+                    if (!simulation || binding.attachment >= simulation->attachment_count) {
+                        m_errors.push_back(
+                            {.code = simulation ? "spatial.simulation_attachment_range"
+                                                : "spatial.missing_simulation_surface",
+                             .message =
+                                 (simulation ? "Texture binding reads an attachment that the "
+                                               "Simulation Surface does not have: "
+                                             : "Texture binding names a Node without a "
+                                               "Simulation Surface: ") +
+                                 address_text(address)});
+                        return false;
+                    }
+                }
         return true;
     }
 
@@ -1857,6 +1889,64 @@ bool valid_video_audio(const VideoAudio& audio)
            (!audio.cone || valid_cone(*audio.cone));
 }
 
+namespace {
+template<class Node>
+std::vector<const compiled::MaterialApplication*> collect_node_materials(const Node& node)
+{
+    std::vector<const compiled::MaterialApplication*> result;
+    const auto add = [&](const std::optional<compiled::MaterialApplication>& application) {
+        if (application)
+            result.push_back(&*application);
+    };
+    add(node.flatten_material);
+    for (const auto& attachment : node.attachments)
+        if (const auto* visual = std::get_if<Visual>(&attachment))
+            add(visual->material);
+        else if (const auto* mesh = std::get_if<Mesh>(&attachment))
+            add(mesh->material);
+        else if (const auto* surface = std::get_if<LayoutSurface>(&attachment))
+            add(surface->material);
+        else if (const auto* model = std::get_if<Model>(&attachment))
+            for (const auto& [slot, override] : model->material_overrides)
+                add(override.application);
+    return result;
+}
+} // namespace
+
+std::vector<const compiled::MaterialApplication*> stage_node_materials(const StageNode& node)
+{
+    return collect_node_materials(node);
+}
+
+std::vector<const compiled::MaterialApplication*> stage_node_materials(const MountedStageNode& node)
+{
+    return collect_node_materials(node);
+}
+
+const SimulationAttachment* stage_simulation(std::span<const StageAttachment> attachments) noexcept
+{
+    for (const auto& attachment : attachments)
+        if (const auto* simulation = std::get_if<SimulationAttachment>(&attachment))
+            return simulation;
+    return nullptr;
+}
+
+bool valid_simulation(const SimulationAttachment& value)
+{
+    const auto within = [](auto number, auto low, auto high) {
+        return number >= low && number <= high;
+    };
+    // Chained simulations need a dependency order, so a step reads only Image Assets.
+    return !value.material.material.text().empty() && value.material.simulations.empty() &&
+           within(value.width, 16, 1024) && within(value.height, 16, 1024) &&
+           within(value.attachment_count, 1, 4) && within(value.fixed_fps, 15, 120) &&
+           within(value.max_substeps, 1, 8) && value.prewarm_steps <= 240 &&
+           (value.pause_policy == LayoutClockDomain::Gameplay ||
+            value.pause_policy == LayoutClockDomain::UnscaledPresentation) &&
+           valid_stage_parameter(simulation_time_scale_parameter, double{value.time_scale},
+                                 stage_node_registry::ParameterWriter::authored);
+}
+
 bool valid_audio_source(const AudioSource& source)
 {
     const auto accepts = [](std::string_view path, float value) {
@@ -2385,6 +2475,11 @@ std::optional<StageParameterValue> stage_parameter(std::span<const StageAttachme
         if (visit_audio_parameter(*source, path, ReadStageParameter{result}))
             return result;
     }
+    if (path == simulation_time_scale_parameter) {
+        const auto* simulation = stage_simulation(attachments);
+        return simulation ? std::optional<StageParameterValue>{double{simulation->time_scale}}
+                          : std::nullopt;
+    }
     const auto* compositing = stage_compositing(attachments);
     return stage_parameter(compositing && compositing->emission ? &*compositing->emission : nullptr,
                            stage_visual_mask(attachments), stage_deformation(attachments),
@@ -2413,6 +2508,9 @@ bool set_stage_parameter(std::vector<StageAttachment>& attachments, bool flatten
         else if (auto* source = std::get_if<AudioSource>(&attachment);
                  source && visit_audio_parameter(*source, path, write))
             return true;
+        else if (auto* simulation = std::get_if<SimulationAttachment>(&attachment);
+                 simulation && path == simulation_time_scale_parameter)
+            return write(simulation->time_scale);
     }
     if (path != stage_blur_parameter || !flatten)
         return false;
@@ -2745,6 +2843,12 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             if (!valid_audio_source(*source))
                 return fail<void>("spatial.invalid_audio_source",
                                   "Audio Source has invalid playback or acoustic settings");
+        } else if (const auto* simulation = std::get_if<SimulationAttachment>(&attachment)) {
+            add_count(A::simulationSurface);
+            if (!valid_simulation(*simulation))
+                return fail<void>("spatial.invalid_simulation_surface",
+                                  "Simulation Surface has a value outside its range: " +
+                                      node.id.text());
         } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
             add_count(A::inputRegions);
             rectangular_regions &= std::holds_alternative<Rect>(region->shape) &&
@@ -5236,14 +5340,24 @@ evaluate_stage(const MountedStage& stage, const StageDesiredState& desired,
     auto result =
         evaluate_stage_layers(stage, desired, samples.motion_replace, samples.finite,
                               samples.motion_additive, samples.disposable, samples.controllers);
-    if (result)
-        for (std::size_t i = 0; i < stage.nodes.size(); ++i)
-            if (const auto* source = stage_audio_source(stage.nodes[i].attachments)) {
-                auto sampled = *source;
-                for (const auto& [path, value] : evaluate_stage_parameters(stage.nodes[i], samples))
-                    visit_audio_parameter(sampled, path, WriteStageParameter{value});
-                result.value()[i].audio = StageAudioLevels{sampled.gain, sampled.pitch};
-            }
+    if (!result)
+        return result;
+    for (std::size_t i = 0; i < stage.nodes.size(); ++i) {
+        if (const auto* source = stage_audio_source(stage.nodes[i].attachments)) {
+            auto sampled = *source;
+            for (const auto& [path, value] : evaluate_stage_parameters(stage.nodes[i], samples))
+                visit_audio_parameter(sampled, path, WriteStageParameter{value});
+            result.value()[i].audio = StageAudioLevels{sampled.gain, sampled.pitch};
+        }
+        if (const auto* simulation = stage_simulation(stage.nodes[i].attachments)) {
+            auto scale = simulation->time_scale;
+            const auto parameters = evaluate_stage_parameters(stage.nodes[i], samples);
+            if (const auto found = parameters.find(simulation_time_scale_parameter);
+                found != parameters.end())
+                WriteStageParameter{found->second}(scale);
+            result.value()[i].simulation_time_scale = scale;
+        }
+    }
     return result;
 }
 

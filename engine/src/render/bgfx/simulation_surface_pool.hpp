@@ -59,6 +59,8 @@ public:
     [[nodiscard]] std::uint16_t texture(SimulationSurface surface, std::uint8_t attachment);
     // Swaps every stepped slot on Commit. Discard leaves published buffers as they were.
     void resolve(SimulationFrameDecision decision) noexcept;
+    // Discards published state so the next read and substep 0 see zero until a new commit.
+    void clear(SimulationSurface surface) noexcept;
     // Consumers sample published state again as soon as the frame has failed.
     void fail_frame() noexcept { m_failed = true; }
     [[nodiscard]] bool failed() const noexcept { return m_failed; }

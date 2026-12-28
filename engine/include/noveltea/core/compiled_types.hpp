@@ -173,10 +173,21 @@ struct MaterialApplicationTextureOverride {
     bool operator==(const MaterialApplicationTextureOverride&) const = default;
 };
 
+// Samples a live Simulation Surface of the same Stage or Composition definition.
+struct MaterialApplicationSimulationOverride {
+    std::string name;
+    StageNodePath node;
+    std::uint8_t attachment = 0;
+    bool linear = false;
+    bool operator==(const MaterialApplicationSimulationOverride&) const = default;
+};
+
 struct MaterialApplication {
     MaterialId material;
     std::vector<MaterialApplicationParameterOverride> parameters;
     std::vector<MaterialApplicationTextureOverride> textures;
+    // Only applications on Stage Nodes have these. On the wire they share the texture list.
+    std::vector<MaterialApplicationSimulationOverride> simulations = {};
     bool operator==(const MaterialApplication&) const = default;
 };
 

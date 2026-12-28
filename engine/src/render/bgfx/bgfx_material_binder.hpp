@@ -22,6 +22,8 @@
 
 namespace noveltea::bgfx_backend {
 
+class SimulationSurfacePool;
+
 struct PackedMaterialUniform {
     std::array<float, 4> value{};
     bool supported = false;
@@ -54,6 +56,7 @@ struct PreparedMaterialBindings {
         bgfx::UniformHandle handle;
         bgfx::TextureHandle texture;
         std::uint32_t flags;
+        std::optional<SimulationTextureSource> simulation = std::nullopt;
     };
     struct RendererUniform {
         bgfx::UniformHandle handle;
@@ -69,15 +72,7 @@ struct PreparedMaterialBindings {
     std::optional<assets::AssetLease<assets::ShaderProgramAsset>> program_lease;
     std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases;
 
-    void bind() const
-    {
-        for (const auto& uniform : uniforms)
-            bgfx::setUniform(uniform.handle, uniform.value.data());
-        for (const auto& uniform : renderer_uniforms)
-            bgfx::setUniform(uniform.handle, uniform.value.data(), uniform.count);
-        for (const auto& sampler : samplers)
-            bgfx::setTexture(sampler.stage, sampler.handle, sampler.texture, sampler.flags);
-    }
+    void bind(SimulationSurfacePool* simulations = nullptr) const;
 };
 
 [[nodiscard]] ResolvedDrawTexture
@@ -285,6 +280,11 @@ public:
         m_asset_lookup_scope = scope;
     }
 
+    void set_simulation_pool(SimulationSurfacePool* simulations) noexcept
+    {
+        m_simulations = simulations;
+    }
+
     [[nodiscard]] BgfxMaterialBindResult
     bind_material(const ShaderMaterialProject& project, const MaterialId& material_id,
                   const BgfxMaterialBindInputs& inputs,
@@ -343,6 +343,7 @@ private:
     const assets::AssetManager& m_assets;
     assets::AssetLeaseLookupScope m_asset_lookup_scope = assets::AssetLeaseLookupScope::Runtime;
     BgfxShaderProgramCache& m_programs;
+    SimulationSurfacePool* m_simulations = nullptr;
     bgfx::TextureHandle m_fallback_texture = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle m_neutral_draw_texture = BGFX_INVALID_HANDLE;
     std::unordered_map<std::string, bgfx::UniformHandle> m_uniforms;

@@ -8,12 +8,14 @@
 #include "noveltea/render/grid_geometry.hpp"
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/render_surface.hpp"
+#include "noveltea/render/simulation_surface.hpp"
 
 #include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -58,10 +60,32 @@ struct MaterialUniformOverride {
     bool operator==(const MaterialUniformOverride&) const = default;
 };
 
+struct SimulationTextureSource {
+    SimulationSurfaceLease lease;
+    std::uint8_t attachment = 0;
+    bool linear = false;
+
+    auto operator<=>(const SimulationTextureSource& other) const noexcept
+    {
+        const auto key = [](const SimulationTextureSource& item) {
+            return item.lease ? std::tuple{item.lease->surface.slot, item.lease->surface.generation,
+                                           item.attachment, item.linear}
+                              : std::tuple{std::uint16_t{UINT16_MAX}, std::uint64_t{0},
+                                           item.attachment, item.linear};
+        };
+        return key(*this) <=> key(other);
+    }
+    bool operator==(const SimulationTextureSource& other) const noexcept
+    {
+        return (*this <=> other) == std::strong_ordering::equal;
+    }
+};
+
 struct MaterialTextureOverride {
     std::string name;
     std::string source;
     std::optional<MaterialTextureSampler> sampler = std::nullopt;
+    std::optional<SimulationTextureSource> simulation = std::nullopt;
     auto operator<=>(const MaterialTextureOverride&) const = default;
 };
 

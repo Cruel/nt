@@ -6055,3 +6055,235 @@ TEST_CASE("Stage parameter evaluation honors controller precedence, blur reserva
     CHECK(std::get<double>(*stage_parameter(clip_it->attachments, clip_it->flatten,
                                             "compositing.mask.cutoff")) == Catch::Approx(0.3));
 }
+
+TEST_CASE("Simulation Surface attachment registry, bounds, local bindings and "
+          "FeatureContractGraph closure",
+          "[spatial][simulation]")
+{
+    namespace registry = noveltea::stage_node_registry;
+    using A = registry::Attachment;
+
+    // Registered on both spaces, singleton, conflicts with composition, allowed with billboard.
+    {
+        registry::Counts counts{};
+        counts[static_cast<unsigned>(A::simulationSurface)] = 1;
+        CHECK(registry::validate(counts, true, false, false).empty());
+        CHECK(registry::validate(counts, false, true, false).empty());
+        CHECK(registry::validate(counts, false, true, true).empty());
+        counts[static_cast<unsigned>(A::simulationSurface)] = 2;
+        CHECK_FALSE(registry::validate(counts, true, false, false).empty());
+        counts[static_cast<unsigned>(A::simulationSurface)] = 1;
+        counts[static_cast<unsigned>(A::composition)] = 1;
+        CHECK_FALSE(registry::validate(counts, true, false, false).empty());
+        CHECK_FALSE(registry::validate(counts, false, true, false).empty());
+    }
+
+    auto make_sim = [] {
+        return SimulationAttachment{
+            .material = compiled::MaterialApplication{.material = id<MaterialId>("sim-water")},
+            .width = 128,
+            .height = 128,
+            .attachment_count = 2,
+            .fixed_fps = 60,
+            .max_substeps = 4,
+            .seed = 42,
+            .prewarm_steps = 12,
+            .pause_policy = LayoutClockDomain::Gameplay,
+            .time_scale = 1.0f,
+        };
+    };
+    CHECK(valid_simulation(make_sim()));
+    {
+        auto bad = make_sim();
+        bad.width = 15;
+        CHECK_FALSE(valid_simulation(bad));
+        bad = make_sim();
+        bad.width = 1025;
+        CHECK_FALSE(valid_simulation(bad));
+        bad = make_sim();
+        bad.attachment_count = 5;
+        CHECK_FALSE(valid_simulation(bad));
+        bad = make_sim();
+        bad.fixed_fps = 14;
+        CHECK_FALSE(valid_simulation(bad));
+        bad = make_sim();
+        bad.fixed_fps = 121;
+        CHECK_FALSE(valid_simulation(bad));
+        bad = make_sim();
+        bad.max_substeps = 9;
+        CHECK_FALSE(valid_simulation(bad));
+        bad = make_sim();
+        bad.prewarm_steps = 241;
+        CHECK_FALSE(valid_simulation(bad));
+        bad = make_sim();
+        bad.time_scale = -0.1f;
+        CHECK_FALSE(valid_simulation(bad));
+        bad = make_sim();
+        bad.time_scale = 4.1f;
+        CHECK_FALSE(valid_simulation(bad));
+        bad = make_sim();
+        bad.material.simulations.push_back(compiled::MaterialApplicationSimulationOverride{
+            .name = "s_other", .node = {id<StageNodeId>("other")}});
+        CHECK_FALSE(valid_simulation(bad));
+    }
+
+    // Valid local binding passes StageOccurrences; missing node or out-of-range attachment fails.
+    auto build_stage = [&](const StageNodePath& target_node, std::uint8_t attachment_index) {
+        SpatialDefinitions source;
+        auto cam = node("cam");
+        cam.attachments.emplace_back(Camera{Canvas2D{{200, 200}, 1}});
+        auto sim_node = node("water-sim");
+        auto sim = make_sim();
+        sim.material.textures.push_back(compiled::MaterialApplicationTextureOverride{
+            .name = "s_boundaryMask", .source = id<AssetId>("shore-mask")});
+        sim_node.attachments.emplace_back(sim);
+        auto draw = node("water-quad");
+        draw.canvas_bounds = Rect{0, 0, 100, 100};
+        Visual vis{.source = std::nullopt, .color = Color{1, 1, 1, 1}, .bounds = {0, 0, 100, 100}};
+        vis.material = compiled::MaterialApplication{
+            .material = id<MaterialId>("engine2d-water"),
+            .simulations = {
+                compiled::MaterialApplicationSimulationOverride{.name = "s_water",
+                                                                .node = target_node,
+                                                                .attachment = attachment_index,
+                                                                .linear = true}}};
+        draw.attachments.emplace_back(std::move(vis));
+        const auto stage_id = id<StageId>("sim-canvas");
+        source.stages.emplace(
+            stage_id, Stage{stage_id,
+                            StageSpace::Canvas2D,
+                            {cam, sim_node, draw},
+                            {StageOutput{.camera = address({"cam"}), .target = ViewportOutput{}}}});
+        return source;
+    };
+
+    {
+        auto valid_defs = build_stage({id<StageNodeId>("water-sim")}, 1);
+        StageOccurrences occurrences;
+        const auto mounted = mount(shell(), "main", "sim-canvas");
+        REQUIRE(occurrences.recompose(valid_defs, {mounted}));
+
+        // FeatureContractGraph includes both simulation Material and its override texture on a
+        // pure 2D Canvas Stage without deriving spatial-3d.
+        const FeatureResources resources{
+            {id<MaterialId>("sim-water"), {}},
+            {id<MaterialId>("engine2d-water"), {}},
+            {id<AssetId>("shore-mask"), {}},
+        };
+        const auto graph = FeatureContractGraph::compile(valid_defs, resources);
+        REQUIRE(graph);
+        const auto& closure = graph.value().validation();
+        CHECK(closure.resources.contains(id<MaterialId>("sim-water")));
+        CHECK(closure.resources.contains(id<AssetId>("shore-mask")));
+        CHECK_FALSE(closure.required_features.contains(std::string{spatial_3d_feature}));
+    }
+    {
+        auto missing = build_stage({id<StageNodeId>("missing-sim")}, 0);
+        StageOccurrences occurrences;
+        const auto mounted = mount(shell(), "main", "sim-canvas");
+        const auto result = occurrences.recompose(missing, {mounted});
+        REQUIRE_FALSE(result);
+        CHECK(result.error().front().code == "spatial.missing_simulation_surface");
+    }
+    {
+        auto oob = build_stage({id<StageNodeId>("water-sim")}, 2);
+        StageOccurrences occurrences;
+        const auto mounted = mount(shell(), "main", "sim-canvas");
+        const auto result = occurrences.recompose(oob, {mounted});
+        REQUIRE_FALSE(result);
+        CHECK(result.error().front().code == "spatial.simulation_attachment_range");
+    }
+}
+
+TEST_CASE("Simulation Surface timeScale evaluates cleanly and round-trips through save-state codec",
+          "[spatial][simulation][save]")
+{
+    auto project = scene_project();
+    const StageNodeAddress sim_address = address({"sim"});
+    auto sim = SimulationAttachment{
+        .material = compiled::MaterialApplication{.material = id<MaterialId>("sim-water")},
+        .width = 64,
+        .height = 64,
+        .attachment_count = 1,
+        .fixed_fps = 60,
+        .max_substeps = 4,
+        .seed = 7,
+        .prewarm_steps = 0,
+        .pause_policy = LayoutClockDomain::Gameplay,
+        .time_scale = 1.0f,
+    };
+    std::vector<StageAttachment> attachments{sim};
+    REQUIRE(stage_parameter(attachments, false, simulation_time_scale_parameter));
+    CHECK(std::get<double>(*stage_parameter(attachments, false, simulation_time_scale_parameter)) ==
+          Approx(1.0));
+    CHECK(set_stage_parameter(attachments, false, simulation_time_scale_parameter, 0.0));
+    CHECK(std::get<double>(*stage_parameter(attachments, false, simulation_time_scale_parameter)) ==
+          Approx(0.0));
+    CHECK_FALSE(set_stage_parameter(attachments, false, simulation_time_scale_parameter, 5.0));
+
+    std::ifstream input(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
+    REQUIRE(input.good());
+    const std::string text((std::istreambuf_iterator<char>(input)),
+                           std::istreambuf_iterator<char>());
+    auto document = noveltea::core::json_access::parse(text).value();
+    document["resources"]["materialInterfaces"].push_back(
+        noveltea::core::json_access::parse(R"json({
+        "id": "sim-water",
+        "parameters": [],
+        "role": "simulation"
+    })json")
+            .value());
+    document["stages"][0]["nodes"].push_back(noveltea::core::json_access::parse(R"json({
+        "id": "sim",
+        "simulationSurface": {
+            "material": {
+                "material": {"kind": "material", "id": "sim-water"},
+                "parameters": [],
+                "textures": []
+            },
+            "resolution": {"width": 64, "height": 64},
+            "attachmentCount": 1,
+            "fixedFps": 60,
+            "maxSubsteps": 4,
+            "seed": 7,
+            "prewarmSteps": 0,
+            "pausePolicy": "gameplay"
+        }
+    })json")
+                                                 .value());
+    auto decoded_project = decode_compiled_project(document, "sim-scene-program.json");
+    if (!decoded_project)
+        UNSCOPED_INFO(decoded_project.error().front().message);
+    REQUIRE(decoded_project);
+    auto project_with_sim = std::move(decoded_project).value();
+    auto state = SessionState::create(project_with_sim);
+    REQUIRE(state);
+    const SavedStageNodeKey sim_key{SavedRoomPresentationOwner{id<RoomId>("hall")},
+                                    id<StageMountSlotId>("default"), sim_address};
+    auto snapshot = make_save_state(project_with_sim, state.value());
+    REQUIRE(snapshot);
+    snapshot.value().stage_parameters.emplace(
+        sim_key, StageParameterOverride{{std::string{simulation_time_scale_parameter}, 0.5}});
+    auto encoded = encode_save_state(project_with_sim, snapshot.value());
+    if (!encoded)
+        UNSCOPED_INFO(encoded.error().front().message);
+    REQUIRE(encoded);
+    const auto& rows = encoded.value()["presentation"]["stageNodes"];
+    REQUIRE(rows.size() == 1);
+    REQUIRE(rows[0].contains("simulationSurface"));
+    CHECK(rows[0]["simulationSurface"]["timeScale"].as<double>() == Approx(0.5));
+
+    auto decoded = decode_save_state(project_with_sim, encoded.value(), "sim-param-save.json");
+    REQUIRE(decoded);
+    const auto found = decoded.value().stage_parameters.find(sim_key);
+    REQUIRE(found != decoded.value().stage_parameters.end());
+    CHECK(std::get<double>(found->second.at(std::string{simulation_time_scale_parameter})) ==
+          Approx(0.5));
+
+    // Reject empty simulationSurface override object.
+    auto bad_encoded = encoded.value();
+    bad_encoded["presentation"]["stageNodes"][0]["simulationSurface"] = jsoncons::json::object();
+    CHECK_FALSE(decode_save_state(project_with_sim, bad_encoded, "sim-param-empty.json"));
+}

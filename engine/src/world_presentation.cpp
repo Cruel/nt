@@ -876,6 +876,13 @@ AssetWorldPresentationResourceResolver::resolve_postprocess(core::MaterialId mat
 }
 
 core::Result<WorldPreparedVisual, core::Diagnostics>
+AssetWorldPresentationResourceResolver::resolve_simulation(core::MaterialId material,
+                                                           std::string_view context)
+{
+    return resolve_with_role(std::nullopt, std::move(material), context, ShaderRole::Simulation);
+}
+
+core::Result<WorldPreparedVisual, core::Diagnostics>
 AssetWorldPresentationResourceResolver::resolve_with_role(std::optional<core::AssetId> asset,
                                                           std::optional<core::MaterialId> material,
                                                           std::string_view context, ShaderRole role)
@@ -924,6 +931,8 @@ AssetWorldPresentationResourceResolver::resolve_with_role(std::optional<core::As
                 "presentation.world_material_role_invalid",
                 std::string(role == ShaderRole::Postprocess
                                 ? "Stage output material must declare the postprocess role: "
+                            : role == ShaderRole::Simulation
+                                ? "Simulation Surface material must declare the simulation role: "
                             : role == ShaderRole::Engine3D
                                 ? "World Mesh material must declare the engine-3d role: "
                                 : "World presentation material must declare the engine-2d role: ") +

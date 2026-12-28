@@ -364,6 +364,55 @@ void Renderer::discard_simulation_frame() noexcept
     m_stage_surfaces->record_live_stage_result(false);
 }
 
+void Renderer::clear_simulation(const SimulationSurfaceLease& target) noexcept
+{
+    if (m_render_host && target)
+        m_render_host->simulations.clear(target->surface);
+}
+
+core::Result<std::uint16_t, core::Diagnostics>
+Renderer::bind_simulation_step(const SimulationStepProgramRequest& request,
+                               const SimulationSubstep& substep)
+{
+    using Result = core::Result<std::uint16_t, core::Diagnostics>;
+    if (!m_render_host || !m_render_host->material_binder || !m_shader_materials)
+        return Result::failure({{.code = "stage.simulation_program_unavailable",
+                                 .message = "Simulation Material binder is unavailable"}});
+    const float width = static_cast<float>(substep.extent.width);
+    const float height = static_cast<float>(substep.extent.height);
+    SimulationMaterialInputs inputs{
+        .delta_seconds = request.delta_seconds,
+        .resolution = {width, height, width > 0.f ? 1.f / width : 0.f,
+                       height > 0.f ? 1.f / height : 0.f},
+        .params = {request.time_seconds, static_cast<float>(request.step_index),
+                   static_cast<float>(request.seed), 0.f},
+        .impulse_positions = request.impulse_positions,
+        .impulse_directions = request.impulse_directions,
+        .impulse_count = request.impulse_count,
+    };
+    for (std::size_t i = 0; i < substep.state.size() && i < inputs.previous_state.size(); ++i)
+        inputs.previous_state[i] = bgfx::TextureHandle{substep.state[i]};
+    std::vector<ShaderProgramDiagnostic> diagnostics;
+    const auto bound = m_render_host->material_binder->bind_material(
+        *m_shader_materials, request.material,
+        {.role = ShaderRole::Simulation,
+         .occurrence_uniform_overrides = request.uniforms,
+         .occurrence_texture_overrides = request.textures,
+         .simulation = &inputs},
+        &diagnostics);
+    if (!bound.ok || !bgfx::isValid(bound.program)) {
+        core::Diagnostics errors;
+        for (const auto& diagnostic : diagnostics)
+            errors.push_back(
+                {.code = "stage.simulation_program_unavailable", .message = diagnostic.message});
+        if (errors.empty())
+            errors.push_back({.code = "stage.simulation_program_unavailable",
+                              .message = "Simulation Material failed to bind"});
+        return Result::failure(std::move(errors));
+    }
+    return Result::success(bound.program.idx);
+}
+
 SimulationTextureBinding Renderer::simulation_texture(const SimulationSurfaceLease& target,
                                                       std::uint8_t attachment)
 {

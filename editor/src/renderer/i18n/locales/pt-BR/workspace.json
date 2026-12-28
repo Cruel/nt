@@ -435,7 +435,8 @@
       "flatten": "Achatar",
       "compositing": "Composição de cores",
       "deformation": "Deformação",
-      "audioSource": "Fonte de áudio"
+      "audioSource": "Fonte de áudio",
+      "simulationSurface": "Superfície de simulação"
     },
     "summary": {
       "image": "Imagem: {{id}}",

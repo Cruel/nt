@@ -5,6 +5,7 @@
 #include "noveltea/core/spatial_region_coverage.hpp"
 #include "noveltea/active_text_layout.hpp"
 #include "stage_realizers.hpp"
+#include "stage_simulation.hpp"
 #include "model_phase_update.hpp"
 #include "noveltea/presentation/room_stage_projection.hpp"
 #include "noveltea/render/material_parameter_value.hpp"
@@ -1441,6 +1442,8 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             prepared_tracks.emplace(inserted->second.track.id, &inserted->second);
         }
     }
+    if (auto sims = prepare_stage_simulations(*candidate, previous, m_resources); !sims)
+        return Result::failure(std::move(sims).error());
     if (!candidate->ambient_motions.empty() || !candidate->deformation_clocks.empty() ||
         !candidate->focused_model_playbacks.empty() ||
         !candidate->character_model_playbacks.empty()) {
@@ -2194,6 +2197,7 @@ StagePresentationBackend::resolve_ripple_pointers(const RealizedStageFrame& fram
 void StagePresentationBackend::rebuild_batches(RealizedStageFrame& frame, bool sample_media)
 {
     frame.ambient_samples.evaluated_material_parameters.clear();
+    bind_stage_simulation_textures(frame);
     const bool controllers = std::ranges::any_of(frame.snapshot->stages, [](const auto& stage) {
         return std::ranges::any_of(stage.nodes, [](const auto& node) {
             return std::ranges::any_of(node.attachments, [](const auto& attachment) {
@@ -2279,9 +2283,10 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
         !m_resources_dirty && !hotspots_changed && previous->viewport == viewport &&
         !previous->outputs.empty() && previous->layout_surfaces.empty() &&
         previous->layout_surface_materials.empty() && previous->ambient_motions.empty() &&
-        previous->deformation_clocks.empty() && previous->character_model_playbacks.empty() &&
-        previous->highlights.empty() && previous->region_highlights.empty() &&
-        previous->animated_regions.empty() && previous->ambient_samples.eval.controllers.empty() &&
+        previous->deformation_clocks.empty() && previous->simulations.empty() &&
+        previous->character_model_playbacks.empty() && previous->highlights.empty() &&
+        previous->region_highlights.empty() && previous->animated_regions.empty() &&
+        previous->ambient_samples.eval.controllers.empty() &&
         std::ranges::all_of(previous->outputs,
                             [](const auto& output) {
                                 return output.world && output.groups.empty() &&
@@ -2359,6 +2364,12 @@ StagePresentationBackend::reconcile(std::shared_ptr<const core::StageSnapshot> s
         if (!prepared)
             return Result::failure(std::move(prepared).error());
         candidate = std::move(prepared).value();
+    }
+    if (m_simulation_admitter && !candidate->simulations.empty()) {
+        auto sims = m_simulation_admitter(*candidate);
+        if (!sims)
+            return Result::failure(std::move(sims).error());
+        rebuild_batches(*candidate, false);
     }
     if (admit) {
         auto admitted = admit(*candidate);
@@ -2643,6 +2654,7 @@ void seed_fixed_sample_frame(RealizedStageFrame& frame, std::uint64_t sample_tim
         motion.started_at = std::chrono::microseconds{0};
     for (auto& [_, state] : frame.deformation_clocks)
         state.started_at = std::chrono::microseconds{0};
+    mark_simulations_reset(frame);
     for (auto& [_, playback] : frame.focused_model_playbacks) {
         playback.base.snap_humanoid_disposable();
         playback.gameplay_start = playback.ambient_start = std::chrono::microseconds{0};
@@ -2714,6 +2726,7 @@ StagePresentationBackend::prepare_replacement(
     auto candidate = std::make_unique<StagePresentationBackend>(
         resources, m_surfaces, m_depth_surfaces, m_output_surfaces, m_linear_groups);
     candidate->m_focused_replacement = true;
+    candidate->m_simulation_admitter = m_simulation_admitter;
     candidate->m_live_spring_preview = live_spring_preview;
     candidate->m_model_preview_fades = std::move(model_preview_fades);
     candidate->m_character_audition = std::move(character_audition);
@@ -2765,6 +2778,13 @@ StagePresentationBackend::prepare_replacement(
         if (!diagnostics.empty())
             return Result::failure(std::move(diagnostics));
         candidate->m_fixed_sample = true;
+    }
+    if (candidate->m_simulation_admitter && !candidate->frame()->simulations.empty()) {
+        auto sims =
+            candidate->m_simulation_admitter(*candidate->m_frames.at(*candidate->m_revision));
+        if (!sims)
+            return Result::failure(std::move(sims).error());
+        candidate->rebuild_batches(*candidate->m_frames.at(*candidate->m_revision), false);
     }
     if (admit) {
         auto admitted = admit(*candidate->frame());
@@ -2860,6 +2880,7 @@ bool StagePresentationBackend::set_focused_preview_sample_time(
         motion.started_at = epoch;
     for (auto& [_, state] : frame.deformation_clocks)
         state.started_at = epoch;
+    mark_simulations_reset(frame);
     for (auto& [_, playback] : frame.focused_model_playbacks) {
         if (playback.audition_initial)
             playback.base = *playback.audition_initial;
@@ -3094,6 +3115,12 @@ core::Result<void, core::Diagnostics> StagePresentationBackend::reconcile_focuse
             }))
             rebuild_batches(*candidate_frame, false);
     }
+    if (m_simulation_admitter && !candidate_frame->simulations.empty()) {
+        auto sims = m_simulation_admitter(*candidate_frame);
+        if (!sims)
+            return Result::failure(std::move(sims).error());
+        rebuild_batches(*candidate_frame, false);
+    }
     if (admit) {
         auto admitted = admit(*candidate_frame);
         if (!admitted)
@@ -3164,6 +3191,12 @@ StagePresentationBackend::resize(Size viewport, bool raster_changed, const Admis
             workspace_viewport.value_or(previous->workspace_viewport), kept_panels);
         if (!candidate)
             return Result::failure(std::move(candidate).error());
+        if (m_simulation_admitter && !candidate.value()->simulations.empty()) {
+            auto sims = m_simulation_admitter(*candidate.value());
+            if (!sims)
+                return Result::failure(std::move(sims).error());
+            rebuild_batches(*candidate.value(), false);
+        }
         if (admit) {
             auto admitted = admit(*candidate.value());
             if (!admitted)
@@ -3190,6 +3223,7 @@ bool StagePresentationBackend::restore_revision(
     reset_reactive();
     reset_speech();
     reset_output_clocks();
+    reset_simulations();
     if (m_revision != revision) {
         if (m_generation != std::numeric_limits<std::uint64_t>::max())
             ++m_generation;
@@ -3511,7 +3545,8 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
                         (!state.sampled_at || *state.sampled_at != clock_time(clock, state.clock));
              }));
         if (!frame->ambient_motions.empty() || !frame->deformation_clocks.empty() ||
-            !frame->focused_model_playbacks.empty() || !frame->character_model_playbacks.empty() ||
+            !frame->simulations.empty() || !frame->focused_model_playbacks.empty() ||
+            !frame->character_model_playbacks.empty() ||
             previous_controllers != controller_samples || spring_tick || pointer_changed ||
             damping_tick) {
             auto previous_samples = frame->ambient_samples;
@@ -3522,6 +3557,7 @@ void StagePresentationBackend::realize(const core::RuntimeClockUpdate& live_cloc
             } else {
                 frame->ambient_samples.eval.controllers = std::move(controller_samples);
                 frame->ambient_samples.eval.model_pointer_targets = std::move(pointer_targets);
+                refresh_stage_simulation_time_scales(*frame);
                 ModelVisualPass spring_pass(*frame, m_clock, !m_fixed_sample);
                 const auto spring_sampler = spring_pass.sampler();
                 const auto damping_sampler = spring_pass.damping_sampler();
@@ -3728,6 +3764,12 @@ void StagePresentationBackend::reset_output_clocks() noexcept
             clock = {};
 }
 
+void StagePresentationBackend::reset_simulations() noexcept
+{
+    for (auto& [_, frame] : m_frames)
+        mark_simulations_reset(*frame);
+}
+
 void StagePresentationBackend::reset_model_springs() noexcept
 {
     for (auto& [_, frame] : m_frames) {
@@ -3892,6 +3934,25 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
         if (levels != *evaluated.audio)
             sampled.reactive_audio.emplace(node.occurrence, levels);
     };
+    const auto drive_simulation = [&](const core::MountedStageNode& node,
+                                      const core::EvaluatedStageNode& evaluated) {
+        if (!evaluated.simulation_time_scale ||
+            sampled.reactive_simulation_time_scales.contains(node.occurrence))
+            return;
+        double value = *evaluated.simulation_time_scale;
+        const double base = value;
+        for (std::size_t i = 0; i < node.reactive_drivers.size(); ++i) {
+            const auto& driver = node.reactive_drivers[i];
+            if (driver.property != core::ReactiveProperty::StageParameter ||
+                driver.parameter != core::simulation_time_scale_parameter)
+                continue;
+            value = std::get<double>(core::constrain_stage_parameter(
+                driver.parameter, value + std::get<double>(step(node, i, base)), base));
+        }
+        if (value != base)
+            sampled.reactive_simulation_time_scales.emplace(node.occurrence,
+                                                            static_cast<float>(value));
+    };
     const auto drive = [&](const core::MountedStageNode& node, const core::Transform& base) {
         auto pose = base;
         for (std::size_t i = 0; i < node.reactive_drivers.size(); ++i) {
@@ -3959,8 +4020,10 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                     return std::nullopt;
                 entry->second.push_back(pose->second);
             }
-        for (std::size_t i = 0; i < stage->nodes.size(); ++i)
+        for (std::size_t i = 0; i < stage->nodes.size(); ++i) {
             drive_audio(stage->nodes[i], evaluated[i]);
+            drive_simulation(stage->nodes[i], evaluated[i]);
+        }
         const auto camera = output.geometry.camera;
         const auto old_camera =
             output.world ? output.world->geometry.camera_world : output.geometry.camera_world;

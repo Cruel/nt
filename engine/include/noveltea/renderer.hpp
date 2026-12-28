@@ -96,6 +96,19 @@ struct RuntimeMaterialUniform {
     bool operator==(const RuntimeMaterialUniform&) const = default;
 };
 
+struct SimulationStepProgramRequest {
+    MaterialId material;
+    std::vector<MaterialUniformOverride> uniforms;
+    std::vector<MaterialTextureOverride> textures;
+    float delta_seconds = 0.0f;
+    float time_seconds = 0.0f;
+    std::uint64_t step_index = 0;
+    std::uint32_t seed = 0;
+    std::array<float, 32> impulse_positions{};
+    std::array<float, 32> impulse_directions{};
+    std::uint8_t impulse_count = 0;
+};
+
 struct RuntimePostprocessPass {
     std::string stable_identity;
     MaterialId material;
@@ -233,6 +246,10 @@ public:
     prewarm_simulations(std::span<const SimulationStepRequest> requests);
     // For a frame that fails, or replays its complete sample, outside a live Stage draw.
     void discard_simulation_frame() noexcept;
+    void clear_simulation(const SimulationSurfaceLease& target) noexcept;
+    [[nodiscard]] core::Result<std::uint16_t, core::Diagnostics>
+    bind_simulation_step(const SimulationStepProgramRequest& request,
+                         const SimulationSubstep& substep);
     [[nodiscard]] SimulationTextureBinding simulation_texture(const SimulationSurfaceLease& target,
                                                               std::uint8_t attachment);
     [[nodiscard]] SimulationDiagnostics simulation_diagnostics() const;

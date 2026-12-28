@@ -788,14 +788,33 @@ inline constexpr std::size_t max_attached_audio_voices = 32;
 // Both sides of a whole-Stage transition, with a source on both sides counted once.
 inline constexpr std::size_t max_overlapping_audio_voices = 2 * max_attached_audio_voices;
 
-using StageAttachment =
-    std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText, DropSurface,
-                 StageControllerAttachment, Model, Light, Compositing, Deformation, AudioSource>;
+// A 2D GPU field stepped at a fixed rate. Not drawable: Materials of the same definition sample it.
+// Its buffers are disposable, so a save keeps only the time scale.
+struct SimulationAttachment {
+    compiled::MaterialApplication material;
+    std::uint16_t width = 0;
+    std::uint16_t height = 0;
+    std::uint8_t attachment_count = 1;
+    std::uint16_t fixed_fps = 60;
+    std::uint16_t max_substeps = 4;
+    std::uint32_t seed = 0;
+    std::uint16_t prewarm_steps = 0;
+    LayoutClockDomain pause_policy = LayoutClockDomain::Gameplay;
+    float time_scale = 1; // 0 freezes the field without clearing it.
+    bool operator==(const SimulationAttachment&) const = default;
+};
+[[nodiscard]] bool valid_simulation(const SimulationAttachment& simulation);
+inline constexpr std::string_view simulation_time_scale_parameter = "simulationSurface.timeScale";
+
+using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText,
+                                     DropSurface, StageControllerAttachment, Model, Light,
+                                     Compositing, Deformation, AudioSource, SimulationAttachment>;
 
 [[nodiscard]] StageBlendMode
 stage_blend_mode(std::span<const StageAttachment> attachments) noexcept;
-// Reads one Compositing, Deformation or Audio Source value. Empty when the Node cannot carry that
-// parameter. A flattened group accepts blur even without a Compositing attachment.
+// Reads one Compositing, Deformation, Audio Source or Simulation Surface value. Empty when the Node
+// cannot carry that parameter. A flattened group accepts blur even without a Compositing
+// attachment.
 [[nodiscard]] std::optional<StageParameterValue>
 stage_parameter(std::span<const StageAttachment> attachments, bool flatten,
                 std::string_view path) noexcept;
@@ -822,6 +841,15 @@ stage_visual_mask(std::span<const StageAttachment> attachments) noexcept;
 
 [[nodiscard]] const AudioSource*
 stage_audio_source(std::span<const StageAttachment> attachments) noexcept;
+struct StageNode;
+struct MountedStageNode;
+// Every Material Application that draws this Node. A Simulation Surface's own Material is not one.
+[[nodiscard]] std::vector<const compiled::MaterialApplication*>
+stage_node_materials(const StageNode& node);
+[[nodiscard]] std::vector<const compiled::MaterialApplication*>
+stage_node_materials(const MountedStageNode& node);
+[[nodiscard]] const SimulationAttachment*
+stage_simulation(std::span<const StageAttachment> attachments) noexcept;
 // The direct Video Visual of a Node that opts into its soundtrack.
 struct AudibleStageVideo {
     std::size_t attachment;
@@ -1241,6 +1269,8 @@ struct EvaluatedStageNode {
     EvaluatedTransform transform;
     // Present exactly for Audio Sources sampled with StageEvaluationSamples.
     std::optional<StageAudioLevels> audio = std::nullopt;
+    // Likewise for Simulation Surfaces.
+    std::optional<float> simulation_time_scale = std::nullopt;
 };
 
 struct EvaluatedDirectLight {

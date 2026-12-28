@@ -435,7 +435,8 @@
       "flatten": "⟦Flatten⟧",
       "compositing": "⟦Compositing⟧",
       "deformation": "⟦Deformation⟧",
-      "audioSource": "⟦Audio Source⟧"
+      "audioSource": "⟦Audio Source⟧",
+      "simulationSurface": "⟦Simulation Surface⟧"
     },
     "summary": {
       "image": "⟦Image: {{id}}⟧",

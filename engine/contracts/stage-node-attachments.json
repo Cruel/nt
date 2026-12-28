@@ -467,6 +467,28 @@
       ]
     },
     {
+      "id": "simulationSurface",
+      "fields": [
+        "simulationSurface"
+      ],
+      "spaces": [
+        "canvas-2d",
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "",
+      "conflicts": [
+        "composition"
+      ],
+      "requires": [],
+      "autoPairRequires": [],
+      "billboard": true,
+      "commonContexts": [
+        "empty",
+        "drawable"
+      ]
+    },
+    {
       "id": "deformation",
       "fields": [
         "deformation"
@@ -1539,6 +1561,26 @@
         "unit": "ratio",
         "domain": {
           "minimum": 0.25,
+          "maximum": 4
+        },
+        "default": 1,
+        "writers": [
+          "authored",
+          "composition-input",
+          "motion-track",
+          "scene",
+          "lua",
+          "reactive-driver",
+          "stage-controller"
+        ]
+      },
+      {
+        "attachment": "simulationSurface",
+        "parameter": "timeScale",
+        "type": "number",
+        "unit": "ratio",
+        "domain": {
+          "minimum": 0,
           "maximum": 4
         },
         "default": 1,

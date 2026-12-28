@@ -989,6 +989,26 @@ export const stageNodeParameterContract = {
         'stage-controller',
       ],
     },
+    {
+      attachment: 'simulationSurface',
+      parameter: 'timeScale',
+      type: 'number',
+      unit: 'ratio',
+      domain: {
+        minimum: 0,
+        maximum: 4,
+      },
+      default: 1,
+      writers: [
+        'authored',
+        'composition-input',
+        'motion-track',
+        'scene',
+        'lua',
+        'reactive-driver',
+        'stage-controller',
+      ],
+    },
   ],
 } as const;
 
@@ -1233,6 +1253,18 @@ export const stageNodeAttachmentRegistry = [
   {
     id: 'audioSource',
     fields: ['audioSource'],
+    spaces: ['canvas-2d', 'world-3d'],
+    cardinality: 'singleton',
+    group: '',
+    conflicts: ['composition'],
+    requires: [],
+    autoPairRequires: [],
+    billboard: true,
+    commonContexts: ['empty', 'drawable'],
+  },
+  {
+    id: 'simulationSurface',
+    fields: ['simulationSurface'],
     spaces: ['canvas-2d', 'world-3d'],
     cardinality: 'singleton',
     group: '',

@@ -63,6 +63,7 @@ import {
   spatialTransformSchema,
   compositingSchemaFor,
   deformationSchemaFor,
+  simulationSurfaceSchemaFor,
   stageAudioSourceSchemaFor,
   spatialLightSchema,
   spatialLightPatchSchema,
@@ -70,6 +71,7 @@ import {
   spatialToneMappingSchema,
   validateModelPlaybackCommand,
 } from './authoring-spatial';
+import { simulationTextureOverrideShape } from './authoring-material-applications';
 
 /**
  * The sole gameplay JSON contract for the native decoder. This is
@@ -3372,6 +3374,14 @@ const spatialMaterialApplicationSchema = strict({
   parameters: z.array(compiledMaterialApplicationParameterOverrideSchema),
   textures: z.array(compiledMaterialApplicationTextureOverrideSchema),
 });
+const stageNodeMaterialApplicationSchema = spatialMaterialApplicationSchema.extend({
+  textures: z.array(
+    z.union([
+      compiledMaterialApplicationTextureOverrideSchema,
+      strict({ name: z.string().min(1), ...simulationTextureOverrideShape }),
+    ]),
+  ),
+});
 const compiledTypographySchema = authoringTypographySchema.extend({
   fontFamilies: z.record(
     id,
@@ -3479,7 +3489,7 @@ const modelWireSchema = strict({
     .array(
       strict({
         slot: modelIndex,
-        materialApplication: spatialMaterialApplicationSchema.optional(),
+        materialApplication: stageNodeMaterialApplicationSchema.optional(),
         alphaMode: z.enum(['opaque', 'mask', 'blend']).optional(),
         alphaCutoff: finiteNumber.min(0).max(1).optional(),
         doubleSided: z.boolean().optional(),
@@ -3809,7 +3819,7 @@ const stageNodeWireFields = strict({
   flatten: z.boolean().optional(),
   flattenBounds: spatialRectSchema.optional(),
   gridMesh: spatialGridMeshSchema.optional(),
-  flattenMaterialApplication: spatialMaterialApplicationSchema.optional(),
+  flattenMaterialApplication: stageNodeMaterialApplicationSchema.optional(),
   visual: compiledVisualSchema.optional(),
   visualOutput: stageSurfaceSourceSchema.optional(),
   visualColor: z
@@ -3826,13 +3836,13 @@ const stageNodeWireFields = strict({
     condition: compiledConditionSchema.optional(),
     order: z.number().int().min(-2147483648).max(2147483647).optional(),
   }).optional(),
-  materialApplication: spatialMaterialApplicationSchema.optional(),
+  materialApplication: stageNodeMaterialApplicationSchema.optional(),
   mesh: strict({
     primitive: z.enum(['box', 'plane']),
     size: z.tuple([positiveFiniteNumber, positiveFiniteNumber, positiveFiniteNumber]).optional(),
     texture: assetReferenceSchema.optional(),
     output: stageSurfaceSourceSchema.optional(),
-    materialApplication: spatialMaterialApplicationSchema.optional(),
+    materialApplication: stageNodeMaterialApplicationSchema.optional(),
     transparent: z.boolean().optional(),
     castShadows: z.boolean().optional(),
     receiveShadows: z.boolean().optional(),
@@ -3842,6 +3852,7 @@ const stageNodeWireFields = strict({
   compositing: compositingSchemaFor(assetReferenceSchema).optional(),
   deformation: deformationSchemaFor(assetReferenceSchema).optional(),
   audioSource: stageAudioSourceSchemaFor(assetReferenceSchema).optional(),
+  simulationSurface: simulationSurfaceSchemaFor(spatialMaterialApplicationSchema).optional(),
   camera: spatialCameraSchema.optional(),
   inputRegion: spatialInputRegionSchema.optional(),
   inputRegions: z.array(spatialInputRegionSchema.extend({ id })).max(128).optional(),
@@ -3849,7 +3860,7 @@ const stageNodeWireFields = strict({
   layoutSurface: strict({
     layout: layoutReferenceSchema,
     surface: id,
-    materialApplication: spatialMaterialApplicationSchema.optional(),
+    materialApplication: stageNodeMaterialApplicationSchema.optional(),
   }).optional(),
   text: strict({
     content: strict({

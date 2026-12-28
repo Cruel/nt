@@ -5,6 +5,7 @@ import { resolveEditorPreviewSplitOrientation } from '@/components/editor-previe
 import { EditorPreviewSplit } from '@/components/editor-preview-split';
 import { LuaExplicitFallbackEditor } from '@/components/lua-explicit-fallback-editor';
 import { MaterialApplicationEditor } from '@/components/materials/MaterialApplicationEditor';
+import type { MaterialApplication } from '../../../shared/project-schema/authoring-material-applications';
 import { SourceEditor } from '@/components/source/SourceEditor';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -1035,7 +1036,7 @@ export function LayoutEditor({ tab }: WorkbenchEditorProps) {
                 </div>
               ))}
               <div className="rounded border border-dashed p-2">
-                <MaterialApplicationEditor
+                <MaterialApplicationEditor<MaterialApplication>
                   project={project}
                   value={null}
                   expectedRole="rmlui-decorator"

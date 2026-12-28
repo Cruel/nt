@@ -2654,9 +2654,9 @@ Result<void, Diagnostics> validate_save_state_impl(const CompiledProject& projec
             accepted = apply_stage_parameters(attachments, target->flatten, patch);
         });
         if (!accepted || patch.empty() || !valid_saved_stage_key(project, save, key))
-            error(
-                "save_codec.invalid_presentation_record",
-                "Compositing or Deformation override has a stale owner, target or invalid value.");
+            error("save_codec.invalid_presentation_record",
+                  "Stage parameter override (Compositing, Deformation, or Simulation Surface) has "
+                  "a stale owner, target or invalid value.");
     }
     for (const auto& [key, value] : save.stage_audio) {
         auto source = saved_attachment.operator()<AudioSource>(key);

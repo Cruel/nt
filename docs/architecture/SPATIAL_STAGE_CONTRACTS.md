@@ -451,8 +451,8 @@ Number, vector and color settings that may change at runtime are declared once, 
 and permitted writers. An address is attachment, behavior, an optional influence channel, and
 parameter. The Inspector, both validators, the decoder and Save Contract defaults all read these
 descriptors. The blur radius, the mask's offset, scale, rotation, cutoff and feather, the emission
-tint and strength, every number of every deformation kind, and the gain and pitch of an
-[Audio Source](../runtime/AUDIO_PLAYBACK.md#audio-sources) use them.
+tint and strength, every number of every deformation kind, the gain and pitch of an
+[Audio Source](../runtime/AUDIO_PLAYBACK.md#audio-sources), and `simulationSurface.timeScale` use them.
 
 Run-time writers all name a parameter by its canonical path, which joins the address parts with dots:
 `compositing.blurRadius`, `compositing.mask.cutoff`, `deformation.sway.amplitude`, `deformation.weightedTransform.r.rotation`. Vectors are `[x, y]`,
@@ -474,7 +474,7 @@ mask stays loaded and the group stays shaded, so a writer can raise it later.
 - **Reactive Driver:** a `stageParameter` driver applies visual-only scalar or `[x, y]` offsets after
   controller overrides, staying neutral on static scrub and out of saves and picking.
 
-A Node must already carry the setting: a mask for `mask.*`, `emission` for `emission.*`, an `audioSource` for `audioSource.*`, the same deformation kind, the
+A Node must already carry the setting: a mask for `mask.*`, `emission` for `emission.*`, an `audioSource` for `audioSource.*`, a `simulationSurface` for `simulationSurface.timeScale`, the same deformation kind, the
 same slot for `weightedTransform.*`, `flatten` for blur.
 Anything else is refused before publication, as is a value outside its range. Values apply in this
 order: authored or bound, saved override, replacing tracks, finite operations, additive tracks,
@@ -586,10 +586,10 @@ style.
 The save stores desired state per Node, in `stageNodes`, keyed by the durable key:
 
 - a row has `owner`, `slot`, `address`, `transform`, `feature`, `motion` and `compositionInputs`, plus
-  optional `light`, `audioSource`, `audioPlayback`, `compositing`, `deformation`, `modelPlayback`, `modelMotionPhase` and
+  optional `light`, `audioSource`, `audioPlayback`, `compositing`, `deformation`, `simulationSurface`, `modelPlayback`, `modelMotionPhase` and
   `controlledPlayback`. At least one value must be set.
-- `audioSource`, `compositing` and `deformation` hold saved parameter overrides, keyed by the path inside the
-  attachment, such as `{"mask.cutoff": 0.2, "emission.tint": [0.1, 0.2, 0.9]}`. Empty objects, unknown paths and Nodes that cannot carry
+- `audioSource`, `compositing`, `deformation` and `simulationSurface` hold saved parameter overrides, keyed by the path inside the
+  attachment, such as `{"mask.cutoff": 0.2, "emission.tint": [0.1, 0.2, 0.9]}` or `{"timeScale": 0.5}`. Empty objects, unknown paths and Nodes that cannot carry
   the parameter are rejected.
 - `audioPlayback` holds the discrete [Audio Source](../runtime/AUDIO_PLAYBACK.md#audio-sources) overrides,
   `playing` and `loopRange`. A cleared field is left out, and an empty object is rejected.
@@ -672,3 +672,31 @@ Material parameter, on the gameplay or unscaled clock.
 - The domain may use `twink::math` privately; no Twink type appears in the public state.
 
 Code: `engine/src/core/reactive_driver.cpp`.
+
+## Simulation Surfaces
+
+A `simulationSurface` is a non-drawable singleton attachment on `canvas-2d` and `world-3d` Stage Nodes
+(excluded from Composition mount roots). It runs a `simulation`-role Material into persistent MRT float
+state (`1..4` attachments, `16..1024` per axis, `15..120` Hz fixed step, `1..8` `maxSubsteps`,
+`uint32` `seed`, `0..240` `prewarmSteps`, and `gameplay` or `unscaled` `pausePolicy`). It adds no
+`compiledFeatures` flag and never derives `spatial-3d` on pure 2D Canvas Stages.
+
+- **Local bindings:** `MaterialApplication` texture overrides on the same Stage or Composition
+  definition may reference `{ simulationSurface: { node: "<localNodePath>", attachment?: 0..3 },
+  filter?: "nearest" | "linear" }`. Chained simulation steps are rejected at this layer; a simulation
+  Material reads only Image Assets and its own previous state.
+- **Parameter control:** `simulationSurface.timeScale` (`[0, 4]`, default `1`) is a durable numeric
+  Stage Parameter usable from authored values, Composition bindings, Motion Tracks, Scene, Lua,
+  Reactive Drivers and Stage Controllers. `timeScale == 0` freezes stepping without clearing buffers.
+- **Save Contract:** neutral fields are omitted from `sc2:` Save Contract hashing so unchanged Projects
+  keep bit-identical hashes.
+- **Six-axis lifecycle:** simulation buffers, step index, seed and fixed-step accumulator are
+  disposable and commit atomically with the GPU frame. Passive Save leaves live buffers untouched.
+  Load, Rollback, Semantic Skip and remount reset buffers to zero and execute deterministic
+  `prewarmSteps` in bounded silent frames (`<= 64` views per frame). Static `sampleTimeMs` scrub and
+  headless `noveltea render` reset to `seed` and execute exact `prewarmSteps`. Outgoing Room
+  transitions freeze last-stepped buffers (`0` views) while continuous mounts keep stepping.
+  Clock time respects `pausePolicy`, drops excess accumulator time beyond `maxSubsteps` and does not
+  accumulate backlog while paused or frozen.
+
+Code: `engine/src/stage_simulation.cpp`.

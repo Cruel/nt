@@ -1,4 +1,5 @@
 #include "render/bgfx/bgfx_material_binder.hpp"
+#include "render/bgfx/simulation_surface_pool.hpp"
 
 #include "noveltea/render/material_contract.hpp"
 #include "noveltea/assets/asset_cache_keys.hpp"
@@ -146,6 +147,27 @@ premultiplied_texture_stages(const MaterialDefinition& material,
     std::ranges::transform(stages, packed.begin(),
                            [](unsigned bits) { return static_cast<float>(bits); });
     return packed;
+}
+
+void PreparedMaterialBindings::bind(SimulationSurfacePool* simulations) const
+{
+    for (const auto& uniform : uniforms)
+        bgfx::setUniform(uniform.handle, uniform.value.data());
+    for (const auto& uniform : renderer_uniforms)
+        bgfx::setUniform(uniform.handle, uniform.value.data(), uniform.count);
+    for (const auto& sampler : samplers) {
+        if (sampler.simulation) {
+            if (!simulations || !sampler.simulation->lease)
+                continue;
+            const auto handle = bgfx::TextureHandle{simulations->texture(
+                sampler.simulation->lease->surface, sampler.simulation->attachment)};
+            if (!bgfx::isValid(handle))
+                continue;
+            bgfx::setTexture(sampler.stage, sampler.handle, handle, sampler.flags);
+            continue;
+        }
+        bgfx::setTexture(sampler.stage, sampler.handle, sampler.texture, sampler.flags);
+    }
 }
 
 ResolvedDrawTexture
@@ -1636,6 +1658,38 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             }
             continue;
         }
+        if (occurrence_texture_override && occurrence_texture_override->simulation) {
+            const auto& ref = *occurrence_texture_override->simulation;
+            if (!ref.lease || !m_simulations) {
+                if (prepared)
+                    return {};
+                if (bgfx::isValid(m_fallback_texture) &&
+                    !bind_texture(sampler.stage, sampler.name, m_fallback_texture,
+                                  bgfx_sampler_flags(MaterialTextureSampler::ClampLinear)))
+                    return {};
+                continue;
+            }
+            const bool linear = ref.linear && ref.lease->storage.linear;
+            const auto flags =
+                static_cast<std::uint32_t>(BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP |
+                                           (linear ? BGFX_SAMPLER_NONE : BGFX_SAMPLER_POINT));
+            if (!caps || sampler.stage >= caps->limits.maxTextureSamplers)
+                return {};
+            const auto handle = sampler_handle(sampler.name);
+            if (!bgfx::isValid(handle))
+                return {};
+            if (prepared) {
+                prepared->samplers.push_back(
+                    {sampler.stage, handle, BGFX_INVALID_HANDLE, flags, ref});
+            } else {
+                const auto texture =
+                    bgfx::TextureHandle{m_simulations->texture(ref.lease->surface, ref.attachment)};
+                if (!bgfx::isValid(texture))
+                    return {};
+                bgfx::setTexture(sampler.stage, handle, texture, flags);
+            }
+            continue;
+        }
         const auto source = occurrence_texture_override != nullptr
                                 ? std::string_view{occurrence_texture_override->source}
                                 : std::string_view{assignment->source};
@@ -1670,7 +1724,7 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
     }
 
     if ((transition || engine_3d || simulation) && !inputs.prepared)
-        immediate_bindings.bind();
+        immediate_bindings.bind(m_simulations);
     return BgfxMaterialBindResult{
         .program = program,
         .ok = true,

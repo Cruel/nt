@@ -607,6 +607,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/stage_realizers.hpp
     engine/src/stage_sprite_realizer.cpp
     engine/src/stage_canvas_realizer.cpp
+    engine/src/stage_simulation.cpp
+    engine/src/stage_simulation.hpp
     engine/src/stage_viewport_inspection.cpp
     engine/src/stage_world_realizer.cpp
     engine/src/stage_layout_surface_realizer.cpp

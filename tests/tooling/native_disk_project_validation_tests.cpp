@@ -154,6 +154,37 @@ TEST_CASE("Stage video volume 1 is the omitted value in the Save Contract", "[au
     CHECK(contract(R"({"mode":"pan"})") != stereo);
 }
 
+TEST_CASE("Simulation Surface defaults preserve the native Save Contract", "[simulation]")
+{
+    auto document =
+        noveltea::core::json_access::parse(
+            read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                 "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"))
+            .value();
+    const auto baseline = noveltea::cli::compiled_project_save_contract(document);
+    CHECK(baseline == "sc2:d10b8a2c1704d33e625412fc2e6cb69a");
+    document["stages"][0]["nodes"].push_back(
+        noveltea::core::json_access::parse(
+            R"({"id":"water-sim","simulationSurface":{"material":{"material":"water"},"resolution":{"width":64,"height":64}}})")
+            .value());
+    auto& sim = document["stages"][0]["nodes"][document["stages"][0]["nodes"].size() - 1]
+                        ["simulationSurface"];
+    const auto minimal_sim = noveltea::cli::compiled_project_save_contract(document);
+    CHECK(minimal_sim != baseline);
+    sim["attachmentCount"] = 1;
+    sim["fixedFps"] = 60;
+    sim["maxSubsteps"] = 4;
+    sim["seed"] = 0;
+    sim["prewarmSteps"] = 0;
+    sim["pausePolicy"] = "gameplay";
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == minimal_sim);
+    sim["seed"] = 42;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != minimal_sim);
+    sim["seed"] = 0;
+    sim["pausePolicy"] = "unscaled";
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != minimal_sim);
+}
+
 TEST_CASE("World3D lighting defaults preserve the native and editor Save Contract", "[lighting]")
 {
     auto document =

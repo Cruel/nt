@@ -1491,6 +1491,7 @@ void StageTransitionBackend::snap_disposable_model_state() noexcept
 {
     m_stages.reset_model_springs();
     m_stages.reset_output_clocks();
+    m_stages.reset_simulations();
 }
 
 void StageTransitionBackend::skip_operation(core::PresentationOperationRef operation)

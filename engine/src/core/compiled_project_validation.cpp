@@ -1343,7 +1343,8 @@ private:
                             !stage_parameter(node.attachments, node.flatten, driver.parameter))
                             error("spatial.invalid_reactive_stage_parameter",
                                   "Reactive Driver requires a compatible Compositing, "
-                                  "Deformation or Audio Source parameter on its Stage Node.",
+                                  "Deformation, Audio Source or Simulation Surface parameter on "
+                                  "its Stage Node.",
                                   item(location + "/reactiveDrivers", j) + "/parameter");
                         continue;
                     }
@@ -1510,6 +1511,15 @@ private:
                             error("compiled_project.stage_audio_asset",
                                   "Audio Source requires an audio Asset.",
                                   location + "/audioSource/asset");
+                    } else if (const auto* simulation =
+                                   std::get_if<SimulationAttachment>(&attachment)) {
+                        const auto where = location + "/simulationSurface/material";
+                        material(simulation->material, where);
+                        const auto* interface = material_interface(simulation->material.material);
+                        if (interface && interface->role != MaterialRole::Simulation)
+                            error("compiled_project.simulation_material_role_mismatch",
+                                  "Simulation Surface requires a Simulation Material.",
+                                  where + "/material");
                     } else if (const auto* deformation = std::get_if<Deformation>(&attachment)) {
                         if (deformation->influence)
                             image(deformation->influence->image,

@@ -172,6 +172,58 @@ std::optional<Id> reference_field(Decoder& decoder, const Json& value, const std
     return item ? decode_reference<Id>(decoder, *item, pointer_child(path, key), kind)
                 : std::nullopt;
 }
+std::optional<SimulationAttachment> decode_simulation(Decoder& decoder, const Json& value,
+                                                      const std::string& path)
+{
+    if (!decoder.object(value, path,
+                        {"material", "resolution", "attachmentCount", "fixedFps", "maxSubsteps",
+                         "seed", "prewarmSteps", "pausePolicy", "timeScale"}))
+        return std::nullopt;
+    const auto* material_value = decoder.member(value, "material", path);
+    const auto* resolution = decoder.member(value, "resolution", path);
+    const auto resolution_path = pointer_child(path, "resolution");
+    auto material = material_value ? decode_material_application(decoder, *material_value,
+                                                                 pointer_child(path, "material"))
+                                   : std::nullopt;
+    if (!material || !resolution ||
+        !decoder.object(*resolution, resolution_path, {"width", "height"}))
+        return std::nullopt;
+    SimulationAttachment result{std::move(*material)};
+    bool valid = decoder.member(*resolution, "width", resolution_path) &&
+                 decoder.member(*resolution, "height", resolution_path);
+    const auto integer = [&]<class T>(const Json& owner, const std::string& owner_path,
+                                      const char* key, T& target) {
+        if (const auto* item = field(owner, key)) {
+            const auto number = decoder.unsigned_integer<T>(*item, pointer_child(owner_path, key));
+            valid = valid && number;
+            target = number.value_or(target);
+        }
+    };
+    integer(*resolution, resolution_path, "width", result.width);
+    integer(*resolution, resolution_path, "height", result.height);
+    integer(value, path, "attachmentCount", result.attachment_count);
+    integer(value, path, "fixedFps", result.fixed_fps);
+    integer(value, path, "maxSubsteps", result.max_substeps);
+    integer(value, path, "seed", result.seed);
+    integer(value, path, "prewarmSteps", result.prewarm_steps);
+    if (const auto* item = field(value, "pausePolicy")) {
+        const auto policy = decoder.enumeration<LayoutClockDomain>(
+            *item, pointer_child(path, "pausePolicy"),
+            {{"gameplay", LayoutClockDomain::Gameplay},
+             {"unscaled", LayoutClockDomain::UnscaledPresentation}});
+        if (!policy)
+            return std::nullopt;
+        result.pause_policy = *policy;
+    }
+    result.time_scale = number_field(decoder, value, path, "timeScale", 1);
+    if (!valid)
+        return std::nullopt;
+    if (!valid_simulation(result)) {
+        decoder.error(k_code_variant, "Simulation Surface has a value outside its range.", path);
+        return std::nullopt;
+    }
+    return result;
+}
 std::optional<AudioSource> decode_audio_source(Decoder& decoder, const Json& value,
                                                const std::string& path)
 {
@@ -866,7 +918,7 @@ std::optional<Model> decode_model(Decoder& decoder, const Json& value, const std
                 ModelMaterialOverride override;
                 if (const auto* app = field(item, "materialApplication"))
                     override.application = decode_material_application(
-                        decoder, *app, pointer_child(entry, "materialApplication"));
+                        decoder, *app, pointer_child(entry, "materialApplication"), true);
                 if (const auto* mode = field(item, "alphaMode"))
                     override.alpha_mode = decoder.enumeration<ModelAlphaMode>(
                         *mode, pointer_child(entry, "alphaMode"),
@@ -1435,7 +1487,7 @@ std::optional<MaterialApplication> material(Decoder& decoder, const Json& value,
 {
     const auto* item = field(value, "materialApplication");
     return item ? decode_material_application(decoder, *item,
-                                              pointer_child(path, "materialApplication"))
+                                              pointer_child(path, "materialApplication"), true)
                 : std::nullopt;
 }
 
@@ -2206,6 +2258,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "compositing",
                          "deformation",
                          "audioSource",
+                         "simulationSurface",
                          "camera",
                          "inputRegion",
                          "inputRegions",
@@ -2232,6 +2285,10 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     if (const auto* item = field(value, "audioSource"))
         if (auto source = decode_audio_source(decoder, *item, pointer_child(path, "audioSource")))
             result.attachments.emplace_back(std::move(*source));
+    if (const auto* item = field(value, "simulationSurface"))
+        if (auto simulation =
+                decode_simulation(decoder, *item, pointer_child(path, "simulationSurface")))
+            result.attachments.emplace_back(std::move(*simulation));
     if (const auto* item = field(value, "compositing")) {
         const auto p = pointer_child(path, "compositing");
         if (decoder.object(
@@ -2324,7 +2381,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
     }
     if (const auto* item = field(value, "flattenMaterialApplication"))
         result.flatten_material = decode_material_application(
-            decoder, *item, pointer_child(path, "flattenMaterialApplication"));
+            decoder, *item, pointer_child(path, "flattenMaterialApplication"), true);
     if (const auto* item = field(value, "bounds"))
         result.canvas_bounds = rectangle(decoder, *item, pointer_child(path, "bounds"));
     result.composition =

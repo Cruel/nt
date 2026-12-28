@@ -55,6 +55,7 @@ Stage rules, in `engine/src/core/`:
 Drawing, in `engine/src/`:
 
 - `stage_presentation.cpp`: frames, publishing, sampling
+- `stage_simulation.cpp`: fixed-step GPU Simulation Surface clocks, admission, prewarm and binding
 - `stage_{canvas,world,sprite,layout_surface}_realizer.cpp`: draw data for each kind of content
 - `stage_transition.cpp`: running transitions and effects
 - `stage_input.cpp`: pointer to Stage hit

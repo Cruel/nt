@@ -391,7 +391,7 @@ function Materials({
         onChange={setPending}
       />
       {pending && !value?.[pending] && (
-        <MaterialApplicationEditor
+        <MaterialApplicationEditor<MaterialApplication>
           project={project}
           value={null}
           expectedRole="engine-3d"

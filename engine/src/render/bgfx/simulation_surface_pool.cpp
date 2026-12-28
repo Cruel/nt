@@ -214,6 +214,15 @@ void SimulationSurfacePool::resolve(SimulationFrameDecision decision) noexcept
     m_failed = false;
 }
 
+void SimulationSurfacePool::clear(SimulationSurface surface) noexcept
+{
+    if (!live(surface))
+        return;
+    auto& slot = m_slots[surface.slot];
+    slot.initialized = false;
+    slot.stepped = false;
+}
+
 std::uint16_t SimulationSurfacePool::zero_texture()
 {
     if (m_zero_texture == UINT16_MAX) {

@@ -249,6 +249,10 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                         append_signal_values(entry.edges, *feature.signal);
                 } else if constexpr (std::is_same_v<T, AudioSource>) {
                     entry.edges.insert(feature.asset);
+                } else if constexpr (std::is_same_v<T, SimulationAttachment>) {
+                    entry.edges.insert(feature.material.material);
+                    for (const auto& texture : feature.material.textures)
+                        entry.edges.insert(texture.source);
                 } else if constexpr (std::is_same_v<T, Deformation>) {
                     if (feature.influence)
                         entry.edges.insert(feature.influence->image);

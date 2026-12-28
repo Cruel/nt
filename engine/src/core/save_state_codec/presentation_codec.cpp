@@ -3108,8 +3108,8 @@ std::optional<SavedModelPlayback> decode_model_playback(Decoder& d, const jsonco
 
 // Members of a Stage Node record that hold parameter overrides, keyed by the path inside the
 // attachment.
-constexpr std::array<std::string_view, 3> k_parameter_attachments{"audioSource", "compositing",
-                                                                  "deformation"};
+constexpr std::array<std::string_view, 4> k_parameter_attachments{
+    "audioSource", "compositing", "deformation", "simulationSurface"};
 
 void encode_stage_parameters(jsoncons::json& record, const StageParameterOverride& parameters)
 {
@@ -3626,7 +3626,7 @@ std::optional<SavedStageRecords> decode_stage_nodes(Decoder& d, const jsoncons::
                       {"owner", "slot", "address", "transform", "feature", "motion",
                        "modelPlayback", "modelMotionPhase", "compositionInputs", "light",
                        "audioSource", "audioPlayback", "compositing", "deformation",
-                       "controlledPlayback"}))
+                       "simulationSurface", "controlledPlayback"}))
             return std::nullopt;
         const auto* owner_value = d.member(entry, "owner", path);
         const auto* slot_value = d.member(entry, "slot", path);

@@ -3,6 +3,8 @@
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 
+#include <ranges>
+
 namespace noveltea::core::compiled::wire::detail {
 
 namespace {
@@ -2714,8 +2716,68 @@ decode_material_application_literal(Decoder& decoder, const jsoncons::json& valu
     return std::nullopt;
 }
 
-std::optional<MaterialApplication>
-decode_material_application(Decoder& decoder, const jsoncons::json& value, std::string_view pointer)
+namespace {
+using TextureOverride =
+    std::variant<MaterialApplicationTextureOverride, MaterialApplicationSimulationOverride>;
+
+std::optional<TextureOverride>
+decode_simulation_texture(Decoder& decoder, const jsoncons::json& item, const std::string& pointer)
+{
+    if (!decoder.object(item, pointer, {"name", "simulationSurface", "filter"}))
+        return std::nullopt;
+    const auto source_pointer = pointer_child(pointer, "simulationSurface");
+    const auto& source = item.at("simulationSurface");
+    if (!decoder.object(source, source_pointer, {"node", "attachment"}))
+        return std::nullopt;
+    const auto* name_value = decoder.member(item, "name", pointer);
+    const auto* node_value = decoder.member(source, "node", source_pointer);
+    const auto name =
+        name_value ? decoder.string(*name_value, pointer_child(pointer, "name")) : std::nullopt;
+    const auto node_pointer = pointer_child(source_pointer, "node");
+    const auto node = node_value ? decoder.string(*node_value, node_pointer) : std::nullopt;
+    if (!name || !node)
+        return std::nullopt;
+    MaterialApplicationSimulationOverride result{*name, {}};
+    std::size_t start = 0;
+    while (start <= node->size()) {
+        const auto slash = node->find('/', start);
+        const auto part =
+            node->substr(start, slash == std::string::npos ? node->size() - start : slash - start);
+        auto id = decoder.id<StageNodeId>(jsoncons::json(part), node_pointer);
+        if (!id)
+            return std::nullopt;
+        result.node.push_back(std::move(*id));
+        if (slash == std::string::npos)
+            break;
+        start = slash + 1;
+    }
+    if (const auto* attachment = json_access::member(source, "attachment")) {
+        const auto attachment_pointer = pointer_child(source_pointer, "attachment");
+        const auto index = decoder.unsigned_integer<std::uint8_t>(*attachment, attachment_pointer);
+        if (!index)
+            return std::nullopt;
+        if (*index > 3) {
+            decoder.error(k_code_number, "A Simulation Surface has at most four attachments.",
+                          attachment_pointer);
+            return std::nullopt;
+        }
+        result.attachment = *index;
+    }
+    if (const auto* filter = json_access::member(item, "filter")) {
+        const auto linear = decoder.enumeration<bool>(*filter, pointer_child(pointer, "filter"),
+                                                      {{"nearest", false}, {"linear", true}});
+        if (!linear)
+            return std::nullopt;
+        result.linear = *linear;
+    }
+    return result;
+}
+} // namespace
+
+std::optional<MaterialApplication> decode_material_application(Decoder& decoder,
+                                                               const jsoncons::json& value,
+                                                               std::string_view pointer,
+                                                               bool simulations)
 {
     if (!decoder.object(value, pointer, {"material", "parameters", "textures"}))
         return std::nullopt;
@@ -2816,10 +2878,12 @@ decode_material_application(Decoder& decoder, const jsoncons::json& value, std::
             : std::nullopt;
     auto textures =
         textures_value
-            ? decoder.array<MaterialApplicationTextureOverride>(
+            ? decoder.array<TextureOverride>(
                   *textures_value, pointer_child(pointer, "textures"),
-                  [&](const jsoncons::json& item, const std::string& item_pointer)
-                      -> std::optional<MaterialApplicationTextureOverride> {
+                  [&](const jsoncons::json& item,
+                      const std::string& item_pointer) -> std::optional<TextureOverride> {
+                      if (simulations && item.is_object() && item.contains("simulationSurface"))
+                          return decode_simulation_texture(decoder, item, item_pointer);
                       if (!decoder.object(item, item_pointer, {"name", "source"}))
                           return std::nullopt;
                       const auto* name_value = decoder.member(item, "name", item_pointer);
@@ -2840,7 +2904,14 @@ decode_material_application(Decoder& decoder, const jsoncons::json& value, std::
             : std::nullopt;
     if (!material || !parameters || !textures)
         return std::nullopt;
-    return MaterialApplication{std::move(*material), std::move(*parameters), std::move(*textures)};
+    MaterialApplication result{std::move(*material), std::move(*parameters), {}};
+    for (auto& texture : *textures)
+        if (auto* image = std::get_if<MaterialApplicationTextureOverride>(&texture))
+            result.textures.push_back(std::move(*image));
+        else
+            result.simulations.push_back(
+                std::move(std::get<MaterialApplicationSimulationOverride>(texture)));
+    return result;
 }
 
 std::optional<InteractableDefinition>

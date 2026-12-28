@@ -359,6 +359,17 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                     if (source.contains(key) && source.at(key) == neutral)
                         source.erase(key);
             }
+            if (node.contains("simulationSurface")) {
+                auto& simulation = node.at("simulationSurface");
+                for (const auto& [key, neutral] : {std::pair{"attachmentCount", Json(1)},
+                                                   {"fixedFps", Json(60)},
+                                                   {"maxSubsteps", Json(4)},
+                                                   {"seed", Json(0)},
+                                                   {"prewarmSteps", Json(0)},
+                                                   {"pausePolicy", Json("gameplay")}})
+                    if (simulation.contains(key) && simulation.at(key) == neutral)
+                        simulation.erase(key);
+            }
             if (node.contains("compositing")) {
                 auto& compositing = node.at("compositing");
                 if (field_or(compositing, "blendMode", "normal") == "normal")

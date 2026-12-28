@@ -67,6 +67,48 @@ export const materialApplicationSchema = withSchemaDocumentation(
   { name: 'MaterialApplication' },
 );
 
+export const simulationTextureFilterValues = ['nearest', 'linear'] as const;
+export const MAX_SIMULATION_ATTACHMENTS = 4;
+
+/** Local Stage Node path: Node IDs from the Stage or Composition root, separated by slashes. */
+export const localStageNodePathSchema = z
+  .string()
+  .regex(
+    /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*){0,127}$/,
+    'Use Node IDs separated by slashes, such as "pond/water".',
+  );
+
+export const simulationTextureOverrideShape = {
+  simulationSurface: strict({
+    node: localStageNodePathSchema.describe(
+      'Path of a Node with a Simulation Surface in this Stage or Composition.',
+    ),
+    attachment: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_SIMULATION_ATTACHMENTS - 1)
+      .optional()
+      .describe('State attachment to read. Defaults to 0.'),
+  }),
+  filter: z.enum(simulationTextureFilterValues).optional().describe('Defaults to nearest.'),
+};
+
+/** Material Application of a Stage Node, which may also sample live Simulation Surfaces. */
+export const stageMaterialApplicationSchema = withSchemaDocumentation(
+  strict({
+    ...materialApplicationSchema.shape,
+    textures: z
+      .record(
+        z.string().min(1),
+        z.union([materialApplicationTextureOverrideSchema, strict(simulationTextureOverrideShape)]),
+      )
+      .default({}),
+  }),
+  { name: 'StageMaterialApplication' },
+);
+export type StageMaterialApplication = z.infer<typeof stageMaterialApplicationSchema>;
+
 export const materialApplicationSpecializationSchema = withSchemaDocumentation(
   strict({
     material: materialRefSchema.nullable(),

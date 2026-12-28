@@ -196,9 +196,13 @@ Json material_overrides(const Json& app)
     if (!parameters.empty())
         result["materialParameters"] = std::move(parameters);
     Json textures = Json::array();
-    for (const auto& [name, override] : object(app, "textures").object_range())
-        textures.push_back(
-            Json::object({{"name", name}, {"source", reference(override.at("source"), "asset")}}));
+    for (const auto& [name, override] : object(app, "textures").object_range()) {
+        Json texture = override;
+        texture["name"] = name;
+        if (override.contains("source"))
+            texture["source"] = reference(override.at("source"), "asset");
+        textures.push_back(std::move(texture));
+    }
     if (!textures.empty())
         result["materialTextures"] = std::move(textures);
     return result;
@@ -3119,7 +3123,7 @@ pinned_model_attachment_lowerer(const Json& project, const std::filesystem::path
                             name.starts_with("s_")
                                 ? parse_model_texture_channel(std::string_view(name).substr(2))
                                 : std::nullopt;
-                        if (channel)
+                        if (channel && texture.contains("source"))
                             images.insert_or_assign(ModelTextureKey{slot, *channel},
                                                     texture.at("source"));
                         else
@@ -3753,6 +3757,8 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
         };
         lower_application(node);
         lower_application(node, "flattenMaterialApplication");
+        if (node.contains("simulationSurface"))
+            lower_application(node["simulationSurface"], "material");
         if (node.contains("composition"))
             node["composition"] = reference(node.at("composition"), "composition");
         if (node.contains("controller")) {

@@ -11,6 +11,7 @@ import {
   materialStandardFacetValues,
   type MaterialApplication,
   type MaterialApplicationParameterOverride,
+  type StageMaterialApplication,
 } from '../../../shared/project-schema/authoring-material-applications';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import {
@@ -78,7 +79,7 @@ export interface MaterialApplicationPropertyBindingOption {
 }
 
 export function materialApplicationPreviewOverrides(
-  application: MaterialApplication | null,
+  application: StageMaterialApplication | null,
   properties: readonly MaterialApplicationPropertyBindingOption[],
 ): MaterialSelectorOccurrenceOverrides {
   const propertyValues = new Map(
@@ -98,10 +99,10 @@ export function materialApplicationPreviewOverrides(
       }),
     ),
     textures: Object.fromEntries(
-      Object.entries(application?.textures ?? {}).map(([name, override]) => [
-        name,
-        { assetId: override.source.$ref.id },
-      ]),
+      Object.entries(application?.textures ?? {}).flatMap(([name, override]) =>
+        // A live Simulation Surface has no still image to preview.
+        'source' in override ? [[name, { assetId: override.source.$ref.id }]] : [],
+      ),
     ),
   };
 }
@@ -138,12 +139,20 @@ export function materialApplicationParameterOverrideCompatible(
   return !!property && propertyCompatible(type, property);
 }
 
-export function MaterialApplicationEditor({
+function textureSourceLabel(override: StageMaterialApplication['textures'][string]) {
+  return 'source' in override
+    ? override.source.$ref.id
+    : `${override.simulationSurface.node} · ${override.simulationSurface.attachment ?? 0}`;
+}
+
+export function MaterialApplicationEditor<
+  T extends StageMaterialApplication = MaterialApplication,
+>({
   project,
   value,
   expectedRole,
   properties = [],
-  onChange,
+  onChange: emitChange,
   ariaLabel,
   inheritedValue = null,
   overrideLabel = 'Definition override',
@@ -151,16 +160,18 @@ export function MaterialApplicationEditor({
   allowClear = true,
 }: {
   project: AuthoringProject;
-  value: MaterialApplication | null;
+  value: T | null;
   expectedRole: ShaderRole;
   properties?: readonly MaterialApplicationPropertyBindingOption[];
-  onChange: (value: MaterialApplication | null) => void;
+  onChange: (value: T | null) => void;
   ariaLabel?: string;
-  inheritedValue?: MaterialApplication | null;
+  inheritedValue?: T | null;
   overrideLabel?: string;
   hideMaterialSelector?: boolean;
   allowClear?: boolean;
 }) {
+  // Only bindings already in `value` are kept, so a narrower application stays narrow.
+  const onChange = (next: StageMaterialApplication | null) => emitChange(next as T | null);
   const materialId = value?.material.$ref.id ?? null;
   const resource = useMaterialPreviewResource(materialId);
   const imageAssets = useMemo(
@@ -176,7 +187,7 @@ export function MaterialApplicationEditor({
   );
   const occurrenceOverrides = useMemo<MaterialSelectorOccurrenceOverrides>(() => {
     if (!value && !inheritedValue) return { parameters: {}, textures: {} };
-    const effectiveApplication: MaterialApplication | null = value
+    const effectiveApplication: StageMaterialApplication | null = value
       ? {
           ...value,
           parameters: { ...inheritedValue?.parameters, ...value.parameters },
@@ -512,7 +523,11 @@ export function MaterialApplicationEditor({
                     <div className="self-center text-xs text-muted-foreground">
                       {declaration.binding}
                     </div>
-                  ) : active ? (
+                  ) : active && !('source' in override) ? (
+                    <div className="self-center truncate font-mono text-xs">
+                      {textureSourceLabel(override)}
+                    </div>
+                  ) : active && 'source' in override ? (
                     <Select
                       value={override.source.$ref.id}
                       onValueChange={(assetId) => updateTexture(name, String(assetId))}
@@ -526,7 +541,7 @@ export function MaterialApplicationEditor({
                   ) : (
                     <div className="self-center text-xs text-muted-foreground">
                       {inheritedActive && inheritedOverride
-                        ? `Inherited · ${inheritedOverride.source.$ref.id}`
+                        ? `Inherited · ${textureSourceLabel(inheritedOverride)}`
                         : 'Inherited Material texture'}
                     </div>
                   )}
@@ -554,7 +569,7 @@ export function MaterialApplicationEditor({
                   <div className="min-w-0">
                     <span className="font-mono">{name}</span>
                     <span className="ml-2 text-muted-foreground">
-                      Dormant texture · {override.source.$ref.id}
+                      Dormant texture · {textureSourceLabel(override)}
                     </span>
                   </div>
                   <Button

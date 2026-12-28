@@ -384,8 +384,10 @@ std::optional<RoomHotspotTarget> decode_room_region_target(Decoder&, const jsonc
 std::optional<HotspotHighlight> decode_region_highlight(Decoder&, const jsoncons::json&,
                                                         std::string_view);
 std::optional<CursorTarget> decode_region_cursor(Decoder&, const jsoncons::json&, std::string_view);
+// Only Stage Node applications may read live Simulation Surfaces.
 std::optional<MaterialApplication> decode_material_application(Decoder&, const jsoncons::json&,
-                                                               std::string_view);
+                                                               std::string_view,
+                                                               bool simulations = false);
 std::optional<InteractableDefinition> decode_interactable(Decoder&, const jsoncons::json&,
                                                           std::string_view);
 std::optional<ArchetypeDefinition> decode_archetype(Decoder&, const jsoncons::json&,

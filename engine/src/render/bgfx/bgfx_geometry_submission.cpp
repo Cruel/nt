@@ -579,7 +579,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                 if (!bound || !bound.value().ok)
                     return false;
                 program = bound.value().program;
-                prepared.bind();
+                prepared.bind(&m_render_host->simulations);
             } else if (part.pbr) {
                 if (!bgfx::isValid(program))
                     return false;
@@ -692,7 +692,7 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
             if (world.mirrored_front && (outline || (state & cull)) &&
                 *world.mirrored_front == outline)
                 return true;
-            prepared.bind();
+            prepared.bind(&m_render_host->simulations);
             if (state & BGFX_STATE_BLEND_MASK)
                 state = (state & ~BGFX_STATE_BLEND_MASK) |
                         stage_blend_state(command.blend_mode, output);
@@ -1989,7 +1989,7 @@ void GeometrySubmission::submit_direct_canvas(const PreparedDirectCanvasBatch& b
             bgfx::setIndexBuffer(&slice.indices, slice.first_quad * 6, slice.quads * 6);
         }
         if (draw.material)
-            draw.material->bind();
+            draw.material->bind(&m_render_host->simulations);
         else {
             // Uniforms outlive a draw, so an HDR output drawn earlier would leave its value here.
             set_output_pipeline(MaterialOutputPipeline::Sdr, false, draw.blend_mode);
@@ -2148,6 +2148,7 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
         *assets, *m_render_host->shader_program_cache, bgfx::TextureHandle{m_checker_texture},
         bgfx::TextureHandle{m_white_texture});
     m_render_host->material_binder->set_asset_lookup_scope(scope);
+    m_render_host->material_binder->set_simulation_pool(&m_render_host->simulations);
 }
 
 void GeometrySubmission::shutdown(const assets::AssetManager* assets)
@@ -2563,7 +2564,7 @@ bool GeometrySubmission::submit_stage_postprocess_quad(const QuadCommand& comman
     const auto pipeline = bgfx_backend::material_pipeline_state(ShaderRole::Postprocess);
     if (!bound.ok || !bgfx::isValid(bound.program) || !pipeline || !set_quad_buffers(command))
         return false;
-    bindings.bind();
+    bindings.bind(&m_render_host->simulations);
     bgfx::setState(*pipeline);
     bgfx::setScissor(UINT16_MAX);
     m_render_host->record_view(view);

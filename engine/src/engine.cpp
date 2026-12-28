@@ -1,6 +1,7 @@
 #include "engine_default_paths.hpp"
 #include "host/engine_impl.hpp"
 #include "host/stage_draw_plan.hpp"
+#include "stage_simulation.hpp"
 
 #include "noveltea/active_text_layout.hpp"
 #include "noveltea/audio/audio_backend.hpp"
@@ -487,6 +488,7 @@ Engine::Impl::Impl()
                   m_stage_presentation.reset_reactive();
                   m_stage_presentation.reset_speech();
                   m_stage_presentation.reset_output_clocks();
+                  m_stage_presentation.reset_simulations();
                   m_presentation_layouts.replace_runtime_session();
               },
           .diagnostic_sink =
@@ -663,6 +665,11 @@ Engine::Impl::Impl()
     };
     m_world_presentation_resources.set_stage_text_shaper(shape);
     m_focused_stage_resources.set_stage_text_shaper(shape);
+    const auto admit_simulations = [this](RealizedStageFrame& candidate) {
+        return stage_detail::admit_stage_simulations(candidate, m_renderer);
+    };
+    m_stage_presentation.set_simulation_admitter(admit_simulations);
+    m_focused_stage.set_simulation_admitter(admit_simulations);
 }
 namespace {
 
@@ -4533,6 +4540,8 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
                                     return "compositing";
                                 else if constexpr (std::is_same_v<T, core::Deformation>)
                                     return "deformation";
+                                else if constexpr (std::is_same_v<T, core::SimulationAttachment>)
+                                    return "simulation-surface";
                                 else
                                     return "layout-surface";
                             },
@@ -5360,6 +5369,17 @@ void Engine::Impl::render()
     m_renderer.set_runtime_material_times(gameplay_time_seconds, unscaled_time_seconds,
                                           static_cast<float>(camera_zoom));
 
+    if (stage_visible) {
+        const auto pre_transition = live_stage ? m_stage_transitions.render_state() : std::nullopt;
+        const auto* pre_frame =
+            pre_transition ? stage_backend.frame(pre_transition->target) : stage_frame;
+        if (pre_frame && !pre_frame->simulations.empty()) {
+            stage_detail::activate_stage_simulations(*pre_frame, m_renderer);
+            if (auto prewarmed = stage_detail::prewarm_stage_simulations(*pre_frame, m_renderer);
+                !prewarmed)
+                append_runtime_diagnostics(std::move(prewarmed).error());
+        }
+    }
     m_renderer.begin_frame();
     bool transition_surfaces_ready = false;
     std::optional<WorldTransitionScenePlan> transition_scene_plan;
@@ -5458,123 +5478,132 @@ void Engine::Impl::render()
                                     });
     };
     std::vector<RealizedStageOutput> input_sample;
-    const auto prepare_stage_revision = [&](core::PresentationSnapshotRevision revision,
-                                            bool sample_operations, bool allow_disposable = true) {
-        const auto* committed_frame = stage_backend.frame(revision);
-        const auto* draw_frame =
-            allow_disposable && tooling_stage_frame && stage_backend.revision() == revision
-                ? &*tooling_stage_frame
-                : committed_frame;
-        std::optional<RealizedStageFrame> reactive_frame;
-        const auto reactive = [&](const std::vector<RealizedStageOutput>& neutral)
-            -> const std::vector<RealizedStageOutput>& {
-            if (allow_disposable && draw_frame && stage_backend.revision() == revision) {
-                reactive_frame = stage_backend.sample_reactive(
-                    *draw_frame, neutral, clocks,
-                    m_pointer_valid ? std::optional{m_pointer_position} : std::nullopt,
-                    speech_frame);
-                if (reactive_frame)
-                    return reactive_frame->outputs;
-            }
-            return neutral;
-        };
-        const auto present_acoustics = [&](std::span<const RealizedStageOutput> neutral) {
-            const bool focused = &stage_backend == &m_focused_stage;
-            if ((!live_stage && !focused) || !allow_disposable || !draw_frame ||
-                stage_backend.revision() != revision)
-                return;
-            auto frame = stage_acoustic_frame(
-                *draw_frame,
-                reactive_frame ? std::span<const RealizedStageOutput>{reactive_frame->outputs}
-                               : neutral,
-                reactive_frame ? reactive_frame->reactive_poses : StageReactivePoses{},
-                reactive_frame ? reactive_frame->reactive_audio : StageReactiveAudio{},
-                stage_backend.sampled_clock(),
-                transition ? stage_backend.frame(transition->source) : nullptr);
-            if (transition)
-                frame.transition = core::StageAcousticTransition{
-                    transition->operation, transition->kind == WorldTransitionVisualKind::Fade,
-                    transition->progress};
-            if (focused)
-                m_preview_host.present_focused_preview_acoustics(std::move(frame), clocks);
-            else
-                m_game_host.present_stage_acoustics(std::move(frame));
-        };
-        const auto append_panels = [&](StageDrawPlan plan,
-                                       std::span<const RealizedStageOutput> neutral) {
-            if (const auto* frame = reactive_frame ? &*reactive_frame : draw_frame) {
-                prepend_stage_panels(
-                    plan, *frame,
-                    reactive_frame ? std::span<const RealizedStageOutput>{reactive_frame->outputs}
-                                   : neutral);
-            }
-            return plan;
-        };
-        const auto pin_sample = [&](StageDrawPlan& plan,
-                                    std::span<const RealizedStageOutput> outputs) {
-            if (!(plan.has_direct || plan.composes_canvas) || !draw_frame)
-                return;
-            plan.input_frame = snapshot_stage_draw_resources(*draw_frame, outputs);
-            if (live_stage)
-                for (const auto endpoint : m_stage_transitions.active_revisions()) {
-                    const auto* frame = stage_backend.frame(endpoint);
-                    if (frame && frame != draw_frame)
-                        plan.resource_frames.push_back(
-                            snapshot_stage_draw_resources(*frame, frame->outputs));
+    const auto prepare_stage_revision =
+        [&](core::PresentationSnapshotRevision revision, bool sample_operations,
+            bool allow_disposable = true,
+            std::map<core::StageOccurrenceId, float>* reactive_simulation_time_scales = nullptr) {
+            const auto* committed_frame = stage_backend.frame(revision);
+            const auto* draw_frame =
+                allow_disposable && tooling_stage_frame && stage_backend.revision() == revision
+                    ? &*tooling_stage_frame
+                    : committed_frame;
+            std::optional<RealizedStageFrame> reactive_frame;
+            const auto reactive = [&](const std::vector<RealizedStageOutput>& neutral)
+                -> const std::vector<RealizedStageOutput>& {
+                if (allow_disposable && draw_frame && stage_backend.revision() == revision) {
+                    reactive_frame = stage_backend.sample_reactive(
+                        *draw_frame, neutral, clocks,
+                        m_pointer_valid ? std::optional{m_pointer_position} : std::nullopt,
+                        speech_frame);
+                    if (reactive_frame) {
+                        if (reactive_simulation_time_scales)
+                            *reactive_simulation_time_scales =
+                                reactive_frame->reactive_simulation_time_scales;
+                        return reactive_frame->outputs;
+                    }
                 }
-        };
-        if (live_stage && sample_operations && m_stage_transitions.has_targeted_operations()) {
-            auto sampled = m_stage_transitions.compose(revision);
-            if (sampled) {
-                auto plan = prepare_stage_outputs(reactive(sampled.value()), revision);
-                present_acoustics(sampled.value());
-                pin_sample(plan, sampled.value());
-                auto complete = append_panels(std::move(plan), sampled.value());
-                if (!transition && stage_backend.revision() == revision)
-                    input_sample = std::move(sampled).value();
-                return complete;
+                return neutral;
+            };
+            const auto present_acoustics = [&](std::span<const RealizedStageOutput> neutral) {
+                const bool focused = &stage_backend == &m_focused_stage;
+                if ((!live_stage && !focused) || !allow_disposable || !draw_frame ||
+                    stage_backend.revision() != revision)
+                    return;
+                auto frame = stage_acoustic_frame(
+                    *draw_frame,
+                    reactive_frame ? std::span<const RealizedStageOutput>{reactive_frame->outputs}
+                                   : neutral,
+                    reactive_frame ? reactive_frame->reactive_poses : StageReactivePoses{},
+                    reactive_frame ? reactive_frame->reactive_audio : StageReactiveAudio{},
+                    stage_backend.sampled_clock(),
+                    transition ? stage_backend.frame(transition->source) : nullptr);
+                if (transition)
+                    frame.transition = core::StageAcousticTransition{
+                        transition->operation, transition->kind == WorldTransitionVisualKind::Fade,
+                        transition->progress};
+                if (focused)
+                    m_preview_host.present_focused_preview_acoustics(std::move(frame), clocks);
+                else
+                    m_game_host.present_stage_acoustics(std::move(frame));
+            };
+            const auto append_panels = [&](StageDrawPlan plan,
+                                           std::span<const RealizedStageOutput> neutral) {
+                if (const auto* frame = reactive_frame ? &*reactive_frame : draw_frame) {
+                    prepend_stage_panels(
+                        plan, *frame,
+                        reactive_frame
+                            ? std::span<const RealizedStageOutput>{reactive_frame->outputs}
+                            : neutral);
+                }
+                return plan;
+            };
+            const auto pin_sample = [&](StageDrawPlan& plan,
+                                        std::span<const RealizedStageOutput> outputs) {
+                if (!(plan.has_direct || plan.composes_canvas) || !draw_frame)
+                    return;
+                plan.input_frame = snapshot_stage_draw_resources(*draw_frame, outputs);
+                if (live_stage)
+                    for (const auto endpoint : m_stage_transitions.active_revisions()) {
+                        const auto* frame = stage_backend.frame(endpoint);
+                        if (frame && frame != draw_frame)
+                            plan.resource_frames.push_back(
+                                snapshot_stage_draw_resources(*frame, frame->outputs));
+                    }
+            };
+            if (live_stage && sample_operations && m_stage_transitions.has_targeted_operations()) {
+                auto sampled = m_stage_transitions.compose(revision);
+                if (sampled) {
+                    auto plan = prepare_stage_outputs(reactive(sampled.value()), revision);
+                    present_acoustics(sampled.value());
+                    pin_sample(plan, sampled.value());
+                    auto complete = append_panels(std::move(plan), sampled.value());
+                    if (!transition && stage_backend.revision() == revision)
+                        input_sample = std::move(sampled).value();
+                    return complete;
+                }
+                const auto operations = m_stage_transitions.active_targeted_operations();
+                for (const auto& diagnostic : sampled.error())
+                    for (const auto& operation : operations)
+                        m_stage_transitions.fail_operation(operation, diagnostic);
+                append_runtime_diagnostics(std::move(sampled).error());
+                if (committed_frame && committed_frame->direct_replay)
+                    return committed_frame->direct_replay->plan;
             }
-            const auto operations = m_stage_transitions.active_targeted_operations();
-            for (const auto& diagnostic : sampled.error())
-                for (const auto& operation : operations)
-                    m_stage_transitions.fail_operation(operation, diagnostic);
-            append_runtime_diagnostics(std::move(sampled).error());
-            if (committed_frame && committed_frame->direct_replay)
-                return committed_frame->direct_replay->plan;
-        }
-        if (committed_frame) {
-            if (!transition && stage_backend.revision() == revision &&
-                std::ranges::any_of(committed_frame->outputs,
-                                    [](const auto& output) { return output.world.has_value(); }))
-                input_sample = committed_frame->outputs;
-            const auto& base_outputs = reactive(draw_frame->outputs);
-            present_acoustics(draw_frame->outputs);
+            if (committed_frame) {
+                if (!transition && stage_backend.revision() == revision &&
+                    std::ranges::any_of(committed_frame->outputs, [](const auto& output) {
+                        return output.world.has_value();
+                    }))
+                    input_sample = committed_frame->outputs;
+                const auto& base_outputs = reactive(draw_frame->outputs);
+                present_acoustics(draw_frame->outputs);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
-            std::optional<std::vector<RealizedStageOutput>> inspected_outputs;
-            if (&stage_backend == &m_focused_stage && focused_stage_edit_active() &&
-                m_focused_stage_inspection &&
-                m_focused_stage_inspection_generation == m_focused_stage.generation() &&
-                m_focused_stage_inspection->mode !=
-                    core::editor::StageViewportInspectionMode::Final &&
-                draw_frame && draw_frame->snapshot) {
-                inspected_outputs = base_outputs;
-                editor_inspection::apply_focused_stage_inspection(
-                    *inspected_outputs, *draw_frame->snapshot, *m_focused_stage_inspection,
-                    m_preview_host.focused_content_owner().composition_adapter);
-            }
-            auto plan = prepare_stage_outputs(inspected_outputs ? *inspected_outputs : base_outputs,
-                                              revision, allow_disposable);
-            if (inspected_outputs)
-                plan.has_direct = false;
+                std::optional<std::vector<RealizedStageOutput>> inspected_outputs;
+                if (&stage_backend == &m_focused_stage && focused_stage_edit_active() &&
+                    m_focused_stage_inspection &&
+                    m_focused_stage_inspection_generation == m_focused_stage.generation() &&
+                    m_focused_stage_inspection->mode !=
+                        core::editor::StageViewportInspectionMode::Final &&
+                    draw_frame && draw_frame->snapshot) {
+                    inspected_outputs = base_outputs;
+                    editor_inspection::apply_focused_stage_inspection(
+                        *inspected_outputs, *draw_frame->snapshot, *m_focused_stage_inspection,
+                        m_preview_host.focused_content_owner().composition_adapter);
+                }
+                auto plan =
+                    prepare_stage_outputs(inspected_outputs ? *inspected_outputs : base_outputs,
+                                          revision, allow_disposable);
+                if (inspected_outputs)
+                    plan.has_direct = false;
 #else
-            auto plan = prepare_stage_outputs(base_outputs, revision, allow_disposable);
+                auto plan = prepare_stage_outputs(base_outputs, revision, allow_disposable);
 #endif
-            // Tooling geometry is disposable and must not replace gameplay input.
-            pin_sample(plan, committed_frame->outputs);
-            return append_panels(std::move(plan), draw_frame->outputs);
-        }
-        return StageDrawPlan{};
-    };
+                // Tooling geometry is disposable and must not replace gameplay input.
+                pin_sample(plan, committed_frame->outputs);
+                return append_panels(std::move(plan), draw_frame->outputs);
+            }
+            return StageDrawPlan{};
+        };
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     EditorWorldOverlayFrame editor_overlay;
 #endif
@@ -5613,7 +5642,9 @@ void Engine::Impl::render()
         if (const auto revision = stage_backend.revision()) {
             const auto target_revision =
                 rendering_full_world_transition ? transition->target : *revision;
-            current_stage_plan = prepare_stage_revision(target_revision, true);
+            std::map<core::StageOccurrenceId, float> target_reactive_simulation_time_scales;
+            current_stage_plan = prepare_stage_revision(target_revision, true, true,
+                                                        &target_reactive_simulation_time_scales);
             if (rendering_full_world_transition && transition_scene_plan->render_source &&
                 transition->source != target_revision)
                 source_stage_plan = prepare_stage_revision(transition->source, false);
@@ -5634,6 +5665,13 @@ void Engine::Impl::render()
             } else if (direct.value()) {
                 tooling_stage_frame.reset();
                 input_sample.clear();
+            }
+            if (stage_passes_ready && target_frame && !target_frame->simulations.empty() &&
+                !m_renderer.retained_stage_sample()) {
+                if (auto stepped = stage_detail::step_stage_simulations(
+                        *target_frame, clocks, m_renderer, &target_reactive_simulation_time_scales);
+                    !stepped)
+                    append_runtime_diagnostics(std::move(stepped).error());
             }
             std::vector<StageSurfacePass> passes;
             if (source_stage_plan)

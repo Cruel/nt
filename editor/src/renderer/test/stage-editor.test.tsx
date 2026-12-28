@@ -1260,9 +1260,9 @@ describe('Stage editor viewport command boundary', () => {
         expect(read().model?.materialOverrides?.Wood).toEqual({ alphaMode: 'mask' }),
       );
       await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
-      expect(read().model?.materialOverrides?.Wood?.textures?.s_noise?.source.$ref.id).toBe(
-        'paint',
-      );
+      expect(read().model?.materialOverrides?.Wood?.textures?.s_noise).toEqual({
+        source: { $ref: { collection: 'assets', id: 'paint' } },
+      });
     } finally {
       Reflect.deleteProperty(window.noveltea, 'nativeProjectInspectModelAsset');
     }

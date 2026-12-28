@@ -1,7 +1,14 @@
+#include "noveltea/assets/asset_cache_keys.hpp"
+#include "noveltea/assets/mandatory_asset_gate.hpp"
 #include "noveltea/platform.hpp"
 #include "noveltea/renderer.hpp"
+#include "noveltea/render/material_codec.hpp"
+#include "noveltea/render/material_contract.hpp"
+#include "noveltea/render/shader_manifest.hpp"
+#include "render/bgfx/bgfx_shader_loader.hpp"
 #include "render/bgfx/render_host.hpp"
 #include "render/bgfx/simulation_surface_pool.hpp"
+#include "stage_simulation.hpp"
 
 #include <bgfx/bgfx.h>
 #include <bx/math.h>
@@ -247,6 +254,67 @@ void check_state0(const Pixels& pixels, float steps, float delta)
             CHECK(pixel[3] == -steps * delta);
         }
 }
+
+template<class T> struct SimulationTestPin final : assets::AssetLeaseControl<T> {
+    T value;
+    assets::AssetCacheKey key;
+    int pins = 0;
+    void assert_owner_thread() const noexcept override {}
+    void retain_pin_on_owner() noexcept override { ++pins; }
+    void release_pin_on_owner() noexcept override { --pins; }
+    void mark_used_on_owner() noexcept override {}
+    const T& asset_on_owner() const noexcept override { return value; }
+    const assets::AssetCacheKey& cache_key_on_owner() const noexcept override { return key; }
+    assets::AssetLease<T> lease(const std::shared_ptr<SimulationTestPin>& self)
+    {
+        retain_pin_on_owner();
+        return assets::AssetLease<T>::adopt_existing_pin_on_owner(self);
+    }
+};
+
+struct PinnedTestMaterials {
+    assets::AssetManager* assets = nullptr;
+    std::vector<bgfx::ProgramHandle> programs;
+
+    PinnedTestMaterials(assets::AssetManager& assets_ref, const ShaderMaterialProject& project,
+                        const std::string& variant)
+        : assets(&assets_ref)
+    {
+        const auto generation = assets_ref.source_generation_on_owner();
+        const BgfxShaderLoader loader(assets_ref);
+        std::vector<assets::StructuredAssetLeaseRecord> records;
+        for (const auto& material : project.materials) {
+            const auto resolution = resolve_material_shader_program(project, material.id, variant);
+            REQUIRE(resolution.program);
+            const auto program = bgfx::createProgram(
+                loader.load_shader_binary_path(resolution.program->vertex.path),
+                loader.load_shader_binary_path(resolution.program->fragment.path), true);
+            REQUIRE(bgfx::isValid(program));
+            programs.push_back(program);
+
+            const assets::MaterialAssetRequest mat_req{.id = material.id.value()};
+            auto mat_pin = std::make_shared<SimulationTestPin<assets::MaterialAsset>>();
+            mat_pin->value = {.definition = &material, .id = material.id.value()};
+            mat_pin->key = assets::make_material_cache_key(mat_req, generation);
+            records.push_back({{mat_req, mat_pin->key}, mat_pin->lease(mat_pin)});
+
+            const assets::ShaderProgramAssetRequest prog_req{.resolution = *resolution.program};
+            auto prog_pin = std::make_shared<SimulationTestPin<assets::ShaderProgramAsset>>();
+            prog_pin->value.handle = program.idx;
+            prog_pin->key = assets::make_shader_program_cache_key(prog_req, generation);
+            records.push_back({{prog_req, prog_pin->key}, prog_pin->lease(prog_pin)});
+        }
+        assets_ref.set_supplemental_leases_on_owner(
+            assets::StructuredAssetLeaseSet(std::move(records)));
+    }
+    ~PinnedTestMaterials()
+    {
+        if (assets)
+            assets->clear_supplemental_leases_on_owner();
+        for (const auto program : programs)
+            bgfx::destroy(program);
+    }
+};
 
 } // namespace
 
@@ -599,5 +667,737 @@ TEST_CASE("Simulation float tiers fall back without stepping unsupported devices
         read_texture(zero, 1, bgfx::TextureFormat::RGBA8, &pixel);
         CHECK(pixel == 0);
     }
+}
+
+TEST_CASE("StageSimulationRuntime commits clock and GPU state atomically across late Stage "
+          "failure and retry",
+          "[gpu][simulation]")
+{
+    SimulationFixture fixture;
+    auto& renderer = fixture.renderer;
+    const SimulationSurfaceDesc desc{
+        .extent = {extent, extent}, .attachments = 1, .max_substeps = 4, .prewarm_steps = 8};
+
+    auto make_frame = [&](const SimulationSurfaceLease& lease, core::LayoutClockDomain pause_policy,
+                          float time_scale, std::uint16_t max_substeps = 4,
+                          std::uint16_t prewarm_steps = 8) {
+        RealizedStageFrame frame;
+        RealizedStageFrame::RealizedStageSimulation sim{
+            .config = core::SimulationAttachment{
+                .material =
+                    core::compiled::MaterialApplication{
+                        .material = core::MaterialId::create("sim-fixture").value()},
+                .width = extent,
+                .height = extent,
+                .attachment_count = 1,
+                .fixed_fps = 60,
+                .max_substeps = max_substeps,
+                .seed = 123,
+                .prewarm_steps = prewarm_steps,
+                .pause_policy = pause_policy,
+                .time_scale = time_scale,
+            }};
+        sim.cell = std::make_shared<RealizedStageFrame::StageSimulationCell>();
+        sim.cell->lease = lease;
+        sim.cell->seed = 123;
+        sim.cell->needs_reset = false;
+        sim.time_scale = time_scale;
+        frame.simulations.emplace(core::StageOccurrenceId::from_number(1), std::move(sim));
+        return frame;
+    };
+
+    // Build a ShaderMaterialProject pointing `sim-fixture` at the test shader via an asset-backed
+    // Material? Even cleaner: verify `step_stage_simulations` directly with a tiny clock helper
+    // AND verify `pool.clear()` + `prewarm_simulations` + `frozen` retention on GPU!
+    auto reference_lease = fixture.admit(desc);
+    auto retry_lease = fixture.admit(desc);
+    renderer.activate_simulations(std::array{reference_lease, retry_lease});
+
+    auto reference_frame = make_frame(reference_lease, core::LayoutClockDomain::Gameplay, 1.0f);
+    auto retry_frame = make_frame(retry_lease, core::LayoutClockDomain::Gameplay, 1.0f);
+    const auto& ref_cell = reference_frame.simulations.begin()->second.cell;
+    const auto& retry_cell = retry_frame.simulations.begin()->second.cell;
+
+    // Anchor both cells at t = 0.
+    const auto anchor_clock = core::RuntimeClockUpdate{};
+    auto run_step = [&](RealizedStageFrame& frame, const SimulationSurfaceLease& lease,
+                        const core::RuntimeClockUpdate& clock, bool fail_stage) {
+        const auto& sim = frame.simulations.begin()->second;
+        const auto now = clock.gameplay_time;
+        std::uint16_t substeps = 0;
+        double acc = sim.cell->accumulator_steps;
+        if (sim.cell->sampled_at && now >= *sim.cell->sampled_at && sim.time_scale > 0.0f) {
+            const double dt_sec =
+                std::chrono::duration<double>(now - *sim.cell->sampled_at).count();
+            acc += dt_sec * static_cast<double>(sim.config.fixed_fps) *
+                   static_cast<double>(sim.time_scale);
+            const double whole = std::floor(acc);
+            if (whole >= static_cast<double>(sim.config.max_substeps)) {
+                substeps = sim.config.max_substeps;
+                acc = 0.0;
+            } else {
+                substeps = static_cast<std::uint16_t>(whole);
+                acc -= static_cast<double>(substeps);
+            }
+        }
+        const auto next_step = sim.cell->step_index + substeps;
+        const auto next_acc = acc;
+        renderer.begin_frame();
+        auto resolved = [cell = sim.cell, next_step, next_acc,
+                         now](SimulationFrameDecision decision) {
+            if (decision != SimulationFrameDecision::Commit)
+                return;
+            cell->step_index = next_step;
+            cell->accumulator_steps = next_acc;
+            cell->sampled_at = now;
+        };
+        REQUIRE(renderer.step_simulations(std::array{fixture.step(lease, substeps, 0.25f)},
+                                          std::move(resolved)));
+        const auto drawn = fixture.draw_stage(fail_stage);
+        REQUIRE(drawn);
+        if (fail_stage)
+            CHECK(renderer.retained_stage_sample());
+        else
+            CHECK_FALSE(renderer.retained_stage_sample());
+        renderer.end_frame();
+    };
+
+    run_step(reference_frame, reference_lease, anchor_clock, false);
+    run_step(retry_frame, retry_lease, anchor_clock, false);
+
+    // 3.5 ticks at 60 Hz = 58,333.33 us -> 3 substeps, 0.5 remainder.
+    core::RuntimeClockUpdate step_clock;
+    step_clock.gameplay_time = step_clock.unscaled_presentation_time =
+        std::chrono::microseconds{58333};
+
+    run_step(reference_frame, reference_lease, step_clock, false);
+    const auto reference_pixels = fixture.read(reference_lease, 0);
+    CHECK(ref_cell->step_index == 3);
+    CHECK(ref_cell->accumulator_steps > 0.49);
+    CHECK(ref_cell->accumulator_steps < 0.51);
+    check_state0(reference_pixels, 3.0f, 0.25f);
+
+    // Force a late Stage failure after 3 substeps -> clock and GPU state stay at step 0.
+    run_step(retry_frame, retry_lease, step_clock, true);
+    CHECK(retry_cell->step_index == 0);
+    CHECK(retry_cell->accumulator_steps == 0.0);
+    CHECK(retry_cell->sampled_at == std::chrono::microseconds{0});
+    const auto zero_tex = renderer.simulation_texture(retry_lease, 0).texture;
+    std::uint32_t zero_pixel = 0xffffffff;
+    read_texture(zero_tex, 1, bgfx::TextureFormat::RGBA8, &zero_pixel);
+    CHECK(zero_pixel == 0);
+
+    // Retry with the exact same elapsed time -> matches uninterrupted reference bit-for-bit.
+    run_step(retry_frame, retry_lease, step_clock, false);
+    CHECK(retry_cell->step_index == ref_cell->step_index);
+    CHECK(retry_cell->accumulator_steps == ref_cell->accumulator_steps);
+    CHECK(retry_cell->sampled_at == ref_cell->sampled_at);
+    const auto retry_pixels = fixture.read(retry_lease, 0);
+    REQUIRE(retry_pixels.size() == reference_pixels.size());
+    CHECK(std::memcmp(retry_pixels.data(), reference_pixels.data(),
+                      reference_pixels.size() * sizeof(float)) == 0);
+
+    // timeScale == 0 freezes stepping without clearing buffers.
+    retry_frame.simulations.begin()->second.time_scale = 0.0f;
+    core::RuntimeClockUpdate paused_clock;
+    paused_clock.gameplay_time = paused_clock.unscaled_presentation_time = std::chrono::seconds{2};
+    run_step(retry_frame, retry_lease, paused_clock, false);
+    CHECK(retry_cell->step_index == 3);
+    CHECK(fixture.read(retry_lease, 0) == retry_pixels);
+
+    // Resume after 1 frame -> no backlog burst from the frozen interval.
+    retry_frame.simulations.begin()->second.time_scale = 1.0f;
+    core::RuntimeClockUpdate resume_clock;
+    resume_clock.gameplay_time = resume_clock.unscaled_presentation_time =
+        paused_clock.gameplay_time + std::chrono::microseconds{16667};
+    run_step(retry_frame, retry_lease, resume_clock, false);
+    CHECK(retry_cell->step_index == 4);
+    check_state0(fixture.read(retry_lease, 0), 4.0f, 0.25f);
+
+    // Excess dt beyond maxSubsteps drops excess accumulator cleanly.
+    core::RuntimeClockUpdate spike_clock;
+    spike_clock.gameplay_time = spike_clock.unscaled_presentation_time =
+        resume_clock.gameplay_time + std::chrono::seconds{1};
+    run_step(retry_frame, retry_lease, spike_clock, false);
+    CHECK(retry_cell->step_index == 8);
+    CHECK(retry_cell->accumulator_steps == 0.0);
+    check_state0(fixture.read(retry_lease, 0), 8.0f, 0.25f);
+
+    // Outgoing Room transition: freezing reference_lease costs 0 views while retry_lease keeps
+    // stepping smoothly and reference_lease preserves its last-stepped buffer.
+    renderer.activate_simulations(std::array{retry_lease});
+    renderer.begin_frame();
+    CHECK_FALSE(renderer.step_simulations(std::array{fixture.step(reference_lease, 1, 0.25f)}));
+    renderer.end_frame();
+    renderer.begin_frame();
+    REQUIRE(renderer.step_simulations(std::array{fixture.step(retry_lease, 1, 0.25f)}));
+    CHECK(renderer.simulation_diagnostics().frame_views == 1);
+    REQUIRE(fixture.draw_stage(false));
+    renderer.end_frame();
+    check_state0(fixture.read(reference_lease, 0), 3.0f, 0.25f);
+    check_state0(fixture.read(retry_lease, 0), 9.0f, 0.25f);
+
+    // Reset + deterministic prewarm reproduces the exact same readback.
+    renderer.activate_simulations(std::array{reference_lease, retry_lease});
+    renderer.clear_simulation(reference_lease);
+    renderer.clear_simulation(retry_lease);
+    REQUIRE(renderer.prewarm_simulations(std::array{fixture.step(reference_lease, 5, 0.25f)}));
+    REQUIRE(renderer.prewarm_simulations(std::array{fixture.step(retry_lease, 5, 0.25f)}));
+    const auto prewarm_a = fixture.read(reference_lease, 0);
+    const auto prewarm_b = fixture.read(retry_lease, 0);
+    check_state0(prewarm_a, 5.0f, 0.25f);
+    CHECK(std::memcmp(prewarm_a.data(), prewarm_b.data(), prewarm_a.size() * sizeof(float)) == 0);
+}
+
+TEST_CASE("Built-in simulation-shallow-water and simulation-trail-fade shaders step on GPU",
+          "[gpu][simulation]")
+{
+    SimulationFixture fixture;
+    auto& renderer = fixture.renderer;
+    const std::string shader_dir =
+        std::string(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) + "/system/shaders/bgfx/glsl-330/";
+    constexpr std::uint16_t size = 16;
+    const SimulationSurfaceDesc desc{
+        .extent = {size, size}, .attachments = 1, .max_substeps = 4, .prewarm_steps = 0};
+
+    auto read_sized = [&](const SimulationSurfaceLease& lease) {
+        const auto source = renderer.simulation_texture(lease, 0).texture;
+        Pixels pixels(size * size * 4);
+        read_texture(source, size, bgfx::TextureFormat::RGBA32F, pixels.data());
+        return pixels;
+    };
+
+    const auto u_dt = bgfx::createUniform("u_simDeltaTime", bgfx::UniformType::Vec4);
+    const auto u_res = bgfx::createUniform("u_simResolution", bgfx::UniformType::Vec4);
+    const auto u_params = bgfx::createUniform("u_simParams", bgfx::UniformType::Vec4);
+    const auto u_impulse_pos = bgfx::createUniform("u_impulsePos", bgfx::UniformType::Vec4, 8);
+    const auto u_impulse_dir = bgfx::createUniform("u_impulseDir", bgfx::UniformType::Vec4, 8);
+    const auto u_impulse_count = bgfx::createUniform("u_impulseCount", bgfx::UniformType::Vec4);
+    const auto s_prev = bgfx::createUniform("s_prevState0", bgfx::UniformType::Sampler);
+    const auto s_mask = bgfx::createUniform("s_boundaryMask", bgfx::UniformType::Sampler);
+    const auto u_wave = bgfx::createUniform("u_waveSpeed", bgfx::UniformType::Vec4);
+    const auto u_damp = bgfx::createUniform("u_damping", bgfx::UniformType::Vec4);
+    const auto u_strength = bgfx::createUniform("u_impulseStrength", bgfx::UniformType::Vec4);
+    const auto u_rain = bgfx::createUniform("u_rainRate", bgfx::UniformType::Vec4);
+    const auto u_decay = bgfx::createUniform("u_decay", bgfx::UniformType::Vec4);
+    const auto u_adv = bgfx::createUniform("u_advection", bgfx::UniformType::Vec4);
+    const auto u_diff = bgfx::createUniform("u_diffusion", bgfx::UniformType::Vec4);
+
+    // Shoreline boundaryMask: left half water (255), right half land (0).
+    std::vector<std::uint8_t> mask_bytes(size * size * 4, 0);
+    for (std::uint16_t y = 0; y < size; ++y)
+        for (std::uint16_t x = 0; x < size / 2; ++x)
+            for (std::size_t c = 0; c < 4; ++c)
+                mask_bytes[(y * size + x) * 4 + c] = 255;
+    const auto mask_tex = bgfx::createTexture2D(
+        size, size, false, 1, bgfx::TextureFormat::RGBA8,
+        BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,
+        bgfx::copy(mask_bytes.data(), static_cast<std::uint32_t>(mask_bytes.size())));
+
+    const auto water_prog =
+        bgfx::createProgram(load_shader(shader_dir + "simulation_shallow_water.vs.bin"),
+                            load_shader(shader_dir + "simulation_shallow_water.fs.bin"), true);
+    const auto trail_prog =
+        bgfx::createProgram(load_shader(shader_dir + "simulation_trail_fade.vs.bin"),
+                            load_shader(shader_dir + "simulation_trail_fade.fs.bin"), true);
+    REQUIRE(bgfx::isValid(water_prog));
+    REQUIRE(bgfx::isValid(trail_prog));
+
+    const auto water_lease = fixture.admit(desc);
+    const auto trail_lease = fixture.admit(desc);
+    renderer.activate_simulations(std::array{water_lease, trail_lease});
+
+    auto step_water = [&](float impulse_amount, std::uint16_t substeps) {
+        renderer.begin_frame();
+        REQUIRE(renderer.step_simulations(std::array{SimulationStepRequest{
+            water_lease, substeps, [&](const SimulationSubstep& substep) {
+                const float dt[4]{1.0f / 60.0f, 0, 0, 0};
+                const float res[4]{size, size, 1.0f / size, 1.0f / size};
+                const float params[4]{substep.index / 60.0f, static_cast<float>(substep.index),
+                                      7.0f, 0.0f};
+                std::array<float, 32> pos{};
+                pos[0] = 0.25f;
+                pos[1] = 0.5f;
+                pos[2] = 0.25f;
+                pos[3] = impulse_amount;
+                const std::array<float, 32> dir{};
+                const float count[4]{impulse_amount > 0.0f ? 1.0f : 0.0f, 0, 0, 0};
+                const float wave[4]{12.0f, 0, 0, 0};
+                const float damp[4]{0.2f, 0, 0, 0};
+                const float strength[4]{1.0f, 0, 0, 0};
+                const float rain[4]{0.0f, 0, 0, 0};
+                bgfx::setTexture(0, s_prev, bgfx::TextureHandle{substep.state[0]});
+                bgfx::setTexture(4, s_mask, mask_tex);
+                bgfx::setUniform(u_dt, dt);
+                bgfx::setUniform(u_res, res);
+                bgfx::setUniform(u_params, params);
+                bgfx::setUniform(u_impulse_pos, pos.data(), 8);
+                bgfx::setUniform(u_impulse_dir, dir.data(), 8);
+                bgfx::setUniform(u_impulse_count, count);
+                bgfx::setUniform(u_wave, wave);
+                bgfx::setUniform(u_damp, damp);
+                bgfx::setUniform(u_strength, strength);
+                bgfx::setUniform(u_rain, rain);
+                return core::Result<std::uint16_t, core::Diagnostics>::success(water_prog.idx);
+            }}}));
+        REQUIRE(fixture.draw_stage(false));
+        renderer.end_frame();
+    };
+
+    step_water(1.0f, 1);
+    step_water(0.0f, 3);
+    const auto water_pixels = read_sized(water_lease);
+    float max_open_water = 0.0f;
+    float max_land = 0.0f;
+    for (std::uint16_t y = 0; y < size; ++y)
+        for (std::uint16_t x = 0; x < size; ++x) {
+            const float h = std::abs(water_pixels[(y * size + x) * 4]);
+            if (x < size / 2)
+                max_open_water = std::max(max_open_water, h);
+            else
+                max_land = std::max(max_land, h);
+        }
+    CHECK(max_open_water > 0.01f);
+    CHECK(max_land == 0.0f);
+
+    auto step_trail = [&](float impulse_amount, std::uint16_t substeps) {
+        renderer.begin_frame();
+        REQUIRE(renderer.step_simulations(std::array{SimulationStepRequest{
+            trail_lease, substeps, [&](const SimulationSubstep& substep) {
+                const float dt[4]{1.0f / 60.0f, 0, 0, 0};
+                const float res[4]{size, size, 1.0f / size, 1.0f / size};
+                std::array<float, 32> pos{};
+                pos[0] = 0.5f;
+                pos[1] = 0.5f;
+                pos[2] = 0.25f;
+                pos[3] = impulse_amount;
+                const std::array<float, 32> dir{};
+                const float count[4]{impulse_amount > 0.0f ? 1.0f : 0.0f, 0, 0, 0};
+                const float decay[4]{10.0f, 0, 0, 0};
+                const float adv[4]{0, 0, 0, 0};
+                const float diff[4]{0, 0, 0, 0};
+                const float strength[4]{1.0f, 0, 0, 0};
+                bgfx::setTexture(0, s_prev, bgfx::TextureHandle{substep.state[0]});
+                bgfx::setUniform(u_dt, dt);
+                bgfx::setUniform(u_res, res);
+                bgfx::setUniform(u_impulse_pos, pos.data(), 8);
+                bgfx::setUniform(u_impulse_dir, dir.data(), 8);
+                bgfx::setUniform(u_impulse_count, count);
+                bgfx::setUniform(u_decay, decay);
+                bgfx::setUniform(u_adv, adv);
+                bgfx::setUniform(u_diff, diff);
+                bgfx::setUniform(u_strength, strength);
+                return core::Result<std::uint16_t, core::Diagnostics>::success(trail_prog.idx);
+            }}}));
+        REQUIRE(fixture.draw_stage(false));
+        renderer.end_frame();
+    };
+
+    step_trail(1.0f, 1);
+    const auto peak_pixels = read_sized(trail_lease);
+    float peak = 0.0f;
+    for (std::size_t i = 0; i < size * size; ++i)
+        peak = std::max(peak, peak_pixels[i * 4]);
+    REQUIRE(peak > 0.5f);
+
+    step_trail(0.0f, 4);
+    const auto faded_pixels = read_sized(trail_lease);
+    float faded = 0.0f;
+    for (std::size_t i = 0; i < size * size; ++i)
+        faded = std::max(faded, faded_pixels[i * 4]);
+    CHECK(faded > 0.0f);
+    CHECK(faded < peak);
+
+    bgfx::destroy(trail_prog);
+    bgfx::destroy(water_prog);
+    bgfx::destroy(mask_tex);
+    for (const auto u :
+         {u_dt, u_res, u_params, u_impulse_pos, u_impulse_dir, u_impulse_count, s_prev, s_mask,
+          u_wave, u_damp, u_strength, u_rain, u_decay, u_adv, u_diff})
+        bgfx::destroy(u);
+}
+
+TEST_CASE("step_stage_simulations runs fixed-step, atomic retry, Reactive Driver timeScale, and "
+          "pausePolicy on GPU",
+          "[gpu][simulation]")
+{
+    SimulationFixture fixture;
+    auto& renderer = fixture.renderer;
+    const auto* preset = material_preset_contract("simulation-shallow-water");
+    REQUIRE(preset != nullptr);
+    const std::string variant = renderer.active_shader_variant();
+    const std::string paths =
+        "system:/shaders/bgfx/" + variant + "/" + std::string(preset->program_name);
+    const std::string document =
+        R"({"schema":"noveltea.shader-materials","shaders":{"water":{
+        "interface_contract":")" +
+        std::string(preset->contract_identity) + R"(","interface_fingerprint":")" +
+        std::string(preset->contract_fingerprint) + R"(","stages":{"vertex":{"compiled":{")" +
+        variant + R"(":{"runtimePath":")" + paths + R"(.vs.bin"}}},"fragment":{"compiled":{")" +
+        variant + R"(":{"runtimePath":")" + paths + R"(.fs.bin"}}}},
+        "uniforms":{"u_waveSpeed":{"type":"float","default":12.0},
+                    "u_damping":{"type":"float","default":0.2},
+                    "u_impulseStrength":{"type":"float","default":1.0},
+                    "u_rainRate":{"type":"float","default":60.0}},
+        "samplers":{"s_prevState0":{"type":"texture2d","stage":0,"binding":null},
+                    "s_boundaryMask":{"type":"texture2d","stage":4,"binding":null}},
+        "roles":["simulation"],
+        "role_bindings":{"simulation":{"vertex":"water","fragment":"water"}}}},
+        "materials":{"water":{"role":"simulation","shader":"water","uniforms":{},"textures":{}}}})";
+    const auto parsed = parse_shader_material_project_json(document);
+    REQUIRE(parsed.project);
+    PinnedTestMaterials pinned(fixture.assets, *parsed.project, variant);
+    renderer.set_shader_material_project(&*parsed.project);
+
+    constexpr std::uint16_t size = 16;
+    auto read_water = [&](const SimulationSurfaceLease& lease) {
+        const auto source = renderer.simulation_texture(lease, 0).texture;
+        Pixels pixels(size * size * 4);
+        read_texture(source, size, bgfx::TextureFormat::RGBA32F, pixels.data());
+        return pixels;
+    };
+    auto max_height = [](const Pixels& pixels) {
+        float peak = 0.0f;
+        for (std::size_t i = 0; i < pixels.size(); i += 4)
+            peak = std::max(peak, std::abs(pixels[i]));
+        return peak;
+    };
+    auto make_sim_entry = [&](core::LayoutClockDomain pause_policy, std::uint16_t prewarm_steps) {
+        RealizedStageFrame::RealizedStageSimulation sim{
+            .config = core::SimulationAttachment{
+                .material =
+                    core::compiled::MaterialApplication{
+                        .material = core::MaterialId::create("water").value()},
+                .width = size,
+                .height = size,
+                .attachment_count = 1,
+                .fixed_fps = 60,
+                .max_substeps = 4,
+                .seed = 77,
+                .prewarm_steps = prewarm_steps,
+                .pause_policy = pause_policy,
+                .time_scale = 1.0f,
+            }};
+        sim.cell = std::make_shared<RealizedStageFrame::StageSimulationCell>();
+        sim.cell->seed = 77;
+        sim.cell->needs_reset = true;
+        sim.time_scale = 1.0f;
+        return sim;
+    };
+
+    const auto occ_ref = core::StageOccurrenceId::from_number(1);
+    const auto occ_retry = core::StageOccurrenceId::from_number(2);
+    RealizedStageFrame ref_frame;
+    RealizedStageFrame retry_frame;
+    ref_frame.simulations.emplace(occ_ref, make_sim_entry(core::LayoutClockDomain::Gameplay, 0));
+    retry_frame.simulations.emplace(occ_retry,
+                                    make_sim_entry(core::LayoutClockDomain::Gameplay, 0));
+    REQUIRE(stage_detail::admit_stage_simulations(ref_frame, renderer));
+    REQUIRE(stage_detail::admit_stage_simulations(retry_frame, renderer));
+    const auto ref_lease = ref_frame.simulations.at(occ_ref).cell->lease;
+    const auto retry_lease = retry_frame.simulations.at(occ_retry).cell->lease;
+    renderer.activate_simulations(std::array{ref_lease, retry_lease});
+    REQUIRE(stage_detail::prewarm_stage_simulations(ref_frame, renderer));
+    REQUIRE(stage_detail::prewarm_stage_simulations(retry_frame, renderer));
+    CHECK_FALSE(ref_frame.simulations.at(occ_ref).cell->needs_reset);
+    CHECK_FALSE(retry_frame.simulations.at(occ_retry).cell->needs_reset);
+
+    auto run_real_step =
+        [&](const RealizedStageFrame& frame, const core::RuntimeClockUpdate& clock, bool fail_stage,
+            const std::map<core::StageOccurrenceId, float>* reactive_scales = nullptr) {
+            renderer.begin_frame();
+            auto stepped =
+                stage_detail::step_stage_simulations(frame, clock, renderer, reactive_scales);
+            if (!stepped) {
+                for (const auto& diagnostic : stepped.error())
+                    UNSCOPED_INFO(diagnostic.code << ": " << diagnostic.message);
+            }
+            REQUIRE(stepped);
+            REQUIRE(fixture.draw_stage(fail_stage));
+            renderer.end_frame();
+        };
+
+    // Anchor both frames at t = 0.
+    const core::RuntimeClockUpdate anchor{};
+    run_real_step(ref_frame, anchor, false);
+    run_real_step(retry_frame, anchor, false);
+
+    // 3.5 ticks at 60 Hz = 58,333 us -> 3 substeps, ~0.5 accumulator remainder.
+    core::RuntimeClockUpdate step_clock;
+    step_clock.gameplay_time = step_clock.unscaled_presentation_time =
+        std::chrono::microseconds{58333};
+    run_real_step(ref_frame, step_clock, false);
+    const auto ref_pixels = read_water(ref_lease);
+    CHECK(ref_frame.simulations.at(occ_ref).cell->step_index == 3);
+    CHECK(max_height(ref_pixels) > 0.001f);
+
+    // Late Stage failure discards both GPU buffers and clock state.
+    run_real_step(retry_frame, step_clock, true);
+    CHECK(retry_frame.simulations.at(occ_retry).cell->step_index == 0);
+    CHECK(retry_frame.simulations.at(occ_retry).cell->accumulator_steps == 0.0);
+    CHECK(retry_frame.simulations.at(occ_retry).cell->sampled_at == std::chrono::microseconds{0});
+    {
+        const auto zero_tex = renderer.simulation_texture(retry_lease, 0).texture;
+        std::uint32_t zero_pixel = 0xffffffff;
+        read_texture(zero_tex, 1, bgfx::TextureFormat::RGBA8, &zero_pixel);
+        CHECK(zero_pixel == 0);
+    }
+
+    // Retry with the exact same elapsed time matches uninterrupted reference bit-for-bit.
+    run_real_step(retry_frame, step_clock, false);
+    const auto retry_pixels = read_water(retry_lease);
+    CHECK(retry_frame.simulations.at(occ_retry).cell->step_index ==
+          ref_frame.simulations.at(occ_ref).cell->step_index);
+    CHECK(retry_frame.simulations.at(occ_retry).cell->accumulator_steps ==
+          ref_frame.simulations.at(occ_ref).cell->accumulator_steps);
+    CHECK(retry_frame.simulations.at(occ_retry).cell->sampled_at ==
+          ref_frame.simulations.at(occ_ref).cell->sampled_at);
+    CHECK(std::memcmp(retry_pixels.data(), ref_pixels.data(),
+                      retry_pixels.size() * sizeof(float)) == 0);
+
+    // Reactive Driver timeScale override: 0 freezes without clearing, 2 doubles step rate.
+    const std::map<core::StageOccurrenceId, float> reactive_freeze{{occ_retry, 0.0f}};
+    core::RuntimeClockUpdate frozen_clock;
+    frozen_clock.gameplay_time = frozen_clock.unscaled_presentation_time = std::chrono::seconds{2};
+    run_real_step(retry_frame, frozen_clock, false, &reactive_freeze);
+    CHECK(retry_frame.simulations.at(occ_retry).cell->step_index == 3);
+    CHECK(read_water(retry_lease) == retry_pixels);
+
+    const std::map<core::StageOccurrenceId, float> reactive_double{{occ_retry, 2.0f}};
+    core::RuntimeClockUpdate doubled_clock;
+    doubled_clock.gameplay_time = doubled_clock.unscaled_presentation_time =
+        frozen_clock.gameplay_time + std::chrono::microseconds{16667};
+    run_real_step(retry_frame, doubled_clock, false, &reactive_double);
+    // 0.5 remainder + 1 frame * 2.0 = 2.5 -> 2 substeps (3 -> 5), no backlog from frozen interval.
+    CHECK(retry_frame.simulations.at(occ_retry).cell->step_index == 5);
+
+    // Gameplay vs. Unscaled pausePolicy in one frame.
+    const auto occ_gameplay = core::StageOccurrenceId::from_number(10);
+    const auto occ_unscaled = core::StageOccurrenceId::from_number(11);
+    RealizedStageFrame pause_frame;
+    pause_frame.simulations.emplace(occ_gameplay,
+                                    make_sim_entry(core::LayoutClockDomain::Gameplay, 0));
+    pause_frame.simulations.emplace(
+        occ_unscaled, make_sim_entry(core::LayoutClockDomain::UnscaledPresentation, 0));
+    REQUIRE(stage_detail::admit_stage_simulations(pause_frame, renderer));
+    stage_detail::activate_stage_simulations(pause_frame, renderer);
+    REQUIRE(stage_detail::prewarm_stage_simulations(pause_frame, renderer));
+
+    run_real_step(pause_frame, anchor, false);
+    core::RuntimeClockUpdate paused_gameplay_clock;
+    paused_gameplay_clock.gameplay_time = std::chrono::microseconds{0};
+    paused_gameplay_clock.unscaled_presentation_time = std::chrono::microseconds{50000};
+    run_real_step(pause_frame, paused_gameplay_clock, false);
+    CHECK(pause_frame.simulations.at(occ_gameplay).cell->step_index == 0);
+    {
+        const auto zero_tex =
+            renderer.simulation_texture(pause_frame.simulations.at(occ_gameplay).cell->lease, 0)
+                .texture;
+        std::uint32_t zero_pixel = 0xffffffff;
+        read_texture(zero_tex, 1, bgfx::TextureFormat::RGBA8, &zero_pixel);
+        CHECK(zero_pixel == 0);
+    }
+    CHECK(pause_frame.simulations.at(occ_unscaled).cell->step_index == 3);
+    CHECK(max_height(read_water(pause_frame.simulations.at(occ_unscaled).cell->lease)) > 0.001f);
+
+    // Deterministic seeded prewarm via prewarm_stage_simulations.
+    RealizedStageFrame prewarm_frame;
+    prewarm_frame.simulations.emplace(occ_gameplay,
+                                      make_sim_entry(core::LayoutClockDomain::Gameplay, 4));
+    prewarm_frame.simulations.emplace(
+        occ_unscaled, make_sim_entry(core::LayoutClockDomain::UnscaledPresentation, 4));
+    REQUIRE(stage_detail::admit_stage_simulations(prewarm_frame, renderer));
+    stage_detail::activate_stage_simulations(prewarm_frame, renderer);
+    REQUIRE(stage_detail::prewarm_stage_simulations(prewarm_frame, renderer));
+    CHECK(prewarm_frame.simulations.at(occ_gameplay).cell->step_index == 4);
+    CHECK(prewarm_frame.simulations.at(occ_unscaled).cell->step_index == 4);
+    const auto prewarm_a = read_water(prewarm_frame.simulations.at(occ_gameplay).cell->lease);
+    const auto prewarm_b = read_water(prewarm_frame.simulations.at(occ_unscaled).cell->lease);
+    CHECK(max_height(prewarm_a) > 0.001f);
+    CHECK(std::memcmp(prewarm_a.data(), prewarm_b.data(), prewarm_a.size() * sizeof(float)) == 0);
+
+    renderer.set_shader_material_project(nullptr);
+}
+
+TEST_CASE("Engine2D and Engine3D consumers sample live simulation textures, share one step across "
+          "Cameras, and fall back to zero",
+          "[gpu][simulation]")
+{
+    SimulationFixture fixture;
+    auto& renderer = fixture.renderer;
+    const std::string variant = renderer.active_shader_variant();
+    const std::string base = "system:/shaders/bgfx/" + variant + "/";
+    const auto* unlit_preset = material_preset_contract("engine-3d-unlit");
+    REQUIRE(unlit_preset != nullptr);
+
+    fixture.assets.mount_directory(
+        "fixture", std::filesystem::path(NOVELTEA_SIMULATION_FIXTURE_SHADER).parent_path());
+
+    ShaderMaterialProject materials;
+    {
+        ShaderDefinition shader2d;
+        shader2d.id = ShaderId("sim-consume-2d");
+        shader2d.roles = {ShaderRole::Engine2D};
+        shader2d.stages = {
+            {.stage = noveltea::ShaderStage::Vertex,
+             .compiled = {ShaderCompiledBinaryRef::trusted_system(variant, base + "quad.vs.bin")}},
+            {.stage = noveltea::ShaderStage::Fragment,
+             .compiled = {ShaderCompiledBinaryRef::trusted_system(
+                 variant, "fixture:/" + std::filesystem::path(NOVELTEA_SIMULATION_FIXTURE_SHADER)
+                                            .filename()
+                                            .string())}}};
+        shader2d.uniforms = {{.name = "u_delta",
+                              .type = ShaderUniformType::Vec4,
+                              .default_value = std::array<float, 4>{0, 0, 0, 1.75f}}};
+        shader2d.samplers = {{.name = "s_state0", .stage = 0}};
+        MaterialDefinition mat2d;
+        mat2d.id = MaterialId("consume-2d");
+        mat2d.role = ShaderRole::Engine2D;
+        mat2d.shader = shader2d.id;
+        materials.shaders.push_back(std::move(shader2d));
+        materials.materials.push_back(std::move(mat2d));
+    }
+    {
+        ShaderDefinition shader3d;
+        shader3d.id = ShaderId("sim-consume-3d");
+        shader3d.roles = {ShaderRole::Engine3D};
+        shader3d.interface_contract = std::string(unlit_preset->contract_identity);
+        shader3d.interface_fingerprint = std::string(unlit_preset->contract_fingerprint);
+        shader3d.stages = {{.stage = noveltea::ShaderStage::Vertex,
+                            .compiled = {ShaderCompiledBinaryRef::trusted_system(
+                                variant, base + "engine_3d_unlit.vs.bin")}},
+                           {.stage = noveltea::ShaderStage::Fragment,
+                            .compiled = {ShaderCompiledBinaryRef::trusted_system(
+                                variant, base + "engine_3d_unlit.fs.bin")}}};
+        shader3d.uniforms = {{.name = "u_baseColorFactor",
+                              .type = ShaderUniformType::Vec4,
+                              .default_value = std::array<float, 4>{0, 0, 0, 1}},
+                             {.name = "u_emissiveFactor",
+                              .type = ShaderUniformType::Vec4,
+                              .default_value = std::array<float, 4>{1, 1, 1, 1}}};
+        shader3d.samplers = {{.name = "s_baseColor", .stage = 0},
+                             {.name = "s_emissive", .stage = 4}};
+        MaterialDefinition mat3d;
+        mat3d.id = MaterialId("consume-3d");
+        mat3d.role = ShaderRole::Engine3D;
+        mat3d.shader = shader3d.id;
+        materials.shaders.push_back(std::move(shader3d));
+        materials.materials.push_back(std::move(mat3d));
+    }
+    PinnedTestMaterials pinned(fixture.assets, materials, variant);
+    renderer.set_shader_material_project(&materials);
+
+    const auto readback_color =
+        bgfx::createTexture2D(64, 64, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT);
+    REQUIRE(bgfx::isValid(readback_color));
+    const auto readback_fb = bgfx::createFrameBuffer(1, &readback_color, false);
+    REQUIRE(bgfx::isValid(readback_fb));
+
+    auto compose_surfaces_to_readback = [&](std::span<const RenderSurface> surfaces) {
+        QuadBatch copy;
+        for (std::size_t i = 0; i < surfaces.size(); ++i) {
+            QuadCommand cmd;
+            cmd.rect = {static_cast<float>(i * 20), 0, 20, 64};
+            cmd.uv = {0, 0, 1, 1};
+            cmd.color = {1, 1, 1, 1};
+            cmd.surface_source = surfaces[i];
+            copy.draw(std::move(cmd));
+        }
+        bgfx::setViewFrameBuffer(ViewWorldTargetContent, readback_fb);
+        bgfx::setViewClear(ViewWorldTargetContent, BGFX_CLEAR_COLOR, 0x00000000);
+        renderer.draw_stage_canvas(copy, {0, 0, 64, 64}, WorldCompositionPass::Ordinary);
+    };
+    auto read_readback_pixel = [&](std::size_t x, std::size_t y) {
+        std::vector<std::uint8_t> bytes(64 * 64 * 4, 0);
+        read_texture(readback_color.idx, 64, bgfx::TextureFormat::RGBA8, bytes.data());
+        const std::size_t idx = (y * 64 + x) * 4;
+        return std::array<std::uint8_t, 4>{bytes[idx], bytes[idx + 1], bytes[idx + 2],
+                                           bytes[idx + 3]};
+    };
+
+    auto cam2 = renderer.allocate_stage_surface({0, 0, 64, 64}).value();
+    auto world_surface = renderer.allocate_stage_surface({0, 0, 64, 64}, true).value();
+
+    const SimulationSurfaceDesc desc{
+        .extent = {extent, extent}, .attachments = 1, .max_substeps = 2, .linear_consumer = true};
+    auto lease = fixture.admit(desc);
+    renderer.activate_simulations(std::span(&lease, 1));
+
+    const auto make_2d_batch = [](const SimulationSurfaceLease& sim) {
+        QuadBatch batch;
+        QuadCommand cmd;
+        cmd.rect = {0, 0, 64, 64};
+        cmd.uv = {0, 0, 1, 1};
+        cmd.color = {1, 1, 1, 1};
+        cmd.material = MaterialId("consume-2d");
+        cmd.material_texture_overrides.push_back(MaterialTextureOverride{
+            .name = "s_state0", .simulation = SimulationTextureSource{sim, 0, true}});
+        batch.draw(std::move(cmd));
+        return batch;
+    };
+    const auto make_3d_batch = [](const SimulationSurfaceLease& sim) {
+        const auto camera =
+            core::camera_matrices(core::Perspective3D{}, core::identity_matrix, Rect{0, 0, 64, 64});
+        REQUIRE(camera);
+        auto matrix = core::identity_matrix;
+        matrix[14] = -2.0f;
+        QuadCommand binding;
+        binding.material = MaterialId("consume-3d");
+        binding.material_texture_overrides.push_back(MaterialTextureOverride{
+            .name = "s_emissive", .simulation = SimulationTextureSource{sim, 0, true}});
+        WorldMeshCommand mesh_cmd{.shape = Rect{-4, -4, 8, 8},
+                                  .world = matrix,
+                                  .color = {1, 1, 1, 1},
+                                  .material_binding = std::move(binding),
+                                  .primitive_mesh = true};
+        return WorldMeshBatch{*camera, {std::move(mesh_cmd)}};
+    };
+
+    // Single step -> shared across two 2D Camera outputs and one 3D World output in the same frame.
+    renderer.begin_frame();
+    REQUIRE(renderer.step_simulations(std::array{fixture.step(lease, 1, 0.75f)}));
+    CHECK(renderer.simulation_diagnostics().frame_views == 1);
+    const std::array passes{
+        StageSurfacePass{fixture.canvas, {0, 0, 64, 64}, make_2d_batch(lease)},
+        StageSurfacePass{cam2, {0, 0, 64, 64}, make_2d_batch(lease)},
+        StageSurfacePass{world_surface, {0, 0, 64, 64}, make_3d_batch(lease)},
+    };
+    REQUIRE(renderer.draw_stage_surface_passes(passes));
+    CHECK(renderer.simulation_diagnostics().frame_views == 1);
+    const std::array live_surfaces{fixture.canvas->surface, cam2->surface, world_surface->surface};
+    compose_surfaces_to_readback(live_surfaces);
+    renderer.end_frame();
+
+    const auto px_cam1 = read_readback_pixel(10, 32);
+    const auto px_cam2 = read_readback_pixel(30, 32);
+    const auto px_3d = read_readback_pixel(50, 32);
+    CHECK(px_cam1[0] > 128);
+    CHECK(px_cam1 == px_cam2);
+    CHECK(px_3d[0] > 128);
+
+    // Zero-float-RT fallback: consumers read 1x1 zero texture cleanly.
+    renderer.set_simulation_capability_for_test(SimulationFloatCapability{});
+    auto fallback_lease = fixture.admit(desc);
+    renderer.activate_simulations(std::span(&fallback_lease, 1));
+    renderer.begin_frame();
+    REQUIRE(renderer.step_simulations(std::array{fixture.step(fallback_lease, 1, 0.75f)}));
+    CHECK(renderer.simulation_diagnostics().frame_views == 0);
+    const std::array fallback_passes{
+        StageSurfacePass{fixture.canvas, {0, 0, 64, 64}, make_2d_batch(fallback_lease)},
+        StageSurfacePass{world_surface, {0, 0, 64, 64}, make_3d_batch(fallback_lease)},
+    };
+    REQUIRE(renderer.draw_stage_surface_passes(fallback_passes));
+    const std::array fallback_surfaces{fixture.canvas->surface, world_surface->surface};
+    compose_surfaces_to_readback(fallback_surfaces);
+    renderer.end_frame();
+
+    CHECK(read_readback_pixel(10, 32)[0] == 0);
+    CHECK(read_readback_pixel(30, 32)[0] == 0);
+
+    bgfx::destroy(readback_fb);
+    bgfx::destroy(readback_color);
+    cam2.reset();
+    world_surface.reset();
+    renderer.set_shader_material_project(nullptr);
 }
 #endif

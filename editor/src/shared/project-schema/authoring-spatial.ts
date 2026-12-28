@@ -38,7 +38,11 @@ import {
   stageRefSchema,
 } from './authoring-flow';
 import { visualSchema } from './authoring-animations';
-import { materialApplicationSchema } from './authoring-material-applications';
+import {
+  MAX_SIMULATION_ATTACHMENTS,
+  materialApplicationSchema,
+  stageMaterialApplicationSchema,
+} from './authoring-material-applications';
 import { modelTextureChannelsSchema } from './authoring-assets';
 import { audioSourceSchemaFor } from './authoring-audio';
 import { hotspotHighlightSchema, imageNormalizedRectSchema } from './authoring-hotspots';
@@ -309,6 +313,32 @@ export const stageAudioSourceSchemaFor = <T extends z.ZodType>(asset: T) =>
     parameterComponent('audioSource', undefined, 'pitch'),
   );
 
+export const simulationSurfaceSchemaFor = <T extends z.ZodType>(material: T) => {
+  const integer = (minimum: number, maximum: number) => z.number().int().min(minimum).max(maximum);
+  return z
+    .object({
+      material: material.describe('Material whose role is simulation. It runs once per step.'),
+      resolution: z.object({ width: integer(16, 1024), height: integer(16, 1024) }).strict(),
+      attachmentCount: integer(1, MAX_SIMULATION_ATTACHMENTS).optional().describe('Defaults to 1.'),
+      fixedFps: integer(15, 120).optional().describe('Steps per second. Defaults to 60.'),
+      maxSubsteps: integer(1, 8)
+        .optional()
+        .describe('Most steps in one frame. Later time is dropped. Defaults to 4.'),
+      seed: integer(0, 4294967295).optional().describe('Defaults to 0.'),
+      prewarmSteps: integer(0, 240)
+        .optional()
+        .describe('Steps that run before the field is first shown. Defaults to 0.'),
+      pausePolicy: z
+        .enum(['gameplay', 'unscaled'])
+        .optional()
+        .describe('gameplay, the default, stops with gameplay pause. unscaled keeps running.'),
+      timeScale: parameterComponent('simulationSurface', undefined, 'timeScale')
+        .optional()
+        .describe('0 freezes the field without clearing it. Defaults to 1.'),
+    })
+    .strict();
+};
+
 export const deformationSchemaFor = <T extends z.ZodType>(asset: T) =>
   z.discriminatedUnion('kind', [
     z
@@ -544,7 +574,7 @@ const mesh = z
     size: size3.optional(),
     texture: assetRefSchema.optional(),
     output: stageSurfaceSourceSchema.optional(),
-    materialApplication: materialApplicationSchema.optional(),
+    materialApplication: stageMaterialApplicationSchema.optional(),
     transparent: z.boolean().optional(),
     castShadows: z.boolean().optional(),
     receiveShadows: z.boolean().optional(),
@@ -736,7 +766,7 @@ export const modelAttachmentSchema = z
           .object({
             material: materialRefSchema.optional(),
             parameters: materialApplicationSchema.shape.parameters.removeDefault().optional(),
-            textures: materialApplicationSchema.shape.textures.removeDefault().optional(),
+            textures: stageMaterialApplicationSchema.shape.textures.removeDefault().optional(),
             textureOverrides: modelTextureChannelsSchema.optional(),
             alphaMode: z.enum(['opaque', 'mask', 'blend']).optional(),
             alphaCutoff: z.number().finite().min(0).max(1).optional(),
@@ -813,7 +843,7 @@ const layoutSurface = z
   .object({
     layout: layoutRefSchema,
     surface: entityIdSchema,
-    materialApplication: materialApplicationSchema.optional(),
+    materialApplication: stageMaterialApplicationSchema.optional(),
   })
   .strict();
 
@@ -1044,7 +1074,7 @@ const nodeFields = z
     flatten: z.boolean().optional(),
     flattenBounds: rect.optional(),
     gridMesh: spatialGridMeshSchema.optional(),
-    flattenMaterialApplication: materialApplicationSchema.optional(),
+    flattenMaterialApplication: stageMaterialApplicationSchema.optional(),
     visual: visualSchema.optional(),
     visualOutput: stageSurfaceSourceSchema.optional(),
     visualColor: spatialVisualColorSchema.optional(),
@@ -1061,13 +1091,14 @@ const nodeFields = z
       })
       .strict()
       .optional(),
-    materialApplication: materialApplicationSchema.optional(),
+    materialApplication: stageMaterialApplicationSchema.optional(),
     mesh: mesh.optional(),
     model: modelAttachmentSchema.optional(),
     light: spatialLightSchema.optional(),
     compositing: compositingSchemaFor(assetRefSchema).optional(),
     deformation: deformationSchemaFor(assetRefSchema).optional(),
     audioSource: stageAudioSourceSchemaFor(assetRefSchema).optional(),
+    simulationSurface: simulationSurfaceSchemaFor(materialApplicationSchema).optional(),
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
     inputRegions: z.array(stageNamedInputRegionSchema).max(128).optional(),

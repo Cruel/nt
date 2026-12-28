@@ -67,6 +67,7 @@ const ATTACHMENT_ICON: Record<StageNodeAttachmentId, typeof Box> = {
   compositing: Blend,
   deformation: Waves,
   audioSource: Volume2,
+  simulationSurface: Waves,
 };
 
 const ATTACHMENT_LABEL_KEY: Record<StageNodeAttachmentId, string> = {
@@ -88,6 +89,7 @@ const ATTACHMENT_LABEL_KEY: Record<StageNodeAttachmentId, string> = {
   compositing: 'stageInspector.attachments.compositing',
   deformation: 'stageInspector.attachments.deformation',
   audioSource: 'stageInspector.attachments.audioSource',
+  simulationSurface: 'stageInspector.attachments.simulationSurface',
 };
 
 function collectLayoutSurfaceIds(
@@ -135,7 +137,12 @@ export function AddAttachmentPopover({
   const [customPicker, setCustomPicker] = useState<CustomPickerKind | null>(null);
   const [customQuery, setCustomQuery] = useState('');
 
-  const available = useMemo(() => availableStageNodeAttachments(space, node), [space, node]);
+  const available = useMemo(() => {
+    const { common, advanced } = availableStageNodeAttachments(space, node);
+    // A Simulation Surface is authored as text until it has an Inspector.
+    const editable = (id: StageNodeAttachmentId) => id !== 'simulationSurface';
+    return { common: common.filter(editable), advanced: advanced.filter(editable) };
+  }, [space, node]);
 
   const scriptOptions = useMemo(() => {
     if (!project) return [];

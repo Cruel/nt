@@ -224,6 +224,25 @@ struct RealizedStageFrame {
         std::optional<std::chrono::microseconds> started_at = std::nullopt;
     };
     std::map<core::StageOccurrenceId, DeformationClock> deformation_clocks = {};
+    struct StageSimulationCell {
+        SimulationSurfaceLease lease = nullptr;
+        std::uint64_t step_index = 0;
+        double accumulator_steps = 0.0;
+        std::uint32_t seed = 0;
+        std::optional<std::chrono::microseconds> sampled_at = std::nullopt;
+        bool needs_reset = true;
+    };
+    struct RealizedStageSimulation {
+        core::SimulationAttachment config;
+        std::shared_ptr<StageSimulationCell> cell = nullptr;
+        std::vector<MaterialUniformOverride> uniforms = {};
+        std::vector<MaterialTextureOverride> textures = {};
+        std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases = {};
+        std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease = std::nullopt;
+        bool linear_consumer = false;
+        float time_scale = 1.0f;
+    };
+    std::map<core::StageOccurrenceId, RealizedStageSimulation> simulations = {};
     // Disposable epochs of output passes, one per mounted Stage. Hidden outputs keep theirs.
     struct OutputClock {
         std::optional<std::chrono::microseconds> gameplay_start = std::nullopt;
@@ -232,6 +251,7 @@ struct RealizedStageFrame {
     std::map<core::StageMountKey, OutputClock> output_clocks = {};
     StageReactivePoses reactive_poses = {};
     StageReactiveAudio reactive_audio = {};
+    std::map<core::StageOccurrenceId, float> reactive_simulation_time_scales = {};
     // Detached editor-only clip clocks. Runtime poses always come from the
     // authoritative StageSnapshot playback state, never this preview state.
     struct FocusedModelPlayback {
@@ -482,6 +502,13 @@ public:
     void reset_model_springs() noexcept;
     // The next live sample starts output pass time from zero.
     void reset_output_clocks() noexcept;
+    void reset_simulations() noexcept;
+    using SimulationAdmitter =
+        std::function<core::Result<void, core::Diagnostics>(RealizedStageFrame&)>;
+    void set_simulation_admitter(SimulationAdmitter admitter)
+    {
+        m_simulation_admitter = std::move(admitter);
+    }
     [[nodiscard]] core::Diagnostics take_diagnostics();
 
     [[nodiscard]] const RealizedStageFrame* frame() const noexcept;
@@ -593,6 +620,7 @@ private:
     SurfaceAllocator m_depth_surfaces;
     OutputSurfaceAllocator m_output_surfaces;
     GroupSurfaceAllocator m_linear_groups;
+    SimulationAdmitter m_simulation_admitter;
     std::map<core::PresentationSnapshotRevision, std::shared_ptr<RealizedStageFrame>> m_frames;
     std::map<core::PresentationSnapshotRevision, core::RuntimePresentationSnapshot> m_snapshots;
     std::optional<core::PresentationSnapshotRevision> m_revision;
