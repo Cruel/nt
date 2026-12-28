@@ -33,6 +33,8 @@ import { parseAssetData } from '../../../shared/project-schema/authoring-assets'
 import {
   defaultMaterialData,
   materialCanInheritFrom,
+  isGpuStateMaterialRole,
+  isSceneMaterialRole,
   materialDataWithBase,
   materialTextureAddressValues,
   materialTextureFilterValues,
@@ -680,7 +682,7 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
             <p className="text-[11px] text-muted-foreground">
               {t('materialEditor.shaderSourcesHelp')}
             </p>
-            {(effective?.role === 'engine-2d' || effective?.role === 'engine-3d') && (
+            {effective && isSceneMaterialRole(effective.role) && (
               <label className="block space-y-1 text-xs">
                 <span>{t('materialEditor.shaderOutput')}</span>
                 <select
@@ -1413,6 +1415,10 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
                 }}
                 className="h-96 min-w-0 overflow-hidden rounded"
               />
+            </div>
+          ) : isGpuStateMaterialRole(effective?.role) ? (
+            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+              {t('simulationPreview.badge')}
             </div>
           ) : (
             <MaterialPreview materialId={materialId} />

@@ -16,7 +16,10 @@ import {
 } from '@/workbench/editor-registry';
 import { NewEntityWizardDialog } from '@/wizard/new-entity/NewEntityWizardDialog';
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
-import { resolveMaterialData } from '../../../shared/project-schema/authoring-materials';
+import {
+  isGpuStateMaterialRole,
+  resolveMaterialData,
+} from '../../../shared/project-schema/authoring-materials';
 
 export function MaterialsLibraryEditor(_props: WorkbenchEditorProps) {
   const { t } = useTranslation('workspace');
@@ -93,7 +96,7 @@ export function MaterialsLibraryEditor(_props: WorkbenchEditorProps) {
               onClick={() => openTab(buildMaterialDetailTabForRecord(id, record.label))}
             >
               <div className="min-h-0 flex-1 bg-muted/20">
-                {resolved?.role === 'simulation' ? (
+                {isGpuStateMaterialRole(resolved?.role) ? (
                   <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
                     {t('simulationPreview.badge')}
                   </div>

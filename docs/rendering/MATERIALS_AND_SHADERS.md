@@ -49,6 +49,7 @@ Contract and source:
 - `engine/contracts/materials.json`: roles and presets
 - `scripts/contracts/generate-materials.mjs`: writes the C++ and TypeScript copies
 - `engine/shaders/bgfx/`: engine shaders and shared includes
+- `engine/shaders/bgfx/nt_particle_*.sh`: particle state, process and draw headers for authors
 - `cmake/NovelTeaShaderManifest.cmake`: programs shipped with the engine
 
 Authoring and compilation:
@@ -81,7 +82,8 @@ default values or inputs change, edit the registry too and regenerate.
 
 1. Add it to `materials.json`, and to `expectedPresetIds` in `generate-materials.mjs`. Run the generator
    and keep its output.
-2. Add its shaders, and its program to `NovelTeaShaderManifest.cmake` under the same `programName`.
+2. Add its shaders, and its program to `NovelTeaShaderManifest.cmake` under the same `programName`. If it
+   declares a curve or gradient, define `NOVELTEA_PARAM_LUT_STAGE` in `CompileNovelTeaShaders.cmake`.
 3. Extend `material-contract-registry.test.ts` (`editor/src/renderer/test/`) and
    `shader_compiler_tests.cpp`.
 
@@ -120,7 +122,9 @@ current.
 - Draw only through bgfx. Never call a graphics API directly.
 - The renderer or export target chooses the shader variant, never a Material.
 - Shaders are source files under `shaders/`, never a Project record or an Asset kind.
-- Color roles output premultiplied RGBA. The `simulation` role writes [raw floating-point state](../engine/SHADER.md#simulation-data-output) with replacement writes and point/clamp previous-state sampling.
+- Color roles output premultiplied RGBA. The `simulation` and `particle-process` roles write [raw floating-point state](../engine/SHADER.md#simulation-data-output) with replacement writes and point/clamp previous-state sampling.
+- Particles are three `vec4` values, read only through [`NtParticle`](../engine/SHADER.md#particle-state-and-drawing). Age and lifetime are seconds there, whatever the pool stores.
+- `particle-process` code must stay valid in a compute shader. The compiler rejects derivatives, `gl_FragCoord` and `discard` after preprocessing.
 - Curves and gradients change only through authored data. Baking for the preview
   (`editor/src/shared/material-parameter-lut.ts`) must match `bake_material_lut`.
 - Upload author textures as stored. Only what changes the texture itself may split an upload.

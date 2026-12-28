@@ -2217,6 +2217,7 @@ TextureAssetRequest material_texture_request(ShaderRole role, std::string_view n
     TextureAssetRequest request{.path = std::string(source),
                                 .sampler = physical_texture_sampler(sampler)};
     if (color_space == TextureColorSpace::Srgb ||
+        (role == ShaderRole::ParticleDraw && name == "s_texColor") ||
         (role == ShaderRole::Engine3D &&
          (name == "s_baseColor" || name == "s_emissive" || name == "s_mtoonShade" ||
           name == "s_mtoonMatcap" || name == "s_mtoonRim"))) {

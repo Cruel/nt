@@ -1692,7 +1692,8 @@ private:
                     if (!interface)
                         return;
                     if ((interface->role == MaterialRole::Engine2D ||
-                         interface->role == MaterialRole::Engine3D) &&
+                         interface->role == MaterialRole::Engine3D ||
+                         interface->role == MaterialRole::ParticleDraw) &&
                         interface->shader_output != MaterialShaderOutput::SdrAndLinearHdr &&
                         reported_hdr_materials.insert(location).second)
                         error("spatial.hdr_incompatible_material",

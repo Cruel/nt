@@ -28,10 +28,11 @@ policies.
   stops inline instead of making a ramp texture. In the shader declare `uniform vec4 u_name;`, include
   `noveltea_shader.sc`, and call `noveltea_sample_curve(u_name, t)` or
   `noveltea_sample_gradient(u_name, t)`, which returns straight-alpha **linear-light** RGBA. The Material
-  then reserves one sampler stage: `10` on `engine-3d`, `15` on `simulation`, `12` on other roles.
+  then reserves one sampler stage: `10` on `engine-3d`, `15` on `simulation`, `particle-process` and
+  `particle-draw`, `12` on other roles.
   `engine-3d-mtoon` does not support them.
 - **Scene `shaderOutput` (`sdr` vs `sdr-and-linear-hdr`):** Custom scene fragments (`engine-2d`,
-  `engine-3d`) default to `shaderOutput: sdr`. To certify a custom fragment for both SDR and linear
+  `engine-3d`, `particle-draw`) default to `shaderOutput: sdr`. To certify a custom fragment for both SDR and linear
   HDR pipelines, set `shaderOutput: sdr-and-linear-hdr`, declare renderer-owned `uniform vec4
 u_outputPipeline;` so it reflects in every compiled variant, and convert outputs with
   `noveltea_shader.sc` helpers (`noveltea_output_is_linear_hdr`, `noveltea_output_from_linear`,
@@ -40,6 +41,10 @@ u_outputPipeline;` so it reflects in every compiled variant, and convert outputs
 - **Reserved renderer inputs:** Renderer-owned samplers and uniforms come from the selected role in
   [`../reference/materials.md`](../reference/materials.md); never override their sources in
   authoring data.
+- **Particles:** A custom `particle-process` fragment includes `nt_particle_process.sh`, defines
+  `nt_particle_spawn` and `nt_particle_step`, and writes `nt_particle_state0..2` to `gl_FragData[0..2]`.
+  Ages and lifetimes are seconds. Derivatives, `gl_FragCoord` and `discard` are compile errors: sample
+  with `texture2DLod`, and set `lifetime` to 0 to drop a particle.
 - **World3D (`engine-3d`) ceilings:** Stay within WebGL 2 / GLES 3.0 floors across `glsl-330`,
   `essl-300`, and `metal`: **7 vertex attributes** (`a_position`, `a_normal`, `a_tangent`,
   `a_texcoord0`, `a_color0`, `a_indices`, `a_weight`) and **16 sampler stages (`0..15`)** — stages

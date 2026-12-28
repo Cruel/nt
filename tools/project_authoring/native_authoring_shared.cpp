@@ -1056,6 +1056,12 @@ Json map_data(const Json& project, const NativeMessageProjection& messages, cons
                          {"connections", connections}});
 }
 
+// Roles whose occurrences may override any parameter or texture of the Material.
+static bool is_gpu_state_role(const Json& role)
+{
+    return role == "simulation" || role == "particle-process" || role == "particle-draw";
+}
+
 Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
 {
     // Publish custom uniform declarations used by spatial drivers and
@@ -1148,7 +1154,7 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
              object(preset->at("shader"), "standardUniforms").object_range())
             names.insert(name);
         if (preset->at("role") == "active-text" || preset->at("role") == "engine-3d" ||
-            preset->at("role") == "postprocess" || preset->at("role") == "simulation")
+            preset->at("role") == "postprocess" || is_gpu_state_role(preset->at("role")))
             for (const auto& [name, value] : effective.object_range())
                 names.insert(name);
         if (const auto found = driven.find(id); found != driven.end())
@@ -1185,7 +1191,8 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
         }
         const bool custom_fragment =
             shader_sources.at("fragmentSource") != preset->at("shader").at("fragmentSource");
-        if ((preset->at("role") == "engine-2d" || preset->at("role") == "engine-3d") &&
+        if ((preset->at("role") == "engine-2d" || preset->at("role") == "engine-3d" ||
+             preset->at("role") == "particle-draw") &&
             custom_fragment)
             interface["shaderOutput"] = authored_shader_output.value_or("sdr");
         // A custom program's channel list is supplied by compiler reflection;
@@ -1201,7 +1208,7 @@ Json material_interfaces(const Json& project, Json* reactive_defaults = nullptr)
             }
         }
         if (preset->at("role") == "transition" || preset->at("role") == "engine-3d" ||
-            preset->at("role") == "simulation") {
+            is_gpu_state_role(preset->at("role"))) {
             Json textures = Json::object();
             for (auto it = chain.rbegin(); it != chain.rend(); ++it)
                 for (const auto& [name, override] : object(**it, "textures").object_range()) {

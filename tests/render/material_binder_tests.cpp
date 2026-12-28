@@ -1,4 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <cstring>
+#include <regex>
 
 #include "noveltea/render/material_codec.hpp"
 #include "noveltea/render/material_contract.hpp"
@@ -1000,6 +1004,369 @@ TEST_CASE("simulation presets decode and bind previous state with replacement wr
                             .ok);
         }
     }
+    bgfx::destroy(white);
+    host.shutdown();
+}
+
+namespace {
+constexpr std::uint16_t particle_pool_extent = 8;
+constexpr float particle_step_seconds = 1.0f / 50.0f;
+
+// Runs the standard particle presets through the decoder, the binder and the GPU.
+struct ParticlePresetHarness {
+    using State = std::array<std::vector<float>, 3>;
+    using Attachments = std::array<bgfx::TextureHandle, 3>;
+
+    noveltea::assets::AssetManager& assets;
+    noveltea::bgfx_backend::BgfxShaderProgramCache programs{assets};
+    noveltea::bgfx_backend::BgfxMaterialBinder binder;
+    std::array<Attachments, 2> pool{};
+    std::array<bgfx::FrameBufferHandle, 2> targets{};
+    std::size_t current = 0;
+
+    ParticlePresetHarness(noveltea::assets::AssetManager& asset_manager, bgfx::TextureHandle white)
+        : assets(asset_manager), binder(assets, programs, white, white)
+    {
+        for (std::size_t side = 0; side < 2; ++side) {
+            for (auto& texture : pool[side])
+                texture = bgfx::createTexture2D(particle_pool_extent, particle_pool_extent, false,
+                                                1, bgfx::TextureFormat::RGBA32F,
+                                                BGFX_TEXTURE_RT | BGFX_SAMPLER_POINT);
+            targets[side] = bgfx::createFrameBuffer(3, pool[side].data());
+            REQUIRE(bgfx::isValid(targets[side]));
+        }
+    }
+    ~ParticlePresetHarness()
+    {
+        for (std::size_t side = 0; side < 2; ++side) {
+            bgfx::destroy(targets[side]);
+            for (const auto texture : pool[side])
+                bgfx::destroy(texture);
+        }
+    }
+
+    noveltea::ShaderMaterialProject material(std::string_view preset_id,
+                                             const std::string& uniforms) const
+    {
+        const auto* preset = noveltea::material_preset_contract(preset_id);
+        REQUIRE(preset != nullptr);
+        const auto* role = noveltea::material_role_contract(preset->role);
+        REQUIRE(role != nullptr);
+        std::string samplers;
+        for (const auto& slot : role->samplers)
+            samplers += (samplers.empty() ? "\"" : ",\"") + std::string(slot.name) +
+                        R"(":{"type":"texture2d","stage":)" + std::to_string(slot.stage) +
+                        R"(,"binding":null})";
+        const auto variant = programs.active_variant();
+        const auto path = std::string("system:/shaders/bgfx/") + variant + "/" +
+                          std::string(preset->program_name);
+        const auto role_id = std::string(preset->role);
+        const auto document =
+            R"({"schema":"noveltea.shader-materials","shaders":{"particle":{"interface_contract":")" +
+            std::string(preset->contract_identity) + R"(","interface_fingerprint":")" +
+            std::string(preset->contract_fingerprint) + R"(","stages":{"vertex":{"compiled":{")" +
+            variant + R"(":{"runtimePath":")" + path + R"(.vs.bin"}}},"fragment":{"compiled":{")" +
+            variant + R"(":{"runtimePath":")" + path + R"(.fs.bin"}}}},"uniforms":)" +
+            declared_uniforms(*preset) + R"(,"samplers":{)" + samplers + R"(},"roles":[")" +
+            role_id + R"("],"role_bindings":{")" + role_id +
+            R"(":{"vertex":"particle","fragment":"particle"}}}},"materials":{"particle":{"role":")" +
+            role_id + R"(","shader":"particle","uniforms":)" + uniforms + R"(,"textures":{}}}})";
+        auto parsed = noveltea::parse_shader_material_project_json(document);
+        for (const auto& diagnostic : parsed.diagnostics)
+            UNSCOPED_INFO(diagnostic.message);
+        REQUIRE(parsed.project);
+        return std::move(*parsed.project);
+    }
+
+    static std::string declared_uniforms(const noveltea::MaterialPresetContract& preset)
+    {
+        // Runtime shader documents have no labels.
+        static const std::regex label{R"re(,?"label":"[^"]*")re"};
+        return std::regex_replace(std::string(preset.default_parameters_json), label, "");
+    }
+
+    noveltea::bgfx_backend::BgfxMaterialBindResult
+    bind(const noveltea::ShaderMaterialProject& project,
+         const noveltea::bgfx_backend::BgfxMaterialBindInputs& inputs)
+    {
+        const noveltea::MaterialId id("particle");
+        const auto resolution =
+            noveltea::resolve_material_shader_program(project, id, programs.active_variant());
+        REQUIRE(resolution.program);
+        const auto program = programs.load_program(*resolution.program);
+        REQUIRE(bgfx::isValid(program));
+        std::vector<noveltea::ShaderProgramDiagnostic> diagnostics;
+        const auto bound = binder.bind_system_material(project, id, program, inputs, &diagnostics);
+        for (const auto& diagnostic : diagnostics)
+            UNSCOPED_INFO(diagnostic.message);
+        REQUIRE(bound.ok);
+        return bound;
+    }
+
+    static void submit(bgfx::ViewId view, bgfx::FrameBufferHandle target, std::uint16_t size,
+                       const bgfx::VertexLayout& layout, std::span<const float> vertices,
+                       std::uint32_t vertex_count,
+                       const noveltea::bgfx_backend::BgfxMaterialBindResult& bound)
+    {
+        bgfx::TransientVertexBuffer buffer;
+        REQUIRE(bgfx::getAvailTransientVertexBuffer(vertex_count, layout) == vertex_count);
+        bgfx::allocTransientVertexBuffer(&buffer, vertex_count, layout);
+        std::memcpy(buffer.data, vertices.data(), vertices.size_bytes());
+        bgfx::setViewFrameBuffer(view, target);
+        bgfx::setViewRect(view, 0, 0, size, size);
+        bgfx::setViewTransform(view, nullptr, nullptr);
+        bgfx::setVertexBuffer(0, &buffer);
+        bgfx::setState(*bound.pipeline_state);
+        bgfx::submit(view, bound.program);
+    }
+
+    void step(const noveltea::ShaderMaterialProject& project,
+              noveltea::bgfx_backend::ParticleProcessMaterialInputs inputs,
+              bgfx::TextureHandle mask, std::string_view mask_name)
+    {
+        inputs.simulation.delta_seconds = particle_step_seconds;
+        inputs.simulation.resolution = {particle_pool_extent, particle_pool_extent,
+                                        1.0f / particle_pool_extent, 1.0f / particle_pool_extent};
+        std::ranges::copy(pool[current], inputs.simulation.previous_state.begin());
+        const noveltea::bgfx_backend::BgfxMaterialBindInputs::SurfaceSampler surface{
+            mask_name, mask, noveltea::MaterialTextureSampler::ClampLinear};
+        noveltea::bgfx_backend::BgfxMaterialBindInputs bind_inputs{
+            .role = noveltea::ShaderRole::ParticleProcess, .particle_process = &inputs};
+        if (!mask_name.empty())
+            bind_inputs.surface_samplers = std::span(&surface, 1);
+        const auto bound = bind(project, bind_inputs);
+        CHECK(bound.pipeline_state == (BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A));
+        bgfx::VertexLayout layout;
+        layout.begin()
+            .add(bgfx::Attrib::Position, 2, bgfx::AttribType::Float)
+            .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+            .end();
+        constexpr std::array<float, 12> triangle{-1, -1, 0, 0, 3, -1, 2, 0, -1, 3, 0, 2};
+        submit(0, targets[1 - current], particle_pool_extent, layout, triangle, 3, bound);
+        bgfx::frame();
+        current = 1 - current;
+    }
+
+    template<typename Pixel>
+    static std::vector<Pixel> read(bgfx::TextureHandle texture, std::uint16_t size,
+                                   bgfx::TextureFormat::Enum format)
+    {
+        const auto staging = bgfx::createTexture2D(size, size, false, 1, format,
+                                                   BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_READ_BACK);
+        REQUIRE(bgfx::isValid(staging));
+        bgfx::TextureRegion source, target;
+        source.init(texture, 0, 0, size, size);
+        target.init(staging, 0, 0, size, size);
+        bgfx::blit(1, target, source);
+        std::vector<Pixel> pixels(static_cast<std::size_t>(size) * size * 4);
+        const auto ready = bgfx::read(target, pixels.data());
+        bool complete = false;
+        for (int frame = 0; frame < 16 && !complete; ++frame)
+            complete = bgfx::frame() >= ready;
+        REQUIRE(complete);
+        bgfx::destroy(staging);
+        return pixels;
+    }
+
+    State state() const
+    {
+        State result;
+        for (std::size_t i = 0; i < result.size(); ++i)
+            result[i] =
+                read<float>(pool[current][i], particle_pool_extent, bgfx::TextureFormat::RGBA32F);
+        return result;
+    }
+};
+} // namespace
+
+TEST_CASE("standard particle presets spawn, step, collide and draw on the GPU",
+          "[gpu][render][particles]")
+{
+    using namespace noveltea;
+    using namespace noveltea::bgfx_backend;
+    using Catch::Matchers::WithinAbs;
+    Platform platform;
+    REQUIRE(platform.initialize(
+        {.title = "Particle presets", .width = 32, .height = 32, .vsync = false}));
+    RenderHost host;
+    const auto handles = platform.native_window_handles();
+    REQUIRE(host.initialize({.native_display = handles.display,
+                             .native_window = handles.window,
+                             .native_window_type = handles.type,
+                             .vsync = false},
+                            {32, 32}));
+    assets::AssetManager assets;
+    assets.mount_directory("system",
+                           std::filesystem::path(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) / "system");
+    const auto solid_texture = [](std::uint32_t left, std::uint32_t right) {
+        const std::array pixels{left, right};
+        return bgfx::createTexture2D(2, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                     bgfx::copy(pixels.data(), sizeof(pixels)));
+    };
+    const auto white = solid_texture(0xffffffff, 0xffffffff);
+    const auto empty = solid_texture(0xff000000, 0xff000000);
+    const auto left_open = solid_texture(0xffffffff, 0xff000000);
+    {
+        constexpr std::size_t slots = particle_pool_extent * particle_pool_extent;
+        constexpr std::size_t capacity = 60;
+        ParticlePresetHarness harness(assets, white);
+        ParticleProcessMaterialInputs spawn;
+        spawn.simulation.params = {0, 0, 7, 0};
+        // The window wraps past the last slot.
+        spawn.spawn_window = {50, capacity, capacity, 11};
+        auto idle = spawn;
+        idle.spawn_window[1] = 0;
+
+        SECTION("mask emission stays inside the mask and gives up on an empty one")
+        {
+            const auto material = harness.material("particle-process-standard",
+                                                   R"({"u_emissionShape":5,"u_speed":[0,0]})");
+            harness.step(material, spawn, left_open, "s_emissionMask");
+            auto state = harness.state();
+            std::size_t alive = 0;
+            for (std::size_t slot = 0; slot < slots; ++slot) {
+                CAPTURE(slot);
+                const bool live = state[1][slot * 4 + 3] > 0;
+                alive += live;
+                if (slot >= capacity)
+                    CHECK_FALSE(live);
+                else if (live)
+                    CHECK(state[0][slot * 4] < 1.0f);
+            }
+            CHECK(alive >= capacity - 2);
+
+            harness.step(material, spawn, empty, "s_emissionMask");
+            state = harness.state();
+            for (std::size_t slot = 0; slot < slots; ++slot)
+                CHECK(state[1][slot * 4 + 3] == 0.0f);
+        }
+        SECTION("age and lifetime are seconds whatever unit storage uses")
+        {
+            const auto material = harness.material(
+                "particle-process-standard",
+                R"({"u_lifetime":[0.1,0.1],"u_speed":[10,10],"u_spread":0,"u_direction":[1,0,0]})");
+            for (const float unit : {1.0f, particle_step_seconds}) {
+                CAPTURE(unit);
+                spawn.simulation.params[3] = idle.simulation.params[3] = unit;
+                harness.step(material, spawn, white, {});
+                for (int tick = 0; tick < 3; ++tick)
+                    harness.step(material, idle, white, {});
+                auto state = harness.state();
+                CHECK_THAT(state[0][3] * unit, WithinAbs(3 * particle_step_seconds, 1e-5));
+                if (unit != 1.0f)
+                    CHECK(state[0][3] == 3.0f);
+                CHECK_THAT(state[1][3], WithinAbs(0.1, 1e-5));
+                CHECK_THAT(state[0][0], WithinAbs(10 * 3 * particle_step_seconds, 1e-4));
+                // Two more ticks reach the lifetime, and dead particles stop moving.
+                for (int tick = 0; tick < 5; ++tick)
+                    harness.step(material, idle, white, {});
+                state = harness.state();
+                const bool dead = state[1][3] <= 0 || state[0][3] * unit >= state[1][3] - 1e-5f;
+                CHECK(dead);
+                CHECK(state[0][0] < 10 * 6 * particle_step_seconds);
+            }
+        }
+        SECTION("collision masks bounce or kill")
+        {
+            // Emission starts at x = -3 and moves 2 units per step toward the solid half at x > 0,
+            // ending on its far edge, where the mask slope points away from the entry side.
+            spawn.emitter_transform[12] = -3;
+            for (const int mode : {1, 2}) {
+                CAPTURE(mode);
+                const auto material = harness.material(
+                    "particle-process-standard",
+                    R"({"u_speed":[100,100],"u_spread":0,"u_direction":[1,0,0],"u_restitution":0.5,
+                        "u_collisionRect":[-1,-1,2,2],"u_collisionMode":)" +
+                        std::to_string(mode) + "}");
+                harness.step(material, spawn, left_open, "s_collisionMask");
+                for (int tick = 0; tick < 2; ++tick)
+                    harness.step(material, idle, left_open, "s_collisionMask");
+                const auto state = harness.state();
+                if (mode == 1) {
+                    CHECK_THAT(state[1][0], WithinAbs(-50, 0.01));
+                    CHECK(state[0][0] < 0);
+                } else {
+                    CHECK(state[1][3] == 0.0f);
+                }
+            }
+        }
+        SECTION("turbulence and impulses move particles by finite amounts")
+        {
+            const auto material = harness.material(
+                "particle-process-standard",
+                R"({"u_emissionShape":1,"u_speed":[0,0],"u_turbulence":50,"u_turbulenceScale":0.1,
+                    "u_planar":false})");
+            harness.step(material, spawn, white, {});
+            idle.simulation.impulse_count = 1;
+            idle.simulation.impulse_positions[3] = 1000;
+            idle.simulation.impulse_directions = {0, 1, 0, 40};
+            harness.step(material, idle, white, {});
+            const auto state = harness.state();
+            bool swirled = false;
+            for (std::size_t slot = 0; slot < capacity; ++slot) {
+                for (std::size_t axis = 0; axis < 3; ++axis)
+                    REQUIRE(std::isfinite(state[1][slot * 4 + axis]));
+                CHECK(state[1][slot * 4 + 1] > 30);
+                swirled |= std::abs(state[1][slot * 4]) > 0.01f;
+            }
+            CHECK(swirled);
+        }
+        SECTION("the draw preset shows live particles only, in both output pipelines")
+        {
+            // Particle 0 is alive at the center. Particle 1 would cover everything, but is dead.
+            const std::array<float, 8> positions{0, 0, 0, 0, 0, 0, 0, 5};
+            const std::array<float, 8> velocities{0, 0, 0, 1, 0, 0, 0, 1};
+            const std::array<float, 8> extras{0, 1, 0, 0, 0, 2, 0, 0};
+            ParticleDrawMaterialInputs inputs{.params = {2, 1, 2, 0}};
+            std::size_t index = 0;
+            for (const auto* data : {&positions, &velocities, &extras})
+                inputs.state[index++] = bgfx::createTexture2D(
+                    2, 1, false, 1, bgfx::TextureFormat::RGBA32F, BGFX_SAMPLER_POINT,
+                    bgfx::copy(data->data(), sizeof(*data)));
+            const auto material = harness.material(
+                "particle-draw-standard", R"({"u_softness":0,"u_tint":[1,0,0,1],"u_emission":3})");
+            bgfx::VertexLayout layout;
+            layout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float).end();
+            std::vector<float> vertices;
+            for (const float particle : {0.0f, 1.0f})
+                for (const auto& corner : std::array<std::array<float, 2>, 6>{{{-.5f, -.5f},
+                                                                               {.5f, -.5f},
+                                                                               {.5f, .5f},
+                                                                               {-.5f, -.5f},
+                                                                               {.5f, .5f},
+                                                                               {-.5f, .5f}}})
+                    vertices.insert(vertices.end(), {corner[0], corner[1], particle});
+            constexpr std::uint16_t size = 16;
+            for (const auto pipeline :
+                 {MaterialOutputPipeline::Sdr, MaterialOutputPipeline::LinearHdr}) {
+                const auto color = bgfx::createTexture2D(
+                    size, size, false, 1, bgfx::TextureFormat::RGBA32F, BGFX_TEXTURE_RT);
+                const auto target = bgfx::createFrameBuffer(1, &color);
+                REQUIRE(bgfx::isValid(target));
+                bgfx::setViewClear(0, BGFX_CLEAR_COLOR, 0);
+                const auto bound = harness.bind(material, {.role = ShaderRole::ParticleDraw,
+                                                           .output_pipeline = pipeline,
+                                                           .particle_draw = &inputs});
+                ParticlePresetHarness::submit(0, target, size, layout, vertices, 12, bound);
+                bgfx::frame();
+                bgfx::setViewClear(0, BGFX_CLEAR_NONE);
+                const auto pixels =
+                    ParticlePresetHarness::read<float>(color, size, bgfx::TextureFormat::RGBA32F);
+                const auto* center = &pixels[(size / 2 * size + size / 2) * 4];
+                const bool hdr = pipeline == MaterialOutputPipeline::LinearHdr;
+                CHECK_THAT(center[0], WithinAbs(hdr ? 3 : 1, 0.01));
+                CHECK_THAT(center[1], WithinAbs(0, 0.01));
+                CHECK_THAT(center[3], WithinAbs(1, 0.01));
+                CHECK(pixels[3] == 0.0f);
+                bgfx::destroy(target);
+                bgfx::destroy(color);
+            }
+            for (const auto texture : inputs.state)
+                bgfx::destroy(texture);
+        }
+    }
+    bgfx::destroy(left_open);
+    bgfx::destroy(empty);
     bgfx::destroy(white);
     host.shutdown();
 }

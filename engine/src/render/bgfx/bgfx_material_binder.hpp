@@ -234,6 +234,30 @@ struct SimulationMaterialInputs {
         {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}};
 };
 
+// A particle-process step. `simulation.params[3]` is the number of seconds in one stored age unit:
+// the step duration for half-float state, otherwise 1.
+struct ParticleProcessMaterialInputs {
+    SimulationMaterialInputs simulation;
+    // First slot, spawn count, capacity and the random salt of this step.
+    std::array<float, 4> spawn_window{};
+    // Emitter space to simulation space. Identity for local-space emitters.
+    core::Mat4 emitter_transform = core::identity_matrix;
+};
+
+struct ParticleDrawMaterialInputs {
+    // Pool width, height, capacity, and the same seconds per stored age unit as the last step.
+    std::array<float, 4> params{};
+    // Simulation space to world space. Identity for world-space emitters.
+    core::Mat4 emitter_transform = core::identity_matrix;
+    // Camera right, camera up, and the viewer: a position with w 1, or a direction with w 0.
+    std::array<float, 12> view{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    std::array<float, 20> visual_mask{};
+    bgfx::TextureHandle visual_mask_texture = BGFX_INVALID_HANDLE;
+    stage_node_registry::BlendMode blend_mode = stage_node_registry::default_blend_mode;
+    std::array<bgfx::TextureHandle, 3> state{
+        {BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE, BGFX_INVALID_HANDLE}};
+};
+
 struct BgfxMaterialBindInputs {
     ShaderRole role = ShaderRole::Engine2D;
     MaterialOutputPipeline output_pipeline = MaterialOutputPipeline::Sdr;
@@ -259,6 +283,8 @@ struct BgfxMaterialBindInputs {
     const Engine3DMaterialInputs* engine_3d = nullptr;
     const ModelDrawBuffers* model_slot = nullptr;
     const SimulationMaterialInputs* simulation = nullptr;
+    const ParticleProcessMaterialInputs* particle_process = nullptr;
+    const ParticleDrawMaterialInputs* particle_draw = nullptr;
 };
 
 struct BgfxMaterialBindResult {

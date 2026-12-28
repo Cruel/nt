@@ -1048,14 +1048,18 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
     const bool engine_2d = inputs.role == ShaderRole::Engine2D;
     const bool engine_3d = inputs.role == ShaderRole::Engine3D;
     const bool simulation = inputs.role == ShaderRole::Simulation;
+    const bool particle_process = inputs.role == ShaderRole::ParticleProcess;
+    const bool particle_draw = inputs.role == ShaderRole::ParticleDraw;
+    const bool gpu_state = simulation || particle_process || particle_draw;
     auto* prepared = inputs.prepared;
-    if ((transition || engine_3d || simulation) && !prepared)
+    if ((transition || engine_3d || gpu_state) && !prepared)
         prepared = &immediate_bindings;
     if (inputs.output_pipeline == MaterialOutputPipeline::LinearHdr) {
-        if (!engine_2d && !engine_3d) {
-            add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
-                           material_context(material_id, inputs.role),
-                           "linear HDR output requires an Engine2D or Engine3D Material");
+        if (!engine_2d && !engine_3d && !particle_draw) {
+            add_diagnostic(
+                diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
+                material_context(material_id, inputs.role),
+                "linear HDR output requires an Engine2D, Engine3D or particle-draw Material");
             return BgfxMaterialBindResult{};
         }
         if (material.shader_output != MaterialShaderOutput::SdrAndLinearHdr) {
@@ -1067,9 +1071,10 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
     }
     const auto output_pipeline_uniform = pack_output_pipeline(
         inputs.output_pipeline, inputs.quad_command && inputs.quad_command->linear_texture,
-        inputs.quad_command ? inputs.quad_command->blend_mode
-        : inputs.engine_3d  ? inputs.engine_3d->blend_mode
-                            : stage_node_registry::default_blend_mode);
+        inputs.quad_command                     ? inputs.quad_command->blend_mode
+        : inputs.engine_3d                      ? inputs.engine_3d->blend_mode
+        : particle_draw && inputs.particle_draw ? inputs.particle_draw->blend_mode
+                                                : stage_node_registry::default_blend_mode);
     if (transition) {
         const auto reject = [&](std::string message) {
             add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
@@ -1139,38 +1144,68 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             bgfx::setTexture(stage, handle, texture, flags);
         return true;
     };
-    if (simulation) {
-        const auto* role = material_role_contract("simulation");
-        if (!role || !inputs.simulation || inputs.quad_command ||
-            inputs.simulation->impulse_count > 8) {
+    const auto* role_contract = material_role_contract(to_string(inputs.role));
+    const auto bind_renderer = [&](std::string_view name, std::span<const float> value) {
+        if (!role_contract)
+            return false;
+        const auto slot = std::ranges::find(role_contract->renderer_uniforms, name,
+                                            &MaterialContractInterfaceSlot::name);
+        if (slot == role_contract->renderer_uniforms.end())
+            return false;
+        const bool matrix = slot->physical_type == "mat4";
+        if (value.size() != static_cast<std::size_t>(slot->array_size) * (matrix ? 16 : 4))
+            return false;
+        const auto handle = uniform_handle(
+            name, matrix ? bgfx::UniformType::Mat4 : bgfx::UniformType::Vec4, slot->array_size);
+        if (!bgfx::isValid(handle))
+            return false;
+        PreparedMaterialBindings::RendererUniform binding{.handle = handle,
+                                                          .count = slot->array_size};
+        std::ranges::copy(value, binding.value.begin());
+        prepared->renderer_uniforms.push_back(binding);
+        return true;
+    };
+    std::span<const bgfx::TextureHandle> state_textures;
+    if (simulation || particle_process) {
+        const auto* step = simulation                ? inputs.simulation
+                           : inputs.particle_process ? &inputs.particle_process->simulation
+                                                     : nullptr;
+        if (!step || inputs.quad_command || step->impulse_count > 8) {
             add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
                            material_context(material_id, inputs.role),
-                           "Simulation Material requires valid simulation step inputs");
+                           std::string(to_string(inputs.role)) +
+                               " Material requires valid step inputs");
             return {};
         }
-        const auto& step = *inputs.simulation;
-        const std::array<float, 4> delta{step.delta_seconds};
-        const std::array<float, 4> count{static_cast<float>(step.impulse_count)};
-        const auto bind_renderer = [&](std::string_view name, std::span<const float> value) {
-            const auto slot = std::ranges::find(role->renderer_uniforms, name,
-                                                &MaterialContractInterfaceSlot::name);
-            if (slot == role->renderer_uniforms.end() || value.size() != 4u * slot->array_size)
-                return false;
-            const auto handle = uniform_handle(name, bgfx::UniformType::Vec4, slot->array_size);
-            if (!bgfx::isValid(handle))
-                return false;
-            PreparedMaterialBindings::RendererUniform binding{.handle = handle,
-                                                              .count = slot->array_size};
-            std::ranges::copy(value, binding.value.begin());
-            prepared->renderer_uniforms.push_back(binding);
-            return true;
-        };
+        state_textures = step->previous_state;
+        const std::array<float, 4> delta{step->delta_seconds};
+        const std::array<float, 4> count{static_cast<float>(step->impulse_count)};
         if (!bind_renderer("u_simDeltaTime", delta) ||
-            !bind_renderer("u_simResolution", step.resolution) ||
-            !bind_renderer("u_simParams", step.params) ||
-            !bind_renderer("u_impulsePos", step.impulse_positions) ||
-            !bind_renderer("u_impulseDir", step.impulse_directions) ||
+            !bind_renderer("u_simResolution", step->resolution) ||
+            !bind_renderer("u_simParams", step->params) ||
+            !bind_renderer("u_impulsePos", step->impulse_positions) ||
+            !bind_renderer("u_impulseDir", step->impulse_directions) ||
             !bind_renderer("u_impulseCount", count))
+            return {};
+        if (particle_process &&
+            (!bind_renderer("u_spawnWindow", inputs.particle_process->spawn_window) ||
+             !bind_renderer("u_emitterTransform", inputs.particle_process->emitter_transform)))
+            return {};
+    }
+    if (particle_draw) {
+        if (!inputs.particle_draw || inputs.quad_command) {
+            add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
+                           material_context(material_id, inputs.role),
+                           "particle-draw Material requires particle pool inputs");
+            return {};
+        }
+        const auto& draw = *inputs.particle_draw;
+        state_textures = draw.state;
+        if (!bind_renderer("u_particleParams", draw.params) ||
+            !bind_renderer("u_emitterTransform", draw.emitter_transform) ||
+            !bind_renderer("u_particleView", draw.view) ||
+            !bind_renderer("u_outputPipeline", output_pipeline_uniform) ||
+            !bind_renderer("u_visualMask", draw.visual_mask))
             return {};
     }
     if (engine_2d) {
@@ -1257,24 +1292,6 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                 return reject("Engine3D renderer sampler '" + std::string(slot.name) +
                               "' cannot be overridden");
         }
-        const auto bind_renderer = [&](std::string_view name, std::span<const float> value) {
-            const auto slot = std::ranges::find_if(
-                role->renderer_uniforms, [&](const auto& item) { return item.name == name; });
-            if (slot == role->renderer_uniforms.end())
-                return false;
-            const bool matrix = slot->physical_type == "mat4";
-            if (value.size() != static_cast<std::size_t>(slot->array_size) * (matrix ? 16 : 4))
-                return false;
-            const auto handle = uniform_handle(
-                name, matrix ? bgfx::UniformType::Mat4 : bgfx::UniformType::Vec4, slot->array_size);
-            if (!bgfx::isValid(handle))
-                return false;
-            PreparedMaterialBindings::RendererUniform binding{.handle = handle,
-                                                              .count = slot->array_size};
-            std::ranges::copy(value, binding.value.begin());
-            prepared->renderer_uniforms.push_back(binding);
-            return true;
-        };
         const auto normal = engine_3d_normal_matrix(world.world_transform);
         const bool double_sided =
             inputs.model_slot ? inputs.model_slot->double_sided : material.double_sided;
@@ -1424,17 +1441,28 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
     for (const auto& sampler : resolution.samplers) {
         const auto surface = std::ranges::find_if(
             inputs.surface_samplers, [&](const auto& entry) { return entry.name == sampler.name; });
-        if (simulation) {
+        if (gpu_state) {
             const auto* slot = find_contract_sampler(inputs.role, sampler.name);
             if (slot && slot->source_ownership == "renderer") {
-                if (slot->stage >= inputs.simulation->previous_state.size() ||
-                    surface != inputs.surface_samplers.end() ||
-                    !bind_texture(slot->stage, sampler.name,
-                                  inputs.simulation->previous_state[slot->stage],
-                                  bgfx_sampler_flags(MaterialTextureSampler::ClampNearest))) {
+                bool bound = surface == inputs.surface_samplers.end();
+                if (slot->semantic == "engine.visual_mask") {
+                    const auto& draw = *inputs.particle_draw;
+                    const bool masked = draw.visual_mask[12] > 0.5f;
+                    bound = bound &&
+                            bind_texture(slot->stage, sampler.name,
+                                         masked ? draw.visual_mask_texture : m_neutral_draw_texture,
+                                         bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
+                } else {
+                    // State samplers are numbered: s_prevState0, s_particleState2.
+                    const auto index = static_cast<std::size_t>(slot->name.back() - '0');
+                    bound = bound && index < state_textures.size() &&
+                            bind_texture(slot->stage, sampler.name, state_textures[index],
+                                         bgfx_sampler_flags(MaterialTextureSampler::ClampNearest));
+                }
+                if (!bound) {
                     add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
                                    material_context(material_id, inputs.role),
-                                   "Invalid previous-state binding for '" + sampler.name + "'");
+                                   "Invalid renderer texture binding for '" + sampler.name + "'");
                     return {};
                 }
                 continue;
@@ -1512,8 +1540,8 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                 return {};
             }
             if (!bind_texture(slot ? slot->stage : sampler.stage, sampler.name, surface->texture,
-                              bgfx_sampler_flags(simulation ? surface->filtering
-                                                            : MaterialTextureSampler::ClampLinear)))
+                              bgfx_sampler_flags(gpu_state ? surface->filtering
+                                                           : MaterialTextureSampler::ClampLinear)))
                 return {};
             continue;
         }
@@ -1667,8 +1695,10 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                 }
             }
         }
-        if (simulation && sampler.name == "s_boundaryMask" && !occurrence_texture_override &&
-            (!assignment || assignment->source.empty())) {
+        // White means open water, emit anywhere, no obstacles, and an untextured sprite.
+        if (gpu_state && !occurrence_texture_override &&
+            (!assignment || assignment->source.empty()) &&
+            find_contract_sampler(inputs.role, sampler.name)) {
             if (!bind_texture(sampler.stage, sampler.name, m_neutral_draw_texture,
                               bgfx_sampler_flags(MaterialTextureSampler::ClampLinear)))
                 return {};
@@ -1760,7 +1790,7 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
             return {};
     }
 
-    if ((transition || engine_3d || simulation) && !inputs.prepared)
+    if ((transition || engine_3d || gpu_state) && !inputs.prepared)
         immediate_bindings.bind(m_simulations);
     return BgfxMaterialBindResult{
         .program = program,

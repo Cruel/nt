@@ -157,6 +157,10 @@ void add_diagnostic(std::vector<MaterialDiagnostic>& diagnostics, MaterialDiagno
         return ShaderRole::Engine3D;
     if (role == "simulation")
         return ShaderRole::Simulation;
+    if (role == "particle-process")
+        return ShaderRole::ParticleProcess;
+    if (role == "particle-draw")
+        return ShaderRole::ParticleDraw;
     if (role == "active-text")
         return ShaderRole::ActiveText;
     if (role == "rmlui-decorator")
@@ -1099,38 +1103,56 @@ void parse_shader_definition(std::string_view id, const jsoncons::json& shader_j
                         "Engine3D renderer uniform cannot be declared as an author input");
         }
     }
-    if (contains_role(shader, ShaderRole::Simulation)) {
-        const auto* role = material_role_contract("simulation");
+    struct FixedStageRole {
+        ShaderRole role;
+        std::uint8_t first_author_stage;
+        std::uint8_t last_author_stage;
+    };
+    constexpr std::array fixed_stage_roles{FixedStageRole{ShaderRole::Simulation, 4, 14},
+                                           FixedStageRole{ShaderRole::ParticleProcess, 3, 14},
+                                           FixedStageRole{ShaderRole::ParticleDraw, 4, 13}};
+    for (const auto& fixed : fixed_stage_roles) {
+        if (!contains_role(shader, fixed.role))
+            continue;
+        const std::string role_id{to_string(fixed.role)};
+        const auto* role = material_role_contract(role_id);
         const auto presets = material_preset_contracts();
         const auto preset = std::ranges::find(presets, shader.interface_contract,
                                               &MaterialPresetContract::contract_identity);
-        if (preset == presets.end() || preset->role != "simulation" || shader.roles.size() != 1 ||
+        if (preset == presets.end() || preset->role != role_id || shader.roles.size() != 1 ||
             !role) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::IncompatibleShaderRole, shader_path,
-                           "Simulation shader requires a simulation-only preset contract");
-        } else {
-            std::array<bool, 15> used_stages{};
-            for (const auto& sampler : shader.samplers) {
-                const auto slot = std::ranges::find(role->samplers, sampler.name,
-                                                    &MaterialContractSamplerSlot::name);
-                if (sampler.stage >= used_stages.size() || used_stages[sampler.stage] ||
-                    sampler.binding ||
-                    (slot != role->samplers.end() ? sampler.stage != slot->stage
-                                                  : sampler.stage < 4))
-                    add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidSamplerDeclaration,
-                                   shader_path + "/samplers/" + sampler.name,
-                                   "Simulation sampler violates fixed stage or ownership");
-                else
-                    used_stages[sampler.stage] = true;
-            }
-            for (const auto& uniform : shader.uniforms)
-                if (uniform.binding || std::ranges::find(role->renderer_uniforms, uniform.name,
+                           "A " + role_id + " shader requires a preset contract of that role only");
+            continue;
+        }
+        std::array<bool, 15> used_stages{};
+        for (const auto& sampler : shader.samplers) {
+            const auto slot =
+                std::ranges::find(role->samplers, sampler.name, &MaterialContractSamplerSlot::name);
+            if (sampler.stage >= used_stages.size() || used_stages[sampler.stage] ||
+                sampler.binding ||
+                (slot != role->samplers.end() ? sampler.stage != slot->stage
+                                              : sampler.stage < fixed.first_author_stage ||
+                                                    sampler.stage > fixed.last_author_stage))
+                add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidSamplerDeclaration,
+                               shader_path + "/samplers/" + sampler.name,
+                               "A " + role_id + " sampler violates fixed stage or ownership");
+            else
+                used_stages[sampler.stage] = true;
+        }
+        for (const auto& uniform : shader.uniforms) {
+            const bool unavailable_binding =
+                uniform.binding &&
+                std::ranges::find(role->standard_semantics, to_string(*uniform.binding),
+                                  &MaterialContractStandardSemantic::semantic) ==
+                    role->standard_semantics.end();
+            if (unavailable_binding || std::ranges::find(role->renderer_uniforms, uniform.name,
                                                          &MaterialContractInterfaceSlot::name) !=
                                            role->renderer_uniforms.end())
-                    add_diagnostic(
-                        diagnostics, MaterialDiagnosticCode::InvalidUniformDeclaration,
-                        shader_path + "/uniforms/" + uniform.name,
-                        "Simulation renderer uniform cannot be declared as an author input");
+                add_diagnostic(diagnostics, MaterialDiagnosticCode::InvalidUniformDeclaration,
+                               shader_path + "/uniforms/" + uniform.name,
+                               "A " + role_id +
+                                   " renderer uniform cannot be declared as an author input");
         }
     }
     if (contains_role(shader, ShaderRole::Engine2D)) {
@@ -1545,8 +1567,9 @@ void parse_material_definition(std::string_view id, const jsoncons::json& materi
         }
     }
 
-    const bool scene_role =
-        material.role == ShaderRole::Engine2D || material.role == ShaderRole::Engine3D;
+    const bool scene_role = material.role == ShaderRole::Engine2D ||
+                            material.role == ShaderRole::Engine3D ||
+                            material.role == ShaderRole::ParticleDraw;
     const auto uses_builtin_fragment = [](const ShaderDefinition* def) {
         if (!def)
             return false;
@@ -1566,7 +1589,7 @@ void parse_material_definition(std::string_view id, const jsoncons::json& materi
         const auto path = field_path(base_path, "shaderOutput");
         if (!scene_role) {
             add_diagnostic(diagnostics, MaterialDiagnosticCode::IncompatibleShaderRole, path,
-                           "shaderOutput requires the Engine2D or Engine3D role");
+                           "shaderOutput requires the Engine2D, Engine3D or particle-draw role");
         } else {
             const auto mode = core::json_access::get<std::string_view>(*it);
             if (mode == "sdr")

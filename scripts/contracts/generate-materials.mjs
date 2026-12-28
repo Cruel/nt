@@ -114,6 +114,8 @@ function validateRegistry(registry) {
     'transition',
     'engine-3d',
     'simulation',
+    'particle-process',
+    'particle-draw',
   ];
   const expectedPresetIds = [
     'engine-2d',
@@ -142,13 +144,18 @@ function validateRegistry(registry) {
     'engine-3d-mtoon',
     'simulation-shallow-water',
     'simulation-trail-fade',
+    'particle-process-standard',
+    'particle-draw-standard',
   ];
   if (JSON.stringify(roleIds) !== JSON.stringify(expectedRoleIds))
-    fail('roles must define exactly the eight current Material roles in canonical order.');
+    fail('roles must define exactly the ten current Material roles in canonical order.');
   if (JSON.stringify(presetIds) !== JSON.stringify(expectedPresetIds))
-    fail('presets must define exactly the twenty-six current Material presets in canonical order.');
+    fail('presets must define exactly the twenty-eight current Material presets in canonical order.');
 
   const roleSet = new Set(roleIds);
+  const stagedUniformRoleIds = [
+    'engine-2d', 'engine-3d', 'simulation', 'particle-process', 'particle-draw',
+  ];
   for (const [index, role] of roles.entries()) {
     const base = `roles[${index}]`;
     const reserved = expectObject(role.reservedInterface, `${base}.reservedInterface`);
@@ -170,7 +177,7 @@ function validateRegistry(registry) {
         sampler.stage === role.parameterLutStage && sampler.sourceOwnership === 'renderer'))
       fail(`${base}.parameterLutStage collides with a renderer sampler.`);
 
-    if (['engine-2d', 'engine-3d', 'simulation'].includes(role.id)) {
+    if (stagedUniformRoleIds.includes(role.id)) {
       for (const uniform of reserved.rendererUniforms) {
         if (!['vertex', 'fragment'].includes(uniform.stage))
           fail(`${base}: ${role.id} renderer uniform '${uniform.name}' requires a stage.`);
@@ -260,7 +267,7 @@ function validateRegistry(registry) {
       if (!['optional', 'disabled'].includes(state))
         fail(`${base}.capabilities.uniforms.${slot} has invalid state '${state}'.`);
     }
-    if ((['engine-2d', 'engine-3d', 'simulation'].includes(preset.role)) &&
+    if (stagedUniformRoleIds.includes(preset.role) &&
         Object.keys(preset.capabilities.uniforms ?? {}).length !== reservedUniforms.size)
       fail(`${base} must declare every ${preset.role} renderer uniform capability.`);
   }

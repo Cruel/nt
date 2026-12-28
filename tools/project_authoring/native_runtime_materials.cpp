@@ -204,7 +204,8 @@ Json runtime_material(const Json& project, const Json& effective, const Json& sh
                                   {"shader", shader_id},
                                   {"uniforms", uniforms},
                                   {"textures", textures}});
-    if (effective.at("role") == "engine-2d" || effective.at("role") == "engine-3d")
+    if (effective.at("role") == "engine-2d" || effective.at("role") == "engine-3d" ||
+        effective.at("role") == "particle-draw")
         material["shaderOutput"] =
             json_access::value_or(effective, "shaderOutput",
                                   json_access::value_or(effective, "customFragment", false)

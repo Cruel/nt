@@ -32,7 +32,8 @@ file(GLOB _ledger_tool_inputs
     "${REPO_ROOT}/tools/editor_tool/*.hpp"
     "${REPO_ROOT}/cmake/*.cmake")
 file(GLOB _ledger_embedded_shader_inputs
-    "${REPO_ROOT}/engine/shaders/bgfx/*.sc")
+    "${REPO_ROOT}/engine/shaders/bgfx/*.sc"
+    "${REPO_ROOT}/engine/shaders/bgfx/*.sh")
 foreach(input IN LISTS _ledger_native_inputs _ledger_tool_inputs _ledger_embedded_shader_inputs)
     file(REAL_PATH "${input}" canonical_input)
     list(APPEND NOVELTEA_NATIVE_VALIDATION_SOURCES "${canonical_input}")

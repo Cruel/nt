@@ -711,7 +711,190 @@ inline constexpr std::array<MaterialContractStandardSemantic, 2> role_simulation
     {.semantic = "engine.local_pointer_state", .logical_type = "vec4"},
 }};
 
-inline constexpr std::array<MaterialRoleContract, 8> roles{{
+inline constexpr std::array<MaterialContractInterfaceSlot, 2> role_particle_process_attributes{{
+    {.name = "a_position", .physical_type = "vec2", .semantic = "POSITION"},
+    {.name = "a_texcoord0", .physical_type = "vec2", .semantic = "TEXCOORD0"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 1> role_particle_process_varyings{{
+    {.name = "v_texcoord0", .physical_type = "vec2", .semantic = "TEXCOORD0"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 1> role_particle_process_predefined_uniforms{{
+    {.name = "u_modelViewProj", .physical_type = "mat4", .semantic = "bgfx.model_view_projection"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 8> role_particle_process_renderer_uniforms{{
+    {.name = "u_simDeltaTime", .physical_type = "vec4", .semantic = "engine.simDeltaTime", .array_size = 1, .stage = "fragment"},
+    {.name = "u_simResolution", .physical_type = "vec4", .semantic = "engine.simResolution", .array_size = 1, .stage = "fragment"},
+    {.name = "u_simParams", .physical_type = "vec4", .semantic = "engine.simParams", .array_size = 1, .stage = "fragment"},
+    {.name = "u_spawnWindow", .physical_type = "vec4", .semantic = "engine.spawnWindow", .array_size = 1, .stage = "fragment"},
+    {.name = "u_emitterTransform", .physical_type = "mat4", .semantic = "engine.emitterTransform", .array_size = 1, .stage = "fragment"},
+    {.name = "u_impulsePos", .physical_type = "vec4", .semantic = "engine.impulsePos", .array_size = 8, .stage = "fragment"},
+    {.name = "u_impulseDir", .physical_type = "vec4", .semantic = "engine.impulseDir", .array_size = 8, .stage = "fragment"},
+    {.name = "u_impulseCount", .physical_type = "vec4", .semantic = "engine.impulseCount", .array_size = 1, .stage = "fragment"},
+}};
+
+inline constexpr std::array<MaterialContractSamplerSlot, 5> role_particle_process_samplers{{
+    {
+        .name = "s_particleState0",
+        .semantic = "engine.particleState0",
+        .physical_type = "texture2d",
+        .stage = 0,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"nearest", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .observation = "linear-data",
+    },
+    {
+        .name = "s_particleState1",
+        .semantic = "engine.particleState1",
+        .physical_type = "texture2d",
+        .stage = 1,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"nearest", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .observation = "linear-data",
+    },
+    {
+        .name = "s_particleState2",
+        .semantic = "engine.particleState2",
+        .physical_type = "texture2d",
+        .stage = 2,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"nearest", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .observation = "linear-data",
+    },
+    {
+        .name = "s_emissionMask",
+        .semantic = "material.emissionMask",
+        .physical_type = "texture2d",
+        .stage = 3,
+        .source_ownership = "author",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"straight", "", ""}, .count = 1},
+        .observation = "linear-data",
+    },
+    {
+        .name = "s_collisionMask",
+        .semantic = "material.collisionMask",
+        .physical_type = "texture2d",
+        .stage = 4,
+        .source_ownership = "author",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"straight", "", ""}, .count = 1},
+        .observation = "linear-data",
+    },
+}};
+
+inline constexpr std::array<MaterialContractStandardSemantic, 2> role_particle_process_standard_semantics{{
+    {.semantic = "engine.local_pointer", .logical_type = "vec4"},
+    {.semantic = "engine.local_pointer_state", .logical_type = "vec4"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 1> role_particle_draw_attributes{{
+    {.name = "a_position", .physical_type = "vec3", .semantic = "POSITION"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 4> role_particle_draw_varyings{{
+    {.name = "v_color0", .physical_type = "vec4", .semantic = "COLOR0"},
+    {.name = "v_texcoord0", .physical_type = "vec4", .semantic = "TEXCOORD0"},
+    {.name = "v_particle", .physical_type = "vec4", .semantic = "TEXCOORD1"},
+    {.name = "v_worldPos", .physical_type = "vec3", .semantic = "TEXCOORD2"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 1> role_particle_draw_predefined_uniforms{{
+    {.name = "u_modelViewProj", .physical_type = "mat4", .semantic = "bgfx.model_view_projection"},
+}};
+
+inline constexpr std::array<MaterialContractInterfaceSlot, 5> role_particle_draw_renderer_uniforms{{
+    {.name = "u_particleParams", .physical_type = "vec4", .semantic = "engine.particleParams", .array_size = 1, .stage = "vertex"},
+    {.name = "u_emitterTransform", .physical_type = "mat4", .semantic = "engine.emitterTransform", .array_size = 1, .stage = "vertex"},
+    {.name = "u_particleView", .physical_type = "vec4", .semantic = "engine.particleView", .array_size = 3, .stage = "vertex"},
+    {.name = "u_outputPipeline", .physical_type = "vec4", .semantic = "engine.outputPipeline", .array_size = 1, .stage = "fragment"},
+    {.name = "u_visualMask", .physical_type = "vec4", .semantic = "engine.visualMask", .array_size = 5, .stage = "fragment"},
+}};
+
+inline constexpr std::array<MaterialContractSamplerSlot, 5> role_particle_draw_samplers{{
+    {
+        .name = "s_texColor",
+        .semantic = "material.particleSprite",
+        .physical_type = "texture2d",
+        .stage = 0,
+        .source_ownership = "author",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"nearest", "linear", ""}, .count = 2},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"srgb", "", ""}, .count = 1},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"straight", "", ""}, .count = 1},
+        .observation = "rgba-color",
+    },
+    {
+        .name = "s_particleState0",
+        .semantic = "engine.particleState0",
+        .physical_type = "texture2d",
+        .stage = 1,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"nearest", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .observation = "linear-data",
+    },
+    {
+        .name = "s_particleState1",
+        .semantic = "engine.particleState1",
+        .physical_type = "texture2d",
+        .stage = 2,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"nearest", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .observation = "linear-data",
+    },
+    {
+        .name = "s_particleState2",
+        .semantic = "engine.particleState2",
+        .physical_type = "texture2d",
+        .stage = 3,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"nearest", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .observation = "linear-data",
+    },
+    {
+        .name = "s_visualMask",
+        .semantic = "engine.visual_mask",
+        .physical_type = "texture2d",
+        .stage = 14,
+        .source_ownership = "renderer",
+        .address_policy = MaterialContractPolicyValues{.values = {"clamp", "", ""}, .count = 1},
+        .filter_policy = MaterialContractPolicyValues{.values = {"linear", "", ""}, .count = 1},
+        .color_space_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .alpha_policy = MaterialContractPolicyValues{.values = {"", "", ""}, .count = 0},
+        .observation = "color",
+    },
+}};
+
+inline constexpr std::array<MaterialContractStandardSemantic, 2> role_particle_draw_standard_semantics{{
+    {.semantic = "engine.premultiplied_textures", .logical_type = "vec4"},
+    {.semantic = "engine.time", .logical_type = "float"},
+}};
+
+inline constexpr std::array<MaterialRoleContract, 10> roles{{
     {
         .id = "engine-2d",
         .attributes = role_engine_2d_attributes,
@@ -822,6 +1005,34 @@ inline constexpr std::array<MaterialRoleContract, 8> roles{{
         .pipeline_state = {
             .blend = "replace",
             .output_alpha = "data",
+        },
+    },
+    {
+        .id = "particle-process",
+        .attributes = role_particle_process_attributes,
+        .varyings = role_particle_process_varyings,
+        .predefined_uniforms = role_particle_process_predefined_uniforms,
+        .renderer_uniforms = role_particle_process_renderer_uniforms,
+        .samplers = role_particle_process_samplers,
+        .standard_semantics = role_particle_process_standard_semantics,
+        .parameter_lut_stage = 15,
+        .pipeline_state = {
+            .blend = "replace",
+            .output_alpha = "data",
+        },
+    },
+    {
+        .id = "particle-draw",
+        .attributes = role_particle_draw_attributes,
+        .varyings = role_particle_draw_varyings,
+        .predefined_uniforms = role_particle_draw_predefined_uniforms,
+        .renderer_uniforms = role_particle_draw_renderer_uniforms,
+        .samplers = role_particle_draw_samplers,
+        .standard_semantics = role_particle_draw_standard_semantics,
+        .parameter_lut_stage = 15,
+        .pipeline_state = {
+            .blend = "premultiplied-alpha",
+            .output_alpha = "premultiplied",
         },
     },
 }};
@@ -1124,7 +1335,42 @@ inline constexpr std::array<MaterialContractCapability, 6> preset_simulation_tra
     {.slot = "u_impulseCount", .state = "optional"},
 }};
 
-inline constexpr std::array<MaterialPresetContract, 26> presets{{
+inline constexpr std::array<MaterialContractCapability, 5> preset_particle_process_standard_sampler_capabilities{{
+    {.slot = "s_particleState0", .state = "optional"},
+    {.slot = "s_particleState1", .state = "optional"},
+    {.slot = "s_particleState2", .state = "optional"},
+    {.slot = "s_emissionMask", .state = "optional"},
+    {.slot = "s_collisionMask", .state = "optional"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 8> preset_particle_process_standard_uniform_capabilities{{
+    {.slot = "u_simDeltaTime", .state = "optional"},
+    {.slot = "u_simResolution", .state = "optional"},
+    {.slot = "u_simParams", .state = "optional"},
+    {.slot = "u_spawnWindow", .state = "optional"},
+    {.slot = "u_emitterTransform", .state = "optional"},
+    {.slot = "u_impulsePos", .state = "optional"},
+    {.slot = "u_impulseDir", .state = "optional"},
+    {.slot = "u_impulseCount", .state = "optional"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 5> preset_particle_draw_standard_sampler_capabilities{{
+    {.slot = "s_texColor", .state = "optional"},
+    {.slot = "s_particleState0", .state = "optional"},
+    {.slot = "s_particleState1", .state = "optional"},
+    {.slot = "s_particleState2", .state = "optional"},
+    {.slot = "s_visualMask", .state = "optional"},
+}};
+
+inline constexpr std::array<MaterialContractCapability, 5> preset_particle_draw_standard_uniform_capabilities{{
+    {.slot = "u_particleParams", .state = "optional"},
+    {.slot = "u_emitterTransform", .state = "optional"},
+    {.slot = "u_particleView", .state = "optional"},
+    {.slot = "u_outputPipeline", .state = "optional"},
+    {.slot = "u_visualMask", .state = "optional"},
+}};
+
+inline constexpr std::array<MaterialPresetContract, 28> presets{{
     {
         .id = "engine-2d",
         .label = "Engine 2D",
@@ -1597,6 +1843,44 @@ inline constexpr std::array<MaterialPresetContract, 26> presets{{
         .default_parameters_json = "{\"u_advection\":{\"default\":[0,0],\"label\":\"Advection\",\"type\":\"vec2\"},\"u_decay\":{\"default\":1,\"label\":\"Decay\",\"type\":\"float\"},\"u_diffusion\":{\"default\":0,\"label\":\"Diffusion\",\"type\":\"float\"},\"u_impulseStrength\":{\"default\":1,\"label\":\"Impulse Strength\",\"type\":\"float\"}}",
         .preview = {
             .fixture = "simulation-state",
+            .geometry = "quad",
+            .background = "checker",
+        },
+    },
+    {
+        .id = "particle-process-standard",
+        .label = "Standard Particle Process",
+        .role = "particle-process",
+        .contract_identity = "noveltea.material-preset:particle-process-standard:1",
+        .contract_fingerprint = "sha256:0351e436b06182e7dd24aa4a82d444dc73381e6704ef7535387f04dc51f52c61",
+        .vertex_source = "engine:/particles/vs_particle_process.sc",
+        .fragment_source = "engine:/particles/fs_particle_process_standard.sc",
+        .varying_definition = "engine:/particles/process.varying.def.sc",
+        .program_name = "particle_process_standard",
+        .sampler_capabilities = preset_particle_process_standard_sampler_capabilities,
+        .uniform_capabilities = preset_particle_process_standard_uniform_capabilities,
+        .default_parameters_json = "{\"u_acceleration\":{\"default\":[0,0,0],\"label\":\"Emitter Acceleration\",\"type\":\"vec3\"},\"u_angularVelocity\":{\"default\":[0,0],\"label\":\"Spin (Min, Max Degrees per Second)\",\"type\":\"vec2\"},\"u_collisionMode\":{\"default\":0,\"label\":\"Collision (0 None, 1 Bounce, 2 Kill)\",\"type\":\"int\"},\"u_collisionRect\":{\"default\":[-500,-500,1000,1000],\"label\":\"Collision Mask Origin and Size\",\"type\":\"vec4\"},\"u_collisionThreshold\":{\"default\":0.5,\"label\":\"Collision Mask Threshold\",\"type\":\"float\"},\"u_damping\":{\"default\":0,\"label\":\"Damping\",\"type\":\"float\"},\"u_direction\":{\"default\":[0,1,0],\"label\":\"Direction\",\"type\":\"vec3\"},\"u_emissionShape\":{\"default\":0,\"label\":\"Emission Shape (0 Point, 1 Box, 2 Circle, 3 Sphere, 4 Edge, 5 Mask)\",\"type\":\"int\"},\"u_emissionSize\":{\"default\":[100,100,0],\"label\":\"Emission Size\",\"type\":\"vec3\"},\"u_gravity\":{\"default\":[0,0,0],\"label\":\"Gravity\",\"type\":\"vec3\"},\"u_impulseResponse\":{\"default\":1,\"label\":\"Impulse Response\",\"type\":\"float\"},\"u_lifetime\":{\"default\":[1,2],\"label\":\"Lifetime (Min, Max Seconds)\",\"type\":\"vec2\"},\"u_maskThreshold\":{\"default\":0.5,\"label\":\"Emission Mask Threshold\",\"type\":\"float\"},\"u_planar\":{\"default\":true,\"label\":\"Keep Motion in XY\",\"type\":\"bool\"},\"u_restitution\":{\"default\":0.5,\"label\":\"Bounce Restitution\",\"type\":\"float\"},\"u_rotationOverLife\":{\"default\":[{\"mode\":\"linear\",\"t\":0,\"value\":0}],\"label\":\"Rotation over Life (Degrees)\",\"type\":\"curve\"},\"u_scaleOverLife\":{\"default\":[{\"mode\":\"linear\",\"t\":0,\"value\":1}],\"label\":\"Scale over Life\",\"type\":\"curve\"},\"u_speed\":{\"default\":[50,100],\"label\":\"Speed (Min, Max)\",\"type\":\"vec2\"},\"u_speedOverLife\":{\"default\":[{\"mode\":\"linear\",\"t\":0,\"value\":1}],\"label\":\"Speed over Life\",\"type\":\"curve\"},\"u_spread\":{\"default\":15,\"label\":\"Spread (Degrees)\",\"type\":\"float\"},\"u_startRotation\":{\"default\":[0,0],\"label\":\"Start Rotation (Min, Max Degrees)\",\"type\":\"vec2\"},\"u_startScale\":{\"default\":[8,16],\"label\":\"Start Scale (Min, Max)\",\"type\":\"vec2\"},\"u_turbulence\":{\"default\":0,\"label\":\"Turbulence Strength\",\"type\":\"float\"},\"u_turbulenceScale\":{\"default\":0.01,\"label\":\"Turbulence Frequency\",\"type\":\"float\"},\"u_turbulenceSpeed\":{\"default\":0.5,\"label\":\"Turbulence Speed\",\"type\":\"float\"}}",
+        .preview = {
+            .fixture = "particle-state",
+            .geometry = "quad",
+            .background = "checker",
+        },
+    },
+    {
+        .id = "particle-draw-standard",
+        .label = "Standard Particle Draw",
+        .role = "particle-draw",
+        .contract_identity = "noveltea.material-preset:particle-draw-standard:1",
+        .contract_fingerprint = "sha256:588d679b6c93513aa0c5d11509b3c359040d972f7a5239a0bb6202b7411c1e1d",
+        .vertex_source = "engine:/particles/vs_particle_draw_standard.sc",
+        .fragment_source = "engine:/particles/fs_particle_draw_standard.sc",
+        .varying_definition = "engine:/particles/draw.varying.def.sc",
+        .program_name = "particle_draw_standard",
+        .sampler_capabilities = preset_particle_draw_standard_sampler_capabilities,
+        .uniform_capabilities = preset_particle_draw_standard_uniform_capabilities,
+        .default_parameters_json = "{\"u_colorOverLife\":{\"default\":[{\"rgba\":[1,1,1,1],\"t\":0}],\"label\":\"Color over Life\",\"type\":\"gradient\"},\"u_emission\":{\"default\":1,\"label\":\"HDR Emission\",\"type\":\"float\"},\"u_flipbookFps\":{\"default\":0,\"label\":\"Flipbook Frame Rate (0 Follows Life)\",\"type\":\"float\"},\"u_flipbookGrid\":{\"default\":[1,1],\"label\":\"Flipbook Columns and Rows\",\"type\":\"vec2\"},\"u_opacityOverLife\":{\"default\":[{\"mode\":\"linear\",\"t\":0,\"value\":1},{\"mode\":\"linear\",\"t\":0.75,\"value\":1},{\"mode\":\"linear\",\"t\":1,\"value\":0}],\"label\":\"Opacity over Life\",\"type\":\"curve\"},\"u_orientation\":{\"default\":0,\"label\":\"Orientation (0 Billboard, 1 Velocity, 2 Fixed)\",\"type\":\"int\"},\"u_size\":{\"default\":[1,1],\"label\":\"Quad Size\",\"type\":\"vec2\"},\"u_softness\":{\"default\":1,\"label\":\"Edge Softness\",\"type\":\"float\"},\"u_stretch\":{\"default\":0,\"label\":\"Velocity Stretch (Seconds)\",\"type\":\"float\"},\"u_tint\":{\"default\":[1,1,1,1],\"label\":\"Tint\",\"type\":\"color\"}}",
+        .preview = {
+            .fixture = "particle-state",
             .geometry = "quad",
             .background = "checker",
         },

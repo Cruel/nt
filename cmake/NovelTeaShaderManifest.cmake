@@ -45,6 +45,8 @@ set(NOVELTEA_SHADER_PROGRAMS
     transition_iris vs_postprocess_tint.sc fs_transition_iris.sc
     simulation_shallow_water simulation/vs_simulation.sc simulation/fs_simulation_shallow_water.sc
     simulation_trail_fade simulation/vs_simulation.sc simulation/fs_simulation_trail_fade.sc
+    particle_process_standard particles/vs_particle_process.sc particles/fs_particle_process_standard.sc
+    particle_draw_standard particles/vs_particle_draw_standard.sc particles/fs_particle_draw_standard.sc
     text     vs_text.sc     fs_text.sc
     active_text_glow vs_text.sc fs_active_text_glow.sc
     active_text_typewriter_fade vs_text.sc fs_text_typewriter_fade.sc

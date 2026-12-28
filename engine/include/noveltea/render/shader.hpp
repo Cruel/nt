@@ -41,6 +41,8 @@ enum class ShaderRole {
     Transition,
     Engine3D,
     Simulation,
+    ParticleProcess,
+    ParticleDraw,
 };
 
 enum class ShaderStage {

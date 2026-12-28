@@ -70,16 +70,134 @@ compiler certifies the interface for GLSL 330, ESSL 300, and Metal.
   second and a diffusion radius in texels. It interpolates previous-state taps in the shader
   and adds impulses to the red channel.
 
+## Particle state and drawing
+
+A particle pool is a square of texels, one per particle, stepped by a `particle-process` Material and
+drawn by a `particle-draw` Material. Both read the same three `vec4` values per particle. Always go
+through `NtParticle` from `engine:/nt_particle_state.sh`, which the two headers below include:
+
+| Stored vector | `NtParticle` fields |
+| --- | --- |
+| `state0` | `position` (xyz) and `age` in seconds |
+| `state1` | `velocity` (xyz) and `lifetime` in seconds |
+| `state2` | `rotation` in radians, `scale`, `seed` in `[0, 1)`, and `custom` for the author |
+
+A particle is dead when `lifetime <= 0` or `age >= lifetime` (`nt_particle_alive`).
+`nt_particle_random(particle, channel)` returns the same value for one particle and channel in every
+step and in the draw shader. `index` is the pool slot and is never stored.
+
+Half-float pools store age in ticks, because adding a small time step to seconds would stall. Shaders
+never see this: the headers convert at every load and store, and fields always hold seconds. Never
+read `s_particleState*` directly.
+
+### particle-process
+
+This role writes raw state with replacement writes, like `simulation`, to exactly `gl_FragData[0]`
+through `gl_FragData[2]`. `shaderOutput` is unavailable. A custom fragment defines two hooks and
+writes the result:
+
+```glsl
+$input v_texcoord0
+
+#include "bgfx_shader.sh"
+#include "nt_particle_process.sh"
+
+NtParticle nt_particle_spawn(NtParticle particle)
+{
+    particle.position = nt_emitter_point(vec3(nt_particle_random(particle, 0.0) * 100.0, 0.0, 0.0));
+    particle.lifetime = 2.0;
+    return particle;
+}
+
+NtParticle nt_particle_step(NtParticle particle, float dt)
+{
+    particle.velocity += vec3(0.0, 90.0, 0.0) * dt + nt_particle_impulse(particle.position);
+    particle.position += particle.velocity * dt;
+    return particle;
+}
+
+void main()
+{
+    NtParticle particle = nt_particle_process(v_texcoord0);
+    gl_FragData[0] = nt_particle_state0(particle);
+    gl_FragData[1] = nt_particle_state1(particle);
+    gl_FragData[2] = nt_particle_state2(particle);
+}
+```
+
+`nt_particle_process` runs the spawn hook for slots in the spawn window. For other live particles it
+advances `age`, then runs the step hook if the particle is still alive. Set `lifetime` to 0 to drop one.
+
+After preprocessing, the compiler rejects `dFdx`, `dFdy`, `fwidth`, `gl_FragCoord` and `discard`, so the
+hooks can later run in a compute shader. For the same reason, sample textures at an explicit level, with
+`texture2DLod` or `nt_particle_mask(sampler, uv, outside)`.
+
+| Renderer-owned input | Value |
+| --- | --- |
+| `s_particleState0` to `s_particleState2` | Previous state, stages 0 to 2, point and clamp. |
+| `u_simDeltaTime`, `u_simResolution` | As for [`simulation`](#simulation-data-output). |
+| `vec4 u_simParams` | Time in seconds, step index, seed, and seconds per stored age unit. |
+| `vec4 u_spawnWindow` | First slot, spawn count, capacity, and the random salt of this step. The window wraps at the capacity. |
+| `mat4 u_emitterTransform` | Emitter space to simulation space. Identity for local-space emitters. |
+| `vec4 u_impulsePos[8]` | Center in simulation space, and radius. |
+| `vec4 u_impulseDir[8]` | Direction and signed strength. A zero direction pushes away from the center. |
+| `vec4 u_impulseCount` | Number of live impulses in `.x`. |
+
+Author textures use stages 3 through 14. `engine.local_pointer` and `engine.local_pointer_state` are
+available as parameter bindings.
+
+`particle-process-standard` covers common effects through parameters. Its less obvious rules:
+
+- **Mask emission** (shape 5) spawns where red in `s_emissionMask` (stage 3) exceeds the threshold,
+  within `u_emissionSize`. It makes 16 random attempts at level 0. If none succeeds, the slot stays dead.
+- **Collision** reads `s_collisionMask` (stage 4) over `u_collisionRect`, given as origin and size in
+  simulation space. As in `s_boundaryMask`, white is open and black is solid. Bounce or kill applies in XY.
+- A negative size flips either mask along that axis.
+- `u_gravity` acts in simulation space. `u_acceleration` turns with the emitter.
+- Default speeds and scales suit 2D Canvas units. Lower them for 3D World.
+
+### particle-draw
+
+This role draws one quad per pool slot, blends premultiplied color and supports
+[`shaderOutput`](#dual-mode-sdr-and-linear-hdr-scene-fragments). The renderer supplies a static quad pool
+with one attribute, `vec3 a_position`: the corner in `[-0.5, 0.5]`, then the slot index.
+`nt_particle_draw.sh` provides `nt_particle_fetch`, `nt_particle_corner` (billboard, velocity-aligned or
+fixed quads), `nt_particle_clip_position` and `nt_particle_flipbook` for vertex shaders, and
+`nt_particle_output` for fragments, which applies the Visual Mask and the output pipeline.
+
+| Varying | Value |
+| --- | --- |
+| `vec4 v_color0` | Straight-alpha linear tint after the life curves. |
+| `vec4 v_texcoord0` | Flipbook UV in `.xy` and quad UV in `.zw`. |
+| `vec4 v_particle` | Normalized age, age in seconds, seed, and `custom`. |
+| `vec3 v_worldPos` | World position. |
+
+| Renderer-owned input | Value |
+| --- | --- |
+| `s_particleState0` to `s_particleState2` | Current state for the vertex shader, stages 1 to 3, point and clamp. |
+| `s_visualMask`, `vec4 u_visualMask[5]` | Visual Mask, stage 14. |
+| `vec4 u_particleParams` | Pool width, height, capacity, and seconds per stored age unit. |
+| `mat4 u_emitterTransform` | Simulation space to world space. Identity for world-space emitters. |
+| `vec4 u_particleView[3]` | Camera right, camera up, and the viewer: a position with w 1, or a direction with w 0. |
+| `vec4 u_outputPipeline` | The SDR or linear HDR selector. |
+
+`u_modelViewProj` starts from world space in this role. The sprite `s_texColor` (stage 0) belongs to the
+author and is sRGB, so sampling returns linear light. Without a texture it is white. Other author textures
+use stages 4 through 13.
+
+`particle-draw-standard` plays a sprite sheet once over the particle's life, or at `u_flipbookFps` when set,
+and adds `custom` to the frame number. `u_softness` fades the quad into a round spot. Set it to 0 to show a
+sprite's corners. `u_emission` multiplies color in linear HDR output only.
+
 ## Dual-mode SDR and linear HDR scene fragments
 
-Custom `engine-2d` and `engine-3d` fragment shaders default to SDR-only (`shaderOutput: sdr`).
+Custom `engine-2d`, `engine-3d` and `particle-draw` fragment shaders default to SDR-only (`shaderOutput: sdr`).
 A custom scene Material can opt into both SDR and linear HDR Stage Outputs with an inherited
 `shaderOutput: sdr-and-linear-hdr` while keeping one compiled program per Material per target
 variant. Replacing a fragment recertifies the new source against the effective `shaderOutput`.
 The `shaderOutput` field is available only to scene roles.
 
-The renderer supplies `uniform vec4 u_outputPipeline;` to `engine-2d` and `engine-3d` fragment
-stages:
+The renderer supplies `uniform vec4 u_outputPipeline;` to the fragment stages of these roles:
 
 - `u_outputPipeline.x` is `0.0` for SDR output and `1.0` for linear HDR output.
 - `u_outputPipeline.y` is `1.0` when `s_texColor` already holds linear light, as it does for a
@@ -134,7 +252,8 @@ vec4 color = noveltea_sample_gradient(u_ramp, t);
 - `t` is clamped to 0 to 1. `noveltea_sample_gradient` returns straight-alpha **linear-light** RGBA.
   Pass it to `noveltea_output_from_linear`, or convert it with `noveltea_linear_to_srgb` for display
   output.
-- The helpers do not exist in programs whose Material declares neither type.
+- The helpers do not exist in programs whose Material declares neither type. Both standard particle
+  presets declare some, so Materials based on them always have the helpers.
 
 All curves and gradients of a Material share one 128-texel-wide strip with one row each. The strip is
 `RGBA16F`, or `RGBA8` where the GPU cannot filter the float format. Each role fixes its stage as
@@ -143,7 +262,7 @@ All curves and gradients of a Material share one 128-texel-wide strip with one r
 | Role | Stage |
 | --- | --- |
 | `engine-3d` | 10 |
-| `simulation` | 15 |
+| `simulation`, `particle-process`, `particle-draw` | 15 |
 | All others | 12 |
 
 An author sampler may use that stage while the Material declares no curve or gradient. Using both is a
@@ -205,11 +324,11 @@ vec4 detail = noveltea_straight_texel(texture2D(s_detail, v_texcoord0), u_premul
 ```
 
 The result is straight RGBA whichever `alphaInterpretation` the Material sets. Do not convert numeric
-channels. Every role except `engine-3d` offers this input.
+channels. `engine-3d`, `simulation` and `particle-process` do not offer this input.
 
 ## Material roles and standard bindings
 
-The roles are `engine-2d`, `active-text`, `rmlui-decorator`, `postprocess`, `hotspot-overlay`, `transition` and `engine-3d`. A Material's role comes from its root preset and cannot be edited.
+The roles are `engine-2d`, `active-text`, `rmlui-decorator`, `postprocess`, `hotspot-overlay`, `transition`, `engine-3d`, `simulation`, `particle-process` and `particle-draw`. A Material's role comes from its root preset and cannot be edited.
 
 Standard engine bindings remain typed runtime-owned inputs. Examples include time, paint dimensions, raster/UI scale values, viewport dimensions, pointer state, and role-specific hotspot/RmlUi inputs. A reflected input can be author-settable or engine-bound, but not both.
 

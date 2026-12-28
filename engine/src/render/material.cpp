@@ -650,6 +650,10 @@ std::string_view to_string(ShaderRole role) noexcept
         return "engine-3d";
     case ShaderRole::Simulation:
         return "simulation";
+    case ShaderRole::ParticleProcess:
+        return "particle-process";
+    case ShaderRole::ParticleDraw:
+        return "particle-draw";
     }
     return "unknown";
 }

@@ -5,6 +5,7 @@ import { parseAssetData } from './authoring-assets';
 import type { AuthoringProject } from './authoring-project';
 import { materialContractRegistry } from './material-contract-registry.generated';
 import {
+  isSceneMaterialRole,
   materialShaderOutputValues,
   materialTextureAddressValues,
   materialTextureAlphaValues,
@@ -152,15 +153,11 @@ export const runtimeMaterialDefinitionSchema = strict({
         path: [key],
         message: '3D pipeline fields require the Engine3D role.',
       });
-  if (
-    material.shaderOutput !== undefined &&
-    material.role !== 'engine-2d' &&
-    material.role !== 'engine-3d'
-  )
+  if (material.shaderOutput !== undefined && !isSceneMaterialRole(material.role))
     context.addIssue({
       code: 'custom',
       path: ['shaderOutput'],
-      message: 'shaderOutput requires the Engine2D or Engine3D role.',
+      message: 'shaderOutput requires the Engine2D, Engine3D or particle-draw role.',
     });
 });
 export const shaderMaterialProjectWireSchema = strict({
@@ -445,9 +442,7 @@ export async function buildShaderMaterialProject(
       display_name: record.label,
       role: resolved.role,
       shader: shaderId,
-      ...(resolved.role === 'engine-2d' || resolved.role === 'engine-3d'
-        ? { shaderOutput: resolved.shaderOutput }
-        : {}),
+      ...(isSceneMaterialRole(resolved.role) ? { shaderOutput: resolved.shaderOutput } : {}),
       ...(resolved.role === 'engine-3d'
         ? {
             ...(resolved.provenance.alphaMode?.kind === 'material'

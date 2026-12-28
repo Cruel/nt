@@ -485,6 +485,23 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
 
 constexpr std::string_view k_parameter_lut_sampler = "s_paramLut";
 
+[[nodiscard]] bool is_scene_role(std::string_view role)
+{
+    return role == "engine-2d" || role == "engine-3d" || role == "particle-draw";
+}
+
+// Roles that write raw numeric state instead of color.
+[[nodiscard]] bool is_data_role(std::string_view role)
+{
+    return role == "simulation" || role == "particle-process";
+}
+
+// Roles of the stateful GPU runtime, which share uniform arrays and a fixed sampler layout.
+[[nodiscard]] bool is_gpu_state_role(std::string_view role)
+{
+    return is_data_role(role) || role == "particle-draw";
+}
+
 [[nodiscard]] bool validate_reflected_contract(const MaterialPresetContract& preset,
                                                const MaterialRoleContract& role, ShaderStage stage,
                                                std::string_view variant_name,
@@ -547,9 +564,9 @@ constexpr std::string_view k_parameter_lut_sampler = "s_paramLut";
                                         variant_name);
                 valid = false;
             }
-            if (role.id == "simulation" && input.register_index == 15) {
+            if (is_gpu_state_role(role.id) && input.register_index == 15) {
                 add_contract_diagnostic(diagnostics, stage, source_path,
-                                        "Simulation sampler stage 15 is reserved.", variant_name);
+                                        "Sampler stage 15 is reserved for s_paramLut.", variant_name);
                 valid = false;
             }
             if (role.id == "engine-3d" && input.register_index == 15 &&
@@ -600,7 +617,7 @@ constexpr std::string_view k_parameter_lut_sampler = "s_paramLut";
                     if (input.register_index == reserved.stage &&
                         ((role.id == "engine-3d" && (reserved.stage < 5 || reserved.stage > 11)) ||
                          reserved.source_ownership == "renderer" ||
-                         (role.id != "simulation" &&
+                         (!is_data_role(role.id) &&
                           sampler_capability(preset, reserved.name) != "disabled"))) {
                         add_contract_diagnostic(diagnostics, stage, source_path,
                                                 "Sampler '" + input.name +
@@ -666,6 +683,7 @@ constexpr std::string_view k_parameter_lut_sampler = "s_paramLut";
         for (const auto& uniform : role.renderer_uniforms) {
             // ActiveText style uniforms and scene-role uniforms are optional or fragment-only.
             if (role.id == "active-text" || role.id == "engine-3d" ||
+                role.id == "particle-draw" ||
                 (!uniform.stage.empty() && uniform.stage != "vertex"))
                 continue;
             const auto* input = find_input(uniform.name);
@@ -679,11 +697,11 @@ constexpr std::string_view k_parameter_lut_sampler = "s_paramLut";
         }
     } else {
         if (shader_output == MaterialShaderOutput::SdrAndLinearHdr) {
-            if (role.id != "engine-2d" && role.id != "engine-3d") {
+            if (!is_scene_role(role.id)) {
                 add_contract_diagnostic(
                     diagnostics, stage, source_path,
-                    "Dual-mode (sdr-and-linear-hdr) shader output requires the Engine2D or "
-                    "Engine3D role.",
+                    "Dual-mode (sdr-and-linear-hdr) shader output requires the Engine2D, "
+                    "Engine3D or particle-draw role.",
                     variant_name);
                 valid = false;
             } else {
@@ -736,7 +754,7 @@ constexpr std::string_view k_parameter_lut_sampler = "s_paramLut";
 }
 
 #if NOVELTEA_HAS_EMBEDDED_SHADERC
-[[nodiscard]] bool validate_simulation_preprocessed(
+[[nodiscard]] bool validate_gpu_state_preprocessed(
     const MaterialRoleContract& role, const std::string& source,
     std::span<const ShaderReflectedInput> reflected, ShaderStage stage,
     std::string_view variant, const std::filesystem::path& path,
@@ -754,7 +772,7 @@ constexpr std::string_view k_parameter_lut_sampler = "s_paramLut";
         if (slot == role.renderer_uniforms.end() || slot->array_size == 1 ||
             (*it)[2].str() != std::to_string(slot->array_size)) {
             add_contract_diagnostic(diagnostics, stage, path,
-                                    "Invalid simulation uniform array declaration for '" + name + "'.",
+                                    "Invalid renderer uniform array declaration for '" + name + "'.",
                                     variant);
             return false;
         }
@@ -766,21 +784,59 @@ constexpr std::string_view k_parameter_lut_sampler = "s_paramLut";
             std::ranges::find(reflected, slot.name, &ShaderReflectedInput::name) != reflected.end() &&
             std::ranges::find(certified_arrays, slot.name) == certified_arrays.end()) {
             add_contract_diagnostic(diagnostics, stage, path,
-                                    "Simulation uniform '" + std::string(slot.name) +
+                                    "Renderer uniform '" + std::string(slot.name) +
                                         "' requires array size " + std::to_string(slot.array_size) + ".",
                                     variant);
             return false;
         }
     }
 
+    if (stage != ShaderStage::Fragment || !is_data_role(role.id))
+        return true;
+
+    const bool particle = role.id == "particle-process";
+    if (particle) {
+        // A compute backend has none of these. Metal spells derivatives ddx and ddy, and always
+        // declares gl_FragCoord as an entry point argument.
+        static const std::regex fragment_only{
+            R"(\b(dFdx|dFdy|dFdxCoarse|dFdyCoarse|dFdxFine|dFdyFine|fwidth|fwidthCoarse|fwidthFine|ddx|ddy|ddx_coarse|ddy_coarse|ddx_fine|ddy_fine|gl_FragCoord(?!\s*:\s*SV_POSITION)|discard)\b)"};
+        std::smatch match;
+        if (std::regex_search(source, match, fragment_only)) {
+            auto name = match[1].str();
+            if (name.starts_with("dd"))
+                name = name[2] == 'x' ? "dFdx" : "dFdy";
+            add_contract_diagnostic(diagnostics, stage, path,
+                                    "A particle-process shader cannot use '" + name +
+                                        "', which exists only in fragment shaders. Use "
+                                        "explicit-level sampling, and set lifetime to 0 to drop a "
+                                        "particle.",
+                                    variant);
+            return false;
+        }
+        for (const auto* attachment : {"0", "1", "2"}) {
+            const std::regex write{std::string(R"(\bgl_FragData\s*\[\s*)") + attachment +
+                                   R"(\s*\]|\bbgfx_FragData)" + attachment + R"(\b)"};
+            if (!std::regex_search(source, write)) {
+                add_contract_diagnostic(diagnostics, stage, path,
+                                        "A particle-process shader must write gl_FragData[0], "
+                                        "gl_FragData[1] and gl_FragData[2].",
+                                        variant);
+                return false;
+            }
+        }
+    }
+
     // Metal shaderc redirects unsupported color targets to its discard variable.
-    static const std::regex invalid_output{
+    static const std::regex invalid_simulation_output{
         R"(\bgl_FragData\s*\[(?!\s*[0-3]\s*\])|\bbgfx_FragData(?:[4-9]|\d{2,})\b)"};
-    if (stage == ShaderStage::Fragment &&
-        (std::regex_search(source, invalid_output) ||
+    static const std::regex invalid_particle_output{
+        R"(\bgl_FragData\s*\[(?!\s*[0-2]\s*\])|\bbgfx_FragData(?:[3-9]|\d{2,})\b)"};
+    if ((std::regex_search(source,
+                           particle ? invalid_particle_output : invalid_simulation_output) ||
          (variant == "metal" && source.find("bgfx_VoidFrag") != source.rfind("bgfx_VoidFrag")))) {
         add_contract_diagnostic(diagnostics, stage, path,
-                                "Simulation output must target attachments 0 through 3.", variant);
+                                particle ? "Particle output must target attachments 0 through 2."
+                                         : "Simulation output must target attachments 0 through 3.", variant);
         return false;
     }
     return true;
@@ -2124,18 +2180,18 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
             return result;
         }
         if (request.shader_output == MaterialShaderOutput::SdrAndLinearHdr &&
-            role_contract->id != "engine-2d" && role_contract->id != "engine-3d") {
+            !is_scene_role(role_contract->id)) {
             add_contract_diagnostic(
                 result.diagnostics, ShaderStage::Fragment, {},
-                "Dual-mode (sdr-and-linear-hdr) shader output requires the Engine2D or Engine3D "
-                "role.");
+                "Dual-mode (sdr-and-linear-hdr) shader output requires the Engine2D, Engine3D "
+                "or particle-draw role.");
             return result;
         }
     } else if (request.shader_output == MaterialShaderOutput::SdrAndLinearHdr) {
         add_contract_diagnostic(
             result.diagnostics, ShaderStage::Fragment, {},
-            "Dual-mode (sdr-and-linear-hdr) shader output requires an Engine2D or Engine3D "
-            "Material preset contract.");
+            "Dual-mode (sdr-and-linear-hdr) shader output requires an Engine2D, Engine3D "
+            "or particle-draw Material preset contract.");
         return result;
     }
 
@@ -2402,8 +2458,8 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                 // cache_entry_matches(). Preserve the sampler-stage evidence
                 // derived from preprocessed includes in that same cache
                 // generation instead of preprocessing on every binary hit.
-                const bool simulation = role_contract && role_contract->id == "simulation";
-                const auto probe_schema = simulation ? "preprocessed-simulation-v1" : "preprocessed-v1";
+                const bool gpu_state = role_contract && is_gpu_state_role(role_contract->id);
+                const auto probe_schema = gpu_state ? "preprocessed-simulation-v1" : "preprocessed-v1";
                 std::vector<std::pair<std::string, std::uint16_t>> sampler_stages;
                 bool have_sampler_stages = false;
                 if (cache_hit) {
@@ -2514,7 +2570,7 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                             return AppendStatus::ContractFailed;
                         }
                     }
-                    if (simulation && !validate_simulation_preprocessed(
+                    if (gpu_state && !validate_gpu_state_preprocessed(
                                           *role_contract, preprocessed.payload, reflected->inputs,
                                           stage.stage, variant.name, stage.source.path, result.diagnostics))
                         return AppendStatus::ContractFailed;
@@ -2522,7 +2578,7 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                         sampler_stage_declarations(preprocessed.payload, "NOVELTEA_SAMPLER_STAGE(");
                 }
                 for (auto& input : reflected->inputs) {
-                    if (simulation && input.kind == ShaderReflectedInputKind::Uniform) {
+                    if (gpu_state && input.kind == ShaderReflectedInputKind::Uniform) {
                         const auto slot = std::ranges::find(role_contract->renderer_uniforms,
                                                             input.name, &MaterialContractInterfaceSlot::name);
                         if (slot != role_contract->renderer_uniforms.end() && input.array_size > 0 &&
@@ -2664,7 +2720,8 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
         }
     }
 
-    if (role_contract && (role_contract->id == "engine-3d" || role_contract->id == "simulation")) {
+    if (role_contract &&
+        (role_contract->id == "engine-3d" || is_gpu_state_role(role_contract->id))) {
         // A draw has one texture binding per stage, even when both shader
         // stages sample it. Validate the combined interface for each profile.
         for (const auto& variant : effective_options.variants) {
@@ -2686,8 +2743,7 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                             output.stage, variant.name,
                             source != stages.end() ? source->source.path : std::filesystem::path{},
                             output.output_path, {}, 0,
-                            std::string(role_contract->id == "engine-3d" ? "Engine3D" : "Simulation") +
-                                " sampler stage " +
+                            std::string(role_contract->id) + " sampler stage " +
                                 std::to_string(input.register_index) +
                                 " is shared by '" + std::string(name) + "' and '" + input.name +
                                 "'.");

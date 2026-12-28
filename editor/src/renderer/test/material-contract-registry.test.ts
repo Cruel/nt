@@ -11,7 +11,7 @@ import {
 } from '../../shared/project-schema/authoring-material-presets';
 
 describe('Material contract registry projection', () => {
-  it('defines the eight current roles and twenty-six stable V1 preset identities', () => {
+  it('defines the ten current roles and twenty-eight stable V1 preset identities', () => {
     expect(materialContractRoleIds).toEqual([
       'engine-2d',
       'active-text',
@@ -21,6 +21,8 @@ describe('Material contract registry projection', () => {
       'transition',
       'engine-3d',
       'simulation',
+      'particle-process',
+      'particle-draw',
     ]);
     expect(materialContractPresetIds).toEqual([
       'engine-2d',
@@ -49,6 +51,8 @@ describe('Material contract registry projection', () => {
       'engine-3d-mtoon',
       'simulation-shallow-water',
       'simulation-trail-fade',
+      'particle-process-standard',
+      'particle-draw-standard',
     ]);
     expect(materialPresetIdValues).toEqual(materialContractPresetIds);
 
@@ -99,6 +103,37 @@ describe('Material contract registry projection', () => {
         filterPolicy: ['nearest'],
       })),
     );
+  });
+
+  it('declares particle state samplers and output for the process and draw roles', () => {
+    const role = (id: string) =>
+      materialContractRegistry.roles.find((candidate) => candidate.id === id)!;
+    const process = role('particle-process');
+    const draw = role('particle-draw');
+    expect(process.pipelineState).toEqual({ blend: 'replace', outputAlpha: 'data' });
+    expect(draw.pipelineState).toEqual({
+      blend: 'premultiplied-alpha',
+      outputAlpha: 'premultiplied',
+    });
+    for (const [contract, firstStage] of [
+      [process, 0],
+      [draw, 1],
+    ] as const) {
+      expect(contract.parameterLutStage).toBe(15);
+      expect(
+        contract.reservedInterface.samplers.filter(({ name }) =>
+          name.startsWith('s_particleState'),
+        ),
+      ).toMatchObject(
+        [0, 1, 2].map((index) => ({
+          name: `s_particleState${index}`,
+          stage: firstStage + index,
+          sourceOwnership: 'renderer',
+          addressPolicy: ['clamp'],
+          filterPolicy: ['nearest'],
+        })),
+      );
+    }
   });
 
   it('projects the canonical renderer-owned Engine2D draw texture contract without exposing it as author configuration', () => {
@@ -228,6 +263,8 @@ describe('Material contract registry projection', () => {
       transition: 12,
       'engine-3d': 10,
       simulation: 15,
+      'particle-process': 15,
+      'particle-draw': 15,
     });
     expect(
       materialContractRegistry.presets

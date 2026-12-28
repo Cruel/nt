@@ -158,6 +158,8 @@ const compiledMaterialRoleSchema = z.enum([
   'transition',
   'engine-3d',
   'simulation',
+  'particle-process',
+  'particle-draw',
 ]);
 const compiledMaterialParameterTypeSchema = z.enum([
   'float',
@@ -223,11 +225,16 @@ const compiledMaterialInterfaceSchema = strict({
     .max(5)
     .optional(),
 }).superRefine((value, context) => {
-  if (value.shaderOutput !== undefined && value.role !== 'engine-2d' && value.role !== 'engine-3d')
+  if (
+    value.shaderOutput !== undefined &&
+    value.role !== 'engine-2d' &&
+    value.role !== 'engine-3d' &&
+    value.role !== 'particle-draw'
+  )
     context.addIssue({
       code: 'custom',
       path: ['shaderOutput'],
-      message: 'shaderOutput requires the engine-2d or engine-3d role.',
+      message: 'shaderOutput requires the engine-2d, engine-3d or particle-draw role.',
     });
 });
 const materialApplicationParameterSourceSchema = z.discriminatedUnion('kind', [

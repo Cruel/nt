@@ -45,6 +45,14 @@ export type MaterialTextureAddress = (typeof materialTextureAddressValues)[numbe
 export type MaterialTextureFilter = (typeof materialTextureFilterValues)[number];
 export type MaterialTextureColorSpace = (typeof materialTextureColorSpaceValues)[number];
 export type MaterialTextureAlpha = (typeof materialTextureAlphaValues)[number];
+/** Roles that draw into a Stage and so choose between SDR and linear HDR output. */
+export function isSceneMaterialRole(role: string): boolean {
+  return role === 'engine-2d' || role === 'engine-3d' || role === 'particle-draw';
+}
+/** Roles that need live GPU state, so only the native preview can show them. */
+export function isGpuStateMaterialRole(role: string | undefined): boolean {
+  return role === 'simulation' || role === 'particle-process' || role === 'particle-draw';
+}
 export type MaterialShaderOutput = (typeof materialShaderOutputValues)[number];
 
 export const assetTextureRefSchema = z
@@ -455,7 +463,7 @@ function resolvedFromPreset(preset: MaterialPresetDefinition): ResolvedMaterialD
     'preview.background',
   ])
     provenance[key] = { kind: 'preset', id: preset.id };
-  const sceneRole = preset.role === 'engine-2d' || preset.role === 'engine-3d';
+  const sceneRole = isSceneMaterialRole(preset.role);
   return {
     preset,
     role: preset.role,
@@ -523,7 +531,7 @@ function applyMaterialOverrides(
   const authoredShaderOutput = data.shaderOutput ?? base.authoredShaderOutput;
   if (data.shaderOutput !== undefined) provenance.shaderOutput = source;
   const customFragment = fragmentSource !== base.preset.fragmentSource;
-  const sceneRole = base.role === 'engine-2d' || base.role === 'engine-3d';
+  const sceneRole = isSceneMaterialRole(base.role);
   const shaderOutput: MaterialShaderOutput = sceneRole
     ? customFragment
       ? (authoredShaderOutput ?? 'sdr')
@@ -615,7 +623,7 @@ export function resolveMaterialData(
   const roleContract = materialContractRegistry.roles.find(
     (candidate) => candidate.id === rootPreset.role,
   );
-  const sceneRole = rootPreset.role === 'engine-2d' || rootPreset.role === 'engine-3d';
+  const sceneRole = isSceneMaterialRole(rootPreset.role);
   for (const entry of chain.reverse()) {
     if (rootPreset.role !== 'engine-3d') {
       for (const key of ['alphaMode', 'alphaCutoff', 'doubleSided'] as const)
@@ -631,7 +639,7 @@ export function resolveMaterialData(
       diagnostics.push(
         diagnostic(
           `/materials/${entry.id}/data/shaderOutput`,
-          'shaderOutput requires the Engine2D or Engine3D role.',
+          'shaderOutput requires the Engine2D, Engine3D or particle-draw role.',
         ),
       );
     for (const slot of roleContract?.reservedInterface.rendererUniforms ?? [])
@@ -778,11 +786,11 @@ export function validateMaterialData(
       const contractSampler = materialContractRegistry.roles
         .find((role) => role.id === resolved.role)
         ?.reservedInterface.samplers.find((sampler) => sampler.name === name);
-      if (resolved.role === 'simulation' && texture.binding != null)
+      if (isGpuStateMaterialRole(resolved.role) && texture.binding != null)
         diagnostics.push(
           diagnostic(
             `${base}/textures/${name}/binding`,
-            'Simulation samplers cannot use color renderer bindings.',
+            'Simulation and particle samplers cannot use color renderer bindings.',
           ),
         );
       if (

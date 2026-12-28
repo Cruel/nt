@@ -152,7 +152,7 @@ bool is_renderer_uniform(std::string_view role_id, std::string_view name)
 
 bool is_scene_role(std::string_view role_id)
 {
-    return role_id == "engine-2d" || role_id == "engine-3d";
+    return role_id == "engine-2d" || role_id == "engine-3d" || role_id == "particle-draw";
 }
 
 struct MaterialChain {
@@ -301,7 +301,7 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
             const auto mode = string_of(value);
             if (!scene_role)
                 add(result, "/data/shaderOutput", "material.shader-output.role",
-                    "shaderOutput requires the Engine2D or Engine3D role.");
+                    "shaderOutput requires the Engine2D, Engine3D or particle-draw role.");
             else if (mode != "sdr" && mode != "sdr-and-linear-hdr")
                 add(result, "/data/shaderOutput", "material.shader-output.value",
                     "shaderOutput must be sdr or sdr-and-linear-hdr.");
@@ -449,10 +449,11 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
             }
         const auto& texture = entry.value();
         const bool renderer_owned = sampler && text(sampler, "sourceOwnership") == "renderer";
-        if (role_id == "simulation" && texture.contains("binding") &&
-            !texture.at("binding").is_null())
+        if ((role_id == "simulation" || role_id == "particle-process" ||
+             role_id == "particle-draw") &&
+            texture.contains("binding") && !texture.at("binding").is_null())
             add(result, path + "/binding", "material.texture.binding",
-                "Simulation samplers cannot use color renderer bindings.");
+                "Simulation and particle samplers cannot use color renderer bindings.");
         if (texture.contains("source") &&
             (renderer_owned ||
              (custom && member(&texture, "binding") && !texture.at("binding").is_null())))

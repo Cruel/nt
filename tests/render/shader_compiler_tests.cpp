@@ -384,6 +384,7 @@ TEST_CASE("shipped Material preset programs pass canonical contract certificatio
             .varying_definition = std::string(preset.varying_definition),
             .interface_contract = std::string(preset.contract_identity),
             .interface_fingerprint = std::string(preset.contract_fingerprint),
+            .parameter_lut = preset.role.starts_with("particle-"),
         };
         const auto result = compiler.compile_source_program(request, options);
         for (const auto& diagnostic : result.diagnostics)
@@ -1266,6 +1267,130 @@ TEST_CASE("simulation fragments certify raw MRT and renderer impulse arrays acro
     write_text(fragment, source(14, "", "u_amount", 3));
     request.shader_output = MaterialShaderOutput::SdrAndLinearHdr;
     CHECK_FALSE(compiler.compile_source_program(request, options).success());
+    std::filesystem::remove_all(temp);
+}
+
+TEST_CASE("particle shaders certify their presets and custom hooks across profiles")
+{
+    using namespace noveltea;
+    const auto temp = unique_temp_dir("particle-contract");
+    auto options = make_options(temp);
+    options.engine_shader_root = std::filesystem::path(NOVELTEA_SOURCE_DIR) / "engine/shaders/bgfx";
+    options.variants = shader_compile_variants_from_names({"glsl-330", "essl-300", "metal"});
+    const ShaderCompilerService compiler;
+    const auto request_for = [](std::string_view id) {
+        const auto* preset = material_preset_contract(id);
+        REQUIRE(preset != nullptr);
+        return ShaderSourceProgramRequest{
+            .vertex_source = std::string(preset->vertex_source),
+            .fragment_source = std::string(preset->fragment_source),
+            .varying_definition = std::string(preset->varying_definition),
+            .interface_contract = std::string(preset->contract_identity),
+            .interface_fingerprint = std::string(preset->contract_fingerprint),
+            .parameter_lut = true,
+        };
+    };
+    const auto check_success = [&](const ShaderSourceProgramRequest& request) {
+        const auto compiled = compiler.compile_source_program(request, options);
+        for (const auto& diagnostic : compiled.diagnostics)
+            UNSCOPED_INFO(diagnostic.message);
+        CHECK(compiled.success());
+        CHECK(compiled.outputs.size() == 6);
+        return compiled;
+    };
+
+    auto draw = request_for("particle-draw-standard");
+    draw.shader_output = MaterialShaderOutput::SdrAndLinearHdr;
+    check_success(draw);
+    auto process = request_for("particle-process-standard");
+    const auto standard = check_success(process);
+    for (const auto& output : standard.outputs)
+        if (output.stage == ShaderStage::Fragment) {
+            const auto impulse = std::ranges::find(output.reflected_inputs, "u_impulsePos",
+                                                   &ShaderReflectedInput::name);
+            REQUIRE(impulse != output.reflected_inputs.end());
+            CHECK(impulse->array_size == 8);
+        }
+
+    const auto fragment = options.project_root / "shaders/custom.fs.sc";
+    process.fragment_source = "project:/shaders/custom.fs.sc";
+    process.parameter_lut = false;
+    // The comment proves that only live code after preprocessing is checked.
+    const auto hooks = [](std::string_view statement, std::string_view outputs, int stage = 3) {
+        return "$input v_texcoord0\n#include \"bgfx_shader.sh\"\n"
+               "#include \"nt_particle_process.sh\"\n"
+               "SAMPLER2D(s_wind, " +
+               std::to_string(stage) +
+               ");\nuniform vec4 u_push;\nuniform vec4 u_pointer;\n"
+               "#define NT_EDGE(x) dFdx(x)\n"
+               "// discard, dFdx and gl_FragCoord are unavailable here.\n"
+               "NtParticle nt_particle_spawn(NtParticle particle) {\n"
+               "  particle.lifetime = 2.0; return particle; }\n"
+               "NtParticle nt_particle_step(NtParticle particle, float dt) {\n"
+               "  particle.velocity += (u_push.xyz + u_pointer.xyz + "
+               "nt_particle_mask(s_wind, particle.position.xy, 0.0).xyz) * dt;\n  " +
+               std::string(statement) +
+               "\n  return particle; }\n"
+               "void main() {\n  NtParticle particle = nt_particle_process(v_texcoord0);\n" +
+               std::string(outputs) + "}\n";
+    };
+    constexpr std::string_view all = "  gl_FragData[0] = nt_particle_state0(particle);\n"
+                                     "  gl_FragData[1] = nt_particle_state1(particle);\n"
+                                     "  gl_FragData[2] = nt_particle_state2(particle);\n";
+    write_text(fragment, hooks("", all));
+    check_success(process);
+
+    const auto check_rejected = [&](const std::string& source, std::string_view message) {
+        write_text(fragment, source);
+        for (const auto& variant : options.variants) {
+            auto target = options;
+            target.variants = {variant};
+            CAPTURE(variant.name, message);
+            const auto rejected = compiler.compile_source_program(process, target);
+            CHECK_FALSE(rejected.success());
+            CHECK(diagnostic_mentions(rejected, std::string(message)));
+        }
+    };
+    check_rejected(hooks("particle.custom = NT_EDGE(particle.age);", all), "'dFdx'");
+    check_rejected(hooks("particle.custom = dFdy(particle.age);", all), "'dFdy'");
+    check_rejected(hooks("particle.custom = fwidth(particle.age);", all), "'fwidth'");
+    check_rejected(hooks("if (particle.age > 1.0) discard;", all), "'discard'");
+    check_rejected(hooks("", "  particle.custom = gl_FragCoord.x;\n" + std::string(all)),
+                   "'gl_FragCoord'");
+    check_rejected(hooks("", all.substr(0, all.find("  gl_FragData[2]"))), "must write");
+    check_rejected(hooks("", std::string(all) + "  gl_FragData[3] = vec4_splat(1.0);\n"),
+                   "attachments 0 through 2");
+    check_rejected(hooks("", all, 2), "stage 2");
+    check_rejected(hooks("", all, 15), "stage 15");
+    process.parameter_lut = true;
+    check_rejected(hooks("", all, 15), "reserved for s_paramLut");
+    process.shader_output = MaterialShaderOutput::SdrAndLinearHdr;
+    CHECK_FALSE(compiler.compile_source_program(process, options).success());
+
+    // Custom particle-draw fragments: a live output pipeline is required for HDR.
+    const auto sprite = [](std::string_view color, int stage) {
+        return "$input v_color0, v_texcoord0, v_particle, v_worldPos\n"
+               "#include \"bgfx_shader.sh\"\n#include \"nt_particle_draw.sh\"\n"
+               "SAMPLER2D(s_detail, " +
+               std::to_string(stage) +
+               ");\nvoid main() {\n"
+               "  vec4 color = texture2D(s_detail, v_texcoord0.xy) * v_color0 * v_particle.x;\n"
+               "  gl_FragColor = " +
+               std::string(color) + ";\n}\n";
+    };
+    constexpr std::string_view output = "nt_particle_output(color, v_texcoord0.zw, v_worldPos)";
+    draw.fragment_source = "project:/shaders/custom.fs.sc";
+    write_text(fragment, sprite(output, 13));
+    check_success(draw);
+    write_text(fragment, sprite("color", 13));
+    CHECK_FALSE(compiler.compile_source_program(draw, options).success());
+    draw.shader_output = MaterialShaderOutput::Sdr;
+    check_success(draw);
+    for (const int stage : {0, 1, 3, 14, 15}) {
+        CAPTURE(stage);
+        write_text(fragment, sprite(output, stage));
+        CHECK_FALSE(compiler.compile_source_program(draw, options).success());
+    }
     std::filesystem::remove_all(temp);
 }
 

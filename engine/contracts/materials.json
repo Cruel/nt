@@ -1116,6 +1116,247 @@
         "blend": "replace",
         "outputAlpha": "data"
       }
+    },
+    {
+      "id": "particle-process",
+      "parameterLutStage": 15,
+      "reservedInterface": {
+        "attributes": [
+          { "name": "a_position", "physicalType": "vec2", "semantic": "POSITION" },
+          { "name": "a_texcoord0", "physicalType": "vec2", "semantic": "TEXCOORD0" }
+        ],
+        "varyings": [{ "name": "v_texcoord0", "physicalType": "vec2", "semantic": "TEXCOORD0" }],
+        "predefinedUniforms": [{ "name": "u_modelViewProj", "physicalType": "mat4", "semantic": "bgfx.model_view_projection" }],
+        "rendererUniforms": [
+          {
+            "name": "u_simDeltaTime",
+            "physicalType": "vec4",
+            "semantic": "engine.simDeltaTime",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_simResolution",
+            "physicalType": "vec4",
+            "semantic": "engine.simResolution",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_simParams",
+            "physicalType": "vec4",
+            "semantic": "engine.simParams",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_spawnWindow",
+            "physicalType": "vec4",
+            "semantic": "engine.spawnWindow",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_emitterTransform",
+            "physicalType": "mat4",
+            "semantic": "engine.emitterTransform",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_impulsePos",
+            "physicalType": "vec4",
+            "semantic": "engine.impulsePos",
+            "arraySize": 8,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_impulseDir",
+            "physicalType": "vec4",
+            "semantic": "engine.impulseDir",
+            "arraySize": 8,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_impulseCount",
+            "physicalType": "vec4",
+            "semantic": "engine.impulseCount",
+            "arraySize": 1,
+            "stage": "fragment"
+          }
+        ],
+        "samplers": [
+          {
+            "name": "s_particleState0",
+            "semantic": "engine.particleState0",
+            "physicalType": "texture2d",
+            "stage": 0,
+            "sourceOwnership": "renderer",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["nearest"],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_particleState1",
+            "semantic": "engine.particleState1",
+            "physicalType": "texture2d",
+            "stage": 1,
+            "sourceOwnership": "renderer",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["nearest"],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_particleState2",
+            "semantic": "engine.particleState2",
+            "physicalType": "texture2d",
+            "stage": 2,
+            "sourceOwnership": "renderer",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["nearest"],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_emissionMask",
+            "semantic": "material.emissionMask",
+            "physicalType": "texture2d",
+            "stage": 3,
+            "sourceOwnership": "author",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["linear"],
+            "colorSpacePolicy": ["linear"],
+            "alphaPolicy": ["straight"],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_collisionMask",
+            "semantic": "material.collisionMask",
+            "physicalType": "texture2d",
+            "stage": 4,
+            "sourceOwnership": "author",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["linear"],
+            "colorSpacePolicy": ["linear"],
+            "alphaPolicy": ["straight"],
+            "observation": "linear-data"
+          }
+        ]
+      },
+      "standardSemanticAvailability": [
+        { "semantic": "engine.local_pointer", "logicalType": "vec4" },
+        { "semantic": "engine.local_pointer_state", "logicalType": "vec4" }
+      ],
+      "pipelineState": { "blend": "replace", "outputAlpha": "data" }
+    },
+    {
+      "id": "particle-draw",
+      "parameterLutStage": 15,
+      "reservedInterface": {
+        "attributes": [{ "name": "a_position", "physicalType": "vec3", "semantic": "POSITION" }],
+        "varyings": [
+          { "name": "v_color0", "physicalType": "vec4", "semantic": "COLOR0" },
+          { "name": "v_texcoord0", "physicalType": "vec4", "semantic": "TEXCOORD0" },
+          { "name": "v_particle", "physicalType": "vec4", "semantic": "TEXCOORD1" },
+          { "name": "v_worldPos", "physicalType": "vec3", "semantic": "TEXCOORD2" }
+        ],
+        "predefinedUniforms": [{ "name": "u_modelViewProj", "physicalType": "mat4", "semantic": "bgfx.model_view_projection" }],
+        "rendererUniforms": [
+          {
+            "name": "u_particleParams",
+            "physicalType": "vec4",
+            "semantic": "engine.particleParams",
+            "arraySize": 1,
+            "stage": "vertex"
+          },
+          {
+            "name": "u_emitterTransform",
+            "physicalType": "mat4",
+            "semantic": "engine.emitterTransform",
+            "arraySize": 1,
+            "stage": "vertex"
+          },
+          {
+            "name": "u_particleView",
+            "physicalType": "vec4",
+            "semantic": "engine.particleView",
+            "arraySize": 3,
+            "stage": "vertex"
+          },
+          {
+            "name": "u_outputPipeline",
+            "physicalType": "vec4",
+            "semantic": "engine.outputPipeline",
+            "arraySize": 1,
+            "stage": "fragment"
+          },
+          {
+            "name": "u_visualMask",
+            "physicalType": "vec4",
+            "semantic": "engine.visualMask",
+            "arraySize": 5,
+            "stage": "fragment"
+          }
+        ],
+        "samplers": [
+          {
+            "name": "s_texColor",
+            "semantic": "material.particleSprite",
+            "physicalType": "texture2d",
+            "stage": 0,
+            "sourceOwnership": "author",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["nearest", "linear"],
+            "colorSpacePolicy": ["srgb"],
+            "alphaPolicy": ["straight"],
+            "observation": "rgba-color"
+          },
+          {
+            "name": "s_particleState0",
+            "semantic": "engine.particleState0",
+            "physicalType": "texture2d",
+            "stage": 1,
+            "sourceOwnership": "renderer",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["nearest"],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_particleState1",
+            "semantic": "engine.particleState1",
+            "physicalType": "texture2d",
+            "stage": 2,
+            "sourceOwnership": "renderer",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["nearest"],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_particleState2",
+            "semantic": "engine.particleState2",
+            "physicalType": "texture2d",
+            "stage": 3,
+            "sourceOwnership": "renderer",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["nearest"],
+            "observation": "linear-data"
+          },
+          {
+            "name": "s_visualMask",
+            "semantic": "engine.visual_mask",
+            "physicalType": "texture2d",
+            "stage": 14,
+            "sourceOwnership": "renderer",
+            "addressPolicy": ["clamp"],
+            "filterPolicy": ["linear"],
+            "observation": "color"
+          }
+        ]
+      },
+      "standardSemanticAvailability": [
+        { "semantic": "engine.premultiplied_textures", "logicalType": "vec4" },
+        { "semantic": "engine.time", "logicalType": "float" }
+      ],
+      "pipelineState": { "blend": "premultiplied-alpha", "outputAlpha": "premultiplied" }
     }
   ],
   "presets": [
@@ -2218,6 +2459,124 @@
         "geometry": "quad",
         "background": "checker"
       }
+    },
+    {
+      "id": "particle-process-standard",
+      "label": "Standard Particle Process",
+      "role": "particle-process",
+      "contractIdentity": "noveltea.material-preset:particle-process-standard:1",
+      "shader": {
+        "vertexSource": "engine:/particles/vs_particle_process.sc",
+        "fragmentSource": "engine:/particles/fs_particle_process_standard.sc",
+        "varyingDefinition": "engine:/particles/process.varying.def.sc",
+        "programName": "particle_process_standard",
+        "standardUniforms": {}
+      },
+      "capabilities": {
+        "samplers": {
+          "s_particleState0": "optional",
+          "s_particleState1": "optional",
+          "s_particleState2": "optional",
+          "s_emissionMask": "optional",
+          "s_collisionMask": "optional"
+        },
+        "uniforms": {
+          "u_simDeltaTime": "optional",
+          "u_simResolution": "optional",
+          "u_simParams": "optional",
+          "u_spawnWindow": "optional",
+          "u_emitterTransform": "optional",
+          "u_impulsePos": "optional",
+          "u_impulseDir": "optional",
+          "u_impulseCount": "optional"
+        }
+      },
+      "defaultParameters": {
+        "u_emissionShape": {
+          "type": "int",
+          "default": 0,
+          "label": "Emission Shape (0 Point, 1 Box, 2 Circle, 3 Sphere, 4 Edge, 5 Mask)"
+        },
+        "u_emissionSize": { "type": "vec3", "default": [100, 100, 0], "label": "Emission Size" },
+        "u_maskThreshold": { "type": "float", "default": 0.5, "label": "Emission Mask Threshold" },
+        "u_lifetime": { "type": "vec2", "default": [1, 2], "label": "Lifetime (Min, Max Seconds)" },
+        "u_direction": { "type": "vec3", "default": [0, 1, 0], "label": "Direction" },
+        "u_spread": { "type": "float", "default": 15, "label": "Spread (Degrees)" },
+        "u_planar": { "type": "bool", "default": true, "label": "Keep Motion in XY" },
+        "u_speed": { "type": "vec2", "default": [50, 100], "label": "Speed (Min, Max)" },
+        "u_startScale": { "type": "vec2", "default": [8, 16], "label": "Start Scale (Min, Max)" },
+        "u_startRotation": { "type": "vec2", "default": [0, 0], "label": "Start Rotation (Min, Max Degrees)" },
+        "u_angularVelocity": { "type": "vec2", "default": [0, 0], "label": "Spin (Min, Max Degrees per Second)" },
+        "u_gravity": { "type": "vec3", "default": [0, 0, 0], "label": "Gravity" },
+        "u_acceleration": { "type": "vec3", "default": [0, 0, 0], "label": "Emitter Acceleration" },
+        "u_damping": { "type": "float", "default": 0, "label": "Damping" },
+        "u_turbulence": { "type": "float", "default": 0, "label": "Turbulence Strength" },
+        "u_turbulenceScale": { "type": "float", "default": 0.01, "label": "Turbulence Frequency" },
+        "u_turbulenceSpeed": { "type": "float", "default": 0.5, "label": "Turbulence Speed" },
+        "u_scaleOverLife": { "type": "curve", "default": [{ "t": 0, "value": 1, "mode": "linear" }], "label": "Scale over Life" },
+        "u_rotationOverLife": {
+          "type": "curve",
+          "default": [{ "t": 0, "value": 0, "mode": "linear" }],
+          "label": "Rotation over Life (Degrees)"
+        },
+        "u_speedOverLife": { "type": "curve", "default": [{ "t": 0, "value": 1, "mode": "linear" }], "label": "Speed over Life" },
+        "u_collisionMode": { "type": "int", "default": 0, "label": "Collision (0 None, 1 Bounce, 2 Kill)" },
+        "u_collisionRect": { "type": "vec4", "default": [-500, -500, 1000, 1000], "label": "Collision Mask Origin and Size" },
+        "u_collisionThreshold": { "type": "float", "default": 0.5, "label": "Collision Mask Threshold" },
+        "u_restitution": { "type": "float", "default": 0.5, "label": "Bounce Restitution" },
+        "u_impulseResponse": { "type": "float", "default": 1, "label": "Impulse Response" }
+      },
+      "preview": { "fixture": "particle-state", "geometry": "quad", "background": "checker" }
+    },
+    {
+      "id": "particle-draw-standard",
+      "label": "Standard Particle Draw",
+      "role": "particle-draw",
+      "contractIdentity": "noveltea.material-preset:particle-draw-standard:1",
+      "shader": {
+        "vertexSource": "engine:/particles/vs_particle_draw_standard.sc",
+        "fragmentSource": "engine:/particles/fs_particle_draw_standard.sc",
+        "varyingDefinition": "engine:/particles/draw.varying.def.sc",
+        "programName": "particle_draw_standard",
+        "standardUniforms": {}
+      },
+      "capabilities": {
+        "samplers": {
+          "s_texColor": "optional",
+          "s_particleState0": "optional",
+          "s_particleState1": "optional",
+          "s_particleState2": "optional",
+          "s_visualMask": "optional"
+        },
+        "uniforms": {
+          "u_particleParams": "optional",
+          "u_emitterTransform": "optional",
+          "u_particleView": "optional",
+          "u_outputPipeline": "optional",
+          "u_visualMask": "optional"
+        }
+      },
+      "defaultParameters": {
+        "u_orientation": { "type": "int", "default": 0, "label": "Orientation (0 Billboard, 1 Velocity, 2 Fixed)" },
+        "u_size": { "type": "vec2", "default": [1, 1], "label": "Quad Size" },
+        "u_stretch": { "type": "float", "default": 0, "label": "Velocity Stretch (Seconds)" },
+        "u_flipbookGrid": { "type": "vec2", "default": [1, 1], "label": "Flipbook Columns and Rows" },
+        "u_flipbookFps": { "type": "float", "default": 0, "label": "Flipbook Frame Rate (0 Follows Life)" },
+        "u_softness": { "type": "float", "default": 1, "label": "Edge Softness" },
+        "u_tint": { "type": "color", "default": [1, 1, 1, 1], "label": "Tint" },
+        "u_emission": { "type": "float", "default": 1, "label": "HDR Emission" },
+        "u_colorOverLife": { "type": "gradient", "default": [{ "t": 0, "rgba": [1, 1, 1, 1] }], "label": "Color over Life" },
+        "u_opacityOverLife": {
+          "type": "curve",
+          "default": [
+            { "t": 0, "value": 1, "mode": "linear" },
+            { "t": 0.75, "value": 1, "mode": "linear" },
+            { "t": 1, "value": 0, "mode": "linear" }
+          ],
+          "label": "Opacity over Life"
+        }
+      },
+      "preview": { "fixture": "particle-state", "geometry": "quad", "background": "checker" }
     }
   ]
 }

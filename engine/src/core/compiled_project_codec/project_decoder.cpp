@@ -1000,19 +1000,20 @@ detail::decode_material_interface(Decoder& decoder, const jsoncons::json& item,
     const auto* parameters_value = decoder.member(item, "parameters", pointer);
     auto id =
         id_value ? decoder.id<MaterialId>(*id_value, pointer_child(pointer, "id")) : std::nullopt;
-    auto role =
-        role_value
-            ? decoder.enumeration<MaterialRole>(*role_value, pointer_child(pointer, "role"),
-                                                {{"engine-2d", MaterialRole::Engine2D},
-                                                 {"active-text", MaterialRole::ActiveText},
-                                                 {"rmlui-decorator", MaterialRole::RmlUiDecorator},
-                                                 {"rmlui-filter", MaterialRole::RmlUiFilter},
-                                                 {"postprocess", MaterialRole::Postprocess},
-                                                 {"hotspot-overlay", MaterialRole::HotspotOverlay},
-                                                 {"transition", MaterialRole::Transition},
-                                                 {"engine-3d", MaterialRole::Engine3D},
-                                                 {"simulation", MaterialRole::Simulation}})
-            : std::nullopt;
+    auto role = role_value ? decoder.enumeration<MaterialRole>(
+                                 *role_value, pointer_child(pointer, "role"),
+                                 {{"engine-2d", MaterialRole::Engine2D},
+                                  {"active-text", MaterialRole::ActiveText},
+                                  {"rmlui-decorator", MaterialRole::RmlUiDecorator},
+                                  {"rmlui-filter", MaterialRole::RmlUiFilter},
+                                  {"postprocess", MaterialRole::Postprocess},
+                                  {"hotspot-overlay", MaterialRole::HotspotOverlay},
+                                  {"transition", MaterialRole::Transition},
+                                  {"engine-3d", MaterialRole::Engine3D},
+                                  {"simulation", MaterialRole::Simulation},
+                                  {"particle-process", MaterialRole::ParticleProcess},
+                                  {"particle-draw", MaterialRole::ParticleDraw}})
+                           : std::nullopt;
     auto parameters =
         parameters_value
             ? decoder.array<MaterialParameterDeclaration>(
@@ -1108,7 +1109,8 @@ detail::decode_material_interface(Decoder& decoder, const jsoncons::json& item,
         }
         requires_vrm = true;
     }
-    const bool scene_role = role == MaterialRole::Engine2D || role == MaterialRole::Engine3D;
+    const bool scene_role = role == MaterialRole::Engine2D || role == MaterialRole::Engine3D ||
+                            role == MaterialRole::ParticleDraw;
     MaterialShaderOutput shader_output =
         scene_role ? MaterialShaderOutput::SdrAndLinearHdr : MaterialShaderOutput::Sdr;
     if (const auto* it = json_access::member(item, "shaderOutput")) {

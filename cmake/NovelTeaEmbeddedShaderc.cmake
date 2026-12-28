@@ -11,7 +11,8 @@ set(NOVELTEA_PREBUILT_SHADERC_ROOT "" CACHE PATH
 
 function(noveltea_prepare_embedded_engine_shader_resources)
     file(GLOB_RECURSE _noveltea_engine_shader_files CONFIGURE_DEPENDS
-        "${CMAKE_SOURCE_DIR}/engine/shaders/bgfx/*.sc")
+        "${CMAKE_SOURCE_DIR}/engine/shaders/bgfx/*.sc"
+        "${CMAKE_SOURCE_DIR}/engine/shaders/bgfx/*.sh")
     list(SORT _noveltea_engine_shader_files)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         ${_noveltea_engine_shader_files})

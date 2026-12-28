@@ -794,7 +794,7 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
         }
     }
     for (const auto& material : input.material_interfaces) {
-        if (!enum_at_most(material.role, compiled::MaterialRole::Simulation) ||
+        if (!enum_at_most(material.role, compiled::MaterialRole::ParticleDraw) ||
             std::any_of(material.parameters.begin(), material.parameters.end(),
                         [](const compiled::MaterialParameterDeclaration& parameter) {
                             return parameter.name.empty() ||

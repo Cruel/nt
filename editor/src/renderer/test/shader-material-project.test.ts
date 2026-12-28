@@ -1071,7 +1071,7 @@ describe('canonical Material shader lowering', () => {
       expect.arrayContaining([
         expect.objectContaining({
           path: '/materials/post/data/shaderOutput',
-          message: expect.stringContaining('Engine2D or Engine3D'),
+          message: expect.stringContaining('Engine2D, Engine3D or particle-draw'),
         }),
       ]),
     );

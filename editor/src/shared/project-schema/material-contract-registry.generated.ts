@@ -11,6 +11,8 @@ export const materialContractRoleIds = [
   'transition',
   'engine-3d',
   'simulation',
+  'particle-process',
+  'particle-draw',
 ] as const;
 
 export const materialContractPresetIds = [
@@ -40,6 +42,8 @@ export const materialContractPresetIds = [
   'engine-3d-mtoon',
   'simulation-shallow-water',
   'simulation-trail-fade',
+  'particle-process-standard',
+  'particle-draw-standard',
 ] as const;
 
 export const materialContractFingerprints = {
@@ -73,6 +77,10 @@ export const materialContractFingerprints = {
     'sha256:4d1a9b566be7a2c69abc47bcf6cc218b00d5016c81283cfe1c760a2c1edea694',
   'simulation-trail-fade':
     'sha256:62d61682f08147d2e79e22491dbff82acb59e1e49f47b0c93db7a5ac9ee7f807',
+  'particle-process-standard':
+    'sha256:0351e436b06182e7dd24aa4a82d444dc73381e6704ef7535387f04dc51f52c61',
+  'particle-draw-standard':
+    'sha256:588d679b6c93513aa0c5d11509b3c359040d972f7a5239a0bb6202b7411c1e1d',
 } as const;
 
 export const materialContractRegistry = {
@@ -181,6 +189,14 @@ export const materialContractRegistry = {
     {
       ...registry.presets[25],
       contractFingerprint: materialContractFingerprints['simulation-trail-fade'],
+    },
+    {
+      ...registry.presets[26],
+      contractFingerprint: materialContractFingerprints['particle-process-standard'],
+    },
+    {
+      ...registry.presets[27],
+      contractFingerprint: materialContractFingerprints['particle-draw-standard'],
     },
   ],
 } as const;

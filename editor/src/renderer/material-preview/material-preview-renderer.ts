@@ -1,3 +1,4 @@
+import { isGpuStateMaterialRole } from '../../shared/project-schema/authoring-materials';
 import type { MaterialStandardFacet } from '../../shared/project-schema/authoring-material-applications';
 import type { ShaderUniformValue } from '../../shared/project-schema/authoring-shaders';
 import {
@@ -383,7 +384,8 @@ export class MaterialPreviewGroupRenderer {
       visible:
         !this.renderFailed &&
         [...this.surfaces.values()].some(
-          (surface) => surface.state.visible && surface.resource?.resolved.role !== 'simulation',
+          (surface) =>
+            surface.state.visible && !isGpuStateMaterialRole(surface.resource?.resolved.role),
         ),
       render: (frame: AuthoringWebGlFrame) => this.renderFrame(frame),
       onError: (error: unknown) => this.handleRenderFailure(error),
@@ -402,7 +404,8 @@ export class MaterialPreviewGroupRenderer {
         void this.refreshSurface(token);
         continue;
       }
-      if (!registered.resource || registered.resource.resolved.role === 'simulation') continue;
+      if (!registered.resource || isGpuStateMaterialRole(registered.resource.resolved.role))
+        continue;
       try {
         this.renderSurface(frame, registered.state, registered.resource);
         registered.state.onShaderProgramStatus?.({ stale: false, message: null });

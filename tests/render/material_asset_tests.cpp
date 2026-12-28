@@ -885,8 +885,8 @@ TEST_CASE("Material contract registry exposes stable V1 identities and renderer-
 {
     const auto roles = noveltea::material_role_contracts();
     const auto presets = noveltea::material_preset_contracts();
-    REQUIRE(roles.size() == 8);
-    REQUIRE(presets.size() == 26);
+    REQUIRE(roles.size() == 10);
+    REQUIRE(presets.size() == 28);
 
     const auto* transition_role = noveltea::material_role_contract("transition");
     REQUIRE(transition_role != nullptr);

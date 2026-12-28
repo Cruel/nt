@@ -82,6 +82,11 @@ foreach(_variant IN LISTS NOVELTEA_SHADER_VARIANTS)
                 list(APPEND _args --varyingdef "${NOVELTEA_SHADER_SOURCE_DIR}/world/varying.def.sc")
             elseif(_program MATCHES "^simulation_")
                 list(APPEND _args --varyingdef "${NOVELTEA_SHADER_SOURCE_DIR}/simulation/varying.def.sc")
+            elseif(_program MATCHES "^particle_(process|draw)_")
+                # Both presets declare Curves or Gradients, on the roles' parameterLutStage.
+                list(APPEND _args
+                    --varyingdef "${NOVELTEA_SHADER_SOURCE_DIR}/particles/${CMAKE_MATCH_1}.varying.def.sc"
+                    --define NOVELTEA_PARAM_LUT_STAGE=15)
             endif()
             if(_noveltea_use_cli)
                 execute_process(

@@ -318,6 +318,8 @@ enum class MaterialRole : std::uint8_t {
     Transition,
     Engine3D,
     Simulation,
+    ParticleProcess,
+    ParticleDraw,
 };
 enum class MaterialPostprocessScope : std::uint8_t {
     World,

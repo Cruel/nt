@@ -12,7 +12,7 @@ Materials are stored under `/materials/{materialId}`. The canonical shape is `ma
 
 - `base`: one built-in preset or one other Material
 - `shader`: optional `vertex`, `fragment` and `varying` sources, at least one if present
-- `shaderOutput`: optional `sdr` or `sdr-and-linear-hdr`, scene roles (`engine-2d`, `engine-3d`) only; custom scene fragments default to `sdr`
+- `shaderOutput`: optional `sdr` or `sdr-and-linear-hdr`, scene roles (`engine-2d`, `engine-3d`, `particle-draw`) only; custom scene fragments default to `sdr`
 - `alphaMode`, `alphaCutoff`, `doubleSided`: `engine-3d` only
 - `parameters`, `textures`: sparse overrides keyed by name
 - `preview`: geometry and background for the editor

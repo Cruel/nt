@@ -10,6 +10,8 @@ export const shaderRoleValues = [
   'transition',
   'engine-3d',
   'simulation',
+  'particle-process',
+  'particle-draw',
 ] as const;
 export const shaderStageValues = ['vertex', 'fragment'] as const;
 export const shaderUniformTypeValues = [
