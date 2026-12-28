@@ -491,7 +491,8 @@ public:
     sample_disposable(const core::StageTransformSamples& transforms,
                       const core::StageViewOverrides& views = {},
                       const core::StageBoundsSamples& bounds = {},
-                      const core::StageEvaluationSamples::ModelMotionSamples& models = {});
+                      const core::StageEvaluationSamples::ModelMotionSamples& models = {},
+                      const core::StageEvaluationSamples::StageParameterSamples& parameters = {});
     // Also used to prepare a replacement or resize with an editor workspace
     // lens before its first GPU surface submission.
     [[nodiscard]] core::Result<RealizedStageFrame, core::Diagnostics> sample_disposable(
@@ -500,7 +501,8 @@ public:
         std::optional<Size> camera_preview_viewport = std::nullopt,
         const std::function<RenderSurfaceLease(Rect, bool, RenderSurfaceFormat)>&
             camera_preview_surface = {},
-        const core::StageEvaluationSamples::ModelMotionSamples& models = {});
+        const core::StageEvaluationSamples::ModelMotionSamples& models = {},
+        const core::StageEvaluationSamples::StageParameterSamples& parameters = {});
     [[nodiscard]] const RealizedStageFrame*
     frame(core::PresentationSnapshotRevision revision) const noexcept;
     [[nodiscard]] std::optional<core::PresentationSnapshotRevision> revision() const noexcept

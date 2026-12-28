@@ -11,10 +11,12 @@ import type { JsonPatchOperation } from '@/project/json-patch';
 import {
   isViewportTransform,
   isViewportAttachmentGeometry,
+  isViewportStageParameters,
   viewportGroupTransformTool,
   type ViewportBounds,
   type ViewportAttachmentGeometry,
   type ViewportGestureIntent,
+  type ViewportStageParameters,
 } from '../../shared/preview-protocol';
 import { resolveMountedInputHandle, type InputHandleField } from './composition-viewport-handles';
 import { useProjectStore } from '@/project/project-store';
@@ -28,12 +30,111 @@ import { resolveModelOccurrenceEditor } from '@/editors/stages/model-occurrence-
 
 type Transform = z.infer<typeof spatialTransformSchema>;
 type Gesture = Transform | ViewportGestureIntent;
-type GestureKind = 'transform' | 'group' | 'bounds' | 'attachment' | 'model-node';
+type GestureKind =
+  | 'transform'
+  | 'group'
+  | 'bounds'
+  | 'attachment'
+  | 'model-node'
+  | 'stage-parameter';
 type NodeEdit =
   | { nodePath: readonly string[]; transform: Transform }
   | { nodePath: readonly string[]; modelKey: string; modelTransform: Transform }
   | { nodePath: readonly string[]; bounds: ViewportBounds }
-  | { nodePath: readonly string[]; attachment: ViewportAttachmentGeometry };
+  | { nodePath: readonly string[]; attachment: ViewportAttachmentGeometry }
+  | { nodePath: readonly string[]; stageParameters: ViewportStageParameters };
+
+/** Apply speculative Stage Parameter edits to a StageNodeData copy for live Inspector sync
+ * and atomic CommandBus commit validation. Returns null if any parameter is incompatible. */
+export function applyStageParameterOverlay(
+  node: StageNodeData,
+  parameters: ViewportStageParameters,
+): {
+  field: 'compositing' | 'deformation';
+  compositing?: StageNodeData['compositing'];
+  deformation?: StageNodeData['deformation'];
+} | null {
+  const entries = Object.entries(parameters);
+  if (!entries.length) return null;
+  let field: 'compositing' | 'deformation' | null = null;
+  let compositing = node.compositing
+    ? { ...node.compositing, mask: node.compositing.mask ? { ...node.compositing.mask } : undefined }
+    : undefined;
+  let deformation = node.deformation ? ({ ...node.deformation } as StageNodeData['deformation']) : undefined;
+  for (const [path, value] of entries) {
+    if (Object.hasOwn(node.bindings ?? {}, path)) return null;
+    if (path.startsWith('compositing.mask.')) {
+      if (field && field !== 'compositing') return null;
+      field = 'compositing';
+      if (!compositing?.mask) return null;
+      const key = path.slice('compositing.mask.'.length);
+      if (key === 'offset' && Array.isArray(value)) {
+        compositing.mask.offset = [value[0], value[1]];
+      } else if (key === 'scale' && Array.isArray(value) && value[0] > 0 && value[1] > 0) {
+        compositing.mask.scale = [value[0], value[1]];
+      } else if (key === 'rotation' && typeof value === 'number') {
+        compositing.mask.rotation = value;
+      } else {
+        return null;
+      }
+      continue;
+    }
+    if (path.startsWith('deformation.')) {
+      if (field && field !== 'deformation') return null;
+      field = 'deformation';
+      if (!deformation) return null;
+      const parts = path.slice('deformation.'.length).split('.');
+      if (parts[0] !== deformation.kind) return null;
+      if (deformation.kind === 'weightedTransform') {
+        if (parts.length !== 3) return null;
+        const slot = parts[1] as 'r' | 'g' | 'b' | 'a';
+        const prop = parts[2]!;
+        if (!['r', 'g', 'b', 'a'].includes(slot)) return null;
+        const existing = deformation[slot];
+        if (!existing) return null;
+        const nextSlot = { ...existing };
+        if (prop === 'pivot' && Array.isArray(value)) nextSlot.pivot = [value[0], value[1]];
+        else if (prop === 'translation' && Array.isArray(value))
+          nextSlot.translation = [value[0], value[1]];
+        else if (prop === 'scale' && Array.isArray(value)) nextSlot.scale = [value[0], value[1]];
+        else if (prop === 'rotation' && typeof value === 'number') nextSlot.rotation = value;
+        else return null;
+        deformation = { ...deformation, [slot]: nextSlot };
+        continue;
+      }
+      if (parts.length !== 2) return null;
+      const prop = parts[1]!;
+      if (
+        deformation.kind === 'interactiveRipple' &&
+        prop === 'center' &&
+        deformation.centerMode === 'pointer'
+      )
+        return null;
+      const expectedVec2 =
+        (deformation.kind === 'sway' && (prop === 'anchor' || prop === 'direction')) ||
+        (deformation.kind === 'bend' && (prop === 'pivot' || prop === 'axis')) ||
+        (deformation.kind === 'wave' && prop === 'direction') ||
+        (deformation.kind === 'expand' && (prop === 'pivot' || prop === 'scale')) ||
+        (deformation.kind === 'displacementMap' && prop === 'amplitude') ||
+        (deformation.kind === 'interactiveRipple' && prop === 'center');
+      const expectedNumber =
+        (deformation.kind === 'sway' && prop === 'amplitude') ||
+        (deformation.kind === 'bend' && prop === 'angle') ||
+        (deformation.kind === 'wave' && prop === 'amplitude') ||
+        (deformation.kind === 'interactiveRipple' && (prop === 'radius' || prop === 'amplitude'));
+      if (expectedVec2 && Array.isArray(value)) {
+        deformation = { ...deformation, [prop]: [value[0], value[1]] } as StageNodeData['deformation'];
+      } else if (expectedNumber && typeof value === 'number') {
+        deformation = { ...deformation, [prop]: value } as StageNodeData['deformation'];
+      } else {
+        return null;
+      }
+      continue;
+    }
+    return null;
+  }
+  return field ? { field, compositing, deformation } : null;
+}
 
 function selectedRoots(paths: readonly (readonly string[])[]) {
   return paths.filter(
@@ -50,6 +151,15 @@ function parseEdits(
   paths: readonly (readonly string[])[],
   space: 'canvas-2d' | 'world-3d',
 ): NodeEdit[] | null {
+  if (kind === 'stage-parameter') {
+    if (
+      !('kind' in gesture) ||
+      gesture.kind !== 'stage-parameter' ||
+      !isViewportStageParameters(gesture.parameters)
+    )
+      return null;
+    return [{ nodePath: paths[0]!, stageParameters: { ...gesture.parameters } }];
+  }
   if (kind === 'model-node') {
     if (
       space !== 'world-3d' ||
@@ -455,6 +565,23 @@ export class StageViewportTransactionQueue {
                 };
               }
               const target = directNodePath(record.data.nodes, edit.nodePath)!;
+              if ('stageParameters' in edit) {
+                const applied = applyStageParameterOverlay(target.node, edit.stageParameters);
+                if (!applied) throw new Error('Stage effect parameter is no longer writable.');
+                const path = buildJsonPointer([
+                  ...owner.dataPath,
+                  'nodes',
+                  ...target.path,
+                  applied.field,
+                ]);
+                const nextValue =
+                  applied.field === 'compositing' ? applied.compositing : applied.deformation;
+                return {
+                  op: hasJsonAtPointer(document, path) ? 'replace' : 'add',
+                  path,
+                  value: toJsonValue(nextValue),
+                };
+              }
               if ('modelKey' in edit) {
                 const model = target.node.model;
                 if (!model || !modelKey) throw new Error('Model Node is no longer writable.');
@@ -574,12 +701,18 @@ export class StageViewportTransactionQueue {
                 saveUnitId,
                 label: handle
                   ? 'Set Composition input ' + handle.name
-                  : 'modelKey' in entry.edits[0]!
-                    ? 'Transform Model Node'
-                    : 'attachment' in entry.edits[0]!
-                      ? 'Resize Stage attachment'
-                      : ('bounds' in entry.edits[0]! ? 'Resize ' : 'Transform ') +
-                        (this.collection === 'compositions' ? 'Composition node' : 'Stage node'),
+                  : 'stageParameters' in entry.edits[0]!
+                    ? Object.keys(entry.edits[0]!.stageParameters).some((k) =>
+                        k.startsWith('compositing.'),
+                      )
+                      ? 'Edit Stage mask'
+                      : 'Edit Stage deformation'
+                    : 'modelKey' in entry.edits[0]!
+                      ? 'Transform Model Node'
+                      : 'attachment' in entry.edits[0]!
+                        ? 'Resize Stage attachment'
+                        : ('bounds' in entry.edits[0]! ? 'Resize ' : 'Transform ') +
+                          (this.collection === 'compositions' ? 'Composition node' : 'Stage node'),
               },
               patch.value,
             );
@@ -628,6 +761,19 @@ export class StageViewportTransactionQueue {
       for (const edit of entry.edits)
         if ('bounds' in edit && JSON.stringify(edit.nodePath) === key) return edit.bounds;
     return null;
+  }
+
+  stageParameterReadout(nodePath: readonly string[]): ViewportStageParameters | null {
+    const key = JSON.stringify(nodePath);
+    let result: ViewportStageParameters = {};
+    let found = false;
+    for (const entry of this.released)
+      for (const edit of entry.edits)
+        if ('stageParameters' in edit && JSON.stringify(edit.nodePath) === key) {
+          result = { ...result, ...edit.stageParameters };
+          found = true;
+        }
+    return found ? result : null;
   }
 
   retiredOverlayIds(workingRevision: number): string[] {

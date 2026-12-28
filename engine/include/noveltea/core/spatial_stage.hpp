@@ -1724,6 +1724,8 @@ struct StageEvaluationSamples {
     StageParameterSamples parameter_motion_additive = {};
     // Commit predecessors. They stand in for the committed desired values.
     StageParameterSamples parameter_source_desired = {};
+    // Editor-only final Stage Parameter layer. Never installed in gameplay snapshots.
+    StageParameterSamples parameter_disposable = {};
     using ModelMorphMotionSamples = std::map<StageOccurrenceId, std::map<std::string, double>>;
     ModelMorphMotionSamples model_morph_motion_replace = {};
     ModelMorphMotionSamples model_morph_motion_finite = {};

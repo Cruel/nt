@@ -131,4 +131,47 @@ describe('Canvas viewport marquee and resize wire boundary', () => {
     ])
       expect(isPreviewToEditorMessage(intent(bad))).toBe(false);
   });
+
+  it('admits only finite mask and deformation stage-parameter intents', () => {
+    const release = { ...drag, phase: 'release' };
+    expect(
+      isPreviewToEditorMessage({
+        ...drag,
+        phase: 'begin',
+        intentKind: 'stage-parameter',
+        nodePath: ['sprite'],
+      }),
+    ).toBe(true);
+    expect(
+      isPreviewToEditorMessage({
+        ...release,
+        intent: {
+          kind: 'stage-parameter',
+          parameters: { 'compositing.mask.offset': [0.25, -0.5] },
+        },
+      }),
+    ).toBe(true);
+    expect(
+      isPreviewToEditorMessage({
+        ...release,
+        intent: {
+          kind: 'stage-parameter',
+          parameters: { 'deformation.weightedTransform.r.rotation': 30 },
+        },
+      }),
+    ).toBe(true);
+    for (const bad of [
+      {},
+      { 'transform.position': [1, 2] },
+      { 'compositing.mask.offset': [NaN, 0] },
+      { 'compositing.mask.rotation': Infinity },
+      { 'deformation.bend.pivot': [0.5, 0.5, 0] },
+    ])
+      expect(
+        isPreviewToEditorMessage({
+          ...release,
+          intent: { kind: 'stage-parameter', parameters: bad },
+        }),
+      ).toBe(false);
+  });
 });

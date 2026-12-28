@@ -711,11 +711,13 @@ export type ViewportAttachmentGeometry =
       maximum: [number, number, number];
     }
   | { kind: 'drop-plane'; bounds: ViewportBounds };
+export type ViewportStageParameters = Record<string, number | [number, number]>;
 export type ViewportGestureIntent =
   | { kind: 'group'; transforms: { nodePath: string[]; transform: ViewportTransform }[] }
   | { kind: 'bounds'; bounds: ViewportBounds }
   | { kind: 'attachment'; geometry: ViewportAttachmentGeometry }
-  | { kind: 'model-node'; key: string; transform: ViewportTransform };
+  | { kind: 'model-node'; key: string; transform: ViewportTransform }
+  | { kind: 'stage-parameter'; parameters: ViewportStageParameters };
 
 // Group edits carry one common operation, expressed as local TRS fields.
 // Unlike single-node rotation and scale, they also move every root's pivot.
@@ -744,7 +746,7 @@ export type StageViewportDragEvent = {
       phase: 'begin';
       nodePath?: string[];
       nodePaths?: never;
-      intentKind?: 'bounds' | 'attachment' | 'model-node';
+      intentKind?: 'bounds' | 'attachment' | 'model-node' | 'stage-parameter';
     }
   | { phase: 'begin'; nodePaths: string[][]; nodePath?: never; intentKind: 'group' }
   | { phase: 'cancel' }
@@ -939,6 +941,25 @@ export function isViewportAttachmentGeometry(value: unknown): value is ViewportA
   return value.minimum.every((component, index) => component < maximum[index]!);
 }
 
+export function isViewportStageParameters(value: unknown): value is ViewportStageParameters {
+  if (!isRecord(value)) return false;
+  const entries = Object.entries(value);
+  if (!entries.length || entries.length > 64) return false;
+  return entries.every(
+    ([key, entry]) =>
+      key.length > 0 &&
+      key.length <= 128 &&
+      (key.startsWith('compositing.mask.') || key.startsWith('deformation.')) &&
+      ((typeof entry === 'number' && Number.isFinite(entry)) ||
+        (Array.isArray(entry) &&
+          entry.length === 2 &&
+          typeof entry[0] === 'number' &&
+          typeof entry[1] === 'number' &&
+          Number.isFinite(entry[0]) &&
+          Number.isFinite(entry[1]))),
+  );
+}
+
 function isViewportGestureIntent(value: unknown): value is ViewportGestureIntent {
   if (isRecord(value) && value.kind === 'model-node')
     return (
@@ -953,6 +974,7 @@ function isViewportGestureIntent(value: unknown): value is ViewportGestureIntent
   if (!isRecord(value) || Object.keys(value).length !== 2) return false;
   if (value.kind === 'bounds') return isViewportBounds(value.bounds);
   if (value.kind === 'attachment') return isViewportAttachmentGeometry(value.geometry);
+  if (value.kind === 'stage-parameter') return isViewportStageParameters(value.parameters);
   if (
     value.kind !== 'group' ||
     !Array.isArray(value.transforms) ||
@@ -4126,7 +4148,8 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
             ((value.intentKind === undefined ||
               value.intentKind === 'bounds' ||
               value.intentKind === 'attachment' ||
-              value.intentKind === 'model-node') &&
+              value.intentKind === 'model-node' ||
+              value.intentKind === 'stage-parameter') &&
               value.nodePaths === undefined &&
               (value.nodePath === undefined || isViewportEditPath(value.nodePath))))) ||
           value.phase === 'cancel' ||

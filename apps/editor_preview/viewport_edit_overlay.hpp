@@ -232,6 +232,10 @@ public:
     [[nodiscard]] bool can_transform(const core::MountedStage& stage,
                                      const core::MountedStageNode& node, EditOperation operation,
                                      const core::StageEvaluationSamples* samples = nullptr) const;
+    [[nodiscard]] bool
+    can_edit_stage_parameter(const core::MountedStage& stage, const core::MountedStageNode& node,
+                             std::string_view parameter,
+                             const core::StageEvaluationSamples* samples = nullptr) const;
     struct Move {
         core::AuthoredStageNodeId source;
         core::StageOccurrenceId occurrence;
@@ -286,6 +290,67 @@ public:
     displayed_attachment_geometry(core::StageOccurrenceId occurrence,
                                   const BoundsSample::Attachment& authored,
                                   std::uint64_t generation) const;
+    enum class EffectHandleKind : std::uint8_t {
+        MaskOffset,
+        MaskRotation,
+        MaskScale,
+        DeformPivot,
+        DeformDirection,
+        DeformAmplitude,
+        DeformAngle,
+        DeformScale,
+        RippleCenter,
+        RippleRadius,
+        WeightedPivot,
+        WeightedTranslation,
+        WeightedRotation,
+        WeightedScale,
+    };
+    struct EffectHandle {
+        EffectHandleKind kind;
+        std::string parameter;
+        std::string label;
+        Vec2 point;
+        const char* cursor = "grab";
+        std::vector<std::array<Vec2, 2>> guide_segments = {};
+        // Slot index (0..3 -> r/g/b/a) for WeightedTransform, or -1 otherwise.
+        std::int8_t slot = -1;
+        Vec2 corner_sign{1, 1};
+    };
+    struct EffectSample {
+        core::AuthoredStageNodeId source;
+        core::StageOccurrenceId occurrence;
+        core::StageParameterOverride parameters;
+    };
+    [[nodiscard]] std::vector<EffectHandle>
+    effect_handles(const core::MountedStage& stage, const core::CanvasStageOutputFrame& output,
+                   const core::MountedStageNode& node, std::uint64_t generation,
+                   float reference_per_logical = 1.f,
+                   const core::StageEvaluationSamples* samples = nullptr) const;
+    [[nodiscard]] std::vector<EffectHandle>
+    effect_handles(const core::MountedStage& stage, const core::WorldStageOutputFrame& output,
+                   const core::MountedStageNode& node, std::uint64_t generation,
+                   float reference_per_logical = 1.f,
+                   const core::StageEvaluationSamples* samples = nullptr) const;
+    [[nodiscard]] std::optional<EffectHandle>
+    hit_effect_handle(std::span<const EffectHandle> handles, Vec2 pointer, float radius) const;
+    [[nodiscard]] bool begin_effect_drag(const core::MountedStage& stage,
+                                         const core::CanvasStageOutputFrame& output,
+                                         core::StageOccurrenceId occurrence, Vec2 pointer,
+                                         const EffectHandle& handle, std::uint64_t generation,
+                                         const core::StageEvaluationSamples* samples = nullptr);
+    [[nodiscard]] bool begin_effect_drag(const core::MountedStage& stage,
+                                         const core::WorldStageOutputFrame& output,
+                                         core::StageOccurrenceId occurrence, Vec2 pointer,
+                                         const EffectHandle& handle, std::uint64_t generation,
+                                         const core::StageEvaluationSamples* samples = nullptr);
+    [[nodiscard]] bool editing_effect() const noexcept { return m_effect.has_value(); }
+    [[nodiscard]] std::optional<EffectSample> effect_sample(std::uint64_t generation) const;
+    [[nodiscard]] std::optional<EffectSample> promote_effect(std::string id,
+                                                             std::uint64_t generation);
+    [[nodiscard]] core::StageEvaluationSamples::StageParameterSamples
+    displayed_parameter_samples(std::uint64_t generation) const;
+
     [[nodiscard]] bool begin_canvas_resize(const core::MountedStage& stage,
                                            const core::CanvasStageOutputFrame& output,
                                            core::StageOccurrenceId occurrence, Vec2 pointer,
@@ -393,9 +458,13 @@ public:
     {
         m_drags.clear();
         m_resize.reset();
+        m_effect.reset();
         m_group_driver.reset();
     }
-    [[nodiscard]] bool dragging() const noexcept { return !m_drags.empty() || resizing(); }
+    [[nodiscard]] bool dragging() const noexcept
+    {
+        return !m_drags.empty() || resizing() || editing_effect();
+    }
     struct Readout {
         std::string handle;
         std::string delta_summary;
@@ -427,6 +496,7 @@ private:
         std::uint64_t generation;
         std::vector<GroupSample> samples;
         std::optional<BoundsSample> bounds;
+        std::optional<EffectSample> effect;
     };
     std::vector<Released> m_released;
 
@@ -498,6 +568,33 @@ private:
         std::optional<AttachmentProjection> attachment = std::nullopt;
     };
     std::optional<Resize> m_resize;
+    struct EffectDrag {
+        EffectSample sample;
+        EffectHandleKind kind;
+        std::string parameter;
+        std::string label;
+        core::StageParameterValue original;
+        Rect rect;
+        bool y_up = false;
+        bool mask_local_coords = false;
+        core::Mat4 reference_to_local = core::identity_matrix;
+        struct WorldProjection {
+            core::CameraProjection projection;
+            core::Mat4 camera_world;
+            Rect viewport;
+            core::Mat4 world_to_local;
+        };
+        std::optional<WorldProjection> world = std::nullopt;
+        Vec2 start_local{};
+        Vec2 origin_local{};
+        Vec2 direction_unit{1, 0};
+        Vec2 corner_sign{1, 1};
+        float reference_angle_degrees = 0;
+        float previous_pointer_angle = 0;
+        float accumulated_angle_degrees = 0;
+        std::uint64_t generation = 0;
+    };
+    std::optional<EffectDrag> m_effect;
 };
 
 } // namespace noveltea::editor_preview
