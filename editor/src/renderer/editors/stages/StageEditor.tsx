@@ -2476,7 +2476,8 @@ export function StageEditor({
                         space={space}
                         project={project}
                         compositing={
-                          liveEffectOverlay?.field === 'compositing' && liveEffectOverlay.compositing
+                          liveEffectOverlay?.field === 'compositing' &&
+                          liveEffectOverlay.compositing
                             ? liveEffectOverlay.compositing
                             : node.compositing
                         }
@@ -2534,7 +2535,8 @@ export function StageEditor({
                         world={space === 'world-3d'}
                         project={project}
                         deformation={
-                          liveEffectOverlay?.field === 'deformation' && liveEffectOverlay.deformation
+                          liveEffectOverlay?.field === 'deformation' &&
+                          liveEffectOverlay.deformation
                             ? liveEffectOverlay.deformation
                             : node.deformation
                         }

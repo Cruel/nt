@@ -260,7 +260,7 @@ it('routes focused audition only for the active visible document', () => {
     send,
   };
   vm.runInNewContext(widget.slice(start, end), context);
-  const { setFocusedAudioAudition, stopFocusedAudioAudition } = context as typeof context & {
+  const focusedContext = context as typeof context & {
     setFocusedAudioAudition(message: Record<string, unknown>): void;
     stopFocusedAudioAudition(): void;
   };
@@ -271,13 +271,15 @@ it('routes focused audition only for the active visible document', () => {
     generation: 4,
     nodePath: ['mounted', 'composition:', 'video'],
   };
-  expect(() => setFocusedAudioAudition({ ...solo, generation: 3 })).toThrow('stale');
-  expect(() => setFocusedAudioAudition({ ...solo, nodePath: [] })).toThrow('invalid');
+  expect(() => focusedContext.setFocusedAudioAudition({ ...solo, generation: 3 })).toThrow('stale');
+  expect(() => focusedContext.setFocusedAudioAudition({ ...solo, nodePath: [] })).toThrow(
+    'invalid',
+  );
   context.previewActivityActive = false;
-  expect(() => setFocusedAudioAudition(solo)).toThrow('stale');
+  expect(() => focusedContext.setFocusedAudioAudition(solo)).toThrow('stale');
   expect(ccall).not.toHaveBeenCalled();
   context.previewActivityActive = true;
-  setFocusedAudioAudition(solo);
+  focusedContext.setFocusedAudioAudition(solo);
   expect(JSON.parse(ccall.mock.lastCall![3][0])).toEqual({
     action: 'solo-video',
     camera: 'workspace',
@@ -291,6 +293,6 @@ it('routes focused audition only for the active visible document', () => {
     ok: true,
   });
   context.previewActivityVisible = false;
-  stopFocusedAudioAudition();
+  focusedContext.stopFocusedAudioAudition();
   expect(JSON.parse(ccall.mock.lastCall![3][0])).toEqual({ action: 'stop' });
 });

@@ -57,10 +57,15 @@ export function applyStageParameterOverlay(
   const entries = Object.entries(parameters);
   if (!entries.length) return null;
   let field: 'compositing' | 'deformation' | null = null;
-  let compositing = node.compositing
-    ? { ...node.compositing, mask: node.compositing.mask ? { ...node.compositing.mask } : undefined }
+  const compositing = node.compositing
+    ? {
+        ...node.compositing,
+        mask: node.compositing.mask ? { ...node.compositing.mask } : undefined,
+      }
     : undefined;
-  let deformation = node.deformation ? ({ ...node.deformation } as StageNodeData['deformation']) : undefined;
+  let deformation = node.deformation
+    ? ({ ...node.deformation } as StageNodeData['deformation'])
+    : undefined;
   for (const [path, value] of entries) {
     if (Object.hasOwn(node.bindings ?? {}, path)) return null;
     if (path.startsWith('compositing.mask.')) {
@@ -123,7 +128,10 @@ export function applyStageParameterOverlay(
         (deformation.kind === 'wave' && prop === 'amplitude') ||
         (deformation.kind === 'interactiveRipple' && (prop === 'radius' || prop === 'amplitude'));
       if (expectedVec2 && Array.isArray(value)) {
-        deformation = { ...deformation, [prop]: [value[0], value[1]] } as StageNodeData['deformation'];
+        deformation = {
+          ...deformation,
+          [prop]: [value[0], value[1]],
+        } as StageNodeData['deformation'];
       } else if (expectedNumber && typeof value === 'number') {
         deformation = { ...deformation, [prop]: value } as StageNodeData['deformation'];
       } else {
