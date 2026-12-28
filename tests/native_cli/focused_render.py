@@ -587,7 +587,10 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
                                    ("swatch-flat", "engine-2d"),
                                    ("swatch-water", "simulation-shallow-water"),
                                    ("swatch-trail", "simulation-trail-fade"),
-                                   ("swatch-custom", "simulation-trail-fade")):
+                                   ("swatch-custom", "simulation-trail-fade"),
+                                   ("swatch-particle-process", "particle-process-standard"),
+                                   ("swatch-particle-draw", "particle-draw-standard"),
+                                   ("swatch-particle-custom", "particle-process-standard")):
                 (material_dir / (record + ".yaml")).write_text(
                     f"id: {record}\nlabel: Swatch witness\ndata:\n"
                     f"  base:\n    kind: preset\n    preset: {preset}\n")
@@ -602,6 +605,31 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
                 "uniform vec4 u_simParams;\n"
                 "void main() { gl_FragColor = vec4(v_texcoord0.x, v_texcoord0.y, "
                 "0.5, 1.0); }\n"
+            )
+            with (material_dir / "swatch-particle-custom.yaml").open("a") as source:
+                source.write(
+                    "  shader:\n    fragment: {kind: project, path: shaders/swatch-particle-custom.fs.sc}\n"
+                )
+            (projects["a"] / "shaders/swatch-particle-custom.fs.sc").write_text(
+                "$input v_texcoord0\n#include \"bgfx_shader.sh\"\n"
+                "#include \"nt_particle_process.sh\"\n"
+                "NtParticle nt_particle_spawn(NtParticle p) {\n"
+                "    p.position = nt_emitter_point(vec3(0.0, 0.0, 0.0));\n"
+                "    p.velocity = nt_emitter_vector(vec3(40.0, 0.0, 0.0));\n"
+                "    p.lifetime = 2.0;\n"
+                "    p.scale = 12.0;\n"
+                "    return p;\n"
+                "}\n"
+                "NtParticle nt_particle_step(NtParticle p, float dt) {\n"
+                "    p.position += p.velocity * dt;\n"
+                "    return p;\n"
+                "}\n"
+                "void main() {\n"
+                "    NtParticle p = nt_particle_process(v_texcoord0);\n"
+                "    gl_FragData[0] = nt_particle_state0(p);\n"
+                "    gl_FragData[1] = nt_particle_state1(p);\n"
+                "    gl_FragData[2] = nt_particle_state2(p);\n"
+                "}\n"
             )
             swatch_sources = authored_files(projects["a"])
             swatches = {}
@@ -633,7 +661,9 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
             flat_args[4] = "swatch-flat"
             call(flat_args, 4)
             require(output.read_bytes() == prior_swatch, "Invalid Material replaced prior output")
-            for record in ("swatch-water", "swatch-trail", "swatch-custom"):
+            for record in ("swatch-water", "swatch-trail", "swatch-custom",
+                           "swatch-particle-process", "swatch-particle-draw",
+                           "swatch-particle-custom"):
                 sim_args = [*args]
                 sim_args[4] = record
                 call([*sim_args, "--prewarm", "0"])

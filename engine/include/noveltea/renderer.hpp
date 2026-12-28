@@ -327,7 +327,7 @@ public:
     [[nodiscard]] const WorldTransitionSurfaceDiagnostics&
     world_transition_surface_diagnostics() const noexcept;
     void draw_simulation_inspection(const SimulationSurfaceLease&, std::uint8_t attachment,
-                                    bool raw);
+                                    std::uint8_t mode, float age_unit = 1.0f);
     void draw_fullscreen_color(Color color);
     void set_shader_material_project(const ShaderMaterialProject* project);
     void set_asset_lease_lookup_scope(assets::AssetLeaseLookupScope scope) noexcept;

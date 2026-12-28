@@ -5912,12 +5912,21 @@ void Engine::Impl::render()
         m_renderer.composite_ordinary_world_surface();
         m_runtime_ui.render_world_overlay_target();
     }
-    if (simulation_transport && stage_frame && stage_passes_ready &&
-        (simulation_transport->view || m_preview_host.material_swatch())) {
+    if (simulation_transport && stage_frame && stage_passes_ready) {
         const auto& sim = simulation_transport->inspected(*stage_frame);
         const auto view = simulation_transport->view;
-        if (sim.cell && sim.cell->lease && view <= sim.config.attachment_count)
-            m_renderer.draw_simulation_inspection(sim.cell->lease, view ? view - 1 : 0, view != 0);
+        const bool draw_inspection =
+            view != 0 || (m_preview_host.material_swatch() && !sim.particles);
+        const auto max_view = sim.config.attachment_count + (sim.particles ? 1 : 0);
+        if (draw_inspection && sim.cell && sim.cell->lease && view <= max_view) {
+            if (sim.particles && view == sim.config.attachment_count + 1)
+                m_renderer.draw_simulation_inspection(
+                    sim.cell->lease, 0, 2,
+                    particle_age_unit(sim.cell->lease->storage, sim.config.fixed_fps));
+            else
+                m_renderer.draw_simulation_inspection(sim.cell->lease, view ? view - 1 : 0,
+                                                      view != 0 ? 1 : 0);
+        }
     }
     ++m_frame_count;
 
@@ -7354,6 +7363,8 @@ std::string EngineTooling::focused_simulation_state(Engine& engine)
         state["seed"] = *transport.seed;
     if (transport.prewarm)
         state["prewarm"] = *transport.prewarm;
+    if (sim.particles)
+        state["particles"] = Json::object({{"maxParticles", sim.particles->emitter.max_particles}});
     return core::json_access::dump(state);
 }
 

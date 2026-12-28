@@ -4,10 +4,14 @@ This covers the live Material previews in the Material editor, the Materials lib
 shader source tabs. They give quick feedback with sample content. Use a full engine preview when game state,
 real layout, text shaping or the postprocess chain matters.
 
-The Material editor uses the [focused engine preview](FOCUSED_PREVIEWS.md) for `engine-3d` and
-`simulation`. Engine3D uses a lit cube or plane. Simulation uses a Canvas Stage with one Simulation
-Surface and a native field display. The Material library shows a static badge for Simulation
-Materials. The CLI uses the same native preparation for both roles.
+The Material editor uses the [focused engine preview](FOCUSED_PREVIEWS.md) for `engine-3d`,
+`simulation`, `particle-process`, and `particle-draw`. Engine3D uses a lit cube or plane. Simulation
+uses a Canvas Stage with one Simulation Surface and a native field display. Particle roles use a
+Canvas Stage pairing the authored Material with its standard companion preset (`particle-draw-standard`
+or `particle-process-standard`) and expose live transport, `Raw State 0..2`, `Velocity / Age`,
+`Emit Burst`, `Inject Impulse`, and resource telemetry. The Material library shows a static badge for
+Simulation and Particle Materials with no background ping-pong loops. The CLI uses the same native
+preparation for all four roles.
 
 ## Layers
 

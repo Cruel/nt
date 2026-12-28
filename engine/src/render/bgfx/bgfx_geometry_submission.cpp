@@ -2124,6 +2124,8 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
         shader_loader.load_program(SystemShader::SimulationInspection).idx;
     m_simulation_inspection_uniform =
         bgfx::createUniform("u_simulationInspection", bgfx::UniformType::Vec4).idx;
+    m_simulation_inspection_state1_sampler =
+        bgfx::createUniform("s_texState1", bgfx::UniformType::Sampler).idx;
     m_stage_blur_program = shader_loader.load_program(SystemShader::StageBlur).idx;
     m_stage_blur_uniform = bgfx::createUniform("u_stageBlur", bgfx::UniformType::Vec4, 3).idx;
     m_output_pipeline_uniform =
@@ -2291,7 +2293,10 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
     m_masked_quad_program = m_masked_world_mesh_program = UINT16_MAX;
     if (bgfx::isValid(bgfx::UniformHandle{m_simulation_inspection_uniform}))
         bgfx::destroy(bgfx::UniformHandle{m_simulation_inspection_uniform});
-    m_simulation_inspection_program = m_simulation_inspection_uniform = UINT16_MAX;
+    if (bgfx::isValid(bgfx::UniformHandle{m_simulation_inspection_state1_sampler}))
+        bgfx::destroy(bgfx::UniformHandle{m_simulation_inspection_state1_sampler});
+    m_simulation_inspection_program = m_simulation_inspection_uniform =
+        m_simulation_inspection_state1_sampler = UINT16_MAX;
     m_stage_blur_program = m_stage_blur_uniform = UINT16_MAX;
     m_bloom_extract_program = m_bloom_down_program = m_bloom_up_program = UINT16_MAX;
     m_bloom_resolve_program = m_bloom_uniform = m_bloom_sampler = UINT16_MAX;
@@ -2949,18 +2954,27 @@ void GeometrySubmission::submit_copy_quad(const QuadCommand& command, std::uint1
 
 void GeometrySubmission::submit_simulation_inspection(const QuadCommand& command,
                                                       std::uint16_t view, std::uint16_t texture,
-                                                      bool raw)
+                                                      std::uint16_t state1_texture,
+                                                      std::uint8_t mode_index, float age_unit)
 {
     const bgfx::ProgramHandle program{m_simulation_inspection_program};
     const bgfx::UniformHandle mode{m_simulation_inspection_uniform};
     if (!m_initialized || !bgfx::isValid(program) || !bgfx::isValid(mode) ||
         !bgfx::isValid(bgfx::TextureHandle{texture}) || !set_quad_buffers(command))
         return;
-    const float options[] = {raw ? 1.f : 0.f, bgfx::getCaps()->originBottomLeft ? 1.f : 0.f, 0.f,
-                             0.f};
+    const float options[] = {static_cast<float>(mode_index),
+                             bgfx::getCaps()->originBottomLeft ? 1.f : 0.f, age_unit, 0.f};
     bgfx::setUniform(mode, options);
-    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture},
-                     BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    constexpr std::uint32_t point_clamp =
+        BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture}, point_clamp);
+    if (bgfx::isValid(bgfx::UniformHandle{m_simulation_inspection_state1_sampler})) {
+        const bgfx::TextureHandle state1 = bgfx::isValid(bgfx::TextureHandle{state1_texture})
+                                               ? bgfx::TextureHandle{state1_texture}
+                                               : bgfx::TextureHandle{texture};
+        bgfx::setTexture(1, bgfx::UniformHandle{m_simulation_inspection_state1_sampler}, state1,
+                         point_clamp);
+    }
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
     bgfx::setScissor(UINT16_MAX);
     m_render_host->record_view(view);

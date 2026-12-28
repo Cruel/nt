@@ -261,7 +261,7 @@ export const modelPreviewWorkingInputsSchema = modelPreviewInputsBaseSchema
 export type ModelPreviewInputs = z.infer<typeof modelPreviewInputsSchema>;
 export const focusedSimulationCommandSchema = z.discriminatedUnion('action', [
   z.object({
-    action: z.enum(['play', 'pause', 'restart', 'step', 'impulse']),
+    action: z.enum(['play', 'pause', 'restart', 'step', 'impulse', 'burst']),
     value: z.undefined().optional(),
   }),
   z.object({ action: z.literal('speed'), value: z.number().min(0.25).max(2) }),
@@ -290,6 +290,7 @@ export const focusedSimulationStateSchema = z.object({
   format: z.enum(['RGBA32F', 'RGBA16F', 'fallback']),
   seed: z.number().int().min(0).max(0xffffffff).optional(),
   prewarm: z.number().int().min(0).max(240).optional(),
+  particles: z.object({ maxParticles: z.number().int().positive() }).optional(),
 });
 export type FocusedSimulationState = z.infer<typeof focusedSimulationStateSchema>;
 

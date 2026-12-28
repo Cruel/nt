@@ -2809,7 +2809,8 @@ decode_focused_simulation_request_text(std::string_view text)
                                                                {"prewarm", Action::Prewarm},
                                                                {"view", Action::View},
                                                                {"surface", Action::Surface},
-                                                               {"impulse", Action::Impulse}})
+                                                               {"impulse", Action::Impulse},
+                                                               {"burst", Action::Burst}})
                                 : std::nullopt;
     if (!generation || *generation == 0 || *generation > 9007199254740991ULL || !decoded ||
         json_access::member_as<int>(*doc, "protocolVersion") != editor_runtime_protocol_version)

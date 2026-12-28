@@ -129,13 +129,30 @@ export function FocusedSimulationControls({ lease }: { lease: PreviewHostLease }
               {t('simulationPreview.raw', { index })}
             </option>
           ))}
+          {state.particles && (
+            <option value={state.attachments + 1}>{t('simulationPreview.velocityAge')}</option>
+          )}
         </select>
       </label>
+      {state.particles && (
+        <Button size="sm" variant="outline" onClick={() => send({ action: 'burst' })}>
+          {t('simulationPreview.burst')}
+        </Button>
+      )}
       <Button size="sm" variant="outline" onClick={() => send({ action: 'impulse' })}>
         {t('simulationPreview.impulse')}
       </Button>
       <output className="text-muted-foreground">
-        {t('simulationPreview.resources', { ...state, kib: (state.bytes / 1024).toLocaleString() })}
+        {state.particles
+          ? t('simulationPreview.particleResources', {
+              ...state,
+              maxParticles: state.particles.maxParticles.toLocaleString(),
+              kib: (state.bytes / 1024).toLocaleString(),
+            })
+          : t('simulationPreview.resources', {
+              ...state,
+              kib: (state.bytes / 1024).toLocaleString(),
+            })}
       </output>
       {failed && <span role="alert">{t('simulationPreview.failed')}</span>}
     </div>

@@ -3856,8 +3856,11 @@
     "view": "View",
     "final": "Final",
     "raw": "Raw State {{index}}",
+    "velocityAge": "Velocity / Age",
+    "burst": "Emit Burst",
     "impulse": "Inject Impulse",
     "resources": "{{width}} × {{height}} · {{attachments}} attachments · {{format}} · {{slots}} pool slots · {{views}} views · {{kib}} KiB",
+    "particleResources": "{{maxParticles}} max particles · {{width}} × {{height}} · {{attachments}} attachments · {{format}} · {{slots}} pool slots · {{views}} views · {{kib}} KiB",
     "failed": "The simulation command was rejected."
   }
 }

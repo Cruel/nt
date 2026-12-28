@@ -95,6 +95,13 @@ describe('preview widget focused command ingress', () => {
       requestId: 'sim',
       ok: true,
     });
+    command({ generation: 4, action: 'burst', requestId: 'burst' });
+    expect(ccall).toHaveBeenCalledWith(
+      'noveltea_preview_control_simulation',
+      'number',
+      ['string'],
+      [JSON.stringify({ protocolVersion: 1, generation: 4, action: 'burst' })],
+    );
   });
 
   it.each(['world-3d', 'canvas-2d'] as const)(

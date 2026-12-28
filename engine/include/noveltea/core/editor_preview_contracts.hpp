@@ -148,7 +148,8 @@ struct FocusedSimulationRequest {
         Prewarm,
         View,
         Surface,
-        Impulse
+        Impulse,
+        Burst
     };
     std::uint64_t generation = 0;
     Action action = Action::Pause;

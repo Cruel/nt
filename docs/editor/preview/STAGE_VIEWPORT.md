@@ -138,6 +138,9 @@ each video is waited for only once.
 - **Dropping** an image, Animation, video or Composition onto a Canvas creates one node at that point. A drop
   made against an old revision is refused.
 - **Lights** are shown as icons and guides. Their properties are edited in the Inspector.
+- **Particle Emitters** draw their emission shape bounds (`point`, `box`, `circle`, `sphere`, `edge`,
+  and dashed `mask-texture` rect) and primary emission direction arrow in both Canvas 2D and World 3D,
+  strictly compiled out when `NOVELTEA_ENABLE_EDITOR_VIEWPORT` is off.
 - Ctrl or Cmd reverses snapping while held.
 
 ## Handles, picking and drawing

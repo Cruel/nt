@@ -3743,3 +3743,46 @@ TEST_CASE("ViewportEditOverlay edits mask, deformation, ripple and Weighted Tran
         CHECK(off[1] > 0.0);
     }
 }
+
+TEST_CASE("Particle emitter wireframe gizmos cover every emission shape and direction",
+          "[editor-viewport][particles]")
+{
+    using noveltea::editor_preview::particle_emitter_gizmo_params;
+    using noveltea::editor_preview::particle_emitter_wireframe;
+
+    ParticleEmitter emitter{.process_material = {.material = id<MaterialId>("move")},
+                            .draw_material = {.material = id<MaterialId>("spark")}};
+    emitter.process_material.parameters = {
+        {"u_emissionShape", compiled::MaterialParameterType::Int,
+         compiled::MaterialApplicationLiteralSource{std::int64_t{1}}},
+        {"u_emissionSize", compiled::MaterialParameterType::Vec3,
+         compiled::MaterialApplicationLiteralSource{std::array<double, 3>{4.0, 2.0, 6.0}}},
+        {"u_direction", compiled::MaterialParameterType::Vec3,
+         compiled::MaterialApplicationLiteralSource{std::array<double, 3>{0.0, 0.0, 1.0}}},
+    };
+    const auto parsed = particle_emitter_gizmo_params(emitter);
+    CHECK(parsed.shape == 1);
+    CHECK(parsed.size.x == Approx(4.0f));
+    CHECK(parsed.size.y == Approx(2.0f));
+    CHECK(parsed.size.z == Approx(6.0f));
+    CHECK(parsed.direction.z == Approx(1.0f));
+
+    // Shape edge counts: box (12), circle (32), sphere (96), edge (3), mask rect (6 dashed),
+    // point (3), plus 5 segments for the emission direction arrow.
+    const std::array<std::pair<int, std::size_t>, 6> cases{{
+        {0, 3 + 5},
+        {1, 12 + 5},
+        {2, 32 + 5},
+        {3, 96 + 5},
+        {4, 3 + 5},
+        {5, 6 + 5},
+    }};
+    for (const auto [shape, expected] : cases) {
+        auto params = parsed;
+        params.shape = shape;
+        const auto edges = particle_emitter_wireframe(identity_matrix, params, 1.0f);
+        CHECK(edges.size() == expected);
+        if (shape == 5)
+            CHECK(std::ranges::count_if(edges, [](const auto& e) { return e.dashed; }) == 6);
+    }
+}

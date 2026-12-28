@@ -784,7 +784,7 @@
     "stages/FocusedSimulationControls.tsx": {
       "onBlur": 1,
       "onChange": 3,
-      "onClick": 4,
+      "onClick": 5,
       "onKeyDown": 1
     },
     "stages/StageEditor.tsx": {

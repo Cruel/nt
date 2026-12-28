@@ -288,6 +288,122 @@ std::optional<float> pick_world_light_marker(const core::WorldStageOutputFrame& 
     return t;
 }
 
+ParticleEmitterGizmoParams particle_emitter_gizmo_params(const core::ParticleEmitter& emitter)
+{
+    ParticleEmitterGizmoParams params;
+    for (const auto& override : emitter.process_material.parameters) {
+        const auto* literal =
+            std::get_if<core::compiled::MaterialApplicationLiteralSource>(&override.source);
+        if (!literal)
+            continue;
+        if (override.name == "u_emissionShape") {
+            if (const auto* i = std::get_if<std::int64_t>(&literal->value))
+                params.shape = static_cast<int>(std::clamp<std::int64_t>(*i, 0, 5));
+            else if (const auto* d = std::get_if<double>(&literal->value))
+                params.shape = static_cast<int>(std::clamp<double>(std::round(*d), 0.0, 5.0));
+        } else if (override.name == "u_emissionSize") {
+            if (const auto* v = std::get_if<std::array<double, 3>>(&literal->value))
+                params.size = {static_cast<float>((*v)[0]), static_cast<float>((*v)[1]),
+                               static_cast<float>((*v)[2])};
+        } else if (override.name == "u_direction") {
+            if (const auto* v = std::get_if<std::array<double, 3>>(&literal->value))
+                params.direction = {static_cast<float>((*v)[0]), static_cast<float>((*v)[1]),
+                                    static_cast<float>((*v)[2])};
+        }
+    }
+    return params;
+}
+
+std::vector<WorldLightWireEdge> particle_emitter_wireframe(const core::Mat4& world,
+                                                           const ParticleEmitterGizmoParams& params,
+                                                           float direction_length)
+{
+    std::vector<WorldLightWireEdge> edges;
+    const auto edge = [&](Vec3 a, Vec3 b, bool dashed = false) {
+        const auto wa = core::transform_point(world, a);
+        const auto wb = core::transform_point(world, b);
+        if (wa != wb)
+            edges.push_back({wa, wb, dashed});
+    };
+    const auto ring = [&](Vec3 a, Vec3 b, float radius, int segments) {
+        if (radius <= 0.f)
+            return;
+        for (int i = 0; i < segments; ++i) {
+            const float t0 = 2.f * pi * static_cast<float>(i) / static_cast<float>(segments);
+            const float t1 = 2.f * pi * static_cast<float>(i + 1) / static_cast<float>(segments);
+            edge(add(scaled(a, radius * std::cos(t0)), scaled(b, radius * std::sin(t0))),
+                 add(scaled(a, radius * std::cos(t1)), scaled(b, radius * std::sin(t1))));
+        }
+    };
+    const float sx = std::max(0.f, params.size.x);
+    const float sy = std::max(0.f, params.size.y);
+    const float sz = std::max(0.f, params.size.z);
+    const float max_dim = std::max({sx, sy, sz, 0.f});
+    const float arrow_len = std::max(direction_length, 0.25f * max_dim);
+    const float head = arrow_len * 0.22f;
+
+    switch (std::clamp(params.shape, 0, 5)) {
+    case 0: { // Point
+        const float r = std::max(arrow_len * 0.25f, 0.05f);
+        edge({-r, 0, 0}, {r, 0, 0});
+        edge({0, -r, 0}, {0, r, 0});
+        edge({0, 0, -r}, {0, 0, r});
+        break;
+    }
+    case 1: { // Box
+        const Vec3 h{sx * 0.5f, sy * 0.5f, sz * 0.5f};
+        std::array<Vec3, 8> corners;
+        for (int i = 0; i < 8; ++i)
+            corners[i] = {i & 1 ? h.x : -h.x, i & 2 ? h.y : -h.y, i & 4 ? h.z : -h.z};
+        for (int i = 0; i < 8; ++i)
+            for (int bit : {1, 2, 4})
+                if ((i ^ bit) > i)
+                    edge(corners[i], corners[i ^ bit]);
+        break;
+    }
+    case 2: // Circle (XY)
+        ring({1, 0, 0}, {0, 1, 0}, sx * 0.5f, 32);
+        break;
+    case 3: { // Sphere
+        const float r = sx * 0.5f;
+        ring({1, 0, 0}, {0, 1, 0}, r, 32);
+        ring({1, 0, 0}, {0, 0, 1}, r, 32);
+        ring({0, 1, 0}, {0, 0, 1}, r, 32);
+        break;
+    }
+    case 4: { // Edge (X)
+        const float hx = sx * 0.5f;
+        const float tick = std::max(arrow_len * 0.12f, 0.05f);
+        edge({-hx, 0, 0}, {hx, 0, 0});
+        edge({-hx, -tick, 0}, {-hx, tick, 0});
+        edge({hx, -tick, 0}, {hx, tick, 0});
+        break;
+    }
+    case 5: { // Mask texture rect (XY, dashed)
+        const float hx = sx * 0.5f;
+        const float hy = sy * 0.5f;
+        const std::array<Vec3, 4> corners{{{-hx, -hy, 0}, {hx, -hy, 0}, {hx, hy, 0}, {-hx, hy, 0}}};
+        for (std::size_t i = 0; i < 4; ++i)
+            edge(corners[i], corners[(i + 1) % 4], true);
+        edge(corners[0], corners[2], true);
+        edge(corners[1], corners[3], true);
+        break;
+    }
+    }
+
+    // Primary emission direction arrow (matches particle-process-standard default +Y).
+    const auto dir = unit(params.direction).value_or(Vec3{0, 1, 0});
+    const auto helper = std::abs(dir.z) < 0.9f ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+    const auto side = unit(cross(helper, dir)).value_or(Vec3{1, 0, 0});
+    const auto up = cross(dir, side);
+    const auto tip = scaled(dir, arrow_len);
+    const auto base = scaled(dir, arrow_len - head);
+    edge({}, tip);
+    for (const auto& radial : {side, scaled(side, -1.f), up, scaled(up, -1.f)})
+        edge(tip, add(base, scaled(radial, head * 0.5f)));
+    return edges;
+}
+
 std::vector<WorldLightWireEdge> world_light_wireframe(const core::Mat4& world,
                                                       const core::Light& light, float icon_radius)
 {

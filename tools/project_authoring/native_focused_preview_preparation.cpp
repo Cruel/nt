@@ -1990,10 +1990,58 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 Json::array({Json::object({{"id", options.id},
                                            {"space", "canvas-2d"},
                                            {"nodes", Json::array({camera, surface})}})});
+        } else if (material_role == "particle-process" || material_role == "particle-draw") {
+            const bool process = material_role == "particle-process";
+            const std::string companion_preset =
+                process ? "particle-draw-standard" : "particle-process-standard";
+            std::string companion_id = "preview-" + companion_preset;
+            while (effective_materials.contains(companion_id) ||
+                   authored_materials.contains(companion_id))
+                companion_id += "-x";
+            const Json companion_record = Json::object(
+                {{"id", companion_id},
+                 {"label", "Preview Companion"},
+                 {"data", Json::object({{"base", Json::object({{"kind", "preset"},
+                                                               {"preset", companion_preset}})},
+                                        {"parameters", Json::object()},
+                                        {"textures", Json::object()}})}});
+            const auto companion = authoring::resolve_material(
+                companion_id, json_access::dump(companion_record), resolve, staging.sources);
+            if (!companion.accepted)
+                throw Failure(4, "Cannot resolve preview companion Material: " + companion_preset);
+            if (!project.contains("materials"))
+                project["materials"] = Json::object();
+            project["materials"][companion_id] = companion_record;
+            effective_materials[companion_id] =
+                json_access::parse(companion.effective_json).value();
+            const Json camera = Json::object(
+                {{"id", "preview-camera"},
+                 {"camera", Json::object({{"projection", "canvas-2d"},
+                                          {"referenceSize", Json::array({width, height})},
+                                          {"parallaxReferenceDistance", 1000}})}});
+            const auto app = [](const std::string& id) {
+                return Json::object({{"material", Json::object({{"kind", "material"}, {"id", id}})},
+                                     {"parameters", Json::array()},
+                                     {"textures", Json::array()}});
+            };
+            const Json emitter = Json::object(
+                {{"id", "preview-particles"},
+                 {"transform",
+                  Json::object({{"position", Json::array({width * 0.5, height * 0.5, 0})}})},
+                 {"particleEmitter",
+                  Json::object({{"processMaterial", app(process ? options.id : companion_id)},
+                                {"drawMaterial", app(process ? companion_id : options.id)},
+                                {"maxParticles", 256},
+                                {"rate", 60},
+                                {"prewarmSteps", options.material_prewarm.value_or(0)}})}});
+            spatial["stages"] =
+                Json::array({Json::object({{"id", options.id},
+                                           {"space", "canvas-2d"},
+                                           {"nodes", Json::array({camera, emitter})}})});
         } else if (material_preview) {
             if (material_role != "engine-3d" || options.material_prewarm)
-                throw Failure(4, "Material preview requires Engine3D or Simulation; prewarm "
-                                 "requires Simulation.");
+                throw Failure(4, "Material preview requires Engine3D, Simulation or Particle; "
+                                 "prewarm requires Simulation or Particle.");
             const bool cube = options.material_shape == "cube";
             const double distance = 4.0 * std::max(1.0, double(height) / width);
             const Json camera = Json::object(

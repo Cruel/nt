@@ -3903,8 +3903,11 @@
     "view": "Visualização",
     "final": "Final",
     "raw": "Estado bruto {{index}}",
+    "velocityAge": "Velocidade / Idade",
+    "burst": "Emitir rajada",
     "impulse": "Injetar impulso",
     "resources": "{{width}} × {{height}} · {{attachments}} anexos · {{format}} · {{slots}} posições no pool · {{views}} vistas · {{kib}} KiB",
+    "particleResources": "{{maxParticles}} partículas máx. · {{width}} × {{height}} · {{attachments}} anexos · {{format}} · {{slots}} posições no pool · {{views}} vistas · {{kib}} KiB",
     "failed": "O comando de simulação foi rejeitado."
   }
 }

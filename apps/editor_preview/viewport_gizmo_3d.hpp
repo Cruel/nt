@@ -158,6 +158,16 @@ world_light_marker(const core::WorldStageOutputFrame& output, const core::Mat4& 
 [[nodiscard]] std::optional<float>
 pick_world_light_marker(const core::WorldStageOutputFrame& output, const WorldLightMarker& marker,
                         const core::SpatialRay& ray, Vec2 pointer);
+struct ParticleEmitterGizmoParams {
+    int shape = 0; // 0 point, 1 box, 2 circle, 3 sphere, 4 edge, 5 mask-texture rect.
+    Vec3 size{100.f, 100.f, 0.f};
+    Vec3 direction{0.f, 1.f, 0.f};
+};
+[[nodiscard]] ParticleEmitterGizmoParams
+particle_emitter_gizmo_params(const core::ParticleEmitter& emitter);
+[[nodiscard]] std::vector<WorldLightWireEdge>
+particle_emitter_wireframe(const core::Mat4& world, const ParticleEmitterGizmoParams& params,
+                           float direction_length);
 [[nodiscard]] std::vector<WorldLightWireEdge>
 world_light_wireframe(const core::Mat4& world, const core::Light& light, float icon_radius);
 [[nodiscard]] std::vector<WorldSelectionBounds>

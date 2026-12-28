@@ -786,6 +786,14 @@ void world_node_helpers(QuadBatch& batch, const core::MountedStage& stage,
             has_helper = true;
             continue;
         }
+        if (const auto* emitter = std::get_if<core::ParticleEmitter>(&attachment)) {
+            constexpr Color particle_color{.24f, .84f, .96f, .95f};
+            const auto params = particle_emitter_gizmo_params(*emitter);
+            for (const auto& edge : particle_emitter_wireframe(world, params, 1.f))
+                world_helper_segment(batch, geometry, edge.a, edge.b, particle_color, edge.dashed);
+            has_helper = true;
+            continue;
+        }
         const auto* camera = std::get_if<core::Camera>(&attachment);
         if (!camera)
             continue;
@@ -1462,6 +1470,42 @@ QuadBatch selection_overlay_for_output(const RealizedStageFrame& frame, std::siz
                 canvas_selection_outline(batch, draw.corners, color, viewport,
                                          current_viewport_style(false).selection.outline_width *
                                              ui);
+            }
+            if (is_selected) {
+                if (const auto* emitter = core::stage_particle_emitter(node->attachments)) {
+                    const auto pose =
+                        std::ranges::find(output.geometry.evaluated_nodes, node->occurrence,
+                                          &core::EvaluatedStageNode::occurrence);
+                    if (pose != output.geometry.evaluated_nodes.end()) {
+                        constexpr Color particle_color{.24f, .84f, .96f, .95f};
+                        const auto ink = canvas_gizmo_color(particle_color);
+                        const float stroke = canvas_thickness(1.5f, ui);
+                        const auto params = particle_emitter_gizmo_params(*emitter);
+                        for (const auto& edge :
+                             particle_emitter_wireframe(pose->transform.world, params, 48.f)) {
+                            const auto a =
+                                project_canvas_point(output.geometry, {edge.a.x, edge.a.y});
+                            const auto b =
+                                project_canvas_point(output.geometry, {edge.b.x, edge.b.y});
+                            if (!a || !b)
+                                continue;
+                            if (!edge.dashed) {
+                                line(batch, *a, *b, ink, viewport, stroke);
+                                continue;
+                            }
+                            const float length = std::hypot(b->x - a->x, b->y - a->y);
+                            if (!std::isfinite(length) || length < 1e-4f)
+                                continue;
+                            for (float d = 0.f; d < length; d += 12.f) {
+                                const float t0 = d / length;
+                                const float t1 = std::min(d + 6.f, length) / length;
+                                line(batch, {a->x + (b->x - a->x) * t0, a->y + (b->y - a->y) * t0},
+                                     {a->x + (b->x - a->x) * t1, a->y + (b->y - a->y) * t1}, ink,
+                                     viewport, stroke);
+                            }
+                        }
+                    }
+                }
             }
             if (is_selected && writable && selected_addresses.size() == 1 && !pivot_edit &&
                 configured_generation &&

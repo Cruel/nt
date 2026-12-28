@@ -16,6 +16,7 @@
 #include "noveltea/text/font.hpp"
 #include "ui/rmlui/runtime_ui.hpp"
 #include "stage_realizers.hpp"
+#include "stage_simulation.hpp"
 
 #include <algorithm>
 #include <array>
@@ -3865,11 +3866,14 @@ bool FocusedPreviewPresenter::control_simulation(
             transport.prewarm = static_cast<std::uint16_t>(*request.value);
         m_dependencies.stage.reset_simulations();
         break;
-    case Action::View:
-        if (request.value.value_or(0) > transport.inspected(*frame).config.attachment_count)
+    case Action::View: {
+        const auto& sim = transport.inspected(*frame);
+        const auto max_view = sim.config.attachment_count + (sim.particles ? 1 : 0);
+        if (request.value.value_or(0) > max_view)
             return false;
         transport.view = static_cast<std::uint8_t>(request.value.value_or(0));
         break;
+    }
     case Action::Surface: {
         const auto index = static_cast<std::size_t>(request.value.value_or(0));
         if (index >= frame->simulations.size())
@@ -3878,11 +3882,56 @@ bool FocusedPreviewPresenter::control_simulation(
         transport.view = 0;
         break;
     }
+    case Action::Burst: {
+        const auto entry = std::next(frame->simulations.begin(),
+                                     std::min(transport.surface, frame->simulations.size() - 1));
+        return entry->second.particles &&
+               stage_detail::request_particle_burst(*frame, entry->first);
+    }
     case Action::Impulse: {
-        const auto& sim = transport.inspected(*frame);
+        const auto entry = std::next(frame->simulations.begin(),
+                                     std::min(transport.surface, frame->simulations.size() - 1));
+        const auto& sim = entry->second;
         if (!sim.cell || sim.cell->needs_reset)
             return false;
-        sim.cell->impulses.push({0.5f, 0.5f, 0.1f, 1.f}, {0.f, 0.f, 0.f, 0.f});
+        if (sim.particles && !sim.config.pointer_brush) {
+            bool world = false;
+            Vec3 center{};
+            if (frame->snapshot) {
+                for (const auto& stage : frame->snapshot->stages) {
+                    const auto node = std::ranges::find(stage.nodes, entry->first,
+                                                        &core::MountedStageNode::occurrence);
+                    if (node == stage.nodes.end())
+                        continue;
+                    world = stage.space == core::StageSpace::World3D;
+                    if (!sim.particles->emitter.local_space) {
+                        if (const auto driven =
+                                frame->reactive_emitter_transforms.find(entry->first);
+                            driven != frame->reactive_emitter_transforms.end()) {
+                            const auto& m = driven->second;
+                            center = Vec3{m[12], m[13], m[14]};
+                        } else if (const auto evaluated =
+                                       core::evaluate_stage(stage, frame->snapshot->desired,
+                                                            frame->ambient_samples.eval)) {
+                            const auto idx =
+                                static_cast<std::size_t>(std::distance(stage.nodes.begin(), node));
+                            const auto& m = evaluated.value()[idx].transform.world;
+                            center = Vec3{m[12], m[13], m[14]};
+                        }
+                    }
+                    break;
+                }
+            }
+            // Without pointerBrush bounds, impulses arrive in simulation space directly.
+            const float radius = world ? 20.f : 1000.f;
+            const float strength = world ? 4.f : 120.f;
+            sim.cell->impulses.push({center.x, center.y, center.z, radius},
+                                    {0.f, 0.f, 0.f, strength});
+        } else if (sim.particles) {
+            sim.cell->impulses.push({0.5f, 0.5f, 0.5f, 1.f}, {0.f, 0.f, 0.f, 0.f});
+        } else {
+            sim.cell->impulses.push({0.5f, 0.5f, 0.1f, 1.f}, {0.f, 0.f, 0.f, 0.f});
+        }
         break;
     }
     }
@@ -4833,6 +4882,25 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                     const auto* surface = core::stage_simulation(stage.nodes[1].attachments);
                     if (!camera || !std::holds_alternative<core::Canvas2D>(camera->projection) ||
                         !surface || surface->material.material.text() != request.record_id)
+                        return invalid();
+                } else if (material->role == ShaderRole::ParticleProcess ||
+                           material->role == ShaderRole::ParticleDraw) {
+                    if (stage.space != core::StageSpace::Canvas2D || stage.nodes.size() != 2)
+                        return invalid();
+                    for (const auto& node : stage.nodes)
+                        if (!node.children.empty() || node.composition || node.motion ||
+                            node.attachments.size() != 1)
+                            return invalid();
+                    const auto* camera =
+                        std::get_if<core::Camera>(&stage.nodes[0].attachments.front());
+                    const auto* emitter = core::stage_particle_emitter(stage.nodes[1].attachments);
+                    const auto matches =
+                        emitter &&
+                        (material->role == ShaderRole::ParticleProcess
+                             ? emitter->process_material.material.text()
+                             : emitter->draw_material.material.text()) == request.record_id;
+                    if (!camera || !std::holds_alternative<core::Canvas2D>(camera->projection) ||
+                        !matches)
                         return invalid();
                 } else {
                     if (stage.space != core::StageSpace::World3D ||

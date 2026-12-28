@@ -3856,8 +3856,11 @@
     "view": "⟦Vïëŵ⟧",
     "final": "⟦Fïñáľ⟧",
     "raw": "⟦Řáŵ Šţáţë {{index}}⟧",
+    "velocityAge": "⟦Vëľøçïţý / Áğë⟧",
+    "burst": "⟦Ëḿïţ ßüřšţ⟧",
     "impulse": "⟦Ïñĵëçţ Ïḿƥüľšë⟧",
     "resources": "⟦{{width}} × {{height}} · {{attachments}} áţţáçħḿëñţš · {{format}} · {{slots}} ƥøøľ šľøţš · {{views}} vïëŵš · {{kib}} KiB⟧",
+    "particleResources": "⟦{{maxParticles}} ḿáẋ ƥářţïçľëš · {{width}} × {{height}} · {{attachments}} áţţáçħḿëñţš · {{format}} · {{slots}} ƥøøľ šľøţš · {{views}} vïëŵš · {{kib}} KiB⟧",
     "failed": "⟦Ţħë šïḿüľáţïøñ çøḿḿáñď ŵáš řëĵëçţëď.⟧"
   }
 }

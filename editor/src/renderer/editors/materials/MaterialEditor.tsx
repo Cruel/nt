@@ -1380,7 +1380,8 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
           className="min-h-[420px] overflow-hidden rounded border bg-muted/20"
           data-workbench-anchor="material.preview"
         >
-          {effective?.role === 'engine-3d' || effective?.role === 'simulation' ? (
+          {effective &&
+          (effective.role === 'engine-3d' || isGpuStateMaterialRole(effective.role)) ? (
             <div className="flex h-full flex-col">
               {effective.role === 'engine-3d' && (
                 <div className="flex items-center gap-2 p-2">
@@ -1408,17 +1409,13 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
                 previewMode="stage"
                 shortcutFrameMode="passive-preview"
                 root={{ kind: 'material-preview', recordId: materialId }}
-                simulationControls={effective.role === 'simulation'}
+                simulationControls={isGpuStateMaterialRole(effective.role)}
                 inputs={{
                   shape: previewShape,
-                  sampleTimeMs: effective.role === 'simulation' ? null : 0,
+                  sampleTimeMs: isGpuStateMaterialRole(effective.role) ? null : 0,
                 }}
                 className="h-96 min-w-0 overflow-hidden rounded"
               />
-            </div>
-          ) : isGpuStateMaterialRole(effective?.role) ? (
-            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-              {t('simulationPreview.badge')}
             </div>
           ) : (
             <MaterialPreview materialId={materialId} />

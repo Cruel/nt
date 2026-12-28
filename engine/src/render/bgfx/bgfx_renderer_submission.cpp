@@ -677,13 +677,17 @@ void Renderer::finalize_screenshot_capture()
 }
 
 void Renderer::draw_simulation_inspection(const SimulationSurfaceLease& lease,
-                                          std::uint8_t attachment, bool raw)
+                                          std::uint8_t attachment, std::uint8_t mode,
+                                          float age_unit)
 {
     const auto binding = simulation_texture(lease, attachment);
+    const auto state1 =
+        mode == 2 ? simulation_texture(lease, 1).texture : static_cast<std::uint16_t>(UINT16_MAX);
     QuadCommand command;
     command.rect = {0.0f, 0.0f, static_cast<float>(reference_width()),
                     static_cast<float>(reference_height())};
-    m_geometry->submit_simulation_inspection(command, ViewGameTransition, binding.texture, raw);
+    m_geometry->submit_simulation_inspection(command, ViewGameTransition, binding.texture, state1,
+                                             mode, age_unit);
 }
 
 void Renderer::draw_fullscreen_color(Color color)

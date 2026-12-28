@@ -110,11 +110,36 @@ describe('preview protocol validation', () => {
       generation: 2,
     };
     expect(isEditorToPreviewMessage({ ...command, action: 'step' })).toBe(true);
+    expect(isEditorToPreviewMessage({ ...command, action: 'burst' })).toBe(true);
+    expect(isEditorToPreviewMessage({ ...command, action: 'view', value: 4 })).toBe(true);
     expect(isEditorToPreviewMessage({ ...command, action: 'speed', value: 0.25 })).toBe(true);
     expect(isEditorToPreviewMessage({ ...command, action: 'seed', value: 0xffffffff })).toBe(true);
+    expect(isEditorToPreviewMessage({ ...command, action: 'burst', value: 1 })).toBe(false);
     expect(isEditorToPreviewMessage({ ...command, action: 'speed', value: 2.1 })).toBe(false);
     expect(isEditorToPreviewMessage({ ...command, action: 'prewarm', value: 0.5 })).toBe(false);
     expect(isEditorToPreviewMessage({ ...command, action: 'pause', generation: 0 })).toBe(false);
+    expect(
+      isPreviewToEditorMessage({
+        version: 1,
+        type: 'focused-simulation-state',
+        state: {
+          generation: 2,
+          running: true,
+          speed: 1,
+          view: 4,
+          surface: 0,
+          surfaces: ['move'],
+          width: 16,
+          height: 16,
+          attachments: 3,
+          slots: 1,
+          views: 4,
+          bytes: 4096,
+          format: 'RGBA32F',
+          particles: { maxParticles: 256 },
+        },
+      }),
+    ).toBe(true);
   });
 
   it('admits the version-1 Text Style focused envelope using the Stage sample-card schema', () => {

@@ -24,6 +24,8 @@ TEST_CASE("Focused Simulation commands admit only bounded generation-scoped cont
     CHECK(seed.value().value == 4294967295.0);
     CHECK(request(R"("action":"prewarm")"));
     CHECK(request(R"("action":"view","value":4)"));
+    CHECK(request(R"("action":"burst")"));
+    CHECK_FALSE(request(R"("action":"burst","value":1)"));
     CHECK_FALSE(request(R"("action":"speed","value":0.125)"));
     CHECK_FALSE(request(R"("action":"prewarm","value":241)"));
     CHECK_FALSE(request(R"("action":"seed","value":1.5)"));
