@@ -159,9 +159,8 @@ try {
   if (stressPassed !== 1) {
     fail(`WASM Stage voice stress failed; recent console: ${consoleLines.slice(-30).join(' | ')}`);
   }
-  for (const line of consoleLines) {
-    if (line.includes('[stage-voice-stress]')) console.log(line);
-  }
+  // Emscripten can deliver several native lines as one console message.
+  for (const line of consoleLines.join('\n').match(/\[stage-voice-stress\][^[\n]*/g) ?? []) console.log(line);
   if (pageErrors.length > 0) fail(`page errors: ${pageErrors.join(' | ')}`);
   if (consoleLines.some((line) => /audio\.[a-z0-9_.-]+.*failed/i.test(line))) {
     fail(`audio failure diagnostic observed: ${consoleLines.join(' | ')}`);
