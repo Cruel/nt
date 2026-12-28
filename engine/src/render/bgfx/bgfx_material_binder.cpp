@@ -401,7 +401,7 @@ std::uint32_t required_world_samplers(const WorldMeshCommand& command,
     if (command.model || command.deformation ||
         (command.primitive_mesh && !command.material_binding && !command.surface_source))
         return world_vertex_data_stage + 1;
-    if (command.hotspot_overlay || command.text)
+    if (command.hotspot_overlay || command.text || command.particles)
         return 1;
     if (!command.material_binding) {
         if (command.visual_mask)

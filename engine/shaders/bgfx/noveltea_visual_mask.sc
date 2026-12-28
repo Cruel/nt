@@ -8,7 +8,8 @@ SAMPLER2D(s_visualMask, 14);
 #endif
 
 // [0], [1]: rows from (artwork UV, 0, 1) or (position, 1) to mask UV. [2]: channel selector.
-// [3]: x enabled, y invert, z threshold, w use position. [4]: x cutoff, y feather.
+// [3]: x enabled, y invert, z threshold, w use position. [4]: x cutoff, y feather,
+// w fade: one minus the opacity of a particle draw.
 uniform highp vec4 u_visualMask[5];
 
 float noveltea_visual_mask(vec2 artwork_uv, vec3 position)

@@ -116,7 +116,8 @@ public:
     [[nodiscard]] core::Result<WorldPreparedVisual, core::Diagnostics>
     resolve_postprocess(core::MaterialId material, std::string_view context) override;
     [[nodiscard]] core::Result<WorldPreparedVisual, core::Diagnostics>
-    resolve_simulation(core::MaterialId material, std::string_view context) override;
+    resolve_simulation(core::MaterialId material, std::string_view context,
+                       ShaderRole role) override;
     [[nodiscard]] core::Result<WorldPreparedVisual, core::Diagnostics>
     resolve_region_mask(const core::AssetId& asset, std::string_view context) override;
     [[nodiscard]] core::Result<PreparedRegionHighlight, core::Diagnostics>

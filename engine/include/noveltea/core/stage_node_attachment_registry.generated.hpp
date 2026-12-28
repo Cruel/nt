@@ -10,32 +10,33 @@
 #include <string_view>
 
 namespace noveltea::stage_node_registry {
-enum class Attachment { visual, mesh, model, text, camera, light, layoutSurface, canvasLayout, composition, inputRegions, dropSurface, controller, reactiveDrivers, motion, flatten, compositing, audioSource, simulationSurface, deformation };
+enum class Attachment { visual, mesh, model, text, camera, light, layoutSurface, canvasLayout, composition, inputRegions, dropSurface, controller, reactiveDrivers, motion, flatten, compositing, audioSource, simulationSurface, particleEmitter, deformation };
 struct Rule {
     std::string_view id;
     bool canvas, world, multi, billboard, primary;
     std::uint32_t conflicts, requires_mask, requires_any;
     bool requires_grid_mesh;
 };
-inline constexpr std::array<Rule, 19> rules{{
-    {"visual", true, true, false, true, true, 270, 0, 0, false},
-    {"mesh", false, true, false, true, true, 397, 0, 0, false},
-    {"model", false, true, false, true, true, 311691, 0, 0, false},
-    {"text", true, true, false, true, true, 391, 0, 0, false},
+inline constexpr std::array<Rule, 20> rules{{
+    {"visual", true, true, false, true, true, 262414, 0, 0, false},
+    {"mesh", false, true, false, true, true, 262541, 0, 0, false},
+    {"model", false, true, false, true, true, 835979, 0, 0, false},
+    {"text", true, true, false, true, true, 262535, 0, 0, false},
     {"camera", true, true, false, false, false, 256, 0, 0, false},
     {"light", false, true, false, true, false, 256, 0, 0, false},
-    {"layoutSurface", false, true, false, true, false, 295168, 2, 0, false},
-    {"canvasLayout", true, false, false, true, false, 270, 0, 0, false},
-    {"composition", true, true, false, true, false, 196863, 0, 0, false},
+    {"layoutSurface", false, true, false, true, false, 557312, 2, 0, false},
+    {"canvasLayout", true, false, false, true, false, 262414, 0, 0, false},
+    {"composition", true, true, false, true, false, 459007, 0, 0, false},
     {"inputRegions", true, true, true, true, false, 0, 0, 0, false},
     {"dropSurface", true, true, false, false, false, 0, 0, 0, false},
     {"controller", true, true, false, true, false, 0, 0, 0, false},
     {"reactiveDrivers", true, true, true, true, false, 0, 0, 0, false},
     {"motion", true, true, false, true, false, 0, 0, 0, false},
     {"flatten", true, false, false, true, false, 4, 0, 0, false},
-    {"compositing", true, true, false, true, false, 68, 0, 16387, false},
+    {"compositing", true, true, false, true, false, 68, 0, 278531, false},
     {"audioSource", true, true, false, true, false, 256, 0, 0, false},
-    {"simulationSurface", true, true, false, true, false, 256, 0, 0, false},
+    {"simulationSurface", true, true, false, true, false, 262400, 0, 0, false},
+    {"particleEmitter", true, true, false, true, true, 131471, 0, 0, false},
     {"deformation", true, true, false, true, false, 68, 0, 16387, true},
 }};
 inline constexpr bool canvas_allows_billboard = false;

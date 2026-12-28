@@ -1,4 +1,7 @@
 {
+  "particleEmitter": {
+    "noMaterials": "Create a Particle Process and a Particle Draw Material first."
+  },
   "simulationSurface": {
     "material": "Simulation Material",
     "noMaterials": "Create a Simulation Material first.",
@@ -506,7 +509,8 @@
       "compositing": "Compositing",
       "deformation": "Deformation",
       "audioSource": "Audio Source",
-      "simulationSurface": "Simulation Surface"
+      "simulationSurface": "Simulation Surface",
+      "particleEmitter": "Particle Emitter"
     },
     "summary": {
       "image": "Image: {{id}}",

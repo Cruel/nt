@@ -13,7 +13,8 @@ SAMPLER2D(s_particleState2, 3);
 uniform vec4 u_particleParams;   // Pool width, height, capacity, seconds per stored age unit.
 uniform mat4 u_emitterTransform; // Simulation space to world space.
 // [0]: camera right. [1]: camera up. [2]: camera position with w 1, or the direction to an
-// orthographic viewer with w 0. All in world space.
+// orthographic viewer with w 0. All in world space. The w of camera up is negative in 2D Canvas,
+// where local y points down.
 uniform vec4 u_particleView[3];
 
 #define NT_PARTICLE_BILLBOARD 0
@@ -45,6 +46,8 @@ vec3 nt_particle_corner(NtParticle particle, vec2 corner, vec2 size, int orienta
     vec3 center = mul(u_emitterTransform, vec4(particle.position, 1.0)).xyz;
     vec3 axis_x = nt_particle_vector_to_world(vec3(1.0, 0.0, 0.0));
     vec3 axis_y = nt_particle_vector_to_world(vec3(0.0, 1.0, 0.0));
+    if (u_particleView[1].w < 0.0)
+        axis_y = -axis_y;
     if (orientation != NT_PARTICLE_FIXED)
     {
         float world_scale = length(axis_x);
@@ -93,7 +96,8 @@ uniform vec4 u_outputPipeline;
 // Premultiplied output for the active pipeline, from straight-alpha linear light.
 vec4 nt_particle_output(vec4 straight_linear_rgba, vec2 quad_uv, vec3 world_position)
 {
-    straight_linear_rgba.a *= noveltea_visual_mask(quad_uv, world_position);
+    straight_linear_rgba.a *= noveltea_visual_mask(quad_uv, world_position) *
+        (1.0 - u_visualMask[4].w);
     return noveltea_output_from_linear(straight_linear_rgba, u_outputPipeline);
 }
 

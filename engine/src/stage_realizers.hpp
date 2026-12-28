@@ -243,6 +243,16 @@ StageTextPaint stage_text_paint(const core::StageText& text, const PreparedStage
                                 core::StageOccurrenceId node, const core::Mat4& transform,
                                 const Clock& clock, const StageMotionNodeSamples* motion,
                                 bool world);
+// Draws nothing, but keeps its place in the batch, while the emitter has no pool.
+QuadCommand canvas_particles(const core::CanvasSpriteDraw& draw, const RealizedStageOutput& output,
+                             const StageMotionNodeSamples* motion);
+void place_canvas_particles(ParticleDraw& particles, const core::Mat4& node,
+                            const core::Mat4& canvas_view);
+void place_world_particles(ParticleDraw& particles, const core::WorldDraw& draw,
+                           const core::CameraProjection& projection,
+                           const core::Mat4& camera_world);
+WorldMeshCommand world_particles(const core::WorldDraw& draw, const RealizedStageOutput& output,
+                                 const StageMotionNodeSamples* motion);
 QuadCommand canvas_text(const core::CanvasSpriteDraw& draw, const PreparedStageText& prepared,
                         const Clock& clock, const StageMotionNodeSamples* motion);
 void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTexts& texts,

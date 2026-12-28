@@ -2069,7 +2069,10 @@ std::vector<const compiled::MaterialApplication*> collect_node_materials(const N
             add(surface->material);
         else if (const auto* simulation = std::get_if<SimulationAttachment>(&attachment))
             result.push_back(&simulation->material);
-        else if (const auto* model = std::get_if<Model>(&attachment))
+        else if (const auto* emitter = std::get_if<ParticleEmitter>(&attachment)) {
+            result.push_back(&emitter->process_material);
+            result.push_back(&emitter->draw_material);
+        } else if (const auto* model = std::get_if<Model>(&attachment))
             for (const auto& [slot, override] : model->material_overrides)
                 add(override.application);
     return result;
@@ -2124,11 +2127,23 @@ const SimulationAttachment* stage_simulation(std::span<const StageAttachment> at
     return nullptr;
 }
 
+const ParticleEmitter* stage_particle_emitter(std::span<const StageAttachment> attachments) noexcept
+{
+    for (const auto& attachment : attachments)
+        if (const auto* emitter = std::get_if<ParticleEmitter>(&attachment))
+            return emitter;
+    return nullptr;
+}
+
 bool accepts_stage_impulse(std::span<const StageAttachment> attachments,
                            std::span<const ReactiveDriver> drivers, const StageImpulse& impulse)
 {
-    if (const auto* spatial = std::get_if<SpatialImpulse>(&impulse))
-        return stage_simulation(attachments) && valid_spatial_impulse(*spatial);
+    if (const auto* spatial = std::get_if<SpatialImpulse>(&impulse)) {
+        // Impulses arrive in the unit square, so an emitter needs bounds to place them.
+        const auto* emitter = stage_particle_emitter(attachments);
+        return (stage_simulation(attachments) || (emitter && emitter->pointer_brush)) &&
+               valid_spatial_impulse(*spatial);
+    }
     const auto& kick = std::get<ReactiveSpringKick>(impulse);
     if (!valid_spring_kick(kick))
         return false;
@@ -2152,6 +2167,22 @@ bool valid_simulation(const SimulationAttachment& value)
             value.pause_policy == LayoutClockDomain::UnscaledPresentation) &&
            valid_stage_parameter(simulation_time_scale_parameter, double{value.time_scale},
                                  stage_node_registry::ParameterWriter::authored);
+}
+
+bool valid_particle_emitter(const ParticleEmitter& value)
+{
+    const auto within = [](auto number, auto low, auto high) {
+        return number >= low && number <= high;
+    };
+    return !value.process_material.material.text().empty() &&
+           !value.draw_material.material.text().empty() &&
+           within(value.max_particles, 1u, max_particle_count) &&
+           (!value.burst_count || within(*value.burst_count, 1u, value.max_particles)) &&
+           within(value.rate, 0.f, max_particle_rate) && within(value.fixed_fps, 15, 120) &&
+           within(value.max_substeps, 1, 8) && value.prewarm_steps <= 240 &&
+           (!value.pointer_brush || valid_pointer_brush(*value.pointer_brush)) &&
+           (value.pause_policy == LayoutClockDomain::Gameplay ||
+            value.pause_policy == LayoutClockDomain::UnscaledPresentation);
 }
 
 bool valid_audio_source(const AudioSource& source)
@@ -2928,7 +2959,9 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
         return brush && !brush->interaction_bounds && !derived_pointer_bounds;
     };
     const auto* simulation = stage_simulation(node.attachments);
+    const auto* emitter = stage_particle_emitter(node.attachments);
     if ((simulation && needs_bounds(simulation->pointer_brush)) ||
+        (emitter && emitter->pointer_brush && !emitter->pointer_brush->interaction_bounds) ||
         std::ranges::any_of(node.reactive_drivers, [&](const ReactiveDriver& driver) {
             const auto* spring = std::get_if<ReactiveSpring>(&driver.filter);
             return spring && needs_bounds(spring->pointer_brush);
@@ -3075,6 +3108,20 @@ Result<void, Diagnostics> validate_stage_node(const StageNode& node,
             if (!valid_simulation(*simulation))
                 return fail<void>("spatial.invalid_simulation_surface",
                                   "Simulation Surface has a value outside its range: " +
+                                      node.id.text());
+        } else if (const auto* particles = std::get_if<ParticleEmitter>(&attachment)) {
+            add_count(A::particleEmitter);
+            if (!valid_particle_emitter(*particles))
+                return fail<void>("spatial.invalid_particle_emitter",
+                                  "Particle Emitter has a value outside its range: " +
+                                      node.id.text());
+            // A particle-draw Material owns its color and emission.
+            if (const auto* compositing = stage_compositing(node.attachments);
+                compositing && !node.flatten &&
+                (compositing->emission || stage_color_matrix(node.attachments)))
+                return fail<void>("spatial.particle_compositing",
+                                  "Particle Emitter supports Blend Mode and Visual Mask, but not "
+                                  "Color Matrix or Emission: " +
                                       node.id.text());
         } else if (const auto* region = std::get_if<InputRegion>(&attachment)) {
             add_count(A::inputRegions);
@@ -5868,6 +5915,33 @@ evaluate_canvas_output(const MountedStage& stage, const StageOutputSnapshot& out
                     ancestor = parent == stage.nodes.end() ? nullptr : &*parent;
                 }
                 draw.text_culled = !spreads && outside_canvas(draw.corners, target_viewport);
+            } else if (const auto* emitter = std::get_if<ParticleEmitter>(&attachment)) {
+                const auto& b = particle_artwork_bounds;
+                const auto point = [&](float x, float y) {
+                    const auto p = transform_point(projected, {x, y, 0});
+                    return Vec2{p.x, p.y};
+                };
+                frame.sprites.push_back(
+                    {node.occurrence,
+                     i,
+                     Visual{.source = std::nullopt,
+                            .material = std::nullopt,
+                            .color = std::nullopt,
+                            .bounds = b},
+                     {point(b.x, b.y), point(b.x + b.width, b.y),
+                      point(b.x + b.width, b.y + b.height), point(b.x, b.y + b.height)},
+                     node.canvas,
+                     projected});
+                auto& draw = frame.sprites.back();
+                draw.particles = emitter->local_space ? projected : *view;
+                if (!node.flatten) {
+                    draw.blend_mode = stage_blend_mode(node.attachments);
+                    if (const auto* mask = stage_visual_mask(node.attachments))
+                        apply_stage_parameters(draw.visual_mask.emplace(*mask),
+                                               evaluate_stage_parameters(node, samples));
+                }
+                if (!clips.empty())
+                    draw.clip = clips[index];
             } else if (const auto* region = std::get_if<InputRegion>(&attachment);
                        region && admits_input && sampled_region_admission(node, *region, samples)) {
                 auto effective = *region;
@@ -6425,6 +6499,10 @@ evaluate_world_output(const MountedStage& stage, const StageOutputSnapshot& outp
                 // Text sorts by node origin, independent of bounds or shader displacement.
                 append_draw(i, *text, shape, true, {});
                 frame.draws.back().text_culled = outside_world(shape, *world, *matrices);
+            } else if (const auto* emitter = std::get_if<ParticleEmitter>(&attachment)) {
+                // A pool sorts by its Node origin.
+                append_draw(i, WorldParticles{emitter->local_space}, particle_artwork_bounds, true,
+                            {});
             } else if (const auto* region = std::get_if<InputRegion>(&attachment);
                        region && admits_input && sampled_region_admission(node, *region, samples)) {
                 auto effective = *region;
@@ -7952,7 +8030,7 @@ resolve_pointer_uvs(std::span<const RipplePointerOutput> outputs, std::optional<
             for (const auto& sprite : canvas.sprites) {
                 if (explicit_bounds.contains(sprite.node) ||
                     (ripple_only ? !is_pointer_ripple(sprite.deformation)
-                                 : sprite.text.has_value()))
+                                 : sprite.text.has_value() || sprite.particles.has_value()))
                     continue;
                 if (const auto inverse = inverse_affine(sprite.projected)) {
                     const auto& b = sprite.visual.bounds;

@@ -64,7 +64,7 @@ validate_and_order_stage_simulations(RealizedStageFrame& frame)
     struct SimNodeRef {
         const core::MountedStage* stage = nullptr;
         const core::MountedStageNode* node = nullptr;
-        const core::SimulationAttachment* attachment = nullptr;
+        std::span<const core::compiled::MaterialApplicationSimulationOverride> inputs;
     };
     std::vector<SimNodeRef> nodes;
     std::map<core::StageOccurrenceId, std::size_t> index_by_occ;
@@ -72,17 +72,21 @@ validate_and_order_stage_simulations(RealizedStageFrame& frame)
         for (const auto& node : stage.nodes) {
             if (!frame.simulations.contains(node.occurrence))
                 continue;
+            // Drawing never feeds back into state, so only the process Material orders an emitter.
             const auto* simulation = core::stage_simulation(node.attachments);
-            if (!simulation)
+            const auto* emitter = core::stage_particle_emitter(node.attachments);
+            if (!simulation && !emitter)
                 continue;
             index_by_occ.emplace(node.occurrence, nodes.size());
-            nodes.push_back({&stage, &node, simulation});
+            nodes.push_back({&stage, &node,
+                             simulation ? simulation->material.simulations
+                                        : emitter->process_material.simulations});
         }
     }
 
     std::vector<std::vector<std::size_t>> inputs(nodes.size());
     for (std::size_t i = 0; i < nodes.size(); ++i) {
-        for (const auto& binding : nodes[i].attachment->material.simulations) {
+        for (const auto& binding : nodes[i].inputs) {
             const auto producer =
                 core::resolve_mounted_simulation_surface(*nodes[i].stage, *nodes[i].node, binding);
             if (!producer)
@@ -121,6 +125,175 @@ validate_and_order_stage_simulations(RealizedStageFrame& frame)
     return Result::success();
 }
 
+// The pool is as square as possible: one texel per particle.
+core::SimulationAttachment particle_simulation(const core::ParticleEmitter& emitter)
+{
+    std::uint32_t width = 1;
+    while (width * width < emitter.max_particles)
+        ++width;
+    return {.material = emitter.process_material,
+            .width = static_cast<std::uint16_t>(width),
+            .height = static_cast<std::uint16_t>((emitter.max_particles + width - 1) / width),
+            .attachment_count = 3,
+            .fixed_fps = emitter.fixed_fps,
+            .max_substeps = emitter.max_substeps,
+            .seed = emitter.seed,
+            .prewarm_steps = emitter.prewarm_steps,
+            .pause_policy = emitter.pause_policy,
+            .pointer_brush = emitter.pointer_brush};
+}
+
+core::ParticleSpawnSettings spawn_settings(const core::ParticleEmitter& emitter)
+{
+    return {.capacity = emitter.max_particles,
+            .burst_count = emitter.burst_count.value_or(emitter.max_particles),
+            .rate = emitter.rate,
+            .fixed_fps = emitter.fixed_fps,
+            .emitting = emitter.emitting,
+            .one_shot = emitter.one_shot};
+}
+
+// World transforms of the emitters that simulate in world space.
+std::map<core::StageOccurrenceId, core::Mat4>
+emitter_transforms(const RealizedStageFrame& frame,
+                   const std::map<core::StageOccurrenceId, core::Mat4>* driven)
+{
+    std::map<core::StageOccurrenceId, core::Mat4> result;
+    if (!frame.snapshot)
+        return result;
+    for (const auto& stage : frame.snapshot->stages) {
+        const auto wanted = [&](const core::MountedStageNode& node) {
+            const auto found = frame.simulations.find(node.occurrence);
+            return found != frame.simulations.end() && found->second.particles &&
+                   !found->second.particles->emitter.local_space;
+        };
+        if (std::ranges::none_of(stage.nodes, wanted))
+            continue;
+        const auto evaluated =
+            core::evaluate_stage(stage, frame.snapshot->desired, frame.ambient_samples.eval);
+        for (std::size_t i = 0; i < stage.nodes.size(); ++i) {
+            const auto occurrence = stage.nodes[i].occurrence;
+            if (!wanted(stage.nodes[i]))
+                continue;
+            if (evaluated)
+                result.insert_or_assign(occurrence, evaluated.value()[i].transform.world);
+            if (driven)
+                if (const auto found = driven->find(occurrence); found != driven->end())
+                    result.insert_or_assign(occurrence, found->second);
+        }
+    }
+    return result;
+}
+
+// Queued impulses use the unit square of the interaction bounds. Particle shaders want simulation
+// space, where lengths and velocities follow the shorter side.
+RealizedStageFrame::SpatialImpulseQueue
+particle_impulses(const RealizedStageFrame::SpatialImpulseQueue& queue, Rect bounds, bool y_up,
+                  const core::Mat4& transform)
+{
+    auto result = queue;
+    const float up = y_up ? -1.f : 1.f;
+    const float scale = std::min(bounds.width, bounds.height) *
+                        std::hypot(transform[0], transform[1], transform[2]);
+    for (std::size_t i = 0; i < queue.count; ++i) {
+        auto* position = result.positions.data() + 4 * i;
+        auto* direction = result.directions.data() + 4 * i;
+        const float v = y_up ? 1 - position[1] : position[1];
+        const auto center = core::transform_point(
+            transform, {bounds.x + position[0] * bounds.width, bounds.y + v * bounds.height, 0});
+        const Vec3 local{direction[0] * bounds.width, up * direction[1] * bounds.height,
+                         direction[2] * std::min(bounds.width, bounds.height)};
+        const auto origin = core::transform_point(transform, {});
+        const auto tip = core::transform_point(transform, local);
+        const Vec3 along{tip.x - origin.x, tip.y - origin.y, tip.z - origin.z};
+        const float length = std::hypot(along.x, along.y, along.z);
+        const float strength = position[3] * scale;
+        position[0] = center.x;
+        position[1] = center.y;
+        position[2] = center.z;
+        position[3] = queue.positions[4 * i + 2] * scale;
+        direction[0] = length > 0 ? along.x / length : 0;
+        direction[1] = length > 0 ? along.y / length : 0;
+        direction[2] = length > 0 ? along.z / length : 0;
+        direction[3] = strength;
+    }
+    return result;
+}
+
+// The spawn windows and emitter transform of one frame's steps.
+struct ParticleStep {
+    std::vector<core::ParticleSpawnWindow> windows;
+    std::uint32_t capacity = 1;
+    core::Mat4 transform = core::identity_matrix;
+    float age_unit = 1;
+
+    [[nodiscard]] SimulationStepProgramRequest::Particles at(std::size_t substep) const
+    {
+        return {.window = windows[substep],
+                .capacity = capacity,
+                .transform = transform,
+                .age_unit = age_unit};
+    }
+};
+
+// Advances `spawn` by `steps`. The caller commits it once the steps themselves commit.
+std::shared_ptr<const ParticleStep>
+particle_step(const RealizedStageSimulation& sim, core::StageOccurrenceId occurrence,
+              const std::map<core::StageOccurrenceId, core::Mat4>& transforms,
+              core::ParticleSpawnState& spawn, std::uint16_t steps)
+{
+    if (!sim.particles)
+        return nullptr;
+    const auto settings = spawn_settings(sim.particles->emitter);
+    auto result = std::make_shared<ParticleStep>();
+    result->capacity = settings.capacity;
+    result->age_unit = particle_age_unit(sim.cell->lease->storage, settings.fixed_fps);
+    if (const auto found = transforms.find(occurrence); found != transforms.end())
+        result->transform = found->second;
+    result->windows.reserve(steps);
+    for (std::uint16_t i = 0; i < steps; ++i)
+        result->windows.push_back(spawn.advance(settings));
+    return result;
+}
+
+bool in_world_stage(const RealizedStageFrame& frame, core::StageOccurrenceId node)
+{
+    return frame.snapshot && std::ranges::any_of(frame.snapshot->stages, [&](const auto& stage) {
+               return stage.space == core::StageSpace::World3D &&
+                      std::ranges::find(stage.nodes, node, &core::MountedStageNode::occurrence) !=
+                          stage.nodes.end();
+           });
+}
+
+bool compatible_particles(const RealizedStageSimulation& left, const RealizedStageSimulation& right)
+{
+    if (left.particles.has_value() != right.particles.has_value())
+        return false;
+    return !left.particles ||
+           (left.particles->emitter.local_space == right.particles->emitter.local_space &&
+            left.particles->emitter.max_particles == right.particles->emitter.max_particles);
+}
+
+core::Result<void, core::Diagnostics>
+resolve_textures(const core::compiled::MaterialApplication& application,
+                 SpriteResourceResolver& resources, std::vector<MaterialTextureOverride>& textures,
+                 std::vector<assets::AssetLease<assets::TextureAsset>>& leases)
+{
+    using Result = core::Result<void, core::Diagnostics>;
+    for (const auto& texture : application.textures) {
+        auto resolved = resources.resolve(texture.source, std::nullopt, "stage/simulation");
+        if (!resolved)
+            return Result::failure(std::move(resolved).error());
+        if (!resolved.value().texture || !resolved.value().texture_lease)
+            return failure<void>("stage.simulation_texture_missing",
+                                 "Simulation Material texture has no resident lease");
+        textures.push_back(
+            {texture.name, resolved.value().texture->path, resolved.value().texture->sampler});
+        leases.push_back(*resolved.value().texture_lease);
+    }
+    return Result::success();
+}
+
 void reset_cell(StageSimulationCell& cell, const core::SimulationAttachment& config) noexcept
 {
     cell.step_index = 0;
@@ -130,6 +303,7 @@ void reset_cell(StageSimulationCell& cell, const core::SimulationAttachment& con
     cell.needs_reset = true;
     cell.impulses = {};
     cell.brushed_at.reset();
+    cell.spawn = {};
 }
 
 std::vector<MaterialUniformOverride>
@@ -187,36 +361,46 @@ core::Result<void, core::Diagnostics> prepare_stage_simulations(RealizedStageFra
     for (const auto& stage : candidate.snapshot->stages) {
         for (const auto& node : stage.nodes) {
             const auto* simulation = core::stage_simulation(node.attachments);
-            if (!simulation)
+            const auto* emitter = core::stage_particle_emitter(node.attachments);
+            if (!simulation && !emitter)
                 continue;
-            const bool linear = simulation_has_linear_consumer(stage, node);
-            auto material = resources.resolve_simulation(
-                simulation->material.material,
-                "stage/simulation/" + std::to_string(node.occurrence.number()));
+            const auto context = "stage/simulation/" + std::to_string(node.occurrence.number());
+            RealizedStageSimulation realized{.config = simulation ? *simulation
+                                                                  : particle_simulation(*emitter)};
+            auto material = resources.resolve_simulation(realized.config.material.material, context,
+                                                         simulation ? ShaderRole::Simulation
+                                                                    : ShaderRole::ParticleProcess);
             if (!material)
                 return Result::failure(std::move(material).error());
-            RealizedStageSimulation realized{.config = *simulation};
-            realized.linear_consumer = linear;
-            realized.time_scale = simulation->time_scale;
+            realized.linear_consumer = simulation && simulation_has_linear_consumer(stage, node);
+            realized.time_scale = realized.config.time_scale;
             realized.material_lease = material.value().material_lease;
-            realized.uniforms = build_simulation_uniforms(simulation->material);
-            for (const auto& texture : simulation->material.textures) {
-                auto resolved = resources.resolve(texture.source, std::nullopt, "stage/simulation");
-                if (!resolved)
-                    return Result::failure(std::move(resolved).error());
-                if (!resolved.value().texture || !resolved.value().texture_lease)
-                    return failure<void>("stage.simulation_texture_missing",
-                                         "Simulation Material texture has no resident lease");
-                realized.textures.push_back({texture.name, resolved.value().texture->path,
-                                             resolved.value().texture->sampler});
-                realized.texture_leases.push_back(*resolved.value().texture_lease);
+            realized.uniforms = build_simulation_uniforms(realized.config.material);
+            if (auto textures = resolve_textures(realized.config.material, resources,
+                                                 realized.textures, realized.texture_leases);
+                !textures)
+                return textures;
+            if (emitter) {
+                auto draw = resources.resolve_simulation(emitter->draw_material.material, context,
+                                                         ShaderRole::ParticleDraw);
+                if (!draw)
+                    return Result::failure(std::move(draw).error());
+                auto& particles = realized.particles.emplace(
+                    RealizedStageFrame::RealizedParticles{.emitter = *emitter});
+                particles.material_lease = draw.value().material_lease;
+                particles.uniforms = build_simulation_uniforms(emitter->draw_material);
+                if (auto textures = resolve_textures(emitter->draw_material, resources,
+                                                     particles.textures, realized.texture_leases);
+                    !textures)
+                    return textures;
             }
             if (previous) {
                 if (const auto old = previous->simulations.find(node.occurrence);
                     old != previous->simulations.end() && old->second.cell &&
                     compatible_simulation_config(old->second.config, realized.config,
                                                  old->second.linear_consumer,
-                                                 realized.linear_consumer))
+                                                 realized.linear_consumer) &&
+                    compatible_particles(old->second, realized))
                     realized.cell = old->second.cell;
             }
             if (!realized.cell) {
@@ -276,6 +460,15 @@ void bind_stage_simulation_textures(RealizedStageFrame& frame)
                                                        frame.simulations,
                                                        realized->second.textures);
                     }
+                } else if (const auto* emitter = std::get_if<core::ParticleEmitter>(&attachment)) {
+                    if (const auto realized = frame.simulations.find(node.occurrence);
+                        realized != frame.simulations.end() && realized->second.particles) {
+                        bind_application_overrides(stage, emitter->process_material, node,
+                                                   frame.simulations, realized->second.textures);
+                        bind_application_overrides(stage, emitter->draw_material, node,
+                                                   frame.simulations,
+                                                   realized->second.particles->textures);
+                    }
                 } else if (const auto* model = std::get_if<core::Model>(&attachment)) {
                     const auto realized = frame.models.find(node.occurrence);
                     if (realized == frame.models.end())
@@ -303,6 +496,22 @@ void bind_stage_simulation_textures(RealizedStageFrame& frame)
             }
         }
     }
+    std::map<core::StageOccurrenceId, std::shared_ptr<const ParticleDrawSource>> particles;
+    for (const auto& [occurrence, sim] : frame.simulations)
+        if (sim.particles)
+            particles.emplace(
+                occurrence,
+                std::make_shared<const ParticleDrawSource>(ParticleDrawSource{
+                    .material = MaterialId(sim.particles->emitter.draw_material.material.text()),
+                    .uniforms = sim.particles->uniforms,
+                    .textures = sim.particles->textures,
+                    .pool = sim.cell ? sim.cell->lease : nullptr,
+                    .capacity = sim.particles->emitter.max_particles,
+                    .fixed_fps = sim.particles->emitter.fixed_fps,
+                    .local_space = sim.particles->emitter.local_space,
+                }));
+    for (auto& output : frame.outputs)
+        output.particles = particles;
 }
 
 void refresh_stage_simulation_time_scales(RealizedStageFrame& frame)
@@ -399,7 +608,13 @@ prewarm_stage_simulations(const RealizedStageFrame& frame, Renderer& renderer,
     if (frame.simulations.empty())
         return Result::success();
     std::vector<SimulationStepRequest> requests;
-    std::vector<std::pair<std::shared_ptr<StageSimulationCell>, std::uint64_t>> completed;
+    struct Completed {
+        std::shared_ptr<StageSimulationCell> cell;
+        std::uint64_t steps = 0;
+        core::ParticleSpawnState spawn = {};
+    };
+    std::vector<Completed> completed;
+    const auto transforms = emitter_transforms(frame, &frame.reactive_emitter_transforms);
     std::vector<core::StageOccurrenceId> fallback_order;
     const auto& order = [&]() -> const std::vector<core::StageOccurrenceId>& {
         if (!frame.simulation_order.empty())
@@ -427,10 +642,14 @@ prewarm_stage_simulations(const RealizedStageFrame& frame, Renderer& renderer,
         const auto uniforms = sim.uniforms;
         const auto textures = sim.textures;
         const auto seed = sim.cell->seed;
+        // A burst requested before the first frame belongs to that frame, not to the prewarm.
+        auto spawn = sim.cell->spawn;
+        spawn.pending_bursts = 0;
+        const auto particles = particle_step(sim, occurrence, transforms, spawn, count);
         requests.push_back(SimulationStepRequest{
             .target = sim.cell->lease,
             .substeps = count,
-            .bind = [config, uniforms, textures, seed,
+            .bind = [config, uniforms, textures, seed, particles,
                      &renderer](const SimulationSubstep& substep) {
                 const std::uint64_t step_index = substep.index;
                 SimulationStepProgramRequest request{
@@ -443,16 +662,20 @@ prewarm_stage_simulations(const RealizedStageFrame& frame, Renderer& renderer,
                     .step_index = step_index,
                     .seed = seed,
                 };
+                if (particles)
+                    request.particles = particles->at(substep.index);
                 return renderer.bind_simulation_step(request, substep);
             }});
-        completed.emplace_back(sim.cell, count);
+        completed.push_back({sim.cell, count, spawn});
     }
     if (requests.empty())
         return Result::success();
     auto prewarmed = renderer.prewarm_simulations(requests);
     if (!prewarmed)
         return Result::failure(std::move(prewarmed).error());
-    for (auto& [cell, steps] : completed) {
+    for (auto& [cell, steps, spawn] : completed) {
+        spawn.pending_bursts = cell->spawn.pending_bursts;
+        cell->spawn = spawn;
         cell->step_index = steps;
         cell->accumulator_steps = 0.0;
         cell->sampled_at.reset();
@@ -465,7 +688,8 @@ core::Result<void, core::Diagnostics>
 step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClockUpdate& clock,
                        Renderer& renderer,
                        const std::map<core::StageOccurrenceId, float>* reactive_time_scales,
-                       const SimulationPreviewStep* preview)
+                       const SimulationPreviewStep* preview,
+                       const std::map<core::StageOccurrenceId, core::Mat4>* driven_transforms)
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (frame.simulations.empty())
@@ -478,7 +702,11 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
         std::uint32_t seed = 0;
         std::chrono::microseconds sampled_at{0};
         bool consumed_impulses = false;
+        core::ParticleSpawnState spawn = {};
+        std::uint64_t consumed_bursts = 0;
     };
+    const auto transforms = emitter_transforms(
+        frame, driven_transforms ? driven_transforms : &frame.reactive_emitter_transforms);
     std::vector<SimulationStepRequest> requests;
     std::vector<PendingClock> pending;
     requests.reserve(frame.simulations.size());
@@ -505,7 +733,8 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
                           .step_index = sim.cell->step_index,
                           .accumulator_steps = sim.cell->accumulator_steps,
                           .seed = sim.cell->seed,
-                          .sampled_at = now};
+                          .sampled_at = now,
+                          .spawn = sim.cell->spawn};
         const auto& driven_scales =
             reactive_time_scales ? *reactive_time_scales : frame.reactive_simulation_time_scales;
         const auto driven = driven_scales.find(occurrence);
@@ -566,13 +795,20 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
             const auto uniforms = sim.uniforms;
             const auto textures = sim.textures;
             const auto base_step = sim.cell->step_index;
-            const auto impulses = sim.cell->impulses;
+            auto impulses = sim.cell->impulses;
             next.consumed_impulses = impulses.count != 0;
+            next.consumed_bursts = next.spawn.pending_bursts;
+            const auto particles = particle_step(sim, occurrence, transforms, next.spawn, substeps);
+            if (particles && impulses.count != 0 && sim.config.pointer_brush)
+                impulses = particle_impulses(
+                    impulses,
+                    sim.config.pointer_brush->interaction_bounds.value_or(Rect{0, 0, 1, 1}),
+                    in_world_stage(frame, occurrence), particles->transform);
             const auto seed = sim.cell->seed;
             requests.push_back(SimulationStepRequest{
                 .target = sim.cell->lease,
                 .substeps = substeps,
-                .bind = [config, uniforms, textures, base_step, seed, impulses, pointer,
+                .bind = [config, uniforms, textures, base_step, seed, impulses, pointer, particles,
                          &renderer](const SimulationSubstep& substep) {
                     const std::uint64_t step_index = base_step + substep.index;
                     SimulationStepProgramRequest request{
@@ -587,6 +823,8 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
                         .local_pointer = pointer.position,
                         .local_pointer_state = pointer.state,
                     };
+                    if (particles)
+                        request.particles = particles->at(substep.index);
                     if (substep.index == 0) {
                         request.impulse_positions = impulses.positions;
                         request.impulse_directions = impulses.directions;
@@ -610,6 +848,12 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
             entry.cell->accumulator_steps = entry.accumulator_steps;
             entry.cell->seed = entry.seed;
             entry.cell->sampled_at = entry.sampled_at;
+            // Bursts requested while this frame was in flight stay pending.
+            const auto pending_bursts =
+                entry.cell->spawn.pending_bursts -
+                std::min(entry.cell->spawn.pending_bursts, entry.consumed_bursts);
+            entry.cell->spawn = entry.spawn;
+            entry.cell->spawn.pending_bursts = pending_bursts;
             if (entry.consumed_impulses)
                 entry.cell->impulses = {};
         }
@@ -617,6 +861,16 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
             committed_step();
     };
     return renderer.step_simulations(requests, std::move(resolved));
+}
+
+bool request_particle_burst(const RealizedStageFrame& frame, core::StageOccurrenceId node)
+{
+    const auto found = frame.simulations.find(node);
+    if (found == frame.simulations.end() || !found->second.particles || !found->second.cell)
+        return false;
+    const auto& emitter = found->second.particles->emitter;
+    found->second.cell->spawn.pending_bursts += emitter.burst_count.value_or(emitter.max_particles);
+    return true;
 }
 
 } // namespace noveltea::stage_detail

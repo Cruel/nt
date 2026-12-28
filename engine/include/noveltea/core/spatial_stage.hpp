@@ -807,9 +807,37 @@ struct SimulationAttachment {
 [[nodiscard]] bool valid_simulation(const SimulationAttachment& simulation);
 inline constexpr std::string_view simulation_time_scale_parameter = "simulationSurface.timeScale";
 
-using StageAttachment = std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText,
-                                     DropSurface, StageControllerAttachment, Model, Light,
-                                     Compositing, Deformation, AudioSource, SimulationAttachment>;
+// A drawable GPU particle pool, stepped like a Simulation Surface. Its buffers and spawn state are
+// disposable.
+struct ParticleEmitter {
+    compiled::MaterialApplication process_material;
+    compiled::MaterialApplication draw_material;
+    std::uint32_t max_particles = 1024;
+    bool emitting = true;
+    bool one_shot = false; // Emits `burst_count` once instead of following `rate`.
+    std::optional<std::uint32_t> burst_count = std::nullopt; // Defaults to `max_particles`.
+    float rate = 60;                                         // Particles per second.
+    // World-space particles keep their place when the Node moves.
+    bool local_space = true;
+    std::uint16_t fixed_fps = 60;
+    std::uint16_t max_substeps = 4;
+    std::uint32_t seed = 0;
+    std::uint16_t prewarm_steps = 0;
+    LayoutClockDomain pause_policy = LayoutClockDomain::Gameplay;
+    // Always has explicit bounds: a pool has no artwork rectangle to derive them from.
+    std::optional<PointerBrush> pointer_brush = std::nullopt;
+    bool operator==(const ParticleEmitter&) const = default;
+};
+// Stands in for artwork where a mask needs a size: one unit around the Node origin.
+inline constexpr Rect particle_artwork_bounds{-.5f, -.5f, 1, 1};
+inline constexpr std::uint32_t max_particle_count = 65'536;
+inline constexpr float max_particle_rate = 1'000'000;
+[[nodiscard]] bool valid_particle_emitter(const ParticleEmitter& emitter);
+
+using StageAttachment =
+    std::variant<Visual, Mesh, Camera, InputRegion, LayoutSurface, StageText, DropSurface,
+                 StageControllerAttachment, Model, Light, Compositing, Deformation, AudioSource,
+                 SimulationAttachment, ParticleEmitter>;
 
 [[nodiscard]] bool accepts_stage_impulse(std::span<const StageAttachment> attachments,
                                          std::span<const ReactiveDriver> drivers,
@@ -859,6 +887,8 @@ stage_node_materials(const MountedStageNode& node);
     const compiled::MaterialApplicationSimulationOverride& binding) noexcept;
 [[nodiscard]] const SimulationAttachment*
 stage_simulation(std::span<const StageAttachment> attachments) noexcept;
+[[nodiscard]] const ParticleEmitter*
+stage_particle_emitter(std::span<const StageAttachment> attachments) noexcept;
 // The direct Video Visual of a Node that opts into its soundtrack.
 struct AudibleStageVideo {
     std::size_t attachment;
@@ -1527,6 +1557,9 @@ struct CanvasSpriteDraw {
     std::optional<Deformation> deformation = std::nullopt;
     // Intersected ancestor clips in the coordinates of the enclosing group frame.
     std::optional<Rect> clip = std::nullopt;
+    // Set for a Particle Emitter: simulation space to logical coordinates. Like text, it has a
+    // neutral Visual. A pool has no extent, so the corners only carry the Node transform.
+    std::optional<Mat4> particles = std::nullopt;
 };
 
 // Drawing frame of a flattened group. A group without explicit bounds shares the frame of its
@@ -1850,10 +1883,14 @@ pick_canvas_output(const CanvasStageOutputFrame& output, Vec2 pointer,
 using WorldPrimitive = std::variant<Rect, InputBox>;
 
 // The renderer and ray picker consume the same evaluated geometry and camera.
+struct WorldParticles {
+    bool local_space = true;
+};
+
 struct WorldDraw {
     StageOccurrenceId node;
     std::size_t attachment_index;
-    std::variant<Visual, Mesh, StageText, WorldModelPrimitive> attachment;
+    std::variant<Visual, Mesh, StageText, WorldModelPrimitive, WorldParticles> attachment;
     Mat4 world;
     WorldPrimitive shape;
     bool transparent;

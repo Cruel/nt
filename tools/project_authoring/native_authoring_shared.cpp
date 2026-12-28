@@ -3766,6 +3766,9 @@ Json lower_spatial_authoring_project(const Json& project, const NativeMessagePro
         lower_application(node, "flattenMaterialApplication");
         if (node.contains("simulationSurface"))
             lower_application(node["simulationSurface"], "material");
+        if (node.contains("particleEmitter"))
+            for (const auto* key : {"processMaterial", "drawMaterial"})
+                lower_application(node["particleEmitter"], key);
         if (node.contains("composition"))
             node["composition"] = reference(node.at("composition"), "composition");
         if (node.contains("controller")) {

@@ -253,6 +253,13 @@ void collect_node(Entry& entry, const StageNodeType& node, const Transform& tran
                     entry.edges.insert(feature.material.material);
                     for (const auto& texture : feature.material.textures)
                         entry.edges.insert(texture.source);
+                } else if constexpr (std::is_same_v<T, ParticleEmitter>) {
+                    for (const auto* application :
+                         {&feature.process_material, &feature.draw_material}) {
+                        entry.edges.insert(application->material);
+                        for (const auto& texture : application->textures)
+                            entry.edges.insert(texture.source);
+                    }
                 } else if constexpr (std::is_same_v<T, Deformation>) {
                     if (feature.influence)
                         entry.edges.insert(feature.influence->image);

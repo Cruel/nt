@@ -17,6 +17,7 @@ import {
   Plus,
   SquareDashedMousePointer,
   Sun,
+  Sparkles,
   Type,
   Volume2,
   Waves,
@@ -70,6 +71,7 @@ const ATTACHMENT_ICON: Record<StageNodeAttachmentId, typeof Box> = {
   deformation: Waves,
   audioSource: Volume2,
   simulationSurface: Waves,
+  particleEmitter: Sparkles,
 };
 
 const ATTACHMENT_LABEL_KEY: Record<StageNodeAttachmentId, string> = {
@@ -92,6 +94,7 @@ const ATTACHMENT_LABEL_KEY: Record<StageNodeAttachmentId, string> = {
   deformation: 'stageInspector.attachments.deformation',
   audioSource: 'stageInspector.attachments.audioSource',
   simulationSurface: 'stageInspector.attachments.simulationSurface',
+  particleEmitter: 'stageInspector.attachments.particleEmitter',
 };
 
 function collectLayoutSurfaceIds(
@@ -140,12 +143,15 @@ export function AddAttachmentPopover({
   const [customQuery, setCustomQuery] = useState('');
 
   const available = useMemo(() => availableStageNodeAttachments(space, node), [space, node]);
-  const firstSimulationMaterial = useMemo(
+  const [firstSimulationMaterial, firstProcessMaterial, firstDrawMaterial] = useMemo(
     () =>
-      project &&
-      Object.values(project.materials)
-        .filter((material) => materialRole(project, material.id) === 'simulation')
-        .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id))[0]?.id,
+      (['simulation', 'particle-process', 'particle-draw'] as const).map(
+        (role) =>
+          project &&
+          Object.values(project.materials)
+            .filter((material) => materialRole(project, material.id) === role)
+            .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id))[0]?.id,
+      ),
     [project],
   );
 
@@ -294,6 +300,15 @@ export function AddAttachmentPopover({
               },
             }
           : null;
+      case 'particleEmitter':
+        return firstProcessMaterial && firstDrawMaterial
+          ? {
+              particleEmitter: {
+                processMaterial: emptyMaterialApplication(firstProcessMaterial),
+                drawMaterial: emptyMaterialApplication(firstDrawMaterial),
+              },
+            }
+          : null;
       case 'audioSource':
         return firstAudioAsset
           ? {
@@ -383,7 +398,9 @@ export function AddAttachmentPopover({
         ? t('stageInspector.audioSource.noAssets')
         : id === 'simulationSurface' && !firstSimulationMaterial
           ? t('simulationSurface.noMaterials')
-          : undefined;
+          : id === 'particleEmitter' && !(firstProcessMaterial && firstDrawMaterial)
+            ? t('particleEmitter.noMaterials')
+            : undefined;
     return (
       <button
         key={id}

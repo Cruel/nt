@@ -2,6 +2,8 @@
 #ifndef NOVELTEA_RENDERER_HPP
 #define NOVELTEA_RENDERER_HPP
 
+#include "noveltea/core/spatial_math.hpp"
+#include "noveltea/core/particle_spawner.hpp"
 #include "noveltea/platform.hpp"
 #include "noveltea/render_diagnostics.hpp"
 #include "noveltea/render/quad_batch.hpp"
@@ -109,6 +111,14 @@ struct SimulationStepProgramRequest {
     std::uint8_t impulse_count = 0;
     std::array<float, 4> local_pointer{};
     std::array<float, 4> local_pointer_state{};
+    // Present for a `particle-process` Material.
+    struct Particles {
+        core::ParticleSpawnWindow window;
+        std::uint32_t capacity = 1;
+        core::Mat4 transform = core::identity_matrix; // Emitter to simulation space.
+        float age_unit = 1;                           // Seconds per stored age unit.
+    };
+    std::optional<Particles> particles = std::nullopt;
 };
 
 struct RuntimePostprocessPass {

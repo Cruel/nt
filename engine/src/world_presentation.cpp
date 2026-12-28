@@ -877,9 +877,10 @@ AssetWorldPresentationResourceResolver::resolve_postprocess(core::MaterialId mat
 
 core::Result<WorldPreparedVisual, core::Diagnostics>
 AssetWorldPresentationResourceResolver::resolve_simulation(core::MaterialId material,
-                                                           std::string_view context)
+                                                           std::string_view context,
+                                                           ShaderRole role)
 {
-    return resolve_with_role(std::nullopt, std::move(material), context, ShaderRole::Simulation);
+    return resolve_with_role(std::nullopt, std::move(material), context, role);
 }
 
 core::Result<WorldPreparedVisual, core::Diagnostics>
@@ -933,6 +934,12 @@ AssetWorldPresentationResourceResolver::resolve_with_role(std::optional<core::As
                                 ? "Stage output material must declare the postprocess role: "
                             : role == ShaderRole::Simulation
                                 ? "Simulation Surface material must declare the simulation role: "
+                            : role == ShaderRole::ParticleProcess
+                                ? "Particle Emitter processMaterial must declare the "
+                                  "particle-process role: "
+                            : role == ShaderRole::ParticleDraw
+                                ? "Particle Emitter drawMaterial must declare the particle-draw "
+                                  "role: "
                             : role == ShaderRole::Engine3D
                                 ? "World Mesh material must declare the engine-3d role: "
                                 : "World presentation material must declare the engine-2d role: ") +

@@ -26,6 +26,22 @@ static void enter_frame(QuadCommand& command, const core::Mat4& inverse)
         command.text->transform = core::multiply(inverse, command.text->transform);
         return;
     }
+    if (command.particles) {
+        auto& particles = *command.particles;
+        particles.simulation = core::multiply(inverse, particles.simulation);
+        particles.node = core::multiply(inverse, particles.node);
+        // Billboards face the output, not the group.
+        for (const std::size_t axis : {0u, 4u}) {
+            const Vec2 v{particles.view[axis], particles.view[axis + 1]};
+            const Vec2 turned{inverse[0] * v.x + inverse[4] * v.y,
+                              inverse[1] * v.x + inverse[5] * v.y};
+            const float length = std::hypot(turned.x, turned.y);
+            if (length > 0) {
+                particles.view[axis] = turned.x / length;
+                particles.view[axis + 1] = turned.y / length;
+            }
+        }
+    }
     if (!command.affine_corners) {
         command.affine_corners = transformed_corners(inverse, command.rect);
         return;
@@ -571,6 +587,112 @@ QuadCommand canvas_text(const core::CanvasSpriteDraw& draw, const PreparedStageT
     return command;
 }
 
+static float particle_opacity(core::StageOccurrenceId node, const StageMotionNodeSamples* motion)
+{
+    if (!motion)
+        return 1;
+    if (const auto controller = motion->eval.controllers.find(node);
+        controller != motion->eval.controllers.end() && controller->second.opacity)
+        return static_cast<float>(*controller->second.opacity);
+    if (const auto found = motion->opacity.find(node); found != motion->opacity.end())
+        if (const auto blended = core::blend_motion_value(
+                core::MotionProperty::Opacity, 1.0, found->second.second, found->second.first))
+            return static_cast<float>(std::get<double>(blended.value()));
+    return 1;
+}
+
+static ParticleDraw particle_draw(const RealizedStageOutput& output, core::StageOccurrenceId node,
+                                  const StageMotionNodeSamples* motion)
+{
+    ParticleDraw particles;
+    if (const auto found = output.particles.find(node); found != output.particles.end())
+        particles.source = found->second;
+    particles.opacity = particle_opacity(node, motion);
+    return particles;
+}
+
+void place_canvas_particles(ParticleDraw& particles, const core::Mat4& node,
+                            const core::Mat4& canvas_view)
+{
+    particles.node = node;
+    particles.simulation = !particles.source || particles.source->local_space ? node : canvas_view;
+}
+
+QuadCommand canvas_particles(const core::CanvasSpriteDraw& draw, const RealizedStageOutput& output,
+                             const StageMotionNodeSamples* motion)
+{
+    QuadCommand command;
+    command.rect = draw.visual.bounds;
+    command.affine_corners = draw.corners;
+    command.blend_mode = draw.blend_mode;
+    command.clip = draw.clip;
+    command.particles = particle_draw(output, draw.node, motion);
+    command.particles->view = canvas_particle_view;
+    command.particles->node = draw.projected;
+    command.particles->simulation = *draw.particles;
+    if (draw.visual_mask) {
+        if (missing_mask(output, *draw.visual_mask)) {
+            command.particles->source = nullptr;
+            return command;
+        }
+        const auto& bounds = draw.visual.bounds;
+        command.visual_mask =
+            canvas_visual_mask(output, draw.node, *draw.visual_mask, bounds, {0, 0, 1, 1});
+        if (command.visual_mask->canvas_local) {
+            // There is one mask over the Node, not one per particle quad.
+            for (auto* row : {&command.visual_mask->u, &command.visual_mask->v})
+                (*row)[2] -= (*row)[0] * bounds.x + (*row)[1] * bounds.y;
+            command.visual_mask->canvas_local = false;
+            command.visual_mask->from_position = true;
+        }
+    }
+    return command;
+}
+
+void place_world_particles(ParticleDraw& particles, const core::WorldDraw& draw,
+                           const core::CameraProjection& projection, const core::Mat4& camera_world)
+{
+    const auto axis = [&](std::size_t column) {
+        const auto* v = &camera_world[column * 4];
+        const float length = std::hypot(v[0], v[1], v[2]);
+        return length > 0 ? Vec3{v[0] / length, v[1] / length, v[2] / length} : Vec3{};
+    };
+    const auto right = axis(0), up = axis(1), back = axis(2);
+    const bool perspective = std::holds_alternative<core::Perspective3D>(projection);
+    particles.view = {right.x, right.y, right.z, 0, up.x, up.y, up.z, 0, back.x, back.y, back.z, 0};
+    if (perspective)
+        std::ranges::copy(std::array{camera_world[12], camera_world[13], camera_world[14], 1.f},
+                          particles.view.begin() + 8);
+    particles.node = draw.world;
+    particles.simulation = std::get<core::WorldParticles>(draw.attachment).local_space
+                               ? draw.world
+                               : core::identity_matrix;
+}
+
+WorldMeshCommand world_particles(const core::WorldDraw& draw, const RealizedStageOutput& output,
+                                 const StageMotionNodeSamples* motion)
+{
+    WorldMeshCommand command{.shape = draw.shape,
+                             .world = draw.world,
+                             .transparent = true,
+                             .blend_mode = draw.blend_mode,
+                             .surface_source = std::nullopt};
+    const auto& geometry = output.world->geometry;
+    command.particles = particle_draw(output, draw.node, motion);
+    place_world_particles(*command.particles, draw, geometry.projection, geometry.camera_world);
+    if (draw.visual_mask) {
+        if (missing_mask(output, *draw.visual_mask))
+            command.particles->source = nullptr;
+        else
+            command.visual_mask =
+                world_visual_mask(output, draw.node, *draw.visual_mask, draw.shape);
+    }
+#if NOVELTEA_ENABLE_EDITOR_VIEWPORT
+    command.editor_occurrence = draw.node;
+#endif
+    return command;
+}
+
 void refresh_canvas_groups(RealizedStageOutput& output, const StageMotionNodeSamples* motion)
 {
     for (auto& group : output.groups) {
@@ -624,6 +746,10 @@ void rebuild_canvas(RealizedStageOutput& output, Sprites& sprites, const StageTe
             const auto found = texts.find({draw.node, draw.attachment_index});
             if (found != texts.end())
                 output.batch.draw(canvas_text(draw, found->second, clock, motion));
+            continue;
+        }
+        if (draw.particles) {
+            output.batch.draw(canvas_particles(draw, output, motion));
             continue;
         }
         const auto found = sprites.find({draw.node, draw.attachment_index});
@@ -923,6 +1049,12 @@ CanvasOutputComposition compose_canvas_groups(const RealizedStageOutput& output,
                     include({point.x - pad.x, point.y - pad.y});
                     include({point.x + pad.x, point.y + pad.y});
                 }
+            } else if (command.particles) {
+                // The pool can reach anywhere.
+                const auto& area =
+                    frame.shared_bounds ? *frame.shared_bounds : output.geometry.viewport;
+                include({area.x, area.y});
+                include({area.x + area.width, area.y + area.height});
             } else if (local && command.text) {
                 for (const auto point :
                      stage_detail::transformed_corners(command.text->transform, command.rect))

@@ -407,32 +407,77 @@ export const stageAudioSourceSchemaFor = <T extends z.ZodType>(asset: T) =>
     parameterComponent('audioSource', undefined, 'pitch'),
   );
 
-export const simulationSurfaceSchemaFor = <T extends z.ZodType>(material: T) => {
-  const integer = (minimum: number, maximum: number) => z.number().int().min(minimum).max(maximum);
-  return z
+const boundedInteger = (minimum: number, maximum: number) =>
+  z.number().int().min(minimum).max(maximum);
+// Shared by every attachment that steps GPU state at a fixed rate.
+const fixedStepFields = {
+  fixedFps: boundedInteger(15, 120).optional().describe('Steps per second. Defaults to 60.'),
+  maxSubsteps: boundedInteger(1, 8)
+    .optional()
+    .describe('Most steps in one frame. Later time is dropped. Defaults to 4.'),
+  seed: boundedInteger(0, 4294967295).optional().describe('Defaults to 0.'),
+  prewarmSteps: boundedInteger(0, 240)
+    .optional()
+    .describe('Steps that run before the Node is first shown. Defaults to 0.'),
+  pausePolicy: z
+    .enum(['gameplay', 'unscaled'])
+    .optional()
+    .describe('gameplay, the default, stops with gameplay pause. unscaled keeps running.'),
+};
+
+export const MAX_PARTICLES = 65536;
+export const particleEmitterSchemaFor = <T extends z.ZodType>(material: T) =>
+  z
+    .object({
+      processMaterial: material.describe(
+        'Material whose role is particle-process. It spawns and moves the particles.',
+      ),
+      drawMaterial: material.describe(
+        'Material whose role is particle-draw. It draws one quad per particle.',
+      ),
+      maxParticles: boundedInteger(1, MAX_PARTICLES)
+        .optional()
+        .describe('New particles replace the oldest ones beyond this count. Defaults to 1024.'),
+      emitting: z.boolean().optional().describe('Defaults to true.'),
+      oneShot: z
+        .boolean()
+        .optional()
+        .describe('Emits burstCount particles once instead of following rate. Defaults to false.'),
+      burstCount: boundedInteger(1, MAX_PARTICLES)
+        .optional()
+        .describe('Particles per burst, up to maxParticles, which is also the default.'),
+      rate: z
+        .number()
+        .min(0)
+        .max(1_000_000)
+        .optional()
+        .describe('Particles per second. Defaults to 60.'),
+      localSpace: z
+        .boolean()
+        .optional()
+        .describe('false leaves emitted particles in place when the Node moves. Defaults to true.'),
+      ...fixedStepFields,
+      pointerBrush: pointerBrushSchema.optional(),
+    })
+    .strict();
+
+export const simulationSurfaceSchemaFor = <T extends z.ZodType>(material: T) =>
+  z
     .object({
       material: material.describe('Material whose role is simulation. It runs once per step.'),
-      resolution: z.object({ width: integer(16, 1024), height: integer(16, 1024) }).strict(),
-      attachmentCount: integer(1, MAX_SIMULATION_ATTACHMENTS).optional().describe('Defaults to 1.'),
-      fixedFps: integer(15, 120).optional().describe('Steps per second. Defaults to 60.'),
-      maxSubsteps: integer(1, 8)
+      resolution: z
+        .object({ width: boundedInteger(16, 1024), height: boundedInteger(16, 1024) })
+        .strict(),
+      attachmentCount: boundedInteger(1, MAX_SIMULATION_ATTACHMENTS)
         .optional()
-        .describe('Most steps in one frame. Later time is dropped. Defaults to 4.'),
-      seed: integer(0, 4294967295).optional().describe('Defaults to 0.'),
-      prewarmSteps: integer(0, 240)
-        .optional()
-        .describe('Steps that run before the field is first shown. Defaults to 0.'),
-      pausePolicy: z
-        .enum(['gameplay', 'unscaled'])
-        .optional()
-        .describe('gameplay, the default, stops with gameplay pause. unscaled keeps running.'),
+        .describe('Defaults to 1.'),
+      ...fixedStepFields,
       pointerBrush: pointerBrushSchema.optional(),
       timeScale: parameterComponent('simulationSurface', undefined, 'timeScale')
         .optional()
         .describe('0 freezes the field without clearing it. Defaults to 1.'),
     })
     .strict();
-};
 
 export const deformationSchemaFor = <T extends z.ZodType>(asset: T) =>
   z.discriminatedUnion('kind', [
@@ -1194,6 +1239,7 @@ const nodeFields = z
     deformation: deformationSchemaFor(assetRefSchema).optional(),
     audioSource: stageAudioSourceSchemaFor(assetRefSchema).optional(),
     simulationSurface: simulationSurfaceSchemaFor(stageMaterialApplicationSchema).optional(),
+    particleEmitter: particleEmitterSchemaFor(stageMaterialApplicationSchema).optional(),
     camera: spatialCameraSchema.optional(),
     inputRegion: inputRegion.optional(),
     inputRegions: z.array(stageNamedInputRegionSchema).max(128).optional(),
@@ -1353,7 +1399,7 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
       type Node = {
         id?: string;
         controller?: { activityContract?: unknown };
-        compositing?: { emission?: unknown };
+        compositing?: { emission?: unknown; colorMatrix?: unknown };
         light?: unknown;
         visual?: unknown;
         visualOutput?: unknown;
@@ -1365,6 +1411,11 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
         sourceUv?: unknown;
         bindings?: Record<string, unknown>;
         simulationSurface?: { pointerBrush?: z.infer<typeof pointerBrushSchema> };
+        particleEmitter?: {
+          maxParticles?: number;
+          burstCount?: number;
+          pointerBrush?: z.infer<typeof pointerBrushSchema>;
+        };
         reactiveDrivers?: { pointerBrush?: z.infer<typeof pointerBrushSchema> }[];
         mesh?: {
           primitive?: string;
@@ -1448,6 +1499,7 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
                 });
             };
             requireBounds(node.simulationSurface?.pointerBrush, ['simulationSurface']);
+            requireBounds(node.particleEmitter?.pointerBrush, ['particleEmitter']);
             node.reactiveDrivers?.forEach((driver, i) =>
               requireBounds(driver.pointerBrush, ['reactiveDrivers', i]),
             );
@@ -1470,6 +1522,22 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
               path: [...nodePath, 'compositing', 'blendMode'],
               message: 'Blend Mode on a Mesh requires a transparent Mesh.',
             });
+          if (
+            (node.particleEmitter?.burstCount ?? 1) > (node.particleEmitter?.maxParticles ?? 1024)
+          )
+            ctx.addIssue({
+              code: 'custom',
+              path: [...nodePath, 'particleEmitter', 'burstCount'],
+              message: 'burstCount must not exceed maxParticles.',
+            });
+          if (node.particleEmitter && !node.flatten)
+            for (const field of ['emission', 'colorMatrix'] as const)
+              if (node.compositing?.[field] !== undefined)
+                ctx.addIssue({
+                  code: 'custom',
+                  path: [...nodePath, 'compositing', field],
+                  message: 'A Particle Emitter supports only Blend Mode and Visual Mask.',
+                });
           if (node.compositing?.emission && !emissionAllowed(node))
             ctx.addIssue({
               code: 'custom',

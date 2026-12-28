@@ -2044,6 +2044,10 @@ FocusedPreviewPresenter::build_asset_requests(
                         append_application(mesh->material);
                     } else if (const auto* layout = std::get_if<core::LayoutSurface>(&attachment)) {
                         append_application(layout->material);
+                    } else if (const auto* emitter =
+                                   std::get_if<core::ParticleEmitter>(&attachment)) {
+                        append_application(emitter->process_material);
+                        append_application(emitter->draw_material);
                     } else if (const auto* model = std::get_if<core::Model>(&attachment)) {
                         for (const auto& [_, override] : model->material_overrides)
                             append_application(override.application);
@@ -3531,6 +3535,9 @@ FocusedPreviewPresenter::prepare_stage_state(
                                    std::get_if<core::WorldDropPlane>(&drop->geometry);
                                plane && plane->region.mask)
                         require_mask(*plane->region.mask);
+                } else if (const auto* emitter = std::get_if<core::ParticleEmitter>(&attachment)) {
+                    require_material(emitter->process_material);
+                    require_material(emitter->draw_material);
                 } else if (const auto* panel = std::get_if<core::LayoutSurface>(&attachment)) {
                     require_material(panel->material);
                     const auto layout = std::ranges::find(

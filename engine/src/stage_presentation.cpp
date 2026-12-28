@@ -1608,7 +1608,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
                 if (!base_eval)
                     return Result::failure(std::move(base_eval).error());
                 for (const auto& draw : base_eval.value().sprites)
-                    if (!draw.text)
+                    if (!draw.text && !draw.particles)
                         visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index},
                                              draw.visual);
             }
@@ -1620,7 +1620,7 @@ StagePresentationBackend::prepare(std::shared_ptr<const core::StageSnapshot> sna
             geometry = std::move(evaluated).value();
             if (force_visible.visibility.empty()) {
                 for (const auto& draw : geometry.sprites)
-                    if (!draw.text)
+                    if (!draw.text && !draw.particles)
                         visuals.emplace_back(StageSpriteKey{draw.node, draw.attachment_index},
                                              draw.visual);
             }
@@ -4173,6 +4173,11 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
         for (std::size_t i = 0; i < stage->nodes.size(); ++i) {
             drive_audio(stage->nodes[i], evaluated[i]);
             drive_simulation(stage->nodes[i], evaluated[i]);
+            if (const auto transform = post.find(stage->nodes[i].occurrence);
+                transform != post.end() &&
+                core::stage_particle_emitter(stage->nodes[i].attachments))
+                sampled.reactive_emitter_transforms.insert_or_assign(transform->first,
+                                                                     transform->second);
         }
         const auto camera = output.geometry.camera;
         const auto old_camera =
@@ -4320,7 +4325,9 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                             batch.commands[i].deformation = deformation_draw(
                                 output, draw.node, *draw.deformation, {plane->width, plane->height},
                                 true, &source.ambient_samples);
-                    if (draw.visual_mask)
+                    if (batch.commands[i].particles)
+                        batch.commands[i] = world_particles(draw, output, &source.ambient_samples);
+                    else if (draw.visual_mask)
                         mask_world_draw(batch.commands[i], output, draw.node, *draw.visual_mask,
                                         draw.shape);
                 }
@@ -4334,8 +4341,10 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                     // quad into the view; do not reuse its stale cull flag.
                     paint->culled = false;
                 }
+                if (auto& particles = batch.commands[i].particles)
+                    place_world_particles(*particles, draw, world.projection, camera_world);
                 const auto center =
-                    batch.commands[i].text
+                    batch.commands[i].text || batch.commands[i].particles
                         ? Vec3{}
                         : std::visit(
                               [](const auto& shape) -> Vec3 {
@@ -4412,6 +4421,11 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                                 draw, command,
                                 core::multiply(*neutral_view, neutral_matrix->second),
                                 core::multiply(*view, found->second));
+                            if (command.particles) {
+                                place_canvas_particles(*command.particles,
+                                                       core::multiply(*view, found->second), *view);
+                                draw.particles = command.particles->simulation;
+                            }
                         }
                         material(draw.node, command);
                         if (const auto definition = nodes.find(draw.node);
@@ -4426,7 +4440,11 @@ std::optional<RealizedStageFrame> StagePresentationBackend::sample_reactive(
                                 sprite != source.sprites.end() &&
                                 sprite->second.resource.video_content_rect)
                                 fit = *sprite->second.resource.video_content_rect;
-                            if (draw.visual_mask)
+                            if (command.particles)
+                                command.visual_mask =
+                                    canvas_particles(draw, output, &source.ambient_samples)
+                                        .visual_mask;
+                            else if (draw.visual_mask)
                                 mask_canvas_draw(command, output, draw.node, *draw.visual_mask,
                                                  draw.visual.bounds, fit);
                             if (draw.deformation)
@@ -4585,7 +4603,7 @@ StagePresentationBackend::highlight(const RealizedStageFrame& source_frame,
                 return std::nullopt;
             const auto& mesh = commands[index];
             const auto* rect = std::get_if<Rect>(&mesh.shape);
-            if (!rect || mesh.surface_source || mesh.text)
+            if (!rect || mesh.surface_source || mesh.text || mesh.particles)
                 return std::nullopt;
             command.rect = *rect;
             command.uv = mesh.uv;

@@ -6,6 +6,7 @@
 #include "noveltea/core/stage_acoustics.hpp"
 #include "noveltea/core/character_automatic_motion.hpp"
 #include "noveltea/core/focused_model_preview.hpp"
+#include "noveltea/core/particle_spawner.hpp"
 #include "noveltea/core/stage_motion.hpp"
 #include "noveltea/core/runtime_clock.hpp"
 #include "noveltea/core/runtime_presentation_contracts.hpp"
@@ -132,6 +133,8 @@ struct RealizedStageOutput {
     std::map<core::StageOccurrenceId, PreparedSpriteVisual> visual_masks = {};
     // The same for deformation influences.
     std::map<core::StageOccurrenceId, PreparedSpriteVisual> deformation_weights = {};
+    // The pool and draw Material of every Particle Emitter in this Stage.
+    std::map<core::StageOccurrenceId, std::shared_ptr<const ParticleDrawSource>> particles = {};
     bool input_transforms_sampled = false;
     struct MotionSample {
         std::optional<core::AnimationMotionId> motion;
@@ -250,9 +253,19 @@ struct RealizedStageFrame {
         bool needs_reset = true;
         SpatialImpulseQueue impulses;
         std::optional<std::chrono::microseconds> brushed_at = std::nullopt;
+        core::ParticleSpawnState spawn = {};
+    };
+    // A Particle Emitter steps as a simulation whose `config` describes its pool and process
+    // Material. `particles` then holds the parts that only an emitter has.
+    struct RealizedParticles {
+        core::ParticleEmitter emitter;
+        std::vector<MaterialUniformOverride> uniforms = {};
+        std::vector<MaterialTextureOverride> textures = {};
+        std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease = std::nullopt;
     };
     struct RealizedStageSimulation {
         core::SimulationAttachment config;
+        std::optional<RealizedParticles> particles = std::nullopt;
         std::shared_ptr<StageSimulationCell> cell = nullptr;
         std::vector<MaterialUniformOverride> uniforms = {};
         std::vector<MaterialTextureOverride> textures = {};
@@ -273,6 +286,8 @@ struct RealizedStageFrame {
     StageReactivePoses reactive_poses = {};
     StageReactiveAudio reactive_audio = {};
     std::map<core::StageOccurrenceId, float> reactive_simulation_time_scales = {};
+    // Driven world transforms of Particle Emitters.
+    std::map<core::StageOccurrenceId, core::Mat4> reactive_emitter_transforms = {};
     // Detached editor-only clip clocks. Runtime poses always come from the
     // authoritative StageSnapshot playback state, never this preview state.
     struct FocusedModelPlayback {

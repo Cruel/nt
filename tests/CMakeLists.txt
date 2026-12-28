@@ -899,6 +899,7 @@ catch_discover_tests(noveltea_tween_tests)
 add_executable(noveltea_render_backend_tests
     render/render_surface_pool_tests.cpp
     render/simulation_surface_tests.cpp
+    render/particle_emitter_tests.cpp
     render/material_binder_tests.cpp
     render/screenshot_capture_tests.cpp
     render/shader_variant_tests.cpp
@@ -952,6 +953,30 @@ if(NOVELTEA_COMPILE_SHADERS AND NOT EMSCRIPTEN)
     target_sources(noveltea_render_backend_tests PRIVATE "${_fixture_output}")
     target_compile_definitions(noveltea_render_backend_tests PRIVATE
         NOVELTEA_SIMULATION_FIXTURE_SHADER="${_fixture_output}")
+    # Custom particle Materials that use only the public shader headers.
+    set(_particle_root "${CMAKE_CURRENT_BINARY_DIR}/render-fixtures/particles")
+    foreach(_particle_fixture IN ITEMS "process;fragment;fs" "draw;vertex;vs" "draw;fragment;fs")
+        list(GET _particle_fixture 0 _role)
+        list(GET _particle_fixture 1 _stage)
+        list(GET _particle_fixture 2 _suffix)
+        set(_particle_source
+            "${CMAKE_CURRENT_SOURCE_DIR}/render/shaders/${_suffix}_particle_${_role}_fixture.sc")
+        set(_particle_varying "${_fixture_shader_root}/particles/${_role}.varying.def.sc")
+        set(_particle_output "${_particle_root}/particle_${_role}.${_suffix}.bin")
+        file(GLOB _particle_headers "${_fixture_shader_root}/nt_particle_*.sh")
+        add_custom_command(OUTPUT "${_particle_output}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_particle_root}"
+            COMMAND "${_fixture_cli}" shaderc -f "${_particle_source}" -o "${_particle_output}"
+                --type "${_stage}" --platform "${_fixture_platform}"
+                --profile "${_fixture_profile}" --varyingdef "${_particle_varying}"
+                -i "${_fixture_shader_root}" -i "${_fixture_include}"
+            DEPENDS "${_particle_source}" "${_particle_varying}" ${_particle_headers}
+                "${_fixture_cli}"
+            VERBATIM)
+        target_sources(noveltea_render_backend_tests PRIVATE "${_particle_output}")
+    endforeach()
+    target_compile_definitions(noveltea_render_backend_tests PRIVATE
+        NOVELTEA_PARTICLE_FIXTURE_SHADERS="${_particle_root}")
 endif()
 noveltea_attach_runtime_assets(noveltea_render_backend_tests)
 catch_discover_tests(noveltea_render_backend_tests)

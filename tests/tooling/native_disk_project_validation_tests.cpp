@@ -185,6 +185,34 @@ TEST_CASE("Simulation Surface defaults preserve the native Save Contract", "[sim
     CHECK(noveltea::cli::compiled_project_save_contract(document) != minimal_sim);
 }
 
+TEST_CASE("Particle Emitter defaults preserve the native Save Contract", "[particles]")
+{
+    auto document =
+        noveltea::core::json_access::parse(
+            read(std::filesystem::path(NOVELTEA_SOURCE_DIR) /
+                 "editor/src/renderer/test/fixtures/compiled-project-golden/minimal.json"))
+            .value();
+    document["stages"][0]["nodes"].push_back(
+        noveltea::core::json_access::parse(
+            R"({"id":"sparks","particleEmitter":{"processMaterial":{"material":"move"},"drawMaterial":{"material":"spark"}}})")
+            .value());
+    auto& emitter = document["stages"][0]["nodes"][document["stages"][0]["nodes"].size() - 1]
+                            ["particleEmitter"];
+    const auto minimal = noveltea::cli::compiled_project_save_contract(document);
+    const auto defaults =
+        noveltea::core::json_access::parse(
+            R"({"maxParticles":1024,"emitting":true,"oneShot":false,"burstCount":1024,"rate":60,"localSpace":true,"fixedFps":60,"maxSubsteps":4,"seed":0,"prewarmSteps":0,"pausePolicy":"gameplay"})")
+            .value();
+    for (const auto& field : defaults.object_range())
+        emitter[field.key()] = field.value();
+    CHECK(noveltea::cli::compiled_project_save_contract(document) == minimal);
+    emitter["maxParticles"] = 2048; // The explicit burst is no longer the default.
+    const auto larger = noveltea::cli::compiled_project_save_contract(document);
+    CHECK(larger != minimal);
+    emitter["burstCount"] = 2048;
+    CHECK(noveltea::cli::compiled_project_save_contract(document) != larger);
+}
+
 TEST_CASE("World3D lighting defaults preserve the native and editor Save Contract", "[lighting]")
 {
     auto document =
@@ -964,6 +992,10 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
     // Inherits its fragment.
     write(project.root / "records/materials/derived.yaml",
           "id: derived\nlabel: Derived\ndata:\n  base: {kind: material, material: custom}\n");
+    for (const std::string id : {"particle-process", "particle-draw"})
+        write(project.root / ("records/materials/" + id + ".yaml"),
+              "id: " + id + "\nlabel: " + id + "\ndata:\n  base: {kind: preset, preset: " + id +
+                  "-standard}\n");
     const auto validate = [&](std::string_view node, std::string_view space = "canvas-2d") {
         write(project.root / "records/stages/lantern.yaml",
               "id: lantern\nlabel: Lantern\ndata:\n  space: " + std::string(space) +
@@ -981,7 +1013,9 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
               "Deformation requires gridMesh", "requires flattenBounds", "is outside its domain",
               "Visual Mask on a Mesh requires a transparent Mesh", "Local bounds must stay within",
               "Flatten bounds require a flattened group", "Blur requires a flattened group",
-              "A child clip requires a Canvas Stage", "spatial.attachment_conflict"})
+              "A child clip requires a Canvas Stage", "spatial.attachment_conflict",
+              "burstCount must not exceed maxParticles", "brush requires interactionBounds",
+              "supports only Blend Mode and Visual Mask"})
             if (result.find(code) != std::string::npos)
                 return std::string(code);
         return result.find("\"valid\":true") != std::string::npos ? std::string("valid") : result;
@@ -1005,6 +1039,21 @@ TEST_CASE("native project validation bounds local rectangles and refuses to grad
     CHECK(validate(group("custom")) == rejected);
     CHECK(validate("flatten: true, compositing: {" + matrix + "}, children: [{id: child, " +
                    draw("custom", "") + "}]") == "valid");
+
+    const auto emitter = [](std::string_view fields, std::string_view node = "") {
+        return "particleEmitter: {processMaterial: {material: particle-process}, "
+               "drawMaterial: {material: particle-draw}" +
+               std::string(fields) + "}" + std::string(node);
+    };
+    for (const auto* space : {"canvas-2d", "world-3d"})
+        CHECK(
+            validate(emitter(", maxParticles: 8, burstCount: 8", ", compositing: {blendMode: add}"),
+                     space) == "valid");
+    CHECK(validate(emitter(", maxParticles: 8, burstCount: 9")) ==
+          "burstCount must not exceed maxParticles");
+    CHECK(validate(emitter(", pointerBrush: {}")) == "brush requires interactionBounds");
+    CHECK(validate(emitter("", ", compositing: {" + matrix + "}")) ==
+          "supports only Blend Mode and Visual Mask");
 
     // The mask image is a mandatory, typed dependency, and only engine fragments accept one.
     const auto feature_lab =

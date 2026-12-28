@@ -383,7 +383,8 @@
       "requiresAny": [
         "visual",
         "mesh",
-        "flatten"
+        "flatten",
+        "particleEmitter"
       ],
       "autoPairRequires": [],
       "billboard": true,
@@ -486,6 +487,29 @@
       "commonContexts": [
         "empty",
         "drawable"
+      ]
+    },
+    {
+      "id": "particleEmitter",
+      "fields": [
+        "particleEmitter"
+      ],
+      "spaces": [
+        "canvas-2d",
+        "world-3d"
+      ],
+      "cardinality": "singleton",
+      "group": "primary",
+      "conflicts": [
+        "composition",
+        "canvasLayout",
+        "simulationSurface"
+      ],
+      "requires": [],
+      "autoPairRequires": [],
+      "billboard": true,
+      "commonContexts": [
+        "empty"
       ]
     },
     {

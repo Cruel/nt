@@ -247,6 +247,23 @@ private:
         stage_node_registry::BlendMode mode = stage_node_registry::default_blend_mode) const;
     bool submit_default_quad(const QuadCommand&, std::uint16_t view,
                              std::optional<RasterScissor> clip);
+    // Resolves the draw Material of an emitter with a drawable pool. The pool textures are looked
+    // up when `prepared` binds, so a packet made before this frame's steps shows their result.
+    [[nodiscard]] bgfx::ProgramHandle bind_particles(const ParticleDraw&, float opacity,
+                                                     stage_node_registry::BlendMode,
+                                                     const std::optional<VisualMaskDraw>&,
+                                                     MaterialOutputPipeline,
+                                                     PreparedMaterialBindings& prepared);
+    void submit_bound_particles(const PreparedMaterialBindings&, bgfx::ProgramHandle,
+                                std::uint32_t capacity, std::uint16_t view,
+                                std::optional<RasterScissor> clip, std::uint64_t state);
+    // Succeeds without drawing when the emitter has no pool.
+    bool submit_particles(const ParticleDraw&, std::uint16_t view, float opacity,
+                          stage_node_registry::BlendMode, std::optional<VisualMaskDraw>,
+                          MaterialOutputPipeline, std::optional<RasterScissor> clip,
+                          std::uint64_t depth_state);
+    // One static quad per slot, for at least `capacity` slots.
+    [[nodiscard]] bool ensure_particle_quads(std::uint32_t capacity);
     bool bind_material_quad(const QuadCommand&, std::optional<std::uint16_t> view,
                             std::uint16_t& program, PreparedMaterialBindings* prepared);
 
@@ -324,6 +341,9 @@ private:
     uint16_t m_deformation_grid_uniform = UINT16_MAX;
     uint16_t m_hotspot_alpha_program = UINT16_MAX;
     uint16_t m_hotspot_custom_program = UINT16_MAX;
+    uint16_t m_particle_vertices = UINT16_MAX;
+    uint16_t m_particle_indices = UINT16_MAX;
+    std::uint32_t m_particle_quads = 0;
     uint16_t m_checker_texture = UINT16_MAX;
     uint16_t m_white_texture = UINT16_MAX;
     uint16_t m_sampler = UINT16_MAX;

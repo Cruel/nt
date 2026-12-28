@@ -68,6 +68,57 @@ it('requires brush bounds only when a Node has no bounded artwork', () => {
   ).toBe(true);
 });
 
+it('bounds Particle Emitters and keeps their coloring in the draw Material', () => {
+  const material = (id: string) => ({ material: { $ref: { collection: 'materials', id } } });
+  const particleEmitter = { processMaterial: material('move'), drawMaterial: material('spark') };
+  const composes = (node: object) =>
+    compositionDataSchema.safeParse({ kind: 'composition', nodes: [node] }).success;
+  const accepts = (emitter: object, node: object = {}) =>
+    composes({ id: 'sparks', ...node, particleEmitter: { ...particleEmitter, ...emitter } });
+  const bounds = { x: -50, y: -50, width: 100, height: 100 };
+  expect(accepts({})).toBe(true);
+  expect(
+    accepts({
+      maxParticles: 65536,
+      emitting: false,
+      oneShot: true,
+      burstCount: 65536,
+      rate: 0,
+      localSpace: false,
+      fixedFps: 120,
+      maxSubsteps: 8,
+      seed: 4294967295,
+      prewarmSteps: 240,
+      pausePolicy: 'unscaled',
+      pointerBrush: { interactionBounds: bounds },
+    }),
+  ).toBe(true);
+  for (const invalid of [
+    { maxParticles: 0 },
+    { maxParticles: 65537 },
+    { burstCount: 0 },
+    { burstCount: 1025 },
+    { maxParticles: 8, burstCount: 9 },
+    { rate: -1 },
+    { fixedFps: 14 },
+    { maxSubsteps: 9 },
+    { prewarmSteps: 241 },
+    { pausePolicy: 'never' },
+    { timeScale: 1 },
+    { pointerBrush: {} },
+  ])
+    expect(accepts(invalid), JSON.stringify(invalid)).toBe(false);
+  expect(accepts({}, { compositing: { blendMode: 'add' } })).toBe(true);
+  const colorMatrix = [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0];
+  expect(accepts({}, { compositing: { colorMatrix } })).toBe(false);
+  expect(
+    accepts(
+      {},
+      { simulationSurface: { material: material('water'), resolution: { width: 16, height: 16 } } },
+    ),
+  ).toBe(false);
+});
+
 it('admits authored humanoid Model intents and named explicit chains', () => {
   const ref = (id: string) => ({ $ref: { collection: 'assets', id } });
   const chain = {

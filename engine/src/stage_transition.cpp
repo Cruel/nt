@@ -249,6 +249,18 @@ void set_corners(Draw& draw, const std::array<Vec2, 4>& corners)
         matrix[12] = corners[0].x - matrix[0] * b.x - matrix[4] * b.y;
         matrix[13] = corners[0].y - matrix[1] * b.x - matrix[5] * b.y;
     }
+    if (draw.command.particles && draw.sprite.particles) {
+        const auto& b = draw.sprite.visual.bounds;
+        auto matrix = core::identity_matrix;
+        matrix[0] = (corners[1].x - corners[0].x) / b.width;
+        matrix[1] = (corners[1].y - corners[0].y) / b.width;
+        matrix[4] = (corners[3].x - corners[0].x) / b.height;
+        matrix[5] = (corners[3].y - corners[0].y) / b.height;
+        matrix[12] = corners[0].x - matrix[0] * b.x - matrix[4] * b.y;
+        matrix[13] = corners[0].y - matrix[1] * b.x - matrix[5] * b.y;
+        stage_detail::place_canvas_particles(*draw.command.particles, matrix,
+                                             draw.command.particles->simulation);
+    }
     draw.sprite.corners = corners;
     draw.command.affine_corners = corners;
     draw.command.rect = {corners[0].x, corners[0].y,
@@ -377,6 +389,10 @@ sample_world_camera(const RealizedStageFrame& frame, const core::MountedStage& s
             command.text->transform = core::multiply(draw.world, logical_to_world);
             command.text->culled = draw.text_culled;
         }
+        if (command.particles)
+            stage_detail::place_world_particles(*command.particles, draw,
+                                                geometry.value().projection,
+                                                geometry.value().camera_world);
         sampled.commands.push_back(std::move(command));
     }
     output.geometry = std::move(geometry).value();
@@ -617,6 +633,11 @@ std::vector<Draw> rebuild_canvas_items(const RealizedStageFrame& frame,
                 result.push_back({draw,
                                   stage_detail::canvas_text(draw, found->second, clock, &samples),
                                   result.size()});
+            continue;
+        }
+        if (draw.particles) {
+            result.push_back(
+                {draw, stage_detail::canvas_particles(draw, output, &samples), result.size()});
             continue;
         }
         const auto found = frame.sprites.find({draw.node, draw.attachment_index});

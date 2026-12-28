@@ -370,6 +370,24 @@ std::string compiled_project_save_contract(const jsoncons::json& compiled_projec
                     if (simulation.contains(key) && simulation.at(key) == neutral)
                         simulation.erase(key);
             }
+            if (node.contains("particleEmitter")) {
+                auto& emitter = node.at("particleEmitter");
+                if (emitter.contains("burstCount") &&
+                    emitter.at("burstCount") == field_or(emitter, "maxParticles", 1024))
+                    emitter.erase("burstCount");
+                for (const auto& [key, neutral] : {std::pair{"maxParticles", Json(1024)},
+                                                   {"emitting", Json(true)},
+                                                   {"oneShot", Json(false)},
+                                                   {"rate", Json(60)},
+                                                   {"localSpace", Json(true)},
+                                                   {"fixedFps", Json(60)},
+                                                   {"maxSubsteps", Json(4)},
+                                                   {"seed", Json(0)},
+                                                   {"prewarmSteps", Json(0)},
+                                                   {"pausePolicy", Json("gameplay")}})
+                    if (emitter.contains(key) && emitter.at(key) == neutral)
+                        emitter.erase(key);
+            }
             if (node.contains("compositing")) {
                 auto& compositing = node.at("compositing");
                 if (field_or(compositing, "blendMode", "normal") == "normal")

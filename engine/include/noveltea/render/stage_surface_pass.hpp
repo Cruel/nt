@@ -70,6 +70,8 @@ struct WorldMeshCommand {
     std::optional<VisualMaskDraw> visual_mask = std::nullopt;
     std::optional<RenderSurface> surface_source;
     std::optional<StageTextPaint> text = std::nullopt;
+    // Replaces the mesh. Only the blend mode, Visual Mask and color alpha still apply.
+    std::optional<ParticleDraw> particles = std::nullopt;
     std::optional<ModelDrawBuffers> model = std::nullopt;
     // Renderer-owned HotspotOverlay binding; depth-tested without writing depth.
     std::optional<QuadCommand> hotspot_overlay = std::nullopt;

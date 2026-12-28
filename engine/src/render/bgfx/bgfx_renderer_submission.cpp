@@ -392,15 +392,29 @@ Renderer::bind_simulation_step(const SimulationStepProgramRequest& request,
     };
     for (std::size_t i = 0; i < substep.state.size() && i < inputs.previous_state.size(); ++i)
         inputs.previous_state[i] = bgfx::TextureHandle{substep.state[i]};
+    ParticleProcessMaterialInputs particles;
+    if (request.particles) {
+        const auto& window = request.particles->window;
+        // The shader reads the seed modulo 2^24, and a float holds no larger integer exactly.
+        inputs.params[2] = static_cast<float>((request.seed ^ (request.seed >> 24)) & 0xffffffu);
+        inputs.params[3] = request.particles->age_unit;
+        particles = {.simulation = inputs,
+                     .spawn_window = {static_cast<float>(window.first),
+                                      static_cast<float>(window.count),
+                                      static_cast<float>(request.particles->capacity),
+                                      static_cast<float>(window.salt)},
+                     .emitter_transform = request.particles->transform};
+    }
     std::vector<ShaderProgramDiagnostic> diagnostics;
     const auto bound = m_render_host->material_binder->bind_material(
         *m_shader_materials, request.material,
-        {.role = ShaderRole::Simulation,
+        {.role = request.particles ? ShaderRole::ParticleProcess : ShaderRole::Simulation,
          .occurrence_uniform_overrides = request.uniforms,
          .occurrence_texture_overrides = request.textures,
          .standard_inputs = {.local_pointer = request.local_pointer,
                              .local_pointer_state = request.local_pointer_state},
-         .simulation = &inputs},
+         .simulation = request.particles ? nullptr : &inputs,
+         .particle_process = request.particles ? &particles : nullptr},
         &diagnostics);
     if (!bound.ok || !bgfx::isValid(bound.program)) {
         core::Diagnostics errors;

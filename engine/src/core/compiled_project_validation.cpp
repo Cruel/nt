@@ -1528,6 +1528,23 @@ private:
                             error("compiled_project.simulation_material_role_mismatch",
                                   "Simulation Surface requires a Simulation Material.",
                                   where + "/material");
+                    } else if (const auto* emitter = std::get_if<ParticleEmitter>(&attachment)) {
+                        const auto check = [&](const MaterialApplication& application,
+                                               std::string_view field, MaterialRole role,
+                                               const char* message) {
+                            const auto where = location + "/particleEmitter/" + std::string(field);
+                            material(application, where);
+                            const auto* interface = material_interface(application.material);
+                            if (interface && interface->role != role)
+                                error("compiled_project.particle_material_role_mismatch", message,
+                                      where + "/material");
+                        };
+                        check(emitter->process_material, "processMaterial",
+                              MaterialRole::ParticleProcess,
+                              "Particle Emitter processMaterial requires a particle-process "
+                              "Material.");
+                        check(emitter->draw_material, "drawMaterial", MaterialRole::ParticleDraw,
+                              "Particle Emitter drawMaterial requires a particle-draw Material.");
                     } else if (const auto* deformation = std::get_if<Deformation>(&attachment)) {
                         if (deformation->influence)
                             image(deformation->influence->image,
@@ -1741,6 +1758,10 @@ private:
                                     check_hdr_material(surface->material,
                                                        location +
                                                            "/layoutSurface/materialApplication");
+                                } else if (const auto* emitter =
+                                               std::get_if<ParticleEmitter>(&attachment)) {
+                                    check_hdr_material(emitter->draw_material,
+                                                       location + "/particleEmitter/drawMaterial");
                                 }
                             }
                             if (node.composition) {

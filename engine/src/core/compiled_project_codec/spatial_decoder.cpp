@@ -247,6 +247,73 @@ std::optional<SimulationAttachment> decode_simulation(Decoder& decoder, const Js
     }
     return result;
 }
+
+std::optional<ParticleEmitter> decode_particle_emitter(Decoder& decoder, const Json& value,
+                                                       const std::string& path)
+{
+    if (!decoder.object(value, path,
+                        {"processMaterial", "drawMaterial", "maxParticles", "emitting", "oneShot",
+                         "burstCount", "rate", "localSpace", "fixedFps", "maxSubsteps", "seed",
+                         "prewarmSteps", "pausePolicy", "pointerBrush"}))
+        return std::nullopt;
+    const auto material = [&](std::string_view key) -> std::optional<MaterialApplication> {
+        const auto* item = decoder.member(value, key, path);
+        return item ? decode_material_application(decoder, *item, pointer_child(path, key), true)
+                    : std::nullopt;
+    };
+    auto process = material("processMaterial");
+    auto draw = material("drawMaterial");
+    if (!process || !draw)
+        return std::nullopt;
+    ParticleEmitter result{std::move(*process), std::move(*draw)};
+    bool valid = true;
+    const auto integer = [&]<class T>(const char* key, T& target) {
+        if (const auto* item = field(value, key)) {
+            const auto number = decoder.unsigned_integer<T>(*item, pointer_child(path, key));
+            valid = valid && number;
+            target = number.value_or(target);
+        }
+    };
+    const auto boolean = [&](const char* key, bool& target) {
+        if (const auto* item = field(value, key)) {
+            const auto flag = decoder.boolean(*item, pointer_child(path, key));
+            valid = valid && flag;
+            target = flag.value_or(target);
+        }
+    };
+    integer("maxParticles", result.max_particles);
+    if (field(value, "burstCount"))
+        integer("burstCount", result.burst_count.emplace());
+    integer("fixedFps", result.fixed_fps);
+    integer("maxSubsteps", result.max_substeps);
+    integer("seed", result.seed);
+    integer("prewarmSteps", result.prewarm_steps);
+    boolean("emitting", result.emitting);
+    boolean("oneShot", result.one_shot);
+    boolean("localSpace", result.local_space);
+    result.rate = number_field(decoder, value, path, "rate", result.rate);
+    if (const auto* item = field(value, "pausePolicy")) {
+        const auto policy = decoder.enumeration<LayoutClockDomain>(
+            *item, pointer_child(path, "pausePolicy"),
+            {{"gameplay", LayoutClockDomain::Gameplay},
+             {"unscaled", LayoutClockDomain::UnscaledPresentation}});
+        if (!policy)
+            return std::nullopt;
+        result.pause_policy = *policy;
+    }
+    if (const auto* brush = field(value, "pointerBrush"))
+        if (!(result.pointer_brush =
+                  decode_pointer_brush(decoder, *brush, pointer_child(path, "pointerBrush"))))
+            return std::nullopt;
+    if (!valid)
+        return std::nullopt;
+    if (!valid_particle_emitter(result)) {
+        decoder.error(k_code_variant, "Particle Emitter has a value outside its range.", path);
+        return std::nullopt;
+    }
+    return result;
+}
+
 std::optional<AudioSource> decode_audio_source(Decoder& decoder, const Json& value,
                                                const std::string& path)
 {
@@ -2334,6 +2401,7 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
                          "deformation",
                          "audioSource",
                          "simulationSurface",
+                         "particleEmitter",
                          "camera",
                          "inputRegion",
                          "inputRegions",
@@ -2364,6 +2432,10 @@ std::optional<StageNode> node(Decoder& decoder, const Json& value, const std::st
         if (auto simulation =
                 decode_simulation(decoder, *item, pointer_child(path, "simulationSurface")))
             result.attachments.emplace_back(std::move(*simulation));
+    if (const auto* item = field(value, "particleEmitter"))
+        if (auto emitter =
+                decode_particle_emitter(decoder, *item, pointer_child(path, "particleEmitter")))
+            result.attachments.emplace_back(std::move(*emitter));
     if (const auto* item = field(value, "compositing")) {
         const auto p = pointer_child(path, "compositing");
         if (decoder.object(

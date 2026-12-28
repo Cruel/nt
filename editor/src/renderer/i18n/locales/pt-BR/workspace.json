@@ -1,4 +1,7 @@
 {
+  "particleEmitter": {
+    "noMaterials": "Crie primeiro um material de processamento e um de desenho de partículas."
+  },
   "simulationSurface": {
     "material": "Material de simulação",
     "noMaterials": "Crie um material de simulação primeiro.",
@@ -506,7 +509,8 @@
       "compositing": "Composição de cores",
       "deformation": "Deformação",
       "audioSource": "Fonte de áudio",
-      "simulationSurface": "Superfície de simulação"
+      "simulationSurface": "Superfície de simulação",
+      "particleEmitter": "Emissor de partículas"
     },
     "summary": {
       "image": "Imagem: {{id}}",

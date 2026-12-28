@@ -2,6 +2,7 @@
 #ifndef NOVELTEA_RENDER_QUAD_BATCH_HPP
 #define NOVELTEA_RENDER_QUAD_BATCH_HPP
 
+#include "noveltea/core/spatial_math.hpp"
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "noveltea/core/deformation_sample.hpp"
 #include "noveltea/math/geometry.hpp"
@@ -88,6 +89,32 @@ struct MaterialTextureOverride {
     std::optional<SimulationTextureSource> simulation = std::nullopt;
     auto operator<=>(const MaterialTextureOverride&) const = default;
 };
+
+// One Particle Emitter's draw Material and pool, shared by every output that shows it.
+struct ParticleDrawSource {
+    MaterialId material;
+    std::vector<MaterialUniformOverride> uniforms;
+    std::vector<MaterialTextureOverride> textures;
+    // Null or without a float format draws nothing.
+    SimulationSurfaceLease pool;
+    std::uint32_t capacity = 0;
+    std::uint16_t fixed_fps = 60;
+    bool local_space = true;
+};
+
+struct ParticleDraw {
+    std::shared_ptr<const ParticleDrawSource> source;
+    // Both lead to the space of the drawing view: world, or the batch's logical coordinates.
+    core::Mat4 simulation = core::identity_matrix;
+    core::Mat4 node = core::identity_matrix;
+    // Camera right, camera up, and the viewer: a position with w 1, or a direction with w 0. The
+    // w of camera up is negative where local y points down.
+    std::array<float, 12> view{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    float opacity = 1;
+};
+
+// Logical Canvas coordinates grow downward.
+inline constexpr std::array<float, 12> canvas_particle_view{1, 0, 0, 0, 0, -1, 0, -1, 0, 0, -1, 0};
 
 struct EmissionDraw {
     Color tint{};
@@ -184,6 +211,8 @@ struct QuadCommand {
     bool linear_texture = false;
     // Needs `grid`.
     std::optional<DeformationDraw> deformation = std::nullopt;
+    // Replaces the quad. Only the blend mode, Visual Mask, clip and color alpha still apply.
+    std::optional<ParticleDraw> particles = std::nullopt;
     // Axis-aligned clip in the batch's logical coordinates. An empty one draws nothing.
     std::optional<Rect> clip = std::nullopt;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT

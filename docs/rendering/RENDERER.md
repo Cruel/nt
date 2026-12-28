@@ -346,6 +346,20 @@ renderer therefore treats RGBA16F as filterable and RGBA32F as not. State reads 
 with clamping. A device that cannot render to either format, or lacks the attachments, allocates and steps nothing, warns once
 and gives consumers the zero texture. `set_simulation_capability_for_test()` forces any tier.
 
+#### Particle pools
+
+A Particle Emitter uses a simulation slot with three attachments. Its extent is the smallest
+near-square that holds `maxParticles`. Emitters therefore share the 16 slots and 64 step views with
+Simulation Surfaces.
+
+- `SimulationStepProgramRequest::Particles` carries the spawn window, capacity, emitter transform and age
+  unit. `particle_age_unit()` is `1 / fixedFps` for RGBA16F and 1 for RGBA32F, which keeps age exact in half
+  floats. Shader headers convert both to seconds.
+- All emitters share one static quad buffer that grows to the largest capacity. A draw submits six indices
+  per slot, and the vertex shader collapses dead slots.
+- State textures are resolved when the draw is bound, so it shows the steps of the current frame. An
+  emitter without a pool keeps its draw command, submits nothing and succeeds.
+
 A new pass needs both a free surface and a view range. The build must allow 1,024 views; startup checks
 this. Each RmlUi plane needs one unbroken range.
 

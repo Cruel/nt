@@ -105,14 +105,29 @@ NtParticle nt_particle_process(vec2 uv)
     return particle;
 }
 
+// Nearest half float. Writing the raw value may truncate it, and then a step smaller than the
+// spacing of the format would never move a particle.
+vec3 nt_particle_half(vec3 value)
+{
+    vec3 spacing = exp2(floor(log2(max(abs(value), vec3_splat(0.00006103515625)))) -
+                        vec3_splat(10.0));
+    return floor(value / spacing + vec3_splat(0.5)) * spacing;
+}
+
+// Only a half-float pool stores its age in another unit than seconds.
+vec3 nt_particle_encode_vector(vec3 value)
+{
+    return nt_particle_age_unit(u_simParams.w) != 1.0 ? nt_particle_half(value) : value;
+}
+
 vec4 nt_particle_state0(NtParticle particle)
 {
-    return vec4(particle.position, nt_particle_encode_age(particle.age, u_simParams.w));
+    return vec4(nt_particle_encode_vector(particle.position), nt_particle_encode_age(particle.age, u_simParams.w));
 }
 
 vec4 nt_particle_state1(NtParticle particle)
 {
-    return vec4(particle.velocity, particle.lifetime);
+    return vec4(nt_particle_encode_vector(particle.velocity), particle.lifetime);
 }
 
 vec4 nt_particle_state2(NtParticle particle)

@@ -10,6 +10,7 @@
 #include "render/bgfx/bgfx_typed_asset_loader.hpp"
 #include "render/bgfx/text/bgfx_text_vertex_layout.hpp"
 
+#include <bit>
 #include <SDL3/SDL_log.h>
 #include <bgfx/bgfx.h>
 
@@ -305,10 +306,10 @@ bool submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacit
     std::size_t i = 0;
     while (i < commands.size()) {
         const auto& command = commands[i];
-        if (command.text || command.material.valid() || command.video_alpha_mask ||
-            command.video_alpha_required || command.surface_source || command.grid ||
-            command.premultiplied_texture || command.color_matrix || command.emission ||
-            command.visual_mask) {
+        if (command.text || command.particles || command.material.valid() ||
+            command.video_alpha_mask || command.video_alpha_required || command.surface_source ||
+            command.grid || command.premultiplied_texture || command.color_matrix ||
+            command.emission || command.visual_mask) {
             if (!submit_single(command, get_view(command)) && require_complete)
                 return false;
             ++i;
@@ -326,7 +327,7 @@ bool submit_ordered_quads(RenderHost& host, const QuadBatch& batch, float opacit
         std::size_t end = i + 1;
         while (end < commands.size() && end - i < max_quads) {
             const auto& next = commands[end];
-            if (next.text || next.material.valid() || next.video_alpha_mask ||
+            if (next.text || next.particles || next.material.valid() || next.video_alpha_mask ||
                 next.video_alpha_required || next.surface_source || next.grid ||
                 next.color_matrix || next.emission || next.visual_mask)
                 break;
@@ -516,6 +517,10 @@ bool GeometrySubmission::submit_world_mesh(std::uint16_t view, const WorldMeshCo
                                            const WorldMeshBatch& batch, bool outline,
                                            MaterialOutputPipeline output)
 {
+    if (command.particles)
+        return outline || submit_particles(*command.particles, view, command.color.a,
+                                           command.blend_mode, command.visual_mask, output,
+                                           std::nullopt, BGFX_STATE_DEPTH_TEST_LEQUAL);
     if (command.visual_mask && command.visual_mask->surface) {
         auto resolved = command;
         return resolve_visual_mask(resolved.visual_mask, view) &&
@@ -1122,7 +1127,8 @@ bool GeometrySubmission::shadow_ready() const noexcept
 bool GeometrySubmission::submit_shadow_caster(std::uint16_t view, const WorldMeshCommand& command,
                                               const core::CameraMatrices& light)
 {
-    if (!command.shadows.cast || command.transparent || command.text || command.hotspot_overlay)
+    if (!command.shadows.cast || command.transparent || command.text || command.particles ||
+        command.hotspot_overlay)
         return true;
     bool mask = false;
     bool double_sided = true;
@@ -1718,6 +1724,21 @@ GeometrySubmission::retain_direct_canvas(std::span<const QuadBatch* const> batch
                     draw.deformation_weights = {command.deformation->weights.handle};
             }
             draw.clip = command.clip;
+            if (command.particles) {
+                const auto& particles = *command.particles;
+                if (particles.source && particles.source->pool &&
+                    particles.source->pool->storage.format) {
+                    draw.program = bind_particles(particles, command.color.a, command.blend_mode,
+                                                  command.visual_mask, MaterialOutputPipeline::Sdr,
+                                                  draw.material.emplace());
+                    if (!bgfx::isValid(draw.program) ||
+                        !ensure_particle_quads(particles.source->capacity))
+                        return reject("stage.canvas_material_unavailable",
+                                      "Direct Canvas particle Material binding unavailable");
+                }
+                packet->draws.push_back(std::move(draw));
+                continue;
+            }
             if (command.text) {
                 if (!m_prepare_text || !command.text->layout)
                     return reject("stage.text_renderer_unavailable",
@@ -1763,8 +1784,8 @@ GeometrySubmission::retain_direct_canvas(std::span<const QuadBatch* const> batch
                     !packet->draws.empty()) {
                     auto& last = packet->draws.back();
                     if (!last.text && !last.emission && !commands[last.first].grid &&
-                        !last.material && !bgfx::isValid(last.mask) &&
-                        last.program.idx == draw.program.idx &&
+                        !commands[last.first].particles && !last.material &&
+                        !bgfx::isValid(last.mask) && last.program.idx == draw.program.idx &&
                         last.texture.idx == draw.texture.idx && last.sampler == draw.sampler &&
                         last.blend_mode == draw.blend_mode &&
                         last.color_matrix == draw.color_matrix && last.clip == draw.clip &&
@@ -1844,6 +1865,10 @@ GeometrySubmission::prepare_direct_canvas(std::span<const RetainedDirectCanvasBa
                     return reject("stage.text_submission_failed",
                                   "Stage Text geometry or Material binding unavailable");
                 packet->draws.push_back({&draw, {}, std::move(prepared)});
+                continue;
+            }
+            if (commands[draw.first].particles) {
+                packet->draws.push_back({.binding = &draw});
                 continue;
             }
             if (commands[draw.first].grid) {
@@ -1987,6 +2012,12 @@ void GeometrySubmission::submit_direct_canvas(const PreparedDirectCanvasBatch& b
             continue;
         }
         const auto& draw = *submission.binding;
+        if (const auto& particles = batch.retained->commands.commands()[draw.first].particles) {
+            if (draw.material)
+                submit_bound_particles(*draw.material, draw.program, particles->source->capacity,
+                                       view, clip, stage_blend_state(draw.blend_mode));
+            continue;
+        }
         const auto& slice = submission.geometry;
         if (submission.grid) {
             RenderPassContext::bind_transient(submission.grid->vertices, submission.grid->indices);
@@ -2174,6 +2205,12 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
     m_render_host->material_binder.reset();
     m_render_host->typed_asset_loader.reset();
     m_render_host->shader_program_cache.reset();
+    if (bgfx::isValid(bgfx::VertexBufferHandle{m_particle_vertices}))
+        bgfx::destroy(bgfx::VertexBufferHandle{m_particle_vertices});
+    if (bgfx::isValid(bgfx::IndexBufferHandle{m_particle_indices}))
+        bgfx::destroy(bgfx::IndexBufferHandle{m_particle_indices});
+    m_particle_vertices = m_particle_indices = UINT16_MAX;
+    m_particle_quads = 0;
     if (bgfx::isValid(bgfx::TextureHandle{m_checker_texture}))
         bgfx::destroy(bgfx::TextureHandle{m_checker_texture});
     if (bgfx::isValid(bgfx::TextureHandle{m_white_texture}))
@@ -2280,6 +2317,135 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
     m_hotspot_custom_program = UINT16_MAX;
 }
 
+bool GeometrySubmission::ensure_particle_quads(std::uint32_t capacity)
+{
+    if (capacity <= m_particle_quads)
+        return true;
+    if (capacity > core::max_particle_count)
+        return false;
+    const auto quads = std::bit_ceil(std::max<std::uint32_t>(capacity, 1024));
+    const auto* vertices = bgfx::alloc(quads * 4 * 3 * sizeof(float));
+    const auto* indices = bgfx::alloc(quads * 6 * sizeof(std::uint32_t));
+    auto* vertex = reinterpret_cast<float*>(vertices->data);
+    auto* index = reinterpret_cast<std::uint32_t*>(indices->data);
+    for (std::uint32_t quad = 0; quad < quads; ++quad) {
+        for (const auto corner : {Vec2{-.5f, -.5f}, {.5f, -.5f}, {.5f, .5f}, {-.5f, .5f}}) {
+            *vertex++ = corner.x;
+            *vertex++ = corner.y;
+            *vertex++ = static_cast<float>(quad);
+        }
+        for (const std::uint32_t corner : {0u, 1u, 2u, 0u, 2u, 3u})
+            *index++ = quad * 4 + corner;
+    }
+    bgfx::VertexLayout layout;
+    layout.begin().add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float).end();
+    const auto vertex_buffer = bgfx::createVertexBuffer(vertices, layout);
+    const auto index_buffer = bgfx::createIndexBuffer(indices, BGFX_BUFFER_INDEX32);
+    if (!bgfx::isValid(vertex_buffer) || !bgfx::isValid(index_buffer)) {
+        if (bgfx::isValid(vertex_buffer))
+            bgfx::destroy(vertex_buffer);
+        if (bgfx::isValid(index_buffer))
+            bgfx::destroy(index_buffer);
+        return false;
+    }
+    if (m_particle_quads) {
+        bgfx::destroy(bgfx::VertexBufferHandle{m_particle_vertices});
+        bgfx::destroy(bgfx::IndexBufferHandle{m_particle_indices});
+    }
+    m_particle_vertices = vertex_buffer.idx;
+    m_particle_indices = index_buffer.idx;
+    m_particle_quads = quads;
+    return true;
+}
+
+bgfx::ProgramHandle GeometrySubmission::bind_particles(const ParticleDraw& particles, float opacity,
+                                                       stage_node_registry::BlendMode blend_mode,
+                                                       const std::optional<VisualMaskDraw>& mask,
+                                                       MaterialOutputPipeline pipeline,
+                                                       PreparedMaterialBindings& prepared)
+{
+    const auto& source = *particles.source;
+    if (!m_shader_materials || !m_render_host->material_binder)
+        return BGFX_INVALID_HANDLE;
+    const auto& pool = *source.pool;
+    ParticleDrawMaterialInputs inputs{.params = {static_cast<float>(pool.desc.extent.width),
+                                                 static_cast<float>(pool.desc.extent.height),
+                                                 static_cast<float>(source.capacity),
+                                                 particle_age_unit(pool.storage, source.fixed_fps)},
+                                      .emitter_transform = particles.simulation,
+                                      .view = particles.view,
+                                      .blend_mode = blend_mode};
+    if (mask) {
+        if (!mask->texture.valid())
+            return BGFX_INVALID_HANDLE;
+        inputs.visual_mask = pack_visual_mask(mask, {0, 0, 1, 1}, &particles.node);
+        inputs.visual_mask_texture = {mask->texture.handle};
+    }
+    inputs.visual_mask[19] = 1 - std::clamp(opacity * particles.opacity, 0.f, 1.f);
+    for (std::uint8_t i = 0; i < inputs.state.size(); ++i)
+        inputs.state[i] = {m_render_host->simulations.texture(pool.surface, i)};
+    std::vector<ShaderProgramDiagnostic> diagnostics;
+    const auto bound = m_render_host->material_binder->bind_material(
+        *m_shader_materials, source.material,
+        {.role = ShaderRole::ParticleDraw,
+         .output_pipeline = pipeline,
+         .occurrence_uniform_overrides = source.uniforms,
+         .occurrence_texture_overrides = source.textures,
+         .standard_inputs = m_shader_standard_inputs,
+         .prepared = &prepared,
+         .particle_draw = &inputs},
+        &diagnostics);
+    for (const auto& diagnostic : diagnostics)
+        SDL_Log("[renderer] particle Material diagnostic: %s: %s", diagnostic.context.c_str(),
+                diagnostic.message.c_str());
+    if (!bound.ok)
+        return BGFX_INVALID_HANDLE;
+    constexpr std::uint8_t first_state_stage = 1;
+    for (auto& sampler : prepared.samplers)
+        if (sampler.stage >= first_state_stage &&
+            sampler.stage < first_state_stage + inputs.state.size())
+            sampler.simulation = SimulationTextureSource{
+                source.pool, static_cast<std::uint8_t>(sampler.stage - first_state_stage)};
+    return bound.program;
+}
+
+void GeometrySubmission::submit_bound_particles(const PreparedMaterialBindings& prepared,
+                                                bgfx::ProgramHandle program, std::uint32_t capacity,
+                                                std::uint16_t view,
+                                                std::optional<RasterScissor> clip,
+                                                std::uint64_t state)
+{
+    prepared.bind(&m_render_host->simulations);
+    bgfx::setTransform(core::identity_matrix.data());
+    bgfx::setVertexBuffer(0, bgfx::VertexBufferHandle{m_particle_vertices}, 0, capacity * 4);
+    bgfx::setIndexBuffer(bgfx::IndexBufferHandle{m_particle_indices}, 0, capacity * 6);
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | state);
+    set_scissor(clip);
+    m_render_host->record_view(view);
+    m_render_host->pass(view).submit(program);
+}
+
+bool GeometrySubmission::submit_particles(const ParticleDraw& particles, std::uint16_t view,
+                                          float opacity, stage_node_registry::BlendMode blend_mode,
+                                          std::optional<VisualMaskDraw> mask,
+                                          MaterialOutputPipeline pipeline,
+                                          std::optional<RasterScissor> clip,
+                                          std::uint64_t depth_state)
+{
+    // Devices without a renderable float format have no pool to draw.
+    if (!particles.source || !particles.source->pool || !particles.source->pool->storage.format)
+        return true;
+    if (!resolve_visual_mask(mask, view) || !ensure_particle_quads(particles.source->capacity))
+        return false;
+    PreparedMaterialBindings prepared;
+    const auto program = bind_particles(particles, opacity, blend_mode, mask, pipeline, prepared);
+    if (!bgfx::isValid(program))
+        return false;
+    submit_bound_particles(prepared, program, particles.source->capacity, view, clip,
+                           depth_state | stage_blend_state(blend_mode, pipeline));
+    return true;
+}
+
 bool GeometrySubmission::submit_quad(const QuadCommand& command, std::uint16_t view, float opacity,
                                      std::optional<RasterScissor> raster_clip,
                                      bool require_complete, bool explicit_clip,
@@ -2295,6 +2461,10 @@ bool GeometrySubmission::submit_quad(const QuadCommand& command, std::uint16_t v
         (*prepared)(view, raster_clip);
         return true;
     }
+    if (command.particles)
+        return submit_particles(*command.particles, view, opacity * command.color.a,
+                                command.blend_mode, command.visual_mask, m_active_output_pipeline,
+                                raster_clip, 0);
     if (reject_quad_effects(command))
         return false;
     QuadCommand adjusted = command;

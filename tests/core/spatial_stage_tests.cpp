@@ -6226,6 +6226,187 @@ TEST_CASE("Simulation Surface attachment registry, bounds, local bindings and "
     }
 }
 
+TEST_CASE("Particle Emitter registry, bounds, compositing and FeatureContractGraph closure",
+          "[spatial][particles]")
+{
+    namespace registry = noveltea::stage_node_registry;
+    using A = registry::Attachment;
+    const auto violates = [](std::initializer_list<A> attachments, bool world) {
+        registry::Counts counts{};
+        for (const auto attachment : attachments)
+            ++counts[static_cast<unsigned>(attachment)];
+        return !registry::validate(counts, world, !world, false).empty();
+    };
+    for (const bool world : {false, true}) {
+        CAPTURE(world);
+        CHECK_FALSE(violates({A::particleEmitter}, world));
+        CHECK_FALSE(violates({A::particleEmitter, A::compositing}, world));
+        CHECK(violates({A::particleEmitter, A::particleEmitter}, world));
+        CHECK(violates({A::particleEmitter, A::simulationSurface}, world));
+        CHECK(violates({A::particleEmitter, A::composition}, world));
+    }
+
+    const ParticleEmitter valid{.process_material = {.material = id<MaterialId>("move")},
+                                .draw_material = {.material = id<MaterialId>("spark")}};
+    CHECK(valid_particle_emitter(valid));
+    using Change = void (*)(ParticleEmitter&);
+    constexpr Change accepted[]{
+        [](auto& value) { value.max_particles = value.burst_count.emplace(65'536); },
+        [](auto& value) { value.max_particles = value.burst_count.emplace(1); },
+        [](auto& value) { value.rate = 0; },
+        [](auto& value) {
+            value.fixed_fps = 15, value.max_substeps = 8, value.prewarm_steps = 240;
+        },
+    };
+    constexpr Change rejected[]{
+        [](auto& value) { value.max_particles = 0; },
+        [](auto& value) { value.max_particles = 65'537; },
+        [](auto& value) { value.burst_count = 0; },
+        [](auto& value) { value.burst_count = value.max_particles + 1; },
+        [](auto& value) { value.rate = -1; },
+        [](auto& value) { value.rate = std::numeric_limits<float>::quiet_NaN(); },
+        [](auto& value) { value.fixed_fps = 14; },
+        [](auto& value) { value.fixed_fps = 121; },
+        [](auto& value) { value.max_substeps = 0; },
+        [](auto& value) { value.max_substeps = 9; },
+        [](auto& value) { value.prewarm_steps = 241; },
+    };
+    const auto code = [&](const ParticleEmitter& value, StageSpace space,
+                          std::optional<Compositing> compositing = std::nullopt) {
+        auto emitter = node("emitter");
+        emitter.attachments.emplace_back(value);
+        if (compositing)
+            emitter.attachments.emplace_back(*compositing);
+        const auto result = validate_stage_node(emitter, space);
+        return result ? std::string{} : result.error().front().code;
+    };
+    for (const auto change : accepted) {
+        auto value = valid;
+        change(value);
+        CHECK(code(value, StageSpace::Canvas2D).empty());
+    }
+    for (std::size_t i = 0; i < std::size(rejected); ++i) {
+        CAPTURE(i);
+        auto value = valid;
+        rejected[i](value);
+        CHECK(code(value, StageSpace::World3D) == "spatial.invalid_particle_emitter");
+    }
+    // A pool has no artwork to take interaction bounds from.
+    auto brushed = valid;
+    brushed.pointer_brush.emplace();
+    for (const auto space : {StageSpace::Canvas2D, StageSpace::World3D}) {
+        CHECK_FALSE(code(brushed, space).empty());
+        auto bounded = brushed;
+        bounded.pointer_brush->interaction_bounds = Rect{-1, -1, 2, 2};
+        CHECK(code(bounded, space).empty());
+    }
+    CHECK(
+        code(valid, StageSpace::Canvas2D, Compositing{.blend_mode = StageBlendMode::add}).empty());
+    ColorMatrix grayscale{};
+    grayscale[0] = grayscale[6] = grayscale[12] = .5f;
+    grayscale[18] = 1;
+    CHECK(code(valid, StageSpace::Canvas2D, Compositing{.color_matrix = grayscale}) ==
+          "spatial.particle_compositing");
+
+    // Both Materials and all their images are closed over, and a Canvas needs no 3D runtime.
+    SpatialDefinitions definitions;
+    auto camera = node("cam");
+    camera.attachments.emplace_back(Camera{Canvas2D{{200, 200}, 1}});
+    auto emitter = node("emitter");
+    auto masked = valid;
+    masked.process_material.textures.push_back(
+        {.name = "s_emissionMask", .source = id<AssetId>("emission")});
+    masked.process_material.textures.push_back(
+        {.name = "s_collisionMask", .source = id<AssetId>("walls")});
+    masked.draw_material.textures.push_back({.name = "s_texColor", .source = id<AssetId>("sheet")});
+    emitter.attachments.emplace_back(masked);
+    const auto stage_id = id<StageId>("sparks");
+    definitions.stages.emplace(
+        stage_id, Stage{stage_id,
+                        StageSpace::Canvas2D,
+                        {camera, emitter},
+                        {StageOutput{.camera = address({"cam"}), .target = ViewportOutput{}}}});
+    StageOccurrences occurrences;
+    REQUIRE(occurrences.recompose(definitions, {mount(shell(), "main", "sparks")}));
+    const auto graph = FeatureContractGraph::compile(definitions, {{id<MaterialId>("move"), {}},
+                                                                   {id<MaterialId>("spark"), {}},
+                                                                   {id<AssetId>("emission"), {}},
+                                                                   {id<AssetId>("walls"), {}},
+                                                                   {id<AssetId>("sheet"), {}}});
+    REQUIRE(graph);
+    const auto& closure = graph.value().validation();
+    for (const char* material : {"move", "spark"})
+        CHECK(closure.resources.contains(id<MaterialId>(material)));
+    for (const char* image : {"emission", "walls", "sheet"})
+        CHECK(closure.resources.contains(id<AssetId>(image)));
+    CHECK(closure.required_features.empty());
+}
+
+TEST_CASE("Particle Emitter wire fields decode, default and check both Material roles",
+          "[spatial][particles][codec]")
+{
+    std::ifstream input(
+        std::string(NOVELTEA_SOURCE_DIR) +
+        "/editor/src/renderer/test/fixtures/compiled-project-golden/scene-program.json");
+    REQUIRE(input.good());
+    const std::string text((std::istreambuf_iterator<char>(input)),
+                           std::istreambuf_iterator<char>());
+    const auto parse = [](std::string_view json) {
+        return noveltea::core::json_access::parse(json).value();
+    };
+    const auto base = parse(text);
+    const auto decode = [&](std::string_view fields, const char* draw_role = "particle-draw") {
+        auto document = base;
+        auto& interfaces = document["resources"]["materialInterfaces"];
+        interfaces.push_back(parse(R"({"id":"move","parameters":[],"role":"particle-process"})"));
+        interfaces.push_back(
+            parse(std::string(R"({"id":"spark","parameters":[],"role":")") + draw_role + "\"}"));
+        document["stages"][0]["nodes"].push_back(parse(
+            std::string(
+                R"({"id":"emitter","particleEmitter":{"processMaterial":{"material":{"kind":"material","id":"move"},"parameters":[],"textures":[]},"drawMaterial":{"material":{"kind":"material","id":"spark"},"parameters":[],"textures":[]})") +
+            std::string(fields) + "}}"));
+        return decode_compiled_project(document, "particles.json");
+    };
+    const auto emitter = [](const CompiledProject& project) -> std::optional<ParticleEmitter> {
+        for (const auto& [_, stage] : project.spatial()->stages)
+            for (const auto& candidate : stage.nodes)
+                if (const auto* found = stage_particle_emitter(candidate.attachments))
+                    return *found;
+        return std::nullopt;
+    };
+
+    const auto defaults = decode("");
+    if (!defaults)
+        UNSCOPED_INFO(defaults.error().front().code << ": " << defaults.error().front().message);
+    REQUIRE(defaults);
+    CHECK(emitter(defaults.value()) ==
+          ParticleEmitter{.process_material = {.material = id<MaterialId>("move")},
+                          .draw_material = {.material = id<MaterialId>("spark")}});
+    const auto full = decode(
+        R"(,"maxParticles":300,"emitting":false,"oneShot":true,"burstCount":20,"rate":12.5,"localSpace":false,"fixedFps":30,"maxSubsteps":2,"seed":4294967295,"prewarmSteps":9,"pausePolicy":"unscaled","pointerBrush":{"interactionBounds":{"x":-1,"y":-2,"width":3,"height":4}})");
+    REQUIRE(full);
+    CHECK(emitter(full.value()) ==
+          ParticleEmitter{.process_material = {.material = id<MaterialId>("move")},
+                          .draw_material = {.material = id<MaterialId>("spark")},
+                          .max_particles = 300,
+                          .emitting = false,
+                          .one_shot = true,
+                          .burst_count = 20,
+                          .rate = 12.5f,
+                          .local_space = false,
+                          .fixed_fps = 30,
+                          .max_substeps = 2,
+                          .seed = 4'294'967'295u,
+                          .prewarm_steps = 9,
+                          .pause_policy = LayoutClockDomain::UnscaledPresentation,
+                          .pointer_brush = PointerBrush{.interaction_bounds = Rect{-1, -2, 3, 4}}});
+    CHECK_FALSE(decode(R"(,"maxParticles":8,"burstCount":9)"));
+    CHECK_FALSE(decode(R"(,"timeScale":1)"));
+    const auto wrong_role = decode("", "engine-2d");
+    REQUIRE_FALSE(wrong_role);
+    CHECK(wrong_role.error().front().code == "compiled_project.particle_material_role_mismatch");
+}
+
 TEST_CASE("Simulation Surface timeScale evaluates cleanly and round-trips through save-state codec",
           "[spatial][simulation][save]")
 {

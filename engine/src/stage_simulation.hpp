@@ -59,7 +59,13 @@ struct SimulationPreviewStep {
 [[nodiscard]] core::Result<void, core::Diagnostics> step_stage_simulations(
     const RealizedStageFrame& frame, const core::RuntimeClockUpdate& clock, Renderer& renderer,
     const std::map<core::StageOccurrenceId, float>* reactive_time_scales = nullptr,
-    const SimulationPreviewStep* preview = nullptr);
+    const SimulationPreviewStep* preview = nullptr,
+    const std::map<core::StageOccurrenceId, core::Mat4>* emitter_transforms = nullptr);
+
+// Queues one burst for the emitter's next committed step, whether or not it is emitting. Returns
+// false when `node` is not a realized Particle Emitter.
+[[nodiscard]] bool request_particle_burst(const RealizedStageFrame& frame,
+                                          core::StageOccurrenceId node);
 
 } // namespace stage_detail
 

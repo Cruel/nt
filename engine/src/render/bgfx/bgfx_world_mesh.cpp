@@ -107,7 +107,8 @@ morph_model_vertices(const core::PreparedModelPrimitive& primitive,
 static std::optional<GridSize> planar_grid(const WorldMeshCommand& command)
 {
     // An overlay triangle clips the plane itself and is always one triangle.
-    if (command.model || command.text || !std::holds_alternative<Rect>(command.shape) ||
+    if (command.model || command.text || command.particles ||
+        !std::holds_alternative<Rect>(command.shape) ||
         (command.hotspot_overlay && command.hotspot_overlay->overlay_triangle))
         return std::nullopt;
     return command.grid;

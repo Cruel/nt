@@ -68,6 +68,16 @@ select_simulation_storage(const SimulationFloatCapability& capability, std::uint
     return {};
 }
 
+// Seconds in one stored particle age unit. Half floats count whole steps, which stay exact where
+// accumulated seconds would drift.
+[[nodiscard]] constexpr float particle_age_unit(const SimulationStorage& storage,
+                                                std::uint16_t fixed_fps) noexcept
+{
+    return storage.format == RenderSurfaceFormat::Rgba16f && fixed_fps != 0
+               ? 1.0f / static_cast<float>(fixed_fps)
+               : 1.0f;
+}
+
 struct RetainedSimulationSurface {
     SimulationSurface surface;
     SimulationSurfaceDesc desc;

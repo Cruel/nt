@@ -75,6 +75,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/runtime_locale.hpp
     engine/include/noveltea/core/runtime_user_settings.hpp
     engine/include/noveltea/core/runtime_presentation_contracts.hpp
+    engine/include/noveltea/core/particle_spawner.hpp
     engine/include/noveltea/core/runtime_value.hpp
     engine/include/noveltea/core/save_state.hpp
     engine/include/noveltea/core/session_operation_id.hpp

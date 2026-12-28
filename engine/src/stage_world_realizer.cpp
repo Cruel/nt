@@ -245,7 +245,8 @@ collect_world_sprites(const core::WorldStageOutputFrame& world,
     using Result = core::Result<void, core::Diagnostics>;
     for (const auto& draw : world.draws) {
         if (std::holds_alternative<core::WorldModelPrimitive>(draw.attachment) ||
-            std::holds_alternative<core::StageText>(draw.attachment))
+            std::holds_alternative<core::StageText>(draw.attachment) ||
+            std::holds_alternative<core::WorldParticles>(draw.attachment))
             continue;
         const StageSpriteKey key{draw.node, draw.attachment_index};
         auto panel = prepare_layout_surface(panels, materials, draw, viewport, revision, surfaces,
@@ -510,6 +511,10 @@ void rebuild_world(RealizedStageOutput& output, const Sprites& sprites, const St
             command.editor_occurrence = draw.node;
 #endif
             commands.push_back(std::move(command));
+            continue;
+        }
+        if (std::holds_alternative<core::WorldParticles>(draw.attachment)) {
+            commands.push_back(world_particles(draw, output, motion));
             continue;
         }
         const auto found = sprites.find({draw.node, draw.attachment_index});

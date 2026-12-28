@@ -196,7 +196,7 @@ public:
         return resolve(std::nullopt, std::move(material), context);
     }
     [[nodiscard]] virtual core::Result<PreparedSpriteVisual, core::Diagnostics>
-    resolve_simulation(core::MaterialId material, std::string_view context)
+    resolve_simulation(core::MaterialId material, std::string_view context, ShaderRole role)
     {
         return resolve(std::nullopt, std::move(material), context);
     }

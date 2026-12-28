@@ -236,11 +236,18 @@ core::Result<void, core::Diagnostics>
 StageSurfaceExecutor::validate_hdr_materials(std::span<const StageSurfacePass> passes) const
 {
     using Result = core::Result<void, core::Diagnostics>;
+    const auto accepts_hdr = [&](const std::optional<ParticleDraw>& particles) {
+        return !particles || !particles->source ||
+               m_geometry.accepts_hdr_output(particles->source->material);
+    };
     for (const auto& pass : passes) {
         if (!pass.effect || pass.effect->requested_pipeline != core::ColorPipeline::Hdr)
             continue;
         if (const auto* quads = std::get_if<QuadBatch>(&pass.content)) {
             for (const auto& command : quads->commands()) {
+                if (!accepts_hdr(command.particles))
+                    return Result::failure({{.code = hdr_incompatible_material.code,
+                                             .message = hdr_incompatible_material.message}});
                 if (command.material.valid() && !command.is_hotspot_overlay() &&
                     !m_geometry.accepts_hdr_output(command.material))
                     return Result::failure({{.code = hdr_incompatible_material.code,
@@ -249,6 +256,9 @@ StageSurfaceExecutor::validate_hdr_materials(std::span<const StageSurfacePass> p
         }
         if (const auto* world = std::get_if<WorldMeshBatch>(&pass.content)) {
             for (const auto& command : world->commands) {
+                if (!accepts_hdr(command.particles))
+                    return Result::failure({{.code = hdr_incompatible_material.code,
+                                             .message = hdr_incompatible_material.message}});
                 if (command.material_binding &&
                     !m_geometry.accepts_hdr_output(command.material_binding->material))
                     return Result::failure({{.code = hdr_incompatible_material.code,
@@ -570,7 +580,7 @@ StageSurfaceExecutor::append_shadow_passes(std::vector<StageSurfacePass>& passes
             ShadowDepthBatch batch{*camera, {}};
             for (const auto& command : world->commands)
                 if (command.shadows.cast && !command.transparent && !command.text &&
-                    !command.hotspot_overlay)
+                    !command.particles && !command.hotspot_overlay)
                     batch.commands.push_back(command);
             producers.push_back(
                 {std::move(lease), {0, 0, float(resolution), float(resolution)}, std::move(batch)});
@@ -1130,7 +1140,7 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
         const auto& pass = passes[index];
         if (const auto* shadow = std::get_if<ShadowDepthBatch>(&pass.content)) {
             for (const auto& command : shadow->commands) {
-                if (command.model)
+                if (command.model || command.particles)
                     continue;
                 const auto demand = world_mesh_demand(command).value_or(GeometryDemand{});
                 vertices += demand.vertices + 1;
@@ -1167,6 +1177,8 @@ core::Result<void, core::Diagnostics> StageSurfaceExecutor::draw_stage_surface_p
             for (const auto& command : batch.commands()) {
                 if (command.text) {
                     account_text(*command.text);
+                } else if (command.particles) {
+                    continue; // Static geometry.
                 } else if (command.grid) {
                     const auto demand = grid_demand(*command.grid).value_or(GeometryDemand{});
                     vertices +=

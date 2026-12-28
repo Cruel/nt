@@ -88,7 +88,12 @@ step and in the draw shader. `index` is the pool slot and is never stored.
 
 Half-float pools store age in ticks, because adding a small time step to seconds would stall. Shaders
 never see this: the headers convert at every load and store, and fields always hold seconds. Never
-read `s_particleState*` directly.
+read `s_particleState*` directly. The store helpers also round position and velocity to the nearest
+half, because hardware truncation would stall slow particles. Always write state through them.
+
+In half floats, lifetimes up to 16 seconds stay within 10% plus one step for `fixedFps` 15 to 60. A
+particle moves only when its displacement per step exceeds half the spacing between half floats at its
+coordinate, for example 0.25 units at 512 to 1024. Prefer local space so coordinates stay small.
 
 ### particle-process
 
@@ -175,10 +180,10 @@ fixed quads), `nt_particle_clip_position` and `nt_particle_flipbook` for vertex 
 | Renderer-owned input | Value |
 | --- | --- |
 | `s_particleState0` to `s_particleState2` | Current state for the vertex shader, stages 1 to 3, point and clamp. |
-| `s_visualMask`, `vec4 u_visualMask[5]` | Visual Mask, stage 14. |
+| `s_visualMask`, `vec4 u_visualMask[5]` | Visual Mask, stage 14. `u_visualMask[4].w` is one minus the draw opacity. |
 | `vec4 u_particleParams` | Pool width, height, capacity, and seconds per stored age unit. |
 | `mat4 u_emitterTransform` | Simulation space to world space. Identity for world-space emitters. |
-| `vec4 u_particleView[3]` | Camera right, camera up, and the viewer: a position with w 1, or a direction with w 0. |
+| `vec4 u_particleView[3]` | Camera right, camera up, and the viewer: a position with w 1, or a direction with w 0. The w of camera up is negative in 2D Canvas, where local y points down. |
 | `vec4 u_outputPipeline` | The SDR or linear HDR selector. |
 
 `u_modelViewProj` starts from world space in this role. The sprite `s_texColor` (stage 0) belongs to the

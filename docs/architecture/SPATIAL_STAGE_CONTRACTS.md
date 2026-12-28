@@ -719,6 +719,39 @@ state (`1..4` attachments, `16..1024` per axis, `15..120` Hz fixed step, `1..8` 
 
 Code: `engine/src/stage_simulation.cpp`.
 
+## Particle Emitters
+
+A `particleEmitter` is a drawable singleton attachment on `canvas-2d` and `world-3d` Stage Nodes. It
+steps a `particle-process` Material into a persistent pool and draws one quad per slot with a
+`particle-draw` Material. It adds no `compiledFeatures` flag and never derives `spatial-3d` on a 2D
+Stage. The dependency closure includes both Materials, their textures and their masks.
+
+| Field | Range | Default |
+| --- | --- | --- |
+| `processMaterial`, `drawMaterial` | Material applications with the matching role | required |
+| `maxParticles` | `1..65536` | `1024` |
+| `emitting`, `oneShot`, `localSpace` | boolean | `true`, `false`, `true` |
+| `burstCount` | `1..maxParticles` | `maxParticles` |
+| `rate` | `0..1000000` per second | `60` |
+| `fixedFps`, `maxSubsteps`, `seed`, `prewarmSteps`, `pausePolicy` | as for a Simulation Surface | same |
+| `pointerBrush` | requires `interactionBounds` | none |
+
+- **Spawning:** a rate accumulator fills a window of consecutive slots that wraps modulo `maxParticles`,
+  so new particles replace the oldest. An enabled `oneShot` emitter ignores `rate` and emits `burstCount`
+  once when it is mounted or restored. A disabled emitter starts nothing but existing particles live on.
+  An explicit burst works in either state and does not rearm `oneShot`.
+- **Commit:** the spawn cursor, accumulator, tick, bursts and `oneShot` state commit with the particle
+  buffers. A discarded frame repeats the same spawns.
+- **Space:** `localSpace: true` moves live particles with the Node. With `false`, the emitter transform
+  applies only at spawn. World-space velocities therefore ignore later Node motion.
+- **Compositing:** Blend Mode and Visual Mask apply. A mask with artwork coordinates covers each quad.
+  `emission` and `colorMatrix` are rejected unless the Node is flattened, because the draw Material owns
+  color. Emitters cast no shadows.
+- **Lifecycle:** pause, prewarm, Load, scrub and Room transitions follow the Simulation Surface rules
+  above. An outgoing Room keeps drawing its frozen particles. Without a renderable float format the
+  emitter draws nothing and the Stage still renders.
+
+Code: `engine/include/noveltea/core/particle_spawner.hpp` and `engine/src/stage_simulation.cpp`.
 
 ### Local pointer and Spatial Impulses
 
@@ -741,6 +774,9 @@ steps. Substep zero gets `u_impulsePos[8]` (`u, v, radius, strength`),
 `u_impulseDir[8]` (`dirX, dirY, dirZ, flags`) and `u_impulseCount` (`count, 0, 0, 0`).
 Consumption commits with frame publication. Gameplay pause and zero time scale discard
 queued and incoming impulses.
+
+A Particle Emitter brush feeds the same queue. Its impulses arrive in simulation space: the UV maps
+onto `interactionBounds`, and radius and strength scale with the shorter side of those bounds.
 
 The `inject-stage-impulse` Scene step uses the Stage owner and Node target shared by
 other Stage cues. Its `impulse` is either `kind: simulation` with local UV, radius, strength

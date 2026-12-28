@@ -1846,6 +1846,10 @@ MandatoryAssetDependencyCollector::collect(const MandatoryAssetDependencyContext
                                     sample_alpha);
                             if (mesh->material)
                                 append_application(*mesh->material, authored);
+                        } else if (const auto* emitter =
+                                       std::get_if<core::ParticleEmitter>(&attachment)) {
+                            append_application(emitter->process_material, authored);
+                            append_application(emitter->draw_material, authored);
                         } else if (const auto* model = std::get_if<core::Model>(&attachment)) {
                             for (const auto& [slot, override] : model->material_overrides) {
                                 (void)slot;

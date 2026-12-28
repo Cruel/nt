@@ -4574,6 +4574,8 @@ devtools::DevtoolsSnapshot Engine::Impl::devtools_snapshot() const
                                     return "deformation";
                                 else if constexpr (std::is_same_v<T, core::SimulationAttachment>)
                                     return "simulation-surface";
+                                else if constexpr (std::is_same_v<T, core::ParticleEmitter>)
+                                    return "particle-emitter";
                                 else
                                     return "layout-surface";
                             },
@@ -5525,7 +5527,8 @@ void Engine::Impl::render()
     const auto prepare_stage_revision =
         [&](core::PresentationSnapshotRevision revision, bool sample_operations,
             bool allow_disposable = true,
-            std::map<core::StageOccurrenceId, float>* reactive_simulation_time_scales = nullptr) {
+            std::map<core::StageOccurrenceId, float>* reactive_simulation_time_scales = nullptr,
+            std::map<core::StageOccurrenceId, core::Mat4>* reactive_emitter_transforms = nullptr) {
             const auto* committed_frame = stage_backend.frame(revision);
             const auto* draw_frame =
                 allow_disposable && tooling_stage_frame && stage_backend.revision() == revision
@@ -5543,6 +5546,9 @@ void Engine::Impl::render()
                         if (reactive_simulation_time_scales)
                             *reactive_simulation_time_scales =
                                 reactive_frame->reactive_simulation_time_scales;
+                        if (reactive_emitter_transforms)
+                            *reactive_emitter_transforms =
+                                reactive_frame->reactive_emitter_transforms;
                         return reactive_frame->outputs;
                     }
                 }
@@ -5687,8 +5693,10 @@ void Engine::Impl::render()
             const auto target_revision =
                 rendering_full_world_transition ? transition->target : *revision;
             std::map<core::StageOccurrenceId, float> target_reactive_simulation_time_scales;
+            std::map<core::StageOccurrenceId, core::Mat4> target_reactive_emitter_transforms;
             current_stage_plan = prepare_stage_revision(target_revision, true, true,
-                                                        &target_reactive_simulation_time_scales);
+                                                        &target_reactive_simulation_time_scales,
+                                                        &target_reactive_emitter_transforms);
             if (rendering_full_world_transition && transition_scene_plan->render_source &&
                 transition->source != target_revision)
                 source_stage_plan = prepare_stage_revision(transition->source, false);
@@ -5728,7 +5736,8 @@ void Engine::Impl::render()
                 if (auto stepped = stage_detail::step_stage_simulations(
                         *target_frame, simulation_clock, m_renderer,
                         &target_reactive_simulation_time_scales,
-                        simulation_transport ? &step : nullptr);
+                        simulation_transport ? &step : nullptr,
+                        &target_reactive_emitter_transforms);
                     !stepped) {
                     append_runtime_diagnostics(std::move(stepped).error());
                 }

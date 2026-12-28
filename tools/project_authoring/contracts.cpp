@@ -1596,6 +1596,32 @@ class Validator {
                     };
                     if (const auto* simulation = field(node, "simulationSurface"))
                         check_brush(*simulation, location + "/simulationSurface");
+                    if (const auto* emitter = field(node, "particleEmitter");
+                        emitter && emitter->is_object()) {
+                        if (const auto* burst = field(*emitter, "burstCount");
+                            burst && burst->is_number()) {
+                            const auto* capacity = field(*emitter, "maxParticles");
+                            if (burst->template as<double>() >
+                                (capacity && capacity->is_number() ? capacity->template as<double>()
+                                                                   : 1024.0))
+                                issue(errors, location + "/particleEmitter/burstCount",
+                                      "semantic." + id, "burstCount must not exceed maxParticles.");
+                        }
+                        if (const auto* compositing = field(node, "compositing");
+                            compositing && !counts[static_cast<unsigned>(A::flatten)])
+                            for (const auto* key : {"emission", "colorMatrix"})
+                                if (field(*compositing, key))
+                                    issue(errors, location + "/compositing/" + key,
+                                          "semantic." + id,
+                                          "A Particle Emitter supports only Blend Mode and Visual "
+                                          "Mask.");
+                        if (const auto* brush = field(*emitter, "pointerBrush");
+                            brush && brush->is_object() && !brush->contains("interactionBounds"))
+                            issue(errors,
+                                  location + "/particleEmitter/pointerBrush/interactionBounds",
+                                  "semantic." + id,
+                                  "Particle Emitter pointer brush requires interactionBounds.");
+                    }
                     if (const auto* drivers = field(node, "reactiveDrivers");
                         drivers && drivers->is_array())
                         for (std::size_t j = 0; j < drivers->size(); ++j)
