@@ -1742,7 +1742,7 @@ TEST_CASE("Stage video soundtracks mix each placement once", "[audio][engine][st
     SECTION("a shared video keeps one voice through a Fade")
     {
         const auto operation = core::PresentationOperationId::from_number(1);
-        StageVideoMixer sim({{}});
+        StageVideoMixer sim({StageVideoMixer::Video{}});
         CHECK(sim.sync_error(10) < 3);
         const auto started = sim.mixer->stats().voices_started;
         REQUIRE(sim.adapter->prepare_desired({}, {}, false, {}, false, &sim.stages,
@@ -1761,7 +1761,7 @@ TEST_CASE("Stage video soundtracks mix each placement once", "[audio][engine][st
     }
     SECTION("Skip joins the picture it lands on")
     {
-        StageVideoMixer sim({{}});
+        StageVideoMixer sim({StageVideoMixer::Video{}});
         CHECK(sim.sync_error(5) < 3);
         const auto started = sim.mixer->stats().voices_started;
         // Two Rooms pass within a frame. Each mounts the video anew.
