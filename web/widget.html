@@ -1677,6 +1677,35 @@ thead, tbody, tfoot {
       }
     }
 
+    let lastSimulationState = '';
+    function publishFocusedSimulation() {
+      if (!runtimeReady || !previewActivityActive || !previewActivityVisible || document.hidden ||
+          !nativeExportAvailable('noveltea_preview_simulation_state')) return;
+      const raw = Module.ccall('noveltea_preview_simulation_state', 'string', [], []);
+      const state = raw ? JSON.parse(raw) : null;
+      if (state && state.generation !== focusedApplySequence) return;
+      if (raw === lastSimulationState) return;
+      lastSimulationState = raw;
+      send({ version: protocolVersion, type: 'focused-simulation-state', state });
+    }
+
+    function controlFocusedSimulation(message) {
+      if (!Number.isSafeInteger(message.generation) || message.generation <= 0 ||
+          message.generation !== focusedApplySequence ||
+          !Object.keys(message).every((key) =>
+            ['version', 'type', 'requestId', 'generation', 'action', 'value'].includes(key)) ||
+          !previewActivityActive || !previewActivityVisible || document.hidden ||
+          !nativeExportAvailable('noveltea_preview_control_simulation')) {
+        throw new Error('Focused Simulation request is stale or unavailable.');
+      }
+      const { generation, action, value } = message;
+      const encoded = JSON.stringify({ protocolVersion, generation, action, value });
+      if (!Module.ccall('noveltea_preview_control_simulation', 'number', ['string'], [encoded]))
+        throw new Error('Native focused Simulation request was rejected.');
+      publishFocusedSimulation();
+      send({ version: protocolVersion, type: 'command-result', requestId: message.requestId, ok: true });
+    }
+
     function setFocusedControllerMode(message) {
       if (!Number.isSafeInteger(message.generation) || message.generation !== focusedApplySequence ||
           !Number.isSafeInteger(message.requestSeq) || message.requestSeq <= 0 ||
@@ -3211,6 +3240,8 @@ thead, tbody, tfoot {
           clearStageTransientPatch(message);
         } else if (message.type === 'mark-stage-transient-committed') {
           markStageTransientCommitted(message);
+        } else if (message.type === 'control-focused-simulation') {
+          controlFocusedSimulation(message);
         } else if (message.type === 'set-focused-controller-mode') {
           setFocusedControllerMode(message);
         } else if (message.type === 'set-focused-audio-audition') {
@@ -3495,6 +3526,7 @@ thead, tbody, tfoot {
     // the console/trace rate. Explicit snapshot requests remain immediate.
     window.setInterval(publishRuntimeDebugSnapshotIfChanged, 250);
     window.setInterval(publishStageInspectionIfChanged, 250);
+    window.setInterval(publishFocusedSimulation, 250);
     window.setInterval(() => {
       publishDevtoolsConsoleDelta();
       publishDevtoolsTraceDelta();

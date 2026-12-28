@@ -128,6 +128,22 @@ public:
     [[nodiscard]] bool
     set_sample_time(const core::editor::FocusedPreviewSampleTimeRequest& request);
     [[nodiscard]] bool set_controller_mode(const core::editor::FocusedControllerRequest& request);
+    struct SimulationTransport {
+        std::uint64_t generation = 0;
+        bool running = true;
+        std::uint8_t pending_steps = 0;
+        float speed = 1.f;
+        std::optional<std::uint32_t> seed;
+        std::optional<std::uint16_t> prewarm;
+        std::size_t surface = 0;
+        std::uint8_t view = 0;
+        const RealizedStageFrame::RealizedStageSimulation&
+        inspected(const RealizedStageFrame&) const;
+        std::uint16_t views_used = 0;
+    };
+    SimulationTransport& simulation_transport();
+    bool control_simulation(const core::editor::FocusedSimulationRequest& request);
+    bool material_swatch() const noexcept { return m_committed.adapter_flags[3]; }
     // True when the preview owns its clock (including frozen LivePaused).
     [[nodiscard]] bool realize_controller_preview(const core::RuntimeClockUpdate& host_clock);
     [[nodiscard]] bool controller_playing() const noexcept
@@ -352,6 +368,7 @@ private:
     std::unique_ptr<StageControllerHost> m_controller_host;
     std::shared_ptr<runtime::RuntimeQueryProvider> m_controller_queries;
     core::RuntimeClock m_controller_clock;
+    SimulationTransport m_simulation_transport;
     core::editor::FocusedControllerMode m_controller_mode =
         core::editor::FocusedControllerMode::Neutral;
     std::optional<script::PreviewActivitySettlement> m_controller_settlement;

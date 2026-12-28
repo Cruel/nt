@@ -1898,6 +1898,7 @@ void FocusedPreviewPresenter::route_captured_runtime_input(core::RuntimeInputMes
 
 void FocusedPreviewPresenter::clear() noexcept
 {
+    m_simulation_transport = {};
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     stop_audio_audition();
 #endif
@@ -3794,6 +3795,93 @@ bool FocusedPreviewPresenter::clear_stage_transient_patch(
 }
 #endif
 
+const RealizedStageFrame::RealizedStageSimulation&
+FocusedPreviewPresenter::SimulationTransport::inspected(const RealizedStageFrame& frame) const
+{
+    return std::next(frame.simulations.begin(), std::min(surface, frame.simulations.size() - 1))
+        ->second;
+}
+
+FocusedPreviewPresenter::SimulationTransport& FocusedPreviewPresenter::simulation_transport()
+{
+    const auto generation = m_committed.sample_generation;
+    if (m_simulation_transport.generation != generation) {
+        m_simulation_transport = {};
+        m_simulation_transport.generation = generation;
+        m_simulation_transport.running = !m_committed.sample_time_ms.has_value();
+    }
+    return m_simulation_transport;
+}
+
+bool FocusedPreviewPresenter::control_simulation(
+    const core::editor::FocusedSimulationRequest& request)
+{
+    auto& transport = simulation_transport();
+    const auto* frame = m_dependencies.stage.frame();
+    if (!frame || frame->simulations.empty() || m_committed.static_only ||
+        m_committed.owner.kind != FocusedContentKind::Stage || m_committed.owner.room_adapter ||
+        request.generation == 0 || request.generation != transport.generation)
+        return false;
+    using Action = core::editor::FocusedSimulationRequest::Action;
+    switch (request.action) {
+    case Action::Play:
+        transport.running = true;
+        transport.pending_steps = 0;
+        break;
+    case Action::Pause:
+        transport.running = false;
+        transport.pending_steps = 0;
+        for (auto& [_, sim] : frame->simulations)
+            if (sim.cell)
+                sim.cell->impulses = {};
+        break;
+    case Action::Restart:
+        m_dependencies.stage.reset_simulations();
+        break;
+    case Action::Step:
+        if (transport.running || transport.pending_steps == UINT8_MAX)
+            return false;
+        ++transport.pending_steps;
+        break;
+    case Action::Speed:
+        transport.speed = static_cast<float>(request.value.value_or(1));
+        break;
+    case Action::Seed:
+        transport.seed.reset();
+        if (request.value)
+            transport.seed = static_cast<std::uint32_t>(*request.value);
+        m_dependencies.stage.reset_simulations();
+        break;
+    case Action::Prewarm:
+        transport.prewarm.reset();
+        if (request.value)
+            transport.prewarm = static_cast<std::uint16_t>(*request.value);
+        m_dependencies.stage.reset_simulations();
+        break;
+    case Action::View:
+        if (request.value.value_or(0) > transport.inspected(*frame).config.attachment_count)
+            return false;
+        transport.view = static_cast<std::uint8_t>(request.value.value_or(0));
+        break;
+    case Action::Surface: {
+        const auto index = static_cast<std::size_t>(request.value.value_or(0));
+        if (index >= frame->simulations.size())
+            return false;
+        transport.surface = index;
+        transport.view = 0;
+        break;
+    }
+    case Action::Impulse: {
+        const auto& sim = transport.inspected(*frame);
+        if (!sim.cell || sim.cell->needs_reset)
+            return false;
+        sim.cell->impulses.push({0.5f, 0.5f, 0.1f, 1.f}, {0.f, 0.f, 0.f, 0.f});
+        break;
+    }
+    }
+    return true;
+}
+
 bool FocusedPreviewPresenter::set_sample_time(
     const core::editor::FocusedPreviewSampleTimeRequest& request)
 {
@@ -3830,8 +3918,12 @@ bool FocusedPreviewPresenter::set_sample_time(
         return false;
     state.sample_request_seq = request.request_seq;
     // Playing one video parks only that video. The Stage playhead does not move.
-    if (!request.video_target_node_path)
+    if (!request.video_target_node_path) {
         state.sample_time_ms = request.sample_time_ms;
+        auto& transport = simulation_transport();
+        transport.running = !request.sample_time_ms.has_value();
+        transport.pending_steps = 0;
+    }
     return true;
 }
 
@@ -4709,37 +4801,53 @@ bool FocusedPreviewPresenter::apply(core::editor::FocusedEditorDocumentRequest r
                 const auto* material =
                     find_material(data.shader_materials, MaterialId(request.record_id));
                 const auto invalid = [] {
-                    return PreparedResult::failure(
-                        {error("editor_preview.material_invalid",
-                               "Invalid focused Engine3D Material swatch.")});
+                    return PreparedResult::failure({error("editor_preview.material_invalid",
+                                                          "Invalid focused Material swatch.")});
                 };
-                if (!stage_id || !material || material->role != ShaderRole::Engine3D ||
-                    data.definitions->stages.size() != 1 ||
+                if (!stage_id || !material || data.definitions->stages.size() != 1 ||
                     !data.definitions->stages.contains(stage_id.value()) ||
                     !data.definitions->compositions.empty() || !data.layouts.empty() ||
                     data.controllers || data.mounts.size() != 1 ||
                     data.mounts.front().stage != stage_id.value())
                     return invalid();
                 const auto& stage = data.definitions->stages.begin()->second;
-                if (stage.space != core::StageSpace::World3D ||
-                    stage.tone_mapping != core::ToneMapping::Aces || stage.nodes.size() != 5)
-                    return invalid();
-                for (const auto& node : stage.nodes)
-                    if (!node.children.empty() || node.composition || node.motion ||
-                        node.attachments.size() != 1)
+                if (material->role == ShaderRole::Simulation) {
+                    if (stage.space != core::StageSpace::Canvas2D || stage.nodes.size() != 2)
                         return invalid();
-                const auto* camera = std::get_if<core::Camera>(&stage.nodes[0].attachments.front());
-                const auto* mesh = std::get_if<core::Mesh>(&stage.nodes[1].attachments.front());
-                if (!camera || !std::holds_alternative<core::Perspective3D>(camera->projection) ||
-                    !mesh || !mesh->material ||
-                    mesh->material->material.text() != request.record_id)
-                    return invalid();
-                for (std::size_t i = 2; i < stage.nodes.size(); ++i) {
-                    const auto* light =
-                        std::get_if<core::Light>(&stage.nodes[i].attachments.front());
-                    if (!light || !light->enabled || light->cast_shadows ||
-                        light->kind !=
-                            (i == 2 ? core::LightKind::Hemisphere : core::LightKind::Directional))
+                    for (const auto& node : stage.nodes)
+                        if (!node.children.empty() || node.composition || node.motion ||
+                            node.attachments.size() != 1)
+                            return invalid();
+                    const auto* camera =
+                        std::get_if<core::Camera>(&stage.nodes[0].attachments.front());
+                    const auto* surface = core::stage_simulation(stage.nodes[1].attachments);
+                    if (!camera || !std::holds_alternative<core::Canvas2D>(camera->projection) ||
+                        !surface || surface->material.material.text() != request.record_id)
+                        return invalid();
+                } else {
+                    if (stage.space != core::StageSpace::World3D ||
+                        stage.tone_mapping != core::ToneMapping::Aces || stage.nodes.size() != 5)
+                        return invalid();
+                    for (const auto& node : stage.nodes)
+                        if (!node.children.empty() || node.composition || node.motion ||
+                            node.attachments.size() != 1)
+                            return invalid();
+                    const auto* camera =
+                        std::get_if<core::Camera>(&stage.nodes[0].attachments.front());
+                    const auto* mesh = std::get_if<core::Mesh>(&stage.nodes[1].attachments.front());
+                    if (!camera ||
+                        !std::holds_alternative<core::Perspective3D>(camera->projection) || !mesh ||
+                        !mesh->material || mesh->material->material.text() != request.record_id)
+                        return invalid();
+                    for (std::size_t i = 2; i < stage.nodes.size(); ++i) {
+                        const auto* light =
+                            std::get_if<core::Light>(&stage.nodes[i].attachments.front());
+                        if (!light || !light->enabled || light->cast_shadows ||
+                            light->kind != (i == 2 ? core::LightKind::Hemisphere
+                                                   : core::LightKind::Directional))
+                            return invalid();
+                    }
+                    if (material->role != ShaderRole::Engine3D)
                         return invalid();
                 }
             }

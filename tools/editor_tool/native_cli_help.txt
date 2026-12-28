@@ -95,7 +95,7 @@ Commands:
                [same common options as render stage]
   render text-style <id> --output <path.png> [--sample <text>]
                [same common options as render stage]
-  render material <id> --output <path.png> [--shape <cube|plane>]
+  render material <id> --output <path.png> [--shape <cube|plane>] [--prewarm <0..240>]
                [same common options as render stage]
                Saved Project, static initialization only, Linux windowless rendering.
   daemon status

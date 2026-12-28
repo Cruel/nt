@@ -381,7 +381,10 @@ export class MaterialPreviewGroupRenderer {
     return {
       order: MATERIAL_PREVIEW_SCENE_ORDER,
       visible:
-        !this.renderFailed && [...this.surfaces.values()].some((surface) => surface.state.visible),
+        !this.renderFailed &&
+        [...this.surfaces.values()].some(
+          (surface) => surface.state.visible && surface.resource?.resolved.role !== 'simulation',
+        ),
       render: (frame: AuthoringWebGlFrame) => this.renderFrame(frame),
       onError: (error: unknown) => this.handleRenderFailure(error),
     };
@@ -399,7 +402,7 @@ export class MaterialPreviewGroupRenderer {
         void this.refreshSurface(token);
         continue;
       }
-      if (!registered.resource) continue;
+      if (!registered.resource || registered.resource.resolved.role === 'simulation') continue;
       try {
         this.renderSurface(frame, registered.state, registered.resource);
         registered.state.onShaderProgramStatus?.({ stale: false, message: null });

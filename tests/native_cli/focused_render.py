@@ -584,10 +584,25 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
             material_dir.mkdir(exist_ok=True)
             for record, preset in (("swatch-pbr", "engine-3d-pbr"),
                                    ("swatch-toon", "engine-3d-toon"),
-                                   ("swatch-flat", "engine-2d")):
+                                   ("swatch-flat", "engine-2d"),
+                                   ("swatch-water", "simulation-shallow-water"),
+                                   ("swatch-trail", "simulation-trail-fade"),
+                                   ("swatch-custom", "simulation-trail-fade")):
                 (material_dir / (record + ".yaml")).write_text(
                     f"id: {record}\nlabel: Swatch witness\ndata:\n"
                     f"  base:\n    kind: preset\n    preset: {preset}\n")
+            water = material_dir / "swatch-water.yaml"
+            with water.open("a") as source:
+                source.write("  parameters:\n    u_rainRate: {value: 30}\n")
+            with (material_dir / "swatch-custom.yaml").open("a") as source:
+                source.write("  shader:\n    fragment: {kind: project, path: shaders/swatch-custom.fs.sc}\n")
+            (projects["a"] / "shaders").mkdir(exist_ok=True)
+            (projects["a"] / "shaders/swatch-custom.fs.sc").write_text(
+                "$input v_texcoord0\n#include \"bgfx_shader.sh\"\n"
+                "uniform vec4 u_simParams;\n"
+                "void main() { gl_FragColor = vec4(v_texcoord0.x, v_texcoord0.y, "
+                "0.5, 1.0); }\n"
+            )
             swatch_sources = authored_files(projects["a"])
             swatches = {}
             for record in ("swatch-pbr", "swatch-toon"):
@@ -618,6 +633,17 @@ def public_witness(cli, source_root, media_only=False, ffmpeg=None, feature_lab_
             flat_args[4] = "swatch-flat"
             call(flat_args, 4)
             require(output.read_bytes() == prior_swatch, "Invalid Material replaced prior output")
+            for record in ("swatch-water", "swatch-trail", "swatch-custom"):
+                sim_args = [*args]
+                sim_args[4] = record
+                call([*sim_args, "--prewarm", "0"])
+                cold = output.read_bytes()
+                call([*sim_args, "--prewarm", "32"])
+                warmed = output.read_bytes()
+                call([*sim_args, "--prewarm", "32"])
+                require(output.read_bytes() == warmed, f"{record} capture was not byte-repeatable")
+                if record != "swatch-trail":
+                    require(warmed != cold, f"Prewarm did not change the {record} image")
             require(authored_files(projects["a"]) == swatch_sources,
                     "Material rendering changed authored sources")
             print("Native Engine3D Material focused-render witness passed.")

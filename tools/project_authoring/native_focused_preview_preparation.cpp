@@ -1965,9 +1965,35 @@ prepare_focused_stage(const authoring::ProjectSession::FocusedWorkingPreparation
                 throw Failure(4, "Cannot resolve focused Material: " + id);
             effective_materials[id] = json_access::parse(material.effective_json).value();
         }
-        if (material_preview) {
-            if (effective_materials.at(options.id).at("role") != "engine-3d")
-                throw Failure(4, "Material preview requires an Engine3D Material.");
+        const auto material_role =
+            material_preview ? effective_materials.at(options.id).at("role") : Json(nullptr);
+        if (material_role == "simulation") {
+            const Json camera = Json::object(
+                {{"id", "preview-camera"},
+                 {"camera", Json::object({{"projection", "canvas-2d"},
+                                          {"referenceSize", Json::array({width, height})},
+                                          {"parallaxReferenceDistance", 1000}})}});
+            const auto& material = effective_materials.at(options.id);
+            const bool custom_fragment = material.at("customFragment").as<bool>();
+            const Json application = Json::object(
+                {{"material", Json::object({{"kind", "material"}, {"id", options.id}})},
+                 {"parameters", Json::array()},
+                 {"textures", Json::array()}});
+            const Json surface = Json::object(
+                {{"id", "preview-simulation"},
+                 {"simulationSurface",
+                  Json::object({{"material", application},
+                                {"resolution", Json::object({{"width", 256}, {"height", 256}})},
+                                {"attachmentCount", custom_fragment ? 4 : 1},
+                                {"prewarmSteps", options.material_prewarm.value_or(0)}})}});
+            spatial["stages"] =
+                Json::array({Json::object({{"id", options.id},
+                                           {"space", "canvas-2d"},
+                                           {"nodes", Json::array({camera, surface})}})});
+        } else if (material_preview) {
+            if (material_role != "engine-3d" || options.material_prewarm)
+                throw Failure(4, "Material preview requires Engine3D or Simulation; prewarm "
+                                 "requires Simulation.");
             const bool cube = options.material_shape == "cube";
             const double distance = 4.0 * std::max(1.0, double(height) / width);
             const Json camera = Json::object(

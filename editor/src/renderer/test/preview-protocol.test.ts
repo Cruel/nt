@@ -102,6 +102,21 @@ describe('preview player V1', () => {
 });
 
 describe('preview protocol validation', () => {
+  it('validates focused simulation controls at the message boundary', () => {
+    const command = {
+      version: 1,
+      type: 'control-focused-simulation',
+      requestId: 'test',
+      generation: 2,
+    };
+    expect(isEditorToPreviewMessage({ ...command, action: 'step' })).toBe(true);
+    expect(isEditorToPreviewMessage({ ...command, action: 'speed', value: 0.25 })).toBe(true);
+    expect(isEditorToPreviewMessage({ ...command, action: 'seed', value: 0xffffffff })).toBe(true);
+    expect(isEditorToPreviewMessage({ ...command, action: 'speed', value: 2.1 })).toBe(false);
+    expect(isEditorToPreviewMessage({ ...command, action: 'prewarm', value: 0.5 })).toBe(false);
+    expect(isEditorToPreviewMessage({ ...command, action: 'pause', generation: 0 })).toBe(false);
+  });
+
   it('admits the version-1 Text Style focused envelope using the Stage sample-card schema', () => {
     const revision = `sha256:${'a'.repeat(64)}`;
     const document = {

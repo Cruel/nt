@@ -17,7 +17,11 @@ The option list is in `noveltea render --help` (source: `tools/editor_tool/nativ
 | `layout` | A document or fragment at the reference resolution, with Contract defaults |
 | `model`, `character` | See [Models](../rendering/MODELS.md) and [Character](../engine/CHARACTER.md) |
 | `text-style` | A sample of the style, or `--sample` text |
-| `material` | The Material on a `cube` or `plane` (`--shape`) |
+| `material` | Engine3D on a `cube` or `plane` (`--shape`), or a Simulation Material with `--prewarm <0..240>` |
+
+Simulation captures use the native fixed-step renderer. Material swatches start from seed zero and
+prewarm zero by default. Stage and Room captures initialize each authored Surface with its configured
+seed and `prewarmSteps`. Static capture adds zero live simulation steps.
 
 `--vrma` and `--gaze-target` work for `model`, `character` and `stage`. On a Stage, `--target-node` picks
 the Model.

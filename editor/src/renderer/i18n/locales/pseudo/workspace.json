@@ -3745,5 +3745,24 @@
       "custom": "[Custom bounds]",
       "customWithSize": "[Custom ({{width}} × {{height}})]"
     }
+  },
+  "simulationPreview": {
+    "surface": "⟦Šüřƒáçë⟧",
+    "badge": "⟦Šïḿüľáţïøñ⟧",
+    "controls": "⟦Šïḿüľáţïøñ ţřáñšƥøřţ⟧",
+    "play": "⟦Ƥľáý⟧",
+    "pause": "⟦Ƥáüšë⟧",
+    "restart": "⟦Řëšţářţ⟧",
+    "step": "⟦Šţëƥ⟧",
+    "speed": "⟦Šƥëëď⟧",
+    "seed": "⟦Šëëď⟧",
+    "prewarm": "⟦Ƥřëŵářḿ šţëƥš⟧",
+    "authored": "⟦Áüţħøřëď⟧",
+    "view": "⟦Vïëŵ⟧",
+    "final": "⟦Fïñáľ⟧",
+    "raw": "⟦Řáŵ Šţáţë {{index}}⟧",
+    "impulse": "⟦Ïñĵëçţ Ïḿƥüľšë⟧",
+    "resources": "⟦{{width}} × {{height}} · {{attachments}} áţţáçħḿëñţš · {{format}} · {{slots}} ƥøøľ šľøţš · {{views}} vïëŵš · {{kib}} KiB⟧",
+    "failed": "⟦Ţħë šïḿüľáţïøñ çøḿḿáñď ŵáš řëĵëçţëď.⟧"
   }
 }

@@ -36,6 +36,7 @@ struct StageAcousticFrame;
 #endif
 
 namespace core::editor {
+struct FocusedSimulationRequest;
 struct StageTransformDeltaRequest;
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
 enum class FocusedAudioAction : std::uint8_t;
@@ -223,6 +224,8 @@ public:
     [[nodiscard]] static bool
     set_focused_controller_mode(Engine& engine,
                                 const core::editor::FocusedControllerRequest& request);
+    static bool control_focused_simulation(Engine&, const core::editor::FocusedSimulationRequest&);
+    static std::string focused_simulation_state(Engine&);
     static void reset_focused_controller_preview(Engine& engine);
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     [[nodiscard]] static bool

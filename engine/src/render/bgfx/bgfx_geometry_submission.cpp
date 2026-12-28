@@ -2089,6 +2089,10 @@ void GeometrySubmission::initialize(const assets::AssetManager* assets,
     m_graded_quad_program = shader_loader.load_program(SystemShader::GradedQuad).idx;
     m_graded_world_mesh_program = shader_loader.load_program(SystemShader::GradedWorldMesh).idx;
     m_masked_quad_program = shader_loader.load_program(SystemShader::MaskedQuad).idx;
+    m_simulation_inspection_program =
+        shader_loader.load_program(SystemShader::SimulationInspection).idx;
+    m_simulation_inspection_uniform =
+        bgfx::createUniform("u_simulationInspection", bgfx::UniformType::Vec4).idx;
     m_stage_blur_program = shader_loader.load_program(SystemShader::StageBlur).idx;
     m_stage_blur_uniform = bgfx::createUniform("u_stageBlur", bgfx::UniformType::Vec4, 3).idx;
     m_output_pipeline_uniform =
@@ -2234,9 +2238,10 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
     if (bgfx::isValid(bgfx::ProgramHandle{m_premultiplied_quad_program}))
         bgfx::destroy(bgfx::ProgramHandle{m_premultiplied_quad_program});
     for (auto program :
-         {m_stage_blur_program, m_hdr_resolve_program, m_bloom_extract_program,
-          m_bloom_down_program, m_bloom_up_program, m_bloom_resolve_program, m_graded_quad_program,
-          m_graded_world_mesh_program, m_masked_quad_program, m_masked_world_mesh_program})
+         {m_simulation_inspection_program, m_stage_blur_program, m_hdr_resolve_program,
+          m_bloom_extract_program, m_bloom_down_program, m_bloom_up_program,
+          m_bloom_resolve_program, m_graded_quad_program, m_graded_world_mesh_program,
+          m_masked_quad_program, m_masked_world_mesh_program})
         if (bgfx::isValid(bgfx::ProgramHandle{program}))
             bgfx::destroy(bgfx::ProgramHandle{program});
     for (auto uniform :
@@ -2247,6 +2252,9 @@ void GeometrySubmission::shutdown(const assets::AssetManager* assets)
         if (bgfx::isValid(bgfx::UniformHandle{uniform}))
             bgfx::destroy(bgfx::UniformHandle{uniform});
     m_masked_quad_program = m_masked_world_mesh_program = UINT16_MAX;
+    if (bgfx::isValid(bgfx::UniformHandle{m_simulation_inspection_uniform}))
+        bgfx::destroy(bgfx::UniformHandle{m_simulation_inspection_uniform});
+    m_simulation_inspection_program = m_simulation_inspection_uniform = UINT16_MAX;
     m_stage_blur_program = m_stage_blur_uniform = UINT16_MAX;
     m_bloom_extract_program = m_bloom_down_program = m_bloom_up_program = UINT16_MAX;
     m_bloom_resolve_program = m_bloom_uniform = m_bloom_sampler = UINT16_MAX;
@@ -2767,6 +2775,26 @@ bool GeometrySubmission::submit_premultiplied_quad(const QuadCommand& command, s
 void GeometrySubmission::submit_copy_quad(const QuadCommand& command, std::uint16_t view)
 {
     submit_premultiplied_quad(command, view, false);
+}
+
+void GeometrySubmission::submit_simulation_inspection(const QuadCommand& command,
+                                                      std::uint16_t view, std::uint16_t texture,
+                                                      bool raw)
+{
+    const bgfx::ProgramHandle program{m_simulation_inspection_program};
+    const bgfx::UniformHandle mode{m_simulation_inspection_uniform};
+    if (!m_initialized || !bgfx::isValid(program) || !bgfx::isValid(mode) ||
+        !bgfx::isValid(bgfx::TextureHandle{texture}) || !set_quad_buffers(command))
+        return;
+    const float options[] = {raw ? 1.f : 0.f, bgfx::getCaps()->originBottomLeft ? 1.f : 0.f, 0.f,
+                             0.f};
+    bgfx::setUniform(mode, options);
+    bgfx::setTexture(0, bgfx::UniformHandle{m_sampler}, bgfx::TextureHandle{texture},
+                     BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+    bgfx::setScissor(UINT16_MAX);
+    m_render_host->record_view(view);
+    m_render_host->pass(view).submit(program);
 }
 
 void GeometrySubmission::submit_fullscreen_color(const QuadCommand& command, std::uint16_t view)

@@ -19,6 +19,7 @@ set(NOVELTEA_SHADER_PROGRAMS
     graded_world_mesh world/vs_mesh.sc fs_graded_quad.sc
     masked_quad vs_quad.sc fs_masked_quad.sc
     stage_blur vs_quad.sc fs_stage_blur.sc
+    simulation_inspection simulation/vs_simulation.sc fs_simulation_inspection.sc
     hdr_resolve vs_quad.sc fs_hdr_resolve.sc
     bloom_extract vs_bloom.sc fs_bloom_extract.sc
     bloom_down vs_bloom.sc fs_bloom_down.sc

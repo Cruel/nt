@@ -1617,6 +1617,7 @@ export function StageEditor({
               <Panel id="canvas" minSize="100px">
                 <div className="relative flex h-full min-h-0 flex-col">
                   <DerivedPreviewPane
+                    simulationControls
                     revealFocusedDocument={presented}
                     loadingIndicator={
                       !proof || !presented ? (

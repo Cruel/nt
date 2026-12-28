@@ -673,7 +673,10 @@ Engine::Impl::Impl()
         return stage_detail::admit_stage_simulations(candidate, m_renderer);
     };
     m_stage_presentation.set_simulation_admitter(admit_simulations);
-    m_focused_stage.set_simulation_admitter(admit_simulations);
+    m_focused_stage.set_simulation_admitter([this](RealizedStageFrame& candidate) {
+        return stage_detail::admit_stage_simulations(
+            candidate, m_renderer, m_static_focused_preview ? 0 : simulation_max_prewarm_steps);
+    });
 }
 namespace {
 
@@ -5360,6 +5363,12 @@ void Engine::Impl::render()
     auto& stage_backend = active_stage();
     auto& stage_input = active_stage_input();
     const auto* stage_frame = stage_visible ? stage_backend.frame() : nullptr;
+    const auto& focused_owner = m_preview_host.focused_content_owner();
+    auto* simulation_transport =
+        stage_frame && !stage_frame->simulations.empty() && &stage_backend == &m_focused_stage &&
+                focused_owner.kind == host::FocusedContentKind::Stage && !focused_owner.room_adapter
+            ? &m_preview_host.simulation_transport()
+            : nullptr;
     auto& tooling_stage_frame = m_focused_stage_sampled_frame;
     tooling_stage_frame.reset();
     if (m_focused_stage_samples) {
@@ -5407,7 +5416,10 @@ void Engine::Impl::render()
             pre_transition ? stage_backend.frame(pre_transition->target) : stage_frame;
         if (pre_frame && !pre_frame->simulations.empty()) {
             stage_detail::activate_stage_simulations(*pre_frame, m_renderer);
-            if (auto prewarmed = stage_detail::prewarm_stage_simulations(*pre_frame, m_renderer);
+            if (auto prewarmed = stage_detail::prewarm_stage_simulations(
+                    *pre_frame, m_renderer,
+                    simulation_transport ? simulation_transport->prewarm : std::nullopt,
+                    simulation_transport ? simulation_transport->seed : std::nullopt);
                 !prewarmed)
                 append_runtime_diagnostics(std::move(prewarmed).error());
         }
@@ -5699,11 +5711,27 @@ void Engine::Impl::render()
                 input_sample.clear();
             }
             if (stage_passes_ready && target_frame && !target_frame->simulations.empty() &&
+                (!simulation_transport ||
+                 (!m_static_focused_preview &&
+                  (simulation_transport->running || simulation_transport->pending_steps))) &&
                 !m_renderer.retained_stage_sample()) {
+                stage_detail::SimulationPreviewStep step{
+                    .speed = simulation_transport ? simulation_transport->speed : 1.f};
+                if (simulation_transport && simulation_transport->pending_steps)
+                    step.committed_step = [simulation_transport] {
+                        --simulation_transport->pending_steps;
+                    };
+                auto simulation_clock = clocks;
+                if (simulation_transport)
+                    simulation_clock.unscaled_presentation_delta =
+                        m_game_host_values.frame_clock.unscaled_presentation_delta;
                 if (auto stepped = stage_detail::step_stage_simulations(
-                        *target_frame, clocks, m_renderer, &target_reactive_simulation_time_scales);
-                    !stepped)
+                        *target_frame, simulation_clock, m_renderer,
+                        &target_reactive_simulation_time_scales,
+                        simulation_transport ? &step : nullptr);
+                    !stepped) {
                     append_runtime_diagnostics(std::move(stepped).error());
+                }
             }
             std::vector<StageSurfacePass> passes;
             if (source_stage_plan)
@@ -5853,6 +5881,13 @@ void Engine::Impl::render()
     } else if (!rendering_full_world_transition) {
         m_renderer.composite_ordinary_world_surface();
         m_runtime_ui.render_world_overlay_target();
+    }
+    if (simulation_transport && stage_frame && stage_passes_ready &&
+        (simulation_transport->view || m_preview_host.material_swatch())) {
+        const auto& sim = simulation_transport->inspected(*stage_frame);
+        const auto view = simulation_transport->view;
+        if (sim.cell && sim.cell->lease && view <= sim.config.attachment_count)
+            m_renderer.draw_simulation_inspection(sim.cell->lease, view ? view - 1 : 0, view != 0);
     }
     ++m_frame_count;
 
@@ -6075,6 +6110,8 @@ void Engine::Impl::render()
     }
     m_renderer.set_direct_canvas_next_budget(next_canvas_budget, next_text_budget,
                                              std::move(next_grid_budget));
+    if (simulation_transport)
+        simulation_transport->views_used = m_renderer.simulation_diagnostics().frame_views;
     if (m_render_perf_logging) {
         const uint64_t start = SDL_GetPerformanceCounter();
         m_renderer.end_frame();
@@ -7241,6 +7278,54 @@ bool EngineTooling::clear_stage_transient_patch(
     return true;
 }
 #endif
+
+bool EngineTooling::control_focused_simulation(
+    Engine& engine, const core::editor::FocusedSimulationRequest& request)
+{
+    return engine.m_impl->m_preview_host.control_simulation(request);
+}
+
+std::string EngineTooling::focused_simulation_state(Engine& engine)
+{
+    auto& impl = *engine.m_impl;
+    const auto* frame = impl.m_focused_stage.frame();
+    const auto& owner = impl.m_preview_host.focused_content_owner();
+    if (!frame || frame->simulations.empty() || owner.kind != host::FocusedContentKind::Stage ||
+        owner.room_adapter)
+        return {};
+    const auto& transport = impl.m_preview_host.simulation_transport();
+    const auto& sim = transport.inspected(*frame);
+    const auto gpu = impl.m_renderer.simulation_diagnostics();
+    const auto format =
+        sim.cell && sim.cell->lease ? sim.cell->lease->storage.format : std::nullopt;
+    const auto active_slots = std::ranges::count_if(frame->simulations, [](const auto& entry) {
+        return entry.second.cell && entry.second.cell->lease;
+    });
+    using Json = jsoncons::json;
+    Json state = Json::object({{"generation", transport.generation},
+                               {"running", transport.running},
+                               {"speed", transport.speed},
+                               {"view", transport.view},
+                               {"width", sim.config.width},
+                               {"height", sim.config.height},
+                               {"attachments", sim.config.attachment_count},
+                               {"slots", active_slots},
+                               {"views", transport.views_used},
+                               {"bytes", gpu.bytes},
+                               {"format", format == RenderSurfaceFormat::Rgba32f   ? "RGBA32F"
+                                          : format == RenderSurfaceFormat::Rgba16f ? "RGBA16F"
+                                                                                   : "fallback"}});
+    Json surfaces = Json::array();
+    for (const auto& [_, entry] : frame->simulations)
+        surfaces.push_back(entry.config.material.material.text());
+    state["surfaces"] = std::move(surfaces);
+    state["surface"] = std::min(transport.surface, frame->simulations.size() - 1);
+    if (transport.seed)
+        state["seed"] = *transport.seed;
+    if (transport.prewarm)
+        state["prewarm"] = *transport.prewarm;
+    return core::json_access::dump(state);
+}
 
 bool EngineTooling::set_focused_controller_mode(
     Engine& engine, const core::editor::FocusedControllerRequest& request)

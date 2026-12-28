@@ -662,6 +662,16 @@ void Renderer::finalize_screenshot_capture()
         });
 }
 
+void Renderer::draw_simulation_inspection(const SimulationSurfaceLease& lease,
+                                          std::uint8_t attachment, bool raw)
+{
+    const auto binding = simulation_texture(lease, attachment);
+    QuadCommand command;
+    command.rect = {0.0f, 0.0f, static_cast<float>(reference_width()),
+                    static_cast<float>(reference_height())};
+    m_geometry->submit_simulation_inspection(command, ViewGameTransition, binding.texture, raw);
+}
+
 void Renderer::draw_fullscreen_color(Color color)
 {
     QuadCommand command;

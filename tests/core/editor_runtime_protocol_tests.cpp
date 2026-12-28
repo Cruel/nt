@@ -11,6 +11,27 @@
 using namespace noveltea::core;
 using namespace noveltea::core::editor;
 
+TEST_CASE("Focused Simulation commands admit only bounded generation-scoped controls",
+          "[editor-protocol][simulation]")
+{
+    const auto request = [](std::string_view fields) {
+        return decode_focused_simulation_request_text(R"({"protocolVersion":1,"generation":4,)" +
+                                                      std::string(fields) + "}");
+    };
+    const auto seed = request(R"("action":"seed","value":4294967295)");
+    REQUIRE(seed);
+    CHECK(seed.value().generation == 4);
+    CHECK(seed.value().value == 4294967295.0);
+    CHECK(request(R"("action":"prewarm")"));
+    CHECK(request(R"("action":"view","value":4)"));
+    CHECK_FALSE(request(R"("action":"speed","value":0.125)"));
+    CHECK_FALSE(request(R"("action":"prewarm","value":241)"));
+    CHECK_FALSE(request(R"("action":"seed","value":1.5)"));
+    CHECK_FALSE(request(R"("action":"surface")"));
+    CHECK_FALSE(request(R"("action":"step","value":1)"));
+    CHECK_FALSE(request(R"("action":"step","extra":true)"));
+}
+
 TEST_CASE("Focused sample time admits only bounded ordered samples", "[editor-protocol][stage]")
 {
     jsoncons::json request =

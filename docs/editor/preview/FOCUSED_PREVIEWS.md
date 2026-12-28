@@ -120,6 +120,22 @@ belong to the Stage that mounts it.
   bones, automatic speech and blinking.
 - Editing something else must not restart a running animation. Replacing its model or changing mode does.
 
+## Simulation transport
+
+Simulation Material, Stage and Composition previews have a separate transport for Simulation
+Surfaces. Pause freezes the fields. Step advances each eligible field by one fixed substep. Speed
+scales the elapsed time fed to the accumulator. Restart clears the fields and runs prewarm again.
+The seed and prewarm overrides restart the fields and apply only to the current preview document.
+An empty override restores the authored value.
+
+Use the Surface selector when several simulations are mounted. Inject Impulse queues a centered
+impulse on the inspected surface. When paused, use Step to apply it. Final shows the Stage
+composition or the Material swatch. Raw State displays one attachment with its R, G, B and A
+channels in row order. Mid-gray represents zero, darker values are negative,
+and brighter values are positive. The inspection pass samples the field for display independently
+of the simulation clock and Stage feed outputs. The readout reports the inspected surface's size,
+attachment count and format, along with pool slots, simulation views and GPU memory.
+
 ## Controllers
 
 Stage, Composition and Room Preview can run Stage Controllers with `set-focused-controller-mode`: `play`,

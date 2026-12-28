@@ -1258,7 +1258,7 @@ TEST_CASE("step_stage_simulations runs fixed-step, atomic retry, Reactive Driver
                                       make_sim_entry(core::LayoutClockDomain::Gameplay, 4));
     prewarm_frame.simulations.emplace(
         occ_unscaled, make_sim_entry(core::LayoutClockDomain::UnscaledPresentation, 4));
-    REQUIRE(stage_detail::admit_stage_simulations(prewarm_frame, renderer));
+    REQUIRE(stage_detail::admit_stage_simulations(prewarm_frame, renderer, 240));
     stage_detail::activate_stage_simulations(prewarm_frame, renderer);
     REQUIRE(stage_detail::prewarm_stage_simulations(prewarm_frame, renderer));
     CHECK(prewarm_frame.simulations.at(occ_gameplay).cell->step_index == 4);
@@ -1267,6 +1267,33 @@ TEST_CASE("step_stage_simulations runs fixed-step, atomic retry, Reactive Driver
     const auto prewarm_b = read_water(prewarm_frame.simulations.at(occ_unscaled).cell->lease);
     CHECK(max_height(prewarm_a) > 0.001f);
     CHECK(std::memcmp(prewarm_a.data(), prewarm_b.data(), prewarm_a.size() * sizeof(float)) == 0);
+
+    stage_detail::mark_simulations_reset(prewarm_frame);
+    REQUIRE(stage_detail::prewarm_stage_simulations(prewarm_frame, renderer, 6, 1234));
+    const auto& preview_cell = *prewarm_frame.simulations.at(occ_gameplay).cell;
+    REQUIRE(preview_cell.step_index == 6);
+    CHECK(preview_cell.seed == 1234);
+
+    bool committed = false;
+    const stage_detail::SimulationPreviewStep step{.speed = 2.0f,
+                                                   .committed_step = [&] { committed = true; }};
+    core::RuntimeClockUpdate preview_clock;
+    preview_clock.unscaled_presentation_delta = std::chrono::seconds{1};
+    renderer.begin_frame();
+    REQUIRE(stage_detail::step_stage_simulations(prewarm_frame, preview_clock, renderer, nullptr,
+                                                 &step));
+    REQUIRE(fixture.draw_stage(false));
+    renderer.end_frame();
+    REQUIRE(committed);
+    CHECK(preview_cell.step_index == 7);
+    const auto stepped = read_water(preview_cell.lease);
+
+    renderer.begin_frame();
+    REQUIRE(fixture.draw_stage(false));
+    renderer.draw_simulation_inspection(preview_cell.lease, 0, true);
+    renderer.end_frame();
+    CHECK(preview_cell.step_index == 7);
+    CHECK(read_water(preview_cell.lease) == stepped);
 
     renderer.set_shader_material_project(nullptr);
 }

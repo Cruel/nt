@@ -204,6 +204,12 @@ public:
     {
         return m_focused_presenter->set_controller_mode(request);
     }
+    auto& simulation_transport() { return m_focused_presenter->simulation_transport(); }
+    bool control_simulation(const core::editor::FocusedSimulationRequest& request)
+    {
+        return m_focused_presenter->control_simulation(request);
+    }
+    bool material_swatch() const noexcept { return m_focused_presenter->material_swatch(); }
     [[nodiscard]] bool realize_focused_controller_preview(const core::RuntimeClockUpdate& clock)
     {
         return m_focused_presenter->realize_controller_preview(clock);

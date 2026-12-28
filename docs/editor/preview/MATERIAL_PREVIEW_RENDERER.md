@@ -4,10 +4,10 @@ This covers the live Material previews in the Material editor, the Materials lib
 shader source tabs. They give quick feedback with sample content. Use a full engine preview when game state,
 real layout, text shaping or the postprocess chain matters.
 
-Materials with the `engine-3d` role are the exception. The Material editor shows them through the engine's
-[focused preview](ENGINE_PREVIEW_COMMUNICATION.md), as a cube or plane in a small lit World3D Stage.
-`noveltea render material <id> --output <path.png> --shape cube|plane` uses the same preparation
-(`tools/project_authoring/native_focused_preview_preparation.cpp`). It accepts no other role.
+The Material editor uses the [focused engine preview](FOCUSED_PREVIEWS.md) for `engine-3d` and
+`simulation`. Engine3D uses a lit cube or plane. Simulation uses a Canvas Stage with one Simulation
+Surface and a native field display. The Material library shows a static badge for Simulation
+Materials. The CLI uses the same native preparation for both roles.
 
 ## Layers
 

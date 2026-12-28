@@ -2779,6 +2779,63 @@ decode_focused_editor_document_request_text(std::string_view request_text,
     return Result<FocusedEditorDocumentRequest, Diagnostics>::success(std::move(result));
 }
 
+Result<FocusedSimulationRequest, Diagnostics>
+decode_focused_simulation_request_text(std::string_view text)
+{
+    using Request = FocusedSimulationRequest;
+    using ResultType = Result<Request, Diagnostics>;
+    using Action = Request::Action;
+    if (text.size() > 512)
+        return ResultType::failure(
+            {error("editor_preview.size_limit", "Simulation request is too large.")});
+    const auto doc = json_access::parse(text);
+    namespace wire = compiled::wire::detail;
+    wire::Decoder decoder("focused-simulation");
+    if (!doc || !decoder.object(*doc, "/", {"protocolVersion", "generation", "action", "value"}))
+        return ResultType::failure(
+            {error("editor_preview.simulation_request", "Invalid Simulation request.")});
+    if (auto diagnostics = decoder.take_diagnostics(); !diagnostics.empty())
+        return ResultType::failure(std::move(diagnostics));
+    const auto generation = json_access::member_as<std::uint64_t>(*doc, "generation");
+    const auto* action = decoder.member(*doc, "action", "/");
+    const auto decoded = action ? decoder.enumeration<Action>(*action, "/action",
+                                                              {{"play", Action::Play},
+                                                               {"pause", Action::Pause},
+                                                               {"restart", Action::Restart},
+                                                               {"step", Action::Step},
+                                                               {"speed", Action::Speed},
+                                                               {"seed", Action::Seed},
+                                                               {"prewarm", Action::Prewarm},
+                                                               {"view", Action::View},
+                                                               {"surface", Action::Surface},
+                                                               {"impulse", Action::Impulse}})
+                                : std::nullopt;
+    if (!generation || *generation == 0 || *generation > 9007199254740991ULL || !decoded ||
+        json_access::member_as<int>(*doc, "protocolVersion") != editor_runtime_protocol_version)
+        return ResultType::failure(
+            {error("editor_preview.simulation_request", "Invalid Simulation request.")});
+    const auto* field = json_access::member(*doc, "value");
+    const auto value = field ? json_access::get<double>(*field) : std::nullopt;
+    bool valid = !field;
+    if (*decoded == Action::Speed)
+        valid = value && *value >= 0.25 && *value <= 2.0;
+    else if (*decoded == Action::Seed || *decoded == Action::Prewarm || *decoded == Action::View ||
+             *decoded == Action::Surface) {
+        const double maximum = *decoded == Action::Seed      ? 4294967295.0
+                               : *decoded == Action::Prewarm ? 240.0
+                               : *decoded == Action::View    ? 4.0
+                                                             : 65535.0;
+        valid =
+            !field || (value && *value >= 0 && *value <= maximum && std::floor(*value) == *value);
+        if (*decoded == Action::View || *decoded == Action::Surface)
+            valid = valid && value.has_value();
+    }
+    if (!valid)
+        return ResultType::failure(
+            {error("editor_preview.simulation_value", "Invalid Simulation control value.")});
+    return ResultType::success(Request{*generation, *decoded, value});
+}
+
 Result<FocusedControllerRequest, Diagnostics>
 decode_focused_controller_request_text(std::string_view request_text,
                                        const FocusedEditorDocumentLimits& limits)

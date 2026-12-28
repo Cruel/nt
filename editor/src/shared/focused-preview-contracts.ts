@@ -259,6 +259,40 @@ export const modelPreviewWorkingInputsSchema = modelPreviewInputsBaseSchema
   .omit({ displayPreference: true })
   .refine(exclusiveModelClip, exclusiveModelClipMessage);
 export type ModelPreviewInputs = z.infer<typeof modelPreviewInputsSchema>;
+export const focusedSimulationCommandSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.enum(['play', 'pause', 'restart', 'step', 'impulse']),
+    value: z.undefined().optional(),
+  }),
+  z.object({ action: z.literal('speed'), value: z.number().min(0.25).max(2) }),
+  z.object({
+    action: z.literal('seed'),
+    value: z.number().int().min(0).max(0xffffffff).optional(),
+  }),
+  z.object({ action: z.literal('prewarm'), value: z.number().int().min(0).max(240).optional() }),
+  z.object({ action: z.literal('surface'), value: z.number().int().min(0).max(65535) }),
+  z.object({ action: z.literal('view'), value: z.number().int().min(0).max(4) }),
+]);
+export type FocusedSimulationCommand = z.infer<typeof focusedSimulationCommandSchema>;
+export const focusedSimulationStateSchema = z.object({
+  generation: z.number().int().positive().safe(),
+  running: z.boolean(),
+  speed: z.number().min(0.25).max(2),
+  view: z.number().int().min(0).max(4),
+  surface: z.number().int().nonnegative(),
+  surfaces: z.array(z.string()).min(1),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  attachments: z.number().int().min(1).max(4),
+  slots: z.number().int().nonnegative(),
+  views: z.number().int().nonnegative(),
+  bytes: z.number().int().nonnegative().safe(),
+  format: z.enum(['RGBA32F', 'RGBA16F', 'fallback']),
+  seed: z.number().int().min(0).max(0xffffffff).optional(),
+  prewarm: z.number().int().min(0).max(240).optional(),
+});
+export type FocusedSimulationState = z.infer<typeof focusedSimulationStateSchema>;
+
 export const materialPreviewInputsSchema = spatialPreviewInputsSchema.extend({
   shape: z.enum(['cube', 'plane']).default('cube'),
 });

@@ -137,6 +137,24 @@ struct FocusedControllerRequest {
     std::optional<CompositionInputs> inputs;
 };
 
+struct FocusedSimulationRequest {
+    enum class Action : std::uint8_t {
+        Play,
+        Pause,
+        Restart,
+        Step,
+        Speed,
+        Seed,
+        Prewarm,
+        View,
+        Surface,
+        Impulse
+    };
+    std::uint64_t generation = 0;
+    Action action = Action::Pause;
+    std::optional<double> value;
+};
+
 enum class FocusedAudioAction : std::uint8_t {
     Play,
     Stop,

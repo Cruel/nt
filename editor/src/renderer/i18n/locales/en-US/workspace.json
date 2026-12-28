@@ -3745,5 +3745,24 @@
       "custom": "Custom bounds",
       "customWithSize": "Custom ({{width}} × {{height}})"
     }
+  },
+  "simulationPreview": {
+    "surface": "Surface",
+    "badge": "Simulation",
+    "controls": "Simulation transport",
+    "play": "Play",
+    "pause": "Pause",
+    "restart": "Restart",
+    "step": "Step",
+    "speed": "Speed",
+    "seed": "Seed",
+    "prewarm": "Prewarm steps",
+    "authored": "Authored",
+    "view": "View",
+    "final": "Final",
+    "raw": "Raw State {{index}}",
+    "impulse": "Inject Impulse",
+    "resources": "{{width}} × {{height}} · {{attachments}} attachments · {{format}} · {{slots}} pool slots · {{views}} views · {{kib}} KiB",
+    "failed": "The simulation command was rejected."
   }
 }

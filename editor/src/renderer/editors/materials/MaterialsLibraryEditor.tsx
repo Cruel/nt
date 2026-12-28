@@ -93,7 +93,11 @@ export function MaterialsLibraryEditor(_props: WorkbenchEditorProps) {
               onClick={() => openTab(buildMaterialDetailTabForRecord(id, record.label))}
             >
               <div className="min-h-0 flex-1 bg-muted/20">
-                {livePreviews ? (
+                {resolved?.role === 'simulation' ? (
+                  <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+                    {t('simulationPreview.badge')}
+                  </div>
+                ) : livePreviews ? (
                   <MaterialPreview materialId={id} compact className="min-h-0" />
                 ) : (
                   <div className="flex h-full items-center justify-center text-xs text-muted-foreground">

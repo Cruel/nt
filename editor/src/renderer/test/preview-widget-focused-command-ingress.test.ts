@@ -61,6 +61,42 @@ queuedCommands = () => [...commandQueue];`,
 }
 
 describe('preview widget focused command ingress', () => {
+  it('passes only the active focused Simulation generation to native code', () => {
+    const widget = fs.readFileSync(path.resolve('../web/widget.html'), 'utf8');
+    const implementation = widget.slice(
+      widget.indexOf('let lastSimulationState ='),
+      widget.indexOf('function setFocusedControllerMode('),
+    );
+    const ccall = vi.fn(() => 1);
+    const send = vi.fn();
+    const command = vm.runInNewContext(`${implementation}\ncontrolFocusedSimulation`, {
+      protocolVersion: 1,
+      runtimeReady: false,
+      previewActivityActive: true,
+      previewActivityVisible: true,
+      focusedApplySequence: 4,
+      document: { hidden: false },
+      nativeExportAvailable: () => true,
+      Module: { ccall },
+      send,
+    });
+    expect(() => command({ generation: 3, action: 'step' })).toThrow();
+    expect(ccall).not.toHaveBeenCalled();
+    command({ generation: 4, action: 'speed', value: 0.5, requestId: 'sim' });
+    expect(ccall).toHaveBeenCalledWith(
+      'noveltea_preview_control_simulation',
+      'number',
+      ['string'],
+      [JSON.stringify({ protocolVersion: 1, generation: 4, action: 'speed', value: 0.5 })],
+    );
+    expect(send).toHaveBeenCalledWith({
+      version: 1,
+      type: 'command-result',
+      requestId: 'sim',
+      ok: true,
+    });
+  });
+
   it.each(['world-3d', 'canvas-2d'] as const)(
     'admits the actual %s Settings scene and style through the built-in command boundary',
     async (space) => {

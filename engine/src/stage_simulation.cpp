@@ -336,8 +336,9 @@ void mark_simulations_reset(RealizedStageFrame& frame) noexcept
             reset_cell(*simulation.cell, simulation.config);
 }
 
-core::Result<void, core::Diagnostics> admit_stage_simulations(RealizedStageFrame& candidate,
-                                                              Renderer& renderer)
+core::Result<void, core::Diagnostics>
+admit_stage_simulations(RealizedStageFrame& candidate, Renderer& renderer,
+                        std::uint16_t preview_prewarm_capacity)
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (candidate.simulations.empty()) {
@@ -357,14 +358,15 @@ core::Result<void, core::Diagnostics> admit_stage_simulations(RealizedStageFrame
         if (sim.cell->lease) {
             entries.push_back({{}, sim.cell->lease});
         } else {
-            entries.push_back({SimulationSurfaceDesc{
-                                   .extent = {sim.config.width, sim.config.height},
-                                   .attachments = sim.config.attachment_count,
-                                   .max_substeps = sim.config.max_substeps,
-                                   .prewarm_steps = sim.config.prewarm_steps,
-                                   .linear_consumer = sim.linear_consumer,
-                               },
-                               nullptr});
+            entries.push_back(
+                {SimulationSurfaceDesc{
+                     .extent = {sim.config.width, sim.config.height},
+                     .attachments = sim.config.attachment_count,
+                     .max_substeps = sim.config.max_substeps,
+                     .prewarm_steps = std::max(sim.config.prewarm_steps, preview_prewarm_capacity),
+                     .linear_consumer = sim.linear_consumer,
+                 },
+                 nullptr});
         }
     }
     auto admitted = renderer.admit_simulations(entries);
@@ -388,8 +390,10 @@ void activate_stage_simulations(const RealizedStageFrame& frame, Renderer& rende
     renderer.activate_simulations(active);
 }
 
-core::Result<void, core::Diagnostics> prewarm_stage_simulations(const RealizedStageFrame& frame,
-                                                                Renderer& renderer)
+core::Result<void, core::Diagnostics>
+prewarm_stage_simulations(const RealizedStageFrame& frame, Renderer& renderer,
+                          std::optional<std::uint16_t> steps,
+                          std::optional<std::uint32_t> seed_override)
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (frame.simulations.empty())
@@ -413,7 +417,9 @@ core::Result<void, core::Diagnostics> prewarm_stage_simulations(const RealizedSt
         if (!sim.cell || !sim.cell->lease || !sim.cell->needs_reset)
             continue;
         renderer.clear_simulation(sim.cell->lease);
-        if (sim.config.prewarm_steps == 0) {
+        const auto count = steps.value_or(sim.config.prewarm_steps);
+        sim.cell->seed = seed_override.value_or(sim.config.seed);
+        if (count == 0) {
             sim.cell->needs_reset = false;
             continue;
         }
@@ -423,7 +429,7 @@ core::Result<void, core::Diagnostics> prewarm_stage_simulations(const RealizedSt
         const auto seed = sim.cell->seed;
         requests.push_back(SimulationStepRequest{
             .target = sim.cell->lease,
-            .substeps = config.prewarm_steps,
+            .substeps = count,
             .bind = [config, uniforms, textures, seed,
                      &renderer](const SimulationSubstep& substep) {
                 const std::uint64_t step_index = substep.index;
@@ -439,7 +445,7 @@ core::Result<void, core::Diagnostics> prewarm_stage_simulations(const RealizedSt
                 };
                 return renderer.bind_simulation_step(request, substep);
             }});
-        completed.emplace_back(sim.cell, config.prewarm_steps);
+        completed.emplace_back(sim.cell, count);
     }
     if (requests.empty())
         return Result::success();
@@ -458,7 +464,8 @@ core::Result<void, core::Diagnostics> prewarm_stage_simulations(const RealizedSt
 core::Result<void, core::Diagnostics>
 step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClockUpdate& clock,
                        Renderer& renderer,
-                       const std::map<core::StageOccurrenceId, float>* reactive_time_scales)
+                       const std::map<core::StageOccurrenceId, float>* reactive_time_scales,
+                       const SimulationPreviewStep* preview)
 {
     using Result = core::Result<void, core::Diagnostics>;
     if (frame.simulations.empty())
@@ -522,17 +529,25 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
             sim.cell->brushed_at = clock.unscaled_presentation_time;
         }
         std::uint16_t substeps = 0;
-        if (!sim.cell->sampled_at) {
+        if (preview && preview->committed_step) {
+            if (!discard_impulses) {
+                substeps = 1;
+                ++next.step_index;
+            }
+        } else if (!preview && !sim.cell->sampled_at) {
             next.sampled_at = now;
-        } else if (now < *sim.cell->sampled_at) {
+        } else if (!preview && now < *sim.cell->sampled_at) {
             next.accumulator_steps = 0.0;
             next.sampled_at = now;
         } else {
             const double dt_sec =
-                std::chrono::duration<double>(now - *sim.cell->sampled_at).count();
+                std::chrono::duration<double>(preview ? clock.unscaled_presentation_delta
+                                                      : now - *sim.cell->sampled_at)
+                    .count();
             if (dt_sec > 0.0 && !discard_impulses) {
                 double acc = sim.cell->accumulator_steps +
-                             dt_sec * static_cast<double>(sim.config.fixed_fps) * scale;
+                             dt_sec * static_cast<double>(sim.config.fixed_fps) * scale *
+                                 (preview ? preview->speed : 1.f);
                 const std::uint16_t max_sub = std::max<std::uint16_t>(1, sim.config.max_substeps);
                 const double whole = std::floor(acc);
                 if (whole >= static_cast<double>(max_sub)) {
@@ -585,7 +600,9 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
 
     if (pending.empty())
         return Result::success();
-    auto resolved = [pending = std::move(pending)](SimulationFrameDecision decision) {
+    auto resolved = [pending = std::move(pending),
+                     committed_step = preview ? preview->committed_step : std::function<void()>{}](
+                        SimulationFrameDecision decision) {
         if (decision != SimulationFrameDecision::Commit)
             return;
         for (const auto& entry : pending) {
@@ -596,6 +613,8 @@ step_stage_simulations(const RealizedStageFrame& frame, const core::RuntimeClock
             if (entry.consumed_impulses)
                 entry.cell->impulses = {};
         }
+        if (committed_step)
+            committed_step();
     };
     return renderer.step_simulations(requests, std::move(resolved));
 }

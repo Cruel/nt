@@ -86,6 +86,8 @@ files are named after their report.
 ### Add a `render` subject or option
 
 Follow [CLI rendering](CLI_RENDERING.md#how-it-is-built).
+`render material <id> --prewarm <steps>` captures a Simulation Material via the native focused
+preview rig. Stage and Room renders use each Surface's authored prewarm count.
 
 ### Change a narrative report
 

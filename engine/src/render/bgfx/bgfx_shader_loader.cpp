@@ -46,6 +46,8 @@ const char* system_shader_name(SystemShader shader)
         return "graded_world_mesh";
     case SystemShader::StageBlur:
         return "stage_blur";
+    case SystemShader::SimulationInspection:
+        return "simulation_inspection";
     case SystemShader::HdrResolve:
         return "hdr_resolve";
     case SystemShader::BloomExtract:

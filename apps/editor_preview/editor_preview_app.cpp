@@ -691,6 +691,23 @@ std::optional<std::uint64_t> policy_bytes(const jsoncons::json& value, std::stri
 
 extern "C" {
 
+EMSCRIPTEN_KEEPALIVE int noveltea_preview_control_simulation(const char* encoded)
+{
+    auto* engine = preview_engine();
+    if (!engine || !encoded)
+        return 0;
+    const auto request = noveltea::core::editor::decode_focused_simulation_request_text(encoded);
+    return request && noveltea::EngineTooling::control_focused_simulation(*engine, request.value());
+}
+
+EMSCRIPTEN_KEEPALIVE const char* noveltea_preview_simulation_state()
+{
+    static std::string state;
+    auto* engine = preview_engine();
+    state = engine ? noveltea::EngineTooling::focused_simulation_state(*engine) : std::string{};
+    return state.c_str();
+}
+
 EMSCRIPTEN_KEEPALIVE void noveltea_preview_set_running(int running)
 {
     if (auto* engine = preview_engine())

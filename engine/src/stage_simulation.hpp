@@ -36,7 +36,8 @@ void mark_simulations_reset(RealizedStageFrame& frame) noexcept;
 // Admits candidate simulation slots alongside currently retained slots and binds the resulting
 // leases onto `candidate`. Failure changes nothing in the live pool or `previous`.
 [[nodiscard]] core::Result<void, core::Diagnostics>
-admit_stage_simulations(RealizedStageFrame& candidate, Renderer& renderer);
+admit_stage_simulations(RealizedStageFrame& candidate, Renderer& renderer,
+                        std::uint16_t preview_prewarm_capacity = 0);
 
 // Activates `frame`'s simulation leases in the pool (freezing any retained outgoing slots).
 void activate_stage_simulations(const RealizedStageFrame& frame, Renderer& renderer);
@@ -44,13 +45,21 @@ void activate_stage_simulations(const RealizedStageFrame& frame, Renderer& rende
 // Clears and runs deterministic `prewarmSteps` between frames for any simulation needing reset.
 // Safe to call when no GPU frame is open; leaves `needs_reset` set if called while a frame is open.
 [[nodiscard]] core::Result<void, core::Diagnostics>
-prewarm_stage_simulations(const RealizedStageFrame& frame, Renderer& renderer);
+prewarm_stage_simulations(const RealizedStageFrame& frame, Renderer& renderer,
+                          std::optional<std::uint16_t> steps = std::nullopt,
+                          std::optional<std::uint32_t> seed = std::nullopt);
+
+struct SimulationPreviewStep {
+    float speed = 1.f;
+    std::function<void()> committed_step = {};
+};
 
 // Steps every active simulation in `frame` at most once for this tick using fixed-step
 // accumulation bounded by `maxSubsteps`. Commits clock state atomically with GPU textures.
 [[nodiscard]] core::Result<void, core::Diagnostics> step_stage_simulations(
     const RealizedStageFrame& frame, const core::RuntimeClockUpdate& clock, Renderer& renderer,
-    const std::map<core::StageOccurrenceId, float>* reactive_time_scales = nullptr);
+    const std::map<core::StageOccurrenceId, float>* reactive_time_scales = nullptr,
+    const SimulationPreviewStep* preview = nullptr);
 
 } // namespace stage_detail
 

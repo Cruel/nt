@@ -114,6 +114,8 @@ public:
                                  std::optional<RenderSurface> output);
     bool submit_transition_quad(const QuadCommand&, std::uint16_t view, RenderSurface source,
                                 RenderSurface target, float progress);
+    void submit_simulation_inspection(const QuadCommand&, std::uint16_t view, std::uint16_t texture,
+                                      bool raw);
     void submit_fullscreen_color(const QuadCommand&, std::uint16_t view);
     bool submit_world_mesh(std::uint16_t view, const WorldMeshCommand&, const WorldMeshBatch&,
                            bool outline, MaterialOutputPipeline output);
@@ -300,6 +302,8 @@ private:
     uint16_t m_emission_sampler = UINT16_MAX;
     uint16_t m_color_grade_uniform = UINT16_MAX;
     uint16_t m_masked_quad_program = UINT16_MAX;
+    uint16_t m_simulation_inspection_program = UINT16_MAX;
+    uint16_t m_simulation_inspection_uniform = UINT16_MAX;
     uint16_t m_stage_blur_program = UINT16_MAX;
     uint16_t m_stage_blur_uniform = UINT16_MAX;
     uint16_t m_hdr_resolve_program = UINT16_MAX;

@@ -33,6 +33,7 @@ enum class SystemShader {
     GradedWorldMesh,
     MaskedQuad,
     StageBlur,
+    SimulationInspection,
     HdrResolve,
     BloomExtract,
     BloomDown,

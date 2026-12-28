@@ -1,3 +1,7 @@
+import type {
+  FocusedSimulationCommand,
+  FocusedSimulationState,
+} from '../../shared/focused-preview-contracts';
 import {
   type PreviewPlayerHandle,
   type PreviewPlayerOperation,
@@ -121,6 +125,18 @@ export function usePreviewTransport({
       );
     }
   }, []);
+  const simulationState = useRef<FocusedSimulationState | null>(null);
+  const simulationListeners = useRef(new Set<(state: FocusedSimulationState | null) => void>());
+  const subscribeFocusedSimulation = useCallback(
+    (listener: (state: FocusedSimulationState | null) => void) => {
+      simulationListeners.current.add(listener);
+      listener(simulationState.current);
+      return () => {
+        simulationListeners.current.delete(listener);
+      };
+    },
+    [],
+  );
   const controllerState = useRef<FocusedControllerState | null>(null);
   const controllerListeners = useRef(new Set<(state: FocusedControllerState | null) => void>());
   const subscribeFocusedControllerState = useCallback(
@@ -204,6 +220,8 @@ export function usePreviewTransport({
   const cleanupPort = useCallback(() => {
     playerTransportGeneration.current = null;
     playerLeaseId.current = null;
+    simulationState.current = null;
+    for (const listener of simulationListeners.current) listener(null);
     controllerState.current = null;
     for (const listener of controllerListeners.current) listener(null);
     stageConfigSequence.current++;
@@ -530,6 +548,10 @@ export function usePreviewTransport({
           playerTransportGeneration.current = message.transportGeneration;
           onReadyRef.current();
         }
+        if (message.type === 'focused-simulation-state') {
+          simulationState.current = message.state;
+          for (const listener of simulationListeners.current) listener(message.state);
+        }
         if (message.type === 'focused-controller-state') {
           controllerState.current = message;
           for (const listener of controllerListeners.current) listener(message);
@@ -627,6 +649,9 @@ export function usePreviewTransport({
       stageInputConfiguration,
       subscribeStageInputConfiguration,
       subscribeFocusedControllerState,
+      subscribeFocusedSimulation,
+      controlFocusedSimulation: (generation: number, command: FocusedSimulationCommand) =>
+        send({ type: 'control-focused-simulation', generation, ...command }),
       isFocusedControllerActive: (generation: number) =>
         controllerState.current?.generation === generation &&
         controllerState.current.mode !== 'neutral',
@@ -984,6 +1009,7 @@ export function usePreviewTransport({
       stageInputConfiguration,
       subscribeStageInputConfiguration,
       subscribeFocusedControllerState,
+      subscribeFocusedSimulation,
       sendStageInput,
       subscribeStageCameraPreviewPreferences,
       subscribeStageViewportInspection,

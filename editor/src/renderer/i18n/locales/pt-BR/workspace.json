@@ -3792,5 +3792,24 @@
       "custom": "Limites personalizados",
       "customWithSize": "Personalizado ({{width}} × {{height}})"
     }
+  },
+  "simulationPreview": {
+    "surface": "Superfície",
+    "badge": "Simulação",
+    "controls": "Controles da simulação",
+    "play": "Reproduzir",
+    "pause": "Pausar",
+    "restart": "Reiniciar",
+    "step": "Avançar um passo",
+    "speed": "Velocidade",
+    "seed": "Semente",
+    "prewarm": "Passos de pré-aquecimento",
+    "authored": "Do projeto",
+    "view": "Visualização",
+    "final": "Final",
+    "raw": "Estado bruto {{index}}",
+    "impulse": "Injetar impulso",
+    "resources": "{{width}} × {{height}} · {{attachments}} anexos · {{format}} · {{slots}} posições no pool · {{views}} vistas · {{kib}} KiB",
+    "failed": "O comando de simulação foi rejeitado."
   }
 }

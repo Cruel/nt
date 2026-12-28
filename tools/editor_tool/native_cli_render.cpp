@@ -135,7 +135,9 @@ Options parse_options(const std::vector<std::string>& args, const std::string& p
             if (value != "cube" && value != "plane")
                 usage("Expected --shape cube|plane.");
             result.stage.material_shape = value;
-        } else if (flag == "--camera" && result.stage.subject == "stage")
+        } else if (flag == "--prewarm" && result.stage.subject == "material")
+            result.stage.material_prewarm = static_cast<std::uint16_t>(number(value, 0, 240));
+        else if (flag == "--camera" && result.stage.subject == "stage")
             result.stage.camera = value;
         else if (flag == "--motion" && result.stage.subject == "animation")
             result.stage.motion = value;
@@ -865,9 +867,11 @@ int prepare_body(const Options& options, const fs::path& root, const fs::path& s
                      {"backend", options.backend},
                      {"timeoutMs", options.timeout_ms},
                      {"sourceRevision", value.source_revision},
-                     {"subject",
-                      options.stage.subject == "stage" && value.request_wire.at("kind") == "room-preview"
-                           ? "room" : options.stage.subject == "model" ? "stage" : options.stage.subject},
+                     {"subject", options.stage.subject == "stage" &&
+                                         value.request_wire.at("kind") == "room-preview"
+                                     ? "room"
+                                 : options.stage.subject == "model" ? "stage"
+                                                                    : options.stage.subject},
                      {"id", value.request_wire.at("recordId")},
                      {"locale", value.locale},
                      {"timeMs", options.stage.time_ms},
@@ -944,6 +948,8 @@ ProcessResult run_preparation(const Options& options, const fs::path& root, cons
         add("--sample", *options.stage.sample_text);
     if (options.stage.subject == "material")
         add("--shape", options.stage.material_shape);
+    if (options.stage.material_prewarm)
+        add("--prewarm", std::to_string(*options.stage.material_prewarm));
     if (options.stage.subject == "composition")
         add("--space", options.stage.space);
     const auto input = control.path / "control.json";

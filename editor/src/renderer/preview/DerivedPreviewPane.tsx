@@ -9,6 +9,7 @@ import { useProjectStore } from '@/project/project-store';
 import { useCommandStore } from '@/commands/command-store';
 import { usePreferencesStore } from '@/stores/preferences-store';
 import { useTranslation } from 'react-i18next';
+import { FocusedSimulationControls } from '@/editors/stages/FocusedSimulationControls';
 import { LoaderCircle } from 'lucide-react';
 import {
   useCallback,
@@ -55,6 +56,7 @@ type FocusedProps = {
   onFocusedDocumentFailure?: (message: string) => void;
   onLease?: (lease: PreviewHostLease | null) => void;
   revealFocusedDocument?: boolean;
+  simulationControls?: boolean;
   loadingIndicator?: ReactNode;
   onLoadingChange?: (loading: boolean) => void;
   onPendingVideosChange?: (ids: string[]) => void;
@@ -366,6 +368,9 @@ export function DerivedPreviewPane(props: FocusedProps | LegacyProps) {
         <div role="status" className="bg-muted px-3 py-2 text-xs text-foreground">
           {t('stageShell.videoPreparationFailed', { assets: failedVideos.join(', ') })}
         </div>
+      )}
+      {enabled && lease && props.root && props.simulationControls && (
+        <FocusedSimulationControls lease={lease} />
       )}
       {pane}
     </>

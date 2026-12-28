@@ -160,6 +160,9 @@ decode_focused_editor_document_request_text(std::string_view request_text,
 decode_stage_transform_delta_request_text(std::string_view request_text,
                                           const FocusedEditorDocumentLimits& limits = {});
 
+[[nodiscard]] Result<FocusedSimulationRequest, Diagnostics>
+decode_focused_simulation_request_text(std::string_view text);
+
 [[nodiscard]] Result<FocusedControllerRequest, Diagnostics>
 decode_focused_controller_request_text(std::string_view request_text,
                                        const FocusedEditorDocumentLimits& limits = {});

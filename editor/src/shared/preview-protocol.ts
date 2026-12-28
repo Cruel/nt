@@ -16,6 +16,10 @@ import {
   appliedPreviewDocumentResultSchema,
   buildPlaceholderVideoTiming,
   focusedRecordPreviewDocumentSchema,
+  focusedSimulationCommandSchema,
+  focusedSimulationStateSchema,
+  type FocusedSimulationCommand,
+  type FocusedSimulationState,
   placeholderVideoTimingSchema,
   playVideoReadinessModeSchema,
   stageTransformDeltaSchema,
@@ -2064,6 +2068,12 @@ export type EditorToPreviewMessage =
       textPlaybackAction?: 'sample' | 'advance' | 'click' | 'replay';
       videoTargetNodePath?: string[];
     }
+  | ({
+      version: 1;
+      type: 'control-focused-simulation';
+      requestId: string;
+      generation: number;
+    } & FocusedSimulationCommand)
   | {
       version: 1;
       type: 'set-focused-controller-mode';
@@ -2194,6 +2204,7 @@ export type PreviewToEditorMessage =
       requestHandle: PreviewPlayerHandle;
       response: PreviewPlayerNativeResponse;
     }
+  | { version: 1; type: 'focused-simulation-state'; state: FocusedSimulationState | null }
   | ({ version: 1; type: 'focused-controller-state' } & FocusedControllerState)
   | { version: 1; type: 'preview-snapshot'; snapshotId: string; dataUrl: string }
   | {
@@ -3918,6 +3929,17 @@ export function isEditorToPreviewMessage(value: unknown): value is EditorToPrevi
             value.sampleTimeMs >= 0 &&
             value.sampleTimeMs <= 86_400_000))
       );
+    case 'control-focused-simulation':
+      return (
+        typeof value.requestId === 'string' &&
+        typeof value.generation === 'number' &&
+        Number.isSafeInteger(value.generation) &&
+        value.generation > 0 &&
+        Object.keys(value).every((key) =>
+          ['version', 'type', 'requestId', 'generation', 'action', 'value'].includes(key),
+        ) &&
+        focusedSimulationCommandSchema.safeParse(value).success
+      );
     case 'set-focused-audio-audition':
       return (
         Object.keys(value).every((key) =>
@@ -4202,6 +4224,8 @@ export function isPreviewToEditorMessage(value: unknown): value is PreviewToEdit
         value.payload === undefined &&
         value.state === undefined
       );
+    case 'focused-simulation-state':
+      return value.state === null || focusedSimulationStateSchema.safeParse(value.state).success;
     case 'focused-controller-state': {
       if (
         typeof value.generation !== 'number' ||
