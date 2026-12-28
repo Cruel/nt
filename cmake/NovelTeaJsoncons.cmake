@@ -27,4 +27,23 @@ if(NOT TARGET noveltea_jsoncons)
         "${noveltea_jsoncons_SOURCE_DIR}/include")
     target_compile_definitions(noveltea_authoring_jsoncons INTERFACE
         jsoncons=noveltea_authoring_jsoncons)
+
+    # jsoncons looks for GCC 11, but Clang reports GCC 4. Its strtod fallback reads an underflowing
+    # number as zero, where from_chars rejects it.
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        include(CheckCXXSourceCompiles)
+        check_cxx_source_compiles("
+            #include <charconv>
+            #if !defined(__GLIBCXX__) || !defined(__cpp_lib_to_chars)
+            #error Floating-point from_chars is not known to be available
+            #endif
+            int main() { double value = 0; const char text[] = {'1'};
+                return std::from_chars(text, text + 1, value).ptr == text; }"
+            NOVELTEA_CLANG_HAS_LIBSTDCXX_FROM_CHARS)
+        if(NOVELTEA_CLANG_HAS_LIBSTDCXX_FROM_CHARS)
+            target_compile_definitions(noveltea_jsoncons INTERFACE JSONCONS_HAS_STD_FROM_CHARS=1)
+            target_compile_definitions(noveltea_authoring_jsoncons INTERFACE
+                JSONCONS_HAS_STD_FROM_CHARS=1)
+        endif()
+    endif()
 endif()
