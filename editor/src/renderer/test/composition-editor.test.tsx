@@ -1,3 +1,5 @@
+import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
+import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -8,7 +10,10 @@ import { useProjectStore } from '@/project/project-store';
 import { useCommandStore } from '@/commands/command-store';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { materialRecordSchema } from '../../shared/project-schema/authoring-records';
-import { decodeSparseRecordYaml } from '../../shared/project-workspace/sparse-record-yaml-source';
+import {
+  decodeSparseRecordYaml,
+  encodeSparseRecordYaml,
+} from '../../shared/project-workspace/sparse-record-yaml-source';
 import { admitNativeRendererCommandFixture } from '../test-support/native-acknowledged-command-fixture';
 import { resolveSaveUnitForTab } from '@/project/save-unit-registry';
 import { useDraftDirtyStore } from '@/workbench/draft-dirty-store';
@@ -412,6 +417,75 @@ data:
     });
     expect(nodes()[0]?.transform?.position).toEqual([20, 30, 0]);
     expect(useCommandStore.getState().history.entries).toHaveLength(6);
+  });
+
+  it('applies local and nested surface exports as one undoable Composition contract', async () => {
+    const project = createAuthoringProject();
+    project.materials.water = {
+      id: 'water',
+      label: 'Water',
+      data: defaultMaterialData('Water', 'simulation-shallow-water'),
+    };
+    const surface = {
+      material: emptyMaterialApplication('water'),
+      resolution: { width: 64, height: 64 },
+    };
+    project.compositions.child = {
+      id: 'child',
+      label: 'Child',
+      data: {
+        kind: 'composition',
+        nodes: [
+          { id: 'private-pond', simulationSurface: surface },
+          { id: 'private-only', simulationSurface: surface },
+        ],
+        surfaces: { water: { node: 'private-pond' } },
+      },
+    };
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [
+          { id: 'pond', simulationSurface: surface },
+          { id: 'mount', composition: { $ref: { collection: 'compositions', id: 'child' } } },
+        ],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<CompositionEditor tab={tab} />);
+    fireEvent.click(screen.getByText('Composition Contract'));
+    for (const value of ['local', 'alias']) {
+      fireEvent.change(screen.getByRole('textbox', { name: 'New surface export name' }), {
+        target: { value },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Add surface export' }));
+    }
+    const rename = screen.getByRole('textbox', { name: 'Export name for alias' });
+    fireEvent.change(rename, { target: { value: 'remote' } });
+    fireEvent.blur(rename);
+    screen.getByRole('combobox', { name: 'Surface for remote' }).focus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(screen.queryByRole('option', { name: /private/ })).toBeNull();
+    await userEvent.click(await screen.findByRole('option', { name: 'mount · water' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply contract' }));
+    const exports = () =>
+      useProjectStore.getState().admittedProject?.compositions.panel?.data.surfaces;
+    const expected = { local: { node: 'pond' }, remote: { node: 'mount', export: 'water' } };
+    await waitFor(() => expect(exports()).toEqual(expected));
+    const record = useProjectStore.getState().admittedProject?.compositions.panel;
+    expect(
+      decodeSparseRecordYaml('compositions', encodeSparseRecordYaml('compositions', record)),
+    ).toMatchObject({ data: { surfaces: expected } });
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(exports()).toBeUndefined();
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(exports()).toEqual(expected);
   });
 
   it('authors a typed input, direct handle, signal and payload in one Composition-owned transaction', async () => {

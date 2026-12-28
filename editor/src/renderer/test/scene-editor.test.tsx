@@ -131,6 +131,51 @@ describe('SceneEditor', () => {
       expect(sceneStepDataSchema.safeParse({ ...step, command }).success).toBe(false);
     }
   });
+  it('adds a Stage impulse with a real spring target and commits its velocity through Undo', async () => {
+    const project = createAuthoringProject();
+    const stage = defaultStageData();
+    stage.nodes.push({
+      id: 'spring',
+      reactiveDrivers: [
+        {
+          type: 'spring',
+          property: 'position',
+          stiffness: 120,
+          dampingRatio: 0.7,
+          maxDisplacement: 1,
+        },
+      ],
+    });
+    project.stages.wall = { id: 'wall', label: 'Wall', data: stage };
+    project.sessionStages = [
+      { slotId: 'main', stage: { $ref: { collection: 'stages', id: 'wall' } } },
+    ];
+    project.scenes.opening = { id: 'opening', label: 'Opening', data: defaultSceneData('Opening') };
+    admitNativeRendererCommandFixture(project);
+    render(<SceneEditor tab={tab} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Add step' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Add Stage impulse' }));
+    const velocity = await screen.findByLabelText('Velocity X');
+    const current = () =>
+      useProjectStore
+        .getState()
+        .admittedProject?.scenes.opening?.data.events.find(
+          (step) => step.type === 'inject-stage-impulse',
+        );
+    expect(current()).toMatchObject({
+      owner: 'runtime-session',
+      target: { slotId: 'main', address: { compositionInstances: [], terminal: ['spring'] } },
+      impulse: { kind: 'spring', channel: { property: 'position' }, velocity: [0, 0, 0] },
+    });
+    fireEvent.change(velocity, { target: { value: '-1.5' } });
+    fireEvent.blur(velocity);
+    await waitFor(() => expect(current()?.impulse).toMatchObject({ velocity: [-1.5, 0, 0] }));
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(current()?.impulse).toMatchObject({ velocity: [0, 0, 0] });
+  });
+
   it('lists only earlier enabled Play Video Events for cinematic target pickers (#890)', () => {
     const scene = defaultSceneData('Cinematics');
     const play1 = defaultSceneStep('play-video', 'Intro Movie');

@@ -1,3 +1,5 @@
+import { registerWorkbenchTargetHandler } from '@/workbench/workbench-navigation';
+import { initialStageImpulse, StageImpulseFields } from './StageImpulseFields';
 import {
   StagePlaybackFields,
   VideoPlaybackFields,
@@ -368,6 +370,20 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     acknowledged,
   );
   const [selectedId, setSelectedId] = useState<string | null>(data.events[0]?.id ?? null);
+  useEffect(
+    () =>
+      registerWorkbenchTargetHandler(tab.id, 'impulse', ({ payload }) => {
+        if (
+          payload &&
+          typeof payload === 'object' &&
+          'rowId' in payload &&
+          typeof payload.rowId === 'string'
+        )
+          setSelectedId(payload.rowId);
+        return false;
+      }),
+    [tab.id],
+  );
   const [stageEditError, setStageEditError] = useState<string | null>(null);
   const [scrubMs, setScrubMs] = useState(0);
   const [timelinePlaying, setTimelinePlaying] = useState(false);
@@ -474,6 +490,8 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
       return false;
     }
   };
+  const stepTitle = (type: SceneStepType) =>
+    type === 'inject-stage-impulse' ? t('stageImpulse.title') : title(type);
   const stepForProject = (
     type: SceneStepType,
     label?: string,
@@ -481,6 +499,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
   ): SceneStepData | null => {
     const step = defaultSceneStep(type, label) as SceneStepData;
     if (id) step.id = id;
+    if (step.type === 'inject-stage-impulse') return initialStageImpulse(project, data, step);
     if (step.type === 'stage-playback') {
       for (const owner of ['active-room', 'invocation', 'runtime-session'] as const) {
         const target = playbackTargets(project, data, owner).values().next().value;
@@ -599,7 +618,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
     replaceStep(next);
   };
   const addStep = (type: SceneStepType) => {
-    const created = stepForProject(type, title(type), uniqueId(data.events, type));
+    const created = stepForProject(type, stepTitle(type), uniqueId(data.events, type));
     if (!created) return;
     const step = { ...created, id: uniqueId(data.events, type) } as SceneStepData;
     commit({ ...data, events: [...data.events, step] }, 'Add scene event');
@@ -759,7 +778,9 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   }
                   onClick={() => addStep(type as SceneStepType)}
                 >
-                  Add {title(type)}
+                  {type === 'inject-stage-impulse'
+                    ? t('stageImpulse.add')
+                    : 'Add ' + stepTitle(type)}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -858,7 +879,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
             >
               <span className="w-6 text-muted-foreground">{index + 1}</span>
               <span className="min-w-0 flex-1 truncate">{step.label}</span>
-              <Badge variant="outline">{title(step.type)}</Badge>
+              <Badge variant="outline">{stepTitle(step.type)}</Badge>
             </button>
           ))}
         </div>
@@ -1330,7 +1351,7 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                         : type === 'mount-stage' && !Object.keys(project.stages).length
                     }
                   >
-                    {title(type)}
+                    {stepTitle(type)}
                   </SelectItem>
                 ))}
               </Select>
@@ -1490,6 +1511,18 @@ export function SceneEditor({ tab }: WorkbenchEditorProps) {
                   )}
                 </Select>
               </Label>
+            )}
+            {selected.type === 'inject-stage-impulse' && (
+              <StageImpulseFields
+                project={project}
+                scene={data}
+                scope={{
+                  saveUnitId: recordSaveUnitId('scenes', sceneId),
+                  pathParts: ['scenes', sceneId, 'data', 'events', '@' + selected.id],
+                }}
+                step={selected}
+                replace={replaceStageStep}
+              />
             )}
             {selected.type === 'stage-playback' && (
               <StagePlaybackFields

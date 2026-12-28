@@ -1,8 +1,18 @@
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Select, SelectItem } from '@/components/ui/select';
+import { useTranslation } from 'react-i18next';
+import { SimulationSurfaceOptions, surfaceReferenceKey } from './simulation-surface-options';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { MaterialSelector, type MaterialSelectorOccurrenceOverrides } from './MaterialSelector';
 import { useMaterialPreviewResource } from '@/material-preview/material-preview-provider';
 import { parseAssetData } from '../../../shared/project-schema/authoring-assets';
@@ -142,7 +152,7 @@ export function materialApplicationParameterOverrideCompatible(
 function textureSourceLabel(override: StageMaterialApplication['textures'][string]) {
   return 'source' in override
     ? override.source.$ref.id
-    : `${override.simulationSurface.node} · ${override.simulationSurface.attachment ?? 0}`;
+    : `${override.simulationSurface.node}${override.simulationSurface.export ? ' · ' + override.simulationSurface.export : ''} · ${override.simulationSurface.attachment ?? 0}`;
 }
 
 export function MaterialApplicationEditor<
@@ -158,6 +168,7 @@ export function MaterialApplicationEditor<
   overrideLabel = 'Definition override',
   hideMaterialSelector = false,
   allowClear = true,
+  excludeSimulationNode,
 }: {
   project: AuthoringProject;
   value: T | null;
@@ -169,6 +180,7 @@ export function MaterialApplicationEditor<
   overrideLabel?: string;
   hideMaterialSelector?: boolean;
   allowClear?: boolean;
+  excludeSimulationNode?: string;
 }) {
   // Only bindings already in `value` are kept, so a narrower application stays narrow.
   const onChange = (next: StageMaterialApplication | null) => emitChange(next as T | null);
@@ -185,6 +197,23 @@ export function MaterialApplicationEditor<
         ),
     [project.assets],
   );
+  const { t } = useTranslation('workspace');
+  const surfaces = useContext(SimulationSurfaceOptions).filter(
+    ({ reference }) => reference.node !== excludeSimulationNode,
+  );
+  type Texture = StageMaterialApplication['textures'][string];
+  const textureChoices = [
+    ...imageAssets.map(({ id, label }) => ({
+      key: 'image:' + id,
+      label: `${label} (${id})`,
+      texture: { source: { $ref: { collection: 'assets', id } } } satisfies Texture,
+    })),
+    ...surfaces.map(({ reference, label }) => ({
+      key: 'surface:' + surfaceReferenceKey(reference),
+      label,
+      texture: { simulationSurface: reference } satisfies Texture,
+    })),
+  ];
   const occurrenceOverrides = useMemo<MaterialSelectorOccurrenceOverrides>(() => {
     if (!value && !inheritedValue) return { parameters: {}, textures: {} };
     const effectiveApplication: StageMaterialApplication | null = value
@@ -223,10 +252,10 @@ export function MaterialApplicationEditor<
     else delete parameters[name];
     onChange({ ...value, parameters });
   };
-  const updateTexture = (name: string, assetId: string | null) => {
+  const updateTexture = (name: string, texture: Texture | null) => {
     if (!value) return;
     const textures = { ...value.textures };
-    if (assetId) textures[name] = { source: { $ref: { collection: 'assets', id: assetId } } };
+    if (texture) textures[name] = texture;
     else delete textures[name];
     onChange({ ...value, textures });
   };
@@ -499,6 +528,19 @@ export function MaterialApplicationEditor<
               const inheritedOverride = inheritedValue?.textures[name];
               const active = !!override && declaration.binding == null;
               const inheritedActive = !!inheritedOverride && declaration.binding == null;
+              const selected = !override
+                ? undefined
+                : 'source' in override
+                  ? 'image:' + override.source.$ref.id
+                  : 'surface:' + surfaceReferenceKey(override.simulationSurface);
+              const surface = override && 'simulationSurface' in override ? override : undefined;
+              const surfaceOption =
+                surface &&
+                surfaces.find(
+                  ({ reference }) =>
+                    surfaceReferenceKey(reference) ===
+                    surfaceReferenceKey(surface.simulationSurface),
+                );
               return (
                 <div
                   key={name}
@@ -523,21 +565,106 @@ export function MaterialApplicationEditor<
                     <div className="self-center text-xs text-muted-foreground">
                       {declaration.binding}
                     </div>
-                  ) : active && !('source' in override) ? (
-                    <div className="self-center truncate font-mono text-xs">
-                      {textureSourceLabel(override)}
+                  ) : active ? (
+                    <div className="min-w-0 space-y-1">
+                      <Select
+                        value={selected}
+                        items={[
+                          ...textureChoices.map(({ key, label }) => ({ value: key, label })),
+                          ...(!textureChoices.some(({ key }) => key === selected) && selected
+                            ? [{ value: selected, label: textureSourceLabel(override) }]
+                            : []),
+                        ]}
+                        onValueChange={(key) => {
+                          const choice = textureChoices.find((item) => item.key === key);
+                          if (choice) updateTexture(name, choice.texture);
+                        }}
+                      >
+                        <SelectTrigger aria-label={t('simulationSurface.textureSource', { name })}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {(['image', 'surface'] as const).map((kind) => {
+                            const choices = textureChoices.filter(({ key }) =>
+                              key.startsWith(kind + ':'),
+                            );
+                            return (
+                              choices.length > 0 && (
+                                <SelectGroup key={kind}>
+                                  <SelectLabel>
+                                    {t(`simulationSurface.textureGroup.${kind}`)}
+                                  </SelectLabel>
+                                  {choices.map(({ key, label }) => (
+                                    <SelectItem value={key} key={key}>
+                                      {label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectGroup>
+                              )
+                            );
+                          })}
+                        </SelectContent>
+                      </Select>
+                      {surface && surfaceOption && (
+                        <div className="grid grid-cols-2 gap-1">
+                          <Select
+                            value={surface.simulationSurface.attachment ?? 0}
+                            items={Array.from(
+                              { length: surfaceOption.attachmentCount },
+                              (_, index) => ({
+                                value: index,
+                                label: t('simulationSurface.attachment', { index }),
+                              }),
+                            )}
+                            onValueChange={(attachment) => {
+                              if (attachment != null)
+                                updateTexture(name, {
+                                  ...surface,
+                                  simulationSurface: { ...surface.simulationSurface, attachment },
+                                });
+                            }}
+                          >
+                            <SelectTrigger
+                              aria-label={t('simulationSurface.textureAttachment', { name })}
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {Array.from({ length: surfaceOption.attachmentCount }, (_, index) => (
+                                <SelectItem key={index} value={index}>
+                                  {t('simulationSurface.attachment', { index })}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <Select
+                            value={surface.filter ?? 'nearest'}
+                            items={[
+                              { value: 'nearest', label: t('simulationSurface.nearest') },
+                              { value: 'linear', label: t('simulationSurface.linear') },
+                            ]}
+                            onValueChange={(filter) => {
+                              if (filter === 'nearest' || filter === 'linear')
+                                updateTexture(name, { ...surface, filter });
+                            }}
+                          >
+                            <SelectTrigger
+                              aria-label={t('simulationSurface.textureFilter', { name })}
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="nearest">
+                                {t('simulationSurface.nearest')}
+                              </SelectItem>
+                              <SelectItem value="linear">
+                                {t('simulationSurface.linear')}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
                     </div>
-                  ) : active && 'source' in override ? (
-                    <Select
-                      value={override.source.$ref.id}
-                      onValueChange={(assetId) => updateTexture(name, String(assetId))}
-                    >
-                      {imageAssets.map((asset) => (
-                        <SelectItem key={asset.id} value={asset.id}>
-                          {asset.label} ({asset.id})
-                        </SelectItem>
-                      ))}
-                    </Select>
                   ) : (
                     <div className="self-center text-xs text-muted-foreground">
                       {inheritedActive && inheritedOverride
@@ -549,9 +676,11 @@ export function MaterialApplicationEditor<
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={declaration.binding != null || (!active && imageAssets.length === 0)}
+                    disabled={
+                      declaration.binding != null || (!active && textureChoices.length === 0)
+                    }
                     onClick={() =>
-                      updateTexture(name, active ? null : (imageAssets[0]?.id ?? null))
+                      updateTexture(name, active ? null : (textureChoices[0]?.texture ?? null))
                     }
                   >
                     {active ? 'Reset' : 'Override'}

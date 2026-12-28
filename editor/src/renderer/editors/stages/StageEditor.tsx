@@ -112,6 +112,10 @@ import { StageLayoutSurfaceInspector } from './inspector/StageLayoutSurfaceInspe
 import { StageCanvasLayoutInspector } from './inspector/StageCanvasLayoutInspector';
 import { StageCompositingInspector } from './inspector/StageCompositingInspector';
 import { StageDeformationInspector } from './inspector/StageDeformationInspector';
+import { SimulationSurfaceOptions } from '@/components/materials/simulation-surface-options';
+import { simulationSurfaceTargets } from './simulation-surface-targets';
+import { StageSimulationSurfaceInspector } from './inspector/StageSimulationSurfaceInspector';
+import { stageNodeHasPointerBounds } from '../../../shared/project-schema/authoring-spatial';
 import { StageAudioSourceInspector } from './inspector/StageAudioSourceInspector';
 import { AddAttachmentPopover } from './inspector/AddAttachmentPopover';
 import { StageMultiSelectInspector } from './inspector/StageMultiSelectInspector';
@@ -519,9 +523,9 @@ export function StageEditor({
   useEffect(() => {
     selectNodes(selectedKeysRef.current.filter((key) => layers.some((layer) => layer.key === key)));
   }, [layers, selectNodes]);
-  useEffect(
-    () =>
-      registerWorkbenchTargetHandler(tab.id, 'visual.audio', ({ payload }) => {
+  useEffect(() => {
+    const handlers = ['visual.audio', 'simulationSurface', 'reactiveDrivers'].map((anchor) =>
+      registerWorkbenchTargetHandler(tab.id, anchor, ({ payload }) => {
         if (
           !payload ||
           typeof payload !== 'object' ||
@@ -535,8 +539,9 @@ export function StageEditor({
         inspectorPanel.current?.expand();
         return false;
       }),
-    [inspectorPanel, selectNode, tab.id],
-  );
+    );
+    return () => handlers.forEach((unregister) => unregister());
+  }, [inspectorPanel, selectNode, tab.id]);
   const selection = layers.find((layer) => layer.key === selectedKey);
   const mountedComposition =
     !composition &&
@@ -1824,6 +1829,31 @@ export function StageEditor({
               const nodePath = JSON.parse(selection.key) as string[];
               const nodeReadOnly = !edit || Boolean(selection.compositionId);
               const node = selection.node;
+              const derivedPointerBounds = stageNodeHasPointerBounds(space, node);
+              const defaultPointerBounds =
+                node.bounds ??
+                (space === 'world-3d'
+                  ? { x: -0.5, y: -0.5, width: 1, height: 1 }
+                  : { x: 0, y: 0, width: 100, height: 100 });
+              const nodeFieldScope = {
+                saveUnitId: owner!.saveUnitId,
+                pathParts: [
+                  ...(owner!.inline
+                    ? [
+                        'rooms',
+                        stageId.split(':')[1]!,
+                        'data',
+                        'stages',
+                        '@' + stageId.split(':')[2]!,
+                        'inline',
+                      ]
+                    : owner!.dataPath),
+                  ...nodePath.flatMap((id, index) => [
+                    index === 0 ? 'nodes' : 'children',
+                    '@' + id,
+                  ]),
+                ],
+              };
               const hasVisual = Boolean(
                 node.visual || node.visualOutput || node.visualColor || node.materialApplication,
               );
@@ -1920,7 +1950,7 @@ export function StageEditor({
                   );
               };
 
-              return (
+              const inspector = (
                 <div className="space-y-1.5">
                   <NodeInspectorHeader
                     collection={collection}
@@ -2571,6 +2601,63 @@ export function StageEditor({
                     </InspectorSection>
                   )}
 
+                  {node.simulationSurface && project && (
+                    <InspectorSection
+                      title={t('stageInspector.attachments.simulationSurface')}
+                      icon={<Waves className="size-3.5 text-teal-400" aria-hidden="true" />}
+                      onRemove={
+                        nodeReadOnly
+                          ? undefined
+                          : () =>
+                              removeAttachment(
+                                { simulationSurface: undefined },
+                                'stageInspector.attachments.simulationSurface',
+                              )
+                      }
+                      removeLabel={t('stageInspector.removeAttachment', {
+                        name: t('stageInspector.attachments.simulationSurface'),
+                      })}
+                    >
+                      <StageSimulationSurfaceInspector
+                        key={selection.key}
+                        surface={node.simulationSurface}
+                        project={project}
+                        scope={{
+                          ...nodeFieldScope,
+                          pathParts: [...nodeFieldScope.pathParts, 'simulationSurface'],
+                        }}
+                        disabled={nodeReadOnly}
+                        derivedBounds={derivedPointerBounds}
+                        defaultBounds={defaultPointerBounds}
+                        nodePath={nodePath.join('/')}
+                        onCommit={async (simulationSurface) => {
+                          if (nodeReadOnly) return false;
+                          try {
+                            const result = await commitSpatialNodeField(
+                              collection,
+                              stageId,
+                              nodePath,
+                              'simulationSurface',
+                              node.simulationSurface,
+                              simulationSurface,
+                              t('simulationSurface.edit'),
+                            );
+                            setError(
+                              result.ok
+                                ? null
+                                : (result.diagnostics[0]?.message ??
+                                    t('stageAttachments.rejected')),
+                            );
+                            return result.ok;
+                          } catch (reason) {
+                            setError(reason instanceof Error ? reason.message : String(reason));
+                            return false;
+                          }
+                        }}
+                      />
+                    </InspectorSection>
+                  )}
+
                   {node.audioSource && (
                     <InspectorSection
                       title={t('stageInspector.attachments.audioSource')}
@@ -2952,25 +3039,11 @@ export function StageEditor({
                         node={node}
                         project={project}
                         scope={{
-                          saveUnitId: owner!.saveUnitId,
-                          pathParts: [
-                            ...(owner!.inline
-                              ? [
-                                  'rooms',
-                                  stageId.split(':')[1]!,
-                                  'data',
-                                  'stages',
-                                  '@' + stageId.split(':')[2]!,
-                                  'inline',
-                                ]
-                              : owner!.dataPath),
-                            ...nodePath.flatMap((id, index) => [
-                              index === 0 ? 'nodes' : 'children',
-                              '@' + id,
-                            ]),
-                            'reactiveDrivers',
-                          ],
+                          ...nodeFieldScope,
+                          pathParts: [...nodeFieldScope.pathParts, 'reactiveDrivers'],
                         }}
+                        derivedBounds={derivedPointerBounds}
+                        defaultBounds={defaultPointerBounds}
                         disabled={nodeReadOnly}
                         hideHeader
                         onCommit={async (drivers) => {
@@ -3034,6 +3107,17 @@ export function StageEditor({
                     </div>
                   )}
                 </div>
+              );
+              return (
+                <SimulationSurfaceOptions.Provider
+                  value={
+                    project && !nodeReadOnly
+                      ? simulationSurfaceTargets(project, stage.data.nodes)
+                      : []
+                  }
+                >
+                  {inspector}
+                </SimulationSurfaceOptions.Provider>
               );
             })()}
             {composition?.inspector(

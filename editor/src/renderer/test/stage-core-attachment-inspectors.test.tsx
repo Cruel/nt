@@ -264,6 +264,51 @@ describe('Core Attachment & Stage Outputs Inspectors (#862)', () => {
     vi.restoreAllMocks();
   });
 
+  it('attaches a Simulation Surface, edits brush bounds and restores it after removal', async () => {
+    const project = createAuthoringProject();
+    project.materials.water = {
+      id: 'water',
+      label: 'Water',
+      data: defaultMaterialData('Water', 'simulation-shallow-water'),
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        continuity: 'room-local',
+        nodes: [{ id: 'pond' }],
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<StageEditor tab={tab} />);
+    fireEvent.click(screen.getByRole('button', { name: 'pond' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Attachment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Simulation Surface' }));
+    const surface = () =>
+      useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[0]?.simulationSurface;
+    const width = await screen.findByLabelText('Texture width');
+    fireEvent.change(width, { target: { value: '128' } });
+    fireEvent.blur(width);
+    await waitFor(() => expect(surface()?.resolution.width).toBe(128));
+    fireEvent.click(screen.getByRole('switch', { name: 'Pointer brush' }));
+    const boundsWidth = await screen.findByLabelText('Bounds width');
+    fireEvent.change(boundsWidth, { target: { value: '40' } });
+    fireEvent.blur(boundsWidth);
+    await waitFor(() => expect(surface()?.pointerBrush?.interactionBounds?.width).toBe(40));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Simulation Surface' }));
+    await waitFor(() => expect(surface()).toBeUndefined());
+    await act(async () => {
+      expect((await useCommandStore.getState().undoAsync()).ok).toBe(true);
+    });
+    expect(surface()?.pointerBrush?.interactionBounds?.width).toBe(40);
+    await act(async () => {
+      expect((await useCommandStore.getState().redoAsync()).ok).toBe(true);
+    });
+    expect(surface()).toBeUndefined();
+  });
+
   it('edits Visual properties, launches Edit Regions, and live-scrubs visualOpacity with single Undo commit and Escape cancel', async () => {
     const flushRaf = stubRaf();
     admitNativeRendererCommandFixture(createBaseProject('canvas-2d'));

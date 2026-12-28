@@ -32,6 +32,8 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { SearchInput } from '@/components/ui/search-input';
 import { Separator } from '@/components/ui/separator';
+import { emptyMaterialApplication } from '../../../../shared/project-schema/authoring-material-applications';
+import { materialRole } from '../../../../shared/project-schema/authoring-materials';
 import type { AuthoringProject } from '../../../../shared/project-schema/authoring-project';
 import type { StageNodeData } from '../../../../shared/project-schema/authoring-spatial';
 import {
@@ -137,12 +139,15 @@ export function AddAttachmentPopover({
   const [customPicker, setCustomPicker] = useState<CustomPickerKind | null>(null);
   const [customQuery, setCustomQuery] = useState('');
 
-  const available = useMemo(() => {
-    const { common, advanced } = availableStageNodeAttachments(space, node);
-    // A Simulation Surface is authored as text until it has an Inspector.
-    const editable = (id: StageNodeAttachmentId) => id !== 'simulationSurface';
-    return { common: common.filter(editable), advanced: advanced.filter(editable) };
-  }, [space, node]);
+  const available = useMemo(() => availableStageNodeAttachments(space, node), [space, node]);
+  const firstSimulationMaterial = useMemo(
+    () =>
+      project &&
+      Object.values(project.materials)
+        .filter((material) => materialRole(project, material.id) === 'simulation')
+        .sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id))[0]?.id,
+    [project],
+  );
 
   const scriptOptions = useMemo(() => {
     if (!project) return [];
@@ -280,6 +285,15 @@ export function AddAttachmentPopover({
               }
             : {}),
         };
+      case 'simulationSurface':
+        return firstSimulationMaterial
+          ? {
+              simulationSurface: {
+                material: emptyMaterialApplication(firstSimulationMaterial),
+                resolution: { width: 256, height: 256 },
+              },
+            }
+          : null;
       case 'audioSource':
         return firstAudioAsset
           ? {
@@ -364,13 +378,18 @@ export function AddAttachmentPopover({
   const renderAttachmentButton = (id: StageNodeAttachmentId) => {
     const Icon = ATTACHMENT_ICON[id];
     const autoPair = attachmentAutoPairRequirements(id, node);
-    const needsAudio = id === 'audioSource' && !firstAudioAsset;
+    const unavailableReason =
+      id === 'audioSource' && !firstAudioAsset
+        ? t('stageInspector.audioSource.noAssets')
+        : id === 'simulationSurface' && !firstSimulationMaterial
+          ? t('simulationSurface.noMaterials')
+          : undefined;
     return (
       <button
         key={id}
         type="button"
-        disabled={needsAudio}
-        title={needsAudio ? t('stageInspector.audioSource.noAssets') : undefined}
+        disabled={Boolean(unavailableReason)}
+        title={unavailableReason}
         onClick={() => handleSelectAttachment(id)}
         className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
       >

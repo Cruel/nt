@@ -334,6 +334,7 @@ export function commitSpatialNodeField<
     | 'compositing'
     | 'deformation'
     | 'audioSource'
+    | 'simulationSurface'
     | 'inputRegion'
     | 'inputRegions',
 >(

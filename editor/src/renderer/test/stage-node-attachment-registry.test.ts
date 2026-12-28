@@ -346,6 +346,7 @@ describe('Stage Node attachment registry', () => {
       'reactiveDrivers',
       'motion',
       'audioSource',
+      'simulationSurface',
     ]);
     expect(onModel.advanced).toEqual(['camera', 'light']);
 
@@ -366,6 +367,7 @@ describe('Stage Node attachment registry', () => {
       'motion',
       'compositing',
       'audioSource',
+      'simulationSurface',
       'deformation',
     ]);
     expect(onVisual2d.advanced).toEqual(['camera', 'canvasLayout', 'flatten']);

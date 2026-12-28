@@ -1,3 +1,4 @@
+import { emptyMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
 import { HotkeysProvider } from '@tanstack/react-hotkeys';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -482,6 +483,102 @@ describe('Stage editor viewport command boundary', () => {
     fireEvent.change(screen.getByLabelText('SpringBone world wind X'), { target: { value: '0' } });
     await waitFor(() => expect(read()).toBeUndefined());
   });
+  it('switches a Node sampler between an image and local or exported simulation state', async () => {
+    const project = createAuthoringProject();
+    project.materials.water = {
+      id: 'water',
+      label: 'Water',
+      data: defaultMaterialData('Water', 'simulation-shallow-water'),
+    };
+    project.materials.paint = {
+      id: 'paint',
+      label: 'Paint',
+      data: defaultMaterialData('Paint', 'engine-2d'),
+    };
+    const surface = {
+      material: emptyMaterialApplication('water'),
+      resolution: { width: 64, height: 64 },
+      attachmentCount: 2,
+    };
+    project.assets.logo = {
+      id: 'logo',
+      label: 'Logo',
+      data: {
+        kind: 'image',
+        source: { type: 'project-file', path: 'assets/images/logo.png' },
+        aliases: [],
+        extension: '.png',
+        imageMetadata: { width: 10, height: 10, hasAlpha: true, orientation: 1 },
+      },
+    };
+    project.compositions.panel = {
+      id: 'panel',
+      label: 'Panel',
+      data: {
+        kind: 'composition',
+        nodes: [{ id: 'private', simulationSurface: surface }],
+        surfaces: { public: { node: 'private' } },
+      },
+    };
+    project.stages.hall = {
+      id: 'hall',
+      label: 'Hall',
+      data: {
+        kind: 'stage',
+        space: 'canvas-2d',
+        nodes: [
+          {
+            id: 'paint',
+            visualColor: '#ffffff',
+            materialApplication: emptyMaterialApplication('paint'),
+          },
+          { id: 'pond', simulationSurface: surface },
+          { id: 'mount', composition: { $ref: { collection: 'compositions', id: 'panel' } } },
+        ],
+      },
+    };
+    materialResource.value = {
+      resolved: { parameters: {} },
+      derivedInterface: {
+        uniforms: {},
+        samplers: { s_field: { type: 'texture2d', stage: 6, binding: null } },
+      },
+    };
+    try {
+      admitNativeRendererCommandFixture(project);
+      render(<StageEditor tab={tab} />);
+      fireEvent.click(screen.getByRole('button', { name: 'paint' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Override' }));
+      const texture = () =>
+        useProjectStore.getState().admittedProject?.stages.hall?.data.nodes[0]?.materialApplication
+          ?.textures.s_field;
+      await waitFor(() =>
+        expect(texture()).toEqual({ source: { $ref: { collection: 'assets', id: 'logo' } } }),
+      );
+      const choose = async (label: string, option: string) => {
+        screen.getByRole('combobox', { name: label }).focus();
+        await userEvent.keyboard('{ArrowDown}');
+        await userEvent.click(await screen.findByRole('option', { name: option }));
+      };
+      await choose('Texture source for s_field', 'pond');
+      await waitFor(() => expect(texture()).toEqual({ simulationSurface: { node: 'pond' } }));
+      await choose('Texture source for s_field', 'mount · public');
+      await waitFor(() =>
+        expect(texture()).toEqual({ simulationSurface: { node: 'mount', export: 'public' } }),
+      );
+      await choose('State attachment for s_field', 'Attachment 1');
+      await choose('Texture filter for s_field', 'Linear');
+      await waitFor(() =>
+        expect(texture()).toEqual({
+          simulationSurface: { node: 'mount', export: 'public', attachment: 1 },
+          filter: 'linear',
+        }),
+      );
+    } finally {
+      materialResource.value = null;
+    }
+  });
+
   beforeEach(() => {
     host.configure.mockClear();
     host.finish.mockClear();

@@ -419,11 +419,15 @@ export function resolveProjectDiagnosticTarget(
         siblings = node.children ?? [];
         continue;
       }
-      if (
+      const anchor =
         node.visual?.kind === 'video' &&
         segments[offset] === 'visual' &&
         segments[offset + 1] === 'audio'
-      ) {
+          ? 'visual.audio'
+          : segments[offset] === 'simulationSurface' || segments[offset] === 'reactiveDrivers'
+            ? segments[offset]
+            : null;
+      if (anchor) {
         const tab = buildDefaultRecordTab({
           id,
           label: recordLabel(project, collection, id),
@@ -431,7 +435,7 @@ export function resolveProjectDiagnosticTarget(
           entityId: id,
           type: collection === 'stages' ? 'stage' : 'composition',
         });
-        if (tab) return rowTarget(tab, 'visual.audio', { nodePath });
+        if (tab) return rowTarget(tab, anchor, { nodePath });
       }
       break;
     }
@@ -568,6 +572,16 @@ export function resolveProjectDiagnosticTarget(
   if (collection === 'scenes' && project.scenes[id]) {
     const tab = buildSceneDetailTabForRecord(id, recordLabel(project, 'scenes', id));
     const data = dataRecord(project, 'scenes', id);
+    if (scope === 'data' && field === 'events') {
+      const selector = segments[4];
+      const index = indexedSegment(selector);
+      const event =
+        index === null
+          ? project.scenes[id].data.events.find(({ id }) => id === selector?.replace(/^@/u, ''))
+          : project.scenes[id].data.events[index];
+      if (event?.type === 'inject-stage-impulse')
+        return rowTarget(tab, 'impulse', { rowId: event.id });
+    }
     if (scope === 'data' && field === 'steps') {
       const index = indexedSegment(segments[4]);
       const rowId = arrayItemId(data, 'steps', index);

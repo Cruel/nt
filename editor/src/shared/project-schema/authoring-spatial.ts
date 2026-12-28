@@ -72,6 +72,35 @@ const pointerBrushSchema = z
     strength: finite.min(-1).max(1).optional().describe('Impulse strength. Defaults to 0.05.'),
   })
   .strict();
+export function stageNodeHasPointerBounds(
+  space: string | undefined,
+  node: {
+    mesh?: { primitive?: string };
+    flatten?: boolean;
+    flattenBounds?: unknown;
+    visual?: unknown;
+    visualColor?: unknown;
+    visualOutput?: unknown;
+    materialApplication?: unknown;
+    sourceUv?: unknown;
+    bindings?: Record<string, unknown>;
+  },
+): boolean {
+  return (
+    (space !== 'canvas-2d' && node.mesh?.primitive === 'plane') ||
+    (space !== 'world-3d' &&
+      Boolean(
+        (node.flatten && node.flattenBounds) ||
+        node.visual ||
+        node.visualColor ||
+        node.visualOutput ||
+        node.materialApplication ||
+        node.sourceUv ||
+        node.bindings?.['visual.source'] ||
+        node.bindings?.['visual.tint'],
+      ))
+  );
+}
 const vec2 = z.tuple([finite, finite]);
 const vec3 = z.tuple([finite, finite, finite]);
 const size3 = z.tuple([positive, positive, positive]);
@@ -1405,20 +1434,7 @@ export function validateActivityScope<T extends z.ZodType>(schema: T) {
       const visit = (nodes: Node[], path: (string | number)[]) => {
         nodes.forEach((node, index) => {
           const nodePath = [...path, index];
-          const derivedBounds =
-            (value.space !== 'canvas-2d' && node.mesh?.primitive === 'plane') ||
-            (value.space !== 'world-3d' &&
-              Boolean(
-                (node.flatten && node.flattenBounds) ||
-                node.visual ||
-                node.visualColor ||
-                node.visualOutput ||
-                node.materialApplication ||
-                node.sourceUv ||
-                node.bindings?.['visual.source'] ||
-                node.bindings?.['visual.tint'],
-              ));
-          if (!derivedBounds) {
+          if (!stageNodeHasPointerBounds(value.space, node)) {
             const requireBounds = (
               brush: z.infer<typeof pointerBrushSchema> | undefined,
               path: (string | number)[],

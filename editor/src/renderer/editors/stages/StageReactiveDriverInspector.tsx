@@ -21,6 +21,8 @@ import {
 } from '../../../shared/project-schema/stage-node-attachments';
 import { DurableStageInput, type StageFieldScope } from './DurableStageInput';
 
+import { StagePointerBrushFields } from './inspector/StagePointerBrushFields';
+
 type Driver = NonNullable<StageNodeData['reactiveDrivers']>[number];
 type SpeechDriver = Extract<Driver, { type: 'speech-reactive' }>;
 
@@ -69,6 +71,8 @@ export function StageReactiveDriverInspector({
   node,
   project,
   scope,
+  derivedBounds,
+  defaultBounds,
   disabled,
   hideHeader = false,
   onCommit,
@@ -76,6 +80,8 @@ export function StageReactiveDriverInspector({
   node: StageNodeData;
   project: AuthoringProject;
   scope: StageFieldScope;
+  derivedBounds: boolean;
+  defaultBounds: NonNullable<StageNodeData['bounds']>;
   disabled: boolean;
   hideHeader?: boolean;
   onCommit: (drivers: StageNodeData['reactiveDrivers']) => Promise<boolean>;
@@ -157,7 +163,7 @@ export function StageReactiveDriverInspector({
     };
   };
   return (
-    <div className="space-y-2 text-xs">
+    <div data-workbench-anchor="reactiveDrivers" className="space-y-2 text-xs">
       {!hideHeader && <h3 className="font-medium">{t('reactiveDrivers.title')}</h3>}
       {drivers.map((driver, index) => (
         <div
@@ -166,9 +172,13 @@ export function StageReactiveDriverInspector({
         >
           <div className="flex items-center justify-between gap-2">
             <span className="font-medium text-foreground">
-              {driver.type === 'speech-reactive' ? t('reactiveDrivers.speech') : driver.type}
+              {driver.type === 'speech-reactive'
+                ? t('reactiveDrivers.speech')
+                : driver.type === 'spring'
+                  ? t('simulationSurface.spring')
+                  : driver.type}
             </span>
-            {driver.type === 'speech-reactive' && (
+            {(driver.type === 'speech-reactive' || driver.type === 'spring') && (
               <Button
                 type="button"
                 size="xs"
@@ -184,6 +194,30 @@ export function StageReactiveDriverInspector({
               </Button>
             )}
           </div>
+          {driver.type === 'spring' && (
+            <>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['stiffness', 'dampingRatio', 'maxDisplacement'] as const).map((key) =>
+                  number(
+                    index,
+                    t(`simulationSurface.${key}`),
+                    [key],
+                    driver[key],
+                    (value) => update(index, { ...driver, [key]: value }),
+                    Number.MIN_VALUE,
+                  ),
+                )}
+              </div>
+              <StagePointerBrushFields
+                value={driver.pointerBrush}
+                scope={{ ...scope, pathParts: [...scope.pathParts, String(index), 'pointerBrush'] }}
+                disabled={disabled}
+                derivedBounds={derivedBounds}
+                defaultBounds={defaultBounds}
+                onCommit={(pointerBrush) => update(index, { ...driver, pointerBrush })}
+              />
+            </>
+          )}
           {driver.type === 'speech-reactive' && (
             <>
               <div className="space-y-1">
@@ -443,6 +477,28 @@ export function StageReactiveDriverInspector({
           )}
         </div>
       ))}
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        className="w-full"
+        disabled={disabled || drivers.length >= 64}
+        onClick={() =>
+          void onCommit([
+            ...drivers,
+            {
+              type: 'spring',
+              property: 'position',
+              stiffness: 120,
+              dampingRatio: 0.7,
+              maxDisplacement: 1,
+            },
+          ])
+        }
+      >
+        <Plus className="size-3" aria-hidden="true" />
+        {t('simulationSurface.addSpring')}
+      </Button>
       <Button
         type="button"
         size="xs"

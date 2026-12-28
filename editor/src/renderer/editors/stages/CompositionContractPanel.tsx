@@ -1,3 +1,4 @@
+import { CompositionSurfaceFields } from './CompositionSurfaceFields';
 import { useState } from 'react';
 import { useEditorDraftDirty } from '@/workbench/draft-dirty-store';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
@@ -432,6 +433,13 @@ export function CompositionContractPanel({
                 </button>
               </details>
             ))}
+            <CompositionSurfaceFields
+              data={next}
+              project={project}
+              onChange={(surfaces) =>
+                update({ ...next, surfaces: Object.keys(surfaces).length ? surfaces : undefined })
+              }
+            />
             <h3 className="text-xs font-semibold">Signals</h3>
             <div className="flex gap-1">
               <input
