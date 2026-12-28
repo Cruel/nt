@@ -163,6 +163,14 @@ bool material_parameter_value_matches(compiled::MaterialParameterType type,
     }
     case compiled::MaterialParameterType::Bool:
         return std::holds_alternative<bool>(value);
+    case compiled::MaterialParameterType::Curve: {
+        const auto* curve = std::get_if<MaterialCurveValue>(&value);
+        return curve != nullptr && valid_material_curve(*curve);
+    }
+    case compiled::MaterialParameterType::Gradient: {
+        const auto* gradient = std::get_if<MaterialGradientValue>(&value);
+        return gradient != nullptr && valid_material_gradient(*gradient);
+    }
     }
     return false;
 }

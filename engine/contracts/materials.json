@@ -19,6 +19,7 @@
   "roles": [
     {
       "id": "engine-2d",
+      "parameterLutStage": 12,
       "reservedInterface": {
         "attributes": [
           { "name": "a_position", "physicalType": "vec2", "semantic": "POSITION" },
@@ -103,6 +104,7 @@
     },
     {
       "id": "active-text",
+      "parameterLutStage": 12,
       "reservedInterface": {
         "attributes": [
           { "name": "a_position", "physicalType": "vec3", "semantic": "POSITION" },
@@ -156,6 +158,7 @@
     },
     {
       "id": "rmlui-decorator",
+      "parameterLutStage": 12,
       "reservedInterface": {
         "attributes": [
           { "name": "a_position", "physicalType": "vec2", "semantic": "POSITION" },
@@ -202,6 +205,7 @@
     },
     {
       "id": "postprocess",
+      "parameterLutStage": 12,
       "reservedInterface": {
         "attributes": [
           { "name": "a_position", "physicalType": "vec2", "semantic": "POSITION" },
@@ -242,6 +246,7 @@
     },
     {
       "id": "hotspot-overlay",
+      "parameterLutStage": 12,
       "reservedInterface": {
         "attributes": [
           { "name": "a_position", "physicalType": "vec2", "semantic": "POSITION" },
@@ -301,6 +306,7 @@
     },
     {
       "id": "transition",
+      "parameterLutStage": 12,
       "reservedInterface": {
         "attributes": [
           {
@@ -402,6 +408,7 @@
     },
     {
       "id": "engine-3d",
+      "parameterLutStage": 10,
       "reservedInterface": {
         "attributes": [
           {
@@ -950,6 +957,7 @@
     },
     {
       "id": "simulation",
+      "parameterLutStage": 15,
       "reservedInterface": {
         "attributes": [
           {
@@ -1934,6 +1942,7 @@
     },
     {
       "id": "engine-3d-mtoon",
+      "parameterLut": false,
       "label": "Engine 3D MToon",
       "role": "engine-3d",
       "contractIdentity": "noveltea.material-preset:engine-3d-mtoon:1",

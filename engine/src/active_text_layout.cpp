@@ -32,7 +32,9 @@ typography_parameter(const core::compiled::MaterialParameterValue& value)
                 return static_cast<float>(item);
             else if constexpr (std::is_same_v<T, std::int64_t>)
                 return static_cast<int>(item);
-            else if constexpr (std::is_same_v<T, bool>)
+            else if constexpr (std::is_same_v<T, bool> ||
+                               std::is_same_v<T, core::MaterialCurveValue> ||
+                               std::is_same_v<T, core::MaterialGradientValue>)
                 return item;
             else {
                 std::array<float, std::tuple_size_v<T>> result{};

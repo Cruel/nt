@@ -3,11 +3,15 @@ import type { ShaderCompileOutput } from '../../shared/editor-tooling';
 import {
   defaultMaterialData,
   materialCanInheritFrom,
+  materialDataSchema,
   materialDataWithBase,
   resolveMaterialData,
   validateMaterialData,
 } from '../../shared/project-schema/authoring-materials';
-import { materialPresets } from '../../shared/project-schema/authoring-material-presets';
+import {
+  materialPresets,
+  type MaterialPresetId,
+} from '../../shared/project-schema/authoring-material-presets';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import {
   buildShaderMaterialProject,
@@ -787,6 +791,87 @@ describe('canonical Material shader lowering', () => {
       interfaceContract: 'noveltea.material-preset:rmlui-decorator:1',
       interfaceFingerprint: materialPresets['rmlui-decorator'].interfaceFingerprint,
     });
+  });
+
+  it('requests the parameter strip only for Materials that declare Curves or Gradients', async () => {
+    const curve = [
+      { t: 0, value: -1, mode: 'smooth' as const },
+      { t: 0.5, value: 3, mode: 'linear' as const },
+      { t: 0.5, value: 0, mode: 'linear' as const },
+    ];
+    const gradient = [
+      { t: 0, rgba: [1, 0, 0, 1] as [number, number, number, number] },
+      { t: 1, rgba: [0, 0, 1, 0] as [number, number, number, number] },
+    ];
+    const project = createAuthoringProject();
+    const material = (
+      label: string,
+      parameters: object,
+      preset: MaterialPresetId = 'engine-2d',
+    ) => ({
+      id: label,
+      label,
+      data: materialDataSchema.parse({
+        ...defaultMaterialData(label, preset),
+        shader: { fragment: { kind: 'project', path: 'shaders/ramp.fs.sc' } },
+        parameters,
+      }),
+    });
+    project.materials.plain = material('plain', { u_amount: { type: 'float', value: 1 } });
+    project.materials.ramp = material('ramp', {
+      u_curve: { type: 'curve', value: curve },
+      u_ramp: { type: 'gradient', value: gradient },
+    });
+
+    const request = await buildShaderMaterialProject(project);
+    const programs = Object.values(request.compilation.programs);
+    expect(programs).toHaveLength(2);
+    expect(programs.filter((program) => 'parameterLut' in program)).toEqual([
+      expect.objectContaining({ parameterLut: true }),
+    ]);
+    expect(resolveMaterialData(project, 'ramp').data?.parameters.u_curve?.value).toEqual(curve);
+    expect(validateMaterialData(project, 'ramp', project.materials.ramp)).toEqual([]);
+
+    project.materials.toon = material(
+      'toon',
+      { u_ramp: { type: 'gradient', value: gradient } },
+      'engine-3d-mtoon',
+    );
+    expect(validateMaterialData(project, 'toon', project.materials.toon)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          message: expect.stringContaining('does not support curve or gradient parameters'),
+        }),
+      ]),
+    );
+  });
+
+  it.each([
+    ['no stops', 'curve', []],
+    ['seventeen stops', 'curve', Array(17).fill({ t: 0, value: 0, mode: 'linear' })],
+    [
+      'decreasing positions',
+      'curve',
+      [
+        { t: 1, value: 0, mode: 'linear' },
+        { t: 0, value: 1, mode: 'linear' },
+      ],
+    ],
+    ['a position outside the range', 'curve', [{ t: 1.1, value: 0, mode: 'linear' }]],
+    ['an unknown mode', 'curve', [{ t: 0, value: 0, mode: 'cubic' }]],
+    ['gradient stops in a curve', 'curve', [{ t: 0, rgba: [0, 0, 0, 1] }]],
+    ['a color outside the range', 'gradient', [{ t: 0, rgba: [0, 2, 0, 1] }]],
+  ])('rejects a Curve or Gradient with %s', (_name, type, value) => {
+    const project = createAuthoringProject();
+    const data = {
+      ...defaultMaterialData('Ramp', 'engine-2d'),
+      shader: { fragment: { kind: 'project', path: 'shaders/ramp.fs.sc' } },
+      parameters: { u_ramp: { type, value } },
+    };
+    project.materials.ramp = { id: 'ramp', label: 'Ramp', data } as never;
+    expect(validateMaterialData(project, 'ramp', project.materials.ramp)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ severity: 'error' })]),
+    );
   });
 
   it('compiles custom source-backed Materials through derived program outputs and reflection', async () => {

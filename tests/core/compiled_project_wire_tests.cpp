@@ -1909,6 +1909,60 @@ TEST_CASE("compiled Material integers preserve the exact float-backed ABI bounda
                                         "int-overflow.json"));
 }
 
+TEST_CASE("compiled Material Applications carry validated Curve and Gradient stops")
+{
+    const auto decode = [](std::string_view type, std::string_view stops) {
+        auto document = fixture("scene-program");
+        const jsoncons::json name{"u_" + std::string{type}};
+        for (auto& entry : document["resources"]["materialInterfaces"].array_range())
+            if (entry["id"] == "scene-postprocess-material")
+                entry["parameters"].push_back(jsoncons::json::object(
+                    {{"name", name}, {"type", type}, {"rendererBinding", nullptr}}));
+        for (auto& scene : document["definitions"]["scenes"].array_range())
+            for (auto& event : scene["program"]["events"].array_range())
+                if (event["instruction"]["id"] == "postprocess-add")
+                    event["instruction"]["materialParameters"].push_back(jsoncons::json::object(
+                        {{"name", name},
+                         {"type", type},
+                         {"source",
+                          jsoncons::json::object(
+                              {{"kind", "literal"},
+                               {"value", jsoncons::json::object(
+                                             {{"type", type},
+                                              {"value", jsoncons::json::parse(stops)}})}})}}));
+        return decode_compiled_project(document, "material-lut.json");
+    };
+    const auto literal = [](const CompiledProject& project) {
+        for (const auto& scene : project.scenes())
+            for (const auto& instruction : scene.program.instructions)
+                if (const auto* effect = std::get_if<PostprocessEffectInstruction>(&instruction);
+                    effect && effect->material_parameters.size() == 2)
+                    return std::get<MaterialApplicationLiteralSource>(
+                               effect->material_parameters.back().source)
+                        .value;
+        return MaterialParameterValue{};
+    };
+
+    const auto curve =
+        decode("curve", R"([{"t":0,"value":-2,"mode":"smooth"},{"t":0.5,"value":3,"mode":"linear"},
+                            {"t":0.5,"value":0,"mode":"linear"}])");
+    REQUIRE(curve);
+    CHECK((literal(curve.value()) ==
+           MaterialParameterValue{MaterialCurveValue{{{0.0, -2.0, MaterialCurveMode::Smooth},
+                                                      {0.5, 3.0, MaterialCurveMode::Linear},
+                                                      {0.5, 0.0, MaterialCurveMode::Linear}}}}));
+    const auto gradient = decode("gradient", R"([{"t":0.25,"rgba":[1,0.5,0,1]}])");
+    REQUIRE(gradient);
+    CHECK((literal(gradient.value()) ==
+           MaterialParameterValue{MaterialGradientValue{{{0.25, {1.0, 0.5, 0.0, 1.0}}}}}));
+
+    CHECK_FALSE(decode("curve", "[]"));
+    CHECK_FALSE(decode("curve", R"([{"t":1,"value":0,"mode":"linear"},
+                                    {"t":0,"value":0,"mode":"linear"}])"));
+    CHECK_FALSE(decode("curve", R"([{"t":0,"value":0}])"));
+    CHECK_FALSE(decode("gradient", R"([{"t":0,"rgba":[1,1,1,1.5]}])"));
+}
+
 TEST_CASE("compiled project settings require the current interaction presentation contract")
 {
     auto document = fixture("minimal");

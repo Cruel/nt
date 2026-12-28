@@ -14,6 +14,7 @@
 
 #include "noveltea/core/diagnostic.hpp"
 #include "noveltea/core/domain_ids.hpp"
+#include "noveltea/core/material_parameter_lut.hpp"
 
 namespace noveltea::core {
 
@@ -55,8 +56,9 @@ struct RichTextMaterialColor {
     bool operator==(const RichTextMaterialColor&) const = default;
 };
 
-using RichTextMaterialValue = std::variant<float, std::array<float, 2>, std::array<float, 3>,
-                                           std::array<float, 4>, RichTextMaterialColor, int, bool>;
+using RichTextMaterialValue =
+    std::variant<float, std::array<float, 2>, std::array<float, 3>, std::array<float, 4>,
+                 RichTextMaterialColor, int, bool, MaterialCurveValue, MaterialGradientValue>;
 
 struct RichTextMaterialOverride {
     std::string name;

@@ -67,7 +67,37 @@ parameters: {
 }
 ```
 
-For custom shader inputs, `type` is the logical authoring/runtime type layered over NovelTea's portable physical `vec4` shader ABI. Supported logical types are `float`, `vec2`, `vec3`, `vec4`, `color`, `int`, and `bool`. Once a logical type or renderer binding has been introduced by a preset/base Material, descendants may override the value or editor metadata but may not reinterpret that inherited type/binding. Unbound inputs without an authored value receive deterministic zero/false defaults; `int` values are restricted to `[-16777216, 16777216]` so they remain exact through the physical float representation.
+For custom shader inputs, `type` is the logical authoring/runtime type layered over NovelTea's portable physical `vec4` shader ABI. Supported logical types are `float`, `vec2`, `vec3`, `vec4`, `color`, `int`, `bool`, `curve`, and `gradient`. Once a logical type or renderer binding has been introduced by a preset/base Material, descendants may override the value or editor metadata but may not reinterpret that inherited type/binding. Unbound inputs without an authored value receive deterministic zero/false defaults; `int` values are restricted to `[-16777216, 16777216]` so they remain exact through the physical float representation.
+
+### Curves and gradients
+
+A `curve` or `gradient` parameter holds its stops inline, as the whole value:
+
+```yaml
+parameters:
+  u_falloff:
+    type: curve
+    value:
+      - { t: 0, value: 0, mode: smooth }
+      - { t: 1, value: 2.5, mode: linear }
+  u_ramp:
+    type: gradient
+    value:
+      - { t: 0, rgba: [1, 0.2, 0, 1] }
+      - { t: 1, rgba: [0, 0, 0.4, 0] }
+```
+
+- A value has 1 to 16 stops. `t` is from 0 to 1 and never decreases. Two stops at the same `t` make a hard step.
+- `mode` (`linear` or `smooth`) shapes the segment from that stop to the next. Curve values may be negative or above 1.
+- `rgba` is straight-alpha sRGB from 0 to 1. Colors blend in linear light, and alpha blends linearly.
+- Without a value, a curve rises from 0 to 1 and a gradient runs from black to white.
+- An override replaces all stops.
+
+Only authored data can set them: a Material, a Material Application or a Text Style. Lua, Scene parameter changes, motion tracks, Properties and rich-text markup cannot, and they accept no renderer binding.
+
+A custom shader must have the parameter declared in its Material before it can sample it. See [Curve and gradient parameters](SHADER.md#curve-and-gradient-parameters). `engine-3d-mtoon` rejects both types because it uses all 16 sampler stages.
+
+### Texture overrides
 
 Texture overrides separate source ownership from sampling policy. Author-owned slots may contain a `source`, `address` (`clamp` or `repeat`), `filter` (`nearest` or `linear` after runtime lowering), binding metadata, and editor metadata. Renderer-owned slots never accept an authored source, but may store sparse `address`/`filter` policy when their role contract explicitly permits it. A missing `source` therefore means either that the current Material inherits an author-owned source or that the source is renderer-owned; an empty URI is not a valid way to clear a texture. `engine.draw_texture` additionally permits `filter: "inherit"`, which preserves the draw image's nearest/linear sampling while applying the Material's address mode.
 

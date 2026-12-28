@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "../material_parameter_lut_json.hpp"
 #include "../motion_policy_codec.hpp"
 #include "../audio_filter_codec.hpp"
 #include "../audio_loop_codec.hpp"
@@ -757,6 +758,10 @@ std::string_view encode_material_application_parameter_type(compiled::MaterialPa
         return "int";
     case compiled::MaterialParameterType::Bool:
         return "bool";
+    case compiled::MaterialParameterType::Curve:
+        return "curve";
+    case compiled::MaterialParameterType::Gradient:
+        return "gradient";
     }
     return "float";
 }
@@ -782,6 +787,10 @@ decode_material_application_parameter_type(Decoder& d, const jsoncons::json& val
         return compiled::MaterialParameterType::Int;
     if (*text == "bool")
         return compiled::MaterialParameterType::Bool;
+    if (*text == "curve")
+        return compiled::MaterialParameterType::Curve;
+    if (*text == "gradient")
+        return compiled::MaterialParameterType::Gradient;
     d.error(k_variant, "Unknown Material Application parameter type '" + *text + "'.",
             std::string(pointer));
     return std::nullopt;
@@ -1199,6 +1208,12 @@ jsoncons::json encode_material_parameter_value(const compiled::MaterialParameter
                                    {{"r", item.r}, {"g", item.g}, {"b", item.b}, {"a", item.a}})}});
             else if constexpr (std::is_same_v<T, std::int64_t>)
                 return jsoncons::json::object({{"type", "int"}, {"value", item}});
+            else if constexpr (std::is_same_v<T, MaterialCurveValue>)
+                return jsoncons::json::object(
+                    {{"type", "curve"}, {"value", material_curve_to_json(item)}});
+            else if constexpr (std::is_same_v<T, MaterialGradientValue>)
+                return jsoncons::json::object(
+                    {{"type", "gradient"}, {"value", material_gradient_to_json(item)}});
             else
                 return jsoncons::json::object({{"type", "bool"}, {"value", item}});
         },
@@ -1290,6 +1305,18 @@ decode_material_parameter_value(Decoder& d, const jsoncons::json& value, std::st
     if (*type == "bool") {
         auto flag = d.boolean(*payload, child(pointer, "value"));
         return flag ? std::optional<compiled::MaterialParameterValue>{*flag} : std::nullopt;
+    }
+    if (*type == "curve") {
+        if (auto curve = material_curve_from_json(*payload))
+            return compiled::MaterialParameterValue{std::move(*curve)};
+        d.error(k_value, "Material curve stops are invalid.", child(pointer, "value"));
+        return std::nullopt;
+    }
+    if (*type == "gradient") {
+        if (auto gradient = material_gradient_from_json(*payload))
+            return compiled::MaterialParameterValue{std::move(*gradient)};
+        d.error(k_value, "Material gradient stops are invalid.", child(pointer, "value"));
+        return std::nullopt;
     }
     d.error(k_variant, "Unknown Material Parameter value type '" + *type + "'.",
             child(pointer, "type"));

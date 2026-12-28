@@ -421,6 +421,65 @@ describe('focused Material editor', () => {
     expect(screen.queryByText('Orphaned texture: s_texColor')).not.toBeInTheDocument();
   });
 
+  it('declares and edits a Curve and a Gradient through native history', async () => {
+    const project = createAuthoringProject();
+    project.materials.ramp = {
+      id: 'ramp',
+      label: 'Ramp',
+      data: {
+        ...defaultMaterialData('Ramp', 'engine-2d'),
+        shader: { fragment: { kind: 'project', path: 'shaders/ramp.fs.sc' } },
+      },
+    };
+    admitNativeRendererCommandFixture(project);
+    render(<MaterialEditor tab={materialTab('ramp')} />);
+    const read = (name: string) =>
+      useProjectStore.getState().admittedProject!.materials.ramp!.data.parameters[name];
+    const declare = (name: string, button: string) => {
+      fireEvent.change(screen.getByLabelText('New curve or gradient parameter name'), {
+        target: { value: name },
+      });
+      fireEvent.click(screen.getByRole('button', { name: button }));
+    };
+    const start = { t: 0, value: 0, mode: 'linear' };
+    const end = { t: 1, value: 1, mode: 'linear' };
+
+    declare('u_curve', 'Add curve');
+    await waitFor(() => expect(read('u_curve')).toEqual({ type: 'curve', value: [start, end] }));
+    const curve = within(screen.getByRole('group', { name: 'u_curve' }));
+    fireEvent.click(curve.getByRole('button', { name: 'Add stop' }));
+    const middle = { t: 0.5, value: 0.5, mode: 'linear' };
+    await waitFor(() => expect(read('u_curve')?.value).toEqual([start, middle, end]));
+    fireEvent.keyDown(curve.getByRole('slider', { name: 'Move stop 2' }), { key: 'ArrowRight' });
+    await waitFor(() =>
+      expect(read('u_curve')?.value).toEqual([start, { ...middle, t: 0.51 }, end]),
+    );
+    fireEvent.change(curve.getByLabelText('Mode of stop 1'), { target: { value: 'smooth' } });
+    await waitFor(() =>
+      expect(read('u_curve')?.value).toMatchObject([{ mode: 'smooth' }, { t: 0.51 }, {}]),
+    );
+    fireEvent.click(curve.getByRole('button', { name: 'Delete stop 2' }));
+    const edited = [{ ...start, mode: 'smooth' }, end];
+    await waitFor(() => expect(read('u_curve')?.value).toEqual(edited));
+    await act(async () => expect((await useCommandStore.getState().undoAsync()).ok).toBe(true));
+    expect(read('u_curve')?.value).toHaveLength(3);
+    await act(async () => expect((await useCommandStore.getState().redoAsync()).ok).toBe(true));
+    expect(read('u_curve')?.value).toEqual(edited);
+
+    declare('u_ramp', 'Add gradient');
+    await waitFor(() => expect(read('u_ramp')?.type).toBe('gradient'));
+    const ramp = within(screen.getByRole('group', { name: 'u_ramp' }));
+    fireEvent.click(ramp.getByRole('button', { name: 'Choose color of stop 1' }));
+    const color = within(await screen.findByRole('dialog')).getAllByRole('textbox')[0]!;
+    fireEvent.focus(color);
+    fireEvent.change(color, { target: { value: '#ff000080' } });
+    fireEvent.keyDown(color, { key: 'Enter' });
+    fireEvent.blur(color);
+    await waitFor(() =>
+      expect(read('u_ramp')?.value).toMatchObject([{ t: 0, rgba: [1, 0, 0, 0.502] }, { t: 1 }]),
+    );
+  });
+
   it('shows the reflected stage for an author-owned custom sampler', () => {
     const project = createAuthoringProject();
     project.materials.panel = {

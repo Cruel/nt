@@ -147,6 +147,26 @@ void certify(const std::filesystem::path& fixture_root)
             slots.at("s_data").at("alphaInterpretation") == "straight" &&
             !slots.at("s_texColor").contains("colorSpace"),
         "Author slots default to linear straight texels; renderer slots have no interpretation");
+    const auto luts = resolve_textures("lab-inherited", *material, "{}",
+                                       R"({"u_curve":{"type":"curve","value":
+            [{"t":0,"value":-2,"mode":"smooth"},{"t":1,"value":3,"mode":"linear"}]},
+            "u_ramp":{"type":"gradient","value":[{"t":0,"rgba":[1,0.5,0,1]}]}})");
+    require(luts.accepted && Json::parse(luts.effective_json).at("parameterLut") == true &&
+                !Json::parse(interpreted.effective_json).contains("parameterLut"),
+            "Only Materials with a Curve or Gradient request the parameter strip");
+    const auto unordered = resolve_textures("lab-inherited", *material, "{}",
+                                            R"({"u_curve":{"type":"curve","value":
+            [{"t":1,"value":0,"mode":"linear"},{"t":0,"value":1,"mode":"linear"}]}})");
+    require(!unordered.accepted && has(unordered.diagnostics, "/data/parameters/u_curve/value"),
+            "Curve stops must be in ascending order");
+    auto mtoon = Json::parse(preset->snapshot().normalized_json);
+    mtoon.at("data")["base"] = Json::parse(R"({"kind":"preset","preset":"engine-3d-mtoon"})");
+    mtoon.at("data")["textures"] = Json::object();
+    mtoon.at("data")["parameters"] =
+        Json::parse(R"({"u_ramp":{"type":"gradient","value":[{"t":0,"rgba":[1,0,0,1]}]}})");
+    const auto full = resolve_material("lab-toon", mtoon.to_string(), lookup, fixture.root);
+    require(!full.accepted && has(full.diagnostics, "/data/parameters/u_ramp/type"),
+            "MToon has no sampler stage left for the parameter strip");
     const auto unread = resolve_textures("lab-inherited", *material, premultiplied);
     require(unread.accepted &&
                 has(unread.diagnostics, "/data/textures/s_detail/alphaInterpretation"),

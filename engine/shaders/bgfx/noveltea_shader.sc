@@ -28,6 +28,31 @@ vec3 noveltea_linear_to_srgb(highp vec3 linear_rgb)
                step(vec3_splat(0.0031308), c));
 }
 
+// The compiler defines NOVELTEA_PARAM_LUT_STAGE only for Materials that declare a Curve or
+// Gradient parameter, so other Materials keep that sampler stage.
+#ifdef NOVELTEA_PARAM_LUT_STAGE
+SAMPLER2D(s_paramLut, NOVELTEA_PARAM_LUT_STAGE);
+
+// `param` is the parameter's packed uniform: (strip row V, minimum, maximum, active).
+highp vec4 noveltea_param_lut_texel(highp vec4 param, highp float t)
+{
+    // Stops 0 and 1 sit on the first and last of the 128 texel centers.
+    highp float u = (clamp(t, 0.0, 1.0) * 127.0 + 0.5) / 128.0;
+    return param.y + (param.z - param.y) * texture2DLod(s_paramLut, vec2(u, param.x), 0.0);
+}
+
+highp float noveltea_sample_curve(highp vec4 param, highp float t)
+{
+    return param.w > 0.5 ? noveltea_param_lut_texel(param, t).x : 0.0;
+}
+
+// Returns straight-alpha linear-light RGBA.
+highp vec4 noveltea_sample_gradient(highp vec4 param, highp float t)
+{
+    return param.w > 0.5 ? noveltea_param_lut_texel(param, t) : vec4_splat(0.0);
+}
+#endif
+
 // `output_pipeline` is the renderer-owned `vec4 u_outputPipeline`.
 // x: 0 SDR, 1 linear HDR. y: 1 when s_texColor already holds linear light (HDR only).
 // z: 1 when the Blend Mode needs source RGB within [0, 1] (HDR Screen and Multiply). w: reserved.

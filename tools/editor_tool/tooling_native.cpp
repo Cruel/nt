@@ -2050,6 +2050,7 @@ Json run_command(std::string_view command, const Json& request)
                     .interface_fingerprint =
                         json_access::value_or(value, "interfaceFingerprint", std::string{}),
                     .shader_output = *shader_output,
+.parameter_lut = json_access::value_or(value, "parameterLut", false),
                 };
                 auto result = compiler.compile_source_program(source_request, options);
                 std::vector<noveltea::ShaderCompileDiagnostic> program_diagnostics =
@@ -2085,6 +2086,7 @@ Json run_command(std::string_view command, const Json& request)
                 .interface_fingerprint =
                     json_access::value_or(value, "interfaceFingerprint", std::string{}),
                 .shader_output = *shader_output,
+.parameter_lut = json_access::value_or(value, "parameterLut", false),
             };
             auto result = compiler.compile_source_program(source_request, options);
             success = success && result.success();

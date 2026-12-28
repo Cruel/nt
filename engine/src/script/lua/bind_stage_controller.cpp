@@ -819,8 +819,38 @@ std::optional<MaterialValue> material_arg(lua_State* state, MaterialType type, i
         if (lua_isboolean(state, index))
             return MaterialValue{lua_toboolean(state, index) != 0};
         break;
+    case MaterialType::Curve:
+    case MaterialType::Gradient:
+        break; // Authored data only.
     }
     return std::nullopt;
+}
+
+// Same stop fields as the authored value.
+template<typename Lut> void push_lut_stops(lua_State* state, const Lut& lut)
+{
+    lua_createtable(state, static_cast<int>(lut.stops.size()), 0);
+    lua_Integer index = 0;
+    for (const auto& stop : lut.stops) {
+        lua_createtable(state, 0, 3);
+        lua_pushnumber(state, stop.t);
+        lua_setfield(state, -2, "t");
+        if constexpr (std::is_same_v<Lut, core::MaterialCurveValue>) {
+            lua_pushnumber(state, stop.value);
+            lua_setfield(state, -2, "value");
+            lua_pushstring(state,
+                           stop.mode == core::MaterialCurveMode::Smooth ? "smooth" : "linear");
+            lua_setfield(state, -2, "mode");
+        } else {
+            lua_createtable(state, 4, 0);
+            for (std::size_t channel = 0; channel < stop.rgba.size(); ++channel) {
+                lua_pushnumber(state, stop.rgba[channel]);
+                lua_rawseti(state, -2, static_cast<lua_Integer>(channel + 1));
+            }
+            lua_setfield(state, -2, "rgba");
+        }
+        lua_rawseti(state, -2, ++index);
+    }
 }
 
 void push_material_value(lua_State* state, const MaterialValue& value)
@@ -834,6 +864,9 @@ void push_material_value(lua_State* state, const MaterialValue& value)
                 lua_pushinteger(state, static_cast<lua_Integer>(item));
             else if constexpr (std::is_same_v<T, bool>)
                 lua_pushboolean(state, item);
+            else if constexpr (std::is_same_v<T, core::MaterialCurveValue> ||
+                               std::is_same_v<T, core::MaterialGradientValue>)
+                push_lut_stops(state, item);
             else {
                 const auto values = [&] {
                     if constexpr (std::is_same_v<T, core::compiled::MaterialColorValue>)
@@ -3559,7 +3592,9 @@ StageControllerContext::material_parameter(core::StageOccurrenceId id,
                     std::visit(
                         [&](const auto& value) {
                             using T = std::decay_t<decltype(value)>;
-                            if constexpr (!std::is_same_v<T, std::int64_t>)
+                            if constexpr (!std::is_same_v<T, std::int64_t> &&
+                                          !std::is_same_v<T, core::MaterialCurveValue> &&
+                                          !std::is_same_v<T, core::MaterialGradientValue>)
                                 if (std::holds_alternative<T>(motion_base))
                                     motion_base = value;
                         },
@@ -3597,6 +3632,9 @@ bool StageControllerContext::set_material_parameter(core::StageOccurrenceId id,
                 return core::compiled::material_int_is_exact(item);
             else if constexpr (std::is_same_v<T, bool>)
                 return true;
+            else if constexpr (std::is_same_v<T, core::MaterialCurveValue> ||
+                               std::is_same_v<T, core::MaterialGradientValue>)
+                return false; // Authored data only.
             else if constexpr (std::is_same_v<T, core::compiled::MaterialColorValue>)
                 return finite(item.r) && finite(item.g) && finite(item.b) && finite(item.a);
             else

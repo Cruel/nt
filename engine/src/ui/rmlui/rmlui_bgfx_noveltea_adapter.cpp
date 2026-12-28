@@ -472,6 +472,7 @@ struct BgfxRenderInterface::Adapter final : rmlui_bgfx::ShaderProvider,
         auto draw_inputs = standard_inputs;
         draw_inputs.premultiplied_textures =
             bgfx_backend::premultiplied_texture_stages(*material, resolved.program->samplers);
+        std::vector<std::pair<std::string_view, ShaderUniformValue>> lut_parameters;
         for (const auto& uniform : resolved.program->uniforms) {
             const MaterialUniformAssignment* assignment =
                 find_uniform_assignment(*material, uniform.name);
@@ -514,10 +515,33 @@ struct BgfxRenderInterface::Adapter final : rmlui_bgfx::ShaderProvider,
                     occurrence_value = ShaderUniformValue{value};
                 }
             }
+            if (bgfx_backend::is_material_lut_type(uniform.type)) {
+                lut_parameters.emplace_back(uniform.name, occurrence_value ? *occurrence_value
+                                                          : assignment     ? assignment->value
+                                                                           : uniform.default_value);
+                continue;
+            }
             const std::array<float, 4> value = bound_uniform_value(
                 uniform, assignment, occurrence_value ? &*occurrence_value : nullptr, context,
                 draw_inputs);
             bgfx::setUniform(uniform_handle(uniform.name), value.data());
+        }
+
+        if (!lut_parameters.empty()) {
+            std::vector<const ShaderUniformValue*> values;
+            for (const auto& [name, value] : lut_parameters)
+                values.push_back(&value);
+            const auto lut = parameter_luts.resolve(values);
+            if (!lut) {
+                error("RmlUi decorator Curve and Gradient strip is unavailable");
+                return false;
+            }
+            for (std::size_t row = 0; row < lut_parameters.size(); ++row)
+                bgfx::setUniform(uniform_handle(lut_parameters[row].first),
+                                 lut->parameters[row].data());
+            bgfx::setTexture(contract->parameter_lut_stage,
+                             sampler_handle(bgfx_backend::material_lut_sampler_name), lut->texture,
+                             bgfx_backend::bgfx_sampler_flags(MaterialTextureSampler::ClampLinear));
         }
 
         for (const auto& sampler : resolved.program->samplers) {
@@ -652,6 +676,7 @@ struct BgfxRenderInterface::Adapter final : rmlui_bgfx::ShaderProvider,
                 bgfx::destroy(texture);
         }
         textures.clear();
+        parameter_luts.clear();
         for (auto& [_, sampler] : samplers) {
             if (bgfx::isValid(sampler))
                 bgfx::destroy(sampler);
@@ -715,6 +740,7 @@ struct BgfxRenderInterface::Adapter final : rmlui_bgfx::ShaderProvider,
     std::unordered_map<std::string, bgfx::UniformHandle> uniforms;
     std::unordered_map<std::string, bgfx::UniformHandle> samplers;
     std::unordered_map<std::string, bgfx::TextureHandle> textures;
+    bgfx_backend::MaterialLutCache parameter_luts;
 };
 
 std::optional<rmlui_bgfx::SurfaceMetrics>

@@ -19,6 +19,8 @@ import {
   type ResolvedMaterialData,
 } from './authoring-materials';
 import {
+  defaultMaterialLutValue,
+  isMaterialLutType,
   isUniformValueCompatible,
   shaderInputBindingValues,
   shaderRoleValues,
@@ -174,6 +176,7 @@ export const shaderSourceProgramRequestSchema = strict({
   interfaceContract: z.string().min(1),
   interfaceFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
   shaderOutput: z.enum(materialShaderOutputValues).optional(),
+  parameterLut: z.literal(true).optional(),
 });
 export const shaderSourceProgramsSchema = strict({
   schema: z.literal(SHADER_SOURCE_PROGRAMS_SCHEMA),
@@ -243,6 +246,9 @@ function customProgramRequest(resolved: ResolvedMaterialData) {
     interfaceContract: resolved.interfaceContract,
     interfaceFingerprint: resolved.interfaceFingerprint,
     ...(dualModeCustomFragment ? { shaderOutput: 'sdr-and-linear-hdr' as const } : {}),
+    ...(Object.values(resolved.parameters).some((parameter) => isMaterialLutType(parameter.type))
+      ? { parameterLut: true as const }
+      : {}),
   };
 }
 async function programKey(resolved: ResolvedMaterialData): Promise<string> {
@@ -311,6 +317,9 @@ function isBgfxPredefinedUniform(name: string): boolean {
 
 function implicitUniformDefault(type: ShaderUniformType): ShaderUniformValue {
   switch (type) {
+    case 'curve':
+    case 'gradient':
+      return defaultMaterialLutValue(type);
     case 'float':
     case 'int':
       return 0;

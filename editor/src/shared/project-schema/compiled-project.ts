@@ -14,6 +14,7 @@ import {
   compositionSurfacesSchema,
 } from './authoring-composition-contract';
 import { entityIdSchema, layoutContractIdSchema } from './authoring-common';
+import { materialCurveValueSchema, materialGradientValueSchema } from './authoring-shaders';
 import {
   layered2dBlinkSchema,
   model3dProfileSchema,
@@ -166,6 +167,8 @@ const compiledMaterialParameterTypeSchema = z.enum([
   'color',
   'int',
   'bool',
+  'curve',
+  'gradient',
 ]);
 const compiledMaterialParameterValueSchema = z.discriminatedUnion('type', [
   strict({ type: z.literal('float'), value: z.number().finite() }),
@@ -200,6 +203,8 @@ const compiledMaterialParameterValueSchema = z.discriminatedUnion('type', [
     value: z.number().int().min(-16_777_216).max(16_777_216),
   }),
   strict({ type: z.literal('bool'), value: z.boolean() }),
+  strict({ type: z.literal('curve'), value: materialCurveValueSchema }),
+  strict({ type: z.literal('gradient'), value: materialGradientValueSchema }),
 ]);
 const compiledMaterialParameterSchema = strict({
   name: z.string().min(1),

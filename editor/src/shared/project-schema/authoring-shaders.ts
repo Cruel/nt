@@ -20,6 +20,8 @@ export const shaderUniformTypeValues = [
   'color',
   'int',
   'bool',
+  'curve',
+  'gradient',
 ] as const;
 export const shaderInputBindingValues = [
   'engine.time',
@@ -53,22 +55,58 @@ export type ShaderUniformType = (typeof shaderUniformTypeValues)[number];
 export type ShaderInputBinding = (typeof shaderInputBindingValues)[number];
 export type ShaderSamplerBinding = (typeof shaderSamplerBindingValues)[number];
 
+/** Values of one scalar, vector or color, which can change while the game runs. */
+export const plainShaderUniformValueSchema = z.union([
+  z.null(),
+  z.number().finite(),
+  z.boolean(),
+  z.tuple([z.number().finite(), z.number().finite()]),
+  z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+  z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()]),
+  z
+    .object({
+      r: z.number().finite(),
+      g: z.number().finite(),
+      b: z.number().finite(),
+      a: z.number().finite(),
+    })
+    .strict(),
+]);
+
+export const MATERIAL_LUT_MAX_STOPS = 16;
+export const MATERIAL_CURVE_MAX_MAGNITUDE = 16_777_216;
+export const materialCurveModeValues = ['linear', 'smooth'] as const;
+const lutPositionSchema = z.number().min(0).max(1).describe('Position from 0 to 1.');
+export const materialCurveStopSchema = z
+  .object({
+    t: lutPositionSchema,
+    value: z.number().min(-MATERIAL_CURVE_MAX_MAGNITUDE).max(MATERIAL_CURVE_MAX_MAGNITUDE),
+    mode: z.enum(materialCurveModeValues).describe('How the curve reaches the next stop.'),
+  })
+  .strict();
+const unitChannelSchema = z.number().min(0).max(1);
+export const materialGradientStopSchema = z
+  .object({
+    t: lutPositionSchema,
+    rgba: z
+      .tuple([unitChannelSchema, unitChannelSchema, unitChannelSchema, unitChannelSchema])
+      .describe('Straight-alpha sRGB color. Colors blend in linear light.'),
+  })
+  .strict();
+export const materialCurveValueSchema = z
+  .array(materialCurveStopSchema)
+  .min(1)
+  .max(MATERIAL_LUT_MAX_STOPS);
+export const materialGradientValueSchema = z
+  .array(materialGradientStopSchema)
+  .min(1)
+  .max(MATERIAL_LUT_MAX_STOPS);
+
 export const shaderUniformValueSchema = z
   .union([
-    z.null(),
-    z.number().finite(),
-    z.boolean(),
-    z.tuple([z.number().finite(), z.number().finite()]),
-    z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
-    z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()]),
-    z
-      .object({
-        r: z.number().finite(),
-        g: z.number().finite(),
-        b: z.number().finite(),
-        a: z.number().finite(),
-      })
-      .strict(),
+    ...plainShaderUniformValueSchema.options,
+    materialCurveValueSchema,
+    materialGradientValueSchema,
   ])
   .meta({ title: 'ShaderUniformValue' });
 
@@ -94,10 +132,38 @@ export const shaderSamplerDataSchema = z
   .strict();
 
 export type ShaderUniformValue = z.infer<typeof shaderUniformValueSchema>;
+export type PlainShaderUniformValue = z.infer<typeof plainShaderUniformValueSchema>;
+export type MaterialCurveStop = z.infer<typeof materialCurveStopSchema>;
+export type MaterialGradientStop = z.infer<typeof materialGradientStopSchema>;
+export const materialLutTypeValues = ['curve', 'gradient'] as const;
+export type MaterialLutType = (typeof materialLutTypeValues)[number];
+
+export function isMaterialLutType(type: string | undefined): type is MaterialLutType {
+  return type === 'curve' || type === 'gradient';
+}
+
+export function defaultMaterialLutValue(type: 'curve'): MaterialCurveStop[];
+export function defaultMaterialLutValue(type: 'gradient'): MaterialGradientStop[];
+export function defaultMaterialLutValue(
+  type: MaterialLutType,
+): MaterialCurveStop[] | MaterialGradientStop[];
+export function defaultMaterialLutValue(
+  type: MaterialLutType,
+): MaterialCurveStop[] | MaterialGradientStop[] {
+  return type === 'curve'
+    ? [
+        { t: 0, value: 0, mode: 'linear' },
+        { t: 1, value: 1, mode: 'linear' },
+      ]
+    : [
+        { t: 0, rgba: [0, 0, 0, 1] },
+        { t: 1, rgba: [1, 1, 1, 1] },
+      ];
+}
 export type ShaderColorValue = { r: number; g: number; b: number; a: number };
 export type ShaderUniformData = z.infer<typeof shaderUniformDataSchema>;
 
-export function normalizedShaderColorValue(value: ShaderUniformValue): ShaderColorValue {
+export function normalizedShaderColorValue(value: PlainShaderUniformValue): ShaderColorValue {
   if (Array.isArray(value) && value.length === 4)
     return { r: value[0], g: value[1], b: value[2], a: value[3] };
   return value as ShaderColorValue;
@@ -151,6 +217,17 @@ export function compiledShaderFetchProjectRelativePath(runtimePath: string): str
 export function isUniformValueCompatible(type: ShaderUniformType, value: unknown): boolean {
   if (value === null || value === undefined) return true;
   switch (type) {
+    case 'curve':
+    case 'gradient': {
+      const parsed = (
+        type === 'curve' ? materialCurveValueSchema : materialGradientValueSchema
+      ).safeParse(value);
+      // Equal positions are allowed: they author a hard step.
+      return (
+        parsed.success &&
+        parsed.data.every((stop, index, stops) => index === 0 || stops[index - 1].t <= stop.t)
+      );
+    }
     case 'float':
       return typeof value === 'number' && Number.isFinite(value);
     case 'int':

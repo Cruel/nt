@@ -795,13 +795,14 @@ bool validate_structural_model(const compiled::CompiledProjectInput& input,
     }
     for (const auto& material : input.material_interfaces) {
         if (!enum_at_most(material.role, compiled::MaterialRole::Simulation) ||
-            std::any_of(
-                material.parameters.begin(), material.parameters.end(),
-                [](const compiled::MaterialParameterDeclaration& parameter) {
-                    return parameter.name.empty() ||
-                           !enum_at_most(parameter.type, compiled::MaterialParameterType::Bool) ||
-                           (parameter.renderer_binding && parameter.renderer_binding->empty());
-                })) {
+            std::any_of(material.parameters.begin(), material.parameters.end(),
+                        [](const compiled::MaterialParameterDeclaration& parameter) {
+                            return parameter.name.empty() ||
+                                   !enum_at_most(parameter.type,
+                                                 compiled::MaterialParameterType::Gradient) ||
+                                   (parameter.renderer_binding &&
+                                    parameter.renderer_binding->empty());
+                        })) {
             diagnostics = invalid_model("Material runtime interface is invalid");
             return false;
         }

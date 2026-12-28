@@ -2,6 +2,7 @@
 #ifndef NOVELTEA_RENDER_SHADER_HPP
 #define NOVELTEA_RENDER_SHADER_HPP
 
+#include "noveltea/core/material_parameter_lut.hpp"
 #include "noveltea/math/geometry.hpp"
 
 #include <array>
@@ -55,6 +56,8 @@ enum class ShaderUniformType {
     Color,
     Int,
     Bool,
+    Curve,
+    Gradient,
 };
 
 struct ShaderColor {
@@ -67,7 +70,8 @@ struct ShaderColor {
 
 using ShaderUniformValue =
     std::variant<std::monostate, float, std::array<float, 2>, std::array<float, 3>,
-                 std::array<float, 4>, ShaderColor, int, bool>;
+                 std::array<float, 4>, ShaderColor, int, bool, core::MaterialCurveValue,
+                 core::MaterialGradientValue>;
 
 enum class ShaderSamplerType {
     Texture2D,

@@ -1,6 +1,7 @@
 #include "noveltea/core/rich_text_codec.hpp"
 
 #include "noveltea/core/json_access.hpp"
+#include "material_parameter_lut_json.hpp"
 
 #include <jsoncons/json.hpp>
 
@@ -39,6 +40,12 @@ jsoncons::json encode_material_value(const RichTextMaterialValue& value)
                 return jsoncons::json::object({{"kind", "bool"}, {"value", item}});
             else if constexpr (std::is_same_v<T, int>)
                 return jsoncons::json::object({{"kind", "int"}, {"value", item}});
+            else if constexpr (std::is_same_v<T, MaterialCurveValue>)
+                return jsoncons::json::object(
+                    {{"kind", "curve"}, {"value", material_curve_to_json(item)}});
+            else if constexpr (std::is_same_v<T, MaterialGradientValue>)
+                return jsoncons::json::object(
+                    {{"kind", "gradient"}, {"value", material_gradient_to_json(item)}});
             else
                 return jsoncons::json::object({{"kind", "float"}, {"value", item}});
         },
@@ -116,6 +123,16 @@ std::optional<RichTextMaterialValue> decode_material_value(const jsoncons::json&
     if (kind == "bool") {
         if (const auto parsed = json_access::get<bool>(*payload))
             return RichTextMaterialValue{*parsed};
+        return std::nullopt;
+    }
+    if (kind == "curve") {
+        if (auto curve = material_curve_from_json(*payload))
+            return RichTextMaterialValue{std::move(*curve)};
+        return std::nullopt;
+    }
+    if (kind == "gradient") {
+        if (auto gradient = material_gradient_from_json(*payload))
+            return RichTextMaterialValue{std::move(*gradient)};
         return std::nullopt;
     }
     if ((kind == "vector" || kind == "color") && payload->is_array()) {

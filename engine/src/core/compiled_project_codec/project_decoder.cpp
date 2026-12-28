@@ -1039,7 +1039,9 @@ detail::decode_material_interface(Decoder& decoder, const jsoncons::json& item,
                                              {"vec4", MaterialParameterType::Vec4},
                                              {"color", MaterialParameterType::Color},
                                              {"int", MaterialParameterType::Int},
-                                             {"bool", MaterialParameterType::Bool}})
+                                             {"bool", MaterialParameterType::Bool},
+                                             {"curve", MaterialParameterType::Curve},
+                                             {"gradient", MaterialParameterType::Gradient}})
                                       : std::nullopt;
                       std::optional<std::string> binding;
                       bool binding_ok = binding_value != nullptr;

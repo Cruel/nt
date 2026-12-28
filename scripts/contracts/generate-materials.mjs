@@ -162,6 +162,13 @@ function validateRegistry(registry) {
       expectArray(reserved[key], `${base}.reservedInterface.${key}`);
     expectArray(role.standardSemanticAvailability, `${base}.standardSemanticAvailability`);
     expectObject(role.pipelineState, `${base}.pipelineState`);
+    // Kept out of the fingerprint: only programs that declare a LUT parameter depend on it.
+    if (!Number.isInteger(role.parameterLutStage) || role.parameterLutStage < 0 ||
+        role.parameterLutStage > 15)
+      fail(`${base}.parameterLutStage must be a WebGL 2 sampler stage.`);
+    if (reserved.samplers.some((sampler) =>
+        sampler.stage === role.parameterLutStage && sampler.sourceOwnership === 'renderer'))
+      fail(`${base}.parameterLutStage collides with a renderer sampler.`);
 
     if (['engine-2d', 'engine-3d', 'simulation'].includes(role.id)) {
       for (const uniform of reserved.rendererUniforms) {
@@ -226,6 +233,12 @@ function validateRegistry(registry) {
     expectObject(preset.preview, `${base}.preview`);
 
     const roleContract = roles.find((candidate) => candidate.id === role);
+    if ('parameterLut' in preset && preset.parameterLut !== false)
+      fail(`${base}.parameterLut may only be false.`);
+    if (preset.parameterLut !== false && roleContract.reservedInterface.samplers.some((sampler) =>
+        sampler.stage === roleContract.parameterLutStage &&
+        ['required', 'optional'].includes(preset.capabilities.samplers?.[sampler.name])))
+      fail(`${base} enables a sampler on the parameter LUT stage.`);
     const standardSemantics = new Set(
       roleContract.standardSemanticAvailability.map((entry) => entry.semantic),
     );
@@ -397,6 +410,7 @@ function generatedCpp(registry) {
     lines.push(`        .renderer_uniforms = role_${id}_renderer_uniforms,`);
     lines.push(`        .samplers = role_${id}_samplers,`);
     lines.push(`        .standard_semantics = role_${id}_standard_semantics,`);
+    lines.push(`        .parameter_lut_stage = ${role.parameterLutStage},`);
     lines.push('        .pipeline_state = {');
     lines.push(`            .blend = ${cppString(role.pipelineState.blend)},`);
     lines.push(`            .output_alpha = ${cppString(role.pipelineState.outputAlpha)},`);
@@ -437,6 +451,7 @@ function generatedCpp(registry) {
     lines.push(`        .sampler_capabilities = preset_${id}_sampler_capabilities,`);
     if (preset.capabilities.uniforms)
       lines.push(`        .uniform_capabilities = preset_${id}_uniform_capabilities,`);
+    if (preset.parameterLut === false) lines.push('        .parameter_lut = false,');
     lines.push(`        .default_parameters_json = ${cppString(canonicalJson(preset.defaultParameters))},`);
     lines.push('        .preview = {');
     lines.push(`            .fixture = ${cppString(preset.preview.fixture)},`);

@@ -45,7 +45,7 @@ The `shaderOutput` field is unavailable for this role. Material assignments requ
 
 The renderer supplies `s_prevState0` through `s_prevState3` at stages 0 through 3. Each samples
 its matching previous-state attachment with point filtering and clamp addressing. Author textures
-use stages 4 through 14. Stage 15 is reserved. The simulation vertex interface uses
+use stages 4 through 14. Stage 15 is reserved for [curves and gradients](#curve-and-gradient-parameters). The simulation vertex interface uses
 `a_position`, `a_texcoord0`, `v_texcoord0`, and `u_modelViewProj`.
 
 | Renderer-owned fragment uniform | Value |
@@ -112,9 +112,42 @@ Certification checks only the shader interface (declaration, reflection and role
 The shader author remains responsible for correct color-space conversions, blending
 assumptions, and linear-light arithmetic in both SDR and linear HDR modes.
 
-Custom `engine-2d` fragments continue to have sampler stages 1–12 available (including stage 12),
-while stage 0 (`s_texColor`) and stages 13–15 (`s_videoAlpha`, `s_visualMask`, `s_deformWeights`)
+Custom `engine-2d` fragments continue to have sampler stages 1–12 available (stage 12
+only while the Material declares no [curve or gradient](#curve-and-gradient-parameters)), while stage 0 (`s_texColor`) and stages 13–15 (`s_videoAlpha`, `s_visualMask`, `s_deformWeights`)
 remain renderer-owned.
+
+## Curve and gradient parameters
+
+When a Material declares a [`curve` or `gradient` parameter](MATERIAL.md#curves-and-gradients), its
+custom program gets one extra sampler, `s_paramLut`, and two helpers from `noveltea_shader.sc`:
+
+```glsl
+uniform vec4 u_falloff;
+uniform vec4 u_ramp;
+
+float strength = noveltea_sample_curve(u_falloff, t);
+vec4 color = noveltea_sample_gradient(u_ramp, t);
+```
+
+- Declare each parameter as an ordinary `vec4`. The renderer packs `(strip row, minimum, maximum, active)`
+  into it. Never read those channels directly.
+- `t` is clamped to 0 to 1. `noveltea_sample_gradient` returns straight-alpha **linear-light** RGBA.
+  Pass it to `noveltea_output_from_linear`, or convert it with `noveltea_linear_to_srgb` for display
+  output.
+- The helpers do not exist in programs whose Material declares neither type.
+
+All curves and gradients of a Material share one 128-texel-wide strip with one row each. The strip is
+`RGBA16F`, or `RGBA8` where the GPU cannot filter the float format. Each role fixes its stage as
+`parameterLutStage` in the registry:
+
+| Role | Stage |
+| --- | --- |
+| `engine-3d` | 10 |
+| `simulation` | 15 |
+| All others | 12 |
+
+An author sampler may use that stage while the Material declares no curve or gradient. Using both is a
+compile error that names the sampler and the stage. Never declare `s_paramLut` yourself.
 
 ## Interface ownership
 
@@ -124,7 +157,7 @@ Every Material source program is certified against the canonical preset contract
 
 Reserved samplers retain their contract-assigned stages and preset capability state (`required`, `optional`, or `disabled`). Reflected sampler arrays and author samplers occupying renderer-reserved stages are rejected. Renderer/predefined uniforms keep their engine-owned physical types. Ordinary author Material parameters use the portable physical `vec4` ABI; author matrices and uniform arrays are rejected.
 
-Material parameter metadata supplies the logical type layered over that physical `vec4`: `float`, `vec2`, `vec3`, `vec4`, `color`, `int`, or `bool`. Logical type and renderer binding become stable once introduced in a Material inheritance chain and cannot be reinterpreted by descendants. Unbound parameters with no authored value receive deterministic zero defaults (`0`, `false`, zero vectors, or transparent black). Integer values are limited to the exact portable float range `[-16777216, 16777216]`. Standard semantic bindings are accepted only when the selected role exposes the semantic and its logical type matches.
+Material parameter metadata supplies the logical type layered over that physical `vec4`: `float`, `vec2`, `vec3`, `vec4`, `color`, `int`, `bool`, `curve`, or `gradient`. Logical type and renderer binding become stable once introduced in a Material inheritance chain and cannot be reinterpreted by descendants. Unbound parameters with no authored value receive deterministic zero defaults (`0`, `false`, zero vectors, or transparent black). Integer values are limited to the exact portable float range `[-16777216, 16777216]`. Standard semantic bindings are accepted only when the selected role exposes the semantic and its logical type matches.
 
 If an authored Material parameter or texture key no longer exists in reflection, NovelTea preserves it as orphaned configuration and emits a diagnostic. It is not deleted automatically. Physical ABI mismatches are diagnosed rather than coerced.
 

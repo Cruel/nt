@@ -43,6 +43,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_domain
     engine/include/noveltea/core/layout_policies.hpp
     engine/include/noveltea/core/layout_scale_policy.hpp
     engine/include/noveltea/core/loading_progress.hpp
+    engine/include/noveltea/core/material_parameter_lut.hpp
     engine/include/noveltea/core/message_realization.hpp
     engine/include/noveltea/core/motion_loop.hpp
     engine/include/noveltea/core/motion_policy.hpp
@@ -198,6 +199,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_content
     engine/src/core/json_decoder.hpp
     engine/src/core/motion_policy_codec.hpp
     engine/src/core/audio_filter_codec.hpp
+    engine/src/core/material_parameter_lut_json.hpp
     engine/src/core/audio_loop_codec.hpp
     engine/src/core/editor_protocol.cpp
     engine/src/core/package_export.cpp
@@ -501,6 +503,8 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/render/rasterization_policy.cpp
     engine/src/render/bgfx/bgfx_material_binder.cpp
     engine/src/render/bgfx/bgfx_material_binder.hpp
+    engine/src/render/bgfx/material_parameter_lut_cache.cpp
+    engine/src/render/bgfx/material_parameter_lut_cache.hpp
     engine/src/render/bgfx/bgfx_geometry_submission.cpp
     engine/src/render/bgfx/bgfx_geometry_submission.hpp
     engine/src/render/bgfx/bgfx_world_mesh.cpp

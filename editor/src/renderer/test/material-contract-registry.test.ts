@@ -213,4 +213,26 @@ describe('Material contract registry projection', () => {
       ['s_deformWeights', 15],
     ]);
   });
+
+  it('reserves one Curve and Gradient strip stage per role, away from renderer samplers', () => {
+    expect(
+      Object.fromEntries(
+        materialContractRegistry.roles.map((role) => [role.id, role.parameterLutStage]),
+      ),
+    ).toEqual({
+      'engine-2d': 12,
+      'active-text': 12,
+      'rmlui-decorator': 12,
+      postprocess: 12,
+      'hotspot-overlay': 12,
+      transition: 12,
+      'engine-3d': 10,
+      simulation: 15,
+    });
+    expect(
+      materialContractRegistry.presets
+        .filter((preset) => 'parameterLut' in preset)
+        .map((preset) => preset.id),
+    ).toEqual(['engine-3d-mtoon']);
+  });
 });

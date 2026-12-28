@@ -78,6 +78,8 @@ struct ShaderSourceProgramRequest {
     std::string interface_contract;
     std::string interface_fingerprint;
     MaterialShaderOutput shader_output = MaterialShaderOutput::Sdr;
+    // The Material declares a Curve or Gradient, so its role's s_paramLut stage is reserved.
+    bool parameter_lut = false;
 };
 
 enum class ShaderReflectedInputKind {

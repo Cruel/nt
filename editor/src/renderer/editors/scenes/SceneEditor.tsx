@@ -78,9 +78,11 @@ import {
   type SceneTerminal,
   type SceneTransitionGroupChildData,
 } from '../../../shared/project-schema/authoring-scenes';
-import type {
-  ShaderUniformData,
-  ShaderUniformValue,
+import {
+  isMaterialLutType,
+  plainShaderUniformValueSchema,
+  type ShaderUniformData,
+  type PlainShaderUniformValue,
 } from '../../../shared/project-schema/authoring-shaders';
 import {
   buildScenePreviewDocumentData,
@@ -279,7 +281,7 @@ function materialUniforms(
   if (!material) return [];
   const uniforms = derivedInterface?.uniforms ?? material.preset.uniforms;
   return Object.entries(uniforms)
-    .filter(([, uniform]) => !uniform.binding)
+    .filter(([, uniform]) => !uniform.binding && !isMaterialLutType(uniform.type))
     .map(([name, uniform]) => ({
       name,
       type: uniform.type,
@@ -296,8 +298,9 @@ function materialUniforms(
 
 function defaultUniformValue(
   uniform: ShaderUniformData | undefined,
-): Exclude<ShaderUniformValue, null> {
-  if (uniform?.default !== undefined && uniform.default !== null) return uniform.default;
+): Exclude<PlainShaderUniformValue, null> {
+  const plain = plainShaderUniformValueSchema.safeParse(uniform?.default);
+  if (plain.success && plain.data !== null) return plain.data;
   switch (uniform?.type) {
     case 'bool':
       return false;
@@ -314,14 +317,14 @@ function defaultUniformValue(
   }
 }
 
-function uniformValueText(value: Exclude<ShaderUniformValue, null>): string {
+function uniformValueText(value: Exclude<PlainShaderUniformValue, null>): string {
   return typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
 
 function parseUniformValue(
   text: string,
   uniform: ShaderUniformData | undefined,
-): Exclude<ShaderUniformValue, null> | null {
+): Exclude<PlainShaderUniformValue, null> | null {
   if (!uniform) return null;
   if (uniform.type === 'bool') return text === 'true';
   if (uniform.type === 'float' || uniform.type === 'int') {

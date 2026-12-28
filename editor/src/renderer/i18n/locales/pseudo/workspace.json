@@ -3190,7 +3190,28 @@
     "interactableChoose": "⟦Choose Interactable material⟧",
     "noMatches": "⟦No Materials match this selector.⟧"
   },
+  "parameterLut": {
+    "addStop": "⟦Add stop⟧",
+    "addHint": "⟦Click to add a stop. Drag a marker to move it.⟧",
+    "full": "⟦The limit is 16 stops.⟧",
+    "moveStop": "⟦Move stop {{index}}⟧",
+    "deleteStop": "⟦Delete stop {{index}}⟧",
+    "position": "⟦Position of stop {{index}}⟧",
+    "value": "⟦Value of stop {{index}}⟧",
+    "color": "⟦Color of stop {{index}}⟧",
+    "mode": "⟦Mode of stop {{index}}⟧",
+    "modes": {
+      "linear": "⟦Linear⟧",
+      "smooth": "⟦Smooth⟧"
+    }
+  },
   "materialEditor": {
+    "lutParameterName": "⟦New curve or gradient parameter name⟧",
+    "declareLut": {
+      "curve": "⟦Add curve⟧",
+      "gradient": "⟦Add gradient⟧"
+    },
+    "declareLutHelp": "⟦Declare the parameter here before the shader samples it with noveltea_sample_curve or noveltea_sample_gradient.⟧",
     "mtoonZWrite": "⟦Transparent with Z write⟧",
     "mtoonQueueOffset": "⟦Render queue offset⟧",
     "mtoonOutlineMode": "⟦Outline mode⟧",

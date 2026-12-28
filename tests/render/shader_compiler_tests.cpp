@@ -1268,3 +1268,103 @@ TEST_CASE("simulation fragments certify raw MRT and renderer impulse arrays acro
     CHECK_FALSE(compiler.compile_source_program(request, options).success());
     std::filesystem::remove_all(temp);
 }
+
+TEST_CASE("Curve and Gradient parameters reserve the role parameter LUT stage conditionally")
+{
+    const auto temp = unique_temp_dir("parameter-lut");
+    auto options = make_options(temp);
+    options.engine_shader_root = std::filesystem::path(NOVELTEA_SOURCE_DIR) / "engine/shaders/bgfx";
+    options.variants =
+        noveltea::shader_compile_variants_from_names({"glsl-330", "essl-300", "metal"});
+    const noveltea::ShaderCompilerService compiler;
+
+    // A sampled curve, a gradient and an author sampler on `stage`.
+    const auto write_effect = [&](const std::string& name, const std::string& inputs,
+                                  const std::string& samplers, unsigned stage, bool lut) {
+        // Certified roles require their renderer inputs to stay live.
+        std::string sampled;
+        for (const auto* live : {"s_texColor", "s_source", "s_target"})
+            if (samplers.find(live) != std::string::npos)
+                sampled += std::string("color += texture2D(") + live + ", v_texcoord0);\n";
+        if (samplers.find("u_progress") != std::string::npos)
+            sampled += "color *= u_progress.x;\n";
+        write_text(options.project_root / "shaders" / name,
+                   "$input " + inputs +
+                       "\n#include <bgfx_shader.sh>\n#include \"noveltea_shader.sc\"\n" + samplers +
+                       "SAMPLER2D(s_author, " + std::to_string(stage) +
+                       ");\nuniform vec4 u_curve;\nuniform vec4 u_ramp;\nvoid main() {\n"
+                       "vec4 color = texture2D(s_author, v_texcoord0);\n" +
+                       sampled +
+                       (lut ? "color *= noveltea_sample_curve(u_curve, color.x);\n"
+                              "color += noveltea_sample_gradient(u_ramp, color.y);\n"
+                            : "color += u_curve + u_ramp;\n") +
+                       "gl_FragColor = color;\n}\n");
+    };
+    const auto request_for = [](std::string_view preset_id, const std::string& name, bool lut) {
+        const auto* preset = noveltea::material_preset_contract(preset_id);
+        REQUIRE(preset != nullptr);
+        return noveltea::ShaderSourceProgramRequest{
+            .fragment_source = "project:/shaders/" + name,
+            .varying_definition = std::string(preset->varying_definition),
+            .interface_contract = std::string(preset->contract_identity),
+            .interface_fingerprint = std::string(preset->contract_fingerprint),
+            .parameter_lut = lut,
+        };
+    };
+
+    struct Case {
+        const char* preset;
+        const char* inputs;
+        unsigned stage;
+        const char* renderer_samplers;
+    };
+    for (const auto& item :
+         {Case{"engine-2d", "v_texcoord0, v_color0", 12, "SAMPLER2D(s_texColor, 0);\n"},
+          Case{"postprocess-tint", "v_texcoord0", 12, "SAMPLER2D(s_texColor, 0);\n"},
+          Case{"transition-dissolve", "v_texcoord0", 12,
+               "SAMPLER2D(s_source, 0);\nSAMPLER2D(s_target, 1);\n"
+               "uniform vec4 u_progress;\n"},
+          Case{"engine-3d-unlit",
+               "v_texcoord0, v_color0, v_worldPos, v_worldNormal, v_worldTangent", 10, ""},
+          Case{"engine-3d-pbr", "v_texcoord0, v_color0, v_worldPos, v_worldNormal, v_worldTangent",
+               10, ""}}) {
+        CAPTURE(item.preset);
+        const std::string id = item.preset;
+        write_effect(id + "-plain.fs.sc", item.inputs, item.renderer_samplers, item.stage, false);
+        write_effect(id + "-lut.fs.sc", item.inputs, item.renderer_samplers, item.stage - 1, true);
+        write_effect(id + "-clash.fs.sc", item.inputs, item.renderer_samplers, item.stage, true);
+
+        const auto plain =
+            compiler.compile_source_program(request_for(id, id + "-plain.fs.sc", false), options);
+        for (const auto& diagnostic : plain.diagnostics)
+            UNSCOPED_INFO(diagnostic.message);
+        CHECK(plain.success());
+
+        // Stage 9 is a disabled MToon slot on the other Engine3D presets.
+        const auto lut_request = request_for(id, id + "-lut.fs.sc", true);
+        for (int pass = 0; pass < 2; ++pass) {
+            const auto lut = compiler.compile_source_program(lut_request, options);
+            for (const auto& diagnostic : lut.diagnostics)
+                UNSCOPED_INFO(diagnostic.message);
+            REQUIRE(lut.success());
+            CHECK(lut.outputs.size() == 3);
+            for (const auto& output : lut.outputs) {
+                CHECK(output.cache_hit == (pass == 1));
+                CHECK(std::ranges::none_of(output.reflected_inputs, [](const auto& input) {
+                    return input.name == "s_paramLut";
+                }));
+            }
+        }
+
+        const auto clash =
+            compiler.compile_source_program(request_for(id, id + "-clash.fs.sc", true), options);
+        CHECK_FALSE(clash.success());
+        CHECK(diagnostic_mentions(clash, "reserved for s_paramLut"));
+    }
+
+    const auto mtoon = compiler.compile_source_program(
+        request_for("engine-3d-mtoon", "engine-3d-pbr-lut.fs.sc", true), options);
+    CHECK_FALSE(mtoon.success());
+    CHECK(diagnostic_mentions(mtoon, "does not support Curve or Gradient"));
+    std::filesystem::remove_all(temp);
+}

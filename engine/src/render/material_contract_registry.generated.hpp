@@ -720,6 +720,7 @@ inline constexpr std::array<MaterialRoleContract, 8> roles{{
         .renderer_uniforms = role_engine_2d_renderer_uniforms,
         .samplers = role_engine_2d_samplers,
         .standard_semantics = role_engine_2d_standard_semantics,
+        .parameter_lut_stage = 12,
         .pipeline_state = {
             .blend = "premultiplied-alpha",
             .output_alpha = "premultiplied",
@@ -733,6 +734,7 @@ inline constexpr std::array<MaterialRoleContract, 8> roles{{
         .renderer_uniforms = role_active_text_renderer_uniforms,
         .samplers = role_active_text_samplers,
         .standard_semantics = role_active_text_standard_semantics,
+        .parameter_lut_stage = 12,
         .pipeline_state = {
             .blend = "premultiplied-alpha",
             .output_alpha = "premultiplied",
@@ -746,6 +748,7 @@ inline constexpr std::array<MaterialRoleContract, 8> roles{{
         .renderer_uniforms = role_rmlui_decorator_renderer_uniforms,
         .samplers = role_rmlui_decorator_samplers,
         .standard_semantics = role_rmlui_decorator_standard_semantics,
+        .parameter_lut_stage = 12,
         .pipeline_state = {
             .blend = "premultiplied-alpha",
             .output_alpha = "premultiplied",
@@ -759,6 +762,7 @@ inline constexpr std::array<MaterialRoleContract, 8> roles{{
         .renderer_uniforms = role_postprocess_renderer_uniforms,
         .samplers = role_postprocess_samplers,
         .standard_semantics = role_postprocess_standard_semantics,
+        .parameter_lut_stage = 12,
         .pipeline_state = {
             .blend = "replace",
             .output_alpha = "premultiplied",
@@ -772,6 +776,7 @@ inline constexpr std::array<MaterialRoleContract, 8> roles{{
         .renderer_uniforms = role_hotspot_overlay_renderer_uniforms,
         .samplers = role_hotspot_overlay_samplers,
         .standard_semantics = role_hotspot_overlay_standard_semantics,
+        .parameter_lut_stage = 12,
         .pipeline_state = {
             .blend = "premultiplied-alpha",
             .output_alpha = "premultiplied",
@@ -785,6 +790,7 @@ inline constexpr std::array<MaterialRoleContract, 8> roles{{
         .renderer_uniforms = role_transition_renderer_uniforms,
         .samplers = role_transition_samplers,
         .standard_semantics = role_transition_standard_semantics,
+        .parameter_lut_stage = 12,
         .pipeline_state = {
             .blend = "replace",
             .output_alpha = "premultiplied",
@@ -798,6 +804,7 @@ inline constexpr std::array<MaterialRoleContract, 8> roles{{
         .renderer_uniforms = role_engine_3d_renderer_uniforms,
         .samplers = role_engine_3d_samplers,
         .standard_semantics = role_engine_3d_standard_semantics,
+        .parameter_lut_stage = 10,
         .pipeline_state = {
             .blend = "premultiplied-alpha",
             .output_alpha = "premultiplied",
@@ -811,6 +818,7 @@ inline constexpr std::array<MaterialRoleContract, 8> roles{{
         .renderer_uniforms = role_simulation_renderer_uniforms,
         .samplers = role_simulation_samplers,
         .standard_semantics = role_simulation_standard_semantics,
+        .parameter_lut_stage = 15,
         .pipeline_state = {
             .blend = "replace",
             .output_alpha = "data",
@@ -1547,6 +1555,7 @@ inline constexpr std::array<MaterialPresetContract, 26> presets{{
         .program_name = "engine_3d_mtoon",
         .sampler_capabilities = preset_engine_3d_mtoon_sampler_capabilities,
         .uniform_capabilities = preset_engine_3d_mtoon_uniform_capabilities,
+        .parameter_lut = false,
         .default_parameters_json = "{\"u_baseColorFactor\":{\"default\":[1,1,1,1],\"label\":\"Base color\",\"type\":\"vec4\"},\"u_emissiveFactor\":{\"default\":[0,0,0,1],\"label\":\"Emissive\",\"type\":\"vec4\"},\"u_mtoonMatcapColor\":{\"default\":[1,1,1,1],\"label\":\"Matcap color\",\"type\":\"vec4\"},\"u_mtoonOutlineColor\":{\"default\":[0,0,0,1],\"label\":\"Outline color and lighting mix\",\"type\":\"vec4\"},\"u_mtoonPipeline\":{\"default\":[0,0,0,0],\"label\":\"Pipeline (Z write, queue offset, outline mode, width)\",\"type\":\"vec4\"},\"u_mtoonRimColor\":{\"default\":[0,0,0,1],\"label\":\"Parametric rim color\",\"type\":\"vec4\"},\"u_mtoonRimParams\":{\"default\":[5,0,1,1],\"label\":\"Rim (Fresnel, lift, lighting mix, normal scale)\",\"type\":\"vec4\"},\"u_mtoonShadeColor\":{\"default\":[1,1,1,1],\"label\":\"Shade color\",\"type\":\"vec4\"},\"u_mtoonShading\":{\"default\":[0,1,0.9,0.9],\"label\":\"Shading (shift, shift texture scale, toony, GI equalization)\",\"type\":\"vec4\"},\"u_mtoonUvAnimation\":{\"default\":[0,0,0,0],\"label\":\"UV animation (scroll X, scroll Y, rotation)\",\"type\":\"vec4\"}}",
         .preview = {
             .fixture = "engine-3d-mtoon-cube",

@@ -25,15 +25,21 @@ import {
 } from '../../../shared/project-schema/authoring-material-applications';
 import type { AuthoringProject } from '../../../shared/project-schema/authoring-project';
 import {
+  defaultMaterialLutValue,
+  isMaterialLutType,
   isUniformValueCompatible,
   shaderUniformValueSchema,
   type ShaderRole,
   type ShaderUniformType,
   type ShaderUniformValue,
 } from '../../../shared/project-schema/authoring-shaders';
+import { ParameterLutEditor, type ParameterLutEditorProps } from './ParameterLutEditor';
 
 function defaultValue(type: ShaderUniformType): ShaderUniformValue {
   switch (type) {
+    case 'curve':
+    case 'gradient':
+      return defaultMaterialLutValue(type);
     case 'float':
     case 'int':
       return 0;
@@ -51,7 +57,8 @@ function defaultValue(type: ShaderUniformType): ShaderUniformValue {
 }
 
 function valueToText(value: ShaderUniformValue | undefined): string {
-  if (Array.isArray(value)) return value.join(', ');
+  if (Array.isArray(value))
+    return value.map((entry) => (typeof entry === 'object' ? entry.t : entry)).join(', ');
   if (value && typeof value === 'object') return [value.r, value.g, value.b, value.a].join(', ');
   return value === undefined || value === null ? '' : String(value);
 }
@@ -396,7 +403,7 @@ export function MaterialApplicationEditor<
                         </SelectItem>
                       </Select>
                       {override.source.kind === 'literal' ? (
-                        declaration.type === 'bool' ? (
+                        isMaterialLutType(declaration.type) ? null : declaration.type === 'bool' ? (
                           <Select
                             value={literal === true ? 'true' : 'false'}
                             onValueChange={(next) =>
@@ -493,6 +500,22 @@ export function MaterialApplicationEditor<
                   >
                     {active ? 'Reset' : 'Override'}
                   </Button>
+                  {literal !== undefined && isMaterialLutType(declaration.type) ? (
+                    <div className="col-span-full">
+                      <ParameterLutEditor
+                        {...({
+                          type: declaration.type,
+                          stops: literal,
+                          label: declaration.editor?.label ?? name,
+                          onChange: (stops: ShaderUniformValue) =>
+                            updateParameter(name, {
+                              type: declaration.type,
+                              source: { kind: 'literal', value: stops },
+                            }),
+                        } as ParameterLutEditorProps)}
+                      />
+                    </div>
+                  ) : null}
                 </div>
               );
             })}

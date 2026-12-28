@@ -2612,6 +2612,13 @@ TEST_CASE("Material Parameter and postprocess Desired State round-trips through 
         auto alternate = *material;
         alternate["id"] = "alternate-material";
         document["resources"]["materialInterfaces"].push_back(std::move(alternate));
+        for (auto& entry : document["resources"]["materialInterfaces"].array_range())
+            if (entry["id"] == "scene-postprocess-material")
+                for (const auto* type : {"curve", "gradient"})
+                    entry["parameters"].push_back(
+                        jsoncons::json::object({{"name", std::string{"u_"} + type},
+                                                {"type", type},
+                                                {"rendererBinding", nullptr}}));
     });
     auto state = make_state(project);
     const PresentationOwner owner{state.session_presentation_owner()};
@@ -2673,11 +2680,21 @@ TEST_CASE("Material Parameter and postprocess Desired State round-trips through 
         DesiredMaterialParameter{owner, effect, postprocess_material, "u_tint",
                                  compiled::MaterialColorValue{0.65, 0.65, 0.65, 1.0}, std::nullopt,
                                  MaterialClockPolicy::UnscaledPresentation}));
+    const MaterialCurveValue curve{
+        {{0.0, -1.0, MaterialCurveMode::Smooth}, {0.5, 4.0, MaterialCurveMode::Linear}}};
+    const MaterialGradientValue gradient{
+        {{0.0, {1.0, 0.0, 0.0, 1.0}}, {1.0, {0.0, 0.0, 1.0, 0.0}}}};
+    REQUIRE(state.upsert_material_parameter(
+        project, DesiredMaterialParameter{owner, effect, postprocess_material, "u_curve", curve,
+                                          std::nullopt, MaterialClockPolicy::Gameplay}));
+    REQUIRE(state.upsert_material_parameter(
+        project, DesiredMaterialParameter{owner, effect, postprocess_material, "u_gradient",
+                                          gradient, std::nullopt, MaterialClockPolicy::Gameplay}));
 
     auto saved = make_save_state(project, state);
     REQUIRE(saved);
     CHECK(saved.value().material_selections.size() == 2);
-    CHECK(saved.value().material_parameters.size() == 5);
+    CHECK(saved.value().material_parameters.size() == 7);
     CHECK(saved.value().postprocess_effects.size() == 1);
 
     auto encoded = encode_save_state(project, saved.value());
@@ -2688,7 +2705,7 @@ TEST_CASE("Material Parameter and postprocess Desired State round-trips through 
     REQUIRE(restored);
 
     REQUIRE(restored.value().material_selections().size() == 2);
-    REQUIRE(restored.value().material_parameters().size() == 5);
+    REQUIRE(restored.value().material_parameters().size() == 7);
     REQUIRE(restored.value().postprocess_effects().size() == 1);
     const auto restored_selection = [&](const MaterialSelectionTarget& target,
                                         const MaterialId& material) {
@@ -2704,6 +2721,13 @@ TEST_CASE("Material Parameter and postprocess Desired State round-trips through 
     CHECK(restored_effect.scope == compiled::MaterialPostprocessScope::World);
     CHECK(restored_effect.order == 4);
     CHECK(restored_effect.clock == MaterialClockPolicy::UnscaledPresentation);
+
+    for (const auto& parameter : restored.value().material_parameters()) {
+        if (parameter.parameter == "u_curve")
+            CHECK((parameter.value == compiled::MaterialParameterValue{curve}));
+        if (parameter.parameter == "u_gradient")
+            CHECK((parameter.value == compiled::MaterialParameterValue{gradient}));
+    }
 
     const auto restored_parameter = std::find_if(
         restored.value().material_parameters().begin(),

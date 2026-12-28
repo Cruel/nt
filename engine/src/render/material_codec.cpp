@@ -3,6 +3,7 @@
 #include "noveltea/render/material_contract.hpp"
 #include "noveltea/core/compiled_project.hpp"
 #include "noveltea/core/json_access.hpp"
+#include "core/material_parameter_lut_json.hpp"
 
 #include <jsoncons/json.hpp>
 
@@ -189,6 +190,10 @@ void add_diagnostic(std::vector<MaterialDiagnostic>& diagnostics, MaterialDiagno
         return ShaderUniformType::Int;
     if (type == "bool")
         return ShaderUniformType::Bool;
+    if (type == "curve")
+        return ShaderUniformType::Curve;
+    if (type == "gradient")
+        return ShaderUniformType::Gradient;
     return std::nullopt;
 }
 
@@ -428,6 +433,20 @@ material_texture_sampler(std::string_view address, std::string_view filter)
         if (!parsed)
             return false;
         out = *parsed;
+        return true;
+    }
+    case ShaderUniformType::Curve: {
+        auto parsed = core::material_curve_from_json(value);
+        if (!parsed)
+            return false;
+        out = std::move(*parsed);
+        return true;
+    }
+    case ShaderUniformType::Gradient: {
+        auto parsed = core::material_gradient_from_json(value);
+        if (!parsed)
+            return false;
+        out = std::move(*parsed);
         return true;
     }
     }

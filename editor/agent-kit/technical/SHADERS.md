@@ -24,6 +24,12 @@ policies.
   for masks or packed channels. For `premultiplied` images, bind a `vec4` parameter to
   `engine.premultiplied_textures` and read the slot through
   `noveltea_straight_texel(texel, u_name, stage)`.
+- **Curves and gradients:** Give a Material parameter type `curve` or `gradient` to author 1 to 16
+  stops inline instead of making a ramp texture. In the shader declare `uniform vec4 u_name;`, include
+  `noveltea_shader.sc`, and call `noveltea_sample_curve(u_name, t)` or
+  `noveltea_sample_gradient(u_name, t)`, which returns straight-alpha **linear-light** RGBA. The Material
+  then reserves one sampler stage: `10` on `engine-3d`, `15` on `simulation`, `12` on other roles.
+  `engine-3d-mtoon` does not support them.
 - **Scene `shaderOutput` (`sdr` vs `sdr-and-linear-hdr`):** Custom scene fragments (`engine-2d`,
   `engine-3d`) default to `shaderOutput: sdr`. To certify a custom fragment for both SDR and linear
   HDR pipelines, set `shaderOutput: sdr-and-linear-hdr`, declare renderer-owned `uniform vec4

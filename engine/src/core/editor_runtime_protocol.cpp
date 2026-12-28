@@ -1,5 +1,6 @@
 #include "noveltea/core/editor_runtime_protocol.hpp"
 #include "motion_policy_codec.hpp"
+#include "material_parameter_lut_json.hpp"
 #include "compiled_project_codec/internal.hpp"
 #include "noveltea/core/compiled_project_codec.hpp"
 
@@ -5504,6 +5505,10 @@ decode_editor_room_preview_document_text(std::string_view data_text,
             return compiled::MaterialParameterType::Int;
         if (value == "bool")
             return compiled::MaterialParameterType::Bool;
+        if (value == "curve")
+            return compiled::MaterialParameterType::Curve;
+        if (value == "gradient")
+            return compiled::MaterialParameterType::Gradient;
         diagnostics.push_back(error("editor_preview.invalid_enum",
                                     "Material Application parameter type is unsupported.",
                                     std::string(path)));
@@ -5561,6 +5566,14 @@ decode_editor_room_preview_document_text(std::string_view data_text,
         if (type == "bool") {
             const auto parsed = json_access::get<bool>(*payload);
             return parsed ? std::optional<compiled::MaterialParameterValue>{*parsed} : std::nullopt;
+        }
+        if (type == "curve") {
+            if (auto curve = material_curve_from_json(*payload))
+                return compiled::MaterialParameterValue{std::move(*curve)};
+        }
+        if (type == "gradient") {
+            if (auto gradient = material_gradient_from_json(*payload))
+                return compiled::MaterialParameterValue{std::move(*gradient)};
         }
         const auto parse_array = [&](std::size_t size) -> std::optional<std::vector<double>> {
             if (!payload->is_array() || payload->size() != size)

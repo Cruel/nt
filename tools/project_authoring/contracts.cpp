@@ -1,4 +1,5 @@
 #include "contracts.hpp"
+#include "../../engine/src/core/material_parameter_lut_json.hpp"
 #include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/core/stage_node_attachment_registry.generated.hpp"
 #include "yaml_text_projection.hpp"
@@ -260,6 +261,10 @@ bool uniform_value_compatible(std::string_view type, const Json& value)
         return true;
     if (type == "bool")
         return value.is_bool();
+    if (type == "curve")
+        return core::material_curve_from_json(value).has_value();
+    if (type == "gradient")
+        return core::material_gradient_from_json(value).has_value();
     if (type == "float")
         return value.is_number() && std::isfinite(value.as<double>());
     if (type == "int")

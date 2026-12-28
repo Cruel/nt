@@ -408,6 +408,14 @@ private:
         }
         case MaterialParameterType::Bool:
             return std::holds_alternative<bool>(value);
+        case MaterialParameterType::Curve: {
+            const auto* curve = std::get_if<MaterialCurveValue>(&value);
+            return curve != nullptr && valid_material_curve(*curve);
+        }
+        case MaterialParameterType::Gradient: {
+            const auto* gradient = std::get_if<MaterialGradientValue>(&value);
+            return gradient != nullptr && valid_material_gradient(*gradient);
+        }
         }
         return false;
     }

@@ -1,10 +1,20 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { createElement } from 'react';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { fireEvent, render, screen } from '@testing-library/react';
 import {
+  MaterialApplicationEditor,
   materialApplicationParameterOverrideCompatible,
   materialApplicationPreviewOverrides,
 } from '@/components/materials/MaterialApplicationEditor';
 import type { EffectiveInteractableProperty } from '../../shared/project-schema/authoring-interactable-properties';
 import { effectiveMaterialApplication } from '../../shared/project-schema/authoring-material-applications';
+import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
+
+const previewResource = vi.hoisted(() => ({ value: null as unknown }));
+
+vi.mock('@/material-preview/material-preview-provider', () => ({
+  useMaterialPreviewResource: () => previewResource.value,
+}));
 
 function property(
   id: string,
@@ -108,6 +118,73 @@ describe('MaterialApplicationEditor parameter compatibility', () => {
         properties,
       ),
     ).toBe(false);
+  });
+
+  it('accepts literal Curve overrides and no live source for them', () => {
+    const stops = [{ t: 0, value: 1, mode: 'linear' as const }];
+    expect(
+      materialApplicationParameterOverrideCompatible(
+        'curve',
+        { type: 'curve', source: { kind: 'literal', value: stops } },
+        properties,
+      ),
+    ).toBe(true);
+    expect(
+      materialApplicationParameterOverrideCompatible(
+        'curve',
+        { type: 'curve', source: { kind: 'property', property: 'heat' } },
+        properties,
+      ),
+    ).toBe(false);
+  });
+
+  it('edits the stops of a Curve override in place', () => {
+    previewResource.value = {
+      resolved: { parameters: {}, textures: {} },
+      derivedInterface: { uniforms: { u_curve: { type: 'curve' } }, samplers: {} },
+    };
+    const onChange = vi.fn();
+    const application = {
+      material: { $ref: { collection: 'materials' as const, id: 'ramp' } },
+      parameters: {
+        u_curve: {
+          type: 'curve' as const,
+          source: {
+            kind: 'literal' as const,
+            value: [
+              { t: 0, value: 0, mode: 'linear' as const },
+              { t: 1, value: 1, mode: 'linear' as const },
+            ],
+          },
+        },
+      },
+      textures: {},
+    };
+    render(
+      createElement(MaterialApplicationEditor, {
+        project: createAuthoringProject(),
+        value: application,
+        expectedRole: 'engine-2d',
+        onChange,
+        hideMaterialSelector: true,
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Value of stop 2'), { target: { value: '4' } });
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...application,
+      parameters: {
+        u_curve: {
+          type: 'curve',
+          source: {
+            kind: 'literal',
+            value: [
+              { t: 0, value: 0, mode: 'linear' },
+              { t: 1, value: 4, mode: 'linear' },
+            ],
+          },
+        },
+      },
+    });
   });
 
   it('permits standard facets only for float inputs', () => {

@@ -412,9 +412,16 @@ std::uint32_t required_world_samplers(const WorldMeshCommand& command,
     if (command.material_binding && project) {
         const auto resolved =
             resolve_material_shader_program(*project, command.material_binding->material, variant);
-        if (resolved.program)
+        if (resolved.program) {
             for (const auto& sampler : resolved.program->samplers)
                 required = std::max(required, std::uint32_t{sampler.stage} + 1);
+            if (std::ranges::any_of(resolved.program->uniforms, [](const auto& uniform) {
+                    return is_material_lut_type(uniform.type);
+                }))
+                required = std::max(
+                    required,
+                    std::uint32_t{material_lut_stage(ShaderRole::Engine3D).value_or(0)} + 1);
+        }
     }
     return required;
 }
@@ -741,6 +748,7 @@ BgfxMaterialBinder::~BgfxMaterialBinder() { clear(); }
 
 void BgfxMaterialBinder::clear()
 {
+    m_parameter_luts.clear();
     for (auto& [name, sampler] : m_samplers) {
         if (bgfx::isValid(sampler))
             bgfx::destroy(sampler);
@@ -1339,9 +1347,52 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
     if (inputs.role == ShaderRole::Postprocess && bgfx::isValid(inputs.postprocess_source))
         standard_inputs.premultiplied_textures[0] = static_cast<float>(
             static_cast<unsigned>(standard_inputs.premultiplied_textures[0]) | 1u);
+    const auto effective_value =
+        [&](const ShaderUniformDeclaration& uniform) -> const ShaderUniformValue& {
+        const auto same_name = [&](const MaterialUniformOverride& value) {
+            return value.name == uniform.name;
+        };
+        const auto explicit_override =
+            std::ranges::find_if(inputs.occurrence_uniform_overrides, same_name);
+        if (explicit_override != inputs.occurrence_uniform_overrides.end())
+            return explicit_override->value;
+        if (inputs.quad_command != nullptr) {
+            const auto found =
+                std::ranges::find_if(inputs.quad_command->material_uniform_overrides, same_name);
+            if (found != inputs.quad_command->material_uniform_overrides.end())
+                return found->value;
+        }
+        const auto* assignment = find_uniform_assignment(material, uniform.name);
+        return assignment != nullptr ? assignment->value : uniform.default_value;
+    };
+    std::vector<const ShaderUniformValue*> lut_values;
+    for (const auto& uniform : resolution.uniforms)
+        if (is_material_lut_type(uniform.type))
+            lut_values.push_back(&effective_value(uniform));
+    std::shared_ptr<const MaterialLutTexture> parameter_lut;
+    std::size_t lut_row = 0;
+    if (!lut_values.empty()) {
+        parameter_lut = m_parameter_luts.resolve(lut_values);
+        const auto stage = material_lut_stage(inputs.role);
+        if (!parameter_lut || !stage ||
+            !bind_texture(*stage, material_lut_sampler_name, parameter_lut->texture,
+                          bgfx_sampler_flags(MaterialTextureSampler::ClampLinear))) {
+            add_diagnostic(diagnostics, ShaderProgramDiagnosticCode::IncompatibleShaderRole,
+                           material_context(material_id, inputs.role),
+                           "Curve and Gradient parameter strip could not be bound");
+            return {};
+        }
+        if (prepared)
+            prepared->parameter_lut = parameter_lut;
+    }
     for (const auto& uniform : resolution.uniforms) {
         const MaterialUniformAssignment* assignment =
             find_uniform_assignment(material, uniform.name);
+        if (is_material_lut_type(uniform.type)) {
+            if (!bind_uniform(uniform.name, parameter_lut->parameters[lut_row++]))
+                return {};
+            continue;
+        }
         if (uniform.binding) {
             if (transition && assignment)
                 return {};
@@ -1351,25 +1402,7 @@ BgfxMaterialBindResult BgfxMaterialBinder::bind_resolved_material(
                 return {};
             continue;
         }
-        const MaterialUniformOverride* occurrence_override = nullptr;
-        const auto explicit_override = std::find_if(
-            inputs.occurrence_uniform_overrides.begin(), inputs.occurrence_uniform_overrides.end(),
-            [&](const MaterialUniformOverride& value) { return value.name == uniform.name; });
-        if (explicit_override != inputs.occurrence_uniform_overrides.end()) {
-            occurrence_override = &*explicit_override;
-        } else if (inputs.quad_command != nullptr) {
-            const auto found = std::find_if(
-                inputs.quad_command->material_uniform_overrides.begin(),
-                inputs.quad_command->material_uniform_overrides.end(),
-                [&](const MaterialUniformOverride& value) { return value.name == uniform.name; });
-            if (found != inputs.quad_command->material_uniform_overrides.end())
-                occurrence_override = &*found;
-        }
-        const ShaderUniformValue* value =
-            occurrence_override != nullptr
-                ? &occurrence_override->value
-                : (assignment != nullptr ? &assignment->value : &uniform.default_value);
-        const auto packed = pack_material_uniform(*value);
+        const auto packed = pack_material_uniform(effective_value(uniform));
         if (!packed.supported) {
             if (prepared)
                 return {};

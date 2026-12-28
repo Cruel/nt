@@ -87,7 +87,7 @@
       "evidence": "src/renderer/test/map-editor-buffering.test.tsx"
     },
     "materials": {
-      "disposition": "native shader fields and semantic material edits, including coupled MToon pipeline parameters and texture slots; texture color-space and alpha interpretation",
+      "disposition": "native shader fields and semantic material edits, including coupled MToon pipeline parameters, Curve and Gradient stops, and texture slots; texture color-space and alpha interpretation",
       "evidence": "src/renderer/test/material-editor.test.tsx"
     },
     "placeholder": {
@@ -377,8 +377,8 @@
     },
     "materials/MaterialEditor.tsx": {
       "onBlur": 1,
-      "onChange": 11,
-      "onClick": 12,
+      "onChange": 12,
+      "onClick": 13,
       "onReset": 1,
       "onSetPath": 1,
       "onValueChange": 9

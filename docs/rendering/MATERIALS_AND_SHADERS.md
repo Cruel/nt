@@ -35,6 +35,11 @@ inputs the renderer owns and how output is blended.
 6. `runtime_presentation.cpp` chooses each occurrence's Material and parameter values.
 7. `BgfxMaterialBinder` binds the program, uniforms and textures for each draw.
 
+[Curve and gradient parameters](../engine/MATERIAL.md#curves-and-gradients) travel as stops through all
+of these steps. The binder bakes them into one `s_paramLut` strip per distinct set of values, and
+equal sets share a texture. The registry's `parameterLutStage` and `parameterLut` are left out of the
+contract fingerprints, because Materials without such parameters compile exactly as before.
+
 The editor's Material previews use a separate WebGL path, built from the same registry in TypeScript.
 
 ## Main files
@@ -60,6 +65,8 @@ Runtime, in `engine/src/`:
 - `render/material.cpp`, `render/material_codec.cpp`: definitions and strict decoding
 - `render/shader_manifest.cpp`: which program a Material uses
 - `render/bgfx/bgfx_material_binder.cpp`: binding for every role
+- `render/material_parameter_value.cpp`: values, and baking curves and gradients
+- `render/bgfx/material_parameter_lut_cache.cpp`: shared strip textures
 - `render/bgfx/bgfx_shader_loader.cpp`: active variant and loading
 - `ui/rmlui/rmlui_bgfx_noveltea_adapter.cpp`: Materials in RCSS
 
@@ -114,6 +121,8 @@ current.
 - The renderer or export target chooses the shader variant, never a Material.
 - Shaders are source files under `shaders/`, never a Project record or an Asset kind.
 - Color roles output premultiplied RGBA. The `simulation` role writes [raw floating-point state](../engine/SHADER.md#simulation-data-output) with replacement writes and point/clamp previous-state sampling.
+- Curves and gradients change only through authored data. Baking for the preview
+  (`editor/src/shared/material-parameter-lut.ts`) must match `bake_material_lut`.
 - Upload author textures as stored. Only what changes the texture itself may split an upload.
 - Authors never set renderer-owned inputs. Take their names and stages from the registry.
 - Compiler reflection decides which inputs exist. Never parse shader text for them.

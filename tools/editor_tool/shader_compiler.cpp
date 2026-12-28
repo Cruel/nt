@@ -483,10 +483,13 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
     return valid;
 }
 
+constexpr std::string_view k_parameter_lut_sampler = "s_paramLut";
+
 [[nodiscard]] bool validate_reflected_contract(const MaterialPresetContract& preset,
                                                const MaterialRoleContract& role, ShaderStage stage,
                                                std::string_view variant_name,
                                                MaterialShaderOutput shader_output,
+                                               bool parameter_lut,
                                                std::span<const ShaderReflectedInput> inputs,
                                                const std::filesystem::path& source_path,
                                                std::vector<ShaderCompileDiagnostic>& diagnostics)
@@ -499,6 +502,30 @@ void add_contract_diagnostic(std::vector<ShaderCompileDiagnostic>& diagnostics, 
     };
 
     for (const auto& input : inputs) {
+        if (input.name == k_parameter_lut_sampler) {
+            if (!parameter_lut || input.kind != ShaderReflectedInputKind::SampledImage ||
+                input.register_index != role.parameter_lut_stage || input.array_size != 1) {
+                add_contract_diagnostic(
+                    diagnostics, stage, source_path,
+                    "'s_paramLut' is renderer-owned. Declare a Curve or Gradient parameter and "
+                    "sample it with noveltea_sample_curve or noveltea_sample_gradient.",
+                    variant_name);
+                valid = false;
+            }
+            continue;
+        }
+        if (parameter_lut && input.kind == ShaderReflectedInputKind::SampledImage &&
+            input.register_index == role.parameter_lut_stage) {
+            add_contract_diagnostic(diagnostics, stage, source_path,
+                                    "Sampler '" + input.name + "' uses stage " +
+                                        std::to_string(role.parameter_lut_stage) +
+                                        ", which is reserved for s_paramLut because the Material "
+                                        "declares a Curve or Gradient parameter. Move the sampler "
+                                        "to another stage.",
+                                    variant_name);
+            valid = false;
+            continue;
+        }
         const bool reserved_attribute = contains_name(role.attributes, input.name);
         const bool reserved_varying = contains_name(role.varyings, input.name);
         const bool reserved_predefined = contains_name(role.predefined_uniforms, input.name);
@@ -1124,6 +1151,9 @@ narrow_shaderc_stage_path(const std::filesystem::path& native_path)
     native_options.platform = variant.platform;
     native_options.profile = variant.profile;
     native_options.preprocessOnly = preprocess_only;
+    for (std::size_t index = 0; index + 1 < args.size(); ++index)
+        if (args[index] == "--define")
+            native_options.defines.push_back(args[index + 1]);
 #if defined(_WIN32)
     const auto stage_key = hash_hex(path_utf8(source_path) + ":" + variant.name + ":" +
                                     std::string(to_string(stage))) +
@@ -2109,6 +2139,17 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
         return result;
     }
 
+    if (request.parameter_lut && (preset_contract == nullptr || !preset_contract->parameter_lut)) {
+        add_contract_diagnostic(
+            result.diagnostics, ShaderStage::Fragment, {},
+            preset_contract == nullptr
+                ? std::string("Curve and Gradient parameters require a Material preset contract.")
+                : "Material preset '" + std::string(preset_contract->id) +
+                      "' does not support Curve or Gradient parameters: it already uses all 16 "
+                      "sampler stages.");
+        return result;
+    }
+
     const auto base_varying_identity = preset_contract != nullptr
                                            ? std::string(preset_contract->varying_definition)
                                            : request.varying_definition;
@@ -2263,6 +2304,9 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
     if (request.shader_output == MaterialShaderOutput::SdrAndLinearHdr)
         identity_input << "output-pipeline=scalar-vec4\n";
     identity_input << "shader_output=" << to_string(request.shader_output) << '\n';
+    if (request.parameter_lut)
+        identity_input << "parameter_lut_stage="
+                       << static_cast<unsigned>(role_contract->parameter_lut_stage) << '\n';
     identity_input << "varying=" << effective_varying.identity << '\n'
                    << effective_varying_text << '\n';
     identity_input << "varying-base=" << base_varying->identity << '\n';
@@ -2316,6 +2360,11 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                 "-i",
                 path_utf8(effective_options.project_root / "shaders"),
             };
+            if (request.parameter_lut) {
+                args.push_back("--define");
+                args.push_back("NOVELTEA_PARAM_LUT_STAGE=" +
+                               std::to_string(role_contract->parameter_lut_stage));
+            }
             if (!effective_options.engine_shader_root.empty()) {
                 args.push_back("-i");
                 args.push_back(path_utf8(effective_options.engine_shader_root));
@@ -2500,9 +2549,13 @@ ShaderCompilerService::compile_source_program(const ShaderSourceProgramRequest& 
                 if (preset_contract != nullptr && role_contract != nullptr &&
                     !validate_reflected_contract(*preset_contract, *role_contract, stage.stage,
                                                  variant.name, request.shader_output,
+                                                 request.parameter_lut,
                                                  reflected->inputs, stage.source.path,
                                                  result.diagnostics))
                     return AppendStatus::ContractFailed;
+                std::erase_if(reflected->inputs, [](const auto& input) {
+                    return input.name == k_parameter_lut_sampler;
+                });
                 std::vector<std::string> dependencies;
                 std::vector<ShaderSourceDependencyRevision> dependency_revisions;
                 dependencies.reserve(stage.dependencies.size() + 1);

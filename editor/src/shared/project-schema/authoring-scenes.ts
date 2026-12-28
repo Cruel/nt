@@ -57,7 +57,11 @@ import { validateCondition as validateSharedCondition } from './authoring-condit
 import { materialApplicationSchema } from './authoring-material-applications';
 import { withSchemaDocumentation } from './schema-documentation';
 import { resolvedMaterialUsesCustomShader, resolveMaterialData } from './authoring-materials';
-import { isUniformValueCompatible, shaderUniformValueSchema } from './authoring-shaders';
+import {
+  isMaterialLutType,
+  isUniformValueCompatible,
+  plainShaderUniformValueSchema,
+} from './authoring-shaders';
 import {
   stageMountOptionsShape,
   spatialLightPatchSchema,
@@ -589,7 +593,7 @@ const materialOccurrenceTargetSchema = z.discriminatedUnion('kind', [
 ]);
 const materialParameterValueSchema = nativeOperation(
   'scene.material-value',
-  shaderUniformValueSchema.refine(
+  plainShaderUniformValueSchema.refine(
     (value) => value !== null,
     'Occurrence Material Parameters require a concrete value.',
   ),
@@ -1621,7 +1625,14 @@ export function validateSceneData(
           `Uniform '${parameter}' is renderer-bound to '${uniform.binding}' and cannot be occurrence-controlled.`,
         ),
       );
-    if (!isUniformValueCompatible(uniform.type, value))
+    if (isMaterialLutType(uniform.type))
+      diagnostics.push(
+        diagnostic(
+          `${path}/parameter`,
+          `A ${uniform.type} parameter cannot change during a Scene. Set it on the Material or its use.`,
+        ),
+      );
+    else if (!isUniformValueCompatible(uniform.type, value))
       diagnostics.push(
         diagnostic(`${path}/value`, `Material Parameter value does not match ${uniform.type}.`),
       );

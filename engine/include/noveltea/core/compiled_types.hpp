@@ -4,6 +4,7 @@
 
 #include "noveltea/core/domain_ids.hpp"
 #include "noveltea/core/gameplay_references.hpp"
+#include "noveltea/core/material_parameter_lut.hpp"
 
 #include <array>
 #include <compare>
@@ -114,7 +115,7 @@ struct MaterialColorValue {
 
 using MaterialParameterValue =
     std::variant<double, std::array<double, 2>, std::array<double, 3>, std::array<double, 4>,
-                 MaterialColorValue, std::int64_t, bool>;
+                 MaterialColorValue, std::int64_t, bool, MaterialCurveValue, MaterialGradientValue>;
 
 inline constexpr std::int64_t material_int_exact_limit = 16'777'216;
 [[nodiscard]] inline constexpr bool material_int_is_exact(std::int64_t value) noexcept
@@ -130,6 +131,8 @@ enum class MaterialParameterType : std::uint8_t {
     Color,
     Int,
     Bool,
+    Curve,
+    Gradient,
 };
 
 enum class MaterialApplicationStandardFacet : std::uint8_t {

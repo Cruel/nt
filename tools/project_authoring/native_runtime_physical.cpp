@@ -1,4 +1,5 @@
 #include "native_runtime_physical.hpp"
+#include "../../engine/src/core/material_parameter_lut_json.hpp"
 #include <noveltea/core/json_access.hpp>
 #include "native_runtime_paths.hpp"
 #include "native_runtime_preparation_profile.hpp"
@@ -624,6 +625,8 @@ void prepare_notices(Json& artifact, const Json& project, const Json& revisions,
 {
     if (type == "bool")
         return false;
+    if (type == "curve" || type == "gradient")
+        return core::default_material_lut_json(type);
     if (type == "float" || type == "int")
         return 0;
     if (type == "vec2")
@@ -849,7 +852,8 @@ void compile_shader_metadata(Json& metadata, const Json& admitted, const fs::pat
                 .interface_contract = value.at("interfaceContract").as<std::string>(),
                 .interface_fingerprint = value.at("interfaceFingerprint").as<std::string>(),
                 .shader_output = dual_mode_custom_fragment ? MaterialShaderOutput::SdrAndLinearHdr
-                                                           : MaterialShaderOutput::Sdr};
+                                                           : MaterialShaderOutput::Sdr,
+                .parameter_lut = json_access::value_or(value, "parameterLut", false)};
             auto compiled = compiler.compile_source_program(request, options);
             if (!compiled.success()) {
                 const auto message = compiled.diagnostics.empty()

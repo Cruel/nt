@@ -1,5 +1,6 @@
 #include "material_semantics.hpp"
 #include "embedded_material_registry.hpp"
+#include "../../engine/src/core/material_parameter_lut_json.hpp"
 #include "../../engine/src/render/material_contract_registry.generated.hpp"
 
 #include <jsoncons/json.hpp>
@@ -95,6 +96,10 @@ bool compatible(std::string_view type, const Json& value)
                std::abs(value.as<double>()) <= 16777216;
     if (type == "bool")
         return value.is_bool();
+    if (type == "curve")
+        return core::material_curve_from_json(value).has_value();
+    if (type == "gradient")
+        return core::material_gradient_from_json(value).has_value();
     if (type == "color" && value.is_object()) {
         for (const auto* key : {"r", "g", "b", "a"})
             if (!value.contains(key) || !value.at(key).is_number())
@@ -115,6 +120,8 @@ bool compatible(std::string_view type, const Json& value)
                            return entry.is_number() && std::isfinite(entry.template as<double>());
                        });
 }
+
+bool is_lut_type(std::string_view type) { return type == "curve" || type == "gradient"; }
 
 bool project_shader_path(std::string_view path)
 {
@@ -390,6 +397,12 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
             continue;
         const auto path = base + "/parameters/" + escape(entry.key());
         const auto& override = entry.value();
+        if (is_lut_type(text(&override, "type")) && preset.contains("parameterLut") &&
+            !preset.at("parameterLut").as<bool>())
+            add(result, path + "/type", "material.parameter.lut-unsupported",
+                "Preset '" + std::string(text(&preset, "id")) +
+                    "' does not support curve or gradient parameters: it already uses all 16 "
+                    "sampler stages.");
         if (!custom && !declared_parameters.contains(entry.key())) {
             add(result, path, "material.parameter.orphan",
                 "Parameter is absent from Preset interface.", "warning");
@@ -399,7 +412,15 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
         const auto type = text(&effective, "type");
         if (override.contains("value") && !type.empty() && !compatible(type, override.at("value")))
             add(result, path + "/value", "material.parameter.value",
-                "Material parameter value does not match its logical type.");
+                is_lut_type(type)
+                    ? "A " + std::string(type) +
+                          " needs 1 to 16 stops with t from 0 to 1 in ascending order."
+                    : "Material parameter value does not match its logical type.");
+        if (is_lut_type(type)) {
+            if (const auto* binding = member(&effective, "binding"); binding && !binding->is_null())
+                add(result, path + "/binding", "material.parameter.binding",
+                    "Curve and gradient parameters cannot use a renderer binding.");
+        }
         if (override.contains("value") &&
             ((!custom && member(member(&declared_parameters, entry.key()), "binding")) ||
              (custom && member(&override, "binding") && !override.at("binding").is_null())))
@@ -552,6 +573,12 @@ ValidationResult resolve_material(std::string_view material_id, std::string_view
     effective["custom"] = custom;
     effective["customFragment"] = custom_fragment;
     effective["shaderOutput"] = effective_shader_output;
+    // Present only when needed, so other Materials keep their effective input unchanged.
+    for (const auto& entry : parameters.object_range())
+        if (is_lut_type(text(&entry.value(), "type"))) {
+            effective["parameterLut"] = true;
+            break;
+        }
     for (const auto& field : pipeline.object_range())
         effective[field.key()] = field.value();
     result.effective_json = effective.to_string();
@@ -724,6 +751,8 @@ std::string material_shader_program_request(std::string_view material_id,
         if (effective.contains("customFragment") && effective.at("customFragment").as<bool>() &&
             text(&effective, "shaderOutput") == "sdr-and-linear-hdr")
             program["shaderOutput"] = "sdr-and-linear-hdr";
+        if (effective.contains("parameterLut"))
+            program["parameterLut"] = true;
         project["programs"][std::string(material_id)] = std::move(program);
     }
     return project.to_string();

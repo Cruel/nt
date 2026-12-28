@@ -42,6 +42,7 @@ const domTestFiles = [
   'src/renderer/test/json-patch.test.ts',
   'src/renderer/test/local-editor-session-store.test.ts',
   'src/renderer/test/localization-exchange.test.ts',
+  'src/renderer/test/material-application-editor.test.ts',
   'src/renderer/test/material-preview-renderer.test.ts',
   'src/renderer/test/native-command-store.test.ts',
   'src/renderer/test/native-renderer-graph-runtime.test.ts',

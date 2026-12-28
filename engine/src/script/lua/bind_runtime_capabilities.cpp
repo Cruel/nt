@@ -1137,6 +1137,26 @@ sol::object material_parameter_value_object(sol::state_view lua,
                 table["b"] = typed.b;
                 table["a"] = typed.a;
                 return sol::make_object(lua, table);
+            } else if constexpr (std::is_same_v<T, core::MaterialCurveValue> ||
+                                 std::is_same_v<T, core::MaterialGradientValue>) {
+                sol::table stops = lua.create_table(static_cast<int>(typed.stops.size()), 0);
+                for (std::size_t index = 0; index < typed.stops.size(); ++index) {
+                    const auto& stop = typed.stops[index];
+                    sol::table entry = lua.create_table();
+                    entry["t"] = stop.t;
+                    if constexpr (std::is_same_v<T, core::MaterialCurveValue>) {
+                        entry["value"] = stop.value;
+                        entry["mode"] =
+                            stop.mode == core::MaterialCurveMode::Smooth ? "smooth" : "linear";
+                    } else {
+                        sol::table rgba = lua.create_table(4, 0);
+                        for (std::size_t channel = 0; channel < stop.rgba.size(); ++channel)
+                            rgba[channel + 1] = stop.rgba[channel];
+                        entry["rgba"] = rgba;
+                    }
+                    stops[index + 1] = entry;
+                }
+                return sol::make_object(lua, stops);
             } else {
                 sol::table table = lua.create_table(static_cast<int>(typed.size()), 0);
                 for (std::size_t index = 0; index < typed.size(); ++index)

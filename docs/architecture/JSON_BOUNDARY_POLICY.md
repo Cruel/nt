@@ -55,7 +55,7 @@ pointers and collected diagnostics. Each codec keeps its own schema, version and
 typed result. Do not turn the decoder into a general serialization layer.
 
 Small policies that several codecs share have their own private helper, such as `motion_policy_codec.hpp`,
-`audio_filter_codec.hpp` and `audio_loop_codec.hpp`. The runtime receives only the typed value.
+`audio_filter_codec.hpp`, `audio_loop_codec.hpp` and `material_parameter_lut_json.hpp`. The runtime receives only the typed value.
 
 `RunningGameLoadInput` holds an already decoded `LoadedCompiledPackage`, so runtime construction cannot fall back
 to JSON.

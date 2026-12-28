@@ -22,6 +22,10 @@ import { AuthoredMemberNumber } from '@/commands/authored-record-fields';
 import { MaterialPreview } from '@/material-preview/MaterialPreview';
 import { DerivedPreviewPane } from '@/preview/DerivedPreviewPane';
 import { useMaterialPreviewResource } from '@/material-preview/material-preview-provider';
+import {
+  ParameterLutEditor,
+  type ParameterLutEditorProps,
+} from '@/components/materials/ParameterLutEditor';
 import { useProjectSourceStore } from '@/project/project-source-store';
 import { useProjectStore } from '@/project/project-store';
 import { seedShaderSourceTabMaterial } from '@/shaders/shader-source-tab-state';
@@ -40,6 +44,7 @@ import {
   type MaterialParameterOverride,
   type MaterialProvenance,
   type MaterialTextureData,
+  presetSupportsParameterLut,
 } from '../../../shared/project-schema/authoring-materials';
 import {
   materialPresetIdValues,
@@ -50,12 +55,16 @@ import { type AuthoringProject } from '../../../shared/project-schema/authoring-
 import { isAuthoringProjectView } from '../../../shared/project-schema/authoring-project-view';
 import { materialContractRegistry } from '../../../shared/project-schema/material-contract-registry.generated';
 import {
+  defaultMaterialLutValue,
+  isMaterialLutType,
+  materialLutTypeValues,
   isUniformValueCompatible,
   shaderSamplerBindingValues,
   shaderUniformValueSchema,
   type ShaderUniformType,
   type ShaderUniformValue,
 } from '../../../shared/project-schema/authoring-shaders';
+import type { MaterialDerivedInterface } from '../../../shared/project-schema/shader-material-project';
 import {
   buildEngineShaderSourceTab,
   buildProjectSourceTab,
@@ -375,6 +384,7 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
         .map(([id, asset]) => ({ id, label: asset.label }))
     : [];
   const previewResource = useMaterialPreviewResource(materialId ?? null);
+  const [lutName, setLutName] = useState('');
 
   if (!materialId || !record || !project)
     return <div className="p-4 text-sm text-muted-foreground">{t('materialEditor.missing')}</div>;
@@ -485,8 +495,16 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
       .filter((sampler) => sampler.sourceOwnership === 'renderer')
       .map((sampler) => sampler.name) ?? [],
   );
+  // A shader that samples a Curve or Gradient compiles only once the Material declares it, so
+  // declared LUT parameters stay editable before the first successful compile.
+  const declaredLutParameters: MaterialDerivedInterface['uniforms'] = Object.fromEntries(
+    Object.entries(effective?.parameters ?? {}).flatMap(([name, parameter]) =>
+      isMaterialLutType(parameter.type) ? [[name, { type: parameter.type }]] : [],
+    ),
+  );
   const parameterDeclarations =
-    currentDerivedInterface?.uniforms ?? (customSource ? {} : presetParameterDeclarations);
+    currentDerivedInterface?.uniforms ??
+    (customSource ? declaredLutParameters : presetParameterDeclarations);
   const textureDeclarations = Object.fromEntries(
     Object.entries(
       currentDerivedInterface?.samplers ?? (customSource ? {} : presetTextureDeclarations),
@@ -928,6 +946,20 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
                         value={(local?.value ?? currentValue ?? [0, 0, 0, 0]) as number[]}
                         onChange={(value) => setParameter(name, { ...local, value })}
                       />
+                    ) : isMaterialLutType(declaration.type) ? (
+                      <ParameterLutEditor
+                        {...({
+                          type: declaration.type,
+                          stops:
+                            local?.value ??
+                            currentValue ??
+                            declaration.default ??
+                            defaultMaterialLutValue(declaration.type),
+                          label: declarationLabel ?? name,
+                          onChange: (value: ShaderUniformValue) =>
+                            setParameter(name, { ...local, value }),
+                        } as ParameterLutEditorProps)}
+                      />
                     ) : declaration.type === 'bool' ? (
                       <Select
                         items={[
@@ -1046,6 +1078,39 @@ export function MaterialEditor({ tab }: WorkbenchEditorProps) {
                   </Button>
                 </div>
               ))}
+            {customSource && effective && presetSupportsParameterLut(effective.preset.id) ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Input
+                  className="h-6 w-40"
+                  aria-label={t('materialEditor.lutParameterName')}
+                  placeholder="u_curve"
+                  value={lutName}
+                  onChange={(event) => setLutName(event.currentTarget.value)}
+                />
+                {materialLutTypeValues.map((type) => (
+                  <Button
+                    key={type}
+                    size="sm"
+                    variant="outline"
+                    className="h-6 px-2 text-xs"
+                    disabled={
+                      !/^u_[A-Za-z0-9_]+$/u.test(lutName) ||
+                      isMaterialLutType(effective.parameters[lutName]?.type) ||
+                      parameterDeclarations[lutName]?.binding != null
+                    }
+                    onClick={() => {
+                      setParameter(lutName, { type, value: defaultMaterialLutValue(type) });
+                      setLutName('');
+                    }}
+                  >
+                    {t(`materialEditor.declareLut.${type}`)}
+                  </Button>
+                ))}
+                <p className="w-full text-[10px] text-muted-foreground">
+                  {t('materialEditor.declareLutHelp')}
+                </p>
+              </div>
+            ) : null}
           </section>
 
           <section

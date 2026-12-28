@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { bakeMaterialLut } from '../../shared/material-parameter-lut';
 import { createAuthoringProject } from '../../shared/project-schema/authoring-project';
 import { defaultMaterialData } from '../../shared/project-schema/authoring-materials';
 import {
@@ -132,6 +133,7 @@ function fakeWebGlContext(
     LINK_STATUS: 0x8b82,
     ACTIVE_UNIFORMS: 0x8b86,
     FLOAT: 0x1406,
+    RGBA16F: 0x881a,
     FLOAT_VEC2: 0x8b50,
     FLOAT_VEC3: 0x8b51,
     FLOAT_VEC4: 0x8b52,
@@ -633,6 +635,98 @@ describe('Material preview workbench-group renderer', () => {
       expect.objectContaining({ name: 'u_alpha' }),
       [0, 4, 0, 0],
     );
+  });
+
+  it.each([
+    ['engine-2d', 12],
+    ['postprocess', 12],
+  ] as const)('binds declared Curves and Gradients as one %s strip', (role, stage) => {
+    const gl = fakeWebGlContext([
+      { name: 'u_curve', type: 0x8b52 },
+      { name: 'u_ramp', type: 0x8b52 },
+      { name: 's_paramLut', type: 0x8b5e },
+    ]);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (type) {
+      return type === 'webgl2' ? (gl as unknown as WebGL2RenderingContext) : null;
+    } as typeof HTMLCanvasElement.prototype.getContext);
+    const backend = createWebGlAuthoringBackend({
+      onContextLost: vi.fn(),
+      onContextRestored: vi.fn(),
+    });
+    const draw = (uniforms: Record<string, { type: 'curve' | 'gradient' }>) => {
+      const frame = backend!.frame(0);
+      frame.beginTarget(32, 32);
+      frame.drawMaterial({
+        resource: {
+          materialId: 'ramp',
+          resolved: {
+            role,
+            textures: {},
+            parameters: {
+              u_curve: {
+                type: 'curve',
+                value: [
+                  { t: 0, value: -1, mode: 'linear' },
+                  { t: 1, value: 3, mode: 'linear' },
+                ],
+              },
+            },
+          },
+          vertexShaderSource: null,
+          fragmentShaderSource: null,
+          textures: {},
+          derivedInterface: { uniforms, samplers: {} },
+        } as never,
+        geometry: { kind: 'quad' },
+      });
+    };
+    draw({ u_curve: { type: 'curve' }, u_ramp: { type: 'gradient' } });
+
+    const strips = gl.texImage2D.mock.calls.filter((call) => call[2] === gl.RGBA16F);
+    expect(strips).toHaveLength(1);
+    expect(strips[0]!.slice(3, 5)).toEqual([128, 2]);
+    expect(gl.uniform1i).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 's_paramLut' }),
+      stage,
+    );
+    expect(gl.uniform4fv).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'u_curve' }),
+      [0.25, -1, 3, 1],
+    );
+    expect(gl.uniform4fv).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'u_ramp' }),
+      [0.75, 0, 1, 1],
+    );
+  });
+
+  it('bakes the strip exactly as the runtime does', () => {
+    const baked = bakeMaterialLut([
+      {
+        type: 'curve',
+        value: [
+          { t: 0, value: 2, mode: 'smooth' },
+          { t: 1, value: 6, mode: 'linear' },
+        ],
+      },
+      {
+        type: 'gradient',
+        value: [
+          { t: 0, rgba: [0, 0, 0, 1] },
+          { t: 1, rgba: [1, 1, 1, 0] },
+        ],
+      },
+      { type: 'curve', value: null },
+    ]);
+    expect(baked.parameters.map((row) => row.slice(1))).toEqual([
+      [2, 6, 1],
+      [0, 1, 1],
+      [0, 0, 0],
+    ]);
+    const t = 32 / 127;
+    expect(baked.texels[32 * 4]).toBeCloseTo(t * t * (3 - 2 * t), 6);
+    // Black to white is a straight line only in linear light.
+    expect(baked.texels[(128 + 32) * 4]).toBeCloseTo(t, 6);
+    expect(baked.texels[(128 + 32) * 4 + 3]).toBeCloseTo(1 - t, 6);
   });
 
   it('supplies the compiled quad interface with vertex color and transform', async () => {

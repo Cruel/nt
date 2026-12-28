@@ -1,4 +1,9 @@
 import { materialContractRegistry } from '../../shared/project-schema/material-contract-registry.generated';
+import { bakeMaterialLut, MATERIAL_LUT_WIDTH } from '../../shared/material-parameter-lut';
+import {
+  defaultMaterialLutValue,
+  isMaterialLutType,
+} from '../../shared/project-schema/authoring-shaders';
 import type { EffectiveMaterialTexture } from '../../shared/project-schema/authoring-materials';
 import type {
   AuthoringWebGlBackend,
@@ -123,6 +128,8 @@ function uniformType(
   }
   return null;
 }
+
+const PARAMETER_LUT_TEXTURE = 'material-parameter-lut';
 
 function numericVector(value: unknown): number[] | null {
   if (typeof value === 'boolean') return [value ? 1 : 0];
@@ -373,6 +380,8 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
     const rendererSamplerNames = new Set(rendererSamplers.map((sampler) => sampler.name));
     // Reserved stages can sit at the top of the 16-unit range, so fill the gaps between them.
     const reservedUnits = new Set(rendererSamplers.map((sampler) => sampler.stage));
+    const parameterLut = this.bindParameterLut(program, draw, roleContract?.parameterLutStage);
+    if (parameterLut) reservedUnits.add(parameterLut.stage);
     let textureUnit = 0;
     for (const rendererSampler of rendererSamplers) {
       const textureResource = draw.rendererTextures?.[rendererSampler.name];
@@ -459,6 +468,9 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
     for (const [name, value] of Object.entries(draw.parameterOverrides ?? {}))
       setUniformValue(gl, program, name, value);
     for (const [name, value] of Object.entries(draw.uniformOverrides ?? {}))
+      setUniformValue(gl, program, name, value);
+
+    for (const [name, value] of parameterLut?.uniforms ?? [])
       setUniformValue(gl, program, name, value);
 
     if (!roleContract || roleContract.pipelineState.outputAlpha !== 'premultiplied')
@@ -607,6 +619,62 @@ class WebGlAuthoringBackend implements AuthoringWebGlBackend {
       gl.vertexAttribPointer(localLocation, 4, gl.FLOAT, false, 0, 0);
     }
     return cached;
+  }
+
+  /** Uploads the draw's Curve and Gradient values and returns their packed uniforms. */
+  private bindParameterLut(
+    program: WebGLProgram,
+    draw: AuthoringWebGlMaterialDraw,
+    stage: number | undefined,
+  ): { stage: number; uniforms: [string, number[]][] } | null {
+    const parameters = draw.resource.resolved.parameters;
+    const declarations = draw.resource.derivedInterface?.uniforms ?? {};
+    const names = [...new Set([...Object.keys(declarations), ...Object.keys(parameters)])];
+    const values = names.flatMap((name) => {
+      const type = declarations[name]?.type ?? parameters[name]?.type;
+      return isMaterialLutType(type)
+        ? [
+            {
+              name,
+              type,
+              value:
+                draw.uniformOverrides?.[name] ??
+                draw.parameterOverrides?.[name] ??
+                parameters[name]?.value ??
+                declarations[name]?.default ??
+                defaultMaterialLutValue(type),
+            },
+          ]
+        : [];
+    });
+    if (stage === undefined || values.length === 0) return null;
+    const gl = this.gl;
+    const texture = this.textureCache.get(PARAMETER_LUT_TEXTURE) ?? gl.createTexture();
+    if (!texture) return null;
+    this.textureCache.set(PARAMETER_LUT_TEXTURE, texture);
+    const lut = bakeMaterialLut(values);
+    gl.activeTexture(gl.TEXTURE0 + stage);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    // RGBA16F accepts float data and is linearly filterable in core WebGL 2.
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA16F,
+      MATERIAL_LUT_WIDTH,
+      lut.rows,
+      0,
+      gl.RGBA,
+      gl.FLOAT,
+      lut.texels,
+    );
+    const sampler = gl.getUniformLocation(program, 's_paramLut');
+    if (sampler) gl.uniform1i(sampler, stage);
+    return { stage, uniforms: values.map(({ name }, row) => [name, lut.parameters[row]]) };
   }
 
   private textureFor(

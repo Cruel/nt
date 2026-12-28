@@ -9,6 +9,7 @@
 #include "noveltea/render/stage_text_resources.hpp"
 #include "noveltea/render/stage_surface_pass.hpp"
 #include "render/bgfx/bgfx_shader_program_cache.hpp"
+#include "render/bgfx/material_parameter_lut_cache.hpp"
 
 #include <bgfx/bgfx.h>
 
@@ -71,6 +72,7 @@ struct PreparedMaterialBindings {
     std::optional<assets::AssetLease<assets::MaterialAsset>> material_lease;
     std::optional<assets::AssetLease<assets::ShaderProgramAsset>> program_lease;
     std::vector<assets::AssetLease<assets::TextureAsset>> texture_leases;
+    std::shared_ptr<const MaterialLutTexture> parameter_lut;
 
     void bind(SimulationSurfacePool* simulations = nullptr) const;
 };
@@ -348,6 +350,7 @@ private:
     bgfx::TextureHandle m_neutral_draw_texture = BGFX_INVALID_HANDLE;
     std::unordered_map<std::string, bgfx::UniformHandle> m_uniforms;
     std::unordered_map<std::string, bgfx::UniformHandle> m_samplers;
+    MaterialLutCache m_parameter_luts;
 };
 
 } // namespace noveltea::bgfx_backend

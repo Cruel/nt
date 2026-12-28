@@ -54,6 +54,8 @@ struct MaterialRoleContract {
     std::span<const MaterialContractInterfaceSlot> renderer_uniforms;
     std::span<const MaterialContractSamplerSlot> samplers;
     std::span<const MaterialContractStandardSemantic> standard_semantics;
+    // Sampler stage of s_paramLut, reserved only for Materials with a Curve or Gradient.
+    std::uint8_t parameter_lut_stage = 0;
     MaterialContractPipelineState pipeline_state;
 };
 
@@ -80,6 +82,7 @@ struct MaterialPresetContract {
     std::string_view program_name;
     std::span<const MaterialContractCapability> sampler_capabilities;
     std::span<const MaterialContractCapability> uniform_capabilities{};
+    bool parameter_lut = true;
     std::string_view default_parameters_json;
     MaterialContractPreviewFixture preview;
 };

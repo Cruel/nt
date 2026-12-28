@@ -3237,7 +3237,28 @@
     "interactableChoose": "Escolher material do Interactable",
     "noMatches": "Nenhum Material corresponde a este seletor."
   },
+  "parameterLut": {
+    "addStop": "Adicionar ponto",
+    "addHint": "Clique para adicionar um ponto. Arraste um marcador para movê-lo.",
+    "full": "O limite é de 16 pontos.",
+    "moveStop": "Mover ponto {{index}}",
+    "deleteStop": "Excluir ponto {{index}}",
+    "position": "Posição do ponto {{index}}",
+    "value": "Valor do ponto {{index}}",
+    "color": "Cor do ponto {{index}}",
+    "mode": "Modo do ponto {{index}}",
+    "modes": {
+      "linear": "Linear",
+      "smooth": "Suave"
+    }
+  },
   "materialEditor": {
+    "lutParameterName": "Nome do novo parâmetro de curva ou gradiente",
+    "declareLut": {
+      "curve": "Adicionar curva",
+      "gradient": "Adicionar gradiente"
+    },
+    "declareLutHelp": "Declare o parâmetro aqui antes que o shader o leia com noveltea_sample_curve ou noveltea_sample_gradient.",
     "mtoonZWrite": "Transparência com escrita Z",
     "mtoonQueueOffset": "Deslocamento da fila de renderização",
     "mtoonOutlineMode": "Modo do contorno",

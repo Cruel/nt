@@ -36,6 +36,8 @@ std::string ordered_request(const Json& effective)
         json_access::value_or(effective, "shaderOutput", std::string_view{}) ==
             "sdr-and-linear-hdr")
         request["shaderOutput"] = "sdr-and-linear-hdr";
+    if (effective.contains("parameterLut"))
+        request["parameterLut"] = true;
     std::string bytes;
     if (!json_access::dump_strict(request, bytes))
         throw std::runtime_error("Invalid native runtime shader request.");

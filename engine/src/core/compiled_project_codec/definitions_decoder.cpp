@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include "../material_parameter_lut_json.hpp"
 #include "noveltea/core/character_automatic_motion.hpp"
 #include "noveltea/core/presentation_contracts.hpp"
 #include "noveltea/core/spatial_stage.hpp"
@@ -2618,14 +2619,17 @@ std::optional<MaterialParameterType>
 decode_material_application_parameter_type(Decoder& decoder, const jsoncons::json& value,
                                            std::string_view pointer)
 {
-    return decoder.enumeration<MaterialParameterType>(value, pointer,
-                                                      {{"float", MaterialParameterType::Float},
-                                                       {"vec2", MaterialParameterType::Vec2},
-                                                       {"vec3", MaterialParameterType::Vec3},
-                                                       {"vec4", MaterialParameterType::Vec4},
-                                                       {"color", MaterialParameterType::Color},
-                                                       {"int", MaterialParameterType::Int},
-                                                       {"bool", MaterialParameterType::Bool}});
+    return decoder.enumeration<MaterialParameterType>(
+        value, pointer,
+        {{"float", MaterialParameterType::Float},
+         {"vec2", MaterialParameterType::Vec2},
+         {"vec3", MaterialParameterType::Vec3},
+         {"vec4", MaterialParameterType::Vec4},
+         {"color", MaterialParameterType::Color},
+         {"int", MaterialParameterType::Int},
+         {"bool", MaterialParameterType::Bool},
+         {"curve", MaterialParameterType::Curve},
+         {"gradient", MaterialParameterType::Gradient}});
 }
 
 std::optional<MaterialParameterValue>
@@ -2710,6 +2714,21 @@ decode_material_application_literal(Decoder& decoder, const jsoncons::json& valu
     if (*type == "bool") {
         auto flag = decoder.boolean(*payload, payload_pointer);
         return flag ? std::optional<MaterialParameterValue>(*flag) : std::nullopt;
+    }
+    if (*type == "curve" || *type == "gradient") {
+        std::optional<MaterialParameterValue> stops;
+        if (*type == "curve") {
+            if (auto curve = material_curve_from_json(*payload))
+                stops = std::move(*curve);
+        } else if (auto gradient = material_gradient_from_json(*payload)) {
+            stops = std::move(*gradient);
+        }
+        if (!stops)
+            decoder.error(k_code_type,
+                          "Material " + *type +
+                              " must have 1 to 16 valid stops in ascending order.",
+                          payload_pointer);
+        return stops;
     }
     decoder.error(k_code_variant, "Unknown Material Parameter value type.",
                   pointer_child(pointer, "type"));

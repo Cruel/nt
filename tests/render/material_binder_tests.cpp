@@ -1003,3 +1003,142 @@ TEST_CASE("simulation presets decode and bind previous state with replacement wr
     bgfx::destroy(white);
     host.shutdown();
 }
+
+TEST_CASE("material LUT rows bake curve modes, hard steps and linear-light gradients")
+{
+    using namespace noveltea;
+    using enum core::MaterialCurveMode;
+    const ShaderUniformValue curve{
+        core::MaterialCurveValue{{{0.0, -2.0, Linear}, {0.5, 2.0, Smooth}, {1.0, 0.0, Linear}}}};
+    const ShaderUniformValue step{core::MaterialCurveValue{{{0.5, 1.0}, {0.5, 3.0}}}};
+    const ShaderUniformValue gradient{
+        core::MaterialGradientValue{{{0.0, {0, 0, 0, 0}}, {1.0, {1, 0.5, 0, 1}}}}};
+    const ShaderUniformValue constant{core::MaterialCurveValue{{{0.3, 7.0}}}};
+    const ShaderUniformValue missing{};
+    const std::array values{&curve, &step, &gradient, &constant, &missing};
+    const auto lut = bake_material_lut(values);
+
+    REQUIRE(lut.rows == 5);
+    REQUIRE(lut.texels.size() == 5u * 128u * 4u);
+    CHECK(lut.parameters[0] == std::array<float, 4>{0.1f, -2.0f, 2.0f, 1.0f});
+    CHECK(lut.parameters[2] == std::array<float, 4>{0.5f, 0.0f, 1.0f, 1.0f});
+    CHECK(lut.parameters[3] == std::array<float, 4>{0.7f, 7.0f, 7.0f, 1.0f});
+    CHECK(lut.parameters[4][3] == 0.0f);
+    const auto sample = [&](std::size_t row, std::size_t column, std::size_t channel = 0) {
+        const auto& parameter = lut.parameters[row];
+        return parameter[1] + (parameter[2] - parameter[1]) *
+                                  lut.texels[(row * material_lut_width + column) * 4 + channel];
+    };
+    const auto near = [](float left, double right) { return std::abs(left - right) < 1e-4; };
+    CHECK(near(sample(0, 0), -2.0));
+    CHECK(near(sample(0, 32), -2.0 + 4.0 * (32.0 / 127.0) / 0.5));
+    const double u = (96.0 / 127.0 - 0.5) / 0.5;
+    CHECK(near(sample(0, 96), 2.0 - 2.0 * u * u * (3.0 - 2.0 * u)));
+    CHECK(near(sample(0, 127), 0.0));
+    CHECK(near(sample(1, 63), 1.0));
+    CHECK(near(sample(1, 64), 3.0));
+    CHECK(near(sample(2, 127, 1), 0.21404114));
+    CHECK(near(sample(2, 64, 1), 0.21404114 * 64.0 / 127.0));
+    CHECK(near(sample(2, 64, 3), 64.0 / 127.0));
+    CHECK(near(sample(3, 50), 7.0));
+
+    const auto bytes = bgfx_backend::encode_material_lut(lut, false);
+    REQUIRE(bytes.size() == lut.texels.size());
+    CHECK(bytes[0] == 0);
+    CHECK(bytes[(2 * 128 + 127) * 4] == 255);
+    CHECK(bgfx_backend::encode_material_lut(lut, true).size() == lut.texels.size() * 2);
+}
+
+TEST_CASE("material binder shares one parameter strip per distinct Curve and Gradient set",
+          "[gpu][render]")
+{
+    using namespace noveltea;
+    using namespace noveltea::bgfx_backend;
+    Platform platform;
+    REQUIRE(platform.initialize(
+        {.title = "Material parameter LUT", .width = 32, .height = 32, .vsync = false}));
+    RenderHost host;
+    const auto handles = platform.native_window_handles();
+    REQUIRE(host.initialize({.native_display = handles.display,
+                             .native_window = handles.window,
+                             .native_window_type = handles.type,
+                             .vsync = false},
+                            {32, 32}));
+    assets::AssetManager assets;
+    assets.mount_directory("system",
+                           std::filesystem::path(NOVELTEA_TEST_RUNTIME_ASSET_ROOT) / "system");
+    const std::uint32_t white_pixel = 0xffffffffu;
+    const auto white = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, 0,
+                                             bgfx::copy(&white_pixel, sizeof(white_pixel)));
+    {
+        BgfxShaderLoader loader(assets);
+        const auto program = loader.load_system_program(SystemShader::Quad);
+        REQUIRE(bgfx::isValid(program));
+        BgfxShaderProgramCache programs(assets);
+        BgfxMaterialBinder binder(assets, programs, white, white);
+        const std::string variant = programs.active_variant();
+        const auto* preset = material_preset_contract("engine-2d");
+        REQUIRE(preset != nullptr);
+        const auto stage = [&](const std::string& suffix) {
+            return R"({"compiled":{")" + variant + R"(":{"runtimePath":"system:/shaders/bgfx/)" +
+                   variant + "/quad." + suffix + R"(.bin"}}})";
+        };
+        const auto parsed = parse_shader_material_project_json(
+            R"({"schema":"noveltea.shader-materials","shaders":{"lut":{"interface_contract":")" +
+            std::string(preset->contract_identity) + R"(","interface_fingerprint":")" +
+            std::string(preset->contract_fingerprint) + R"(","stages":{"vertex":)" + stage("vs") +
+            R"(,"fragment":)" + stage("fs") + R"(},"uniforms":{
+              "u_curve":{"type":"curve","default":[{"t":0,"value":0,"mode":"linear"}]},
+              "u_ramp":{"type":"gradient","default":[{"t":0,"rgba":[1,0,0,1]}]}},
+              "samplers":{},"roles":["engine-2d"],
+              "role_bindings":{"engine-2d":{"vertex":"lut","fragment":"lut"}}}},
+              "materials":{"lut":{"role":"engine-2d","shader":"lut","textures":{},"uniforms":{
+              "u_curve":[{"t":0,"value":2,"mode":"smooth"},{"t":1,"value":6,"mode":"linear"}]}}}})");
+        for (const auto& diagnostic : parsed.diagnostics)
+            UNSCOPED_INFO(diagnostic.message);
+        REQUIRE(parsed.project);
+
+        const auto bind = [&](std::span<const MaterialUniformOverride> overrides) {
+            PreparedMaterialBindings prepared;
+            std::vector<ShaderProgramDiagnostic> diagnostics;
+            const auto bound =
+                binder.bind_system_material(*parsed.project, MaterialId("lut"), program,
+                                            {.role = ShaderRole::Engine2D,
+                                             .occurrence_uniform_overrides = overrides,
+                                             .prepared = &prepared},
+                                            &diagnostics);
+            for (const auto& diagnostic : diagnostics)
+                UNSCOPED_INFO(diagnostic.message);
+            REQUIRE(bound.ok);
+            return prepared;
+        };
+        const auto first = bind({});
+        const auto repeated = bind({});
+        const std::array overrides{MaterialUniformOverride{
+            "u_curve", ShaderUniformValue{core::MaterialCurveValue{{{0.0, 9.0}, {1.0, 3.0}}}}}};
+        const auto overridden = bind(overrides);
+
+        const auto strip =
+            std::ranges::find(first.samplers, 12, &PreparedMaterialBindings::Sampler::stage);
+        REQUIRE(strip != first.samplers.end());
+        CHECK(strip->flags == (BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP));
+        REQUIRE(first.parameter_lut);
+        CHECK(strip->texture.idx == first.parameter_lut->texture.idx);
+        CHECK(first.parameter_lut == repeated.parameter_lut);
+        CHECK(first.parameter_lut != overridden.parameter_lut);
+        const auto uniform = [](const PreparedMaterialBindings& prepared, std::string_view name) {
+            for (const auto& item : prepared.uniforms) {
+                bgfx::UniformInfo info{};
+                bgfx::getUniformInfo(item.handle, info);
+                if (std::string_view(info.name) == name)
+                    return item.value;
+            }
+            return std::array<float, 4>{};
+        };
+        CHECK(uniform(first, "u_curve") == std::array<float, 4>{0.25f, 2.0f, 6.0f, 1.0f});
+        CHECK(uniform(first, "u_ramp") == std::array<float, 4>{0.75f, 0.0f, 1.0f, 1.0f});
+        CHECK(uniform(overridden, "u_curve") == std::array<float, 4>{0.25f, 3.0f, 9.0f, 1.0f});
+    }
+    bgfx::destroy(white);
+    host.shutdown();
+}

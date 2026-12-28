@@ -250,6 +250,10 @@ parse_material_override_value(ShaderUniformType type, std::string_view value)
         if (value == "false")
             return core::RichTextMaterialValue{false};
         break;
+    case ShaderUniformType::Curve:
+    case ShaderUniformType::Gradient:
+        // Markup attributes hold one scalar, vector or color.
+        break;
     }
     return std::nullopt;
 }
@@ -678,6 +682,10 @@ std::string_view to_string(ShaderUniformType type) noexcept
         return "int";
     case ShaderUniformType::Bool:
         return "bool";
+    case ShaderUniformType::Curve:
+        return "curve";
+    case ShaderUniformType::Gradient:
+        return "gradient";
     }
     return "unknown";
 }

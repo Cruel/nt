@@ -12,6 +12,7 @@ import {
 } from './authoring-material-presets';
 import { materialContractRegistry } from './material-contract-registry.generated';
 import {
+  isMaterialLutType,
   isUniformValueCompatible,
   shaderInputBindingValues,
   shaderSamplerBindingValues,
@@ -188,6 +189,10 @@ export type MaterialBase = z.infer<typeof materialBaseSchema>;
 export type MaterialParameterOverride = z.infer<typeof materialParameterOverrideSchema>;
 export type MaterialTextureData = z.infer<typeof materialTextureDataSchema>;
 export type MaterialData = z.infer<typeof materialDataSchema>;
+export function presetSupportsParameterLut(presetId: MaterialPresetId): boolean {
+  const preset = materialContractRegistry.presets.find((entry) => entry.id === presetId);
+  return !(preset && 'parameterLut' in preset && preset.parameterLut === false);
+}
 export interface EffectiveMaterialParameter {
   type?: ShaderUniformType;
   value?: ShaderUniformValue;
@@ -728,6 +733,24 @@ export function validateMaterialData(
           );
       }
     }
+  }
+  for (const name of Object.keys(data.parameters)) {
+    const parameter = resolved.parameters[name];
+    if (!isMaterialLutType(parameter?.type)) continue;
+    if (!presetSupportsParameterLut(resolved.preset.id))
+      diagnostics.push(
+        diagnostic(
+          `${base}/parameters/${name}/type`,
+          `Preset '${resolved.preset.id}' does not support curve or gradient parameters: it already uses all 16 sampler stages.`,
+        ),
+      );
+    if (parameter.binding != null)
+      diagnostics.push(
+        diagnostic(
+          `${base}/parameters/${name}/binding`,
+          'Curve and gradient parameters cannot use a renderer binding.',
+        ),
+      );
   }
   if (resolvedMaterialUsesCustomShader(resolved)) {
     for (const [name, parameter] of Object.entries(data.parameters)) {
