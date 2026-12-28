@@ -4714,6 +4714,12 @@ std::span<const RealizedStageOutput> StagePresentationBackend::input_outputs() c
     return {};
 }
 
+bool StagePresentationBackend::has_controller_material_readback() const noexcept
+{
+    return std::ranges::any_of(
+        input_outputs(), [](const auto& output) { return output.material_readback.has_value(); });
+}
+
 std::optional<core::StageMotionNodeSamples>
 StagePresentationBackend::controller_motion_sample() const
 {

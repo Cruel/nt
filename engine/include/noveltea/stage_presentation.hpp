@@ -538,6 +538,7 @@ public:
     void set_input_sample(std::vector<RealizedStageOutput> outputs,
                           std::shared_ptr<const RealizedStageFrame> resources = {});
     [[nodiscard]] std::span<const RealizedStageOutput> input_outputs() const noexcept;
+    [[nodiscard]] bool has_controller_material_readback() const noexcept;
     [[nodiscard]] std::optional<core::StageMotionNodeSamples> controller_motion_sample() const;
     [[nodiscard]] const RealizedStageFrame* input_resource_frame() const noexcept;
 

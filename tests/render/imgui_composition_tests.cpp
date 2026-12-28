@@ -3243,9 +3243,11 @@ TEST_CASE("Render surface executor schedules mixed intervals and retains complet
             command.material_uniform_overrides = {{"u_tint", ShaderColor{red, green, 1, 1}}};
             return command;
         };
-        const Color source{3.f / 255, 1, 0, 1};
+        // Exact byte factors avoid GPU UNORM half-integer rounding differences while
+        // clamping >1 between RGBA8 passes still makes pass order observable (102 vs 204).
+        const Color source{1, 1, 0, 1};
         auto filtered = colored(source, StageSurfaceEffect{});
-        filtered.effect->postprocess = {pass(.2f, .5f), pass(.55f, .5f)};
+        filtered.effect->postprocess = {pass(2.f, 1.f / 3), pass(.4f, .2f)};
         filtered.effect->reserve_postprocess(filtered.target->extent);
         auto sibling = colored(source);
         for (const bool reversed : {false, true}) {
@@ -3254,18 +3256,17 @@ TEST_CASE("Render surface executor schedules mixed intervals and retains complet
             begin();
             const std::array outputs{filtered, sibling};
             REQUIRE(renderer.draw_stage_surface_passes(outputs));
-            // The red channel observes the byte rounding between the two passes.
             CHECK(finish(filtered.target) ==
-                  Pixel{static_cast<uint8_t>(reversed ? 0 : 1), 64, 0, 255});
+                  Pixel{static_cast<uint8_t>(reversed ? 204 : 102), 17, 0, 255});
         }
         begin();
         REQUIRE(renderer.draw_stage_surface_passes(std::span{&sibling, 1}));
-        CHECK(finish(sibling.target) == Pixel{3, 255, 0, 255});
+        CHECK(finish(sibling.target) == Pixel{255, 255, 0, 255});
         filtered.effect->postprocess.back().material = MaterialId("unavailable");
         begin();
         REQUIRE(renderer.draw_stage_surface_passes(std::span{&filtered, 1}));
         CHECK(renderer.retained_stage_sample());
-        CHECK(finish(filtered.target) == Pixel{0, 64, 0, 255});
+        CHECK(finish(filtered.target) == Pixel{204, 17, 0, 255});
         // Bloom resolves before the chain. Gray 0.5 is linear 0.214, doubled by its own glow.
         QuadBatch gray;
         gray.draw({.rect = filtered.viewport, .color = {.5f, .5f, .5f, 1}});

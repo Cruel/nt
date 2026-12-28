@@ -2727,15 +2727,19 @@ bool Engine::Impl::tick()
             update_host_clocks(m_static_focused_preview      ? 0.0
                                : m_fixed_delta_seconds > 0.0 ? m_fixed_delta_seconds
                                                              : m_platform.delta_time())) {
-        const auto controller_motion = m_stage_presentation.controller_motion_sample();
+        const auto* stage_frame = m_stage_presentation.frame();
+        const auto controller_motion = m_stage_presentation.has_controller_material_readback()
+                                           ? m_stage_presentation.controller_motion_sample()
+                                           : std::nullopt;
+        const auto* motion_samples = controller_motion
+                                         ? &*controller_motion
+                                         : (stage_frame ? &stage_frame->ambient_samples : nullptr);
         (void)m_game_host.advance(
             {.frame_clock = m_game_host_values.frame_clock,
              .effective_gameplay_pause = std::move(*effective_pause),
              .runtime_input_admitted = runtime_input_admitted,
-             .stage_samples = m_stage_presentation.frame()
-                                  ? &m_stage_presentation.frame()->ambient_samples.eval
-                                  : nullptr,
-             .stage_motion_samples = controller_motion ? &*controller_motion : nullptr});
+             .stage_samples = stage_frame ? &stage_frame->ambient_samples.eval : nullptr,
+             .stage_motion_samples = motion_samples});
         update_presentation_audio_backends(runtime_input_admitted);
     }
     if (auto* game = m_game_host.running_game()) {
