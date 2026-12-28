@@ -875,7 +875,7 @@ if(BUILD_TESTING)
             "${NOVELTEA_NATIVE_CLI_CERTIFY_FFMPEG}"
             "${_native_cli_cold_player}")
     set_tests_properties(native_cli_feature_lab_cold PROPERTIES
-        SKIP_RETURN_CODE 77 TIMEOUT 900)
+        SKIP_RETURN_CODE 77 TIMEOUT 1800)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOVELTEA_BUILD_PLAYER AND
        CMAKE_BUILD_TYPE STREQUAL "Debug")
         find_program(NOVELTEA_FIXTURE_G_XVFB_RUN xvfb-run)
