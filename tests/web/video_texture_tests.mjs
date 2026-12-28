@@ -18,8 +18,10 @@ if (requestBuildArgument !== -1) {
   try {
     const output = path.join(temporary, 'request.js');
     const compiled = spawnSync(compiler, ['-std=c++20', '-fno-exceptions', '-fno-rtti',
-      '-Iengine/include', 'tests/web/prepared_video_texture_tests.cpp',
-      'engine/src/assets/prepared_video_texture.cpp', '-sENVIRONMENT=node', '-o', output], {
+      '-DJSONCONS_NO_EXCEPTIONS=1', '-Iengine/include', '-isystem',
+      path.resolve(cmakeFiles, '../_deps/noveltea_jsoncons-src/include'),
+      'tests/web/prepared_video_texture_tests.cpp', 'engine/src/assets/prepared_video_texture.cpp',
+      'engine/src/core/compiled_package.cpp', '-sENVIRONMENT=node', '-o', output], {
       cwd: root, stdio: 'inherit',
       env: { ...process.env, EMCC_CORES: process.env.CMAKE_BUILD_PARALLEL_LEVEL || '1' },
     });
