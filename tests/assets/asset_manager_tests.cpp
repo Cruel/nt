@@ -316,6 +316,28 @@ TEST_CASE(
     CHECK(manager.source_generation_on_owner() != japanese_generation);
 }
 
+TEST_CASE("AssetManager lazily binding audio loader preserves source generation for other assets")
+{
+    AssetManager manager;
+    FakeAudioAssetLoader first_loader;
+    FakeAudioAssetLoader second_loader;
+    const auto initial_generation = manager.source_generation_on_owner();
+
+    manager.bind_audio_loader(&first_loader);
+    CHECK(manager.source_generation_on_owner() == initial_generation);
+
+    manager.bind_audio_loader(&second_loader);
+    const auto replaced_generation = manager.source_generation_on_owner();
+    CHECK(replaced_generation != initial_generation);
+
+    manager.bind_audio_loader(nullptr);
+    const auto unbound_generation = manager.source_generation_on_owner();
+    CHECK(unbound_generation != replaced_generation);
+
+    manager.bind_audio_loader(&first_loader);
+    CHECK(manager.source_generation_on_owner() == unbound_generation);
+}
+
 TEST_CASE("AssetManager async compatibility requests coalesce and finalize on the owner thread")
 {
     noveltea::jobs::InlineJobExecutor executor;

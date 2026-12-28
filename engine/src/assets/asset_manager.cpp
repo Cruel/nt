@@ -269,6 +269,13 @@ public:
                                             "file reader failed while reading", m_path,
                                             m_source_description);
         }
+        if (m_stream.eof()) {
+            m_stream.clear();
+        } else if (m_stream.fail()) {
+            return source_fail<std::size_t>(asset_source_error_code::read_failed,
+                                            "file reader failed while reading", m_path,
+                                            m_source_description);
+        }
         return {count, {}};
     }
 
@@ -1276,8 +1283,13 @@ void AssetManager::bind_audio_loader(AudioAssetLoader* loader) const
 {
     if (m_audio_loader == loader)
         return;
+    const bool had_loader = m_audio_loader != nullptr;
     m_audio_loader = loader;
-    bump_source_generation_on_owner();
+    // Lazily binding an audio loader when none was bound cannot invalidate
+    // cached audio or other asset families, and keeps resident focused video
+    // decoders valid when a visual-only preview opts into audio.
+    if (had_loader)
+        bump_source_generation_on_owner();
 }
 
 std::optional<AudioAssetRequest> AssetManager::resolve_audio_alias(std::string_view alias) const

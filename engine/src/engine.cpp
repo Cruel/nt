@@ -636,8 +636,10 @@ Engine::Impl::Impl()
               {},
 #endif
           .enable_controller_audio = [this]() -> core::DiagnosticResult<void> {
-              if (m_audio_enabled)
+              if (m_audio_enabled) {
+                  m_audio.try_resume_audio_output();
                   return core::DiagnosticResult<void>::success();
+              }
               // Derived hosts open audio only on an explicit preview playback request.
               if (!m_preview_widget || !m_initialized)
                   return core::DiagnosticResult<void>::failure(
@@ -649,6 +651,7 @@ Engine::Impl::Impl()
                   return initialized;
               m_assets.bind_audio_loader(&m_audio);
               m_audio_enabled = true;
+              m_audio.try_resume_audio_output();
               return core::DiagnosticResult<void>::success();
           },
           .controller_trace_sink =

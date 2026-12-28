@@ -371,8 +371,12 @@ protocol.registerSchemesAsPrivileged([
 // WSL2 and some remote/Linux GPU stacks blocklist WebGL in Electron even when
 // the browser can render the same page. The engine preview is a local dev-only
 // iframe, so allow Chromium to use SwiftShader or an unblocked GL path.
+// Explicit preview Play and Stage Audition Audio buttons live in the parent
+// editor chrome rather than inside the preview iframe, so allow WebAudio to
+// start without requiring an extra click inside the iframe canvas.
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 let mainWindow: BrowserWindow | null = null;
 

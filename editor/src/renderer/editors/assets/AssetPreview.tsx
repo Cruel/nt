@@ -23,6 +23,8 @@ function kindLabel(kind: AssetData['kind']) {
       return 'Image';
     case 'audio':
       return 'Audio';
+    case 'video':
+      return 'Video';
     case 'font':
       return 'Font';
     case 'text':
@@ -49,14 +51,19 @@ export function AssetPreview({
   const deletedAsset = useAssetTrashStore((state) => state.deletedAssets[assetId]);
   const [assetUrl, setAssetUrl] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const canResolve =
     Boolean(projectSessionId) &&
-    ((data.kind === 'audio' && !onAudioLoopCommit) || (!compact && data.kind === 'image'));
+    ((data.kind === 'audio' && !onAudioLoopCommit) ||
+      (!compact && (data.kind === 'image' || data.kind === 'video')));
+  const videoPreviewKey = `${projectSessionId ?? ''}:${assetId}:${data.contentHash ?? ''}:${data.source.path}:${assetUrl ?? ''}`;
+  const mediaError = loadError ?? playbackError;
 
   useEffect(() => {
     let canceled = false;
     setAssetUrl(null);
     setLoadError(null);
+    setPlaybackError(null);
     if (!projectSessionId || !canResolve) return;
     void window.noveltea
       .resolveProjectOriginalAssetUrl(projectSessionId, assetId)
@@ -70,7 +77,7 @@ export function AssetPreview({
     return () => {
       canceled = true;
     };
-  }, [assetId, canResolve, deletedAsset, projectSessionId]);
+  }, [assetId, canResolve, data.contentHash, data.source.path, deletedAsset, projectSessionId]);
 
   if (compact) {
     const imageSource =
@@ -130,6 +137,21 @@ export function AssetPreview({
       <div className="mt-4 flex min-h-48 items-center justify-center overflow-hidden rounded border bg-background">
         {data.kind === 'image' && assetUrl ? (
           <img src={assetUrl} alt={label} className="max-h-[480px] w-full object-contain" />
+        ) : data.kind === 'video' && assetUrl && !playbackError ? (
+          <video
+            key={videoPreviewKey}
+            controls
+            preload="metadata"
+            src={assetUrl}
+            aria-label={label}
+            className="max-h-[480px] w-full bg-black"
+            data-testid="asset-video-preview"
+            onError={() =>
+              setPlaybackError(
+                'This video format cannot be played directly here. Use Prepare for Export to preview the converted WebM.',
+              )
+            }
+          />
         ) : data.kind === 'audio' && onAudioLoopCommit ? (
           <AudioLoopEditor
             key={`${projectSessionId}:${assetId}:${data.contentHash}:${data.source.path}`}
@@ -146,7 +168,7 @@ export function AssetPreview({
           </div>
         ) : (
           <div className="p-6 text-center text-sm text-muted-foreground">
-            {loadError ??
+            {mediaError ??
               (canResolve
                 ? `Loading ${kindLabel(data.kind).toLowerCase()} preview...`
                 : `${kindLabel(data.kind)} preview is not available.`)}

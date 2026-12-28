@@ -38,6 +38,25 @@ TEST_CASE("DirectoryAssetSource reads files and exposes native metadata")
     REQUIRE(opened);
     CHECK((*opened.value)->seek(1, AssetSeekOrigin::Begin));
     CHECK(*(*opened.value)->tell().value == 1);
+
+    // Reading to EOF must leave tell() and seek() usable for streaming decoders.
+    char buffer[16]{};
+    auto read = (*opened.value)->read(buffer, sizeof(buffer));
+    REQUIRE(read);
+    CHECK(*read.value == 4);
+    CHECK(std::string_view(buffer, *read.value) == "ello");
+    auto at_eof = (*opened.value)->tell();
+    REQUIRE(at_eof);
+    CHECK(*at_eof.value == 5);
+    REQUIRE((*opened.value)->seek(0, AssetSeekOrigin::Begin));
+    auto reread = (*opened.value)->read(buffer, 2);
+    REQUIRE(reread);
+    CHECK(*reread.value == 2);
+    CHECK(std::string_view(buffer, *reread.value) == "he");
+    REQUIRE((*opened.value)->seek(-2, AssetSeekOrigin::End));
+    auto tail = (*opened.value)->tell();
+    REQUIRE(tail);
+    CHECK(*tail.value == 3);
     CHECK_FALSE(source.open(*AssetPath::parse("project:/missing")));
 
     std::filesystem::remove_all(root);

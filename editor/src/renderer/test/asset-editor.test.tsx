@@ -1388,4 +1388,35 @@ describe('AssetEditor', () => {
     await waitFor(() => expect(actual).toHaveTextContent(/verified in cache/i));
     expect(screen.getByTestId('video-export-quality-preview')).toBeInTheDocument();
   });
+
+  it('renders an inline video player in AssetPreview and falls back cleanly on decode error', async () => {
+    const document = project();
+    document.assets.logo!.data = {
+      ...document.assets.logo!.data,
+      kind: 'video',
+      source: { type: 'project-file', path: 'assets/video/clip.mp4' },
+      extension: '.mp4',
+      mimeType: 'video/mp4',
+      imageMetadata: null,
+    };
+    vi.mocked(window.noveltea.resolveProjectOriginalAssetUrl).mockResolvedValue({
+      ok: true,
+      url: 'noveltea-asset://source/session/logo',
+      contentHash: `sha256:${'a'.repeat(64)}`,
+      byteSize: 4096,
+    });
+    admitNativeRendererCommandFixture(document);
+
+    render(<AssetEditor tab={tab} />);
+
+    const player = await screen.findByTestId('asset-video-preview');
+    expect(player.tagName).toBe('VIDEO');
+    expect(player).toHaveAttribute('src', 'noveltea-asset://source/session/logo');
+    expect(player).toHaveAttribute('controls');
+
+    fireEvent.error(player);
+    expect(
+      await screen.findByText(/This video format cannot be played directly here/i),
+    ).toBeVisible();
+  });
 });

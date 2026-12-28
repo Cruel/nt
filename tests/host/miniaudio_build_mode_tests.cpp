@@ -981,6 +981,43 @@ TEST_CASE("miniaudio streaming loop uses actual decoded tail rather than rounded
     CHECK(backend->stats().backend_errors == 0);
 }
 
+TEST_CASE("miniaudio streams seekable and looped clips from DirectoryAssetSource after EOF probe",
+          "[audio-loop]")
+{
+    const auto root =
+        std::filesystem::temp_directory_path() / "noveltea-miniaudio-directory-stream-test";
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "audio");
+    {
+        const auto wav = pcm_wav(44'100, 44'100 / 2, Signal::Tone);
+        std::ofstream out(root / "audio" / "stream.wav", std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(wav.data()),
+                  static_cast<std::streamsize>(wav.size()));
+        REQUIRE(out.good());
+    }
+    assets::AssetManager assets;
+    assets.mount("project", std::make_shared<assets::DirectoryAssetSource>(root));
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    REQUIRE(backend->initialize(assets,
+                                {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}));
+    auto prepared = prepare_audio(*backend, assets,
+                                  {.path = "project:/audio/stream.wav",
+                                   .mode = AudioLoadMode::Stream,
+                                   .kind = AudioClipKind::Ambience});
+    REQUIRE(prepared);
+    const auto voice =
+        backend->play(prepared.value().asset.clip,
+                      {.bus = AudioBus::Ambience, .loop = true, .start_ms = 50, .seekable = true});
+    REQUIRE(voice);
+    std::vector<float> output(2400 * 2);
+    REQUIRE(backend->read_headless_pcm(output));
+    CHECK(rms(output) > 0.1F);
+    CHECK(backend->stats().stream_underruns == 0);
+    CHECK(backend->stats().backend_errors == 0);
+    std::filesystem::remove_all(root);
+}
+
 TEST_CASE("miniaudio bus filters isolate UiSound and preserve downstream user volume")
 {
     auto assets = audio_assets();
