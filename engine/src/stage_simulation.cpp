@@ -405,7 +405,7 @@ core::Result<void, core::Diagnostics> prepare_stage_simulations(RealizedStageFra
             }
             if (!realized.cell) {
                 realized.cell = std::make_shared<StageSimulationCell>();
-                reset_cell(*realized.cell, realized.config);
+                realized.cell->seed = realized.config.seed;
             }
             candidate.simulations.emplace(node.occurrence, std::move(realized));
         }
