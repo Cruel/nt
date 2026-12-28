@@ -2206,7 +2206,9 @@ TEST_CASE("LayoutSurface renders premultiplied RmlUi into a projected World mesh
                                  .vsync = false,
                                  .assets = &fixture.assets()}));
     REQUIRE(bgfx::getCaps()->limits.maxViews >= bgfx_backend::render_view_capacity);
-    CHECK(bgfx_backend::native_video_view_capacity == 168);
+    CHECK(bgfx_backend::native_video_view_capacity == 104);
+    CHECK(bgfx_backend::simulation_view_begin == 104);
+    CHECK(bgfx_backend::simulation_view_capacity == 64);
     CHECK(bgfx_backend::shadow_producer_begin == 168);
     CHECK(bgfx_backend::shadow_producer_capacity == 16);
     CHECK(bgfx_backend::layout_surface_first_view(0) == 184);

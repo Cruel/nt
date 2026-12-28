@@ -46,7 +46,10 @@ TEST_CASE("Shadow depth-only surface is shared by ordered camera consumers",
 {
     STATIC_REQUIRE(RenderSurfacePool::capacity == 32);
     STATIC_REQUIRE(layout_surface_producer_capacity == 24);
-    STATIC_REQUIRE(native_video_view_capacity == 168);
+    STATIC_REQUIRE(native_video_view_capacity == 104);
+    STATIC_REQUIRE(simulation_view_begin == 104);
+    STATIC_REQUIRE(simulation_view_capacity == 64);
+    STATIC_REQUIRE(simulation_view_begin + simulation_view_capacity <= stage_producer_begin);
     STATIC_REQUIRE(shadow_producer_begin == 168);
     STATIC_REQUIRE(shadow_producer_capacity == 16);
     STATIC_REQUIRE(layout_surface_view_begin == 184);
@@ -386,7 +389,7 @@ TEST_CASE("Render surface intervals share one view window without tying slots to
     CHECK(device.reserve(4, 668));
 }
 
-TEST_CASE("Native video view ledger enforces 168-slot boundary and device caps",
+TEST_CASE("Native video view ledger enforces 104-slot boundary and device caps",
           "[render][render-surface]")
 {
     NativeVideoViewLedger ledger;
@@ -395,10 +398,10 @@ TEST_CASE("Native video view ledger enforces 168-slot boundary and device caps",
         REQUIRE(view);
         CHECK(view.value() == i);
     }
-    CHECK(ledger.views() == 168);
+    CHECK(ledger.views() == 104);
     CHECK(ledger.peek(render_view_capacity).error().code == "upload_capacity");
     CHECK(ledger.reserve(render_view_capacity).error().code == "upload_capacity");
-    CHECK(ledger.views() == 168);
+    CHECK(ledger.views() == 104);
 
     ledger.reset();
     CHECK(ledger.views() == 0);

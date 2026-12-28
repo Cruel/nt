@@ -7,6 +7,7 @@
 #include "render/bgfx/bgfx_material_binder.hpp"
 #include "render/bgfx/bgfx_typed_asset_loader.hpp"
 #include "render/bgfx/render_surface_pool.hpp"
+#include "render/bgfx/simulation_surface_pool.hpp"
 
 #include <bgfx/bgfx.h>
 #include <bitset>
@@ -173,7 +174,10 @@ public:
     }
     bool rebind_android_surface(void* window, bool vsync, IntegerSize size);
 #endif
-    std::uint32_t frame();
+    std::uint32_t frame() { return submit_frame(BGFX_FRAME_NONE); }
+    // Executes queued work without presenting. Only valid while no frame is open.
+    std::uint32_t silent_frame() { return submit_frame(BGFX_FRAME_FLUSH); }
+    [[nodiscard]] bool frame_open() const noexcept { return m_frame_open; }
     [[nodiscard]] core::Result<void, core::Diagnostics>
     prepare_model_deformation(std::span<StageSurfacePass> passes);
     [[nodiscard]] bool bind_model_skin(const ModelDrawBuffers* model, bgfx::TextureHandle fallback);
@@ -202,6 +206,7 @@ public:
                                      const ScreenshotCopy&);
     void begin_frame() noexcept
     {
+        m_frame_open = true;
         reset_frame_producers();
         m_spatial_views.reset();
         m_spatial_counters.passes = 0;
@@ -265,6 +270,12 @@ public:
     // Samples requested for World scratch targets. Other scratch is single-sampled.
     [[nodiscard]] static std::uint16_t world_scratch_samples();
     [[nodiscard]] HdrCapabilityDiagnostics probe_hdr_capability() const;
+    [[nodiscard]] SimulationFloatCapability probe_simulation_capability() const;
+    // Replaces the probed capability, for exercising every storage tier on one device.
+    void set_simulation_capability_for_test(std::optional<SimulationFloatCapability> capability)
+    {
+        m_simulation_capability_for_test = capability;
+    }
     // Memory the driver offers this application, or no limit when it does not report one.
     [[nodiscard]] std::uint64_t effect_memory_limit() const noexcept;
     void set_effect_memory_limit_for_test(std::optional<std::uint64_t> limit) noexcept
@@ -319,6 +330,7 @@ public:
     std::unique_ptr<BgfxShaderProgramCache> shader_program_cache;
     std::unique_ptr<BgfxTypedAssetLoader> typed_asset_loader;
     std::unique_ptr<BgfxMaterialBinder> material_binder;
+    SimulationSurfacePool simulations;
     DirectCanvasArena direct_canvas;
     DirectCanvasArena direct_stage_text;
     DirectGridArena direct_grids;
@@ -331,7 +343,10 @@ private:
     [[nodiscard]] core::DiagnosticResult<void> set_view_target(bgfx::ViewId view,
                                                                std::optional<RenderSurface> target);
     std::array<std::optional<RenderSurface>, 1024> m_view_targets{};
+    std::uint32_t submit_frame(std::uint8_t flags);
     bool m_initialized = false;
+    bool m_frame_open = false;
+    std::optional<SimulationFloatCapability> m_simulation_capability_for_test = std::nullopt;
     std::optional<std::string> m_force_hdr_unsupported_reason = std::nullopt;
     std::optional<std::uint64_t> m_effect_memory_limit_for_test = std::nullopt;
     bool m_windowless = false;

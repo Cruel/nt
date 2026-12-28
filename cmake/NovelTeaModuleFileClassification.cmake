@@ -380,6 +380,7 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/include/noveltea/render/stage_text_resources.hpp
     engine/include/noveltea/render/rasterization_policy.hpp
     engine/include/noveltea/render/render_surface.hpp
+    engine/include/noveltea/render/simulation_surface.hpp
     engine/include/noveltea/render/render_host_types.hpp
     engine/include/noveltea/render/renderer_backend.hpp
     engine/include/noveltea/render/resources.hpp
@@ -512,6 +513,9 @@ set(NOVELTEA_MODULE_FILES_noveltea_engine
     engine/src/render/bgfx/bgfx_renderer.cpp
     engine/src/render/bgfx/bgfx_renderer_internal.hpp
     engine/src/render/bgfx/render_surface_pool.hpp
+    engine/src/render/bgfx/simulation_surface_pool.cpp
+    engine/src/render/bgfx/simulation_surface_pool.hpp
+    engine/src/render/bgfx/bgfx_stage_simulation.cpp
     engine/src/render/bgfx/stage_producer_schedule.hpp
     engine/src/render/bgfx/render_host.hpp
     engine/src/render/bgfx/render_host.cpp

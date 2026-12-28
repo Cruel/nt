@@ -12,6 +12,7 @@
 #include "noveltea/render/material.hpp"
 #include "noveltea/render/rasterization_policy.hpp"
 #include "noveltea/render/render_surface.hpp"
+#include "noveltea/render/simulation_surface.hpp"
 #include "noveltea/render/render_host_types.hpp"
 #include "noveltea/core/result.hpp"
 #include "noveltea/core/diagnostic.hpp"
@@ -215,6 +216,27 @@ public:
         const std::function<core::Result<void, core::Diagnostics>(
             const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout = {},
         bool preflight = false);
+    // Admits the complete next set of active simulations and allocates the new ones beside the
+    // current set. A failure changes nothing. Slots outside the activated set are frozen.
+    [[nodiscard]] core::Result<std::vector<SimulationSurfaceLease>, core::Diagnostics>
+    admit_simulations(std::span<const SimulationAdmissionEntry> entries);
+    void activate_simulations(std::span<const SimulationSurfaceLease> active);
+    // Steps this frame's simulations in topological order, before the Stage passes that sample
+    // them. `resolved` reports whether end_frame() published the result, so CPU state such as
+    // clocks and input queues can advance or stay with the textures.
+    [[nodiscard]] core::Result<void, core::Diagnostics>
+    step_simulations(std::span<const SimulationStepRequest> requests,
+                     SimulationFrameResolved resolved = {});
+    // Runs deterministic steps in silent frames and publishes them. Call it between frames.
+    // Returns the number of silent frames.
+    [[nodiscard]] core::Result<std::uint32_t, core::Diagnostics>
+    prewarm_simulations(std::span<const SimulationStepRequest> requests);
+    // For a frame that fails, or replays its complete sample, outside a live Stage draw.
+    void discard_simulation_frame() noexcept;
+    [[nodiscard]] SimulationTextureBinding simulation_texture(const SimulationSurfaceLease& target,
+                                                              std::uint8_t attachment);
+    [[nodiscard]] SimulationDiagnostics simulation_diagnostics() const;
+    void set_simulation_capability_for_test(std::optional<SimulationFloatCapability> capability);
     [[nodiscard]] bool retained_stage_sample() const noexcept;
     [[nodiscard]] core::Diagnostics take_stage_diagnostics();
     [[nodiscard]] HdrCapabilityDiagnostics hdr_capability() const;

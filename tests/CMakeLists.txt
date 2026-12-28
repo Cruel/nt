@@ -898,6 +898,7 @@ catch_discover_tests(noveltea_tween_tests)
 
 add_executable(noveltea_render_backend_tests
     render/render_surface_pool_tests.cpp
+    render/simulation_surface_tests.cpp
     render/material_binder_tests.cpp
     render/screenshot_capture_tests.cpp
     render/shader_variant_tests.cpp
@@ -931,6 +932,27 @@ if(NOVELTEA_ENABLE_EDITOR_VIEWPORT AND NOT EMSCRIPTEN)
     add_dependencies(noveltea_render_backend_tests noveltea_editor_viewport_test_assets)
 endif()
 noveltea_attach_generated_shaders(noveltea_render_backend_tests)
+if(NOVELTEA_COMPILE_SHADERS AND NOT EMSCRIPTEN)
+    # The multi-attachment simulation fixture has no authored Material role yet.
+    include(NovelTeaShaders)
+    noveltea_find_shader_tools(REQUIRED OUT_NOVELTEA _fixture_cli OUT_BGFX_INCLUDE _fixture_include)
+    set(_fixture_source "${CMAKE_CURRENT_SOURCE_DIR}/render/shaders/fs_simulation_fixture.sc")
+    set(_fixture_output "${CMAKE_CURRENT_BINARY_DIR}/render-fixtures/simulation_fixture.fs.bin")
+    noveltea_get_shader_variant(VARIANT glsl-330 OUT_PLATFORM _fixture_platform
+        OUT_PROFILE _fixture_profile)
+    set(_fixture_shader_root "${CMAKE_SOURCE_DIR}/engine/shaders/bgfx")
+    add_custom_command(OUTPUT "${_fixture_output}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/render-fixtures"
+        COMMAND "${_fixture_cli}" shaderc -f "${_fixture_source}" -o "${_fixture_output}"
+            --type fragment --platform "${_fixture_platform}" --profile "${_fixture_profile}"
+            --varyingdef "${_fixture_shader_root}/varying.def.sc"
+            -i "${_fixture_shader_root}" -i "${_fixture_include}"
+        DEPENDS "${_fixture_source}" "${_fixture_shader_root}/varying.def.sc" "${_fixture_cli}"
+        VERBATIM)
+    target_sources(noveltea_render_backend_tests PRIVATE "${_fixture_output}")
+    target_compile_definitions(noveltea_render_backend_tests PRIVATE
+        NOVELTEA_SIMULATION_FIXTURE_SHADER="${_fixture_output}")
+endif()
 noveltea_attach_runtime_assets(noveltea_render_backend_tests)
 catch_discover_tests(noveltea_render_backend_tests)
 

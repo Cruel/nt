@@ -12,9 +12,9 @@ in `engine/src/render/bgfx/`:
 | Owner | File | Job |
 | --- | --- | --- |
 | `Renderer` | `bgfx_renderer.cpp`, `bgfx_renderer_submission.cpp` | facade, shared state |
-| `RenderHost` | `render_host.cpp`, `render_surface_pool.hpp` | device, reset, frame submit, surface leases, capture, joint and morph buffers |
+| `RenderHost` | `render_host.cpp`, `render_surface_pool.hpp`, `simulation_surface_pool.cpp` | device, reset, frame submit, surface leases, simulation state, capture, joint and morph buffers |
 | `GeometrySubmission` | `bgfx_geometry_submission.cpp` | quads, clipping, Canvas admission and replay |
-| `StageSurfaceExecutor` | `bgfx_stage_surface_executor.cpp` | surfaces drawn before the screen: World cameras, flattened groups, shadows, Layout panels |
+| `StageSurfaceExecutor` | `bgfx_stage_surface_executor.cpp`, `bgfx_stage_simulation.cpp` | simulation admission and stepping, and surfaces drawn before the screen: World cameras, flattened groups, shadows, Layout panels |
 | `WorldComposition` | `bgfx_world_composition.cpp` | world raster, transitions, postprocess |
 | World mesh | `bgfx_world_mesh.cpp` | indexed World geometry |
 | Material binder | `bgfx_material_binder.cpp` | uniforms and samplers for every Material role |
@@ -274,7 +274,8 @@ bgfx views are fixed ranges, declared in `bgfx_renderer_internal.hpp`:
 
 | Views | Use |
 | --- | --- |
-| 0–167 | native video conversion (168) |
+| 0–103 | native video conversion (104) |
+| 104–167 | simulation substeps (64) |
 | 168–183 | shadows (16) |
 | 184–663 | Layout panels (24, with 20 views each) |
 | 664–759 | Stage producers (up to 24, sharing 96 views) |
@@ -301,6 +302,49 @@ and drawing alike:
   `stage.surface_view_capacity`, `stage.surface_view_unavailable` (device),
   `stage.effect_memory_capacity`, `stage.scratch_capacity`, `stage.transient_capacity` and
   `render_surface.pool_exhausted`.
+
+### Persistent simulation state
+
+`RenderHost` owns a second pool for stateful GPU passes
+([ADR 0026](../adr/0026-stateful-gpu-simulations-and-particles.md)): `SimulationSurfacePool` has 16 slots
+of one to four float attachments and never uses the 32 public surfaces. `noveltea/render/simulation_surface.hpp`
+has the types and `Renderer` the entry points. A Project without simulations allocates none of this.
+
+- **Admission.** `admit_simulations()` takes the complete next active set and returns leases. New slots are
+  allocated beside every slot that is still leased, so a refusal changes nothing. The sum of
+  `max_substeps` over the set must fit in 64 views (`stage.simulation_view_capacity`); a continuing
+  occurrence counts once. `activate_simulations()` then freezes every slot outside the set: a frozen slot
+  keeps its image, costs no views and cannot be stepped.
+- **Memory.** Each slot holds published and unpublished buffers. Slots, candidates in overlap and shared
+  scratch are all charged to `EffectWorkingSet`.
+- **Stepping.** `step_simulations()` reserves the whole batch in the Simulation band. Intermediate substeps
+  alternate between two scratch sets shared by occurrences of the same extent, format and attachment count.
+  The last substep writes the unpublished buffer. The binder supplies uniforms, textures and the program;
+  the renderer supplies the target, geometry and unblended writes.
+- **Publication.** `end_frame()` swaps every stepped slot, or none. It commits only when a live Stage draw
+  completed and nothing failed. A failed substep, failed or retained Stage draw, or
+  `discard_simulation_frame()` discards the frame, and `simulation_texture()` returns the published image
+  again at once, so a replayed `complete_sample` sees its original state. Call `discard_simulation_frame()`
+  when a frame replays a complete sample without a failed draw. The callback passed to
+  `step_simulations()` receives the same decision exactly once: advance clocks, input queues and spawn
+  cursors there, not when stepping.
+- **Prewarm.** `prewarm_simulations()` runs up to 240 steps per occurrence between frames, in chunks of at
+  most 64 views. Each chunk is a `bgfx::frame()` that flushes without presenting. It refuses to run between
+  `begin_frame()` and `end_frame()`, because the flush would submit a partial frame.
+- **Unwritten state** reads as a 1×1 zero texture, so state shaders must use normalized coordinates.
+
+Storage is chosen per slot by `select_simulation_storage()`, which keeps rendering and filtering support
+separate:
+
+| Consumer | Order of preference |
+| --- | --- |
+| point | RGBA32F, RGBA16F |
+| `filter: linear` | filterable RGBA32F, filterable RGBA16F, then the point order with one warning |
+
+bgfx cannot report whether a float format can be filtered, and `isTextureValid()` does not imply it. The
+renderer therefore treats RGBA16F as filterable and RGBA32F as not. State reads always use point sampling
+with clamping. A device that cannot render to either format, or lacks the attachments, allocates and steps nothing, warns once
+and gives consumers the zero texture. `set_simulation_capability_for_test()` forces any tier.
 
 A new pass needs both a free surface and a view range. The build must allow 1,024 views; startup checks
 this. Each RmlUi plane needs one unbroken range.

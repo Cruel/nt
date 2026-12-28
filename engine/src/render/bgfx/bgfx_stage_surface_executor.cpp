@@ -66,11 +66,16 @@ StageSurfaceExecutor::allocate_stage_output_surface(const core::StageSurfaceSize
                                          .depth = with_depth};
     const auto bytes = output.checked_bytes();
     const auto limit = std::min(m_render_host->effect_memory_limit(), EffectWorkingSet::capacity);
-    const auto demand = bytes ? checked_add_u64(*m_output_surface_bytes, *bytes) : std::nullopt;
+    const auto simulations = m_render_host->simulations.allocations();
+    auto retained = *m_output_surface_bytes;
+    for (const auto& allocation : simulations)
+        retained += allocation.bytes();
+    const auto demand = bytes ? checked_add_u64(retained, *bytes) : std::nullopt;
     if (!demand || *demand > limit)
-        return Result::failure({{.code = "stage.effect_memory_capacity",
-                                 .message = EffectWorkingSet::format_capacity_error(
-                                     demand, limit, {}, output, bytes, *m_output_surface_bytes)}});
+        return Result::failure(
+            {{.code = "stage.effect_memory_capacity",
+              .message = EffectWorkingSet::format_capacity_error(demand, limit, simulations, output,
+                                                                 bytes, *m_output_surface_bytes)}});
     return lease_stage_surface(extent, with_depth, *bytes, format);
 }
 
@@ -219,9 +224,9 @@ StageSurfaceExecutor::resolve_effective_pipeline(const StageSurfacePass& pass,
             const std::string message =
                 "Linear HDR output fell back to SDR: " + resolved.fallback_reason;
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[stage.hdr_fallback] %s", message.c_str());
-            m_shadow_diagnostics.push_back({.code = "stage.hdr_fallback",
-                                            .message = message,
-                                            .severity = core::ErrorSeverity::Warning});
+            m_diagnostics.push_back({.code = "stage.hdr_fallback",
+                                     .message = message,
+                                     .severity = core::ErrorSeverity::Warning});
         }
     }
     return resolved;
@@ -313,6 +318,7 @@ StageSurfaceExecutor::plan_surfaces(std::span<const StageSurfacePass> passes, Pl
         return allocation.kind == EffectSurfaceAllocation::Kind::Output &&
                !m_render_host->live(allocation.surface);
     });
+    retire_simulation_charges(plan.effects);
     const auto panels = std::ranges::count_if(passes, [](const auto& pass) {
         return std::holds_alternative<LayoutSurfaceBatch>(pass.content);
     });
@@ -457,12 +463,7 @@ StageSurfaceExecutor::append_shadow_passes(std::vector<StageSurfacePass>& passes
     using Result = core::Result<void, core::Diagnostics>;
     const auto* caps = bgfx::getCaps();
     const auto warn = [&](std::string code, const char* message) {
-        if (m_shadow_warnings.insert(code).second) {
-            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "[%s] %s", code.c_str(), message);
-            m_shadow_diagnostics.push_back({.code = std::move(code),
-                                            .message = message,
-                                            .severity = core::ErrorSeverity::Warning});
-        }
+        warn_once(std::move(code), message);
     };
     std::vector<StageSurfacePass> producers;
     const auto count = passes.size();
@@ -1892,8 +1893,12 @@ void StageSurfaceExecutor::end_frame()
     m_frame_shadow_maps.clear();
 #endif
     m_stage_producers = {};
+    resolve_simulation_frame(true);
     // Scratch unused this frame is retired below. Outputs last as long as their lease.
+    retire_simulation_charges(m_effect_memory);
     m_effect_memory.release_if([this](const auto& allocation) {
+        if (allocation.is_simulation())
+            return false;
         if (allocation.kind == EffectSurfaceAllocation::Kind::Output)
             return !m_render_host->live(allocation.surface);
         return std::ranges::find(m_frame_effects, allocation) == m_frame_effects.end();
@@ -1913,7 +1918,7 @@ void StageSurfaceExecutor::end_frame()
 
 core::Diagnostics StageSurfaceExecutor::take_diagnostics()
 {
-    return std::exchange(m_shadow_diagnostics, {});
+    return std::exchange(m_diagnostics, {});
 }
 
 void StageSurfaceExecutor::shutdown()
@@ -1921,14 +1926,15 @@ void StageSurfaceExecutor::shutdown()
 #if NOVELTEA_ENABLE_EDITOR_VIEWPORT
     release_editor_masks();
 #endif
+    resolve_simulation_frame(false);
     m_stage_producers = {};
     m_effect_memory = {};
     m_frame_effects.clear();
     m_shadow_producer_count = 0;
     m_shadow_submissions.clear();
     m_idle_shadow_targets.clear();
-    m_shadow_warnings.clear();
-    m_shadow_diagnostics.clear();
+    m_warnings.clear();
+    m_diagnostics.clear();
     m_hdr_fallback_reasons.clear();
     m_color_pipeline_diagnostics.clear();
     m_stage_surface_submissions.clear();

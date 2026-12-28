@@ -7,8 +7,13 @@ namespace noveltea::bgfx_backend {
 
 // Native media conversions run before consumers. This is a per-frame GPU work budget,
 // not an occurrence count: held videos use no conversion view.
-inline constexpr bgfx::ViewId native_video_view_capacity = 168;
-inline constexpr bgfx::ViewId shadow_producer_begin = native_video_view_capacity;
+inline constexpr bgfx::ViewId native_video_view_capacity = 104;
+// Simulation substeps run after native video, whose images they may sample, and before every
+// Stage producer that samples their result.
+inline constexpr bgfx::ViewId simulation_view_begin = native_video_view_capacity;
+inline constexpr bgfx::ViewId simulation_view_capacity = 64;
+inline constexpr bgfx::ViewId shadow_producer_begin =
+    simulation_view_begin + simulation_view_capacity;
 inline constexpr bgfx::ViewId shadow_producer_capacity = 16;
 inline constexpr bgfx::ViewId layout_surface_view_begin =
     shadow_producer_begin + shadow_producer_capacity;

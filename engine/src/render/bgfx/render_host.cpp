@@ -934,6 +934,30 @@ HdrCapabilityDiagnostics RenderHost::probe_hdr_capability() const
     return {.supported = true, .reason = {}};
 }
 
+SimulationFloatCapability RenderHost::probe_simulation_capability() const
+{
+    if (m_simulation_capability_for_test)
+        return *m_simulation_capability_for_test;
+    const auto* caps = bgfx::getCaps();
+    if (!m_initialized || !caps)
+        return {};
+    const auto renderable = [&](bgfx::TextureFormat::Enum format) {
+        constexpr auto required =
+            BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER | BGFX_CAPS_FORMAT_TEXTURE_2D;
+        return (caps->formats[format] & required) == required &&
+               bgfx::isTextureValid(0, false, 1, format, BGFX_TEXTURE_RT | BGFX_SAMPLER_POINT);
+    };
+    // bgfx has no signal for float filtering, and isTextureValid() does not imply it. RGBA16F is
+    // filterable in core WebGL 2, GLES 3.0, OpenGL 3.3 and Metal. RGBA32F is not, so it stays
+    // off until a backend signal or a sampling probe proves it.
+    return {.rgba32f = renderable(bgfx::TextureFormat::RGBA32F),
+            .rgba16f = renderable(bgfx::TextureFormat::RGBA16F),
+            .rgba32f_linear = false,
+            .rgba16f_linear = true,
+            .max_attachments = static_cast<std::uint8_t>(std::min<std::uint32_t>(
+                caps->limits.maxFBAttachments, simulation_max_attachments))};
+}
+
 core::DiagnosticResult<RenderSurfaceResource>
 RenderHost::stage_surface_scratch(std::uint16_t slot, RenderSurfaceExtent extent, bool depth,
                                   RenderSurfaceFormat format, std::uint16_t samples)
@@ -1150,12 +1174,13 @@ void RenderHost::reset(bool vsync, IntegerSize size, void* native_window)
     bgfx::reset(vsync ? BGFX_RESET_VSYNC : 0, &swap_chain);
 }
 
-std::uint32_t RenderHost::frame()
+std::uint32_t RenderHost::submit_frame(std::uint8_t flags)
 {
+    m_frame_open = false;
     direct_canvas.reset();
     direct_grids.reset();
     direct_stage_text.reset();
-    m_bgfx_frame = bgfx::frame();
+    m_bgfx_frame = bgfx::frame(flags);
     std::erase_if(m_idle_stage_surfaces, [&](const auto& item) {
         if (m_bgfx_frame - item.retired_frame <= 8)
             return false;
@@ -1382,6 +1407,7 @@ void RenderHost::shutdown()
     for (const auto& item : m_idle_stage_surfaces)
         destroy_surface_resource(item.resource);
     m_idle_stage_surfaces.clear();
+    simulations.shutdown();
     m_surfaces.invalidate(destroy_surface_resource);
     for (auto& scratch : m_layout_surface_scratch) {
         if (scratch.resource)

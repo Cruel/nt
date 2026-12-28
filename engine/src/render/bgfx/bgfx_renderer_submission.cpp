@@ -335,6 +335,52 @@ Renderer::validate_stage_surface_passes(std::span<const StageSurfacePass> passes
     return m_stage_surfaces->validate_stage_surface_passes(passes);
 }
 
+core::Result<std::vector<SimulationSurfaceLease>, core::Diagnostics>
+Renderer::admit_simulations(std::span<const SimulationAdmissionEntry> entries)
+{
+    return m_stage_surfaces->admit_simulations(entries);
+}
+
+void Renderer::activate_simulations(std::span<const SimulationSurfaceLease> active)
+{
+    m_stage_surfaces->activate_simulations(active);
+}
+
+core::Result<void, core::Diagnostics>
+Renderer::step_simulations(std::span<const SimulationStepRequest> requests,
+                           SimulationFrameResolved resolved)
+{
+    return m_stage_surfaces->step_simulations(requests, std::move(resolved));
+}
+
+core::Result<std::uint32_t, core::Diagnostics>
+Renderer::prewarm_simulations(std::span<const SimulationStepRequest> requests)
+{
+    return m_stage_surfaces->prewarm_simulations(requests);
+}
+
+void Renderer::discard_simulation_frame() noexcept
+{
+    m_stage_surfaces->record_live_stage_result(false);
+}
+
+SimulationTextureBinding Renderer::simulation_texture(const SimulationSurfaceLease& target,
+                                                      std::uint8_t attachment)
+{
+    return m_stage_surfaces->simulation_texture(target, attachment);
+}
+
+SimulationDiagnostics Renderer::simulation_diagnostics() const
+{
+    return m_render_host->simulations.diagnostics();
+}
+
+void Renderer::set_simulation_capability_for_test(
+    std::optional<SimulationFloatCapability> capability)
+{
+    m_render_host->set_simulation_capability_for_test(capability);
+}
+
 bool Renderer::retained_stage_sample() const noexcept
 {
     return m_stage_surfaces->retained_stage_sample();
@@ -448,7 +494,12 @@ core::Result<void, core::Diagnostics> Renderer::draw_stage_surface_passes(
         const LayoutSurfaceBatch&, RenderSurfaceExtent, std::uint16_t)>& render_layout,
     bool preflight)
 {
-    return m_stage_surfaces->draw_stage_surface_passes(passes, render_layout, preflight);
+    auto drawn = m_stage_surfaces->draw_stage_surface_passes(passes, render_layout, preflight);
+    // Admission of a candidate says nothing about the live frame.
+    if (!preflight)
+        m_stage_surfaces->record_live_stage_result(drawn &&
+                                                   !m_stage_surfaces->retained_stage_sample());
+    return drawn;
 }
 
 void Renderer::composite_ordinary_world_surface()

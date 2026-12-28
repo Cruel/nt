@@ -1,5 +1,6 @@
 #pragma once
 
+#include "noveltea/render/simulation_surface.hpp"
 #include "noveltea/renderer.hpp"
 #include "render/bgfx/render_surface_pool.hpp"
 #include "render/bgfx/stage_producer_schedule.hpp"
@@ -78,6 +79,23 @@ public:
         const StageSurfacePass&, std::uint16_t slot, bool preflight,
         const std::function<core::Result<void, core::Diagnostics>(RenderSurfaceExtent,
                                                                   std::uint16_t)>& render);
+    // Admits the complete next active set. New slots are allocated beside every retained one, so
+    // a failure leaves live state untouched. The current set keeps running until activation.
+    core::Result<std::vector<SimulationSurfaceLease>, core::Diagnostics>
+    admit_simulations(std::span<const SimulationAdmissionEntry> entries);
+    void activate_simulations(std::span<const SimulationSurfaceLease> active);
+    // Requests run in the given order, which must be topological. Any failure discards the
+    // simulation state of the whole frame.
+    core::Result<void, core::Diagnostics>
+    step_simulations(std::span<const SimulationStepRequest> requests,
+                     SimulationFrameResolved resolved);
+    // Returns the number of silent frames used. Publishes only if every step was submitted.
+    core::Result<std::uint32_t, core::Diagnostics>
+    prewarm_simulations(std::span<const SimulationStepRequest> requests);
+    [[nodiscard]] SimulationTextureBinding simulation_texture(const SimulationSurfaceLease& target,
+                                                              std::uint8_t attachment);
+    // A frame publishes its simulation only after a complete live Stage draw and no failure.
+    void record_live_stage_result(bool complete) noexcept;
     void end_frame();
     void shutdown();
     [[nodiscard]] core::Diagnostics take_diagnostics();
@@ -162,6 +180,15 @@ private:
     [[nodiscard]] RenderSurfaceFormat storable_format(RenderSurfaceFormat format) const;
     core::Result<void, core::Diagnostics>
     append_shadow_passes(std::vector<StageSurfacePass>& passes, bool preflight);
+    void warn_once(std::string code, std::string message);
+    void retire_simulation_charges(EffectWorkingSet& effects) const;
+    // Counts the views a batch needs, after checking every request in it.
+    core::Result<std::uint32_t, core::Diagnostics>
+    check_simulation_steps(std::span<const SimulationStepRequest> requests, bool prewarm) const;
+    core::Result<void, core::Diagnostics>
+    submit_simulation_substep(const SimulationStepRequest& request, std::uint16_t index,
+                              std::uint16_t view);
+    void resolve_simulation_frame(bool submitted);
     RenderHost* m_render_host;
     GeometrySubmission& m_geometry;
     const bool& m_initialized;
@@ -174,8 +201,8 @@ private:
     // Targets from the previous submitted frame may be reused, but never
     // targets referenced by a camera already queued in this GPU frame.
     std::vector<RenderSurfaceLease> m_idle_shadow_targets;
-    std::set<std::string> m_shadow_warnings;
-    core::Diagnostics m_shadow_diagnostics;
+    std::set<std::string> m_warnings;
+    core::Diagnostics m_diagnostics;
     std::set<std::string> m_hdr_fallback_reasons;
     std::vector<StageOutputColorPipelineDiagnostics> m_color_pipeline_diagnostics;
     struct StageSurfaceSubmission {
@@ -186,6 +213,8 @@ private:
     std::vector<StageSurfaceSubmission> m_stage_surface_submissions;
     std::vector<RenderSurface> m_initialized_stage_surfaces;
     bool m_retained_stage_sample = false;
+    bool m_simulation_stage_complete = false;
+    std::vector<SimulationFrameResolved> m_simulation_resolved;
     // Every effect allocation that exists now, and the ones the current frame uses.
     EffectWorkingSet m_effect_memory;
     std::vector<EffectSurfaceAllocation> m_frame_effects;

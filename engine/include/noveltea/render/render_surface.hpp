@@ -18,13 +18,23 @@ struct RenderSurface {
 // Physical color attachment format for Stage targets and private intermediates.
 enum class RenderSurfaceFormat : std::uint8_t {
     Rgba8,
-    Rgba16f
+    Rgba16f,
+    // Simulation state only. Stage targets never use it.
+    Rgba32f
 };
 
 [[nodiscard]] constexpr std::uint64_t
 render_surface_bytes_per_pixel(RenderSurfaceFormat format) noexcept
 {
-    return format == RenderSurfaceFormat::Rgba16f ? 8 : 4;
+    switch (format) {
+    case RenderSurfaceFormat::Rgba32f:
+        return 16;
+    case RenderSurfaceFormat::Rgba16f:
+        return 8;
+    case RenderSurfaceFormat::Rgba8:
+        break;
+    }
+    return 4;
 }
 
 // Spatial color targets store premultiplied RGBA8 in the renderer's existing
