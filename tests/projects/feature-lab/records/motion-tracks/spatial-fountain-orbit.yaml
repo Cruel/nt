@@ -1,0 +1,14 @@
+id: spatial-fountain-orbit
+label: Spatial fountain distance sweep
+data:
+  durationMs: 6000
+  loop: ping-pong
+  clock: gameplay
+  root:
+    type: keyframes
+    durationMs: 6000
+    target: self
+    property: position
+    frames:
+      - {timeMs: 0, value: [0, 0, 5]}
+      - {timeMs: 6000, value: [0, 0, -14]}

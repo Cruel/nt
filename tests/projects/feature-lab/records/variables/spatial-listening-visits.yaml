@@ -1,0 +1,5 @@
+id: spatial-listening-visits
+label: Spatial Listening Transition Visits
+data:
+  type: integer
+  value: 0

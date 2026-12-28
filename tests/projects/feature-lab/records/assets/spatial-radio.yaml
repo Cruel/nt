@@ -1,0 +1,13 @@
+id: spatial-radio
+label: Spatial directional radio loop
+data:
+  kind: audio
+  source:
+    type: project-file
+    path: assets/audio/spatial-radio.mp3
+  aliases: []
+  mimeType: audio/mpeg
+  extension: .mp3
+  byteSize: 24813
+  contentHash: sha256:a0b5934867254d39e345d4abd8a378d43a30de8ffc291ced8871db65d9d8a193
+  imageMetadata: null

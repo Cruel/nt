@@ -1,0 +1,13 @@
+id: spatial-chime
+label: Spatial triggered chime
+data:
+  kind: audio
+  source:
+    type: project-file
+    path: assets/audio/spatial-chime.mp3
+  aliases: []
+  mimeType: audio/mpeg
+  extension: .mp3
+  byteSize: 7821
+  contentHash: sha256:9a40b792b0cafd25a5feb00bf23f81bb54f82ed310d396033732f24a382ae717
+  imageMetadata: null

@@ -1,0 +1,13 @@
+id: spatial-fountain
+label: Spatial fountain loop
+data:
+  kind: audio
+  source:
+    type: project-file
+    path: assets/audio/spatial-fountain.mp3
+  aliases: []
+  mimeType: audio/mpeg
+  extension: .mp3
+  byteSize: 24813
+  contentHash: sha256:c955b609429fdfafb7b2b13dfaa821f3ddd8433fe8ab361392fa019c6fa08aac
+  imageMetadata: null

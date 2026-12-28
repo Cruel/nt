@@ -1,0 +1,37 @@
+id: spatial-listening-alcove
+label: Spatial Listening Transition Alcove
+data:
+  displayName: Spatial Listening Transition Alcove
+  stage:
+    kind: inherited
+  events:
+    - id: alcove-choice
+      type: choice
+      prompt: "Dissolve complete: the courtyard faded out and the alcove radio faded in while the session-owned drone stayed continuous. Choose Fade back to hear the shared drone dip smoothly through silence without restarting."
+      options:
+        - id: fade-back
+          label: Fade back to courtyard (shared drone dips through silence)
+          condition: always
+          targetStepId: mark-fade
+        - id: alcove-exit
+          label: Clean up and exit
+          condition: always
+          targetStepId: alcove-cleanup
+    - id: mark-fade
+      type: run-lua
+      mayYield: false
+      source: assert(Game.set_prop('spatial-listening-mode', 'transition-fade'))
+    - id: go-back
+      type: navigation-attempt
+      room: spatial-listening
+      exitId: return-fade
+    - id: alcove-cleanup
+      type: unmount-stage
+      owner: runtime-session
+      slotId: shared-transition
+    - id: alcove-done
+      type: run-lua
+      mayYield: false
+      source: assert(Game.set_prop('spatial-listening-mode', 'exited'))
+  terminal:
+    kind: release-to-exploration

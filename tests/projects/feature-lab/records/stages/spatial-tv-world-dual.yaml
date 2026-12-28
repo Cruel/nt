@@ -1,0 +1,43 @@
+id: spatial-tv-world-dual
+label: Spatial television (World 3D dual viewport, no doubling)
+data:
+  space: world-3d
+  toneMapping: none
+  audioListener: {compositionInstances: [], terminal: [viewer]}
+  nodes:
+    - id: camera
+      transform: {position: [0, 2, 8.5], rotationDeg: [-8, 0, 0]}
+      camera: {projection: perspective-3d, fovDeg: 48, near: 0.1, far: 100}
+    - id: camera-second
+      transform: {position: [4.5, 2.2, 6], rotationDeg: [-10, 32, 0]}
+      camera: {projection: perspective-3d, fovDeg: 48, near: 0.1, far: 100}
+    - id: fill
+      light: {kind: hemisphere, skyColor: "#d8e6f5", groundColor: "#262c38", intensity: 0.6}
+    - id: viewer
+      transform: {position: [-4.5, 1.2, 3.5]}
+      mesh: {primitive: box, size: [0.45, 0.45, 0.45]}
+      motion: {track: spatial-listener-pass}
+    - id: tv-screen
+      transform: {position: [0, 1.2, 0]}
+      bounds: {x: -1.6, "y": -0.9, width: 3.2, height: 1.8}
+      visual:
+        kind: video
+        video: spatial-tv
+        startMs: 0
+        endMs: null
+        autoplay: true
+        speed: 1
+        loop: true
+        audio:
+          volume: 0.85
+          mode: spatial
+          attenuation: {model: linear, minDistance: 1.5, maxDistance: 12, silenceDistance: 14}
+          cone: {innerDegrees: 70, outerDegrees: 160, outerGain: 0.2}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}
+    - camera: {compositionInstances: [], terminal: [camera-second]}
+      target:
+        kind: viewport
+        bounds: {x: 0.68, "y": 0.05, width: 0.28, height: 0.28}
+        admitsInput: false

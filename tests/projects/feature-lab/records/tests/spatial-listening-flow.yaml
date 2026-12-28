@@ -1,0 +1,579 @@
+id: spatial-listening-flow
+label: Spatial listening station navigation, controls, television and cleanup
+data:
+  displayName: Spatial listening station navigation, controls, television and cleanup
+  steps:
+    - id: start
+      label: Start fresh
+      input: tick
+    - id: route
+      label: Enter the presentation corridor
+      input: navigate
+      navigate:
+        exitId: world-composition-test-entry
+    - id: enter
+      label: Enter the spatial listening station
+      input: navigate
+      navigate:
+        exitId: spatial-listening-test-entry
+      expectations:
+        - id: in-station
+          type: current-room
+          operator: eq
+          currentRoom:
+            roomId: spatial-listening
+
+    # --- World courtyard emitters ---
+    - id: open-emitters
+      label: Open courtyard emitters submenu
+      input: scene-choice
+      sceneChoice:
+        optionId: emitters
+    - id: trigger-bell
+      label: Trigger bell one-shot
+      input: scene-choice
+      sceneChoice:
+        optionId: ring-bell
+      expectations:
+        - id: bell-counted
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-chimes
+            value: 1
+    - id: enable-crosser
+      label: Start emitter crossing the listener
+      input: scene-choice
+      sceneChoice:
+        optionId: crosser-on
+      expectations:
+        - id: crosser-active
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-mode
+            value: crosser
+    - id: step-crosser
+      label: Advance gameplay while emitter crosses
+      input: tick
+      tick:
+        deltaSeconds: 1
+    - id: mute-fountain
+      label: Mute moving fountain
+      input: scene-choice
+      sceneChoice:
+        optionId: mute-fountain
+      expectations:
+        - id: fountain-muted
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-mode
+            value: world-no-fountain
+    - id: restore-emitters
+      label: Restore courtyard emitters
+      input: scene-choice
+      sceneChoice:
+        optionId: restore-emitters
+      expectations:
+        - id: emitters-restored
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-mode
+            value: world
+    - id: back-from-emitters
+      label: Return to station hub
+      input: scene-choice
+      sceneChoice:
+        optionId: back-hub
+
+    # --- Speaking Character (pan vs. spatial) ---
+    - id: open-speech
+      label: Start speaking Character comparison
+      input: scene-choice
+      sceneChoice:
+        optionId: speech
+    - id: speech-line-1-read
+      label: Finish pan speech line reveal
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: speech-line-2
+      label: Advance to spatial speech line
+      input: continue
+    - id: speech-line-2-read
+      label: Finish spatial speech line reveal
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: speech-finish
+      label: Complete speaking Character Dialogue
+      input: continue
+      expectations:
+        - id: speech-returned
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-mode
+            value: world
+
+    # --- Listeners & Outputs ---
+    - id: open-listeners
+      label: Open listeners and outputs submenu
+      input: scene-choice
+      sceneChoice:
+        optionId: listeners
+    - id: choose-explicit
+      label: Audition explicit audioListener
+      input: scene-choice
+      sceneChoice:
+        optionId: explicit-listener
+      expectations:
+        - id: explicit-mode
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-mode
+            value: explicit-listener
+    - id: explicit-read
+      label: Advance with explicit listener moving
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: explicit-continue
+      label: Return to listeners menu
+      input: continue
+    - id: choose-feed-only
+      label: Audition silent feed-only Stage
+      input: scene-choice
+      sceneChoice:
+        optionId: feed-only
+      expectations:
+        - id: feed-only-mode
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-mode
+            value: feed-only
+    - id: feed-only-read
+      label: Finish feed-only caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: feed-only-continue
+      label: Return to listeners menu from feed-only
+      input: continue
+    - id: choose-multi-view
+      label: Audition multi-viewport Stage without doubling
+      input: scene-choice
+      sceneChoice:
+        optionId: multi-view
+      expectations:
+        - id: multi-view-mode
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-mode
+            value: multi-view
+    - id: multi-view-read
+      label: Finish multi-view caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: multi-view-continue
+      label: Return to listeners menu from multi-view
+      input: continue
+    - id: listeners-back
+      label: Return to courtyard from listeners
+      input: scene-choice
+      sceneChoice:
+        optionId: listeners-back
+    - id: listeners-back-settle
+      label: Settle Stage unmount after listeners
+      input: tick
+      tick:
+        deltaSeconds: 0.1
+
+    # --- Canvas zoom & parallax ---
+    - id: open-canvas
+      label: Open Canvas zoom and parallax at 1x
+      input: scene-choice
+      sceneChoice:
+        optionId: canvas
+      expectations:
+        - id: canvas-1x-mode
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-mode
+            value: canvas-1x
+    - id: canvas-1x-settle
+      label: Settle Canvas 1x Stage mount
+      input: tick
+      tick:
+        deltaSeconds: 0.1
+    - id: choose-canvas-18x
+      label: Switch Canvas to 1.8x zoom
+      input: scene-choice
+      sceneChoice:
+        optionId: canvas-zoom-18x
+      expectations:
+        - id: canvas-18x-mode
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-mode
+            value: canvas-1.8x
+    - id: canvas-18x-settle
+      label: Settle Canvas 1.8x Stage mount
+      input: tick
+      tick:
+        deltaSeconds: 0.1
+    - id: canvas-back
+      label: Return to courtyard from Canvas
+      input: scene-choice
+      sceneChoice:
+        optionId: canvas-back
+    - id: canvas-back-settle
+      label: Settle Stage unmount after Canvas
+      input: tick
+      tick:
+        deltaSeconds: 0.1
+
+    # --- Shared continuous playback through Dissolve & Fade ---
+    - id: open-transitions
+      label: Mount shared session drone for Dissolve and Fade
+      input: scene-choice
+      sceneChoice:
+        optionId: transitions
+      expectations:
+        - id: visits-incremented
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-visits
+            value: 1
+    - id: transition-note-read
+      label: Finish transition setup caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: dissolve-to-alcove
+      label: Dissolve to transition alcove
+      input: continue
+      expectations:
+        - id: in-alcove
+          type: current-room
+          operator: eq
+          currentRoom:
+            roomId: spatial-listening-alcove
+    - id: fade-back
+      label: Fade back to courtyard
+      input: scene-choice
+      sceneChoice:
+        optionId: fade-back
+      expectations:
+        - id: back-in-courtyard
+          type: current-room
+          operator: eq
+          currentRoom:
+            roomId: spatial-listening
+
+    # --- Television comparison (direct Stage video with embedded audio) ---
+    - id: open-tv
+      label: Open television comparison submenu
+      input: scene-choice
+      sceneChoice:
+        optionId: television
+    - id: choose-tv-silent
+      label: Compare silent TV placement
+      input: scene-choice
+      sceneChoice:
+        optionId: tv-silent
+      expectations:
+        - id: tv-silent-state
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-tv-mode
+            value: silent
+    - id: tv-silent-read
+      label: Finish silent TV caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: tv-silent-continue
+      label: Return to TV menu from silent
+      input: continue
+    - id: choose-tv-stereo
+      label: Compare ordinary stereo TV placement
+      input: scene-choice
+      sceneChoice:
+        optionId: tv-stereo
+      expectations:
+        - id: tv-stereo-state
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-tv-mode
+            value: stereo
+    - id: tv-stereo-read
+      label: Finish stereo TV caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: tv-stereo-continue
+      label: Return to TV menu from stereo
+      input: continue
+    - id: choose-tv-canvas-pan
+      label: Compare Canvas pan TV placement
+      input: scene-choice
+      sceneChoice:
+        optionId: tv-canvas-pan
+      expectations:
+        - id: tv-canvas-pan-state
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-tv-mode
+            value: canvas-pan
+    - id: tv-canvas-pan-read
+      label: Finish Canvas pan TV caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: tv-canvas-pan-continue
+      label: Return to TV menu from Canvas pan
+      input: continue
+    - id: choose-tv-world
+      label: Compare World 3D distance and direction TV
+      input: scene-choice
+      sceneChoice:
+        optionId: tv-world
+      expectations:
+        - id: tv-world-state
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-tv-mode
+            value: world
+    - id: tv-world-read
+      label: Advance while listener passes TV screen
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: tv-world-continue
+      label: Return to TV menu from World TV
+      input: continue
+    - id: choose-tv-world-dual
+      label: Open second TV viewport without doubling sound
+      input: scene-choice
+      sceneChoice:
+        optionId: tv-world-dual
+      expectations:
+        - id: tv-world-dual-state
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-tv-mode
+            value: world-dual
+    - id: tv-world-dual-read
+      label: Finish dual viewport TV caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: tv-world-dual-continue
+      label: Return to TV menu from dual viewport TV
+      input: continue
+    - id: choose-tv-timing
+      label: Pause TV on beat-two timing cue
+      input: scene-choice
+      sceneChoice:
+        optionId: tv-timing
+      expectations:
+        - id: tv-timing-state
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-tv-mode
+            value: timing-check
+    - id: tv-timing-read
+      label: Finish timing cue caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: save-tv-timing
+      label: Save at beat-two timing checkpoint
+      input: save
+      saveSlot:
+        slotId: slot-0
+    - id: tv-timing-resume
+      label: Resume TV playback and return to TV menu
+      input: continue
+    - id: load-tv-timing
+      label: Restore saved beat-two timing checkpoint
+      input: load
+      saveSlot:
+        slotId: slot-0
+      expectations:
+        - id: tv-timing-restored
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-tv-mode
+            value: timing-check
+    - id: tv-timing-resume-after-load
+      label: Resume restored TV playback
+      input: continue
+    - id: tv-off
+      label: Turn TV off and return to courtyard
+      input: scene-choice
+      sceneChoice:
+        optionId: tv-back
+      expectations:
+        - id: tv-off-state
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-tv-mode
+            value: "off"
+    - id: tv-off-settle
+      label: Settle Stage unmount after TV
+      input: tick
+      tick:
+        deltaSeconds: 0.1
+
+    # --- Repeatable Reset and Clean Exit ---
+    - id: reset-station
+      label: Reset station to defaults
+      input: scene-choice
+      sceneChoice:
+        optionId: reset
+    - id: reset-settle
+      label: Settle Stage unmounts on reset
+      input: tick
+      tick:
+        deltaSeconds: 0.1
+      expectations:
+        - id: chimes-reset
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-chimes
+            value: 0
+        - id: mode-reset
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-mode
+            value: world
+    - id: exit-station
+      label: Exit spatial listening station
+      input: scene-choice
+      sceneChoice:
+        optionId: finish
+    - id: exit-settle-compare
+      label: Settle compare Stage unmount on exit
+      input: tick
+      tick:
+        deltaSeconds: 0.1
+    - id: exit-settle-shared
+      label: Settle shared Stage unmount on exit
+      input: tick
+      tick:
+        deltaSeconds: 0.1
+      expectations:
+        - id: exited-state
+          type: property
+          operator: eq
+          property:
+            scope: global
+            propertyId: spatial-listening-mode
+            value: exited
+    - id: goodbye-read
+      label: Finish exit caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: release
+      label: Release to exploration
+      input: continue
+    - id: leave-to-home
+      label: Leave station for Feature Lab home
+      input: navigate
+      navigate:
+        exitId: leave
+      expectations:
+        - id: back-at-home
+          type: current-room
+          operator: eq
+          currentRoom:
+            roomId: feature-lab-home
+    - id: revisit-route
+      label: Re-enter presentation corridor for repeat visit
+      input: navigate
+      navigate:
+        exitId: world-composition-test-entry
+    - id: revisit-enter
+      label: Re-enter spatial listening station
+      input: navigate
+      navigate:
+        exitId: spatial-listening-test-entry
+      expectations:
+        - id: revisited-station
+          type: current-room
+          operator: eq
+          currentRoom:
+            roomId: spatial-listening
+    - id: revisit-exit
+      label: Exit spatial listening station after repeat visit
+      input: scene-choice
+      sceneChoice:
+        optionId: finish
+    - id: revisit-settle-1
+      label: Settle repeat-visit compare unmount
+      input: tick
+      tick:
+        deltaSeconds: 0.1
+    - id: revisit-settle-2
+      label: Settle repeat-visit shared unmount
+      input: tick
+      tick:
+        deltaSeconds: 0.1
+    - id: revisit-goodbye-read
+      label: Finish repeat-visit exit caption
+      input: tick
+      tick:
+        deltaSeconds: 15
+    - id: revisit-release
+      label: Release repeat visit to exploration
+      input: continue
+  finalExpectations:
+    - id: flow-released
+      type: active-flow
+      operator: absent
+      activeFlow:
+        kind: scene
+        flowId: ""

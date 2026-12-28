@@ -1,0 +1,5 @@
+id: spatial-listening-mode
+label: Spatial Listening Active Mode
+data:
+  type: string
+  value: world

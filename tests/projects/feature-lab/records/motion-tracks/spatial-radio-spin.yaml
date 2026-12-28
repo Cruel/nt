@@ -1,0 +1,14 @@
+id: spatial-radio-spin
+label: Spatial directional radio rotation
+data:
+  durationMs: 6000
+  loop: loop
+  clock: gameplay
+  root:
+    type: keyframes
+    durationMs: 6000
+    target: self
+    property: rotationDeg
+    frames:
+      - {timeMs: 0, value: [0, 0, 0]}
+      - {timeMs: 6000, value: [0, 360, 0]}

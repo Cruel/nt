@@ -132,6 +132,23 @@ saves and locale. `video-theatre-controls-flow` checks the trimmed Stage marker 
 saves and reloads two overlapping movies with independent playheads. Use a player for the picture,
 sound, subtitles and Space-to-skip behavior.
 
+The `spatial-listening` station provides an accessible working example of Stage-local spatial audio
+across World 3D and Canvas 2D Stages. Its courtyard (`spatial-listening-world`) demonstrates a moving
+fountain with distance rolloff and silence cutoff, a spinning directional radio cone, randomized
+interval drips with pitch jitter, a triggered bell one-shot, a toggleable emitter crossing the
+listener, and a speaking 3D Character (`lab-seed-host`) comparing `pan` versus `spatial` Voice
+bindings while speech behavior stays intact. Comparison Stages demonstrate an explicit
+`audioListener`, a silent Render Surface feed-only Stage, a two-viewport Stage without voice
+doubling, Canvas 1.0×/1.8× zoom and near/far parallax pan, shared session-owned continuous playback
+across Dissolve and Fade (`spatial-listening-alcove`), and a direct Stage video television
+(`spatial-tv`) comparing silent, ordinary stereo, Canvas pan, World distance/direction with a
+moving listener, a second viewport without doubling, and a paired visual+audible timing cue for
+loop and save/restore checks without any separately started soundtrack. Original synthetic media can
+be regenerated with `python3 tools/feature-lab/generate-spatial-audio-media.py`. `spatial-listening-flow`
+covers navigation, controls, television comparisons, save/load, reset, repeat visits and cleanup;
+sample-level acoustic assertions remain in device-free PCM tests and subjective stereo listening
+checks belong to V2.
+
 The World & Interaction expansion adds two focused stations. `room-lifecycle` exercises source/Exit/target rejection, ordered lifecycle program/Script Hook phases, entry context, child Dialogue flow, and authored transition behavior; `room-lifecycle-flow` and `room-lifecycle-child-flow` are its semantic witnesses. `world-composition` exercises background fit cycling, presentation-space bounds/views, multiple occurrences of one gameplay identity, fallback/explicit placements, a placement-attached Layout, conditional composition, cross-plane order, and authored plus runtime Environment lifetime; `world-composition-flow` verifies the authoritative state changes. The existing `rooms-interactions` station also distinguishes guard-vetoed navigation from directed Room Change. Inventory behaviors that still lack a normal authored invocation path are kept explicitly `blocked` rather than narrowed: `no-room-boundary`, full transition-precedence selection including an explicit request, occurrence Location plus independent visibility/eligibility mutation, dynamic/no-presentation placement precedence, and named camera-view/Focus selection.
 
 The Dialogue & Presentation pilot uses an ordinary Room lifecycle to start a real Dialogue with staged Character presentation, a normal-to-smile expression change, timed flash and notification-sound cues, spoken voice playback, a real runtime Dialogue choice, and a choice effect that mutates authoritative global state. Its semantic Test covers opening/continuation/branch state, while its UI Test advances semantically to the behavior under test and then clicks the real RmlUi choice. The pilot intentionally does not add another GPU/readback fixture: existing focused runtime UI/rendering readback coverage already protects composition mechanics, while these pilot checks exercise the authored-project presentation path manually without adding a redundant GPU golden. Real reference media improve manual perceptual verification but do not by themselves justify another composition-mechanics fixture.
@@ -386,6 +403,7 @@ build/cli/linux/noveltea --project tests/projects/feature-lab test run layout-co
 build/cli/linux/noveltea --project tests/projects/feature-lab test run menus-and-input-ui
 build/cli/linux/noveltea --project tests/projects/feature-lab test run hotspots-and-cursors-ui
 build/cli/linux/noveltea --project tests/projects/feature-lab test run sound-desk-flow
+build/cli/linux/noveltea --project tests/projects/feature-lab test run spatial-listening-flow
 build/cli/linux/noveltea --project tests/projects/feature-lab test run presentation-effects-flow
 build/cli/linux/noveltea --project tests/projects/feature-lab test run materials-engine2d-ui
 build/cli/linux/noveltea --project tests/projects/feature-lab test run presentation-effects-ui

@@ -1,0 +1,13 @@
+id: spatial-drone
+label: Spatial continuous transition drone
+data:
+  kind: audio
+  source:
+    type: project-file
+    path: assets/audio/spatial-drone.mp3
+  aliases: []
+  mimeType: audio/mpeg
+  extension: .mp3
+  byteSize: 24813
+  contentHash: sha256:64db2ec71227df5b86c6e3e7a52ca8f58ed6604da335721f4e87e1a092dea3e0
+  imageMetadata: null

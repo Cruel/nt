@@ -1,0 +1,23 @@
+id: spatial-tv-silent
+label: Spatial television (silent placement)
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080], zoom: 1}
+    - id: backdrop
+      plane: world-background
+      visualColor: "#121622"
+      bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+    - id: tv-screen
+      plane: world-overlay
+      painterOrder: 20
+      bounds: {x: 640, "y": 180, width: 640, height: 360}
+      visual:
+        kind: video
+        video: spatial-tv
+        startMs: 0
+        endMs: null
+        autoplay: true
+        speed: 1
+        loop: true

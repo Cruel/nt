@@ -1,0 +1,39 @@
+id: spatial-listening-explicit
+label: Spatial listening explicit listener
+data:
+  space: world-3d
+  toneMapping: none
+  audioListener: {compositionInstances: [], terminal: [ear-probe]}
+  nodes:
+    - id: camera
+      transform: {position: [0, 2.5, 9], rotationDeg: [-10, 0, 0]}
+      camera: {projection: perspective-3d, fovDeg: 48, near: 0.1, far: 100}
+    - id: fill
+      light: {kind: hemisphere, skyColor: "#d8e6f5", groundColor: "#333845", intensity: 0.6}
+    - id: ear-probe
+      transform: {position: [-4.5, 1.2, 3.5]}
+      mesh: {primitive: box, size: [0.5, 0.5, 0.5]}
+      motion: {track: spatial-listener-pass}
+    - id: left-fountain
+      transform: {position: [-3.5, 0.5, 1]}
+      mesh: {primitive: box, size: [0.9, 0.9, 0.9], materialApplication: {material: lab-world-pbr}}
+      audioSource:
+        asset: spatial-fountain
+        playback: loop
+        purpose: ambience
+        gain: 0.75
+        mode: spatial
+        attenuation: {model: linear, minDistance: 1.5, maxDistance: 10, silenceDistance: 12}
+    - id: right-radio
+      transform: {position: [3.5, 0.5, 1]}
+      mesh: {primitive: box, size: [0.9, 0.9, 0.9], materialApplication: {material: lab-world-toon}}
+      audioSource:
+        asset: spatial-radio
+        playback: loop
+        purpose: ambience
+        gain: 0.75
+        mode: spatial
+        attenuation: {model: linear, minDistance: 1.5, maxDistance: 10, silenceDistance: 12}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

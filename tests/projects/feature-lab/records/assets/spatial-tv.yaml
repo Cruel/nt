@@ -1,0 +1,20 @@
+id: spatial-tv
+label: Spatial television timing clip (4 seconds, stereo)
+data:
+  kind: video
+  source:
+    type: project-file
+    path: assets/video/spatial-tv.mp4
+  aliases: []
+  mimeType: video/mp4
+  extension: .mp4
+  byteSize: 75476
+  contentHash: sha256:add059d1c74eeb4a381a19fb273c6c9835d1e98f01d233931b7db729835c9be8
+  imageMetadata: null
+  videoMarkers:
+    - id: beat-two
+      timeMs: 1000
+    - id: beat-three
+      timeMs: 2000
+    - id: beat-four
+      timeMs: 3000

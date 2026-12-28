@@ -1,0 +1,5 @@
+id: spatial-listening-tv-mode
+label: Spatial Listening Television Mode
+data:
+  type: string
+  value: "off"

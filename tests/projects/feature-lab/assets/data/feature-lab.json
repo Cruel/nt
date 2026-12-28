@@ -52,6 +52,7 @@
     {"id":"save-and-resume","roomId":"save-and-resume"},
     { "id": "presentation-effects", "roomId": "presentation-effects" },
     { "id": "sound-desk", "roomId": "sound-desk" },
+    { "id": "spatial-listening", "roomId": "spatial-listening" },
     { "id": "video-theatre", "roomId": "video-theatre" },
     {
       "id": "home",
@@ -167,6 +168,32 @@
   ],
   "visualCheckpoints": [],
   "assetRequirements": [
+    {
+      "id": "spatial-listening-audio",
+      "purpose": "Original synthetic loops and one-shots (fountain murmur, directional radio chord, pitched water drip, resonant bell chime, continuous transition drone) so each spatial emitter is distinct by ear.",
+      "source": "synthetic",
+      "properties": {
+        "kind": "audio"
+      },
+      "realizations": [
+        { "assetId": "spatial-fountain", "quality": "reference" },
+        { "assetId": "spatial-radio", "quality": "reference" },
+        { "assetId": "spatial-drip", "quality": "reference" },
+        { "assetId": "spatial-chime", "quality": "reference" },
+        { "assetId": "spatial-drone", "quality": "reference" }
+      ]
+    },
+    {
+      "id": "spatial-tv-video",
+      "purpose": "Original synthetic 4-second stereo television clip whose four 1-second color and bar steps pair with distinct left/right pitches and boundary ticks for loop, restore and stereo-versus-spatial comparisons.",
+      "source": "synthetic",
+      "properties": {
+        "kind": "video"
+      },
+      "realizations": [
+        { "assetId": "spatial-tv", "quality": "reference" }
+      ]
+    },
     {
       "id": "theatre-video",
       "purpose": "Short English and French movies with different colors and lengths, embedded tones, separate dubs, subtitles and a circular mask, so that a wrong language, sound or mask is obvious.",
@@ -604,6 +631,135 @@
         { "id": "rmlui-decorator-material", "title": "Decorator geometry and clipping", "action": "Inspect blue WorldOverlay box, resize and change UI scale; child exceeds overflow-hidden parent.", "expected": "Ordinary shader() Material uses renderer-owned geometry/texture and clips at the parent with premultiplied blending. No authored source replaces its reserved texture.", "verification": "visual", "status": "ready", "created": "2026-10-04T06:27:26Z", "modified": "2026-10-04T06:27:26Z", "assetRequirements": [], "automation": [] },
         { "id": "postprocess-scopes", "title": "Scoped replacement and stacking", "action": "Continue World grade, Full grade, Stack, ordered inversion after/before tint, then clear. Resize to bars and compare UI/world.", "expected": "Same grade identity moves scope; only full-game affects admitted UI, neither bars. World second effect stacks independently; reorder the noncommuting full-game tint/inversion pair to see order change. Clearing world retains full-game; clear restores original and owner end cleans remaining effects.", "verification": "visual", "status": "ready", "created": "2026-10-04T06:27:26Z", "modified": "2026-10-04T06:27:26Z", "assetRequirements": ["pilot-room-backdrop"], "automation": [] },
         { "id": "parameter-tween", "title": "Occurrence parameter tween/replace/skip", "action": "Launch the Materials & Engine2D station; Continue into the blue tween, then replace it with the warm tween and use Fast Forward.", "expected": "The occurrence parameter has one semantic identity: replacement supersedes the prior finite operation and skip settles the logical warm target rather than a transient interpolation value.", "verification": "semantic", "status": "ready", "created": "2026-10-04T06:27:26Z", "modified": "2026-10-04T10:15:00Z", "assetRequirements": [], "automation": [{ "kind": "ui-test", "id": "materials-engine2d-ui" }] }
+      ]
+    },
+    {
+      "id": "spatial-listening",
+      "categoryId": "dialogue-presentation",
+      "title": "Spatial Listening Station",
+      "description": "Audition World 3D and Canvas 2D Stage audio sources, listeners, multiple outputs, Dissolve/Fade handoffs, speaking Character pan versus spatial bindings, and a direct Stage video television with embedded audio. Wear stereo headphones; subjective listening acceptance belongs to V2 while sample-level acoustics live in device-free PCM tests.",
+      "status": "ready",
+      "created": "2026-12-28T01:45:00Z",
+      "modified": "2026-12-28T01:45:00Z",
+      "launch": {
+        "entry": "spatial-listening"
+      },
+      "checks": [
+        {
+          "id": "courtyard-emitters",
+          "title": "Distance, cutoff, cone, drips, one-shot and crossing",
+          "action": "Wear stereo headphones in the courtyard. Listen to the orbiting fountain, spinning radio and right-side drips, then open World courtyard emitters to trigger the bell and toggle the crossing emitter.",
+          "expected": "The fountain fades smoothly with distance and cuts to silence beyond its cutoff; the radio dims when facing away; drips vary in timing and pitch; the bell rings on each trigger; the crossing emitter sweeps cleanly across the listener without clicks. Subjective listening is verified at V2.",
+          "status": "ready",
+          "verification": "audio",
+          "created": "2026-12-28T01:45:00Z",
+          "modified": "2026-12-28T01:45:00Z",
+          "assetRequirements": [
+            "spatial-listening-audio"
+          ],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "spatial-listening-flow"
+            }
+          ]
+        },
+        {
+          "id": "speaking-character",
+          "title": "Speaking Character pan versus spatial comparison",
+          "action": "Choose Speaking Character (pan vs. spatial) and advance both Dialogue lines while watching Seed-san.",
+          "expected": "Line 1 pans full-volume Voice right; Line 2 applies World distance attenuation and mono fold. Speech animation and Voice ducking remain intact in both modes.",
+          "status": "ready",
+          "verification": "audio",
+          "created": "2026-12-28T01:45:00Z",
+          "modified": "2026-12-28T01:45:00Z",
+          "assetRequirements": [
+            "pilot-dialogue-voice",
+            "practical-vrm"
+          ],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "spatial-listening-flow"
+            }
+          ]
+        },
+        {
+          "id": "listeners-and-outputs",
+          "title": "Explicit listener, silent feed-only Stage and multi-output",
+          "action": "Open Listeners & outputs and audition Explicit audioListener, Silent feed-only Stage, and Same source through two viewports.",
+          "expected": "Explicit listener tracks the moving ear-probe while the camera stays fixed; the Render Surface feed-only Stage stays silent; the two-viewport Stage plays one clean voice without doubling.",
+          "status": "ready",
+          "verification": "audio",
+          "created": "2026-12-28T01:45:00Z",
+          "modified": "2026-12-28T01:45:00Z",
+          "assetRequirements": [
+            "spatial-listening-audio"
+          ],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "spatial-listening-flow"
+            }
+          ]
+        },
+        {
+          "id": "canvas-zoom-parallax",
+          "title": "Canvas zoom and parallax stereo pan",
+          "action": "Choose Canvas zoom & parallax comparison and switch between 1.0x and 1.8x zoom while the Canvas camera pans.",
+          "expected": "Near and far sources pan at different rates under parallax without distance attenuation, and 1.8x zoom widens the stereo pan swing.",
+          "status": "ready",
+          "verification": "audio",
+          "created": "2026-12-28T01:45:00Z",
+          "modified": "2026-12-28T01:45:00Z",
+          "assetRequirements": [
+            "spatial-listening-audio"
+          ],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "spatial-listening-flow"
+            }
+          ]
+        },
+        {
+          "id": "transition-shared-playback",
+          "title": "Shared continuous playback through Dissolve and Fade",
+          "action": "Choose Shared continuous playback through Dissolve & Fade, Dissolve to the alcove, then Fade back to the courtyard.",
+          "expected": "During Dissolve, courtyard audio fades out and alcove audio fades in while the session-owned drone stays steady at full level. During Fade back, the shared drone dips smoothly through silence without restarting.",
+          "status": "ready",
+          "verification": "audio",
+          "created": "2026-12-28T01:45:00Z",
+          "modified": "2026-12-28T01:45:00Z",
+          "assetRequirements": [
+            "spatial-listening-audio"
+          ],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "spatial-listening-flow"
+            }
+          ]
+        },
+        {
+          "id": "television-placements",
+          "title": "Direct Stage video television with embedded audio",
+          "action": "Open Television and compare Silent, Ordinary stereo, Canvas pan, World 3D distance/direction, World 3D dual viewport, and Pause on beat-two (save and load).",
+          "expected": "Silent plays no audio; stereo preserves distinct L/R pitches; Canvas pan shifts right; World 3D attenuates and pans as the listener passes the screen; dual viewport plays one voice without doubling; beat-two freezes on amber and restores in sync with its audible pitch. No separately started soundtrack is used.",
+          "status": "ready",
+          "verification": "audio",
+          "created": "2026-12-28T01:45:00Z",
+          "modified": "2026-12-28T01:45:00Z",
+          "assetRequirements": [
+            "spatial-tv-video"
+          ],
+          "automation": [
+            {
+              "kind": "semantic-test",
+              "id": "spatial-listening-flow"
+            }
+          ]
+        }
       ]
     },
     {

@@ -1,0 +1,14 @@
+id: spatial-crosser-sweep
+label: Spatial emitter crossing listener
+data:
+  durationMs: 4000
+  loop: ping-pong
+  clock: gameplay
+  root:
+    type: keyframes
+    durationMs: 4000
+    target: self
+    property: position
+    frames:
+      - {timeMs: 0, value: [-5, 1.5, 7.6]}
+      - {timeMs: 4000, value: [5, 1.5, 7.6]}

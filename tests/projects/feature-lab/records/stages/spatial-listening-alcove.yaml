@@ -1,0 +1,28 @@
+id: spatial-listening-alcove
+label: Spatial listening transition alcove
+data:
+  space: world-3d
+  toneMapping: none
+  nodes:
+    - id: camera
+      transform: {position: [0, 1.5, 8]}
+      camera: {projection: perspective-3d, fovDeg: 48, near: 0.1, far: 100}
+    - id: fill
+      light: {kind: hemisphere, skyColor: "#f0e2d0", groundColor: "#2b2530", intensity: 0.6}
+    - id: alcove-floor
+      transform: {position: [0, -0.5, 0], rotationDeg: [-90, 0, 0]}
+      mesh: {primitive: plane, size: [18, 18, 1], materialApplication: {material: lab-world-receiver}}
+    - id: alcove-radio
+      transform: {position: [2.5, 0.8, 3]}
+      mesh: {primitive: box, size: [0.9, 0.9, 0.9], materialApplication: {material: lab-world-toon}}
+      audioSource:
+        asset: spatial-radio
+        playback: loop
+        purpose: ambience
+        gain: 0.65
+        pitch: 1.25
+        mode: spatial
+        attenuation: {model: inverse, minDistance: 2, maxDistance: 16}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [camera]}
+      target: {kind: viewport}

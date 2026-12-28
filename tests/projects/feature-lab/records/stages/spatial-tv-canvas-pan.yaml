@@ -1,0 +1,24 @@
+id: spatial-tv-canvas-pan
+label: Spatial television (Canvas pan)
+data:
+  space: canvas-2d
+  nodes:
+    - id: camera
+      camera: {projection: canvas-2d, referenceSize: [1920, 1080], zoom: 1}
+    - id: backdrop
+      plane: world-background
+      visualColor: "#1a1828"
+      bounds: {x: 0, "y": 0, width: 1920, height: 1080}
+    - id: tv-screen
+      plane: world-overlay
+      painterOrder: 20
+      bounds: {x: 1320, "y": 210, width: 480, height: 270}
+      visual:
+        kind: video
+        video: spatial-tv
+        startMs: 0
+        endMs: null
+        autoplay: true
+        speed: 1
+        loop: true
+        audio: {volume: 0.8, mode: pan}

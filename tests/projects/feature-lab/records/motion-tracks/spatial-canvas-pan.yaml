@@ -1,0 +1,14 @@
+id: spatial-canvas-pan
+label: Canvas camera pan for parallax comparison
+data:
+  durationMs: 4000
+  loop: ping-pong
+  clock: gameplay
+  root:
+    type: keyframes
+    durationMs: 4000
+    target: self
+    property: position
+    frames:
+      - {timeMs: 0, value: [-240, 0, 0]}
+      - {timeMs: 4000, value: [240, 0, 0]}

@@ -1,0 +1,573 @@
+id: spatial-listening
+label: Spatial Listening Station
+data:
+  displayName: Spatial Listening Station
+  stage:
+    kind: inherited
+  events:
+    - id: hub
+      autosaveSafePoint: true
+      type: choice
+      prompt: "Spatial Listening Station (wear stereo headphones). The World courtyard runs a moving fountain (distance & silence cutoff), a spinning directional radio (cone), randomized drips (interval + pitch jitter), a triggered bell one-shot and a speaking Character. Choose what to audition:"
+      options:
+        - id: emitters
+          label: World courtyard emitters (bell, crosser, toggles)
+          condition: always
+          targetStepId: emitters-menu
+        - id: speech
+          label: Speaking Character (pan vs. spatial)
+          condition: always
+          targetStepId: speech-intro
+        - id: listeners
+          label: Listeners & outputs (explicit, silent feed-only, multi-view)
+          condition: always
+          targetStepId: listeners-menu
+        - id: canvas
+          label: Canvas zoom & parallax comparison
+          condition: always
+          targetStepId: canvas-1x
+        - id: transitions
+          label: Shared continuous playback through Dissolve & Fade
+          condition: always
+          targetStepId: transition-setup
+        - id: television
+          label: Television (direct Stage video with embedded audio)
+          condition: always
+          targetStepId: tv-menu
+        - id: reset
+          label: Reset station to defaults
+          condition: always
+          targetStepId: do-reset
+        - id: finish
+          label: Exit listening station
+          condition: always
+          targetStepId: cleanup-exit
+
+    # --- World courtyard emitters ---
+    - id: emitters-menu
+      type: choice
+      prompt: "World courtyard controls. Listen for distance rolloff and cutoff as the fountain orbits, the radio's directional cone as it spins, and randomized drips on the right."
+      options:
+        - id: ring-bell
+          label: Trigger bell one-shot
+          condition: always
+          targetStepId: do-ring-bell
+        - id: crosser-on
+          label: Start emitter crossing the listener
+          condition: always
+          targetStepId: do-crosser-on
+        - id: crosser-off
+          label: Stop crossing emitter
+          condition: always
+          targetStepId: do-crosser-off
+        - id: mute-fountain
+          label: Mute fountain (compare radio & drips)
+          condition: always
+          targetStepId: do-mute-fountain
+        - id: restore-emitters
+          label: Restore all courtyard emitters
+          condition: always
+          targetStepId: do-restore-emitters
+        - id: back-hub
+          label: Back to station hub
+          condition: always
+          targetStepId: hub
+    - id: do-ring-bell
+      type: trigger-stage-audio
+      owner: active-room
+      target:
+        slotId: world
+        address: {compositionInstances: [], terminal: [bell]}
+    - id: count-bell
+      type: run-lua
+      mayYield: false
+      source: |-
+        local c = Game.prop('spatial-listening-chimes')
+        assert(Game.set_prop('spatial-listening-chimes', c + 1))
+        assert(Game.set_prop('spatial-listening-mode', 'world-chime'))
+        noveltea.notify('Triggered bell one-shot #' .. tostring(c + 1) .. ' at center.')
+    - id: back-from-bell
+      type: conditional-branch
+      branches: []
+      fallbackStepId: emitters-menu
+    - id: do-crosser-on
+      type: set-stage-audio-playing
+      owner: active-room
+      target:
+        slotId: world
+        address: {compositionInstances: [], terminal: [crosser]}
+      playing: true
+    - id: mark-crosser-on
+      type: run-lua
+      mayYield: false
+      source: "assert(Game.set_prop('spatial-listening-mode', 'crosser')); noveltea.notify('Crossing emitter active: listen for it sweeping smoothly across the listener left-to-right.')"
+    - id: back-from-crosser-on
+      type: conditional-branch
+      branches: []
+      fallbackStepId: emitters-menu
+    - id: do-crosser-off
+      type: set-stage-audio-playing
+      owner: active-room
+      target:
+        slotId: world
+        address: {compositionInstances: [], terminal: [crosser]}
+      playing: false
+    - id: mark-crosser-off
+      type: run-lua
+      mayYield: false
+      source: assert(Game.set_prop('spatial-listening-mode', 'world')); noveltea.notify('Crossing emitter stopped.')
+    - id: back-from-crosser-off
+      type: conditional-branch
+      branches: []
+      fallbackStepId: emitters-menu
+    - id: do-mute-fountain
+      type: set-stage-audio-playing
+      owner: active-room
+      target:
+        slotId: world
+        address: {compositionInstances: [], terminal: [fountain]}
+      playing: false
+    - id: mark-mute-fountain
+      type: run-lua
+      mayYield: false
+      source: assert(Game.set_prop('spatial-listening-mode', 'world-no-fountain')); noveltea.notify('Fountain muted; directional radio and randomized drips remain active.')
+    - id: back-from-mute-fountain
+      type: conditional-branch
+      branches: []
+      fallbackStepId: emitters-menu
+    - id: do-restore-emitters
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, nil))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'world'))
+        noveltea.notify('Courtyard emitters restored to authored defaults.')
+    - id: back-from-restore-emitters
+      type: conditional-branch
+      branches: []
+      fallbackStepId: emitters-menu
+
+    # --- Speaking Character (pan vs. spatial) ---
+    - id: speech-intro
+      type: run-lua
+      mayYield: false
+      source: assert(Game.set_prop('spatial-listening-mode', 'speech'))
+    - id: speech-dialogue
+      type: call-dialogue
+      dialogue: spatial-listening-speech
+      startBlockId: null
+    - id: speech-done
+      type: run-lua
+      mayYield: false
+      source: "assert(Game.set_prop('spatial-listening-mode', 'world')); noveltea.notify('Speech comparison complete: pan and spatial modes preserved speech behavior.')"
+    - id: back-from-speech
+      type: conditional-branch
+      branches: []
+      fallbackStepId: hub
+
+    # --- Listeners & Outputs ---
+    - id: listeners-menu
+      type: choice
+      prompt: "Compare viewport vs. explicit audioListener, a silent Render Surface feed-only Stage, and one source visible through two viewports without doubling."
+      options:
+        - id: explicit-listener
+          label: Explicit audioListener moving between two sources
+          condition: always
+          targetStepId: do-explicit-listener
+        - id: feed-only
+          label: Silent feed-only Stage (surface output, no listener)
+          condition: always
+          targetStepId: do-feed-only
+        - id: multi-view
+          label: Same source through two viewports (no doubling)
+          condition: always
+          targetStepId: do-multi-view
+        - id: listeners-back
+          label: Return to courtyard viewport listener
+          condition: always
+          targetStepId: unmount-compare-to-hub
+    - id: do-explicit-listener
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, false))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'explicit-listener'))
+    - id: mount-explicit
+      type: mount-stage
+      owner: invocation
+      slotId: compare
+      stage: spatial-listening-explicit
+    - id: explicit-note
+      type: show-text
+      text: "Explicit audioListener: the camera stays fixed while the white ear-probe Node moves from the left fountain to the right radio. Listen for the mix following the probe rather than the camera."
+    - id: back-explicit
+      type: conditional-branch
+      branches: []
+      fallbackStepId: listeners-menu
+    - id: do-feed-only
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, false))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'feed-only'))
+    - id: mount-feed-only
+      type: mount-stage
+      owner: invocation
+      slotId: compare
+      stage: spatial-listening-feed-only
+    - id: feed-only-note
+      type: show-text
+      text: "Silent feed-only Stage: a loud radio loop is mounted on a Stage whose only output is a Render Surface feed (no viewport, no listener). Listen for complete silence."
+    - id: back-feed-only
+      type: conditional-branch
+      branches: []
+      fallbackStepId: listeners-menu
+    - id: do-multi-view
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, false))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'multi-view'))
+    - id: mount-multi-view
+      type: mount-stage
+      owner: invocation
+      slotId: compare
+      stage: spatial-listening-multi-view
+    - id: multi-view-note
+      type: show-text
+      text: "Multiple outputs without doubling: the same radio beacon is rendered in both the main viewport and the top-right inset viewport. Listen for one clean voice from the first viewport's listener, with no phasing or volume doubling."
+    - id: back-multi-view
+      type: conditional-branch
+      branches: []
+      fallbackStepId: listeners-menu
+
+    # --- Canvas Zoom & Parallax ---
+    - id: canvas-1x
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, false))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'canvas-1x'))
+    - id: mount-canvas-1x
+      type: mount-stage
+      owner: invocation
+      slotId: compare
+      stage: spatial-listening-canvas
+    - id: canvas-menu
+      type: choice
+      prompt: "Canvas zoom & parallax: the teal near source (zpos 0) and amber far source (zpos 1000, zzoom) share the same X coordinate while the Canvas camera pans. Canvas ignores distance attenuation and pans both in stereo according to live zoom and parallax."
+      options:
+        - id: canvas-zoom-1x
+          label: Canvas 1.0x zoom
+          condition: always
+          targetStepId: canvas-1x
+        - id: canvas-zoom-18x
+          label: Canvas 1.8x zoom (wider stereo pan swing)
+          condition: always
+          targetStepId: canvas-18x
+        - id: canvas-back
+          label: Return to courtyard
+          condition: always
+          targetStepId: unmount-compare-to-hub
+    - id: canvas-18x
+      type: run-lua
+      mayYield: false
+      source: assert(Game.set_prop('spatial-listening-mode', 'canvas-1.8x'))
+    - id: mount-canvas-18x
+      type: mount-stage
+      owner: invocation
+      slotId: compare
+      stage: spatial-listening-canvas-zoomed
+    - id: back-canvas-18x
+      type: conditional-branch
+      branches: []
+      fallbackStepId: canvas-menu
+
+    # --- Shared continuous playback through Dissolve & Fade ---
+    - id: transition-setup
+      type: run-lua
+      mayYield: false
+      source: |-
+        assert(Game.set_prop('spatial-listening-mode', 'transition-dissolve'))
+        local v = Game.prop('spatial-listening-visits')
+        assert(Game.set_prop('spatial-listening-visits', v + 1))
+    - id: mount-shared
+      type: mount-stage
+      owner: runtime-session
+      slotId: shared-transition
+      stage: spatial-listening-shared
+    - id: transition-note
+      type: show-text
+      text: "A session-owned continuous drone is now mounted alongside the courtyard. Continue to Dissolve into the alcove: outgoing courtyard audio fades out and alcove audio fades in while the shared drone stays steady at full level."
+    - id: go-alcove
+      type: navigation-attempt
+      room: spatial-listening-alcove
+      exitId: alcove-dissolve
+    - id: after-alcove-fallback
+      type: conditional-branch
+      branches: []
+      fallbackStepId: hub
+
+    # --- Television (direct Stage video with embedded audio) ---
+    - id: tv-menu
+      autosaveSafePoint: true
+      type: choice
+      prompt: "Television (direct Stage video with embedded 4-second stereo timing clip, no separately started soundtrack). Each 1-second color flip and white bar step pairs with an audible pitch change and tick. Choose a placement to compare:"
+      options:
+        - id: tv-silent
+          label: TV — Silent placement (no audio block)
+          condition: always
+          targetStepId: do-tv-silent
+        - id: tv-stereo
+          label: TV — Ordinary stereo (L/R pitches preserved)
+          condition: always
+          targetStepId: do-tv-stereo
+        - id: tv-canvas-pan
+          label: TV — Canvas pan (panned right)
+          condition: always
+          targetStepId: do-tv-canvas-pan
+        - id: tv-world
+          label: TV — World 3D distance & direction (listener passes screen)
+          condition: always
+          targetStepId: do-tv-world
+        - id: tv-world-dual
+          label: TV — World 3D with second viewport (no doubling)
+          condition: always
+          targetStepId: do-tv-world-dual
+        - id: tv-timing
+          label: TV — Pause on beat-two timing cue (save/restore check)
+          condition: always
+          targetStepId: do-tv-timing
+        - id: tv-back
+          label: Turn TV off and return to courtyard
+          condition: always
+          targetStepId: tv-off
+    - id: do-tv-silent
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, false))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'tv'))
+        assert(Game.set_prop('spatial-listening-tv-mode', 'silent'))
+    - id: mount-tv-silent
+      type: mount-stage
+      owner: invocation
+      slotId: compare
+      stage: spatial-tv-silent
+    - id: note-tv-silent
+      type: show-text
+      text: "TV silent placement: the four color chapters and white timing bar play with no audio block, so the screen stays completely silent."
+    - id: back-tv-silent
+      type: conditional-branch
+      branches: []
+      fallbackStepId: tv-menu
+    - id: do-tv-stereo
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, false))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'tv'))
+        assert(Game.set_prop('spatial-listening-tv-mode', 'stereo'))
+    - id: mount-tv-stereo
+      type: mount-stage
+      owner: invocation
+      slotId: compare
+      stage: spatial-tv-stereo
+    - id: note-tv-stereo
+      type: show-text
+      text: "TV ordinary stereo: distinct left and right pitches play at full level in sync with each 1-second color change and loop cleanly every 4 seconds."
+    - id: back-tv-stereo
+      type: conditional-branch
+      branches: []
+      fallbackStepId: tv-menu
+    - id: do-tv-canvas-pan
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, false))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'tv'))
+        assert(Game.set_prop('spatial-listening-tv-mode', 'canvas-pan'))
+    - id: mount-tv-canvas-pan
+      type: mount-stage
+      owner: invocation
+      slotId: compare
+      stage: spatial-tv-canvas-pan
+    - id: note-tv-canvas-pan
+      type: show-text
+      text: "TV Canvas pan: the screen sits on the right side of the Canvas. Listen for stereo pan toward the right ear while keeping both channels."
+    - id: back-tv-canvas-pan
+      type: conditional-branch
+      branches: []
+      fallbackStepId: tv-menu
+    - id: do-tv-world
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, false))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'tv'))
+        assert(Game.set_prop('spatial-listening-tv-mode', 'world'))
+    - id: mount-tv-world
+      type: mount-stage
+      owner: invocation
+      slotId: compare
+      stage: spatial-tv-world
+    - id: note-tv-world
+      type: show-text
+      text: "TV World 3D distance & direction: the white listener cube sweeps past the 3D television from left-front to right-back. Listen for mono-folded stereo panning, distance rolloff and directional cone attenuation behind the screen."
+    - id: back-tv-world
+      type: conditional-branch
+      branches: []
+      fallbackStepId: tv-menu
+    - id: do-tv-world-dual
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, false))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'tv'))
+        assert(Game.set_prop('spatial-listening-tv-mode', 'world-dual'))
+    - id: mount-tv-world-dual
+      type: mount-stage
+      owner: invocation
+      slotId: compare
+      stage: spatial-tv-world-dual
+    - id: note-tv-world-dual
+      type: show-text
+      text: "TV second view without doubling: the same World television is visible in both the main viewport and the top-right inset view. Sound stays single-voiced with no doubling."
+    - id: back-tv-world-dual
+      type: conditional-branch
+      branches: []
+      fallbackStepId: tv-menu
+    - id: do-tv-timing
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, false))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'tv'))
+        assert(Game.set_prop('spatial-listening-tv-mode', 'timing-check'))
+    - id: mount-tv-timing
+      type: mount-stage
+      owner: invocation
+      slotId: compare
+      stage: spatial-tv-stereo
+    - id: seek-tv-timing
+      type: stage-playback
+      owner: invocation
+      target:
+        slotId: compare
+        address: {compositionInstances: [], terminal: [tv-screen]}
+      command: {action: seek-marker, marker: beat-two}
+    - id: pause-tv-timing
+      type: stage-playback
+      owner: invocation
+      target:
+        slotId: compare
+        address: {compositionInstances: [], terminal: [tv-screen]}
+      command: {action: pause}
+    - id: note-tv-timing
+      autosaveSafePoint: true
+      type: show-text
+      text: "TV timing cue frozen on beat-two (amber, 1000 ms). Save and load here to verify the picture restores on amber and resumes in sync with the amber pitch when you Continue."
+    - id: resume-tv-timing
+      type: stage-playback
+      owner: invocation
+      target:
+        slotId: compare
+        address: {compositionInstances: [], terminal: [tv-screen]}
+      command: {action: play}
+    - id: back-tv-timing
+      type: conditional-branch
+      branches: []
+      fallbackStepId: tv-menu
+    - id: tv-off
+      type: run-lua
+      mayYield: false
+      source: assert(Game.set_prop('spatial-listening-tv-mode', 'off'))
+    - id: tv-off-unmount
+      type: conditional-branch
+      branches: []
+      fallbackStepId: unmount-compare-to-hub
+
+    # --- Shared unmount / reset / exit ---
+    - id: unmount-compare-to-hub
+      type: unmount-stage
+      owner: invocation
+      slotId: compare
+    - id: restore-after-compare
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, nil))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'world'))
+    - id: back-to-hub
+      type: conditional-branch
+      branches: []
+      fallbackStepId: hub
+    - id: do-reset
+      type: unmount-stage
+      owner: invocation
+      slotId: compare
+    - id: do-reset-shared
+      type: unmount-stage
+      owner: runtime-session
+      slotId: shared-transition
+    - id: do-reset-state
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, nil))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'world'))
+        assert(Game.set_prop('spatial-listening-tv-mode', 'off'))
+        assert(Game.set_prop('spatial-listening-chimes', 0))
+        noveltea.notify('Spatial Listening Station reset to authored defaults.')
+    - id: back-after-reset
+      type: conditional-branch
+      branches: []
+      fallbackStepId: hub
+    - id: cleanup-exit
+      type: unmount-stage
+      owner: invocation
+      slotId: compare
+    - id: cleanup-shared
+      type: unmount-stage
+      owner: runtime-session
+      slotId: shared-transition
+    - id: cleanup-state
+      type: run-lua
+      mayYield: false
+      source: |-
+        for _, node in ipairs({'fountain', 'radio', 'drips', 'crosser'}) do
+          assert(noveltea.stages.set_audio_playing('spatial-listening-world', node, nil))
+        end
+        assert(Game.set_prop('spatial-listening-mode', 'exited'))
+        assert(Game.set_prop('spatial-listening-tv-mode', 'off'))
+    - id: goodbye
+      type: show-text
+      text: "Spatial Listening Station cleaned up. Continue to release to exploration, or use the Feature Lab menu or exit to return home."
+  terminal:
+    kind: release-to-exploration

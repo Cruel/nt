@@ -1,0 +1,26 @@
+id: spatial-listening-alcove
+label: Spatial Listening Transition Alcove
+data:
+  displayName: Spatial Listening Transition Alcove
+  description: Transition partner Room for testing shared continuous Stage audio across Dissolve and Fade.
+  stages:
+    - {slotId: world, stage: spatial-listening-alcove}
+  lifecycle:
+    afterEnter:
+      - id: begin-alcove
+        kind: call-scene
+        scene: spatial-listening-alcove
+  exits:
+    - id: return-fade
+      label: Fade back to courtyard
+      direction: west
+      target: spatial-listening
+      transition:
+        kind: fade
+        durationMs: 600
+        color: "#081018"
+        skippable: true
+    - id: leave
+      label: Return to Feature Lab home
+      direction: south
+      target: feature-lab-home

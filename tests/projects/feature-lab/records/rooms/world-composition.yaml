@@ -466,6 +466,10 @@ data:
       label: Sound Desk
       direction: north
       target: sound-desk
+    - id: spatial-listening-test-entry
+      label: Spatial Listening Station (automation entry)
+      direction: southeast
+      target: spatial-listening
     - id: presentation-effects-test-entry
       label: Presentation Effects
       direction: south

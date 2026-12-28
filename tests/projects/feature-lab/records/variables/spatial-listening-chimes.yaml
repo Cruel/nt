@@ -1,0 +1,5 @@
+id: spatial-listening-chimes
+label: Spatial Listening Chime Triggers
+data:
+  type: integer
+  value: 0

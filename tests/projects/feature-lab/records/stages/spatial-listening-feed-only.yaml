@@ -1,0 +1,26 @@
+id: spatial-listening-feed-only
+label: Spatial listening silent feed-only Stage
+data:
+  space: world-3d
+  toneMapping: none
+  nodes:
+    - id: feed-camera
+      transform: {position: [0, 1, 6]}
+      camera: {projection: perspective-3d, fovDeg: 45, near: 0.1, far: 100}
+    - id: silent-source
+      transform: {position: [0, 0, 2]}
+      mesh: {primitive: box, size: [1, 1, 1]}
+      audioSource:
+        asset: spatial-radio
+        playback: loop
+        purpose: ambience
+        gain: 0.9
+        mode: spatial
+        attenuation: {model: linear, minDistance: 1, maxDistance: 20}
+  outputs:
+    - camera: {compositionInstances: [], terminal: [feed-camera]}
+      target:
+        kind: surface
+        surface: spatial-silent-feed
+        width: 256
+        height: 144

@@ -1,0 +1,13 @@
+id: spatial-drip
+label: Spatial randomized drip
+data:
+  kind: audio
+  source:
+    type: project-file
+    path: assets/audio/spatial-drip.mp3
+  aliases: []
+  mimeType: audio/mpeg
+  extension: .mp3
+  byteSize: 3789
+  contentHash: sha256:0cad728a4b374fffa464fc9ce81ae2bf1ec65d9894e390526c1aed640a165bbb
+  imageMetadata: null
