@@ -155,6 +155,13 @@ try {
   if (dspPassed !== 1) {
     fail(`WASM DSP/ducking/RMS PCM witness failed; recent console: ${consoleLines.slice(-30).join(' | ')}`);
   }
+  const stressPassed = await page.evaluate(() => Module._noveltea_stage_voice_stress_smoke());
+  if (stressPassed !== 1) {
+    fail(`WASM Stage voice stress failed; recent console: ${consoleLines.slice(-30).join(' | ')}`);
+  }
+  for (const line of consoleLines) {
+    if (line.includes('[stage-voice-stress]')) console.log(line);
+  }
   if (pageErrors.length > 0) fail(`page errors: ${pageErrors.join(' | ')}`);
   if (consoleLines.some((line) => /audio\.[a-z0-9_.-]+.*failed/i.test(line))) {
     fail(`audio failure diagnostic observed: ${consoleLines.join(' | ')}`);

@@ -43,10 +43,17 @@
 #include <noveltea/core/json_access.hpp>
 
 extern "C" int noveltea_phase5b_audio_smoke();
+extern "C" int noveltea_stage_voice_stress_smoke();
 
 TEST_CASE("Phase 5B portable Web DSP witness also passes natively", "[phase5b]")
 {
     REQUIRE(noveltea_phase5b_audio_smoke() == 1);
+}
+
+TEST_CASE("The mixer carries the Stage voice limits with tails, streams and muted voices",
+          "[spatial-audio]")
+{
+    REQUIRE(noveltea_stage_voice_stress_smoke() == 1);
 }
 
 namespace noveltea::host {

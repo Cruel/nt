@@ -1,6 +1,7 @@
 #include "noveltea/assets/asset_manager.hpp"
 #include "noveltea/assets/asset_request_orchestrator.hpp"
 #include "noveltea/audio/audio_backend.hpp"
+#include "noveltea/core/spatial_stage.hpp"
 #include "noveltea/jobs/job_executor.hpp"
 
 #if defined(__EMSCRIPTEN__)
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -194,6 +196,160 @@ extern "C"
         return 1;
     }
     return fail("tone preparation exceeded step budget");
+}
+
+// Mixes the most Stage voices the engine admits, with streamed and decoded clips, muted voices,
+// moving gains and pitches, and retrigger tails above the limit. Timings are only reported.
+extern "C"
+#if defined(__EMSCRIPTEN__)
+    EMSCRIPTEN_KEEPALIVE
+#endif
+    int
+    noveltea_stage_voice_stress_smoke()
+{
+    constexpr std::size_t active = core::max_attached_audio_voices;
+    constexpr std::size_t overlapping = core::max_overlapping_audio_voices;
+    auto source = std::make_shared<assets::MemoryAssetSource>();
+    source->add("project:/decoded.wav", tone_wav());
+    source->add("project:/streamed.wav", tone_wav());
+    assets::AssetManager assets;
+    assets.mount("project", std::move(source));
+    auto backend = make_miniaudio_backend({.enable_device = false});
+    if (!backend->initialize(assets,
+                             {.mode = jobs::JobExecutionMode::Cooperative, .worker_count = 0}))
+        return fail("stress initialization");
+
+    std::array<AudioClipHandle, 2> clips{};
+    std::vector<std::shared_ptr<void>> leases;
+    const auto prepare = [&](const char* path, AudioLoadMode mode, AudioClipHandle& clip) {
+        auto task = backend->create_audio_preparation_task(
+            assets, {.path = path, .mode = mode, .kind = AudioClipKind::Ambience});
+        SmokeJobContext context;
+        for (unsigned step = 0; task && step < 4096; ++step) {
+            const auto outcome = task->step(context);
+            if (outcome.status == jobs::JobStepStatus::Failed)
+                return false;
+            if (outcome.status != jobs::JobStepStatus::Completed)
+                continue;
+            if (task->reservation_update_required_on_owner()) {
+                task->reservation_update_granted_on_owner();
+                continue;
+            }
+            auto result = task->finalize_on_owner();
+            if (!result)
+                return false;
+            clip = result.value().asset.clip;
+            leases.push_back(std::make_shared<decltype(result)>(std::move(result)));
+            return true;
+        }
+        return false;
+    };
+    if (!prepare("project:/decoded.wav", AudioLoadMode::Decode, clips[0]) ||
+        !prepare("project:/streamed.wav", AudioLoadMode::Stream, clips[1]))
+        return fail("stress preparation");
+
+    std::vector<AudioVoiceHandle> voices;
+    std::size_t started = 0;
+    const auto start = [&] {
+        // One decoded and one streamed voice in eight is muted. Quiet voices keep the sum below
+        // full scale.
+        const auto voice =
+            backend->play(clips[started % 2], {.bus = AudioBus::Ambience,
+                                               .volume = started % 8 % 7 ? 0.02F : 0.0F,
+                                               .stereo_gains = core::StereoGains{0, 0},
+                                               .mono_fold = true,
+                                               .loop = true,
+                                               .seekable = true});
+        ++started;
+        voices.push_back(voice);
+        return static_cast<bool>(voice);
+    };
+
+    // 10 ms of output per block.
+    std::array<float, 480 * 2> pcm{};
+    std::array<float, 2> last{};
+    float peak = 0, step = 0;
+    std::size_t block = 0;
+    double total_ms = 0, worst_ms = 0;
+    const auto mix = [&](std::size_t blocks) {
+        total_ms = worst_ms = 0;
+        for (std::size_t end = block + blocks; block < end; ++block) {
+            for (std::size_t i = 0; i < voices.size(); ++i) {
+                const auto phase = static_cast<float>(block + i * 7) * 0.05F;
+                backend->set_stereo_gains(
+                    voices[i], {0.5F + 0.5F * std::sin(phase), 0.5F + 0.5F * std::cos(phase)});
+                backend->set_pitch(voices[i], 1.25F + 0.5F * std::sin(phase * 0.3F));
+            }
+            if (!backend->pump_headless_resource_jobs(256))
+                return false;
+            const auto before = std::chrono::steady_clock::now();
+            if (!backend->read_headless_pcm(pcm))
+                return false;
+            const double elapsed =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - before)
+                    .count();
+            total_ms += elapsed;
+            worst_ms = (std::max)(worst_ms, elapsed);
+            for (std::size_t i = 0; i < pcm.size(); ++i) {
+                if (!std::isfinite(pcm[i]))
+                    return false;
+                peak = (std::max)(peak, std::abs(pcm[i]));
+                step = (std::max)(step, std::abs(pcm[i] - last[i % 2]));
+                last[i % 2] = pcm[i];
+            }
+        }
+        return true;
+    };
+    const auto report = [&](const char* phase, std::size_t blocks) {
+        std::printf("[stage-voice-stress] %s: %zu voices, mean %.3f ms, worst %.3f ms per 10 ms\n",
+                    phase, voices.size(), total_ms / static_cast<double>(blocks), worst_ms);
+    };
+
+    for (std::size_t i = 0; i < active; ++i)
+        if (!start())
+            return fail("active voices");
+    if (!mix(200))
+        return fail("active mix");
+    report("active", 200);
+    for (std::size_t i = active; i < overlapping; ++i)
+        if (!start())
+            return fail("overlapping voices");
+    if (!mix(200) || backend->stats().voices_active != overlapping)
+        return fail("overlapping mix");
+    report("overlapping", 200);
+
+    // Each replacement leaves the old voice fading for one block above the limit.
+    for (std::size_t cycle = 0; cycle < 100; ++cycle) {
+        const auto retiring = voices.front();
+        voices.erase(voices.begin());
+        if (!start())
+            return fail("replacement voice");
+        backend->set_stereo_gains(retiring, {0, 0});
+        if (backend->stats().voices_active != overlapping + 1 || !mix(1))
+            return fail("replacement mix");
+        backend->stop(retiring);
+        backend->collect_finished_voices();
+    }
+    if (backend->stats().voices_active != overlapping)
+        return fail("retired tails");
+
+    for (const auto voice : voices)
+        backend->set_stereo_gains(voice, {0, 0});
+    if (!backend->read_headless_pcm(pcm))
+        return fail("final fade");
+    for (const auto voice : voices)
+        backend->stop(voice);
+    voices.clear();
+    backend->collect_finished_voices();
+    const auto stats = backend->stats();
+    if (stats.voices_active != 0 || stats.backend_errors != 0 || stats.stream_underruns != 0)
+        return fail("stress cleanup, backend error or stream underrun");
+    // The tones bound the largest honest step between samples. A click exceeds it.
+    if (peak < 0.01F || peak >= 1.0F || step > 0.1F)
+        return fail("stress silence, clipping or discontinuity");
+    std::printf("[stage-voice-stress] ok: %zu voices started, peak %.3f, largest step %.4f\n",
+                started, peak, step);
+    return 1;
 }
 
 } // namespace noveltea
